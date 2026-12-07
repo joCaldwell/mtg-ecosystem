@@ -540,7 +540,7 @@ fn pay_loyalty_counters(
     }
     let counter = mtg_contracts::kir::CounterKind::Loyalty;
     if *change > zero {
-        txn.settle_counter_placement(
+        txn.place_counters(
             object,
             &[CounterAmount {
                 counter,

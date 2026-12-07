@@ -148,6 +148,7 @@ pub enum CounterPlacementRoute {
     Entry,
     Megamorph,
     Cost,
+    Damage,
 }
 
 /// The settled change of one kind on one holder. The prior is zero on
@@ -159,8 +160,8 @@ pub struct CounterChange {
     pub counter: CounterKind,
     pub previous: Quantity,
     pub current: Quantity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub placed_by: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placed_by: Vec<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -528,13 +529,10 @@ impl RulesTxn {
     pub(super) fn committed_counter_changes(
         &self,
         prior: &Self,
-        id: &OccurrenceId,
         cause: &BatchCause,
-        proposed: &ProposedEvent,
-        outcome: &EventFacts,
-        quantities: &[replacement::QuantityApplication],
+        occurrence: &OccurrenceResult,
     ) -> Result<Vec<CounterChange>, String> {
-        committed_counter_changes(self, prior, id, cause, proposed, outcome, quantities)
+        committed_counter_changes(self, prior, cause, occurrence)
     }
 
     #[inline]
@@ -592,15 +590,155 @@ impl RulesTxn {
     }
 }
 
+#[derive(Default)]
+struct DamageCounterTotal {
+    amount: Quantity,
+    placers: BTreeSet<PlayerId>,
+}
+
+/// CR 120.3a–e, 120.4c: join each placement to the damage-time source and
+/// its final positive hits, including applications that settled at zero.
+/// The accepted-input replay also re-derives these facts when trace is off.
+fn committed_damage_placements(
+    prior: &RulesTxn,
+    occurrence: &OccurrenceResult,
+    damage: &DamageSettlement,
+) -> Result<BTreeMap<DamageRecipient, DamageCounterTotal>, String> {
+    let hits: BTreeMap<_, _> = damage.hits.iter().map(|hit| (hit.id, hit)).collect();
+    let mut applications = occurrence.counter_applications();
+    let mut placed_hits = BTreeSet::new();
+    let mut sources = BTreeSet::new();
+    let mut placements = BTreeMap::<_, DamageCounterTotal>::new();
+    for placement in &damage.placements {
+        let first = placement
+            .hits
+            .first()
+            .and_then(|id| hits.get(id))
+            .ok_or("damage placement has no hit")?;
+        let recipient = first.recipient;
+        let source = first.source.object;
+        if !sources.insert((recipient, source)) {
+            return Err("duplicate damage placement group".into());
+        }
+        let mut original = Quantity::zero();
+        for id in &placement.hits {
+            let hit = hits.get(id).ok_or("damage placement names an absent hit")?;
+            let appearance = occurrence
+                .before
+                .damage_sources
+                .get(id.0 as usize)
+                .ok_or("missing source for damage placement")?;
+            if !placed_hits.insert(*id)
+                || hit.amount <= Quantity::zero()
+                || hit.recipient != recipient
+                || hit.source.object != source
+                || appearance.object != source
+                || appearance.controller != placement.placer
+            {
+                return Err("invalid damage placement hit".into());
+            }
+            original.add(&hit.amount);
+        }
+        let application = applications
+            .next()
+            .ok_or("missing damage placement application")?;
+        let exact_holder = match recipient {
+            DamageRecipient::Permanent { object } => {
+                application.holder == Some(object)
+                    && application.player.is_none()
+                    && prior.is_battlefield_creature(object)?
+            }
+            DamageRecipient::Player { player } => {
+                application.holder.is_none()
+                    && application.player == Some(player)
+                    && application.original == application.amount
+                    && application.applied.is_empty()
+            }
+        };
+        if !exact_holder
+            || application.counter != Some(recipient.damage_counter())
+            || application.original != original
+            || application.amount.is_negative()
+        {
+            return Err("invalid damage placement application".into());
+        }
+        if application.amount > Quantity::zero() {
+            let total = placements.entry(recipient).or_default();
+            total.placers.insert(placement.placer);
+            total.amount.add(&application.amount);
+        }
+    }
+    if applications.next().is_some() {
+        return Err("unclaimed damage placement application".into());
+    }
+
+    let mut remaining: BTreeMap<_, Quantity> = BTreeMap::new();
+    for hit in &damage.hits {
+        let amount = remaining.entry(hit.recipient).or_default();
+        if !placed_hits.contains(&hit.id) {
+            amount.add(&hit.amount);
+        }
+    }
+    let results: BTreeMap<_, _> = damage
+        .results
+        .iter()
+        .map(|row| (row.recipient, row))
+        .collect();
+    if results.len() != damage.results.len()
+        || results.keys().any(|key| !remaining.contains_key(key))
+    {
+        return Err("unexpected damage balance".into());
+    }
+    for (recipient, amount) in remaining {
+        let result = results.get(&recipient);
+        let Some((previous, expected)) = (match recipient {
+            DamageRecipient::Permanent { object } if prior.is_battlefield_creature(object)? => {
+                let previous = &prior.current(object)?.marked_damage;
+                let mut expected = previous.clone();
+                expected.add(&amount);
+                Some((previous, expected))
+            }
+            DamageRecipient::Player { player } => {
+                let previous = &prior.state.rules.players[player.0 as usize].life;
+                let mut expected = previous.clone();
+                if !prior.player_restricted(player, mtg_contracts::kir::PlayerAction::LoseLife)? {
+                    expected.subtract(&amount);
+                }
+                Some((previous, expected))
+            }
+            DamageRecipient::Permanent { .. } => None,
+        }) else {
+            if result.is_some() {
+                return Err("marked damage balance on a noncreature".into());
+            }
+            continue;
+        };
+        if !result.is_some_and(|row| row.previous == *previous && row.current == expected) {
+            return Err("unplaced damage differs from the settled balance".into());
+        }
+    }
+    Ok(placements)
+}
+
 fn committed_counter_changes(
     txn: &RulesTxn,
     prior: &RulesTxn,
-    id: &OccurrenceId,
     cause: &BatchCause,
-    proposed: &ProposedEvent,
-    outcome: &EventFacts,
-    quantities: &[replacement::QuantityApplication],
+    occurrence: &OccurrenceResult,
 ) -> Result<Vec<CounterChange>, String> {
+    let OccurrenceResult {
+        id,
+        proposed,
+        actual: outcome,
+        quantities,
+        ..
+    } = occurrence;
+    let damage_placements = outcome
+        .damage
+        .as_ref()
+        .map(|damage| committed_damage_placements(prior, occurrence, damage))
+        .transpose()?
+        .unwrap_or_default();
     let putter = match cause {
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
@@ -659,13 +797,21 @@ fn committed_counter_changes(
                     .find(|stack| stack.kind == counter)
                     .map(|stack| stack.timestamp);
                 let placed_by = if current <= before {
-                    None
+                    vec![]
                 } else if with_entry.is_some() {
                     // CR 122.6a: intrinsic entry counters are put on by
                     // the entering permanent's controller.
-                    Some(next.controller)
+                    vec![next.controller]
+                } else if outcome.damage.is_some() {
+                    damage_placements
+                        .get(&DamageRecipient::Permanent { object })
+                        .ok_or("counter addition has no damage placement")?
+                        .placers
+                        .iter()
+                        .copied()
+                        .collect()
                 } else {
-                    putter
+                    putter.into_iter().collect()
                 };
                 changes.push(CounterChange {
                     holder,
@@ -755,12 +901,25 @@ fn committed_counter_changes(
             ),
         ] {
             if before != after {
+                let placed_by = if after <= before {
+                    vec![]
+                } else if outcome.damage.is_some() {
+                    damage_placements
+                        .get(&DamageRecipient::Player { player })
+                        .ok_or("player counter addition has no damage placement")?
+                        .placers
+                        .iter()
+                        .copied()
+                        .collect()
+                } else {
+                    putter.into_iter().collect()
+                };
                 changes.push(CounterChange {
                     holder: CounterHolder::Player { player },
                     counter: CounterKind::Named { name: kind.into() },
                     previous: before.clone(),
                     current: after.clone(),
-                    placed_by: (after > before).then_some(putter).flatten(),
+                    placed_by,
                     timestamp: None,
                     with_entry: None,
                 });
@@ -778,6 +937,19 @@ fn committed_counter_changes(
             })
     }) {
         return Err("committed counter operation has no addition".into());
+    }
+    for (recipient, total) in damage_placements {
+        let counter = recipient.damage_counter();
+        let change = changes.iter().find(|change| {
+            let holder = match change.holder {
+                CounterHolder::Permanent { object, .. } => DamageRecipient::Permanent { object },
+                CounterHolder::Player { player } => DamageRecipient::Player { player },
+            };
+            recipient == holder && change.counter == counter
+        });
+        if !change.is_some_and(|change| change.delta() == total.amount) {
+            return Err("damage placement differs from the committed counter delta".into());
+        }
     }
     Ok(changes)
 }
@@ -1142,7 +1314,7 @@ fn counter_placement_route(
     if let Some(entry) = &change.with_entry
         && let CounterHolder::Permanent { object, controller } = change.holder
         && entry.occurrence == occurrence.id
-        && change.placed_by == Some(controller)
+        && change.placed_by == [controller]
     {
         // CR 122.6a, 306.5b, 714.3a: the admitted entry effects
         // have no printed placer. The entering controller puts them on.
@@ -1160,6 +1332,14 @@ fn counter_placement_route(
         if entrant == Some(object) {
             return Ok(Route::Entry);
         }
+    }
+    if matches!(occurrence.proposed, ProposedEvent::Damage { .. })
+        && occurrence.actual.damage.is_some()
+        && !change.placed_by.is_empty()
+        && change.with_entry.is_none()
+    {
+        // The occurrence's authenticated applications fixed these placers.
+        return Ok(Route::Damage);
     }
     let (route, placer) = match (cause, &occurrence.proposed, change.holder) {
         (
@@ -1235,11 +1415,9 @@ fn counter_placement_route(
             },
             CounterHolder::Permanent { object: holder, .. },
         ) if *object == holder && counters.counter == change.counter => (Route::Cost, *player),
-        // CR 120.3d: a future wither/infect route must prove the damage
-        // source's controller here. The batch's actor cannot establish it.
         _ => return Err("unclassified committed counter addition".into()),
     };
-    if change.placed_by != Some(placer) || change.with_entry.is_some() {
+    if change.placed_by != [placer] || change.with_entry.is_some() {
         return Err("committed counter placer differs from its operation".into());
     }
     Ok(route)
@@ -1308,7 +1486,9 @@ fn member_lineage(
             .quantities
             .iter()
             .find(|q| q.player == Some(*recipient) && q.holder == Some(production.source)),
-        Facet::Counters(change) => {
+        // A damage balance can join multiple replacement paths. Those
+        // paths are kept on the occurrence alongside the placement groups.
+        Facet::Counters(change) if occurrence.actual.damage.is_none() => {
             let CounterHolder::Permanent { object, .. } = change.holder else {
                 return None;
             };
@@ -1805,23 +1985,24 @@ fn publish_actuals(
     for actual in actuals.iter().flatten() {
         if let Some(route) = actual.placement_route {
             let change = actual.counters().ok_or("placement has no counter change")?;
-            let placer = change.placed_by.ok_or("placement has no placer")?;
             let holder = match change.holder {
                 CounterHolder::Permanent { object, .. } => {
                     Some(Box::new(txn.object_before(object)?))
                 }
                 CounterHolder::Player { .. } => None,
             };
-            let record = txn.history_record(
-                HistoryId::Actual(actual.id.clone()),
-                placer,
-                HistoryFact::CountersPlaced {
-                    change: Box::new(change.clone()),
-                    holder,
-                    route,
-                },
-            );
-            txn.rules_mut().history.push(record);
+            for placer in &change.placed_by {
+                let record = txn.history_record(
+                    HistoryId::Actual(actual.id.clone()),
+                    *placer,
+                    HistoryFact::CountersPlaced {
+                        change: Box::new(change.clone()),
+                        holder: holder.clone(),
+                        route,
+                    },
+                );
+                txn.rules_mut().history.push(record);
+            }
         }
     }
     let trigger_order = if public_order.len() > 1 {

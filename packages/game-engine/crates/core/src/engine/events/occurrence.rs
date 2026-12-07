@@ -504,9 +504,7 @@ fn apply_occurrence_leaf(
             if !matches!(authority, BatchAuthority::PlaceCounters) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            let recipient = &mut _txn.rules_mut().players[player.0 as usize];
-            recipient.poison_counters.add(poison);
-            recipient.energy_counters.add(energy);
+            _txn.settle_player_counter_placement(*player, poison, energy)?;
             EventFacts::default()
         }
         ProposedEvent::PutCounters { object, counters } => {
@@ -517,7 +515,7 @@ fn apply_occurrence_leaf(
                 return Err("counter placement requires complete batch authority".into());
             }
             let effect = matches!(authority, BatchAuthority::PlaceCounters);
-            _txn.settle_counter_placement(*object, counters, effect, entry_state)?;
+            _txn.place_counters(*object, counters, effect, entry_state)?;
             EventFacts::default()
         }
         ProposedEvent::PayCounterCost { object, cost } => {
@@ -527,7 +525,7 @@ fn apply_occurrence_leaf(
             _txn.current(*object)?;
             match cost {
                 CounterCost::Place { counters } => {
-                    _txn.settle_counter_placement(
+                    _txn.place_counters(
                         *object,
                         std::slice::from_ref(counters),
                         false,
@@ -588,7 +586,7 @@ fn apply_occurrence_leaf(
             ) {
                 return Err("damage requires checked settlement authority".into());
             }
-            _txn.write_damage(group)?
+            _txn.write_damage(group, before.ok_or("missing damage before-state")?)?
         }
         event @ (ProposedEvent::CreateEffect { .. } | ProposedEvent::CleanupEffects) => {
             _txn.apply_effect_event(event, entry_state)?
@@ -750,6 +748,7 @@ fn apply_occurrence_leaf(
                         creature: true,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
+                        damage_source: None,
                     },
                     &1.into(),
                     true,
@@ -1280,6 +1279,7 @@ fn apply_occurrence_leaf(
                         creature: face_up.is_battlefield_creature(*object)?,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
+                        damage_source: None,
                     },
                     &Quantity::from(1),
                     true,

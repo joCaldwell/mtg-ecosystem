@@ -127,9 +127,10 @@ impl RulesTxn {
     pub(super) fn apply_permanent_damage(
         &mut self,
         object: ObjectId,
-        amount: &Quantity,
+        loyalty_damage: Option<&Quantity>,
+        marked_damage: Option<&Quantity>,
     ) -> Result<Option<DamageResult>, String> {
-        apply_permanent_damage(self, object, amount)
+        apply_permanent_damage(self, object, loyalty_damage, marked_damage)
     }
 
     #[inline]
@@ -339,20 +340,22 @@ fn player_target_legal(
 fn apply_permanent_damage(
     txn: &mut RulesTxn,
     object: ObjectId,
-    amount: &Quantity,
+    loyalty_damage: Option<&Quantity>,
+    marked_damage: Option<&Quantity>,
 ) -> Result<Option<DamageResult>, String> {
-    let planeswalker = txn.is_battlefield_planeswalker(object);
     let permanent = txn
         .rules_mut()
         .objects
         .get_mut(&object.card)
         .ok_or("missing damage object")?;
-    if planeswalker {
-        permanent.remove_counters(&mtg_contracts::kir::CounterKind::Loyalty, amount);
-        return Ok(None);
+    if let Some(loyalty_damage) = loyalty_damage {
+        permanent.remove_counters(&mtg_contracts::kir::CounterKind::Loyalty, loyalty_damage);
     }
+    let Some(marked_damage) = marked_damage else {
+        return Ok(None);
+    };
     let previous = permanent.marked_damage.clone();
-    permanent.marked_damage.add(amount);
+    permanent.marked_damage.add(marked_damage);
     Ok(Some(DamageResult {
         recipient: DamageRecipient::Permanent { object },
         previous,

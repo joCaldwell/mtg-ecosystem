@@ -135,6 +135,13 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. })) if active => {
             txn.validate_sequence(task, progress, verb)
         }
+        // CR 608.2h, 121.2c: a member's draws, staged with the count fixed
+        // before the first member drew, wait for the members before it.
+        (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. }))
+            if txn.player_action_scope(task)?.is_some() && progress.unstarted_sequence() =>
+        {
+            txn.validate_sequence(task, progress, verb)
+        }
         (
             Stage::Step(progress @ StepProgress::Collect { .. }),
             Node::Do(Verb::Sacrifice { .. } | Verb::Discard { .. }),

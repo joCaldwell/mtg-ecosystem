@@ -84,7 +84,7 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
                     matches!(&row.witness, TriggerEventWitness::CounterChanged { change, .. }
                 if matches!(change.holder, CounterHolder::Permanent { object, .. }
                     if object == Driver::object(&g, holder))
-                    && change.placed_by == Some(PlayerId(0)))
+                    && change.placed_by == [PlayerId(0)])
                         && json["state"]["pending_triggers"][i]["binding"]["amounts"]["occurrence"]
                             == serde_json::to_value(Quantity::from(amount)).unwrap()
                 })
@@ -114,7 +114,7 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
                 triggers[0]["witness"]["change"]["holder"] =
                     triggers[1]["witness"]["change"]["holder"].clone();
             }
-            "placer" => triggers[0]["witness"]["change"]["placed_by"] = 1.into(),
+            "placer" => triggers[0]["witness"]["change"]["placed_by"] = serde_json::json!([1]),
             "missing_receipt" => {
                 json["state"]["history"]["records"]
                     .as_array_mut()
@@ -235,7 +235,7 @@ fn saw_placement(
     assert!(
         g.state.rules.history.records.iter().any(|row| {
             matches!(&row.fact, HistoryFact::CountersPlaced { change, route, .. }
-            if change.counter == kind && change.placed_by == Some(player)
+            if change.counter == kind && change.placed_by == [player]
                 && serde_json::to_value(route).unwrap() == route_name
                 && matches!(change.holder, CounterHolder::Permanent { object: holder, .. }
                     if holder == object))
