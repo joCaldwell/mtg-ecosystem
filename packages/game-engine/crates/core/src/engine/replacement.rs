@@ -200,6 +200,11 @@ pub enum ReplacementChoice {
     Move {
         offer: MoveOffer,
     },
+    /// CR 303.4f, 614.12a: a card-entry question about a token being
+    /// created, asked with the move loop's questions.
+    EntryQuestion {
+        question: kir::EntryQuestion,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +213,7 @@ pub enum ReplacementAnswer {
     Order { key: ReplacementKey },
     Entry { selection: EntrySelection },
     Move { key: Option<MoveReplacementKey> },
+    EntryQuestion { given: kir::EntryAnswer },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,6 +392,29 @@ impl RulesTxn {
         spec: EntryChoiceSpec,
     ) -> Result<EntrySelection, RuleError> {
         entry_value(self, holder, chooser, shown, spec)
+    }
+
+    /// CR 614.12a: the answer to one card-entry question about the token
+    /// `holder` as it is created, or a request to suspend for it.
+    #[inline]
+    pub(super) fn token_entry_answer(
+        &self,
+        holder: ObjectId,
+        chooser: PlayerId,
+        question: kir::EntryQuestion,
+    ) -> Result<kir::EntryAnswer, RuleError> {
+        token_entry_answer(self, holder, chooser, question)
+    }
+
+    /// The answer already given to that question while this step replays.
+    #[inline]
+    pub(super) fn recorded_token_entry_answer(
+        &self,
+        holder: ObjectId,
+        chooser: PlayerId,
+        question: kir::EntryQuestion,
+    ) -> Option<kir::EntryAnswer> {
+        recorded_token_entry_answer(self, holder, chooser, question)
     }
 
     #[inline]
@@ -668,6 +697,46 @@ fn entry_value(
     };
     Ok(selection)
 }
+fn token_entry_request(
+    holder: ObjectId,
+    chooser: PlayerId,
+    question: kir::EntryQuestion,
+) -> OrderRequest {
+    OrderRequest {
+        chooser,
+        holder,
+        shown: None,
+        choice: ReplacementChoice::EntryQuestion { question },
+    }
+}
+fn token_entry_answer(
+    txn: &RulesTxn,
+    holder: ObjectId,
+    chooser: PlayerId,
+    question: kir::EntryQuestion,
+) -> Result<kir::EntryAnswer, RuleError> {
+    let request = token_entry_request(holder, chooser, question);
+    let ReplacementAnswer::EntryQuestion { given: answer } = txn.replacement_answer(request)?
+    else {
+        return Err("expected a card-entry answer".into());
+    };
+    Ok(answer)
+}
+fn recorded_token_entry_answer(
+    txn: &RulesTxn,
+    holder: ObjectId,
+    chooser: PlayerId,
+    question: kir::EntryQuestion,
+) -> Option<kir::EntryAnswer> {
+    let request = token_entry_request(holder, chooser, question);
+    txn.replacement_answers
+        .iter()
+        .find(|answer| answer.request == request)
+        .and_then(|answer| match &answer.chosen {
+            ReplacementAnswer::EntryQuestion { given: answer } => Some(answer.clone()),
+            _ => None,
+        })
+}
 fn replacement_candidates(
     txn: &RulesTxn,
     request: &OrderRequest,
@@ -705,6 +774,10 @@ fn replacement_candidates(
             .filter(|&p| txn.is_live(p) && (!opponent || request.chooser != p))
             .map(|player| Candidate::Player { player })
             .collect(),
+        ReplacementChoice::EntryQuestion { question } => {
+            txn.unshown_entry_question_decision(request.chooser, question.clone())
+                .candidates
+        }
     })
 }
 fn distinct_sources(offered: &[ReplacementKey]) -> Result<Vec<ObjectId>, String> {
@@ -735,6 +808,13 @@ fn replacement_order_request(
             request.holder,
             offer.proposed,
             commander_answers(order),
+        )));
+    }
+    // CR 614.12a: the token doesn't exist yet, so no slot names it.
+    if let ReplacementChoice::EntryQuestion { question } = &request.choice {
+        return Ok(Some(txn.unshown_entry_question_decision(
+            request.chooser,
+            question.clone(),
         )));
     }
     let mut candidates = txn.replacement_candidates(request)?;
@@ -837,6 +917,9 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
         ) if !opponent || *player != request.chooser => ReplacementAnswer::Entry {
             selection: EntrySelection::Player { player: *player },
         },
+        (ReplacementChoice::EntryQuestion { question }, _) => ReplacementAnswer::EntryQuestion {
+            given: RulesTxn::entry_question_answer(question, input)?,
+        },
         _ => return Err("invalid replacement answer".into()),
     };
     Ok(OrderAnswer {
@@ -909,6 +992,23 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => {
                     txn.current(request.holder).is_ok()
                 }
+                // CR 303.4g: a chosen host or revealed card that left is
+                // asked about again on the replay.
+                (
+                    ReplacementChoice::EntryQuestion { .. },
+                    ReplacementAnswer::EntryQuestion { given: answer },
+                ) => match answer {
+                    kir::EntryAnswer::Attach {
+                        host: AttachmentHost::Object(object),
+                    }
+                    | kir::EntryAnswer::Reveal { card: Some(object) } => {
+                        txn.current(*object).is_ok()
+                    }
+                    kir::EntryAnswer::Attach {
+                        host: AttachmentHost::Player { player },
+                    } => txn.is_live(*player),
+                    _ => true,
+                },
                 _ => false,
             }
     });
@@ -1057,6 +1157,10 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                 txn.state.rules.players.get(player.0 as usize).is_some()
                     && (!opponent || *player != answer.request.chooser)
             }
+            (
+                ReplacementChoice::EntryQuestion { question },
+                ReplacementAnswer::EntryQuestion { given: answer },
+            ) => RulesTxn::entry_answer_offered(question, answer),
             _ => false,
         };
         if !valid {

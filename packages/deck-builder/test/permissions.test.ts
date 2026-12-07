@@ -58,7 +58,7 @@ const cases: Record<string, Case> = {
   ruleDocumentEdit: { kind: "owner-only", run: (db, a, t) => documents.ruleDocumentEdit(db, a, t.edit, "reject"), agentBlocked: "all" },
   remember: { kind: "write", run: (db, a, t) => memory.remember(db, a, { scope: "deck", deck_id: t.id, text: "A new deck preference" }) },
   reviseMemory: { kind: "write", run: (db, a, t) => memory.reviseMemory(db, a, t.memory, { action: "retire" }) },
-  setFocus: { kind: "owner-only", run: (db, a, t) => focus.setFocus(db, a, t.id), agentBlocked: "all", archived: true },
+  setFocus: { kind: "owner-only", run: (db, a, t) => focus.setFocus(db, a, t.id, [], { tab_id: randomUUID(), sequence: 0, claim: true }), agentBlocked: "all", archived: true },
   startPlaytest: { kind: "owner-only", run: (db, a, t) => playtest.startPlaytest(db, a, t.id, { mode: "practice", replace: true, session_id: t.session.session.id, expected_version: 0 }), agentBlocked: "all", archived: true },
   changePlaytest: { kind: "owner-only", run: (db, a, t) => playtest.changePlaytest(db, a, t.id, { session_id: t.session.session.id, expected_version: 0, action: { type: "keep" } }), agentBlocked: "all", archived: true },
   savePlaytestUi: { kind: "owner-only", run: (db, a, t) => playtest.savePlaytestUi(db, a, t.id, { session_id: t.session.session.id, expected_version: 0, ui: { selected: [] } }), agentBlocked: "all", archived: true },
@@ -92,7 +92,7 @@ function fixture() {
       const token = tokens.createToken(db, ui, "Matrix client").credential.id;
       targets.push({ id, ui, ag, slot, tag, engine, memory: mem, proposal, item, edit, log: logId, session, category, token });
     }
-    focus.setFocus(db, ui, targets.find(t => t.ui.user_id === ui.user_id)!.id);
+    focus.setFocus(db, ui, targets.find(t => t.ui.user_id === ui.user_id)!.id, [], { tab_id: "fixture", sequence: 0 });
     memory.setBudgets(db, ui, { global: 1000 + ui.user_id });
     activity.recordActivity(db, agent("test-agent", ui.user_id), "fixture", targets.find(t => t.ui.user_id === ui.user_id)!.id, `Private activity ${ui.user_id}`);
   }

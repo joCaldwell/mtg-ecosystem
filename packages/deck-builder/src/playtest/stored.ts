@@ -1,7 +1,5 @@
-// A stored solo table: reading and checking the saved row, and converting a
-// row saved before history steps (schema 20) to them (schema 21).
-import { z } from "zod";
-import { framesOf, stepsOf } from "./history.ts";
+// A stored solo table: reading and checking the saved row.
+import { framesOf } from "./history.ts";
 import { frameSchema, sessionSchema, uiSchema, ZONES } from "./model.ts";
 import type { Frame, PlaytestSession } from "./model.ts";
 
@@ -71,20 +69,4 @@ export function checkHistory(s: PlaytestSession): void {
     if (!frameSchema.safeParse(f).success) throw Error();
     checkFrame(s, f);
   }
-}
-
-const framedSchema = sessionSchema.extend({ past: z.array(frameSchema).max(100), future: z.array(frameSchema).max(100) });
-/** A table saved with whole frames as its history (schema 20 and before),
- * read as that build read it, then saved with history steps: undo and redo
- * restore exactly the frames that build restored. Throws when that build
- * could not read it either. */
-export function convertFramed(json: string, deckId: number): string {
-  const s = framedSchema.parse(JSON.parse(json)) as unknown as Omit<PlaytestSession, "past" | "future"> & { past: Frame[]; future: Frame[] };
-  const converted = { ...s, past: stepsOf(s.frame, s.past), future: stepsOf(s.frame, s.future) } as PlaytestSession;
-  checkSession(converted, deckId);
-  for (const f of [s.frame, ...s.past, ...s.future]) checkFrame(s, f);
-  // The steps restore exactly these frames, or the conversion stops.
-  if (JSON.stringify(framesOf(converted)) !== JSON.stringify({ past: s.past, future: s.future }))
-    throw new Error("History steps do not restore the saved frames");
-  return JSON.stringify(converted);
 }

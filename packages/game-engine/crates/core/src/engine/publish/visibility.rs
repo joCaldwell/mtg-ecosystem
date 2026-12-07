@@ -1123,7 +1123,16 @@ fn handle_for(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Result<ObjectHa
     txn.object_handle_id(viewer, id).map(ObjectHandle::from)
 }
 fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, String> {
-    let effective = txn.copiable_definition(object)?;
+    // CR 708.2a, 708.5: a present source shows its copiable values, so a
+    // face-down one names no card and its card is not read. A source that
+    // has left names its card, whichever face it had: CR 708.9 revealed a
+    // face-down permanent as it left, and a face-down spell, which has no
+    // abilities (CR 708.2), is never an ability's source.
+    let effective = if txn.current(object).is_ok() {
+        txn.copiable_definition(object)?
+    } else {
+        txn.definition(object.card)?
+    };
     if !effective.oracle_id.starts_with("token:") {
         return Ok(&effective.oracle_id);
     }

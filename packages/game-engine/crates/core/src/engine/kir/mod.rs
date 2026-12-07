@@ -23,7 +23,7 @@ use mtg_contracts::kir::{
 mod control;
 mod exec;
 pub use control::Task;
-pub(super) use exec::library::{EntryQuestion, EntryReveals};
+pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 608.2h: an upper bound on a resolution count recorded when its step
 /// was performed. Later instructions of the same program may change the
