@@ -9,6 +9,9 @@
 //
 // `--server DIR/multiverse-server/multiverse-server` runs an unpacked download
 // (scripts/server-release.mjs) from its own directory instead of the checkout.
+// `--complete` then plays the resumed match to its end as a passive owner
+// (lands, required decisions, passes): the hosted Foundations proof that
+// packages/game/web/src/session/qualification.ts asks for.
 //
 // The site composition below is the test-only browser qualification, like the
 // product session fixture; the production composition stays unqualified.
@@ -28,7 +31,8 @@ import { freePort, repository } from "./lib/product-session-fixture.ts";
 import type { GameRecord } from "../shared/contracts.ts";
 
 const ORACLE_SOURCE = "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738"; // inputs.lock.json
-const { values } = parseArgs({ options: { out: { type: "string" }, native: { type: "string" }, server: { type: "string" }, "oracle-source": { type: "string" } } });
+const { values } = parseArgs({ options: { out: { type: "string" }, native: { type: "string" }, server: { type: "string" }, "oracle-source": { type: "string" },
+  complete: { type: "boolean" }, "complete-ms": { type: "string" } } });
 if (!values.out) throw new Error("Pass --out DIR for screenshots and the summary");
 const out = resolve(values.out); mkdirSync(out, { recursive: true });
 const packaged = values.server ? resolve(values.server) : undefined;
@@ -86,30 +90,38 @@ const api = async (path: string, body?: unknown) => {
 };
 const shot = async (page: Page, name: string) => { await page.locator("#boot").waitFor({ state: "detached" }); await page.screenshot({ path: join(out, `${name}.png`), fullPage: true }); step(`screenshot ${name}.png`); };
 
-/** Plays a land when the table offers one and passes with the bar's primary
- * button (Space) until turn 2 begins; every choice is a visible control. */
-async function playFirstTurn(page: Page) {
-  const turn = async () => Number(/Turn\s*(\d+)/.exec(await page.locator("header, [role=toolbar], body").first().innerText())?.[1] ?? 0);
-  const end = Date.now() + 180_000;
-  let played = false, passes = 0, shots = 0;
-  while (await turn() < 2) {
-    if (Date.now() > end) { await shot(page, "first-turn-timeout"); throw new Error("Timed out: first turn"); }
-    // A land is played by clicking the hand card the table lights with "Play".
-    const play = page.locator('[role=button][aria-label^="Choosable: Play"]');
-    if (!played && await play.count()) {
-      await play.first().click(); played = true; step("human played a land"); await page.waitForTimeout(1_500);
-      if (shots++ < 3) await shot(page, `first-turn-${shots}`);
-      continue;
-    }
-    // A required decision such as declaring attackers: confirm the empty choice.
-    const confirm = page.getByRole("button", { name: "Confirm choice" });
-    if (await confirm.count() && await confirm.first().isEnabled()) { await confirm.first().click(); passes++; await page.waitForTimeout(700); continue; }
-    const pass = page.locator('button[aria-keyshortcuts="Space"]:not([disabled])');
-    if (await pass.count() && await pass.first().isVisible()) { await pass.first().click(); passes++; await page.waitForTimeout(700); continue; }
-    await page.waitForTimeout(500);
+const turnOf = async (page: Page) => Number(/Turn\s*(\d+)/.exec(await page.locator("body").innerText())?.[1] ?? 0);
+let landTurn = -1, waitingChoice = 0;
+/** One visible control, as a passive owner would: play a land once a turn
+ * (clicking the hand card the table lights with "Play"), confirm a required
+ * decision (attackers, blockers), make a forced pick such as a discard, else
+ * pass with the bar's primary button (Space). False when nothing was offered. */
+async function act(page: Page): Promise<boolean> {
+  const turn = await turnOf(page);
+  const play = page.locator('[role=button][aria-label^="Choosable: Play"]');
+  if (landTurn !== turn && await play.count()) {
+    await play.first().click(); landTurn = turn; await page.waitForTimeout(1_000); return true;
   }
-  step(`turn 2 began after ${passes} passes${played ? " and a land" : ""}`);
-  await shot(page, "turn-2");
+  const confirm = page.getByRole("button", { name: "Confirm choice" });
+  if (await confirm.count() && await confirm.first().isEnabled()) { await confirm.first().click(); waitingChoice = 0; await page.waitForTimeout(600); return true; }
+  const pass = page.locator('button[aria-keyshortcuts="Space"]:not([disabled])');
+  if (await pass.count() && await pass.first().isVisible()) { await pass.first().click(); await page.waitForTimeout(600); return true; }
+  const choosable = page.locator('[role=button][aria-label^="Choosable:"]:not([aria-label^="Choosable: Play"])');
+  if (await choosable.count() && ++waitingChoice > 4) { await choosable.first().click(); waitingChoice = 0; await page.waitForTimeout(600); return true; }
+  return false;
+}
+
+/** Acts until `done`, failing with a screenshot if no control appears for `idleMs`. */
+async function playUntil(page: Page, done: () => Promise<boolean>, what: string, ms: number, idleMs = 300_000) {
+  const end = Date.now() + ms;
+  let acted = Date.now(), actions = 0, shotTurn = 0;
+  while (!await done()) {
+    if (Date.now() > end || Date.now() - acted > idleMs) { await shot(page, `${what}-timeout`); throw new Error(`Timed out: ${what}`); }
+    if (await act(page)) { acted = Date.now(); actions++; } else await page.waitForTimeout(500);
+    const turn = await turnOf(page);
+    if (turn >= shotTurn + 10) { shotTurn = turn; await shot(page, `${what}-turn-${turn}`); }
+  }
+  return actions;
 }
 
 const browser = await chromium.launch();
@@ -157,7 +169,9 @@ try {
   await shot(page, "table-over-relay");
   const keep = page.getByRole("button", { name: /^Keep/ });
   if (await keep.count()) { await keep.first().click(); step("human kept the opening hand"); await page.waitForTimeout(3_000); await shot(page, "table-after-keep"); }
-  await playFirstTurn(page);
+  const firstTurn = await playUntil(page, async () => await turnOf(page) >= 2, "first-turn", 180_000);
+  step(`turn 2 began after ${firstTurn} actions${landTurn === 1 ? ", including a land" : ""}`);
+  await shot(page, "turn-2");
 
   // Stopping the server pauses the game without a result; restarting resumes it.
   server.kill("SIGTERM");
@@ -172,7 +186,24 @@ try {
   step(`game ${resumed.id} active again, absent ${resumed.absent_ms} ms, same match ${resumed.id === id}`);
   await page.reload(); await page.waitForTimeout(4_000);
   await shot(page, "table-after-reconnect");
-  writeFileSync(join(out, "witness.json"), JSON.stringify({ site_mode: "local", server: packaged ?? "checkout", native, oracle_source: ORACLE_SOURCE, steps }, null, 2));
+
+  // `--complete`: the same match is played to its end in the product browser.
+  let completed: GameRecord | undefined;
+  if (values.complete) {
+    const started = Date.now();
+    let polled = 0;
+    const actions = await playUntil(page, async () => {
+      if (Date.now() - polled < 5_000) return false;
+      polled = Date.now(); completed = await record();
+      if (completed.state === "paused" || completed.state === "interrupted") throw new Error(`Game ${completed.state}: ${completed.pause}`);
+      return completed.state === "completed";
+    }, "complete", Number(values["complete-ms"] ?? 4 * 60 * 60_000));
+    await page.waitForTimeout(3_000); await shot(page, "completed");
+    step(`game ${id} completed after ${((Date.now() - started) / 60_000).toFixed(1)} min, ${actions} owner actions, turn ${await turnOf(page)}: ${JSON.stringify(completed!.outcome)}`);
+  }
+  const summary = { site_mode: "local", server: packaged ?? "checkout", native, oracle_source: ORACLE_SOURCE, identity: launched.game.identity,
+    game: id, outcome: completed?.outcome ?? null, steps };
+  writeFileSync(join(out, "witness.json"), JSON.stringify(summary, null, 2) + "\n");
 } catch (error) {
   console.error(output.join("\n")); throw error;
 } finally {

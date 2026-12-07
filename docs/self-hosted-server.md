@@ -62,6 +62,28 @@ logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
 is `packages/game/browser-checks/self-hosted-witness.ts`.
 
+**Download and updates.** The download is `multiverse-server-linux-x64.tar.gz`, a
+bundled runtime: the release `mtg-server` (catalog embedded), the pinned official
+Node (`inputs.lock.json`), the server and seat consumers bundled by esbuild, and
+`build.json` naming the commit, exact identity and file digests. Its version is
+that commit; nothing else labels it. Build it from a clean export of a commit and
+publish it as the GitHub release `server-<commit12>` with `SHA256SUMS`:
+
+```sh
+sh scripts/engine-env.sh node scripts/server-release.mjs build --commit <rev> --out <dir>
+sh scripts/engine-env.sh node scripts/server-release.mjs publish --out <dir>
+```
+
+`publish` refuses an identity `qualification.ts` does not approve and writes
+`packages/game/server/release.json`; commit it and deploy the site. On connect the
+site sends a server whose identity it does not approve that release (or none); the
+server prints Update required and `multiverse-server update` installs it. The site
+names the URL (this repository's releases only), size and SHA-256 and GitHub
+supplies the bytes, so neither alone changes what runs; a mismatch installs
+nothing. Every engine or host change moves the identity, so approve and release
+from the same commit. The packaged witness with `--complete` is the hosted
+Foundations proof for approving that identity.
+
 ## Phases
 
 1. **Your own server, solo, Linux.** Connection protocol and relay with bounded
@@ -77,8 +99,5 @@ is `packages/game/browser-checks/self-hosted-witness.ts`.
 
 ## Open questions
 
-- Phase 1: how the download packages the Node seat consumers (a single
-  executable versus a bundled runtime), and how updates are published and
-  verified.
 - Phase 2: how the lifecycle binding generalizes from one human seat to several
   without weakening seat isolation or exact recovery.

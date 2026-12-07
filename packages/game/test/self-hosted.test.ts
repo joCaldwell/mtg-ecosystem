@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { approvePairing, createPairing } from "../../deck-builder/src/servers.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER } from "../../deck-builder/test/actors.ts";
-import { gameApplication } from "../server/index.ts";
+import { currentServerRelease, gameApplication } from "../server/index.ts";
 import { runBridge } from "../server/self-hosted-bridge.ts";
-import { parseHello, RELAY_LIMITS, validRemoteSeat } from "../server/relay-protocol.ts";
+import { parseHello, parseRelease, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
+import { installRelease } from "../server/self-hosted-update.ts";
 import type { GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
@@ -20,7 +26,7 @@ async function until(condition: () => boolean | Promise<boolean>, what: string) 
 
 /** A site with only self-hosted play, and one paired server running a fake
  * local lifecycle behind the real relay and bridge. */
-async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>> = {}) {
+async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>> = {}, site: { qualified?: boolean; release?: ServerRelease | null } = {}) {
   const { createApp } = await import("../../deck-builder/src/app.ts");
   const db = testDb(), deck = newDeck(db);
   add(db, deck, "id-atraxa", { role: "commander" }); add(db, deck, "id-solring");
@@ -46,7 +52,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   process.env.DECKBUILDER_PUBLIC_ORIGIN = "http://127.0.0.1:8787";
   const app = createApp(db, { mode: "hosted", resolveUiActor: () => OWNER, application: gameApplication({
     browser_session_qualified: false, supervision_interval_ms: 40, operation_timeout_ms: 2_000,
-    self_hosted: { browser_session_qualified: () => true, limits },
+    self_hosted: { browser_session_qualified: () => site.qualified ?? true, release: site.release ?? null, limits },
   }) });
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const address = app.server.address(); assert.ok(address && typeof address !== "string");
@@ -54,10 +60,10 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   app.startApplication();
   const relay = new URL("/api/servers/relay", base); relay.protocol = "ws:";
   const bridges = new Set<AbortController>();
-  const logs: string[] = [];
+  const logs: string[] = [], updates: (ServerRelease | null)[] = [];
   function connect(bridgeKey = key, adapter = local) {
     const stop = new AbortController(); bridges.add(stop);
-    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line),
+    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), update: release => updates.push(release),
       revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401 }, stop.signal);
     return { stop: () => { stop.abort(); return done; }, done };
   }
@@ -65,7 +71,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(deck) as { revision: number }).revision;
   const record = (id: string) => JSON.parse((db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string }).record_json) as GameRecord;
   return {
-    db, deck, key, server, base, api, revision, record, calls, stops, logs, connect, pair, local,
+    db, deck, key, server, base, api, revision, record, calls, stops, logs, updates, connect, pair, local,
     /** Resolves once the server said hello and the site holds its adapter. */
     online: async (id: string) => { await until(() => (db.prepare("SELECT last_seen_at FROM game_servers WHERE id=?").get(id) as { last_seen_at: string | null }).last_seen_at !== null, "hello"); await new Promise(r => setTimeout(r, 50)); },
     setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; },
@@ -222,4 +228,54 @@ test("think time runs on the site's clock, whatever the server's clock says", as
     await until(() => f.record(id).human_waiting_since === null, "no wait");
     assert.equal(f.record(id).host_waiting_since, null);
   } finally { await f.close(); }
+});
+
+const RELEASE: ServerRelease = { build: "a".repeat(40), url: `https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-${"a".repeat(12)}/multiverse-server-linux-x64.tar.gz`, sha256: "c".repeat(64), bytes: 1000 };
+
+test("a server on a build the site does not approve is told which download to install", async () => {
+  for (const qualified of [false, true]) {
+    const f = await fixture({}, { qualified, release: RELEASE });
+    try {
+      const bridge = f.connect();
+      await f.online(f.server.id);
+      if (qualified) { await new Promise(r => setTimeout(r, 100)); assert.deepEqual(f.updates, []); }
+      else { await until(() => f.updates.length === 1, "update"); assert.deepEqual(f.updates, [RELEASE]); }
+      await bridge.stop();
+    } finally { await f.close(); }
+  }
+});
+
+test("a release offer names this repository's download for exactly its build", () => {
+  assert.deepEqual(parseRelease(RELEASE), RELEASE);
+  assert.doesNotThrow(currentServerRelease, "server/release.json is null or a release");
+  assert.deepEqual(parseRelease({ ...RELEASE, extra: 1 }), RELEASE);
+  for (const bad of [null, "x", { ...RELEASE, build: "A".repeat(40) }, { ...RELEASE, sha256: "c".repeat(63) }, { ...RELEASE, bytes: 0 }, { ...RELEASE, bytes: 1.5 },
+    { ...RELEASE, bytes: 2 ** 30 }, { ...RELEASE, url: RELEASE.url.replace("server-aaaaaaaaaaaa", "server-bbbbbbbbbbbb") },
+    { ...RELEASE, url: RELEASE.url.replace("joCaldwell", "someone") }, { ...RELEASE, url: RELEASE.url.replace("https:", "http:") }])
+    assert.equal(parseRelease(bad), null, JSON.stringify(bad));
+});
+
+test("an update installs only the download whose checksum the site gave, and keeps the install otherwise", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mv-update-"));
+  const build = "d".repeat(40);
+  mkdirSync(join(dir, "pack/multiverse-server"), { recursive: true });
+  writeFileSync(join(dir, "pack/multiverse-server/build.json"), JSON.stringify({ build }));
+  writeFileSync(join(dir, "pack/multiverse-server/marker"), "new");
+  execFileSync("tar", ["-czf", join(dir, "update.tgz"), "-C", join(dir, "pack"), "multiverse-server"]);
+  const bytes = readFileSync(join(dir, "update.tgz"));
+  const http = createServer((_req, res) => res.end(bytes));
+  await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
+  const address = http.address(); assert.ok(address && typeof address !== "string");
+  const root = join(dir, "multiverse-server"), data = join(dir, "data");
+  mkdirSync(root); mkdirSync(data); writeFileSync(join(root, "marker"), "old");
+  const release = { build, url: `http://127.0.0.1:${address.port}/x.tar.gz`, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
+  try {
+    for (const wrong of [{ sha256: "0".repeat(64) }, { bytes: bytes.length - 1 }, { build: "e".repeat(40) }]) {
+      await assert.rejects(installRelease(root, data, { ...release, ...wrong }, AbortSignal.timeout(5_000), () => {}));
+      assert.equal(readFileSync(join(root, "marker"), "utf8"), "old");
+    }
+    await installRelease(root, data, release, AbortSignal.timeout(5_000), () => {});
+    assert.equal(readFileSync(join(root, "marker"), "utf8"), "new");
+    assert.ok(!existsSync(join(data, "update.tar.gz")) && !existsSync(join(dir, ".multiverse-server-previous")) && !existsSync(join(dir, ".multiverse-server-dddddddddddd")));
+  } finally { http.close(); rmSync(dir, { recursive: true, force: true }); }
 });
