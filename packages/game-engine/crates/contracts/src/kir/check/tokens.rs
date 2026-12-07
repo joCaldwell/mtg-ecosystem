@@ -6,9 +6,10 @@ impl Walk<'_, '_> {
     /// an announced player target (CR 111.2: its owner and controller; an
     /// illegal target creates nothing, CR 608.2b), or the current or
     /// last-known controller of an announced permanent target or of the
-    /// event's object (CR 608.2h) creates tokens of one exact recipe. CR 107.3, 608.2h: the count is a positive fixed
-    /// number or a quantity the shared evaluator reads once as the step is
-    /// performed (`audit_evaluated` has checked it); zero creates nothing.
+    /// event's object (CR 608.2h) creates tokens of one exact recipe.
+    /// CR 107.3, 608.2h: the count is a positive fixed number or a quantity
+    /// the shared evaluator reads once as the step is performed
+    /// (`audit_evaluated` has checked it); zero creates nothing.
     /// A positive fixed number of plain creature tokens for "you" keeps its
     /// Hosting review.
     pub(super) fn audit_evaluated_tokens(
@@ -214,7 +215,8 @@ pub(crate) fn copy_capabilities(
 }
 
 /// CR 111.10: predefined artifact tokens; CR 111.3-111.4: creature tokens,
-/// with the reviewed multi-type and hexproof/shroud surfaces.
+/// with the reviewed multi-type, hexproof/shroud and fixed-colour
+/// protection (CR 702.16) surfaces.
 pub(super) fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
     match token {
         TokenSpec::Predefined { .. } => {
@@ -238,6 +240,12 @@ pub(super) fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
             {
                 out.insert(Capability::AttachmentsV1);
             }
+            out.extend(
+                spec.keywords
+                    .iter()
+                    .filter(|k| k.fixed_protection_color().is_some())
+                    .filter_map(|k| crate::intrinsic_keyword_capability(*k)),
+            );
         }
     }
 }

@@ -1,11 +1,12 @@
 //! "Target opponent creates": the announced player creates the tokens and
 //! owns and controls them (CR 111.2, 115.1). A player who has left the game
 //! is no longer a legal target, so an ability whose only target that player
-//! was does not resolve and creates nothing (CR 608.2b, 800.4a). Boards run
+//! was does not resolve and creates nothing (CR 608.2b, 800.4a). A token
+//! printed with protection from a colour has it (CR 702.16). Boards run
 //! at quanta 1 and u64::MAX; every resolved board is checked for state
 //! validity, a snapshot round trip and journal recovery.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use super::{BOOMERANG, P0, P1, game, resolve, tokens};
+use super::{BOOMERANG, P0, P1, checked, game, resolve, tokens};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -28,6 +29,9 @@ const BAFFLING_END: &str = record!("03c35670-84ac-4825-b395-cefb76ceb89a");
 /// "{G}: Phelddagrif gains trample until end of turn. Target opponent
 /// creates a 1/1 green Hippo creature token."
 const PHELDDAGRIF: &str = record!("d0e99535-0ea0-4aa5-99f5-6c5255b27c38");
+/// "Trample. When this creature enters, target opponent creates two 3/3
+/// green Centaur creature tokens with protection from black."
+const HUNTED_HORROR: &str = record!("3469463e-ed4d-44bb-81f3-42bbe09d34ad");
 
 const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
@@ -210,5 +214,136 @@ fn phelddagrif_gives_the_hippo_to_the_target_opponent() {
                 !conceded
             );
         }
+    }
+}
+
+/// Whether seat 0 may announce `object` as the first target of card
+/// `card`, read on a fork so the game itself is unchanged.
+fn may_target(g: &Game, card: u32, object: ObjectId) -> bool {
+    let mut fork = g.fork();
+    Driver::cast(&mut fork, CardId(card));
+    let d = Driver::request(&mut fork, u64::MAX);
+    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+    d.index(&Candidate::Object { object }).is_some()
+}
+
+/// Whether `blocker` may block `attacker` in this block declaration.
+fn may_block(d: &Decision<Rules>, blocker: ObjectId, attacker: ObjectId) -> bool {
+    let Shape::Pick { slots, .. } = &d.shape else {
+        panic!("block shape")
+    };
+    let (Some(subject), Some(row)) = (
+        d.index(&Candidate::Object { object: blocker }),
+        d.index(&Candidate::Object { object: attacker }),
+    ) else {
+        return false;
+    };
+    slots
+        .iter()
+        .any(|s| s.subject == Some(subject) && s.allowed.contains(&row))
+}
+
+/// Pass priority until `player` declares attackers, attack `defender` with
+/// `attacker`, and return the block declaration.
+fn attack(
+    g: &mut Game,
+    player: PlayerId,
+    attacker: ObjectId,
+    defender: PlayerId,
+) -> Decision<Rules> {
+    for _ in 0..100 {
+        let d = Driver::request(g, u64::MAX);
+        let answer = match d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers if d.player == player => d.attack(vec![(attacker, defender)]),
+            Reason::Attackers => d.attack(vec![]),
+            Reason::Blockers => return d,
+            ref reason => panic!("unexpected decision {reason:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("no block declaration");
+}
+
+/// Hunted Horror's trigger gives seat 1, the announced opponent, two 3/3
+/// green Centaurs with protection from black that seat 1 owns and
+/// controls. CR 702.16b: black Murder cannot target them while red
+/// Lightning Bolt can. CR 702.16c: black Typhoid Rats' deathtouch combat
+/// damage to a blocking Centaur is prevented, so it survives undamaged.
+/// CR 702.16e: on seat 1's turn black Vampire Nighthawk cannot block an
+/// attacking Centaur while green Grizzly Bears can.
+#[test]
+fn hunted_horror_gives_protected_centaurs_to_the_target_opponent() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[HUNTED_HORROR],
+            &[
+                ("Hunted Horror", 0, true),
+                ("Murder", 0, true),
+                ("Lightning Bolt", 0, true),
+                ("Typhoid Rats", 0, false),
+                ("Vampire Nighthawk", 0, false),
+                ("Grizzly Bears", 0, false),
+                ("Grizzly Bears", 1, false),
+                ("Swamp", 0, false),
+                ("Swamp", 0, false),
+            ],
+        );
+        let [rats, nighthawk, bears, theirs] = [3, 4, 5, 6].map(|i| Driver::object(&g, i));
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[7, 8]);
+        target_opponent(&mut g, P1);
+        resolve(&mut g, quantum);
+        assert_eq!(holders(&g, "Centaur Token"), [(P1, P1), (P1, P1)]);
+        assert_eq!(tokens(&g, P0, "Centaur Token"), 0);
+        let centaurs: Vec<ObjectId> = g
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| {
+                o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card)
+            })
+            .map(|o| o.id)
+            .collect();
+        for &centaur in &centaurs {
+            let c = g.characteristics(centaur).unwrap();
+            assert_eq!((c.power, c.toughness), (Some(3.into()), Some(3.into())));
+            assert_eq!(c.colors, vec![Color::G]);
+            let protection: Vec<_> = g
+                .current_keywords(centaur)
+                .into_iter()
+                .filter(|k| k.fixed_protection_color().is_some())
+                .collect();
+            assert_eq!(protection, [KeywordAbility::ProtectionFromBlack]);
+            assert!(!may_target(&g, 1, centaur));
+            assert!(may_target(&g, 2, centaur));
+        }
+        assert!(may_target(&g, 1, theirs));
+
+        let d = attack(&mut g, P0, rats, P1);
+        assert_eq!(d.player, P1);
+        assert!(may_block(&d, centaurs[0], rats));
+        g.respond(d.player, d.id, d.block(vec![(centaurs[0], rats)]))
+            .unwrap();
+        while g.state.rules.turn.step != TurnStep::PostcombatMain {
+            Driver::pass(&mut g);
+        }
+        assert_eq!(
+            g.zone(Driver::object(&g, 3)),
+            Some(Zone::Graveyard { owner: P0 })
+        );
+        assert_eq!(g.zone(centaurs[0]), Some(Zone::Battlefield));
+        assert_eq!(
+            g.current(centaurs[0]).unwrap().marked_damage,
+            Quantity::zero()
+        );
+        checked(&g);
+        let d = attack(&mut g, P1, centaurs[0], P0);
+        assert_eq!(d.player, P0);
+        assert!(!may_block(&d, nighthawk, centaurs[0]));
+        assert!(may_block(&d, bears, centaurs[0]));
+        g.respond(d.player, d.id, d.block(vec![])).unwrap();
+        checked(&g);
     }
 }

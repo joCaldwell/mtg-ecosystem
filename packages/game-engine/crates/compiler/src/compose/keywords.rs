@@ -406,7 +406,7 @@ const NAMED: &[&str] = &[
 
 /// The parameters one keyword instance prints, by archived field name in
 /// archived (sorted) order. Exhaustive over `ast::KeywordInstance`.
-fn parameters(keyword: &ast::KeywordInstance) -> Vec<&'static str> {
+pub(crate) fn parameters(keyword: &ast::KeywordInstance) -> Vec<&'static str> {
     let ast::KeywordInstance {
         keyword: _,
         cost,
@@ -617,7 +617,7 @@ pub(crate) fn fixed_color_grant(
 }
 
 // CR 702.16a,g,h: each printed color is an independent protection ability.
-fn fixed_color_protection(
+pub(crate) fn fixed_color_protection(
     kind: CardKind,
     from: &[ast::ProtectionScope],
     text: Option<&str>,
