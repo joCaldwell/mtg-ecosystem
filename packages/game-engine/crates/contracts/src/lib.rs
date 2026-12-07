@@ -548,7 +548,8 @@ pub enum Capability {
     // a documented variant would change the published enum schema shape.
     ComposedAbilityV1,
     // CR 707.2, 707.8a, 708.2: a token copy of a battlefield permanent not
-    // proved a token (`kir::copy_capabilities`).
+    // proved a token, or of an ability's source as it last existed (CR
+    // 608.2h; `kir::copy_capabilities`).
     PermanentCopyTokensV1,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

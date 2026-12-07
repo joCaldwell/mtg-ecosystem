@@ -338,9 +338,13 @@ fn facts(
                 controller, spec, ..
             } => {
                 players.insert(*controller);
-                // CR 608.2m, 707.2: a copy reads the original's incarnation.
+                // CR 608.2m, 707.2: a copy reads a present original's
+                // incarnation. A departed source is read from its kept facts
+                // (CR 608.2h) and is no longer an object this event affects.
                 // A recipe belongs to the invocation even after its source leaves.
-                if let TokenCreationSpec::Copy { original } = spec {
+                if let TokenCreationSpec::Copy { original } = spec
+                    && txn.is_battlefield_object(*original)
+                {
                     objects.insert(*original);
                 }
             }
