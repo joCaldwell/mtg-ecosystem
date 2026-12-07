@@ -1382,6 +1382,67 @@ pub(super) fn intervening(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         condition::public_set(filter, &you, controller, || reject("counted_set"))
     };
+    // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
+    // source. Past tense can read the accounted object's departure facts.
+    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
+        if previous {
+            use crate::resolution::{RefEntry, ResolvedRef, object_role};
+            let Some(crate::references::Resolved {
+                entry: RefEntry::Ref(entry),
+            }) = crate::references::object(what)
+            else {
+                return Err(reject("is_filter:event_object"));
+            };
+            if entry.scope.is_none()
+                && let ResolvedRef::EventObject(event) = *entry.r#ref
+                && let Some(role) = object_role(&event.role)
+            {
+                return Ok(kir::Ref::EventObject { role });
+            }
+            return Err(reject("is_filter:event_object"));
+        }
+        if !crate::references::names_source(what) {
+            return Err(reject("is_filter"));
+        }
+        if pattern.functioning_zone() != Some(mtg_contracts::FunctioningZone::Battlefield) {
+            return Err(reject("source_zone"));
+        }
+        Ok(kir::Ref::Source)
+    };
+    let trigger_leaf = |path: &str, clause: &ast::Condition| {
+        if let Some(leaf) = leaf
+            && let Some(cond) = leaf(path, clause)?
+        {
+            return Ok(Some(cond));
+        }
+        // CR 108.2, 111.1: the card-filter lowerer assumes a card. A
+        // departing permanent can also be a token, so it cannot use that
+        // lowerer to test whether it was a card.
+        if let ast::Condition::IsFilter(is) = clause
+            && is.time.is_some()
+            && is.filter.cls == Some(ast::ObjectFilterCls::Card)
+        {
+            return Err(reject("is_filter:departure_card"));
+        }
+        // CR 603.4, 608.2h: a negative source type test needs the source's
+        // facts. Keep the negation inside the object predicate.
+        if let ast::Condition::Not(negated) = clause
+            && let ast::Condition::IsFilter(is) = negated.of.as_ref()
+            && is.time.is_none()
+            && is.filter.cls != Some(ast::ObjectFilterCls::Card)
+            && crate::references::names_source(&is.what)
+            && let [kir::Atom::Type { kind }] =
+                crate::operands::lower_object_filter(&is.filter, you.clone())?
+                    .0
+                    .as_slice()
+        {
+            return Ok(Some(kir::Cond::Satisfies {
+                object: object(&format!("{path}/of/what"), &is.what, false)?,
+                filter: kir::Pred(vec![kir::Atom::NotType { kind: *kind }]),
+            }));
+        }
+        Ok(None)
+    };
     let site = condition::Site {
         you: you.clone(),
         resolved: None,
@@ -1389,9 +1450,9 @@ pub(super) fn intervening(
         set: &set,
         amount: &|_| Err(reject("amount")),
         reject: &reject,
-        object: None,
+        object: Some(&object),
         at: condition::ReadAt::Source,
-        leaf,
+        leaf: Some(&trigger_leaf),
         vars: &VarIds::default(),
     };
     condition::lower_checked(

@@ -502,6 +502,23 @@ impl Checker<'_> {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
                 Ok(true)
             }
+            // CR 603.10a, 400.7: every branch must bind the same public
+            // departure role. Only characteristics kept for that appearance
+            // are readable, at collection and again at resolution (CR 603.4).
+            (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
+                require(
+                    matches!(
+                        role,
+                        super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
+                    ) && pattern.supplies_object(*role),
+                    "departure_role",
+                )?;
+                require(
+                    facts_pred(filter, 0, Subject::Departure),
+                    "departure_filter",
+                )?;
+                Ok(true)
+            }
             // CR 611.2b, 400.7: the effect's source incarnation; absent
             // once it is gone.
             (CondSite::Duration { .. }, Ref::Source) => {
@@ -667,6 +684,7 @@ enum Subject {
     Board,
     DurationBoard { recipient: Option<u32> },
     Source,
+    Departure,
 }
 
 /// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
@@ -712,8 +730,24 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::Basic
             | Atom::NotBasic
             | Atom::Color { .. }
-            | Atom::NotColor { .. }
-            | Atom::Tapped
+            | Atom::NotColor { .. } => true,
+            Atom::AnyType { kinds } => !kinds.is_empty(),
+            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
+                crate::cast_subtype::subtype_spelling(subtype)
+            }
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+            Atom::AnyOf { alternatives } => {
+                depth < 8
+                    && alternatives.len() >= 2
+                    && alternatives
+                        .iter()
+                        .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
+            }
+            // The frozen departure domain is limited to characteristics.
+            _ if subject == Subject::Departure => false,
+            Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
             | Atom::Blocking
@@ -726,13 +760,6 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // and its last-known facts carry no names, so "named" there
             // rejects rather than reading unsatisfied.
             Atom::Named { .. } | Atom::NotNamed { .. } => subject != Subject::Source,
-            Atom::AnyType { kinds } => !kinds.is_empty(),
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
-                crate::cast_subtype::subtype_spelling(subtype)
-            }
-            Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
             // Bound by `Checker::board`.
             Atom::ControlledBy { .. } if depth == 0 && subject != Subject::Source => true,
             Atom::ControlledBy { player } => player.is_you() || designation_domain(player),
@@ -750,13 +777,6 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // Bound by `attachment_hosts`.
             Atom::AttachedTo { .. } => {
                 depth == 0 && matches!(subject, Subject::DurationBoard { .. })
-            }
-            Atom::AnyOf { alternatives } => {
-                depth < 8
-                    && alternatives.len() >= 2
-                    && alternatives
-                        .iter()
-                        .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
             }
             Atom::OwnedBy { .. }
             | Atom::SharesCreatureTypeWith { .. }
