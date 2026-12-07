@@ -5,8 +5,7 @@ Kind: Contract.
 The finite local Rust host: admission, lifecycle, protocol, durability, recovery
 and limits. [Client contracts](game-client.md) own browser assets, bootstrap and
 opening scope. Deployment, lobby/matchmaking and account-to-seat provisioning are
-not part of this contract. Focused host/SDK checks follow
-[development](game-engine-development.md#choose-focused-checks).
+not part of this contract.
 
 ## Hosted profiles
 
@@ -174,8 +173,7 @@ JSON; there is no streaming-checkpoint claim.
 Preserve the original executable, schemas, catalog, accepted input journal and both
 build IDs for exact recovery; replacement code cannot silently open old durable
 state. Export only permitted projections and sanitized reports; keep failed
-attempts and original wrapper exit statuses. No older test count is current-HEAD
-acceptance ([client qualification](game-client.md#qualification)).
+attempts and original wrapper exit statuses.
 
 ## Hosting limits and clocks
 

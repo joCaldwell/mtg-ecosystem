@@ -16,9 +16,9 @@ with no handwritten response/observation replacements. Core rules stay determini
 - Retain durable acceptance before acknowledgment, immutable command dispositions,
   match-scoped IDs, bounded queues/pages and one executor per match. Test
   crash/retry/reconnect/seat isolation when changing those paths.
-- Never expose seeds, snapshots, receipts, raw IDs, internal traces, query sidecars,
-  other seats' history or global private rule counters. Bearers stay in headers,
-  never URLs/logs. Resource/clock faults are not game loss/draw.
+- Keep the [hosting boundary](../../docs/game-engine-architecture.md#runtime-invariants)
+  (query sidecars included). Bearers stay in headers, never URLs/logs.
+  Resource/clock faults are not game loss/draw.
 - Keep registry/worker directories 0700 and ledgers/credentials 0600 regardless of
   umask. Verification children use process-local 0022 for permission fixtures;
   the driver stays 0077. Never change the global umask.

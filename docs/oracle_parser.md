@@ -133,10 +133,9 @@ each followed by LF.
 `scripts/generate-rust-ast.ts` generates the AST, printed schema and vocabulary
 types used by Rust. The schema and vocabulary pins hash compact UTF-8 JSON
 descriptors with sorted declarations, fields, cases and vocabulary entries.
-The generator pin hashes the generator source bytes. Before lowering, Rust
-verifies edit replay, token spans, block partitions and fact containment.
+The generator pin hashes the generator source bytes.
 [Rust printed evidence](game-engine-architecture.md#rust-printed-evidence)
-owns that intake contract.
+owns the intake checks.
 
 `PrintedCard::decode` and `PrintedFace::decode` read original JSON and locate
 omitted, null, unknown and malformed values with RFC 6901 pointers. They reject
@@ -145,11 +144,10 @@ and range order. Rust's Serde field order can differ from the archive writer's
 order, so decoder round trips establish JSON value equality.
 
 [`archive-cut.py build`](game-engine-architecture.md#register-a-cut) runs the
-printed capture tests once, then runs `scripts/archive-parser.ts` over the
-locked snapshots. The tests check quote settling, node inventories and extents,
-fact spelling, target scope, and links from printed facts to parsed fields.
-The current compile manifest selects the Oracle and paper evidence pins. The
-current registration pins the predecessor.
+printed capture tests (`packages/oracle-parser/test/printed-capture.test.ts`),
+then `scripts/archive-parser.ts` over the locked snapshots. The current compile
+manifest selects the Oracle and paper evidence pins. The current registration
+pins the predecessor.
 
 `--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the paths to
 the [locked](game-engine-development.md#storage-and-cleanup) sources. The writer

@@ -3,17 +3,12 @@
 Kind: Agent rules.
 
 Read the root manual and [parser guide](../../docs/oracle_parser.md), which owns
-AST, printed evidence, archive and ingestion contracts. This package owns the TypeScript
-syntax AST and printed evidence. Root scripts own ingestion/archive
-tooling. Rust owns semantic analysis, lowering and executable IR
-([system ownership](../../README.md#system-architecture),
-[engine architecture](../../docs/game-engine-architecture.md)). Grammar and AST
-work is general, prioritized by concept generality in the
-[foundation plan](../../docs/game-engine-rework.md#foundation-systems), and
-folds wording-specific AST variants into general shapes. Parse-only or
-AST-generality work is welcome when each new shape reaches a typed Rust
-lowering or a located Rust rejection. Cuts follow the
-[archive contract](../../docs/oracle_parser.md#ast-archive).
+ownership boundaries and the AST, printed evidence, archive and ingestion
+contracts. Root scripts own ingestion/archive tooling. Grammar and AST work is
+general, prioritized by concept generality in the
+[foundation plan](../../docs/game-engine-rework.md#foundation-systems) and
+bound by its [grammar work rule](../../docs/game-engine-rework.md#work-rules), and
+folds wording-specific AST variants into general shapes.
 
 ## Constraints
 
