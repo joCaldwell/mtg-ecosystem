@@ -211,7 +211,6 @@ fn rabid_bite_resolves_with_its_source_target() {
         let mut g = Game::new(
             Board::new(catalog, "damage-sources")
                 .step(TurnStep::PrecombatMain)
-                .seats(2)
                 .seed([5; 32])
                 .permanent_or_hand("Rabid Bite", 0, 0, true)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -220,6 +219,7 @@ fn rabid_bite_resolves_with_its_source_target() {
                 .permanent_or_hand("Forest", 0, 0, false)
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Island", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
         );
         let (bears, dreadmaw) = (Driver::object(&g, 1), Driver::object(&g, 2));
@@ -281,12 +281,11 @@ fn tinkerer_game(
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut board = Board::new(catalog, "damage-sources")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([5; 32]);
     for &(name, owner, controller, hand) in cards {
         board = board.permanent_or_hand(name, owner, controller, hand);
     }
-    Game::new(board.prepare())
+    Game::new(board.empty_libraries().prepare())
 }
 
 /// Activate card 0's first ability on `target`, paying from P0's lands.

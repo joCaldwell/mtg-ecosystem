@@ -36,6 +36,7 @@ const CARDS: [&str; 9] = [
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
 
 fn catalog() -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -64,10 +65,8 @@ fn catalog() -> Catalog {
 
 /// Seat 0's turn at `step`. Each entry is (name, controller, in hand);
 /// object ids follow the order, libraries come after.
-fn game(seats: u8, step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "cap26-detain")
-        .step(step)
-        .seats(seats);
+fn game(step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
+    let mut board = Board::new(catalog(), "cap26-detain").step(step);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -148,6 +147,16 @@ fn main_phase(g: &mut Game, targets: &[ObjectId], seat: PlayerId) {
             && g.state.rules.active == Some(seat)
             && g.state.rules.turn.step == TurnStep::PrecombatMain
             && g.state.rules.stack.is_empty()
+    });
+    checked(g);
+}
+
+/// Until priority in live `seat`'s end step.
+fn end_step(g: &mut Game, seat: PlayerId) {
+    until(g, &[], &[], |g, d| {
+        d.reason == Reason::Priority
+            && g.state.rules.active == Some(seat)
+            && g.state.rules.turn.step == TurnStep::End
     });
     checked(g);
 }
@@ -386,13 +395,12 @@ fn detain_lowers_to_a_combat_restriction_and_an_activation_ban_per_slot() {
 /// takes it with Act of Treason (CR 701.35a, "that permanent"): it has
 /// haste yet can't attack, and its ability is neither offered nor
 /// accepted. Through seat 1's turn it still can't attack or activate while
-/// Llanowar Elves can; both halves stand at seat 1's end step and are gone
-/// as seat 0's next turn begins. Cards: 0 Arrester, 1 Act of Treason, 2-3
+/// Llanowar Elves can; both halves stand at seats 1, 2 and 3's end steps
+/// and are gone as seat 0's next turn begins. Cards: 0 Arrester, 1 Act of Treason, 2-3
 /// Plains, 4-6 Mountains, 7 seat 0's Bears, 8 Seeker, 9 Elves.
 #[test]
 fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -435,13 +443,10 @@ fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller
     assert!(offered.contains(&mana(elves)));
     assert!(g.validate_activation(P1, seeker, printed(0)).is_err());
     declare(&mut g, P1, &[seeker], &[elves]);
-    until(&mut g, &[], &[], |g, d| {
-        d.reason == Reason::Priority
-            && g.state.rules.active == Some(P1)
-            && g.state.rules.turn.step == TurnStep::End
-    });
-    checked(&g);
-    assert_detained(&g, &[seeker]);
+    for seat in [P1, P2, P3] {
+        end_step(&mut g, seat);
+        assert_detained(&g, &[seeker]);
+    }
 
     until(&mut g, &[], &[], |g, d| {
         d.reason == Reason::Priority && g.state.rules.active == Some(P0)
@@ -463,7 +468,6 @@ fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller
 #[test]
 fn lyev_skyknight_detains_an_artifact_that_later_animates() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Lyev Skyknight", 0, true),
@@ -529,7 +533,6 @@ fn lyev_skyknight_detains_an_artifact_that_later_animates() {
 #[test]
 fn lyev_decree_detains_only_its_legal_slot() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Lyev Decree", 0, true),
@@ -559,16 +562,15 @@ fn lyev_decree_detains_only_its_legal_slot() {
     declare(&mut g, P1, &[elves], &[returned, bears]);
 }
 
-/// W4. Three seats. Seat 0's Arrester detains seat 1's Seeker; seat 0
-/// concedes in seat 1's turn. The detain is not a control effect (CR
-/// 800.4a), so both halves stand through seat 1's and seat 2's turns and
+/// W4. Seat 0's Arrester detains seat 1's Seeker; seat 0 concedes in seat
+/// 1's turn. The detain is not a control effect (CR 800.4a), so both halves
+/// stand through seats 1, 2 and 3's end steps and
 /// end where seat 0's next turn would have begun (CR 800.4m): as seat 1's
 /// next turn begins. Cards: 0 Arrester, 1-2 Plains, 3 Seeker, 4 seat 1's
 /// Bears.
 #[test]
 fn a_detain_ends_where_its_departed_controllers_turn_would_have_begun() {
     let mut g = game(
-        3,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -589,8 +591,10 @@ fn a_detain_ends_where_its_departed_controllers_turn_would_have_begun() {
     assert_detained(&g, &[seeker]);
     declare(&mut g, P1, &[seeker], &[bears]);
     assert_ne!(g.state.rules.players[0].status, PlayerStatus::Live);
-    main_phase(&mut g, &[], P2);
-    assert_detained(&g, &[seeker]);
+    for seat in [P1, P2, P3] {
+        end_step(&mut g, seat);
+        assert_detained(&g, &[seeker]);
+    }
     main_phase(&mut g, &[], P1);
     assert_detained(&g, &[]);
     assert!(g.validate_activation(P1, seeker, printed(0)).is_ok());
@@ -598,13 +602,12 @@ fn a_detain_ends_where_its_departed_controllers_turn_would_have_begun() {
 
 /// W4, own-turn variant. Martial Law detains seat 1's Seeker in seat 0's
 /// upkeep, and seat 0 concedes in that same upkeep. Its next turn would
-/// have begun only after seat 2's turn, so the detain lasts a full cycle
+/// have begun only after seat 3's turn, so the detain lasts a full cycle
 /// and ends as seat 1's second turn begins (CR 800.4m). Cards: 0 Martial
 /// Law, 1 Seeker, 2 seat 1's Bears.
 #[test]
 fn a_detain_from_a_controller_who_leaves_in_their_own_turn_lasts_a_full_cycle() {
     let mut g = game(
-        3,
         TurnStep::Untap,
         &[
             ("Martial Law", 0, false),
@@ -630,8 +633,10 @@ fn a_detain_from_a_controller_who_leaves_in_their_own_turn_lasts_a_full_cycle() 
     assert_ne!(g.state.rules.players[0].status, PlayerStatus::Live);
     assert_detained(&g, &[seeker]);
     declare(&mut g, P1, &[seeker], &[bears]);
-    main_phase(&mut g, &[], P2);
-    assert_detained(&g, &[seeker]);
+    for seat in [P1, P2, P3] {
+        end_step(&mut g, seat);
+        assert_detained(&g, &[seeker]);
+    }
     main_phase(&mut g, &[], P1);
     assert_detained(&g, &[]);
 }
@@ -644,7 +649,6 @@ fn a_detain_from_a_controller_who_leaves_in_their_own_turn_lasts_a_full_cycle() 
 #[test]
 fn a_flickered_permanent_returns_free_of_its_detain() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -682,7 +686,6 @@ fn a_flickered_permanent_returns_free_of_its_detain() {
 #[test]
 fn a_detained_creature_land_makes_no_mana() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -716,7 +719,6 @@ fn a_detained_creature_land_makes_no_mana() {
 #[test]
 fn a_detained_planeswalker_offers_no_loyalty_ability() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Lyev Skyknight", 0, true),

@@ -74,9 +74,7 @@ fn seated(life: [i64; 4], cards: &[(&str, u8, bool)]) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "per-player-amounts")
-        .step(TurnStep::PrecombatMain)
-        .seats(4);
+    let mut board = Board::new(catalog, "per-player-amounts").step(TurnStep::PrecombatMain);
     for (seat, life) in SEATS.into_iter().zip(life) {
         board = board.life(seat, life.into());
     }
@@ -646,9 +644,7 @@ fn chainwhirler_at_damage() -> Game {
     catalog.validate().unwrap();
     let prepared = Board::new(catalog, "per-player")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([37; 32])
-        .seats(4)
         .permanent_or_hand("Goblin Chainwhirler", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)

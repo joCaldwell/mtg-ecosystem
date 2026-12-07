@@ -139,7 +139,7 @@ fn forged_activation_condition_evidence_is_rejected() {
     for _ in 0..7 {
         b = b.card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
     }
-    let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
     let stadium = Driver::object(&g, 0);
     let before = life(&g, 0);
     Driver::action(&mut g, activate(stadium, 0));
@@ -185,7 +185,7 @@ fn forged_activation_condition_evidence_is_rejected() {
     for _ in 0..6 {
         b = b.card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
     }
-    let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
     let stadium = Driver::object(&g, 0);
     assert!(!actions(&mut g).contains(&activate(stadium, 0)));
     assert!(
@@ -319,7 +319,7 @@ fn mox_opal_counts_itself_among_three_artifacts() {
         for _ in 0..others {
             b = b.permanent_or_hand("Darksteel Relic", 0, 0, false);
         }
-        let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let mox = Driver::object(&g, 0);
         assert_eq!(actions(&mut g).contains(&mana(mox)), others == 2);
     }
@@ -344,6 +344,7 @@ fn stack_abilities_read_the_current_board() {
     .permanent_or_hand("Giant Growth", 0, 0, true)
     .permanent_or_hand("Darksteel Relic", 0, 0, true)
     .permanent_or_hand("Grizzly Bears", 1, 1, false)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let [certarch, trainee] = [0, 1].map(|i| Driver::object(&g, i));
@@ -378,6 +379,7 @@ fn ghost_town_returns_only_on_another_players_turn() {
     let prepared = board(&[(GHOST_TOWN, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Ghost Town", 0, 0, false)
         .permanent_or_hand("Ghost Town", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let g = Game::with_trace(prepared, TraceMode::Detailed);
     let ok = |card, seat| {
@@ -515,6 +517,7 @@ fn nested_mana_ability_receipts_keep_condition_evidence() {
     let prepared = board(&[(SPIRE, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Izzet Signet", 0, 0, false)
         .permanent_or_hand("Spire of Industry", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let signet = Driver::object(&g, 0);

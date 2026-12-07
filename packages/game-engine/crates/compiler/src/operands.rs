@@ -1402,26 +1402,34 @@ fn lower_counter_constraints(
     family: &str,
     atoms: &mut Vec<Atom>,
 ) -> Result<(), Failure> {
-    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
     for constraint in listed(&filter.counter_constraints, "counter_constraints")? {
-        let counter = match &*constraint.counter {
-            Kind::Any => None,
-            Kind::CounterSpec(spec) => Some(
-                object_counter_kind(&spec.r#type)
-                    .map_err(|_| operand(family, "counter_constraints:kind"))?,
-            ),
-        };
-        let (cmp, bound) = fixed_comparison(&constraint.comparison, family, "counter_constraints")?;
-        if bound < 0 {
-            return Err(operand(family, "counter_constraints:negative"));
-        }
+        let (counter, cmp, value) = lower_counter_comparison(constraint, family)?;
         atoms.push(Atom::Counters {
             counter,
             cmp,
-            value: bound.into(),
+            value,
         });
     }
     Ok(())
+}
+
+pub(crate) fn lower_counter_comparison(
+    constraint: &ast::ObjectFilterCounterConstraintsItem,
+    family: &str,
+) -> Result<(Option<kir::CounterKind>, Cmp, Quantity), Failure> {
+    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    let counter = match &*constraint.counter {
+        Kind::Any => None,
+        Kind::CounterSpec(spec) => Some(
+            object_counter_kind(&spec.r#type)
+                .map_err(|_| operand(family, "counter_constraints:kind"))?,
+        ),
+    };
+    let (cmp, bound) = fixed_comparison(&constraint.comparison, family, "counter_constraints")?;
+    if bound < 0 {
+        return Err(operand(family, "counter_constraints:negative"));
+    }
+    Ok((counter, cmp, bound.into()))
 }
 
 /// CR 205, 208, 202.3: the printed characteristics a library card is

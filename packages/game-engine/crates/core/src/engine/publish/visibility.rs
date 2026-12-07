@@ -2241,6 +2241,7 @@ mod tests {
                 "retired-object-aliases",
             )
             .permanent_or_hand("Sol Ring", 0, 0, false)
+            .empty_libraries()
             .prepare(),
         );
         let object = Driver::object(&game, 0);

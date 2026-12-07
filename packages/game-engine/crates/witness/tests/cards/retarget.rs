@@ -41,10 +41,8 @@ fn catalog(records: &[&str]) -> Catalog {
     catalog
 }
 
-fn board(records: &[&str], seats: u8) -> Board {
-    Board::new(catalog(records), "retarget")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats)
+fn board(records: &[&str]) -> Board {
+    Board::new(catalog(records), "retarget").step(TurnStep::PrecombatMain)
 }
 
 fn game(board: Board) -> Game {
@@ -130,7 +128,7 @@ fn recover(g: &Game) {
 
 #[test]
 fn redirect_changes_a_mixed_modal_tuple_without_changing_its_modes() {
-    let mut b = board(&[REDIRECT, PRIMAL_COMMAND], 2)
+    let mut b = board(&[REDIRECT, PRIMAL_COMMAND])
         .permanent_or_hand("Primal Command", 0, 0, true)
         .permanent_or_hand("Redirect", 1, 1, true)
         .permanent_or_hand("Sol Ring", 0, 0, false)
@@ -221,7 +219,6 @@ fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets(
     let mut g = game(
         Board::new(catalog, "retarget-independent-occurrences")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Separate damage occurrences", 0, 0, true)
             .permanent_or_hand("Redirect", 1, 1, true)
             .permanent_or_hand("Shunt", 1, 1, true)
@@ -283,7 +280,7 @@ fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets(
 #[test]
 fn redirect_reorders_a_counted_tuple_and_keeps_only_a_finished_distinct_assignment() {
     let mut g = game(
-        board(&[REDIRECT, WICKED_PACT], 2)
+        board(&[REDIRECT, WICKED_PACT])
             .permanent_or_hand("Wicked Pact", 0, 0, true)
             .permanent_or_hand("Redirect", 1, 1, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -351,7 +348,7 @@ fn shunt_counts_each_announced_artifact_even_after_one_leaves() {
     let p2 = PlayerId(2);
     for x in 0..=2u32 {
         let mut g = game(
-            board(&[BY_FORCE, SHUNT], 3)
+            board(&[BY_FORCE, SHUNT])
                 .permanent_or_hand("By Force", 0, 0, true)
                 .permanent_or_hand("Shunt", 1, 1, true)
                 .permanent_or_hand("Sol Ring", 0, 0, false)
@@ -412,7 +409,7 @@ fn shunt_counts_each_announced_artifact_even_after_one_leaves() {
 #[test]
 fn shunt_keeps_the_only_target_without_asking_for_it() {
     let mut g = game(
-        board(&[BY_FORCE, SHUNT], 2)
+        board(&[BY_FORCE, SHUNT])
             .permanent_or_hand("By Force", 0, 0, true)
             .permanent_or_hand("Shunt", 1, 1, true)
             .permanent_or_hand("Sol Ring", 0, 0, false)
@@ -447,7 +444,7 @@ fn shunt_keeps_the_only_target_without_asking_for_it() {
 #[test]
 fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
     let mut g = game(
-        board(&[WILD_RICOCHET, SHUNT], 2)
+        board(&[WILD_RICOCHET, SHUNT])
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Wild Ricochet", 1, 1, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -531,7 +528,6 @@ fn redirect_evaluates_control_relative_to_the_affected_spell() {
     let mut g = game(
         Board::new(catalog, "retarget-affected-controller")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Return a creature you control", 0, 0, true)
             .permanent_or_hand("Redirect", 1, 1, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -565,7 +561,7 @@ fn ward_uses_the_affected_spell_controller_for_both_match_and_payment() {
     for opposing_spell in [false, true] {
         let guard_owner = if opposing_spell { 1 } else { 0 };
         let mut g = game(
-            board(&[REDIRECT, GUARD], 2)
+            board(&[REDIRECT, GUARD])
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Redirect", 1, 1, true)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -615,7 +611,7 @@ fn ward_uses_the_affected_spell_controller_for_both_match_and_payment() {
 #[test]
 fn redirect_can_choose_a_newer_stack_spell_and_never_offers_the_spell_it_changes() {
     let mut g = game(
-        board(&[REDIRECT, COUNTERSPELL, THINK_TWICE], 2)
+        board(&[REDIRECT, COUNTERSPELL, THINK_TWICE])
             .permanent_or_hand("Think Twice", 0, 0, true)
             .permanent_or_hand("Counterspell", 1, 1, true)
             .permanent_or_hand("Think Twice", 0, 0, true)
@@ -669,7 +665,7 @@ fn redirect_can_choose_a_newer_stack_spell_and_never_offers_the_spell_it_changes
 #[test]
 fn redirect_switches_the_target_branch_of_unsubstantiate() {
     let mut g = game(
-        board(&[REDIRECT, UNSUBSTANTIATE, THINK_TWICE], 2)
+        board(&[REDIRECT, UNSUBSTANTIATE, THINK_TWICE])
             .permanent_or_hand("Think Twice", 0, 0, true)
             .permanent_or_hand("Unsubstantiate", 1, 1, true)
             .permanent_or_hand("Redirect", 0, 0, true)
@@ -748,7 +744,6 @@ fn cast_trigger_copies_the_updated_target_while_live_or_from_last_known_informat
     let mut g = game(
         Board::new(catalog, "cast-copy-target-version")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Cast-copy witness", 0, 0, true)
             .permanent_or_hand("Redirect", 1, 1, true)
             .permanent_or_hand("Counterspell", 1, 1, true)
@@ -817,7 +812,7 @@ fn cast_trigger_copies_the_updated_target_while_live_or_from_last_known_informat
 #[test]
 fn redirect_keeps_an_unprojectable_old_target_without_offering_it() {
     let mut g = game(
-        board(&[REDIRECT, WICKED_PACT], 3)
+        board(&[REDIRECT, WICKED_PACT])
             .permanent_or_hand("Wicked Pact", 0, 0, true)
             .permanent_or_hand("Redirect", 1, 1, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -867,7 +862,7 @@ fn redirect_keeps_an_unprojectable_old_target_without_offering_it() {
 #[test]
 fn redirect_preserves_existing_ward_and_creates_one_new_occurrence_on_return() {
     let mut g = game(
-        board(&[REDIRECT, GUARD], 2)
+        board(&[REDIRECT, GUARD])
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Redirect", 1, 1, true)
             .permanent_or_hand("Redirect", 1, 1, true)

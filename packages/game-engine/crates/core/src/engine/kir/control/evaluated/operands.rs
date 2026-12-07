@@ -1296,13 +1296,7 @@ fn evaluated_amount(
             of: Ref::CostResult {
                 role: StepRole::Amount,
             },
-        } => {
-            txn.entry(frame.stack_id)?
-                .sacrificed
-                .as_ref()
-                .ok_or("missing sacrifice cost result")?;
-            Quantity::from(1)
-        }
+        } => txn.entry(frame.stack_id)?.paid_cost_amount()?,
         Amount::Count {
             set:
                 SetExpr::Result {

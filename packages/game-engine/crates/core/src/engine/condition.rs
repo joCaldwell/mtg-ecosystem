@@ -15,7 +15,8 @@
 //! | Static | `static_amount` / `static_count` (type-layer facts) and public life totals |
 //! | Resolution | `control_amount` / `control_objects` (the resolving frame) |
 //! | Entry | `entry_amount` / `entry_count` and public life totals before the move |
-//! | Trigger, activation, mana `Instead` | the current-state reader below, over derived `object_facts` |
+//! | Trigger | the current-state reader and the trigger's frozen departure facts |
+//! | Activation, mana `Instead` | the current-state reader below, over derived `object_facts` |
 //! | Effect (an "as long as" duration) | the same current-state reader, with the effect's source and controller |
 //!
 //! An operand the site can't supply reads as absent. A leaf with an absent
@@ -71,6 +72,7 @@ pub(super) struct TriggerRead<'a> {
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
     pub witness: &'a TriggerEventWitness,
+    pub binding: &'a triggers::EventBinding,
     pub stage: TriggerStage,
 }
 
@@ -300,6 +302,19 @@ impl Walk<'_, '_, '_> {
             } => self
                 .value(&Bound::of_measure(measure), |walk| walk.measured(measure))?
                 .map(|observed| compare(&observed, *cmp, value)),
+            // CR 603.4, 603.10a: both checks read the same occurrence facts.
+            // Restore can verify this leaf exactly, even after history expires.
+            Cond::Satisfies {
+                object: Ref::EventObject { role },
+                filter,
+            } if let CondCtx::Trigger(read) = self.ctx => {
+                let held = read.binding.departure_facts(*role).map(|facts| {
+                    let facts = self.txn.frozen_event_fact(facts);
+                    query::matches_pred(&facts, read.controller, filter) == Tri::Yes
+                });
+                self.departure_value(&Bound::Flag, held.map(flag))?;
+                held
+            }
             Cond::Exists { .. }
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
@@ -368,8 +383,36 @@ impl Walk<'_, '_, '_> {
         if let Amount::Fixed { value } = amount {
             return Ok(Some(value.clone()));
         }
+        if let CondCtx::Trigger(read) = self.ctx
+            && let Amount::CountersOn {
+                object: Ref::EventObject { role },
+                counter,
+            } = amount
+        {
+            // CR 122.2, 603.10a: the binding keeps the pre-move balance;
+            // the resulting incarnation cannot answer for it.
+            let value = read
+                .binding
+                .departure_facts(*role)
+                .map(|facts| facts.counter_balance(counter.as_ref()));
+            return self.departure_value(&Bound::Count, value);
+        }
         let bound = Bound::of_amount(amount);
         self.value(&bound, |walk| walk.read_amount(amount))
+    }
+
+    /// A trigger keeps the same departure facts from collection through
+    /// resolution. The recorded read must agree with those facts on restore.
+    fn departure_value(
+        &mut self,
+        bound: &Bound<'_>,
+        expected: Option<Quantity>,
+    ) -> Result<Option<Quantity>, String> {
+        let observed = self.value(bound, |_| Ok(expected.clone()))?;
+        if observed != expected {
+            return Err("condition evidence differs from event departure facts".into());
+        }
+        Ok(observed)
     }
 
     /// The players a domain denotes, in seat order, recorded as members
@@ -445,7 +488,7 @@ impl<'a> Bound<'a> {
                         ..
                     },
             } => Self::OwnedCards(of.clone()),
-            Amount::Count { .. } => Self::Count,
+            Amount::Count { .. } | Amount::CountersOn { .. } => Self::Count,
             Amount::Distinct {
                 characteristic: DistinctCharacteristic::CardType,
                 ..
@@ -934,6 +977,26 @@ impl Walk<'_, '_, '_> {
             // CR 122.1: the counters a player has.
             Amount::PlayerCounters { player, counter } => {
                 txn.player_counter_total(self.one_player(player)?, *counter)
+            }
+            // CR 122.1, 603.4, 608.2h: at collection the event observer
+            // provides the source appearance. At resolution the invocation
+            // owns the last-known balance, refreshed on departure.
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter,
+            } if let CondCtx::Trigger(read) = self.ctx => {
+                if read.stage == TriggerStage::Resolution && txn.is_battlefield_object(read.source)
+                {
+                    return Ok(Some(
+                        txn.object_before(read.source)?
+                            .counter_balance(counter.as_ref()),
+                    ));
+                }
+                let facts = read.last_known;
+                return Ok((facts.object == read.source
+                    && facts.zone == Zone::Battlefield
+                    && facts.phased_out.is_none())
+                .then(|| facts.counter_balance(counter.as_ref())));
             }
             // CR 208.1, 208.3: total power of the matching creatures. Admission
             // requires a filter that admits only creatures (`kir/condition.rs`),

@@ -11,7 +11,7 @@
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
+//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | current-state reader for the caster | the existence of a commander they control |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
@@ -415,6 +415,25 @@ impl Checker<'_> {
                     self.player(player)?;
                     return Ok(true);
                 }
+                // CR 122.1–2, 603.4, 608.2h: both reads need a public
+                // battlefield appearance. A missing appearance is absent.
+                Amount::CountersOn { object, counter }
+                    if let CondSite::Trigger { pattern } = self.site =>
+                {
+                    require(
+                        counter.as_ref().is_none_or(super::CounterKind::admitted),
+                        "counter_kind",
+                    )?;
+                    match object {
+                        Ref::Source => require(
+                            pattern.functioning_zone() == Some(crate::FunctioningZone::Battlefield),
+                            "source_zone",
+                        )?,
+                        Ref::EventObject { role } => departure_role(pattern, *role)?,
+                        _ => return Err(unread("counter_object")),
+                    }
+                    return Ok(true);
+                }
                 Amount::History { query } => self.history(query),
                 _ => Err(unread("amount")),
             },
@@ -500,6 +519,17 @@ impl Checker<'_> {
             // match the source may have left the battlefield.
             (CondSite::Trigger { .. }, Ref::Source) => {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(true)
+            }
+            // CR 603.10a, 400.7: every branch must bind the same public
+            // departure role. Only characteristics kept for that appearance
+            // are readable, at collection and again at resolution (CR 603.4).
+            (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
+                departure_role(pattern, *role)?;
+                require(
+                    facts_pred(filter, 0, Subject::Departure),
+                    "departure_filter",
+                )?;
                 Ok(true)
             }
             // CR 611.2b, 400.7: the effect's source incarnation; absent
@@ -629,6 +659,16 @@ fn committed_cast<'a>(
     }
 }
 
+fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Result<(), KirError> {
+    require(
+        matches!(
+            role,
+            super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
+        ) && pattern.supplies_object(role),
+        "departure_role",
+    )
+}
+
 fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
     for atom in &filter.0 {
         if let Atom::ControlledBy { player } = atom {
@@ -667,6 +707,7 @@ enum Subject {
     Board,
     DurationBoard { recipient: Option<u32> },
     Source,
+    Departure,
 }
 
 /// CR 301.5, 303.4b, 611.2c: an attachment atom names a host only at the
@@ -712,8 +753,24 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             | Atom::Basic
             | Atom::NotBasic
             | Atom::Color { .. }
-            | Atom::NotColor { .. }
-            | Atom::Tapped
+            | Atom::NotColor { .. } => true,
+            Atom::AnyType { kinds } => !kinds.is_empty(),
+            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
+                crate::cast_subtype::subtype_spelling(subtype)
+            }
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+            Atom::AnyOf { alternatives } => {
+                depth < 8
+                    && alternatives.len() >= 2
+                    && alternatives
+                        .iter()
+                        .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
+            }
+            // The frozen departure domain is limited to characteristics.
+            _ if subject == Subject::Departure => false,
+            Atom::Tapped
             | Atom::Untapped
             | Atom::Attacking
             | Atom::Blocking
@@ -726,13 +783,6 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // and its last-known facts carry no names, so "named" there
             // rejects rather than reading unsatisfied.
             Atom::Named { .. } | Atom::NotNamed { .. } => subject != Subject::Source,
-            Atom::AnyType { kinds } => !kinds.is_empty(),
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
-                crate::cast_subtype::subtype_spelling(subtype)
-            }
-            Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
             // Bound by `Checker::board`.
             Atom::ControlledBy { .. } if depth == 0 && subject != Subject::Source => true,
             Atom::ControlledBy { player } => player.is_you() || designation_domain(player),
@@ -750,13 +800,6 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // Bound by `attachment_hosts`.
             Atom::AttachedTo { .. } => {
                 depth == 0 && matches!(subject, Subject::DurationBoard { .. })
-            }
-            Atom::AnyOf { alternatives } => {
-                depth < 8
-                    && alternatives.len() >= 2
-                    && alternatives
-                        .iter()
-                        .all(|p| !p.0.is_empty() && facts_pred(p, depth + 1, subject))
             }
             Atom::OwnedBy { .. }
             | Atom::SharesCreatureTypeWith { .. }

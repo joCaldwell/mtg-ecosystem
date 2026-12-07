@@ -792,6 +792,7 @@ fn control_env<'a>(
         event,
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         granted: false,
     }
 }

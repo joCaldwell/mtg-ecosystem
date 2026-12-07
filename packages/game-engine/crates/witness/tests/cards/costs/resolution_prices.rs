@@ -27,7 +27,6 @@ fn counter_board(raw: &str, name: &str, caster: u8, setup: &[&str]) -> Board {
     let mut cards = vec![(raw, Some(Tiers::EXECUTES))];
     cards.extend(setup.iter().map(|raw| (*raw, None)));
     board(&cards)
-        .seats(4)
         .permanent_or_hand("Grizzly Bears", 0, 0, true)
         .permanent_or_hand(name, caster, caster, true)
         .permanent_or_hand("Forest", 0, 0, false)

@@ -92,7 +92,6 @@ fn private_choice(viewer: PlayerExpr, hand: PlayerExpr, minimum: i64, maximum: i
 fn game(node: Node, cards: &[(&str, u8, Zone)]) -> Game {
     let mut board = Board::new(catalog(&[EXTORTION]), "cap10-4c-placements")
         .step(TurnStep::PrecombatMain)
-        .seats(4)
         .seed(SEED)
         .permanent_or_hand("Extortion", 0, 0, true);
     for _ in 0..5 {
@@ -103,7 +102,7 @@ fn game(node: Node, cards: &[(&str, u8, Zone)]) -> Game {
     }
     // The admitted catalog validates each printed program, so the program
     // under test replaces the carrier's after admission.
-    let mut prepared = board.prepare();
+    let mut prepared = board.empty_libraries().prepare();
     let catalog = std::sync::Arc::make_mut(&mut prepared.catalog);
     let carrier = catalog
         .definitions

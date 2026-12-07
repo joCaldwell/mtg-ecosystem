@@ -79,6 +79,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
             txn.continue_announcement(cast)?;
         }
         Frame::AnnounceX { cast } => txn.bind_x(cast)?,
+        Frame::AnnounceCounterRemoval { cast } => txn.bind_counter_removal(cast)?,
         Frame::CounterPlacement { .. } => txn.counter_placement_step()?,
         Frame::Priority => {
             let input = txn

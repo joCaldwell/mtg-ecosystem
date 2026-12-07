@@ -27,7 +27,7 @@ const DARING_FIENDBONDER: &str = include_str!(concat!(
     "/../../tests/fixtures/cards/0a746c49-cc44-467a-85b7-3c498559aea7.json"
 ));
 
-/// A two-seat main-phase board whose catalog adds `cards`, each compiled
+/// A main-phase board whose catalog adds `cards`, each compiled
 /// from frozen source and checked against its expected execution tiers, if given.
 fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -51,7 +51,6 @@ fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "counter-kinds")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([7; 32])
 }
 

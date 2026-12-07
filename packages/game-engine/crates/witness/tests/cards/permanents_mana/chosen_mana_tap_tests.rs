@@ -268,7 +268,6 @@ fn relic_of_legends_taps_a_legendary_creature_with_the_source_already_tapped() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     for nested in [false, true] {
         let prepared = Board::new(catalog.clone(), "relic-written-tap")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Relic of Legends", 0, 0, false)
             .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
@@ -277,6 +276,7 @@ fn relic_of_legends_taps_a_legendary_creature_with_the_source_already_tapped() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
             .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+            .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
         Driver::cast(&mut game, CardId(1));
@@ -408,6 +408,7 @@ fn citanul_stalwart_offers_each_creature_or_artifact_once() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Darksteel Myr", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     begin(&mut game, false);
@@ -462,6 +463,7 @@ fn a_written_mana_tap_can_use_its_own_summoning_sick_source() {
         with_definition(*definition, "Jaspera Sentinel", true)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
@@ -785,6 +787,7 @@ fn face_down_birchlore_is_neither_an_elf_nor_a_druid_for_written_tap_costs() {
                     .permanent_or_hand("Forest", 0, 0, false)
                     .permanent_or_hand("Forest", 0, 0, false)
                     .permanent_or_hand("Forest", 0, 0, false)
+                    .empty_libraries()
                     .prepare(),
             );
             let card = Driver::object(&g, 1);

@@ -99,14 +99,6 @@ fn the_source_lowers_as_a_mention_on_unrelated_cards() {
 /// Shapes the account or a lowerer declines stay whole-card rejections.
 #[test]
 fn unsupported_source_and_host_neighbours_reject_where_located() {
-    // "When this artifact is put into a graveyard from the battlefield, if
-    // it was a creature, return this card": the card it became is moved;
-    // the card stops at its intervening condition.
-    rejected(
-        frozen!("5d19c68d-6eb8-4b34-9f31-c26931e59670"),
-        "abilities.condition",
-        "intervening_if:is_filter",
-    );
     // "Return enchanted creature and this Aura": the host after the source
     // itself has moved in the same instruction.
     rejected(
@@ -146,9 +138,7 @@ fn game(extra: &[(&str, &str)], cards: &[(&str, u8, bool)]) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "source-host-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(3);
+    let mut board = Board::new(catalog, "source-host-witness").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }

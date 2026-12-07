@@ -100,9 +100,7 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
 }
 
 fn game_in(catalog: Catalog, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog, "granted-triggered-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog, "granted-triggered-witness").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }

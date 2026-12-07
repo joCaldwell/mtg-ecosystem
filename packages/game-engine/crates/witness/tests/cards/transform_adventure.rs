@@ -42,9 +42,7 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "transform-adventure")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "transform-adventure").step(TurnStep::PrecombatMain)
 }
 
 fn lands(mut board: Board, name: &str, count: usize) -> Board {
@@ -135,7 +133,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
     .permanent_or_hand("Boomerang", 0, 0, true)
     .permanent_or_hand("Island", 0, 0, false)
     .permanent_or_hand("Island", 0, 0, false);
-    let mut game = Game::new(board.prepare());
+    let mut game = Game::new(board.empty_libraries().prepare());
     let captive = Driver::object(&game, 0);
     let life = game.state.rules.players[1].life.clone();
     assert!(
@@ -258,6 +256,7 @@ fn transform_trigger_turns_the_permanent_over_and_the_back_face_attacks() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let farmer = Driver::object(&game, 0);
@@ -323,7 +322,6 @@ fn transform_activation_from_the_back_face_turns_it_front_up_again() {
             3,
         )
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .seats(4)
         .libraries("Island", 2)
         .prepare(),
     );
@@ -395,6 +393,7 @@ fn once_each_turn_limit_belongs_to_the_activated_face() {
         board(&[HEIR])
             .permanent_or_hand("Heir of Falkenrath", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, true)
+            .empty_libraries()
             .prepare(),
     );
     let heir = Driver::object(&game, 0);
@@ -532,6 +531,7 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
             5,
         )
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare(),
     );
     let card = Driver::object(&game, 0);
@@ -646,6 +646,7 @@ fn adventure_that_does_not_resolve_goes_to_the_graveyard() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let card = Driver::object(&game, 0);
@@ -687,6 +688,7 @@ fn adventurer_commander_casts_its_adventure_from_the_command_zone() {
             5,
         )
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare(),
     );
     let smaug = Driver::object(&game, 0);
@@ -758,6 +760,7 @@ fn two_part_snapshot_rejects_impossible_transform_and_adventure_state() {
             .permanent_or_hand("Brazen Borrower", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .card("Island", 0, 0, Zone::Exile)
+            .empty_libraries()
             .prepare(),
     );
     type Forge = fn(&mut Object);
@@ -816,6 +819,7 @@ fn transform_ability_snapshot_rejects_impossible_faces() {
             7,
         )
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .empty_libraries()
         .prepare(),
     );
     let captive = Driver::object(&game, 0);
@@ -860,16 +864,14 @@ fn delayed_trigger_keeps_the_face_that_created_it() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut setup = Board::new(catalog, "delayed-transform")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
-        .permanent_or_hand("Carrier Pigeons", 0, 0, true)
-        .libraries("Plains", 2);
+        .permanent_or_hand("Carrier Pigeons", 0, 0, true);
     for _ in 0..4 {
         setup = setup.permanent_or_hand("Plains", 0, 0, false);
     }
-    let mut game = Game::new(setup.prepare());
+    let mut game = Game::new(setup.libraries("Plains", 2).prepare());
     let card = Driver::object(&game, 0);
     Driver::action(&mut game, Action::Cast { card });
-    Driver::pay(&mut game, &[5, 6, 7, 8]);
+    Driver::pay(&mut game, &[1, 2, 3, 4]);
     // Resolve the creature spell, then its enters trigger, which creates a
     // delayed trigger for the next turn's upkeep (CR 603.7).
     settle_stack(&mut game);
@@ -926,6 +928,7 @@ fn front_face_effect_keeps_applying_after_the_permanent_transforms() {
             "Mountain",
             8,
         )
+        .empty_libraries()
         .prepare(),
     );
     let outcast = Driver::object(&game, 0);
@@ -977,7 +980,6 @@ fn pre_e2_transform_timestamp_refresh_changes_layer_order() {
     const SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
     let prepared = lands(
         board(&[ODDITY, SUBDUAL])
-            .seats(4)
             .permanent_or_hand("Ulvenwald Oddity", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Mystic Subdual", 0, 0, true),

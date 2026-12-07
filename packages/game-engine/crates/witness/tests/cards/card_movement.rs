@@ -43,7 +43,6 @@ fn board(cards: &[&str]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "r4-card-movement")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([29; 32])
 }
 
@@ -121,6 +120,7 @@ fn careful_study_draws_before_the_controller_discards() {
             .card("Island", 0, 0, Zone::Battlefield)
             .library_card("Forest", 0)
             .library_card("Swamp", 0)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
@@ -151,13 +151,13 @@ fn burglar_rat_keeps_apnap_discard_choices_private_until_the_group_moves() {
     };
     let mut first = Game::new(
         board(&[BURGLAR_RAT])
-            .seats(4)
             .card("Burglar Rat", 0, 0, hand(0))
             .card("Swamp", 0, 0, Zone::Battlefield)
             .card("Swamp", 0, 0, Zone::Battlefield)
             .card("Forest", 1, 1, hand(1))
             .card("Plains", 1, 1, hand(1))
             .card("Island", 2, 2, hand(2))
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut first, CardId(0));
@@ -215,7 +215,6 @@ fn burglar_rat_keeps_apnap_discard_choices_private_until_the_group_moves() {
 #[test]
 fn smallpox_finishes_each_group_action_before_the_next_one() {
     let mut board = board(&[SMALLPOX])
-        .seats(4)
         .permanent_or_hand("Smallpox", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false);
@@ -225,7 +224,7 @@ fn smallpox_finishes_each_group_action_before_the_next_one() {
             .permanent_or_hand("Grizzly Bears", seat, seat, false)
             .permanent_or_hand("Island", seat, seat, false);
     }
-    let mut g = Game::new(board.prepare());
+    let mut g = Game::new(board.empty_libraries().prepare());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
 
@@ -295,6 +294,7 @@ fn hymn_discards_two_random_distinct_cards_and_replays() {
             .card("Forest", 1, 1, hand)
             .card("Island", 1, 1, hand)
             .card("Plains", 1, 1, hand)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
@@ -329,6 +329,7 @@ fn gorging_vulture_counts_creatures_actually_milled_from_a_short_library() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .library_card("Forest", 0)
             .library_card("Grizzly Bears", 0)
+            .empty_libraries()
             .prepare(),
     );
     let life = g.state.rules.players[0].life.clone();
@@ -373,7 +374,6 @@ fn gorging_vulture_counts_creatures_actually_milled_from_a_short_library() {
 fn sibsig_host_mills_each_players_own_library() {
     let mut g = Game::new(
         board(&[SIBSIG_HOST])
-            .seats(4)
             .permanent_or_hand("Sibsig Host", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
@@ -383,6 +383,7 @@ fn sibsig_host_mills_each_players_own_library() {
             .library_card("Forest", 0)
             .library_card("Plains", 1)
             .library_card("Island", 2)
+            .empty_libraries()
             .prepare(),
     );
     g.actual_journal = Some(Box::default());
@@ -431,7 +432,7 @@ fn wheel_of_fortune_discards_the_whole_hand_without_a_choice() {
         .card("Plains", 0, 0, hand(0))
         .card("Forest", 1, 1, hand(1))
         .card("Island", 1, 1, hand(1));
-    for seat in 0..2 {
+    for seat in 0..4 {
         for _ in 0..7 {
             setup = setup.library_card("Swamp", seat);
         }
@@ -461,6 +462,7 @@ fn reckless_handling_reads_the_type_actually_discarded_this_way() {
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .card(card, 0, 0, hand)
+                .empty_libraries()
                 .prepare(),
         );
         let mut expected = g.state.rules.players[1].life.clone();
@@ -485,6 +487,7 @@ fn eternal_witness_announces_one_target_then_offers_the_return() {
         .permanent_or_hand("Forest", 0, 0, false)
         .card("Grizzly Bears", 0, 0, graveyard)
         .card("Island", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
+        .empty_libraries()
         .prepare();
     for flag in [Flag::Decline, Flag::Accept] {
         let mut g = Game::new(prepared.clone());
@@ -524,6 +527,7 @@ fn archaeomancer_targets_either_spell_type_from_its_own_graveyard() {
             .card("Unsummon", 0, 0, graveyard)
             .card("Disentomb", 0, 0, graveyard)
             .card("Grizzly Bears", 0, 0, graveyard)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
@@ -557,7 +561,7 @@ fn graveyard_creature_can_enter_untapped_from_a_spell_or_tapped_from_an_ability(
         for _ in &lands {
             setup = setup.permanent_or_hand(land, 0, 0, false);
         }
-        let mut g = Game::new(setup.prepare());
+        let mut g = Game::new(setup.empty_libraries().prepare());
         if tapped {
             let object = Driver::object(&g, 0);
             Driver::action(
@@ -597,6 +601,7 @@ fn index_looks_privately_orders_a_short_prefix_and_rejects_forged_state() {
             .library_card("Plains", 0)
             .library_card("Swamp", 0)
             .library_card("Forest", 0)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
@@ -666,6 +671,7 @@ fn top_search_shuffles_the_remainder_and_reveals_only_when_printed() {
                 .library_card("Island", 0)
                 .library_card("Grizzly Bears", 0)
                 .library_card("Swamp", 0)
+                .empty_libraries()
                 .prepare(),
             TraceMode::Detailed,
         );
@@ -762,6 +768,7 @@ fn ponder_orders_its_top_cards_before_the_optional_shuffle() {
             .library_card("Swamp", 0)
             .library_card("Island", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
@@ -808,9 +815,7 @@ fn syphon_mind_draws_for_each_card_the_other_players_discarded() {
     let graveyard = |seat| Zone::Graveyard {
         owner: PlayerId(seat),
     };
-    let mut setup = board(&[SYPHON_MIND])
-        .seats(4)
-        .card("Syphon Mind", 0, 0, hand(0));
+    let mut setup = board(&[SYPHON_MIND]).card("Syphon Mind", 0, 0, hand(0));
     for _ in 0..4 {
         setup = setup.card("Swamp", 0, 0, Zone::Battlefield);
     }
@@ -822,6 +827,7 @@ fn syphon_mind_draws_for_each_card_the_other_players_discarded() {
             .library_card("Forest", 0)
             .library_card("Plains", 0)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut first, CardId(0));
@@ -872,7 +878,6 @@ fn grave_pact_makes_each_other_player_sacrifice_a_creature_of_their_choice() {
     };
     let mut first = Game::new(
         board(&[GRAVE_PACT])
-            .seats(3)
             .card("Grave Pact", 0, 0, Zone::Battlefield)
             .card("Grizzly Bears", 0, 0, Zone::Battlefield)
             .card("Llanowar Elves", 0, 0, Zone::Battlefield)
@@ -881,6 +886,7 @@ fn grave_pact_makes_each_other_player_sacrifice_a_creature_of_their_choice() {
             .card("Grizzly Bears", 1, 1, Zone::Battlefield)
             .card("Llanowar Elves", 1, 1, Zone::Battlefield)
             .card("Grizzly Bears", 2, 2, Zone::Battlefield)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut first, CardId(3));
@@ -940,6 +946,7 @@ fn gerrards_verdict_gains_three_for_each_land_card_discarded() {
             .card("Forest", 1, 1, hand)
             .card("Grizzly Bears", 1, 1, hand)
             .card("Island", 1, 1, hand)
+            .empty_libraries()
             .prepare(),
     );
     let life = g.state.rules.players[0].life.clone();

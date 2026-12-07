@@ -106,6 +106,7 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
         .card("Darksteel Relic", 0, 0, hand(0))
         .card("Sol Ring", 0, 0, hand(0))
         .card("Forest", 0, 0, Zone::Battlefield)
+        .empty_libraries()
         .prepare(),
     );
 
@@ -234,6 +235,7 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
             .card("Grizzly Bears", 0, 0, hand(0))
             .card("Forest", 0, 0, Zone::Battlefield)
             .card("Forest", 0, 0, Zone::Battlefield)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(2));
@@ -264,6 +266,7 @@ fn static_extra_land_plays_use_the_live_allowance() {
         .card("Forest", 0, 0, hand(0))
         .card("Forest", 0, 0, hand(0))
         .card("Forest", 0, 0, hand(0))
+        .empty_libraries()
         .prepare(),
     );
     for card in [1, 2] {
@@ -338,6 +341,7 @@ fn static_combat_restrictions_override_attack_requirements() {
         .step(TurnStep::BeginningCombat)
         .card("Grizzly Bears", 0, 0, Zone::Battlefield)
         .card("Isamaru, Hound of Konda", 0, 0, Zone::Battlefield)
+        .empty_libraries()
         .prepare(),
     );
     pass_round(&mut game);
@@ -404,6 +408,7 @@ fn static_type_changes_feed_layer_six_and_flash_permission_respects_caster() {
         .card("Forest", 0, 0, Zone::Battlefield)
         .card("Forest", 0, 0, Zone::Battlefield)
         .card("Grizzly Bears", 1, 1, hand(1))
+        .empty_libraries()
         .prepare(),
     );
     assert!(!characteristics(&game, 1).has_type(CardKind::Artifact));
@@ -454,6 +459,7 @@ fn static_combat_prohibition_applies_to_each_matching_attacker() {
         .card("Darksteel Relic", 0, 0, Zone::Battlefield)
         .card("Grizzly Bears", 0, 0, Zone::Battlefield)
         .card("Grizzly Bears", 1, 1, Zone::Battlefield)
+        .empty_libraries()
         .prepare(),
     );
     pass_round(&mut game);

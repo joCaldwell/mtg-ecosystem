@@ -165,7 +165,6 @@ fn object_events_owner_departure_triggers_for_each_permanent() {
     let mut g = Game::with_trace(
         prepare(
             board(&[SHREDDER], TurnStep::PrecombatMain)
-                .seats(3)
                 .permanent_or_hand("Super Shredder", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
                 .permanent_or_hand("Forest", 1, 1, false)

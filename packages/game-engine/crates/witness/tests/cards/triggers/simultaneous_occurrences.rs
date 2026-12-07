@@ -22,9 +22,7 @@ fn board_with_replacements(definitions: Vec<Definition>, step: TurnStep) -> Boar
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "trigger-occurrence-witness")
-        .step(step)
-        .seats(2)
+    Board::new(catalog, "trigger-occurrence-witness").step(step)
 }
 
 fn witnessed_gain(witness: &TriggerEventWitness) -> (Quantity, &mtg_core::EventId) {
@@ -750,7 +748,6 @@ fn cor14_private_library_amounts_order_public_trigger_options() {
     ] {
         let mut g = Game::new(prepare(
             board_with_replacements(definitions.clone(), TurnStep::PrecombatMain)
-                .seats(3)
                 .permanent_or_hand("Nourish", 0, 0, true)
                 .permanent_or_hand("Forest", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
@@ -868,7 +865,6 @@ fn cor14_combat_amount_is_known_when_life_cannot_change() {
     observer.capabilities = observer.requirements();
     let mut game = Game::new(prepare(
         board_with_replacements(definitions, TurnStep::BeginningCombat)
-            .seats(3)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
             .permanent_or_hand("Platinum Emperion", 1, 1, false)
@@ -931,7 +927,6 @@ fn cor14_two_deaths_keep_the_disclosed_former_handles() {
     artist.source_labels = None;
     artist.capabilities = artist.requirements();
     let mut board = board_with_replacements(definitions, TurnStep::PrecombatMain)
-        .seats(3)
         .permanent_or_hand("Day of Judgment", 0, 0, true)
         .permanent_or_hand("Blood Artist", 1, 1, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);

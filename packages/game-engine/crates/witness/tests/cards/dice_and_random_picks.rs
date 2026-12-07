@@ -55,7 +55,6 @@ fn board(seed: u8, step: TurnStep) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "dice-and-random-picks")
         .step(step)
-        .seats(2)
         .seed([seed; 32])
 }
 

@@ -35,7 +35,6 @@ fn board(definitions: impl IntoIterator<Item = Definition>) -> Board {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "player-condition-bindings")
-        .seats(4)
         .step(TurnStep::PrecombatMain)
         .seed([18; 32])
 }
@@ -119,7 +118,7 @@ fn gift_compares_one_live_opponents_lands_to_yours() {
         }
         let hand = Zone::Hand { owner: PlayerId(0) };
         let plains_id = 5 + lands;
-        let mut g = Game::new(b.library_card("Plains", 0).prepare());
+        let mut g = Game::new(b.library_card("Plains", 0).empty_libraries().prepare());
         let plains = Driver::object(&g, plains_id);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2]);
@@ -154,6 +153,7 @@ fn entry_and_static_life_reads_use_the_eligible_live_players() {
                 .permanent_or_hand("Lightning Bolt", 0, 0, true)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .life(PlayerId(low), life.into())
+                .empty_libraries()
                 .prepare(),
         );
         if departs {
@@ -249,6 +249,7 @@ fn resolution_compares_the_active_player_with_the_announced_player() {
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .life(PlayerId(0), 20.into())
+                .empty_libraries()
                 .prepare(),
         );
         advance_from_end_step(&mut g, PlayerId(1));
@@ -307,6 +308,7 @@ fn sudden_impact_reads_the_announced_players_current_hand() {
                 .permanent_or_hand("Island", 2, 2, true)
                 .permanent_or_hand("Forest", 3, 3, true)
                 .life(target, 20.into())
+                .empty_libraries()
                 .prepare(),
         );
         Driver::cast(&mut g, CardId(0));
@@ -354,7 +356,7 @@ fn iron_maiden_reads_the_opponents_hand_in_arithmetic() {
         for _ in 0..cards {
             b = b.permanent_or_hand("Forest", 1, 1, true);
         }
-        let mut g = Game::new(b.prepare());
+        let mut g = Game::new(b.empty_libraries().prepare());
         advance_from_end_step(&mut g, PlayerId(1));
         resolve(&mut g, no_choice);
         assert_eq!(g.state.rules.players[1].life, life.into());
@@ -454,6 +456,7 @@ fn a_named_graveyard_counts_the_cards_after_the_mill() {
             .library_card("Forest", 2)
             .library_card("Lightning Bolt", 2)
             .life(PlayerId(0), 20.into())
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));

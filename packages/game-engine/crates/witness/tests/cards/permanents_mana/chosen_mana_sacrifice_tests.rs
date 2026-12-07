@@ -157,7 +157,6 @@ fn tower_and_treasure_reverse_as_one_set_and_restore_priority_passes() {
     const ARTIST: &str = frozen!("310f141c-7f37-4729-aed6-dd9c09db448d");
     for face_down in [false, true] {
         let board = cohort_board(&[TOWER, DRAGON, ISAMARU, AINOK, ARTIST])
-            .seats(2)
             .permanent_or_hand("Phyrexian Tower", 0, 0, false)
             .permanent_or_hand("Rapacious Dragon", 0, 0, true)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)

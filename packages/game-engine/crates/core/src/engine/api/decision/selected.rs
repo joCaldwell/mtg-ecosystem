@@ -199,6 +199,13 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     {
         return Err("activation cost order offer changed".into());
     }
+    // CR 601.2b, 602.2b: keep the payable range offered by this announcement.
+    // Rebuilding the offer checks the invocation and its source incarnation.
+    if matches!(&txn.state.rules.frame, Frame::AnnounceCounterRemoval { .. })
+        && (!unchanged || original.id != pending.decision_id)
+    {
+        return Err("counter removal offer changed".into());
+    }
     // CR 608.2d, 800.4a: require the full public offer for a resolution
     // object choice. A departure that changes the offer discards the
     // accepted input and gives the chooser a fresh decision.

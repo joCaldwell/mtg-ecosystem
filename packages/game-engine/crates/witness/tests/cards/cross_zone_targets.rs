@@ -40,9 +40,7 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "cross-zone-targets")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "cross-zone-targets").step(TurnStep::PrecombatMain)
 }
 
 fn lands(mut board: Board, seat: u8, names: &[&str]) -> Board {

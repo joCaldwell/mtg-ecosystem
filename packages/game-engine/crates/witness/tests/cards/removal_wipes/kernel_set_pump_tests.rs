@@ -21,7 +21,6 @@ fn resolve(record: &str, name: &str) -> Game {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut board = Board::new(catalog, "board-set-pump-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand(name, 0, 0, true)
         .permanent_or_hand("Leonin Snarecaster", 0, 0, false)
         .permanent_or_hand("Leonin Snarecaster", 1, 1, false)

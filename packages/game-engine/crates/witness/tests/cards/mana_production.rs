@@ -29,9 +29,7 @@ fn board(raw: &str, name: &str) -> Board {
 }
 
 fn board_with(records: &[&str]) -> Board {
-    Board::new(catalog_with(records), "mana-production")
-        .seats(2)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog_with(records), "mana-production").step(TurnStep::PrecombatMain)
 }
 
 fn catalog_with(records: &[&str]) -> Catalog {
@@ -845,7 +843,6 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             signet.capabilities = signet.requirements();
             let mut game = Game::with_trace(
                 Board::new(catalog, "mana-production-reversal")
-                    .seats(2)
                     .step(TurnStep::PrecombatMain)
                     .permanent_or_hand("Wild Growth", 0, 0, true)
                     .permanent_or_hand("Forest", 0, 0, false)

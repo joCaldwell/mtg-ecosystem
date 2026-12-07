@@ -143,6 +143,7 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
             .library_card("Sol Ring", 0)
             .library_card(hidden, 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let original = library(&g, 0);
@@ -203,6 +204,7 @@ fn satyr_wayfinder_trigger_takes_a_land_from_the_public_prefix() {
         .library_card("Plains", 0)
         .library_card("Swamp", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let original = library(&g, 0);
@@ -257,7 +259,6 @@ fn otherwise_game(creature: &str, top: Option<&str>) -> Game {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut board = Board::new(catalog, "top-card-otherwise")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
         .permanent_or_hand(creature, 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -266,7 +267,7 @@ fn otherwise_game(creature: &str, top: Option<&str>) -> Game {
         board = board.library_card(top, 0);
     }
     let mut g = Game::with_trace(
-        board.library_card("Forest", 1).prepare(),
+        board.library_card("Forest", 1).empty_libraries().prepare(),
         TraceMode::Detailed,
     );
     Driver::cast(&mut g, CardId(0));

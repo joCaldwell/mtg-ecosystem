@@ -42,6 +42,9 @@ pub struct Env<'a> {
     /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
     /// object, which `Ref::CostResult` reads.
     pub single_cost_object: bool,
+    /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
+    /// counter removal that records the amount paid.
+    pub chosen_counter_removal: bool,
     /// CR 107.3: the object has {X} in its cost.
     pub announced_x: bool,
     /// CR 113.10a, 201.5a: the program is an activated ability a static
@@ -431,6 +434,7 @@ fn scan_env() -> Env<'static> {
         event: None,
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     }
 }
 
@@ -908,7 +912,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             // information once it has left (CR 608.2h). A trigger pays no
             // cost.
             Ref::CostResult { role } => {
-                if self.env.context == Context::Triggered || !self.env.single_cost_object {
+                let removal_amount = *role == StepRole::Amount
+                    && self.env.context == Context::Activated
+                    && !self.env.granted
+                    && self.env.chosen_counter_removal
+                    && !self.env.single_cost_object;
+                if !removal_amount
+                    && (self.env.context == Context::Triggered
+                        || !self.env.single_cost_object
+                        || self.env.chosen_counter_removal)
+                {
                     return scope("invocation cost records no single object");
                 }
                 match role {
@@ -3313,6 +3326,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             event,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         };
         let mut used = BTreeSet::new();
         for child in children {

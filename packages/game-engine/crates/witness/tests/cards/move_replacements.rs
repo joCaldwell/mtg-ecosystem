@@ -43,9 +43,7 @@ fn board_with(records: &[&str], customize: impl FnOnce(&mut Catalog)) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "cap21-move")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "cap21-move").step(TurnStep::PrecombatMain)
 }
 
 fn next(g: &mut Game, quantum: u64, leave_stack: bool) -> Decision<Rules> {
@@ -157,6 +155,7 @@ fn mill_and_surveil_share_the_source_appearance_in_a_simultaneous_wave() {
                     .permanent_or_hand("Rest in Peace", 0, 0, false)
                     .library_card("Sol Ring", 1)
                     .library_card("Grizzly Bears", 1)
+                    .empty_libraries()
                     .prepare(),
             );
             let rip = Driver::object(&g, 0);
@@ -226,6 +225,7 @@ fn redirected_mill_keeps_hidden_positions_private_and_retains_lineage() {
                 .permanent_or_hand("Rest in Peace", 0, 0, false)
                 .library_card(library[0], 1)
                 .library_card(library[1], 1)
+                .empty_libraries()
                 .prepare(),
         );
         let cards = game.library_prefix(P1, &2.into()).unwrap();
@@ -547,6 +547,7 @@ fn two_printed_filters_apply_to_different_parts_of_one_wave() {
             .permanent_or_hand("Sol Ring", 1, 1, false)
             .permanent_or_hand("Sol Ring", 1, 1, true)
             .permanent_or_hand("Lightning Bolt", 1, 1, true)
+            .empty_libraries()
             .prepare(),
     );
     let p1 = Zone::Graveyard { owner: P1 };
@@ -615,6 +616,7 @@ fn a_noncreature_replacement_source_with_no_abilities_cannot_redirect() {
         .permanent_or_hand("Humility", 0, 0, false)
         .permanent_or_hand("Rest in Peace", 0, 0, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
+        .empty_libraries()
         .prepare(),
     );
     let ring = Driver::object(&g, 2);

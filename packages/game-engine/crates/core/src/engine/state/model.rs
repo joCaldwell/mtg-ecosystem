@@ -347,6 +347,8 @@ pub struct StackInstance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) counter_removal: Option<CounterRemoval>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sacrificed: Option<ObjectBefore>,
@@ -403,7 +405,25 @@ pub struct StackInstance {
     pub(in crate::engine) play_permission: Option<casting::PlayPermissionId>,
 }
 
+/// CR 601.2b/h, 602.2b: the activation binds its count before targets and
+/// retains the positive payment's actual source before-fact at settlement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::engine) struct CounterRemoval {
+    pub count: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid: Option<ObjectBefore>,
+}
+
 impl StackInstance {
+    pub(in crate::engine) fn paid_cost_amount(&self) -> Result<Quantity, String> {
+        match (&self.sacrificed, &self.counter_removal) {
+            (Some(_), None) => Ok(Quantity::from(1)),
+            (None, Some(removal)) if self.paid.is_some() => Ok(removal.count.clone()),
+            _ => Err("invocation has no single paid cost amount".into()),
+        }
+    }
+
     pub(in crate::engine) fn uses_printed_graveyard_route(&self) -> bool {
         matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_none()
     }
@@ -416,7 +436,10 @@ impl StackInstance {
     /// A triggered ability's intervening-condition bindings (CR 603.4).
     pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
         let StackKind::Triggered {
-            ability, witness, ..
+            ability,
+            witness,
+            binding,
+            ..
         } = &self.kind
         else {
             return None;
@@ -428,6 +451,7 @@ impl StackInstance {
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness,
+            binding,
         })
     }
 }

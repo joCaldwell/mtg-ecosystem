@@ -1084,7 +1084,6 @@ mod tests {
         for (payment, expected_colorless) in [(None, 0), (Some(1), 0), (Some(2), 1)] {
             let mut game = Game::new(
                 Board::new(FixtureCatalog::Witness.get().clone(), "exact-cast-history")
-                    .seats(2)
                     .step(TurnStep::PrecombatMain)
                     .permanent_or_hand("Sol Ring", 0, 0, true)
                     .permanent_or_hand("Forest", 0, 0, false)
@@ -1168,7 +1167,6 @@ mod tests {
                 FixtureCatalog::Witness.get().clone(),
                 "combat-window-history",
             )
-            .seats(2)
             .step(TurnStep::BeginningCombat)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)

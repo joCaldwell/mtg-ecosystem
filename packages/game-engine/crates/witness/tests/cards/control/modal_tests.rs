@@ -25,7 +25,7 @@ const THORINS_LAST_STAND: &str = record!("3c4da169-1e50-4790-abdc-214e7b8a2ad5")
 const FAREWELL: &str = record!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
 const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
 
-/// A two-seat main-phase board whose catalog adds the frozen modal `cards`.
+/// A main-phase board whose catalog adds the frozen modal `cards`.
 /// Each must lower with a modal declaration and earn `Executes` only.
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -41,9 +41,7 @@ fn board(cards: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-modal-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "r4-modal-witness").step(TurnStep::PrecombatMain)
 }
 
 /// State validation and an exact snapshot round trip.
@@ -569,7 +567,6 @@ fn march_of_the_drowned_requires_the_full_target_group() {
     for count in 1..=2 {
         let mut b = Board::new(catalog.clone(), "march-of-the-drowned-witness")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("March of the Drowned", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false);
         for _ in 0..count {

@@ -33,7 +33,7 @@ fn board(step: TurnStep) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "repeat-process").step(step).seats(2)
+    Board::new(catalog, "repeat-process").step(step)
 }
 
 fn checked(g: &Game) {
@@ -78,7 +78,7 @@ fn surge(library: &[&str], mode: TraceMode) -> Game {
     for name in library {
         board = board.library_card(name, 0);
     }
-    let prepared = board.library_card("Island", 1).prepare();
+    let prepared = board.library_card("Island", 1).empty_libraries().prepare();
     let mut g = Game::with_trace(prepared, mode);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &(1..=10).collect::<Vec<_>>());

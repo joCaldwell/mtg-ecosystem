@@ -38,11 +38,11 @@ fn target_opponent(g: &mut Game) {
 fn magmaw_sacrifices_a_nonland_permanent() {
     let mut g = Game::new(
         board(&[(MAGMAW, Some(Tiers::EXECUTES))])
-            .seats(3)
             .permanent_or_hand("Magmaw", 0, 0, false)
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Glorious Anthem", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     let source = Driver::object(&g, 0);
@@ -124,6 +124,7 @@ fn heartfire_sacrifices_a_creature_or_planeswalker() {
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Chandra, Novice Pyromancer", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let bears = Driver::object(&g, 3);
@@ -211,6 +212,7 @@ fn ooze_garden_clause_only_excludes_oozes_from_the_cost() {
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Acidic Slime", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let source = Driver::object(&g, 0);

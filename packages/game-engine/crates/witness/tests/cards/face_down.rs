@@ -44,9 +44,7 @@ fn board() -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "face-down")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "face-down").step(TurnStep::PrecombatMain)
 }
 
 fn lands(mut board: Board, name: &str, count: usize) -> Board {
@@ -173,6 +171,7 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
             "Forest",
             8,
         )
+        .empty_libraries()
         .prepare(),
     );
     let hermit = Driver::object(&game, 0);
@@ -266,6 +265,7 @@ fn opponents_see_the_same_view_for_two_different_face_down_cards() {
                 "Forest",
                 8,
             )
+            .empty_libraries()
             .prepare(),
         );
         let card = Driver::object(&game, 0);
@@ -297,6 +297,7 @@ fn decision_labels_hide_either_face_down_counterspell_target() {
                 "Forest",
                 3,
             )
+            .empty_libraries()
             .prepare(),
         );
         let card = Driver::object(&game, 0);
@@ -358,6 +359,7 @@ fn decision_labels_name_only_the_identified_object_targets() {
             "Forest",
             3,
         )
+        .empty_libraries()
         .prepare(),
     );
     let card = Driver::object(&game, 0);
@@ -401,6 +403,7 @@ fn turning_face_up_is_a_special_action_that_triggers_and_keeps_the_object() {
             "Forest",
             8,
         )
+        .empty_libraries()
         .prepare(),
     );
     let hermit = cast_face_down(&mut game);
@@ -491,6 +494,7 @@ fn an_unpaid_morph_cost_abandons_the_special_action() {
             "Forest",
             4,
         )
+        .empty_libraries()
         .prepare(),
     );
     let hermit = cast_face_down(&mut game);
@@ -516,6 +520,7 @@ fn megamorph_turns_face_up_with_a_counter_and_its_trigger_targets() {
             "Forest",
             6,
         )
+        .empty_libraries()
         .prepare(),
     );
     let ainok = cast_face_down(&mut game);
@@ -555,6 +560,7 @@ fn subdue_reads_mana_value_after_the_target_turns_face_up() {
             "Forest",
             7,
         )
+        .empty_libraries()
         .prepare(),
     );
     let ainok = cast_face_down(&mut game);
@@ -594,6 +600,7 @@ fn a_face_down_permanent_is_revealed_as_it_leaves_the_battlefield() {
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Lightning Bolt", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
+        .empty_libraries()
         .prepare(),
     );
     let face_down = cast_face_down(&mut game);
@@ -652,6 +659,7 @@ fn a_land_with_morph_is_cast_as_a_creature_and_turns_face_up_into_a_land() {
             "Forest",
             5,
         )
+        .empty_libraries()
         .prepare(),
     );
     let decision = Driver::request(&mut game, u64::MAX);
@@ -685,6 +693,7 @@ fn a_face_down_legend_has_no_face_up_abilities_or_supertypes() {
             "Mountain",
             9,
         )
+        .empty_libraries()
         .prepare(),
     );
     let akroma = cast_face_down(&mut game);
@@ -718,6 +727,7 @@ fn snapshots_reject_impossible_face_down_objects() {
             "Forest",
             5,
         )
+        .empty_libraries()
         .prepare(),
     );
     let hermit = cast_face_down(&mut game);
@@ -772,6 +782,7 @@ fn a_land_turned_face_up_while_attacking_is_removed_from_combat() {
             "Forest",
             2,
         )
+        .empty_libraries()
         .prepare(),
     );
     // A face-down Cavern that has been under its controller's control since
@@ -837,6 +848,7 @@ fn a_reversed_face_down_cast_returns_the_card_unrevealed() {
             "Forest",
             2,
         )
+        .empty_libraries()
         .prepare(),
     );
     let before = view(&game, 1);
@@ -865,6 +877,7 @@ fn a_face_down_card_has_no_characteristic_defining_power_and_toughness() {
         )
         .permanent_or_hand("Azure Mage", 1, 1, false)
         .permanent_or_hand("Temporal Adept", 1, 1, false)
+        .empty_libraries()
         .prepare(),
     );
     // CR 708.2, 604.3: face down it has no ability defining its P/T.
@@ -895,6 +908,7 @@ fn an_opponents_target_decision_does_not_order_face_down_cards_by_identity() {
             )
             .permanent_or_hand("Unsummon", 1, 1, true)
             .permanent_or_hand("Island", 1, 1, false)
+            .empty_libraries()
             .prepare(),
         );
         for (card, lands) in order.into_iter().zip([[2, 3, 4], [5, 6, 7]]) {
@@ -925,12 +939,12 @@ fn a_departing_player_reveals_their_face_down_cards() {
     let mut game = Game::new(
         lands(
             board()
-                .seats(3)
                 .permanent_or_hand("Thelonite Hermit", 0, 0, true)
                 .permanent_or_hand("Ainok Survivalist", 0, 0, true),
             "Forest",
             6,
         )
+        .empty_libraries()
         .prepare(),
     );
     for (card, lands) in [(0, [2, 3, 4]), (1, [5, 6, 7])] {
@@ -985,6 +999,7 @@ fn a_counter_on_a_face_down_land_survives_turning_face_up_and_recovers() {
             "Forest",
             6,
         )
+        .empty_libraries()
         .prepare(),
     );
     let cavern = cast_face_down(&mut game);
@@ -1018,7 +1033,7 @@ fn the_simulator_casts_face_down_only_at_the_quoted_cost() {
         if taxed {
             board = board.permanent_or_hand("Sphere of Resistance", 1, 1, false);
         }
-        let mut game = Game::new(board.prepare());
+        let mut game = Game::new(board.empty_libraries().prepare());
         Driver::request(&mut game, u64::MAX);
         let o = view(&game, 0);
         let d = o.decision.as_ref().unwrap();
@@ -1116,6 +1131,7 @@ fn a_commander_is_cast_face_down_only_from_the_command_zone() {
                 "Mountain",
                 3,
             )
+            .empty_libraries()
             .prepare(),
         );
         let akroma = Driver::object(&game, 0);

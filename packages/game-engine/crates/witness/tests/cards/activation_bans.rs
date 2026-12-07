@@ -71,9 +71,7 @@ fn catalog() -> Catalog {
 
 /// Seat 0's main phase; each entry is (name, controller, in hand).
 fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "activation-bans")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog(), "activation-bans").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -412,7 +410,6 @@ fn bans_leave_hand_and_graveyard_abilities_alone() {
     let mut g = Game::new(
         Board::new(catalog(), "activation-bans")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .card("Dregscape Zombie", 0, 0, Zone::Graveyard { owner: P0 })
             .permanent_or_hand("Cursed Totem", 1, 1, false)
             .permanent_or_hand("Swamp", 0, 0, false)

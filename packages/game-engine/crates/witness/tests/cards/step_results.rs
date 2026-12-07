@@ -85,7 +85,6 @@ fn board(records: &[&str]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "s1d2-step-results")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([7; 32])
 }
 

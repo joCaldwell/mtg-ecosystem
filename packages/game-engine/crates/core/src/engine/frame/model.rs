@@ -102,6 +102,9 @@ pub enum Frame {
     AnnounceX {
         cast: Casting,
     },
+    AnnounceCounterRemoval {
+        cast: Casting,
+    },
     HybridCost {
         cast: Casting,
     },

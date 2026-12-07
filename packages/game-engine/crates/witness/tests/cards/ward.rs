@@ -41,7 +41,7 @@ fn rejected(raw: &str) -> String {
     format!("{:?}", mtg_witness::compile_pinned(raw))
 }
 
-fn board(seats: u8) -> Board {
+fn board() -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog
         .definitions
@@ -50,9 +50,7 @@ fn board(seats: u8) -> Board {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    Board::new(catalog, "r5-ward-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats)
+    Board::new(catalog, "r5-ward-witness").step(TurnStep::PrecombatMain)
 }
 
 fn game(b: Board) -> Game {
@@ -212,7 +210,7 @@ fn ward_lowers_to_a_targeting_trigger_with_its_printed_payment() {
 fn ward_counters_an_opponents_spell_unless_its_controller_pays() {
     for pay in [false, true] {
         let mut g = game(
-            board(2)
+            board()
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
@@ -240,7 +238,7 @@ fn ward_counters_an_opponents_spell_unless_its_controller_pays() {
 #[test]
 fn ward_ignores_its_controllers_own_spell() {
     let mut g = game(
-        board(2)
+        board()
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Tomakul Honor Guard", 0, 0, false),
@@ -259,7 +257,7 @@ fn ward_ignores_its_controllers_own_spell() {
 fn ward_counters_an_activated_ability_unless_life_is_paid() {
     for pay in [false, true] {
         let mut g = game(
-            board(2)
+            board()
                 .permanent_or_hand("Icy Manipulator", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Owlin Shieldmage", 1, 1, false),
@@ -292,7 +290,7 @@ fn ward_counters_an_activated_ability_unless_life_is_paid() {
 #[test]
 fn ward_triggers_for_each_opponent_in_a_four_seat_game() {
     let mut g = game(
-        board(4)
+        board()
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Tomakul Honor Guard", 2, 2, false),
@@ -313,7 +311,7 @@ fn ward_triggers_for_each_opponent_in_a_four_seat_game() {
 #[test]
 fn ward_life_payment_is_unpayable_with_too_little_life() {
     let mut g = game(
-        board(2)
+        board()
             .life(P0, Quantity::from(2))
             .permanent_or_hand("Icy Manipulator", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
@@ -384,7 +382,6 @@ fn each_ward_instance_triggers_separately() {
         let mut g = game(
             Board::new(catalog.clone(), "r5-double-ward-witness")
                 .step(TurnStep::PrecombatMain)
-                .seats(2)
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
@@ -460,7 +457,6 @@ fn cor14_ward_reads_the_activated_invocation_after_concession() {
     let mut g = game(
         Board::new(catalog, "ward-stack-operand")
             .step(TurnStep::Upkeep)
-            .seats(3)
             .permanent_or_hand("Aven Augur", 0, 0, false)
             .permanent_or_hand("Tomakul Honor Guard", 1, 1, false)
             .permanent_or_hand("Tomakul Honor Guard", 1, 1, false),
@@ -572,7 +568,6 @@ fn cor14_ward_distinguishes_genuine_storm_copies() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut g = game(
         Board::new(catalog, "cor14-ward-storm")
-            .seats(3)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
@@ -664,7 +659,7 @@ fn cor14_unpublished_stack_ids_leave_no_handle_gap() {
 
     let play = |skip: bool| {
         let mut game = game(
-            board(3)
+            board()
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Island", 0, 0, false)

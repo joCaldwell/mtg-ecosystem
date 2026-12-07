@@ -50,7 +50,6 @@ fn board_with(definitions: Vec<Definition>) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "attack-costs")
         .step(TurnStep::BeginningCombat)
-        .seats(2)
         .seed([31; 32])
 }
 

@@ -122,9 +122,7 @@ fn unstarted_with(cards: &[(&str, u8, Zone)], edit: impl FnOnce(&mut Catalog)) -
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     edit(&mut catalog);
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "ability-loss-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog, "ability-loss-witness").step(TurnStep::PrecombatMain);
     for &(name, seat, zone) in cards {
         let zone = match zone {
             Zone::Hand { .. } => Zone::Hand {
@@ -1137,7 +1135,6 @@ fn pre_e2_prospective_heliod_reads_prior_devotion_without_disclosing_his_hand() 
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let prepared = Board::new(catalog, "prospective-devotion-privacy")
-        .seats(4)
         .step(TurnStep::PrecombatMain)
         .card("Heliod, God of the Sun", 0, 0, H)
         .card("Humility", 0, 0, B)
