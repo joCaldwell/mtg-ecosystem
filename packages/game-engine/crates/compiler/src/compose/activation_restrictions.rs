@@ -6,7 +6,7 @@
 //! module lowers that typed reading or rejects it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use kir::{Atom, Cond};
+use kir::Cond;
 
 fn reject() -> Failure {
     unsupported("restriction", "unsupported activation restriction")
@@ -153,9 +153,12 @@ pub(super) fn condition(
     clause: &ast::Condition,
     player: &PlayerAt<'_>,
 ) -> Result<Cond, Failure> {
-    let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| set(filter, controller);
+    let you = PlayerExpr::you(kir::Context::Activated);
+    let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
+        condition::public_set(filter, &you, controller, reject)
+    };
     let site = condition::Site {
-        you: PlayerExpr::you(kir::Context::Activated),
+        you: you.clone(),
         resolved: Some(player),
         event_pattern: None,
         set: &set,
@@ -182,51 +185,6 @@ pub(super) fn condition(
     let cond = condition::lower(&site, path, clause)?;
     kir::check_cond(kir::CondSite::Activation { source: true }, &cond).map_err(|_| reject())?;
     Ok(cond)
-}
-
-/// The activator's counted set: a board filter naming no controller or zone,
-/// or the cards in the activator's own graveyard.
-fn set(
-    filter: &ast::ObjectFilter,
-    controller: Option<PlayerExpr>,
-) -> Result<kir::SetExpr, Failure> {
-    if let Some(zone) = &filter.zone {
-        require(
-            controller.is_none()
-                && filter.control.is_none()
-                && filter.cls == Some(ast::ObjectFilterCls::Card)
-                && condition::is_zone(zone, ast::Zone::Graveyard, true),
-        )?;
-        let mut rest = filter.clone();
-        rest.cls = None;
-        rest.zone = None;
-        return Ok(kir::SetExpr::Matching {
-            zone: kir::ZoneExpr::Graveyard {
-                of: PlayerExpr::you(kir::Context::Activated),
-            },
-            filter: predicate(&rest)?,
-        });
-    }
-    require(filter.control.is_none())?;
-    let mut pred = predicate(filter)?;
-    if let Some(player) = controller {
-        pred.0.push(Atom::ControlledBy { player });
-    }
-    Ok(kir::SetExpr::battlefield(pred))
-}
-
-/// A printed filter's predicate; "a Plains or a Swamp" is one
-/// [`Atom::AnyOf`] over the alternatives' own predicates.
-fn predicate(filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
-    if let Some(alternatives) = &filter.any_of {
-        require(alternatives.len() >= 2 && present_fields(filter) == ["any_of"])?;
-        let alternatives = alternatives
-            .iter()
-            .map(predicate)
-            .collect::<Result<_, _>>()?;
-        return Ok(kir::Pred(vec![Atom::AnyOf { alternatives }]));
-    }
-    lower_filter(filter, kir::Context::Activated)
 }
 
 fn require(ok: bool) -> Result<(), Failure> {

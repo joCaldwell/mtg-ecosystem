@@ -1682,6 +1682,15 @@ pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pre
 /// CR 603.2, 109.5, 201.5: the object a trigger event names, relative to
 /// the ability's controller; "other" is not the source itself.
 pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    lower_permanent_filter(filter, &PlayerExpr::you(Context::Triggered))
+}
+
+/// A permanent predicate over printed characteristics, alternatives and
+/// controller-relative terms. CR 109.5 binds "you" at the reading site.
+pub(crate) fn lower_permanent_filter(
+    filter: &ast::ObjectFilter,
+    you: &PlayerExpr,
+) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
@@ -1690,7 +1699,7 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
     if other == Some(false) {
         return Err(operand("filter", "other:false"));
     }
-    let mut pred = lower_filter_for(&plain, PlayerExpr::you(Context::Triggered), false)?;
+    let mut pred = lower_filter_for(&plain, you.clone(), false)?;
     // CR 903.3d: designation and control are independent, so leave the
     // printed controller qualifier in the ordinary filter above.
     if commander.is_some() {
@@ -1703,7 +1712,7 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
             return Err(operand("filter", "all_of:empty"));
         }
         for child in &children {
-            pred.0.extend(lower_event_filter(child)?.0);
+            pred.0.extend(lower_permanent_filter(child, you)?.0);
         }
     }
     if let Some(children) = any {
@@ -1712,7 +1721,7 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
         }
         let alternatives = children
             .iter()
-            .map(lower_event_filter)
+            .map(|child| lower_permanent_filter(child, you))
             .collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }
