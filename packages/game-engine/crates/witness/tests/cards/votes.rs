@@ -170,7 +170,13 @@ fn life(g: &Game, seat: PlayerId) -> Quantity {
 }
 
 fn bears(g: &Game) -> Vec<bool> {
-    (3..=5)
+    bears_from(g, 3)
+}
+
+/// Whether each opponent's Grizzly Bears, cards `first..first + 3`, is on
+/// the battlefield.
+fn bears_from(g: &Game, first: u32) -> Vec<bool> {
+    (first..first + 3)
         .map(|card| {
             g.object_id(CardId(card))
                 .is_some_and(|object| g.zone(object) == Some(Zone::Battlefield))
@@ -406,4 +412,281 @@ fn a_vote_in_progress_recovers_identically() {
         let summary = (fine.0.clone(), fine.1.clone());
         assert_eq!(*settled.get_or_insert(summary.clone()), summary);
     }
+}
+
+/// Applies `edit` to every JSON object under `value` that `pick` selects
+/// and returns how many it edited.
+fn edit_objects(
+    value: &mut serde_json::Value,
+    pick: &dyn Fn(&serde_json::Map<String, serde_json::Value>) -> bool,
+    edit: &dyn Fn(&mut serde_json::Value),
+) -> usize {
+    match value {
+        serde_json::Value::Object(fields) if pick(fields) => {
+            edit(value);
+            1
+        }
+        serde_json::Value::Object(fields) => fields
+            .values_mut()
+            .map(|child| edit_objects(child, pick, edit))
+            .sum(),
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .map(|item| edit_objects(item, pick, edit))
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// `g`'s state validation after editing each saved kernel stage or binding
+/// that `pick` selects; returns the count edited with the result.
+fn with_frames(
+    g: &Game,
+    pick: &dyn Fn(&serde_json::Map<String, serde_json::Value>) -> bool,
+    edit: &dyn Fn(&mut serde_json::Value),
+) -> (usize, Result<(), String>) {
+    let mut g = g.fork();
+    let mut frame = serde_json::to_value(&g.state.rules.frame).unwrap();
+    let mut frames = serde_json::to_value(&g.state.rules.frames).unwrap();
+    let edited = edit_objects(&mut frame, pick, edit) + edit_objects(&mut frames, pick, edit);
+    g.state.rules.frame = serde_json::from_value(frame).unwrap();
+    g.state.rules.frames = serde_json::from_value(frames).unwrap();
+    (edited, g.validate_state())
+}
+
+/// `g`'s state validation after editing its vote record `id`.
+fn with_record(g: &Game, id: u64, edit: &dyn Fn(&mut serde_json::Value)) -> Result<(), String> {
+    let mut g = g.fork();
+    let mut records = serde_json::to_value(&g.state.rules.votes).unwrap();
+    let edited = edit_objects(
+        &mut records,
+        &|fields| fields.get("id") == Some(&serde_json::json!(id)),
+        edit,
+    );
+    assert_eq!(edited, 1);
+    g.state.rules.votes = serde_json::from_value(records).unwrap();
+    g.validate_state()
+}
+
+fn is_vote_stage(fields: &serde_json::Map<String, serde_json::Value>) -> bool {
+    fields.get("stage") == Some(&serde_json::json!("vote"))
+}
+
+/// Answer votes as `plan` says until `stop` is asked; returns the voters
+/// asked before it.
+fn vote_until(g: &mut Game, plan: [u32; 4], stop: PlayerId) -> Vec<PlayerId> {
+    let mut asked = vec![];
+    loop {
+        let d = Driver::request(g, u64::MAX);
+        match &d.reason {
+            Reason::Priority => Driver::pass(g),
+            Reason::ChooseValue {
+                kind: ValueKind::Vote,
+            } if d.player == stop => return asked,
+            Reason::ChooseValue {
+                kind: ValueKind::Vote,
+            } => {
+                asked.push(d.player);
+                let answer = Answer::Pick {
+                    picks: vec![vec![plan[usize::from(d.player.0)]]],
+                };
+                g.respond(d.player, d.id, answer).unwrap();
+            }
+            reason => panic!("unexpected decision {reason:?}"),
+        }
+    }
+}
+
+/// CR 701.38a, 800.4a: restore admits a vote in progress only when it is
+/// whole. Seats 0 and 1 have voted and seat 2 is asked. Dropping seat 3
+/// from the voters left, or seat 1's ballot, leaves a live player who would
+/// never vote, though the rest still follow turn order; changing the
+/// record's words breaks its tie to the node. Then two players really leave:
+/// seat 1, who has voted, and seat 3, who has not. Seat 1's ballot stays,
+/// the vote resumes at seat 2 and skips seat 3; death wins two to one, so
+/// seat 2, the one opponent left, sacrifices its Grizzly Bears. The same in
+/// every trace mode and at quanta 1 and `u64::MAX`.
+#[test]
+fn a_vote_in_progress_is_whole() {
+    let mut settled = None;
+    for mode in [
+        TraceMode::Off,
+        TraceMode::Compact,
+        TraceMode::Stream,
+        TraceMode::Detailed,
+    ] {
+        let mut g = tyrant(mode);
+        let turn = g.state.rules.turn.number;
+        let asked = vote_until(&mut g, [DEATH, TORTURE, DEATH, DEATH], P2);
+        assert_eq!(asked, vec![P0, P1]);
+        assert_eq!(g.state.rules.turn.number, turn);
+        checked(&g);
+        let refusal = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let (edited, result) = with_frames(&g, &is_vote_stage, edit);
+            assert_eq!(edited, 1);
+            result.unwrap_err()
+        };
+        // The old subsequence check admits both: the rest are in order.
+        assert!(
+            refusal(&|stage| stage["remaining"] = serde_json::json!([P2]))
+                .contains("a live seat is missing from its vote")
+        );
+        assert!(
+            with_record(&g, 0, &|record| {
+                record["ballots"].as_array_mut().unwrap().pop();
+            })
+            .unwrap_err()
+            .contains("a live seat is missing from its vote")
+        );
+        assert!(
+            with_record(&g, 0, &|record| {
+                record["options"] = serde_json::json!(["death", "exile"]);
+            })
+            .unwrap_err()
+            .contains("vote record words differ from its node")
+        );
+        // Seat 1 has voted and leaves; seat 3 leaves before it is asked.
+        g.concede(P1).unwrap();
+        checked(&g);
+        g.concede(P3).unwrap();
+        checked(&g);
+        let results = [1, u64::MAX].map(|quantum| {
+            let mut g = g.fork();
+            let asked = settle(
+                &mut g,
+                quantum,
+                [Cast(DEATH), Cast(TORTURE), Cast(DEATH), Cast(DEATH)],
+            );
+            assert_eq!(g.state.rules.turn.number, turn);
+            checked(&g);
+            (
+                asked,
+                unhandled(&g, P0),
+                outcome(&g),
+                g.state_digest().unwrap(),
+            )
+        });
+        let [fine, coarse] = &results;
+        assert_eq!(fine, coarse);
+        let (asked, votes, (bears, _), _) = fine.clone();
+        assert_eq!(asked, vec![P2]);
+        assert_eq!(
+            votes[0].ballots,
+            ballots(&[(P0, DEATH), (P1, TORTURE), (P2, DEATH)])
+        );
+        assert!(!bears[1]);
+        let summary = (fine.1.clone(), fine.2.clone());
+        assert_eq!(*settled.get_or_insert(summary.clone()), summary);
+    }
+}
+
+/// Two Tyrant's Choices (0-1) in seat 0's hand with four Swamps (2-5);
+/// each opponent controls a Grizzly Bears (6-8). The first is cast.
+fn two_tyrants(mode: TraceMode) -> Game {
+    let mut board = board()
+        .permanent_or_hand("Tyrant's Choice", 0, 0, true)
+        .permanent_or_hand("Tyrant's Choice", 0, 0, true);
+    for _ in 0..4 {
+        board = board.permanent_or_hand("Swamp", 0, 0, false);
+    }
+    let prepared = board
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .permanent_or_hand("Grizzly Bears", 2, 2, false)
+        .permanent_or_hand("Grizzly Bears", 3, 3, false)
+        .libraries("Forest", 6)
+        .prepare();
+    let mut g = Game::with_trace(prepared, mode);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[2, 3]);
+    g
+}
+
+fn is_vote_binding(fields: &serde_json::Map<String, serde_json::Value>) -> bool {
+    fields
+        .get("ballots")
+        .is_some_and(|ballots| ballots.get("record").is_some())
+}
+
+/// CR 701.38a: a finished vote's binding is its own record's. Seat 0
+/// resolves two Tyrant's Choices in one turn: torture wins the first (vote
+/// 0) and death the second (vote 1), which pauses at seat 1's sacrifice
+/// with the second vote bound. Pointing the binding at the first vote, with
+/// or without the first vote's ballots, or editing one ballot, is refused.
+#[test]
+fn a_finished_vote_binds_its_own_record() {
+    let mut g = two_tyrants(TraceMode::Detailed);
+    let turn = g.state.rules.turn.number;
+    assert_eq!(
+        settle(
+            &mut g,
+            u64::MAX,
+            [Cast(TORTURE), Cast(TORTURE), Cast(DEATH), Cast(TORTURE)]
+        ),
+        vec![P0, P1, P2, P3]
+    );
+    assert_eq!(g.state.rules.turn.number, turn);
+    assert_eq!(bears_from(&g, 6), vec![true; 3]);
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[4, 5]);
+    let second = [DEATH, DEATH, TORTURE, DEATH];
+    let mut asked = vec![];
+    let sacrifice = loop {
+        assert_eq!(g.state.rules.turn.number, turn);
+        let d = Driver::request(&mut g, u64::MAX);
+        match &d.reason {
+            Reason::Priority => Driver::pass(&mut g),
+            Reason::ChooseValue {
+                kind: ValueKind::Vote,
+            } => {
+                asked.push(d.player);
+                let answer = Answer::Pick {
+                    picks: vec![vec![second[usize::from(d.player.0)]]],
+                };
+                g.respond(d.player, d.id, answer).unwrap();
+            }
+            _ if !d.candidates.is_empty() => break d,
+            reason => panic!("unexpected decision {reason:?}"),
+        }
+    };
+    assert_eq!(asked, vec![P0, P1, P2, P3]);
+    assert_eq!(sacrifice.player, P1);
+    assert_eq!(g.state.rules.turn.number, turn);
+    let [first, vote] = votes(&g, P0).try_into().unwrap();
+    assert_eq!((first.id, vote.id), (0, 1));
+    assert_eq!(first.options, vote.options);
+    assert_ne!(first.ballots, vote.ballots);
+    checked(&g);
+    let pair = |ballot: &Ballot| serde_json::json!([ballot.voter, ballot.choice]);
+    let first_ballots: Vec<_> = first.ballots.iter().map(pair).collect();
+    let refusal = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let (edited, result) = with_frames(&g, &is_vote_binding, edit);
+        assert!(edited >= 1);
+        result.unwrap_err()
+    };
+    assert!(
+        refusal(&|binding| binding["ballots"]["record"] = serde_json::json!(0))
+            .contains("vote record of another resolution")
+    );
+    assert!(
+        refusal(&|binding| {
+            binding["ballots"]["record"] = serde_json::json!(0);
+            binding["ballots"]["ballots"] = serde_json::json!(first_ballots);
+        })
+        .contains("vote record of another resolution")
+    );
+    assert!(
+        refusal(&|binding| binding["ballots"]["ballots"][1][1] = serde_json::json!(TORTURE))
+            .contains("vote binding differs from its record")
+    );
+    // Untouched, the sacrifice completes: death won three to one.
+    g.respond(
+        sacrifice.player,
+        sacrifice.id,
+        sacrifice.pick_one(&sacrifice.candidates[0]).unwrap(),
+    )
+    .unwrap();
+    settle(&mut g, u64::MAX, [Cast(DEATH); 4]);
+    assert_eq!(g.state.rules.turn.number, turn);
+    assert_eq!(bears_from(&g, 6), vec![false; 3]);
+    checked(&g);
 }

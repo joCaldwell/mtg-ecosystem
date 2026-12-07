@@ -4553,3 +4553,80 @@ fn a_vote_binds_its_two_word_tally() {
         KirError::Type("only a vote casts ballots over named words".into())
     );
 }
+
+/// The unscoped control-amount sum arm serves every unscoped amount, so it
+/// admits a sum only when it reads a vote's tally (CR 701.38b); an all-fixed
+/// sum is admitted only where the scoped arm audits its terms, as in "each
+/// player with more than N cards in hand" (CR 608.2c).
+#[test]
+fn an_unscoped_sum_reads_a_tally() {
+    let you = PlayerExpr::you(Context::Spell);
+    let fixed_sum = || Amount::Sum {
+        terms: vec![Amount::fixed(1), Amount::fixed(1)],
+    };
+    let refused = KirError::Unaudited("control amount".into());
+    let more_than = |left: Amount, right: Amount| Cond::Compare {
+        left,
+        cmp: Cmp::AtLeast,
+        right,
+    };
+    let when = |condition| Node::If {
+        condition,
+        then: Box::new(gain(you.clone(), Amount::fixed(1))),
+        otherwise: None,
+    };
+    // Outside a vote: a condition operand and a choice's maximum.
+    assert_eq!(
+        check(&when(more_than(Amount::fixed(3), fixed_sum())), &spell(&[])).unwrap_err(),
+        refused
+    );
+    let choose = Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::decision(you.clone()),
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::battlefield(Pred::creatures()),
+            minimum: Amount::fixed(0),
+            maximum: fixed_sum(),
+        },
+        body: Box::new(gain(you.clone(), Amount::fixed(1))),
+    };
+    assert_eq!(check(&choose, &spell(&[])).unwrap_err(), refused);
+    // Inside a vote: a sum with a tally is admitted, an all-fixed one is not.
+    let vote = |right: Amount| Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Vote {
+            starting: you.clone(),
+        },
+        domain: ChoiceDomain::Words {
+            words: vec!["death".into(), "torture".into()],
+        },
+        body: Box::new(when(more_than(Amount::Votes { var: 0, word: 0 }, right))),
+    };
+    let tally_sum = Amount::Sum {
+        terms: vec![Amount::Votes { var: 0, word: 1 }, Amount::fixed(1)],
+    };
+    check(&vote(tally_sum), &spell(&[])).unwrap();
+    assert_eq!(check(&vote(fixed_sum()), &spell(&[])).unwrap_err(), refused);
+    // Scoped: "each player with more than three cards in hand" lowers its
+    // bound to a fixed sum, which the scoped arm still admits.
+    let crowded = PlayerExpr::Where {
+        players: Box::new(PlayerExpr::EachPlayer),
+        var: 2,
+        condition: Box::new(more_than(
+            Amount::Count {
+                set: SetExpr::Matching {
+                    zone: ZoneExpr::Hand {
+                        of: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: 2 },
+                        },
+                    },
+                    filter: Pred(vec![]),
+                },
+            },
+            Amount::Sum {
+                terms: vec![Amount::fixed(3), Amount::fixed(1)],
+            },
+        )),
+    };
+    check(&gain(crowded, Amount::fixed(1)), &spell(&[])).unwrap();
+}

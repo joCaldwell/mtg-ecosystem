@@ -6,6 +6,19 @@
 //! permission. As a turn begins, entries older than the previous turn are
 //! dropped, as the random outcome record's are.
 //!
+//! An entry also keeps, privately, the stack id of the resolution that
+//! holds it, so restore can tie a vote in progress and a finished vote's
+//! binding to the one record they own: the binding names its record's id,
+//! and that record must be this resolution's, between the node's words,
+//! with the binding's ballots. A binding never outlives its record: it
+//! lives only in a resolving kernel task, a turn begins only from a
+//! parentless transition frame once every saved frame has returned, and an
+//! entry survives until the second turn after its own begins. One gap
+//! stays: two votes with the same words in one resolution (two such vote
+//! nodes, or a vote under a repeat, which the checker admits though no card
+//! compiles to it) are told apart only by the id; closing it would record
+//! the task's path and iterations on the entry.
+//!
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
@@ -19,6 +32,8 @@ pub struct VoteRecord {
     id: u64,
     turn: u64,
     source: CapturedSource,
+    /// The resolution that holds this vote; private, never published.
+    stack: StackId,
     options: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ballots: Vec<Ballot>,
@@ -49,6 +64,17 @@ impl RulesTxn {
         ballots(self, id)
     }
 
+    /// The ballots of vote `id`, when it is the resolving instruction's own
+    /// vote between `words`.
+    #[inline]
+    pub(in crate::engine) fn own_ballots(
+        &self,
+        id: u64,
+        words: &[String],
+    ) -> Result<&[Ballot], String> {
+        own_ballots(self, id, words)
+    }
+
     /// As turn `number` begins, keeps only this turn's and the previous
     /// turn's votes.
     #[inline]
@@ -69,6 +95,7 @@ impl RulesTxn {
 
 fn begin_vote(txn: &mut RulesTxn, options: Vec<String>) -> Result<u64, String> {
     let source = random_outcomes::capture_source(txn)?;
+    let stack = txn.kernel_root()?.stack_id;
     let rules = txn.rules_mut();
     let id = rules.next_vote;
     rules.next_vote = id.checked_add(1).ok_or("vote id limit")?;
@@ -77,6 +104,7 @@ fn begin_vote(txn: &mut RulesTxn, options: Vec<String>) -> Result<u64, String> {
         id,
         turn,
         source,
+        stack,
         options,
         ballots: vec![],
     });
@@ -108,6 +136,23 @@ fn ballots(txn: &RulesTxn, id: u64) -> Result<&[Ballot], String> {
         .find(|record| record.id == id)
         .map(|record| record.ballots.as_slice())
         .ok_or_else(|| "missing vote record".into())
+}
+
+fn own_ballots<'a>(txn: &'a RulesTxn, id: u64, words: &[String]) -> Result<&'a [Ballot], String> {
+    let record = txn
+        .state
+        .rules
+        .votes
+        .iter()
+        .find(|record| record.id == id)
+        .ok_or("missing vote record")?;
+    if record.stack != txn.kernel_root()?.stack_id {
+        return Err("vote record of another resolution".into());
+    }
+    if record.options != words {
+        return Err("vote record words differ from its node".into());
+    }
+    Ok(&record.ballots)
 }
 
 fn retire_votes(txn: &mut RulesTxn, number: u64) {
@@ -157,6 +202,7 @@ fn validate_votes(txn: &RulesTxn) -> Result<(), String> {
             || entry.id >= rules.next_vote
             || entry.turn > rules.turn.number
             || entry.turn.saturating_add(1) < rules.turn.number
+            || entry.stack.0 >= rules.next_stack_id
             || !options_valid
             || !ballots_valid
         {
