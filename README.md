@@ -22,6 +22,7 @@ rules, Active plan, Runbook or Contract. Current support lives in code and tests
 | Backend operations and checks | [Operations](packages/deck-builder/OPERATIONS.md), [test gate](packages/deck-builder/AGENTS.md#focused-test-gate) |
 | Client/session contracts | [Game client](docs/game-client.md), [game manual](packages/game/AGENTS.md) |
 | Shared play table for playtest and live games | [Play table plan](docs/play-table.md) |
+| Downloadable game servers, connecting and managing them | [Self-hosted server plan](docs/self-hosted-server.md) |
 | Engine and parser goal, foundation systems and measurement | [Foundation plan](docs/game-engine-rework.md) |
 | Engine invariants, pipeline, KIR, tiers, identity and code map | [Engine architecture](docs/game-engine-architecture.md) |
 | Engine environment, checks, publication and storage | [Development](docs/game-engine-development.md) |

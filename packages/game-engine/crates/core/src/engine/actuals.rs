@@ -291,6 +291,8 @@ pub enum Facet {
         transaction: DamageTransactionId,
         kind: DamageKind,
         hit: Box<ActualDamage>,
+        // Projection of the occurrence's existing damage-time receipt.
+        resolving_source: Option<Box<ObjectBefore>>,
         assigned: Quantity,
         replacements: Vec<EffectKey>,
     },
@@ -990,10 +992,27 @@ fn occurrence_actuals(
                 {
                     return Err("invalid settled damage member".into());
                 }
+                let resolving_source = if tx.kind == DamageKind::Noncombat
+                    && matches!(cause, BatchCause::Instruction { .. })
+                    && hit.source.zone == Zone::Battlefield
+                {
+                    let facts = occurrence
+                        .before
+                        .damage_sources
+                        .get(hit.id.0 as usize)
+                        .filter(|facts| {
+                            facts.object == hit.source.object && facts.zone == Zone::Battlefield
+                        })
+                        .ok_or("missing settled battlefield damage source appearance")?;
+                    Some(Box::new(facts.clone()))
+                } else {
+                    None
+                };
                 members.push(vec![Facet::Damage {
                     transaction: *transaction,
                     kind: tx.kind,
                     hit: Box::new(hit.clone()),
+                    resolving_source,
                     assigned: entry.original_amount.clone(),
                     replacements: entry.applied.clone(),
                 }]);
@@ -1411,16 +1430,19 @@ fn reduce_history<'a>(
         {
             push(*player, HistoryFact::Drew {});
         }
-        if let Some(Facet::Damage { kind, hit, .. }) = actual.facet(FacetKind::Damage)
+        if let Some(Facet::Damage {
+            kind,
+            hit,
+            resolving_source,
+            ..
+        }) = actual.facet(FacetKind::Damage)
             && let DamageRecipient::Player { player } = hit.recipient
         {
-            let source = txn
-                .settled_damage_source(hit)?
-                .unwrap_or_else(|| Box::new(hit.source.clone()));
+            let source = txn.settled_damage_source(hit, resolving_source.as_deref())?;
             push(
                 player,
                 HistoryFact::Damaged {
-                    source: Box::new(source.as_ref().into()),
+                    source: Box::new(source.as_deref().unwrap_or(&hit.source).into()),
                     combat: *kind == DamageKind::Combat,
                     amount: hit.amount.clone(),
                 },
