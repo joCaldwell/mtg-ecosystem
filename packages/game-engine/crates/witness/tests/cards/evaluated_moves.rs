@@ -40,6 +40,11 @@ const DISPLACE: &str = record!("334e2147-5944-4558-b2bc-2f2bfb96dfa5");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
+/// "Return all enchantment cards from your graveyard to the battlefield.
+/// (Auras with nothing to enchant remain in your graveyard.)"
+const REPLENISH: &str = record!("523ae937-5535-490d-96ea-07f331b5e5ad");
+const HOLY_STRENGTH: &str = record!("9357de36-f8be-4f49-b2c8-9fe9eaf82b07");
+const ZOETIC_CAVERN: &str = record!("3763de30-28e1-4689-a71c-07d2fea3a466");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -855,4 +860,201 @@ fn a_reanimated_creature_enters_with_replaced_counters() {
     let mut lost = life;
     lost.subtract(&Quantity::from(2));
     assert_eq!(g.state.rules.players[0].life, lost);
+}
+
+/// Pass priority until `stop` accepts a decision, which is returned
+/// unanswered; every turn on the way is checked as it begins.
+fn pass_until(g: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) -> Decision<Rules> {
+    let mut turn = g.state.rules.turn.clone();
+    for _ in 0..256 {
+        let d = Driver::request(g, u64::MAX);
+        if g.state.rules.turn.number != turn.number {
+            turn = g.state.rules.turn.clone();
+            checked(g);
+        }
+        if stop(g, &d) {
+            return d;
+        }
+        let answer = match d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers => d.attack(vec![]),
+            Reason::Blockers => d.block(vec![]),
+            ref reason => panic!("unexpected decision {reason:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("never stopped");
+}
+
+/// Until `seat` holds priority on an empty stack in its main phase.
+fn main_of(g: &mut Game, seat: u8) {
+    pass_until(g, |g, d| {
+        d.reason == Reason::Priority
+            && g.state.rules.active == Some(PlayerId(seat))
+            && g.state.rules.turn.step == TurnStep::PrecombatMain
+            && g.state.rules.stack.is_empty()
+    });
+    checked(g);
+}
+
+/// The Aura an entry-attachment question asks about.
+fn asked_aura(d: &Decision<Rules>) -> ObjectId {
+    let Shape::Pick { slots, .. } = &d.shape else {
+        panic!("{d:?}")
+    };
+    match slots[0].subject.map(|i| &d.candidates[i as usize]) {
+        Some(Candidate::Object { object }) => *object,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Whether any change the catalog can apply adds the creature type, which
+/// would let a departed noncreature host have been a creature.
+fn adds_creature_type(catalog: &Catalog) -> bool {
+    let probe = serde_json::to_value(kir::Change::AddTypes {
+        kinds: vec![CardKind::Creature],
+    })
+    .unwrap();
+    fn walk(value: &serde_json::Value, probe: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(fields) => {
+                let tagged = probe
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .all(|(key, want)| key == "kinds" || fields.get(key) == Some(want));
+                (tagged
+                    && fields["kinds"]
+                        .as_array()
+                        .is_some_and(|kinds| kinds.contains(&"creature".into())))
+                    || fields.values().any(|v| walk(v, probe))
+            }
+            serde_json::Value::Array(items) => items.iter().any(|v| walk(v, probe)),
+            _ => false,
+        }
+    }
+    walk(&serde_json::to_value(catalog).unwrap(), &probe)
+}
+
+/// CR 303.4f-g, 708.2, 800.4a: seat 1 casts Zoetic Cavern face down (a 2/2
+/// creature) in its turn. In seat 0's next turn Replenish returns Pacifism
+/// and Holy Strength; Pacifism is answered onto the face-down Cavern (or,
+/// as the neighbour, onto seat 1's face-up Grizzly Bears), and seat 1
+/// concedes while Holy Strength's host question is still open. The host
+/// that left with its owner was legal when chosen, so the state validates
+/// and restores without reading any face of it: Pacifism stays in the
+/// graveyard, Holy Strength enters on its chosen host, and seats 2 and 3
+/// play on with their life unchanged.
+#[test]
+fn replenish_keeps_an_aura_whose_face_down_host_left_with_its_owner() {
+    replenish_after_the_host_leaves(true);
+}
+
+/// The neighbour of the test above: Pacifism's host is a face-up Grizzly
+/// Bears, a creature whatever is read of it.
+#[test]
+fn replenish_keeps_an_aura_whose_face_up_host_left_with_its_owner() {
+    replenish_after_the_host_leaves(false);
+}
+
+fn replenish_after_the_host_leaves(face_down: bool) {
+    let seat_one = if face_down {
+        "Zoetic Cavern"
+    } else {
+        "Grizzly Bears"
+    };
+    let prepared = board_of(
+        vec![lowered(REPLENISH)],
+        &[PACIFISM, HOLY_STRENGTH, ZOETIC_CAVERN],
+    )
+    .permanent_or_hand("Replenish", 0, 0, true)
+    .permanent_or_hand("Plains", 0, 0, false)
+    .permanent_or_hand("Plains", 0, 0, false)
+    .permanent_or_hand("Plains", 0, 0, false)
+    .permanent_or_hand("Plains", 0, 0, false)
+    .card("Pacifism", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+    .card(
+        "Holy Strength",
+        0,
+        0,
+        Zone::Graveyard { owner: PlayerId(0) },
+    )
+    .permanent_or_hand("Grizzly Bears", 0, 0, false)
+    .permanent_or_hand(seat_one, 1, 1, face_down)
+    .permanent_or_hand("Island", 1, 1, false)
+    .permanent_or_hand("Island", 1, 1, false)
+    .permanent_or_hand("Island", 1, 1, false)
+    .libraries("Plains", 4)
+    .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    assert!(!adds_creature_type(&g.prepared.catalog));
+    let lives = [2, 3].map(|seat| g.state.rules.players[seat].life.clone());
+    if face_down {
+        main_of(&mut g, 1);
+        let card = Driver::object(&g, 8);
+        Driver::action(&mut g, Action::CastFaceDown { card });
+        Driver::pay(&mut g, &[9, 10, 11]);
+        settle(&mut g);
+    } else {
+        main_of(&mut g, 1);
+    }
+    let host = Driver::object(&g, 8);
+    assert!(
+        g.characteristics(host)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    main_of(&mut g, 0);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    let (pacifism, strength, bears) = (5, 6, 7);
+    let d = pass_until(&mut g, |_, d| d.reason == Reason::EntryAttachment);
+    assert_eq!(asked_aura(&d).card, CardId(pacifism));
+    checked(&g);
+    g.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Object { object: host }).unwrap(),
+    )
+    .unwrap();
+    let d = Driver::request(&mut g, u64::MAX);
+    assert_eq!(d.reason, Reason::EntryAttachment);
+    assert_eq!(asked_aura(&d).card, CardId(strength));
+    checked(&g);
+    g.concede(PlayerId(1)).unwrap();
+    for _ in 0..64 {
+        if !g.is_live(PlayerId(1)) {
+            break;
+        }
+        if let Advance::Fault(fault) = g.advance(Budget::new(1)) {
+            panic!("{fault}");
+        }
+    }
+    assert!(!g.is_live(PlayerId(1)));
+    assert!(g.state.rules.objects.get(&host.card).is_none());
+    checked(&g);
+    assert_recoverable((&g).into());
+    let d = Driver::request(&mut g, u64::MAX);
+    assert_eq!(d.reason, Reason::EntryAttachment);
+    let bears = Driver::object(&g, bears);
+    g.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Object { object: bears }).unwrap(),
+    )
+    .unwrap();
+    settle(&mut g);
+    assert_eq!(
+        g.zone(Driver::object(&g, pacifism)),
+        Some(Zone::Graveyard { owner: PlayerId(0) })
+    );
+    let strength = Driver::object(&g, strength);
+    assert_eq!(
+        g.current(strength).unwrap().attached_to,
+        Some(AttachmentHost::Object(bears))
+    );
+    for (seat, life) in [2, 3].into_iter().zip(lives) {
+        assert!(g.is_live(PlayerId(seat)));
+        assert_eq!(g.state.rules.players[seat as usize].life, life);
+    }
 }
