@@ -51,7 +51,7 @@ Store once-shown tokens in `0600` files. Stdio lookup order: `--token-file`, `DE
 | `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | Yes | Required with backup bucket |
 
 - Register exact OAuth redirects: `https://<railway-domain>/api/auth/callback/discord` (and `/google` if enabled); connector callbacks for Claude (`https://claude.ai/api/mcp/auth_callback`) and ChatGPT (`https://chatgpt.com/connector_platform_oauth_redirect`).
-- Keep `BETTER_AUTH_SECRET` stable (invalidates sessions and encrypted provider tokens). Verify `X-Real-IP` / rightmost `X-Forwarded-For` on ingress changes.
+- Keep `BETTER_AUTH_SECRET` stable: changing it invalidates sessions and encrypted provider tokens. Verify `X-Real-IP` / rightmost `X-Forwarded-For` on ingress changes.
 - Regenerate auth SQL against an in-memory DB only (never touch `auth_id` by hand or run `auth migrate`):
 
 ```sh
@@ -84,11 +84,12 @@ Project `2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8`, service `94e7ffb1-12ce-4fd0-a8cc
 railway variable set DECKBUILDER_CLAIM_CODE --stdin --environment production --service deck-builder < ~/.config/deck-builder/claim-code
 ```
 
-- After claim confirms user 1 has non-null `auth_id`, delete `DECKBUILDER_CLAIM_CODE` and redeploy. Never reset `auth_id` or reuse production codes in staging.
+- After claim confirms user 1 has non-null `auth_id`, delete `DECKBUILDER_CLAIM_CODE` and redeploy. Never reset `auth_id` or reuse production codes in staging; provider tokens are not portable across secrets, so never copy staging credentials back.
+- **Rotation:** personal tokens: create new, update client, verify `start_session`, revoke old. Discord: set the sealed secret in **both** environments and redeploy both. `BETTER_AUTH_SECRET`: avoid; if required, back up first and pipe an in-memory value to `railway variable set ... --stdin`. Bucket: reset that environment's keys, set sealed, redeploy, verify a backup object.
 
 ## Move instance, stale locks and smoke tests
 
-Enter maintenance mode (example destination `staging`) to hold the volume without opening SQLite:
+Give the destination its own volume, origin and secrets (no copied tokens or `.env`) and back it up first. Then enter maintenance mode (example destination `staging`) to hold the volume without opening SQLite:
 
 ```sh
 railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --json <<'JSON'
@@ -96,7 +97,16 @@ railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --enviro
 JSON
 ```
 
-Deploy, confirm `/api/health` returns `maintenance`, pull from the bucket (`setpriv ... node src/cli.ts backup`, `fetch-bucket-backup.mjs`, `railway volume ... upload`, `setpriv ... node src/cli.ts restore /data/restore-production.db`), verify read-only, then restore `startCommand` to `sh /usr/local/bin/deck-builder-entrypoint node ../multiverse/src/server.ts`, deploy and verify health + UID 1000.
+Deploy, wait for that exact deployment's `SUCCESS` and confirm `/api/health` returns `maintenance` (never an old-image rollback). Pull from the production **bucket**, never the live file:
+
+```sh
+railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment production --service deck-builder -- 'setpriv --reuid=node --regid=node --init-groups node src/cli.ts backup'
+node packages/deck-builder/scripts/fetch-bucket-backup.mjs --out packages/deck-builder/.dev/restore/production-bucket-backup.db
+railway volume --environment staging --service deck-builder files --volume staging-data upload packages/deck-builder/.dev/restore/production-bucket-backup.db /restore-production.db --json
+railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --service deck-builder -- 'setpriv --reuid=node --regid=node --init-groups node src/cli.ts restore /data/restore-production.db'
+```
+
+Pass `--key backups/...` for a specific snapshot. Verify counts, owner IDs, schema and `PRAGMA foreign_key_check` read-only. Restore `startCommand` to `sh /usr/local/bin/deck-builder-entrypoint node ../multiverse/src/server.ts`, deploy, verify health + UID 1000 in `/proc/1/status`. Restore as node so the database and sidecars stay service-writable; if Node ever ran as root, repair ownership first. Delete the uploaded restore file; a different origin needs provider redirects and OAuth reconnects.
 
 - **Stale server lock:** in maintenance container confirm no live process, back up if possible, remove `/data/deck-builder.db.server-lock`, redeploy. `meta['job:lock']` uses its 2 h expiry.
 - **Smoke tests:** use owner browser for session/SSE or a temporary `0600` token file for MCP (`start_session`), then revoke and delete; never forge cookies or impersonate.
