@@ -84,6 +84,8 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         let both = row.characteristics.as_ref().unwrap();
         assert_eq!(both.printed_mana_value(), 5.into());
         assert_eq!(both.colors, [Color::R, Color::G]);
+        // CR 709.4: in hand, the card has both halves' characteristics.
+        assert_eq!(game.color_layer(hand).unwrap().as_ref(), both);
         let action = if face == CardFace::Front {
             Action::Cast {
                 card: row.handle.clone(),
@@ -120,8 +122,8 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         assert_eq!(half.colors, [color]);
         assert_eq!(half.printed_mana_value(), value.into());
         assert_eq!(stack.view.stack[0].mana_value, Some(value.into()));
-        // The old hand ID has departed while this spell has just one half.
-        assert_eq!(game.color_layer(hand).unwrap().as_ref(), both);
+        // COR-20: the old hand ID has departed and names no characteristics.
+        assert!(game.color_layer(hand).is_err());
         let old_spell = game.current(Driver::object(&game, 0)).unwrap().clone();
         let snapshot = game.snapshot().unwrap();
         game = restore_snapshot(&game, &snapshot);
@@ -139,16 +141,11 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
             Driver::pass(&mut game);
             Driver::request(&mut game, 1);
         }
-        // A retained stack object still names its own zone and spell half.
+        // COR-20: a departed stack object's facts are unknown, not its
+        // printed half.
         let departed = game.object_facts(&old_spell);
-        assert_eq!(
-            query::ObjectFacts::current(&departed).unwrap().as_ref(),
-            half
-        );
-        assert_eq!(
-            query::ObjectFacts::structural(&departed).unwrap().as_ref(),
-            half
-        );
+        assert!(query::ObjectFacts::current(&departed).is_none());
+        assert!(query::ObjectFacts::structural(&departed).is_none());
         let view = view(&game, 1);
         let card = view
             .view

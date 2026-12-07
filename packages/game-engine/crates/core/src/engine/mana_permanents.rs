@@ -116,6 +116,11 @@ impl ManaActivation {
             })
     }
 
+    /// The source as its paid receipt kept it, once the costs are paid.
+    pub(crate) fn paid_source(&self) -> Option<&ObjectBefore> {
+        self.paid.as_deref().map(|paid| &paid.source)
+    }
+
     /// The printed ability's index; none for a granted one.
     pub(crate) fn printed_index(&self) -> Option<u32> {
         self.slot.printed()
