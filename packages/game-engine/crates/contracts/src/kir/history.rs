@@ -74,6 +74,12 @@ pub enum HistoryEvent {
         cycled: bool,
     },
     CreateToken {},
+    /// CR 122.1, 122.6, 608.2i: the player put one or more counters on a
+    /// permanent matching `holder` as it was just after the placement.
+    /// Counters a player gets have no permanent holder and never match.
+    CountersPlaced {
+        holder: Pred,
+    },
 }
 
 #[derive(
@@ -140,8 +146,8 @@ pub enum HistoryAggregate {
     },
 }
 
-/// The reader a query is checked for. A form is admitted only where a
-/// whole card witnesses its reader.
+/// The reader a query is checked for. [`HistoryQuery::check_at`] admits
+/// some forms for one reader only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryReader {
     /// Effect amounts and predicate atoms.
@@ -172,6 +178,14 @@ pub enum HistoryField {
     Amount {},
     ManaValue {},
     ManaSpent { color: Color },
+}
+
+impl HistoryEvent {
+    /// Whether a sampled search world keeps the rows this event reads. The
+    /// projection drops counter placements, whose holders are raw objects.
+    pub fn sampled(&self) -> bool {
+        !matches!(self, Self::CountersPlaced { .. })
+    }
 }
 
 impl HistoryQuery {
@@ -344,6 +358,18 @@ impl HistoryQuery {
         {
             return Err(error("cast window requires a cast occurrence"));
         }
+        if let CountersPlaced { .. } = self.event {
+            // CR 603.4: only a trigger condition reads a placement, and only
+            // whether one occurred this turn.
+            if reader != HistoryReader::Trigger {
+                return Err(error("counter placement is read only by a trigger"));
+            }
+            if self.aggregate != (Exists {}) || self.window != Turn {
+                return Err(error(
+                    "counter placement is read only as existence this turn",
+                ));
+            }
+        }
         match (&self.aggregate, &self.event) {
             (Count {} | Exists {}, _)
             | (
@@ -441,6 +467,7 @@ impl HistoryQuery {
                 Some(participant)
             }
             Damage { source, .. } => Some(source),
+            CountersPlaced { holder } => Some(holder),
             Activate { .. } | Life { .. } | Draw {} | Discard { .. } | CreateToken {} => None,
         };
         if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {

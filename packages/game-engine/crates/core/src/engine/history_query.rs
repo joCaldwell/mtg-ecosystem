@@ -1116,17 +1116,20 @@ fn history_matches(
         face: CardFace::Front,
         ..id
     };
-    let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
+    let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
         triggers::predicate_holds(
             filter,
-            appearance.object.map(same_incarnation),
+            object.map(same_incarnation),
             &|r| {
                 (r == &Ref::Source)
                     .then_some(context.source.map(same_incarnation))
                     .flatten()
             },
-            &|atom| atom.matches_characteristics(&appearance.characteristics) == Some(true),
+            &|atom| atom.matches_characteristics(characteristics) == Some(true),
         )
+    };
+    let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
+        holds(filter, appearance.object, &appearance.characteristics)
     };
     match (event, &record.fact) {
         (HistoryEvent::Cast { filter }, HistoryFact::Cast { cast }) => {
@@ -1234,6 +1237,15 @@ fn history_matches(
         (HistoryEvent::Discard { cycled }, HistoryFact::Discarded { cycled: actual }) => {
             !cycled || *actual
         }
+        // CR 122.1, 608.2i: the holder as it was just after the placement;
+        // a player holding counters is no permanent.
+        (
+            HistoryEvent::CountersPlaced { holder },
+            HistoryFact::CountersPlaced {
+                holder: Some(facts),
+                ..
+            },
+        ) => holds(holder, Some(facts.object), &facts.characteristics),
         _ => false,
     }
 }

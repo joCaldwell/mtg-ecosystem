@@ -123,6 +123,9 @@ fn action(
     } = clause;
     let player = actor(who).ok_or_else(|| reject("player_action_history:who"))?;
     let event = match action.as_ref() {
+        Action::PutCounters(put) => {
+            return counters_placed(put, player, comparison, *during, reject);
+        }
         Action::Variant2(action)
             if action.action == ast::PlayerHistoryActionVariant2Action::Draw =>
         {
@@ -155,6 +158,46 @@ fn action(
         player != HistoryPlayer::Controller,
         &|detail| reject(&format!("player_action_history:{detail}")),
     )
+}
+
+// CR 122.1, 122.6: "if you put a counter on a creature this turn" asks
+// whether the controller placed any counter on a permanent that matched as it
+// was just after the placement (CR 608.2i). Only existence this turn is read.
+fn counters_placed(
+    put: &ast::PlayerHistoryActionPutCounters,
+    player: HistoryPlayer,
+    comparison: &ast::Comparison,
+    during: ast::ConditionLifeChangeDuring,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<Check, Failure> {
+    let reject = |detail: &str| reject(&format!("player_action_history:{detail}"));
+    if player != HistoryPlayer::Controller {
+        return Err(reject("counter_placer"));
+    }
+    if !matches!(
+        *put.counter,
+        ast::ObjectFilterCounterConstraintsItemCounter::Any
+    ) {
+        return Err(reject("counter_kind"));
+    }
+    let ast::PlayerHistoryActionPutCountersOn::Filter(on) = put.on.as_ref() else {
+        return Err(reject("counter_holder"));
+    };
+    let holder = crate::operands::lower_event_filter(&on.filter)?;
+    if during != ast::ConditionLifeChangeDuring::ThisTurn {
+        return Err(reject("counters_window"));
+    }
+    if fixed_comparison(comparison) != Some((Cmp::AtLeast, 1)) {
+        return Err(reject("counter_count"));
+    }
+    Ok(Check::occurred(HistoryQuery {
+        aggregate: HistoryAggregate::Exists {},
+        ..HistoryQuery::count(
+            HistoryWindow::Turn,
+            HistoryEvent::CountersPlaced { holder },
+            player,
+        )
+    }))
 }
 
 fn unqualified(filter: &ast::ObjectFilter, class: ast::ObjectFilterCls) -> bool {

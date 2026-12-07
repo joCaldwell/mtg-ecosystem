@@ -610,25 +610,34 @@ impl Checker<'_> {
             | CondSite::Resolution { .. }
             | CondSite::Duration { .. }
             | CondSite::SpellAnnouncement => Err(unread("history")),
-            CondSite::Trigger { .. } | CondSite::Activation { .. } => {
+            CondSite::Trigger { .. } => self.turn_history(query, super::HistoryReader::Trigger),
+            CondSite::Activation { .. } => {
                 require(
-                    matches!(
-                        query.window,
-                        HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
-                    ) && !matches!(
-                        query.player,
-                        HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
-                    ) && !(matches!(self.site, CondSite::Activation { .. })
-                        && matches!(query.aggregate, HistoryAggregate::DistinctDefenders {})),
+                    !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}),
                     "history",
                 )?;
-                query.check_at(if matches!(self.site, CondSite::Trigger { .. }) {
-                    super::HistoryReader::Trigger
-                } else {
-                    super::HistoryReader::Activation
-                })
+                self.turn_history(query, super::HistoryReader::Activation)
             }
         }
+    }
+
+    /// CR 500: a turn-relative window over the controller's seats.
+    fn turn_history(
+        &self,
+        query: &HistoryQuery,
+        reader: super::HistoryReader,
+    ) -> Result<(), KirError> {
+        require(
+            matches!(
+                query.window,
+                HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
+            ) && !matches!(
+                query.player,
+                HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
+            ),
+            "history",
+        )?;
+        query.check_at(reader)
     }
 
     /// CR 400.7d, 601.2, 603.4, 707.10: a cast trigger reads its event's

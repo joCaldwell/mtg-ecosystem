@@ -544,6 +544,8 @@ fn megamorph_turns_face_up_with_a_counter_and_its_trigger_targets() {
     }));
     let c = game.characteristics(ainok).unwrap();
     assert_eq!((c.power, c.toughness), (Some(3.into()), Some(2.into())));
+    assert!(crate::placed_on_creature(&game, 0));
+    assert!(!crate::placed_on_creature(&game, 1));
     Driver::pick_object(&mut game, anthem);
     settle_stack(&mut game);
     assert_eq!(

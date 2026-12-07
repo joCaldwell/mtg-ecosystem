@@ -208,3 +208,51 @@ fn yshtola_triggers_at_an_opponents_end_step_and_draws_for_its_controller() {
     assert_eq!(draws(&game, 1), seat_one);
     assert_recoverable((&game).into());
 }
+
+/// CR 119.3, 603.4: Sygg, River Cutthroat reads an opponent's settled loss
+/// at its controller's end step; the controller's own loss is not an
+/// opponent's. "You may draw" asks its controller after the recheck.
+#[test]
+fn sygg_reads_an_opponents_loss_and_not_its_controllers() {
+    for opponent in [true, false] {
+        let mut game = Game::new(
+            board(&[SYGG, GREED])
+                .permanent_or_hand("Sygg, River Cutthroat", 0, 0, false)
+                .permanent_or_hand("Lightning Bolt", 0, 0, true)
+                .permanent_or_hand("Greed", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .libraries("Island", 8)
+                .prepare(),
+        );
+        if opponent {
+            let seat = Some(TargetEntity::Player {
+                player: PlayerId(1),
+            });
+            cast(&mut game, 1, seat, &[5]);
+            assert_eq!(life(&game, 1), 37.into());
+        } else {
+            greed(&mut game, 2, 3);
+            greed(&mut game, 2, 4);
+            assert_eq!(life(&game, 0), 36.into());
+        }
+        step(&mut game, 1, TurnStep::End);
+        checkpoint(&mut game, 0, opponent);
+        let before = draws(&game, 0);
+        if opponent {
+            pass_until(&mut game, |_, decision| {
+                decision.reason == Reason::OptionalEffect
+            });
+            let decision = Driver::request(&mut game, 1);
+            assert_eq!(decision.player, PlayerId(0));
+            let accept = decision
+                .pick_one(&Candidate::Flag { flag: Flag::Accept })
+                .unwrap();
+            game.respond(decision.player, decision.id, accept).unwrap();
+        }
+        settle(&mut game);
+        assert_eq!(draws(&game, 0), before + usize::from(opponent));
+        assert_recoverable((&game).into());
+    }
+}

@@ -1821,6 +1821,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 preds.extend(counterpart);
             }
             HistoryEvent::Damage { source, .. } => preds.push(source),
+            HistoryEvent::CountersPlaced { holder } => preds.push(holder),
             HistoryEvent::Activate { .. }
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}
