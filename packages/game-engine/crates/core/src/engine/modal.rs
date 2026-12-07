@@ -23,8 +23,9 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
+        selected: &[String],
     ) -> Result<bool, String> {
-        modal_has_selection(self, modal, player, source, source_object)
+        modal_has_selection(self, modal, player, source, source_object, selected)
     }
 
     /// The printed mode declaration of this stack occurrence's spell or
@@ -94,6 +95,39 @@ impl RulesTxn {
     ) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
         mode_payment_objects(self, entry)
     }
+
+    #[inline]
+    pub(super) fn modal_allows_optional_cost(
+        &self,
+        entry: &StackInstance,
+        identity: &str,
+    ) -> Result<bool, String> {
+        modal_allows_optional_cost(self, entry, identity)
+    }
+}
+
+fn modal_allows_optional_cost(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    identity: &str,
+) -> Result<bool, String> {
+    let Some(modal) = txn.modal_declaration(entry)? else {
+        return Ok(true);
+    };
+    let source = txn.targeting_characteristics(entry)?;
+    let evidence = mode_condition(txn, modal, entry.controller, &[identity.to_owned()])?;
+    legal_selections(
+        txn,
+        modal,
+        evidence.as_ref(),
+        entry.controller,
+        &source,
+        Some(entry.source_id()?),
+        Some(entry),
+    )
+    .next()
+    .transpose()
+    .map(|choice| choice.is_some())
 }
 
 fn modal_has_selection(
@@ -102,8 +136,9 @@ fn modal_has_selection(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
+    selected: &[String],
 ) -> Result<bool, String> {
-    let evidence = mode_condition(txn, modal, player)?;
+    let evidence = mode_condition(txn, modal, player, selected)?;
     legal_selections(
         txn,
         modal,
@@ -129,11 +164,22 @@ fn mode_condition(
     txn: &RulesTxn,
     modal: &ModalSpell,
     player: PlayerId,
+    selected: &[String],
 ) -> Result<Option<ConditionEvidence>, String> {
     modal
         .conditional_count
         .as_ref()
-        .map(|range| txn.condition_evidence(&announcement_context(player), &range.condition))
+        .map(|range| match &range.condition {
+            mtg_contracts::ModalCountCondition::Board(condition) => {
+                txn.condition_evidence(&announcement_context(player), condition)
+            }
+            mtg_contracts::ModalCountCondition::SelectedOptionalCost { optional_cost } => {
+                Ok(ConditionEvidence {
+                    passed: selected.contains(optional_cost),
+                    observed: vec![],
+                })
+            }
+        })
         .transpose()
 }
 
@@ -302,7 +348,12 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         .ok_or("missing modal declaration")?;
     let source = txn.targeting_characteristics(entry)?;
     let choices = modal.announced_choices();
-    let evidence = mode_condition(txn, modal, entry.controller)?;
+    let evidence = mode_condition(
+        txn,
+        modal,
+        entry.controller,
+        entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+    )?;
     let legal = legal_selections(
         txn,
         modal,
@@ -371,7 +422,12 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<u64, String
     let modal = txn
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
-    let evidence = mode_condition(txn, modal, entry.controller)?;
+    let evidence = mode_condition(
+        txn,
+        modal,
+        entry.controller,
+        entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+    )?;
     let source = txn.targeting_characteristics(entry)?;
     if entry.id != stack_id
         || entry.mode_mask.is_some()
@@ -469,6 +525,17 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let choosing = top
         && match frame {
             Frame::ChooseModes { cast } => cast.stack_id == entry.id,
+            Frame::AdditionalCosts { cast } => {
+                cast.stack_id == entry.id
+                    && modal
+                        .and_then(|modal| modal.conditional_count.as_ref())
+                        .is_some_and(|range| {
+                            matches!(
+                                range.condition,
+                                mtg_contracts::ModalCountCondition::SelectedOptionalCost { .. }
+                            )
+                        })
+            }
             Frame::TriggerTargets { stack_id, .. } => *stack_id == entry.id,
             _ => false,
         };
@@ -506,11 +573,24 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     match (conditional, entry.mode_condition.as_ref()) {
         (None, None) => Ok(()),
         (Some((modal, mask, range)), Some(evidence)) => {
-            let context = announcement_context(entry.controller);
-            txn.validate_condition_evidence(&context, &range.condition, evidence)?;
             if !modal.allows_selection(mask, evidence.passed) {
                 return Err("mode selection outside its announced condition range".into());
             }
+            let mtg_contracts::ModalCountCondition::Board(condition) = &range.condition else {
+                let selected = entry
+                    .selected_additional_costs
+                    .as_ref()
+                    .ok_or("missing optional cost announcement before modes")?;
+                return if mode_condition(txn, modal, entry.controller, selected)?.as_ref()
+                    == Some(evidence)
+                {
+                    Ok(())
+                } else {
+                    Err("mode condition differs from the announced optional cost".into())
+                };
+            };
+            let context = announcement_context(entry.controller);
+            txn.validate_condition_evidence(&context, condition, evidence)?;
             // Mana activations and player departures (CR 800.4a) can change
             // the board after the mode was chosen. A child mana procedure
             // can also have paid before it supplies its parent's receipt.
@@ -537,7 +617,7 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
                 .any(|p| p.status == PlayerStatus::Left);
             if before_mana
                 && !has_departure
-                && txn.condition_evidence(&context, &range.condition)? != *evidence
+                && txn.condition_evidence(&context, condition)? != *evidence
             {
                 return Err("mode condition differs from the announcement board".into());
             }

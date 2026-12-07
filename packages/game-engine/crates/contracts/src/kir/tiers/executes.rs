@@ -94,8 +94,20 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                     !c.identity.is_empty()
                         && !matches!(c.identity.as_str(), crate::EVOKE_COST | crate::DASH_COST)
                         && c.permanent_completion.is_none()
-                        && mana_ok(&c.mana)
-                        && (c.mana.generic > Quantity::zero() || !c.mana.colored.is_empty())
+                        && match c.terms.as_slice() {
+                            [CostTerm::Mana { cost }] => {
+                                mana_ok(cost)
+                                    && (cost.generic > Quantity::zero() || !cost.colored.is_empty())
+                            }
+                            [term] if term.chosen_counter_placement().is_some() => {
+                                !c.repeatable
+                                    && p.additional_costs.is_empty()
+                                    && p.optional_additional_costs.len() == 1
+                                    && ActivationCost(c.terms.clone())
+                                        .validate_terms(FunctioningZone::Battlefield, false)
+                            }
+                            _ => false,
+                        }
                         && !p.optional_additional_costs[..n]
                             .iter()
                             .any(|o| o.identity == c.identity)
@@ -1896,7 +1908,16 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || d.graveyard_costs
             .iter()
             .any(|term| term.chosen_object().is_some());
-    if chosen_graveyard_cost && d.spell_programs().any(|p| p.printed_sacrifice().is_some()) {
+    if chosen_graveyard_cost
+        && d.spell_programs().any(|p| {
+            p.printed_sacrifice().is_some()
+                || p.optional_additional_costs.iter().any(|cost| {
+                    cost.terms
+                        .iter()
+                        .any(|term| term.chosen_counter_placement().is_some())
+                })
+        })
+    {
         return cell("keyword", "graveyard-cast-payment");
     }
     if !d.graveyard_costs.is_empty() {
@@ -1982,6 +2003,8 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "alternative-program");
     }
+    let valid_alternative_mana =
+        |mana: &ManaCost| !mana.generic.is_negative() && !mana.colored.contains(&Color::C);
     match &d.alternative_cost {
         None if evoke_triggers.is_empty() => {}
         Some(cost)
@@ -1994,8 +2017,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 )
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && !cost.mana.generic.is_negative()
-                && !cost.mana.colored.contains(&Color::C)
+                && cost.mana_only().is_some_and(valid_alternative_mana)
                 && matches!(evoke_triggers.as_slice(), [t]
                     if **t == TriggeredAbility::evoke_sacrifice(cost.source_block)) => {}
         // CR 702.109a, 603.7d: dash alone admits a delayed trigger created by
@@ -2008,8 +2030,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && c.kind == CardKind::Creature
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && !cost.mana.generic.is_negative()
-                && !cost.mana.colored.contains(&Color::C)
+                && cost.mana_only().is_some_and(valid_alternative_mana)
                 && cost
                     .permanent_completion
                     .as_ref()
@@ -2035,7 +2056,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
                 && d.modal_spell.is_none()
-                && !cost.mana.generic.is_negative()
+                && cost
+                    .mana_only()
+                    .is_some_and(|mana| !mana.generic.is_negative())
                 && d.spell
                     .as_ref()
                     .zip(d.alternative_spell.as_ref())
@@ -2055,7 +2078,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && c.kind == CardKind::Creature
-                && !cost.mana.generic.is_negative()
+                && cost
+                    .mana_only()
+                    .is_some_and(|mana| !mana.generic.is_negative())
                 && d.transforms()
                 && d.back_face.as_ref().is_some_and(|back| {
                     (back.characteristics.kind == CardKind::Creature
@@ -2071,8 +2096,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && d.spell.is_some()
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && !cost.mana.generic.is_negative()
-                && !cost.mana.colored.contains(&Color::C) => {}
+                && cost.mana_only().is_some_and(valid_alternative_mana) => {}
         _ => return cell("keyword", "alternative-cost"),
     }
     // CR 702.30a: an echo trigger is exactly the keyword's own ability on a
@@ -2268,8 +2292,26 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         {
             return cell("modal", "conditional-count-shape");
         }
-        kir::check_cond(kir::CondSite::SpellAnnouncement, &range.condition)
-            .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
+        match &range.condition {
+            crate::ModalCountCondition::Board(condition) => {
+                kir::check_cond(kir::CondSite::SpellAnnouncement, condition)
+                    .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
+            }
+            crate::ModalCountCondition::SelectedOptionalCost { optional_cost }
+                if modal.min == 1
+                    && modal.max == 1
+                    && range.min == 2
+                    && range.max == 2
+                    && count == 2
+                    && matches!(base.optional_additional_costs.as_slice(), [declaration]
+                        if declaration.identity == *optional_cost
+                            && matches!(declaration.terms.as_slice(), [term]
+                                if term.chosen_counter_placement().is_some()))
+                    && spell_costs(base, Context::Spell) => {}
+            crate::ModalCountCondition::SelectedOptionalCost { .. } => {
+                return cell("modal", "conditional-count-cost");
+            }
+        }
     }
     let choices = modal.announced_choices();
     if !(2..=ModalSpell::MAX_MODES).contains(&count)
@@ -2286,7 +2328,13 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
         || !base.additional_costs.is_empty()
-        || !base.optional_additional_costs.is_empty()
+        || (!base.optional_additional_costs.is_empty()
+            && !modal.conditional_count.as_ref().is_some_and(|range| {
+                matches!(
+                    range.condition,
+                    crate::ModalCountCondition::SelectedOptionalCost { .. }
+                )
+            }))
     {
         return cell("modal", "announcement_shape");
     }

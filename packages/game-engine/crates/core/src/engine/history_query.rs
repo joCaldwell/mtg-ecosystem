@@ -657,8 +657,10 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                             CounterPlacementRoute::Megamorph => {
                                 change.counter == CounterKind::PlusOnePlusOne
                             }
-                            CounterPlacementRoute::LoyaltyCost => {
-                                change.counter == CounterKind::Loyalty
+                            CounterPlacementRoute::Cost => {
+                                matches!(change.holder, CounterHolder::Permanent { .. })
+                                    && (change.counter == CounterKind::Loyalty
+                                        || change.counter.admitted())
                             }
                             CounterPlacementRoute::Entry | CounterPlacementRoute::Instruction => {
                                 true

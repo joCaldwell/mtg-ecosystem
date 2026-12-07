@@ -364,7 +364,7 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
             &mut g,
             0,
             Reason::ChosenObjectCost {
-                action: ChosenCostAction::Discard,
+                action: CostChoiceAction::Discard,
             },
             &[Candidate::Object { object: discard }],
         );

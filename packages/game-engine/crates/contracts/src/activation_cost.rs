@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 
 use super::{Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
-use crate::kir::{Pred, cost_characteristic_predicate};
+use crate::kir::{CounterKind, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,14 @@ pub enum ObjectCost {
     Chosen(ChosenObjectCost),
 }
 
+/// CR 118.1, 601.2h: counters go on the bound battlefield incarnation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "subject", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CounterPlacementSubject {
+    Source,
+    Chosen { filter: Pred },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CostTerm<M = ManaCost, A = Quantity> {
@@ -62,6 +70,12 @@ pub enum CostTerm<M = ManaCost, A = Quantity> {
     RemoveSourceCounters {
         cost: RemoveCounterCost,
     },
+    /// CR 118.11, 122.6: propose a positive placement, subject to replacement.
+    PlaceCounters {
+        subject: CounterPlacementSubject,
+        counter: CounterKind,
+        amount: Quantity,
+    },
     /// CR 606.4: add or remove the printed loyalty from the source.
     Loyalty {
         change: Quantity,
@@ -81,6 +95,17 @@ impl<M, A> CostTerm<M, A> {
     pub fn life(&self) -> Option<&A> {
         match self {
             Self::PayLife { amount } => Some(amount),
+            _ => None,
+        }
+    }
+
+    pub fn chosen_counter_placement(&self) -> Option<(&Pred, &CounterKind, &Quantity)> {
+        match self {
+            Self::PlaceCounters {
+                subject: CounterPlacementSubject::Chosen { filter },
+                counter,
+                amount,
+            } => Some((filter, counter, amount)),
             _ => None,
         }
     }
@@ -105,7 +130,7 @@ impl ActivationCost {
             return false;
         }
         let battlefield = zone == FunctioningZone::Battlefield;
-        let mut seen = [false; 7];
+        let mut seen = [false; 8];
         for term in &self.0 {
             let (slot, valid) = match term {
                 CostTerm::Mana { cost } => (
@@ -137,6 +162,26 @@ impl ActivationCost {
                             || self.0.len() == 2 && self.taps_source()),
                 ),
                 CostTerm::Loyalty { .. } => (6, battlefield && !immediate && self.0.len() == 1),
+                CostTerm::PlaceCounters {
+                    subject,
+                    counter,
+                    amount,
+                } => {
+                    let (slot, valid_subject) = match subject {
+                        CounterPlacementSubject::Source => (7, true),
+                        CounterPlacementSubject::Chosen { filter } => {
+                            (3, cost_characteristic_predicate(filter, true))
+                        }
+                    };
+                    (
+                        slot,
+                        battlefield
+                            && !immediate
+                            && valid_subject
+                            && counter.admitted()
+                            && *amount > Quantity::zero(),
+                    )
+                }
             };
             if !valid || std::mem::replace(&mut seen[slot], true) {
                 return false;

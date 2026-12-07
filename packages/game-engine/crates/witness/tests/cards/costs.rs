@@ -31,6 +31,7 @@ mod cast_order;
 mod chosen_counter_removal;
 mod chosen_objects;
 mod conditional_modes;
+mod counter_placement;
 mod disturb_restore;
 mod funding_projection;
 mod graveyard_and_target_costs;
@@ -1683,7 +1684,7 @@ fn treasure_cruise_partial_delve_survives_restore() {
             return;
         }
         if let Reason::ChosenObjectCost {
-            action: mtg_contracts::ChosenCostAction::ExileFromGraveyard,
+            action: CostChoiceAction::ExileFromGraveyard,
         } = decision.reason
         {
             assert_eq!(decision.candidates.len(), 6);

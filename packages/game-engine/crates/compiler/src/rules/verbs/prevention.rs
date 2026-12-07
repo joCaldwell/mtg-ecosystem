@@ -85,8 +85,13 @@ pub(super) fn lower(
                         TargetDomain::AnyDamageTarget,
                     )?
                 }
-                ast::ObjectRef::Target(_) => {
-                    bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?
+                ast::ObjectRef::Target(target) => {
+                    let requirement = if target.filter.or_player == Some(true) {
+                        TargetRequirement::DamageRecipient
+                    } else {
+                        TargetRequirement::Permanent
+                    };
+                    bind_printed_target(cx.program, cx.slots, what, requirement)?
                 }
                 _ => return Err(reject("to")),
             };

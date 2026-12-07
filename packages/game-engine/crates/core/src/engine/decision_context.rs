@@ -577,7 +577,7 @@ fn additional_cost_source(
                 viewer,
                 Candidate::AdditionalCost {
                     id: cost.identity.clone(),
-                    mana: cost.mana.clone(),
+                    mana: cost.mana_only().cloned().unwrap_or_else(zero_mana_cost),
                 },
             )
             .as_ref()

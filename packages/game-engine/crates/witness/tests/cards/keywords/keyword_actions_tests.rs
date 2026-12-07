@@ -1124,7 +1124,7 @@ fn matterweaver_copies_bloods_activation_and_no_creator_traits() {
     assert_eq!(
         choice.reason,
         Reason::ChosenObjectCost {
-            action: ChosenCostAction::Discard
+            action: CostChoiceAction::Discard
         }
     );
     Driver::pick_object(&mut game, discard);

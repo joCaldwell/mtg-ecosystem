@@ -147,7 +147,7 @@ pub enum CounterPlacementRoute {
     MainPhaseLore,
     Entry,
     Megamorph,
-    LoyaltyCost,
+    Cost,
 }
 
 /// The settled change of one kind on one holder. The prior is zero on
@@ -604,6 +604,7 @@ fn committed_counter_changes(
     let putter = match cause {
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
+        | BatchCause::Payment { player, .. }
         | BatchCause::SpecialAction { player, .. } => Some(*player),
         BatchCause::PrecombatMainLore => prior.state.rules.active,
         _ => None,
@@ -1224,8 +1225,16 @@ fn counter_placement_route(
             && change.counter == CounterKind::Loyalty =>
         {
             // CR 606.4: the activating player puts the loyalty counters on it.
-            (Route::LoyaltyCost, *player)
+            (Route::Cost, *player)
         }
+        (
+            BatchCause::AbilityActivation { player, .. } | BatchCause::Payment { player, .. },
+            ProposedEvent::PayCounterCost {
+                object,
+                cost: CounterCost::Place { counters },
+            },
+            CounterHolder::Permanent { object: holder, .. },
+        ) if *object == holder && counters.counter == change.counter => (Route::Cost, *player),
         // CR 120.3d: a future wither/infect route must prove the damage
         // source's controller here. The batch's actor cannot establish it.
         _ => return Err("unclassified committed counter addition".into()),

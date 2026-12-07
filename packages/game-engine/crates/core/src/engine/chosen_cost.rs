@@ -24,6 +24,28 @@ enum CostOutcome {
 
 impl RulesTxn {
     #[inline]
+    pub(super) fn counter_cost_recipient(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+        filter: Option<&Pred>,
+    ) -> bool {
+        counter_cost_recipient(self, player, object, filter)
+    }
+
+    #[inline]
+    pub(super) fn counter_cost_choices(&self, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
+        counter_cost_choices(self, player, filter)
+    }
+
+    #[inline]
+    pub(super) fn invocation_counter_placement(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<Option<CostTerm>, String> {
+        invocation_counter_placement(self, entry)
+    }
+    #[inline]
     pub(super) fn chosen_cost_frame(cast: Casting) -> Frame {
         chosen_cost_frame(cast)
     }
@@ -189,6 +211,46 @@ impl RulesTxn {
     }
 }
 
+fn counter_cost_recipient(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    filter: Option<&Pred>,
+) -> bool {
+    txn.current(object).is_ok_and(|row| {
+        row.present_on_battlefield()
+            && row.controller == player
+            && filter.is_none_or(|filter| {
+                crate::query::matches_battlefield_pred(&txn.object_facts(row), player, filter)
+                    .is_yes()
+            })
+    })
+}
+
+fn counter_cost_choices(txn: &RulesTxn, player: PlayerId, filter: &Pred) -> Vec<ObjectId> {
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|row| counter_cost_recipient(txn, player, row.id, Some(filter)))
+        .map(|row| row.id)
+        .collect()
+}
+
+fn invocation_counter_placement(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<CostTerm>, String> {
+    let terms = match entry.kind {
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.cost.0.clone(),
+        _ if entry.kind.is_spell() && !txn.is_spell_copy(entry) => txn.spell_cost_terms(entry)?,
+        _ => return Ok(None),
+    };
+    Ok(terms
+        .into_iter()
+        .find(|term| term.chosen_counter_placement().is_some()))
+}
+
 fn chosen_cost_frame(cast: Casting) -> Frame {
     Frame::ChosenObjectCost {
         cast,
@@ -260,6 +322,18 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
     let mut terms = txn.program_for(entry)?.additional_costs.clone();
     let definition = txn.stack_definition(entry)?;
     let is_copy = txn.is_spell_copy(entry);
+    if !is_copy && let Some(selected) = &entry.selected_additional_costs {
+        for cost in txn.optional_cost_declarations(entry)? {
+            if selected.contains(&cost.identity) {
+                terms.extend(
+                    cost.terms
+                        .iter()
+                        .filter(|term| !matches!(term, CostTerm::Mana { .. }))
+                        .cloned(),
+                );
+            }
+        }
+    }
     if let (Some(modal), Some(mask)) = (&definition.modal_spell, entry.mode_mask) {
         terms.extend(modal.selected_cost_terms(mask, is_copy)?);
     }
@@ -445,6 +519,24 @@ fn chosen_cost_request(
     selected: &[ObjectId],
 ) -> Result<Option<Decision<Rules>>, String> {
     let entry = txn.top()?;
+    if let Some(term) = txn.invocation_counter_placement(entry)?
+        && let Some((filter, counter, amount)) = term.chosen_counter_placement()
+    {
+        let eligible = txn.counter_cost_choices(entry.controller, filter);
+        return Ok((selected.is_empty() && !eligible.is_empty()).then(|| {
+            txn.pick_objects(
+                entry.controller,
+                Reason::ChosenObjectCost {
+                    action: CostChoiceAction::PlaceCounters {
+                        counter: counter.clone(),
+                        amount: amount.clone(),
+                    },
+                },
+                eligible,
+                1,
+            )
+        }));
+    }
     let cost = txn
         .invocation_chosen_cost(entry)?
         .ok_or("missing chosen-object cost")?;
@@ -459,7 +551,9 @@ fn chosen_cost_request(
         return Ok((complete || !choices.is_empty()).then(|| {
             txn.pick(
                 entry.controller,
-                Reason::ChosenObjectCost { action: Tap },
+                Reason::ChosenObjectCost {
+                    action: CostChoiceAction::Tap,
+                },
                 choices
                     .into_iter()
                     .map(|object| Candidate::Object { object })
@@ -480,7 +574,7 @@ fn chosen_cost_request(
         txn.pick_objects(
             entry.controller,
             Reason::ChosenObjectCost {
-                action: cost.action,
+                action: cost.action.into(),
             },
             eligible,
             1,
@@ -493,6 +587,24 @@ fn chosen_cost_step(
     mut selected: Vec<ObjectId>,
 ) -> Result<(), String> {
     let entry = txn.top()?;
+    if let Some(term) = txn.invocation_counter_placement(entry)?
+        && let Some((filter, ..)) = term.chosen_counter_placement()
+    {
+        let eligible = txn.counter_cost_choices(entry.controller, filter);
+        if eligible.is_empty() {
+            return reverse_unpayable_choice(txn, cast, "counter placement cost no longer payable");
+        }
+        let object = txn
+            .rules_mut()
+            .pending
+            .take()
+            .ok_or("missing cost selection")?
+            .object()?;
+        if !selected.is_empty() || eligible.binary_search(&object).is_err() {
+            return Err("ineligible counter placement cost selection".into());
+        }
+        return txn.payment_step_with_objects(cast, &[object]);
+    }
     let cost = txn
         .invocation_chosen_cost(entry)?
         .ok_or("missing chosen-object cost")?;
@@ -540,13 +652,7 @@ fn chosen_cost_step(
         &selected,
     )?;
     if eligible.is_empty() {
-        let undo = cast.undo_mana;
-        let resumes = cast.resume.is_some();
-        txn.reverse_cast(cast, "chosen-object cost no longer payable", undo)?;
-        if resumes {
-            return Ok(());
-        }
-        return Ok(txn.stabilize()?);
+        return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
     }
     let object = txn
         .rules_mut()
@@ -560,6 +666,16 @@ fn chosen_cost_step(
         txn.rules_mut().frame = Frame::ChosenObjectCost { cast, selected };
         Ok(())
     }
+}
+
+fn reverse_unpayable_choice(txn: &mut RulesTxn, cast: Casting, reason: &str) -> Result<(), String> {
+    let undo = cast.undo_mana;
+    let resumes = cast.resume.is_some();
+    txn.reverse_cast(cast, reason, undo)?;
+    if !resumes {
+        txn.stabilize()?;
+    }
+    Ok(())
 }
 pub(super) fn extend_chosen_objects(
     cost: &ChosenObjectCost,
@@ -688,8 +804,11 @@ fn validate_chosen_cost_frame(
     cast: &Casting,
     prefix: &[ObjectId],
 ) -> Result<(), String> {
-    txn.invocation_chosen_cost(entry)?
-        .ok_or("snapshot lacks chosen-object cost")?;
+    if txn.invocation_counter_placement(entry)?.is_none()
+        && txn.invocation_chosen_cost(entry)?.is_none()
+    {
+        return Err("snapshot lacks chosen-object cost".into());
+    }
     let spending = cast
         .spending
         .as_ref()
