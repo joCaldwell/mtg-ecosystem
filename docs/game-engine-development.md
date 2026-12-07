@@ -34,9 +34,8 @@ sh scripts/engine-env.sh npm run check:engine:tooling
 ```
 
 Bootstrap runs locked root/engine/parser `npm ci` without scripts, then doctor;
-it installs no native tools and changes no refs. Applications and the SDK use
-isolated installs. Doctor exits 0 healthy/warnings, 1 unhealthy, 2 invalid
-arguments; inspect stderr too.
+it installs no native tools and changes no refs. Doctor exits 0 healthy/warnings,
+1 unhealthy, 2 invalid arguments; inspect stderr too.
 
 [.node-version](../.node-version) and [rust-toolchain.toml](../rust-toolchain.toml)
 pin Node and Rust. `sh scripts/engine-env.sh COMMAND` selects the pinned bundle
@@ -112,14 +111,10 @@ mtg-core/testkit`) under `[profile.dev]` (`debug = 0`, `lto = "off"`), keeping
 assertions, overflow checks and panic `file:line`. Test threads keep libtest's
 default 2 MiB stack, as production threads do; the driver drops any inherited
 `RUST_MIN_STACK`, so deeper stacks fail.
-Stamps under `<CARGO_TARGET_DIR>/gate-stamps/` key each non-Cargo phase's
-listed files, tool executables, installed npm packages, relevant environment and
-worktree, and are written only after the end-of-run source identity matches the
-start; set `MTG_ENGINE_GATE_NO_CACHE=1` to bypass them or
-`MTG_ENGINE_GATE_LEGACY=1` for the sequential path. The archive agreement and
-`scripts/check-cached.py` guards also reuse an earlier pass from the deletable
-top-level cache (a key over every input byte and tool version, or tsc's build
-info); the same switch runs them fresh, reading and writing no record.
+The gate reuses passing phase stamps and cached guard passes; their keys are
+documented in `scripts/check-engine-fast-gate.ts` and `scripts/check-cached.py`.
+`MTG_ENGINE_GATE_NO_CACHE=1` runs everything fresh and
+`MTG_ENGINE_GATE_LEGACY=1` takes the sequential path.
 Whole-archive `engine:decks coverage --all` is an optional diagnostic, never a
 required check.
 Python suites need explicit filenames.
@@ -153,9 +148,8 @@ machine-wide gate slots.
 
 ## Bound and publish a PR
 
-Deliver one coherent change through shared systems and general primitives
-([work rules](game-engine-rework.md#work-rules)), never card-name dispatch. Stage
-owned files only and disable signing locally. If publication blocks, preserve
+Deliver one coherent change ([work rules](game-engine-rework.md#work-rules)).
+Stage owned files only. If publication blocks, preserve
 failures, patches and bases. Hand off a diff summary, the checks run and omitted
 (with results) and open work; pass this policy to every delegate brief.
 
@@ -177,10 +171,8 @@ a boolean `is_commander` and an optional display `name` (string or null).
 At least one card needs `"is_commander": true`. Unknown card keys are input
 errors. Additional top-level target-deck metadata is accepted.
 
-`coverage` is a diagnostic; it does not choose work. The planner owns the
-blocker/concept taxonomy and the all-blocker probe on merged main
-([measurement](game-engine-rework.md#measurement)); it is a diagnostic, not a
-per-PR metric. `stage` admits four copies of a
+`coverage` is a diagnostic; it does not choose work
+([measurement](game-engine-rework.md#measurement)). `stage` admits four copies of a
 deck through the R7 headless pod; `play` plays and replays it from HEAD; `bench`
 runs `mtg-sim bench-pair`, whose statistics live in `sim/src/paired/`. Do not
 rebuild a main baseline per lane: `sh scripts/engine-env.sh python3 -B
@@ -193,8 +185,7 @@ cache state.
 follows every legal card past its first failure through the test-only
 `blocker_probe` and the hooks in `compose/probe.rs`, which are no-ops in product
 builds. It writes `blockers.jsonl`, `summary.md` and `compare.md` to its `--out`
-directory in the cache. Use it to find example cards; never paste its numbers
-into a PR body as evidence. Base runs are cached
+directory in the cache. Base runs are cached
 by `--cache` and built in the shared sweep-baseline target.
 Concepts come from [blocker-concepts.tsv](../scripts/blocker-concepts.tsv), which
 only the planner edits. Codes no row matches count as `unlabelled`,
@@ -210,23 +201,16 @@ build --locked -p mtg-env`.
 
 ## Storage and cleanup
 
-Top-level `generated/` is a cache and may be deleted at any time. Every producer
-rebuilds from tracked code and [locked inputs](../inputs.lock.json). Add a lock
-entry for each new external download used by a producer. Never put the only copy
-of anything in this cache. Cite the reproduction command in docs, briefs and
-code. Keep handwritten scripts and curated data in Git and local handoffs in
-`~/.local/share/mtg-ecosystem/agent-state/`. Deck-play runs in the cache
-(`scripts/play-deck.sh`) are reproducible and hold a detached checkout with its
-own target; remove them with `git worktree remove --force`. Git tracks the SDK
-outputs under `packages/game-server/sdk/{dist,generated}/`; they are not cache.
+The root [shared constraints](../AGENTS.md#shared-constraints) own the cache
+and [input lock](../inputs.lock.json) rules; never put the only copy of anything
+in `generated/`. Deck-play runs in the cache (`scripts/play-deck.sh`) hold a
+detached checkout with its own target; remove them with
+`git worktree remove --force`.
 
 The [resolver](../scripts/inputs.py) keeps immutable bytes at
 `~/.local/share/mtg-ecosystem/inputs/sha256/<hex>` (`MTG_INPUT_STORE` overrides
-the `inputs` directory). `import FILE [--name NAME]` admits exact bytes.
-`import --from-checkout DIR` hard-links all pins from the legacy layout on the
-same filesystem. `verify [NAME ...]` checks content hashes. `path NAME` returns
-the stored file, and `materialize [NAME ...]` creates an equivalent named cache
-view for readers that require archive basenames. The resolver never replaces a
+the `inputs` directory); its `import`, `verify`, `path` and `materialize`
+commands admit, check, resolve and name exact bytes, never replacing a
 conflicting file. Treat hard-linked files as immutable. The Scryfall download
 cache may be refreshed separately from these pins.
 
@@ -243,34 +227,15 @@ python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "
 ```
 
 Every Cargo route, bare `cargo` included, builds in the worktree's
-`target/engine` ([.cargo/config.toml](../.cargo/config.toml)), which
-[engine-cache.py](../scripts/engine-cache.py) owns. `status|list|check` report
-and bound it: over `ENGINE_CACHE_MAX_GIB` (8), `check` evicts profiles other than
-the gate's `debug`, then incremental state, then the target. `engine:dev` and `check:engine*` run
-`prune` after Cargo. The
-regenerated `mtg-oracle-ast` crate keeps no incremental state, which little
-reuses. Eviction, prune and idle eviction act only inside the selected target,
-under its lock and Cargo's build locks; while a Cargo builds there, `check`
-evicts nothing. A unit is one Cargo compilation: its fingerprint and outputs. Prune
-deletes incremental sessions older than the newest finalized one, incremental
-crates untouched for `ENGINE_CACHE_STALE_HOURS` (6), units unused for those hours
-whose package target and output kinds have a more recently used build, and units
-unused for `ENGINE_CACHE_UNUSED_DAYS` (7). A fingerprint's access time records
-use; on a `noatime` mount no unit is pruned. Prune also starts one detached
-reaper per target, which deletes `incremental/` once no rustc session has started
-for `ENGINE_CACHE_IDLE_MINUTES` (1440, a day; 0 disables). `idle --now` evicts at once;
-the next build recompiles edited crates without incremental state.
-
-Prune publishes external dependency units to a shared seed at
-`~/.cache/mtg-ecosystem/engine-seed/<key>/` (`ENGINE_CACHE_SEED_DIR` moves it to
-a new or empty directory, never `/`, `HOME`, the repository or a symlinked path;
-`ENGINE_CACHE_SEED=0` disables), keyed by `Cargo.lock`, the toolchain pin,
-workspace manifests, Cargo config and rustflags, wrapper and profile variables;
-`check` seeds a fresh target from it. `.rlib`, `.rmeta` and `.so` outputs are
-hard links, which rustc and the linker replace by rename; fingerprints, dep-info
-and build-script output are copies. The newest `ENGINE_CACHE_SEED_KEEP` (3) generations survive, retired only while
-no worktree reads the seed;
-`seed` reports them, and deleting the seed costs only a rebuild.
+`target/engine` ([.cargo/config.toml](../.cargo/config.toml)).
+[engine-cache.py](../scripts/engine-cache.py) owns that target, and its
+docstring and environment knobs (`ENGINE_CACHE_*`) own eviction order and
+thresholds: `check` bounds it at `ENGINE_CACHE_MAX_GIB` (8) before Cargo,
+`engine:dev` and `check:engine*` run `prune` after Cargo, an idle reaper drops
+incremental state, and fresh targets seed external dependency units from
+`~/.cache/mtg-ecosystem/engine-seed/` (`ENGINE_CACHE_SEED=0` disables).
+Eviction acts only inside the selected target under its locks; deleting the
+seed costs only a rebuild.
 `engine-storage.py inventory` reports usage without following symlinks. Stop an
 inactive worktree's owner before removing its checkout and keep its branch.
 Preserve the input store, toolchains, unique evidence and user data.
