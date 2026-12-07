@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import {
   TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep,
@@ -67,7 +67,7 @@ const LABELS: Record<StopStep, string> = {
  * primary command with what was passed; then Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote }: {
+  back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** Whose turn it is, as the bar says it, such as "Your turn". */
   readonly owner: string;
@@ -100,6 +100,11 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   /** Battlefield rows: auto, or always 2 or 3. */
   readonly rows?: PlayRows | undefined;
   readonly onRowsChange?: ((rows: PlayRows) => void) | undefined;
+  /** Set to open the Game menu at a point, as a right-click on the table does. */
+  readonly menuAt?: RefObject<((x: number, y: number) => void) | null> | undefined;
+  /** Card marks, such as marked damage, on table cards. */
+  readonly cardMarks?: boolean | undefined;
+  readonly onCardMarksChange?: ((on: boolean) => void) | undefined;
   readonly effectsAuto: boolean;
   readonly onEffectsAutoChange: (on: boolean) => void;
   readonly moveSound?: boolean | undefined;
@@ -133,6 +138,12 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
   const settings = useTableMenu();
   const more = useTableMenu();
+  const { openAt } = more;
+  useEffect(() => {
+    if (!menuAt) return;
+    menuAt.current = (x, y) => openAt(x, y, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    return () => { menuAt.current = null; };
+  }, [menuAt, openAt]);
   const passedMenu = useTableMenu();
   const preset = presetName(stops);
   const chip = passed && (passed.running !== null || passed.last) ? <>
@@ -171,6 +182,7 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
         <TableBarRule />
         <TableBarButton icon="gear" label="Settings" {...settings.trigger} />
         <TableBarButton icon="more" label="Game" {...more.trigger} />
+        {more.point}
       </>} />
     <TableMenu label={combatMenu.label} {...combatStops.menu} align="start" items={[
       { kind: 'heading', id: 'combat', label: `Combat · ${own ? 'Your turn' : "Others' turns"}` },
@@ -190,6 +202,8 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
       ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Rows', value: String(rows),
         options: [{ value: 'auto', label: 'Auto' }, { value: '2', label: '2' }, { value: '3', label: '3' }],
         onChange: (value: string) => onRowsChange(value === '2' ? 2 : value === '3' ? 3 : 'auto') } as const] : []),
+      ...(onCardMarksChange ? [{ kind: 'switch', id: 'card-marks', label: 'Card marks', checked: cardMarks,
+        onToggle: () => onCardMarksChange(!cardMarks) } as const] : []),
       { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
       ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
         onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),

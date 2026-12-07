@@ -352,6 +352,9 @@ export interface PlaySettings {
    * (the default): 2 when a third of the board would hold cards narrower
    * than FIT.readable. */
   readonly rows?: PlayRows;
+  /** Card marks (PlayCard.marks, such as commander tax) show on table
+   * cards unless the host sets this false; the preview always shows them. */
+  readonly cardMarks?: boolean;
 }
 
 export type PlayRows = 'auto' | 2 | 3;

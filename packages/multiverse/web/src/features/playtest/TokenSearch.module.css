@@ -1,10 +1,12 @@
 /* A dropdown under a seat's token button, styled as the table's menus: the
-   field on top, then the results, one compact line each. The table caps its
+   field on top, then the results, one compact line each. Its width is fixed
+   (never its content's), so the table places it once; the table caps its
    height at the room below the seat. */
 .drop {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  inline-size: min(26rem, 100%);
+  inline-size: 26rem;
+  max-inline-size: 100%;
   padding: var(--s-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);

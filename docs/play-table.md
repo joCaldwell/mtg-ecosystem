@@ -22,13 +22,15 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
 - **Cards.** Image-first (text fallback + setting). Tapped rotates 90°; hover/focus
   shows live preview; Shift shows the other face.
 - **Gestures.** Click = primary action; Ctrl/Cmd+click or drag-box selects;
-  right-click/long-press opens card menu; drag moves zones. Hotkeys act on hovered
+  right-click/long-press opens card menu (on empty table space, the table's ⋯
+  menu); drag moves zones. Hotkeys act on hovered
   card else selection (Moxfield keys: T, F, G, E, H, B, C, L, Shift+L, X); shuffle
   and new game need a modifier; `?` lists keys.
-- **Counters.** Card badges with hover +/-; Counters submenu (+1/+1, −1/−1, loyalty,
-  charge, shield, stun, oil, custom); +/- keys; proliferate. Always-visible player
+- **Counters.** Card badges with hover +/-; Counters panel (+1/+1, −1/−1, loyalty,
+  generic, then charge, shield, stun, oil, custom); +/- keys; proliferate. Always-visible player
   counters: poison, commander damage per commander, energy, experience, rad,
-  monarch, initiative, day/night. Commander tax derives from cast count.
+  monarch, initiative, day/night. Commander tax derives from cast count; a Card marks setting
+  hides such marks on table cards (the preview keeps them).
 - **Layout.** Seat bar at top: one equal chip per player (life ring draining from
   40, counters, designations, menu), yours first then opponents in turn order;
   chips don't move, take seat colour when viewing their board, and count waiting

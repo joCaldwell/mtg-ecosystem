@@ -63,6 +63,9 @@ export interface PlayTableProps {
    * its chip when it holds one of them or the effect applies to its player. */
   highlight?: PlayEffect | null | undefined;
   coinNotice?: { outcome: PlayCoinOutcome; early: boolean; onDone: (id: number) => void } | null | undefined;
+  /** A right-click on empty table space (not a card, pile, seat or
+   * control): the host opens its table menu at the pointer. */
+  onTableMenu?: ((x: number, y: number) => void) | undefined;
 }
 
 interface Hovered { card: PlayCard; element: HTMLElement; reference?: boolean | undefined }
@@ -76,7 +79,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, coinNotice }: PlayTableProps) {
+  label = 'Table', prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, coinNotice, onTableMenu }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -474,6 +477,13 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={drawer?.open || undefined} data-highlight={highlight ? '' : undefined}
       onPointerOver={pointerOver}
+      onContextMenu={(e) => {
+        // Cards, piles and seats open their own menus; controls keep theirs.
+        const target = e.target as HTMLElement;
+        if (!onTableMenu || e.defaultPrevented || target.closest('button, input, textarea, select, a, aside, [role="menu"], [role="dialog"], [data-play-overlay]')) return;
+        e.preventDefault();
+        onTableMenu(e.clientX, e.clientY);
+      }}
       onKeyDown={(e) => {
         // Escape closes an open overlay first, then clears the selection,
         // then returns to the viewer's board.
@@ -529,7 +539,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {coinAnnouncement && <span key={coinAnnouncement.id}>{coinAnnouncement.message}</span>}
         </div>}
         {overlay && overlayPlacement === 'pile' && <div className={styles.scrim} aria-hidden="true" />}
-        {overlay && <div ref={overlayRef} className={styles.overlay} data-dock={overlayPlacement === 'dock' || undefined}
+        {overlay && <div ref={overlayRef} className={styles.overlay} data-play-overlay="" data-dock={overlayPlacement === 'dock' || undefined}
           style={overlayBox ?? { opacity: 0 }}>{overlay}</div>}
       </div>
       {drawer?.open && <aside id={drawer.id} className={styles.drawer} aria-label={drawer.title} data-bare={drawer.bare || undefined}

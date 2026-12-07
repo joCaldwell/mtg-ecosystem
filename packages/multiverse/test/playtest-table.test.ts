@@ -100,6 +100,17 @@ test("tapping a copy keeps it in its stack", () => {
   assert.equal(new Set(["t1", "t2", "t3"].map((id) => card(id).stackKey)).size, 1);
 });
 
+test("Generic is a preset counter kind beside +1/+1, -1/-1 and Loyalty", () => {
+  const view = table([object("c", "creature")], { battlefield: ["c"] });
+  const { play, sent } = recorder(view);
+  const kinds = play.adapter.counterKinds!("c");
+  assert.deepEqual(kinds.map((kind) => kind.key), ["p1p1", "m1m1", "loyalty", "generic"]);
+  assert.equal(kinds[3]!.short, "Generic");
+  assert.ok(!play.adapter.otherCounters!.some((kind) => kind.key === "generic"));
+  play.adapter.adjustCounter!(["c"], "generic", 1);
+  assert.deepEqual(sent, [{ type: "counter", ids: ["c"], name: "generic", delta: 1 }]);
+});
+
 test("dragging a mixed selection onto the hand reorders only the hand cards", () => {
   const view = table([object("h1", "creature"), object("h2", "creature"), object("f1", "creature")], { hand: ["h1", "h2"], battlefield: ["f1"] });
   const { play, sent } = recorder(view);

@@ -203,7 +203,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     clearTimeout(p.timer);
     press.current = null;
   }
-  const counters = card.counters ?? [], marks = card.marks ?? [];
+  const counters = card.counters ?? [], marks = play.settings.cardMarks === false ? [] : card.marks ?? [];
   // Effect marks for every card in the stack, each effect once.
   const effects = play.marks ? [...new Set(ids.flatMap(play.marks.card))] : [];
   const stats = card.liveStats ?? card.manualStats;
