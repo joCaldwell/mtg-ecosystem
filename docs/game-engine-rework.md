@@ -113,8 +113,9 @@ layer as data over these systems—one rules entry per keyword, not a new system
   real consumer.
 - **Reviews and gates.** One review pass and one gate per PR
   ([development](game-engine-development.md#inner-loop-and-one-gate)); lead
-  rotates reviewers at system boundaries. Reviewers rerun guardrails on final
-  HEAD and check five random archive cards from any claimed concept (each must
+  rotates reviewers at system boundaries. The gate's `review-diff` phase fails
+  on any guardrail row above base; reviewers read its output at the final HEAD
+  and check five random archive cards from any claimed concept (each must
   lower or reject with a located reason).
 
 ## Measurement
