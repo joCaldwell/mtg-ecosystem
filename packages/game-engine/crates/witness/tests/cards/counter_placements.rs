@@ -268,7 +268,7 @@ fn entry_and_positive_loyalty_cost_reach_the_general_matcher() {
     );
     settle(&mut g);
     assert_eq!(token_counts(&g), [3, 2]);
-    saw_placement(&g, jace, PlayerId(0), CounterKind::Loyalty, "loyalty_cost");
+    saw_placement(&g, jace, PlayerId(0), CounterKind::Loyalty, "cost");
 }
 
 #[test]

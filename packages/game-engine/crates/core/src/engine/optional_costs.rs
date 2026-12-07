@@ -7,7 +7,7 @@ pub(super) fn alternative_cost_in_zone(
     definition: &Definition,
     zone: Zone,
     ordinary_graveyard: bool,
-) -> Option<&OptionalAdditionalManaCost> {
+) -> Option<&OptionalCostDeclaration> {
     if matches!(zone, Zone::Hand { .. } | Zone::Command { .. })
         || ((zone == Zone::Exile || ordinary_graveyard)
             && definition.alternative_cost.as_ref().is_some_and(|cost| {
@@ -27,7 +27,7 @@ pub(super) fn alternative_cost_in_zone(
 /// CR 601.2b: each announcement must name a declaration offered by this
 /// invocation. Only a repeatable declaration may occur more than once.
 pub(super) fn validate_cost_selections<'a>(
-    declarations: impl IntoIterator<Item = &'a OptionalAdditionalManaCost>,
+    declarations: impl IntoIterator<Item = &'a OptionalCostDeclaration>,
     selected: &[String],
 ) -> Result<(), String> {
     let declarations = declarations.into_iter().collect::<Vec<_>>();
@@ -55,7 +55,7 @@ impl RulesTxn {
         zone: Zone,
         player: PlayerId,
         ordinary_graveyard: bool,
-    ) -> Option<&'a OptionalAdditionalManaCost> {
+    ) -> Option<&'a OptionalCostDeclaration> {
         alternative_cost_offer(self, definition, zone, player, ordinary_graveyard)
     }
 
@@ -67,7 +67,7 @@ impl RulesTxn {
     pub(super) fn offered_alternative_cost(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<&OptionalAdditionalManaCost>, String> {
+    ) -> Result<Option<&OptionalCostDeclaration>, String> {
         offered_alternative_cost(self, entry)
     }
 
@@ -87,8 +87,30 @@ impl RulesTxn {
     pub(super) fn optional_cost_declarations<'a>(
         &'a self,
         entry: &'a StackInstance,
-    ) -> Result<Vec<&'a OptionalAdditionalManaCost>, String> {
+    ) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
         optional_cost_declarations(self, entry)
+    }
+
+    pub(super) fn offered_optional_costs<'a>(
+        &'a self,
+        entry: &'a StackInstance,
+    ) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
+        let mut offered = Vec::new();
+        for cost in self.optional_cost_declarations(entry)? {
+            if let Some((filter, ..)) = cost
+                .terms
+                .iter()
+                .find_map(CostTerm::chosen_counter_placement)
+                && (self
+                    .counter_cost_choices(entry.controller, filter)
+                    .is_empty()
+                    || !self.modal_allows_optional_cost(entry, &cost.identity)?)
+            {
+                continue;
+            }
+            offered.push(cost);
+        }
+        Ok(offered)
     }
 
     #[inline]
@@ -120,7 +142,7 @@ fn alternative_cost_offer<'a>(
     zone: Zone,
     player: PlayerId,
     ordinary_graveyard: bool,
-) -> Option<&'a OptionalAdditionalManaCost> {
+) -> Option<&'a OptionalCostDeclaration> {
     alternative_cost_in_zone(definition, zone, ordinary_graveyard).filter(|cost| {
         cost.identity != mtg_contracts::SPECTACLE_COST
             || txn
@@ -141,7 +163,7 @@ fn alternative_cost_offer<'a>(
 fn offered_alternative_cost<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<&'txn OptionalAdditionalManaCost>, String> {
+) -> Result<Option<&'txn OptionalCostDeclaration>, String> {
     if !entry.kind.is_spell() {
         return Ok(None);
     }
@@ -183,12 +205,16 @@ fn required_alternative_cost<'a>(
 fn optional_cost_declarations<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
-) -> Result<Vec<&'a OptionalAdditionalManaCost>, String> {
-    let mut declarations = txn
-        .program_for(entry)?
-        .optional_additional_costs
-        .iter()
-        .collect::<Vec<_>>();
+) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
+    let program = if entry.kind.is_spell() && txn.modal_declaration(entry)?.is_some() {
+        txn.stack_definition(entry)?
+            .spell
+            .as_ref()
+            .ok_or("missing modal base program")?
+    } else {
+        txn.program_for(entry)?
+    };
+    let mut declarations = program.optional_additional_costs.iter().collect::<Vec<_>>();
     declarations.extend(txn.offered_alternative_cost(entry)?);
     Ok(declarations)
 }
@@ -212,7 +238,7 @@ fn validate_additional_cost_selection(
     {
         return Err("a legal announcement requires the alternative cost".into());
     }
-    validate_cost_selections(declarations, selected)
+    validate_cost_selections(txn.offered_optional_costs(top)?, selected)
 }
 fn bind_additional_costs(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     let input = txn

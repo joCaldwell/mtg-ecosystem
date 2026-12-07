@@ -122,8 +122,9 @@ pub(super) fn funding(
                     }
                     if let Some(printed) = &def.alternative_cost
                         && matches!(obj.zone, Zone::Hand { .. } | Zone::Command { .. })
+                        && let Some(mana) = printed.mana_only()
                     {
-                        let mut alt = printed.mana.clone();
+                        let mut alt = mana.clone();
                         alt.generic.add(&cost.generic);
                         alt.generic.subtract(&def.characteristics.mana_cost.generic);
                         alternative = Some(alt);

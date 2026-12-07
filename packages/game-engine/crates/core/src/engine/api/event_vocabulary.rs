@@ -428,10 +428,13 @@ pub enum Event {
     },
 }
 
-/// The exact counter term of an authenticated activation payment.
+/// The exact counter term of an authenticated payment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterCost {
+    Place {
+        counters: CounterAmount,
+    },
     Remove {
         counters: CounterAmount,
     },

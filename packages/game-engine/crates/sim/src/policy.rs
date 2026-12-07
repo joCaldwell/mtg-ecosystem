@@ -1138,7 +1138,7 @@ impl Strategy<'_> {
             }
             (
                 Reason::ChosenObjectCost {
-                    action: mtg_contracts::ChosenCostAction::Tap,
+                    action: mtg_core::CostChoiceAction::Tap,
                 },
                 Shape::Pick { slots, .. },
             ) if o
@@ -1163,7 +1163,7 @@ impl Strategy<'_> {
             }
             (
                 Reason::ChosenObjectCost {
-                    action: mtg_contracts::ChosenCostAction::Tap,
+                    action: mtg_core::CostChoiceAction::Tap,
                 },
                 Shape::Pick { slots, rules },
             ) if self

@@ -564,7 +564,7 @@ fn tap_payment_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decisio
     Ok(Some(txn.decision(
         entry.controller,
         Reason::ChosenObjectCost {
-            action: ChosenCostAction::Tap,
+            action: CostChoiceAction::Tap,
         },
         candidates,
         Shape::Pick { slots, rules },
@@ -640,7 +640,7 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
         txn.pick(
             entry.controller,
             Reason::ChosenObjectCost {
-                action: ChosenCostAction::ExileFromGraveyard,
+                action: CostChoiceAction::ExileFromGraveyard,
             },
             candidates
                 .into_iter()
@@ -748,7 +748,9 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
     let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
     cast.spending = Some(unrestricted.clone());
     cast.spending_restricted = restricted.to_vec();
-    if txn.invocation_chosen_cost(txn.top()?)?.is_some() {
+    if txn.invocation_chosen_cost(txn.top()?)?.is_some()
+        || txn.invocation_counter_placement(txn.top()?)?.is_some()
+    {
         txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
         Ok(())
     } else if txn.invocation_sacrifice(txn.top()?).is_some() {
@@ -850,6 +852,11 @@ fn stack_spell_payment(
             terms.push(CostTerm::Object {
                 cost: ObjectCost::Chosen(chosen),
             });
+        }
+        selected
+    } else if let Some((filter, ..)) = terms.iter().find_map(CostTerm::chosen_counter_placement) {
+        if !matches!(selected, [id] if txn.counter_cost_recipient(player, *id, Some(filter))) {
+            return Ok(None);
         }
         selected
     } else if selected.is_empty() {

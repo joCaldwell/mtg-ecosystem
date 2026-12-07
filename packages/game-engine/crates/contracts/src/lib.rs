@@ -3,7 +3,8 @@
 #![cfg(not(doctest))]
 mod activation_cost;
 pub use activation_cost::{
-    ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm, ObjectCost,
+    ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm, CounterPlacementSubject,
+    ObjectCost,
 };
 
 mod basic_landwalk;
@@ -1068,6 +1069,8 @@ pub enum Duration {
 pub enum QuantityModification {
     /// "that many plus N"
     Add { amount: Quantity },
+    /// CR 107.1b, 614.6: "that many minus N", with a floor of zero.
+    Subtract { amount: Quantity },
     /// "twice/three times that many"
     Multiply { factor: Quantity },
     /// Skip the individual draw that would otherwise be attempted.
@@ -1076,7 +1079,7 @@ pub enum QuantityModification {
 impl QuantityModification {
     pub fn validate(&self) -> Result<(), String> {
         let valid = match self {
-            Self::Add { amount } => *amount > Quantity::zero(),
+            Self::Add { amount } | Self::Subtract { amount } => *amount > Quantity::zero(),
             Self::Multiply { factor } => *factor >= Quantity::from(2),
             Self::Skip => true,
         };
@@ -1089,6 +1092,10 @@ impl QuantityModification {
         let mut result = value.clone();
         match self {
             Self::Add { amount } => result.add(amount),
+            Self::Subtract { amount } => {
+                result.subtract(amount);
+                return result.max(Quantity::zero());
+            }
             Self::Multiply { factor } => result.multiply(factor),
             Self::Skip => return Quantity::zero(),
         }
@@ -1099,6 +1106,7 @@ impl QuantityModification {
         matches!(
             (self, other),
             (Self::Add { .. }, Self::Add { .. })
+                | (Self::Subtract { .. }, Self::Subtract { .. })
                 | (Self::Multiply { .. }, Self::Multiply { .. })
                 | (Self::Skip, Self::Skip)
         )
@@ -1163,20 +1171,29 @@ pub struct EscapeCost {
     #[schemars(range(min = 1))]
     pub exile_other: u32,
 }
-/// CR 702.33a/e: one source-bound optional fixed mana declaration. The
+/// CR 702.33a/e: one source-bound optional cost declaration. The
 /// identity names the exact archived keyword; conditions cannot link by position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct OptionalAdditionalManaCost {
+pub struct OptionalCostDeclaration {
     pub identity: String,
     pub source_block: u32,
-    pub mana: ManaCost,
+    pub terms: Vec<CostTerm>,
     /// CR 601.2b, 702.33c: the caster may announce this cost more than once.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repeatable: bool,
     /// An effect of resolving a permanent spell whose alternative cost was paid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permanent_completion: Option<PermanentCompletion>,
+}
+
+impl OptionalCostDeclaration {
+    pub fn mana_only(&self) -> Option<&ManaCost> {
+        match self.terms.as_slice() {
+            [CostTerm::Mana { cost }] => Some(cost),
+            _ => None,
+        }
+    }
 }
 
 /// CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
@@ -1191,7 +1208,7 @@ pub struct PermanentCompletion {
 #[serde(deny_unknown_fields)]
 pub struct SpellProgram {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub optional_additional_costs: Vec<OptionalAdditionalManaCost>,
+    pub optional_additional_costs: Vec<OptionalCostDeclaration>,
     /// CR 601.2f–h: required printed additional costs on every cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_costs: Vec<CostTerm>,
@@ -1242,9 +1259,16 @@ pub struct ModalSpell {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConditionalModeCount {
-    pub condition: kir::Cond,
+    pub condition: ModalCountCondition,
     pub min: u32,
     pub max: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ModalCountCondition {
+    Board(kir::Cond),
+    SelectedOptionalCost { optional_cost: String },
 }
 
 /// Cost added to the spell's total for its mode announcement (CR 601.2b,
@@ -2189,7 +2213,7 @@ pub struct Definition {
     /// or the command zone, or under a normal exile-cast permission when the
     /// alternative changes the program. Its identity names the keyword.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alternative_cost: Option<OptionalAdditionalManaCost>,
+    pub alternative_cost: Option<OptionalCostDeclaration>,
     /// Instructions and targets for the same spell when its alternative
     /// casting cost changes the rules text (CR 612, 702.96a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2311,7 +2335,7 @@ impl Definition {
         self.alternative_cost
             .as_ref()
             .filter(|cost| cost.identity == DISTURB_COST && self.transforms())
-            .map(|cost| &cost.mana)
+            .and_then(OptionalCostDeclaration::mana_only)
     }
 
     /// Executable versions of the spell program. For a modal spell the base

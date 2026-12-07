@@ -1155,6 +1155,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::Status(_)
             | C::TurnOf(_)
             | C::VoteResult(_)
+            | C::Variant28(_)
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
@@ -1168,9 +1169,11 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
     matches!(
         cost,
         C::Discard(_)
+            | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)
             | C::PayLife(_)
+            | C::PutCounters(_)
             | C::RemoveCounters(_)
             | C::Reveal(_)
             | C::Sacrifice(_)
@@ -3619,8 +3622,7 @@ impl<'a> Walker<'a> {
             if matches!(
                 cost,
                 Some(
-                    ast::Cost::Blight(_)
-                        | ast::Cost::Choice(_)
+                    ast::Cost::Choice(_)
                         | ast::Cost::CollectEvidence(_)
                         | ast::Cost::Forage(_)
                         | ast::Cost::Waterbend(_)

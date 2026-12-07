@@ -98,7 +98,7 @@ fn choose_and_produce(game: &mut Game, helper: u32) {
     assert_eq!(
         choice.reason,
         Reason::ChosenObjectCost {
-            action: ChosenCostAction::Tap
+            action: CostChoiceAction::Tap
         }
     );
     let object = Driver::object(game, helper);
@@ -539,7 +539,12 @@ fn cohort_board(records: &[&str]) -> Board {
 
 fn offer(game: &mut Game, action: ChosenCostAction) -> Decision<Rules> {
     let next = Driver::request(game, u64::MAX);
-    assert_eq!(next.reason, Reason::ChosenObjectCost { action });
+    assert_eq!(
+        next.reason,
+        Reason::ChosenObjectCost {
+            action: action.into()
+        }
+    );
     assert_restorable(game);
     next
 }

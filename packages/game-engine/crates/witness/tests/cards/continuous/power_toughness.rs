@@ -1,7 +1,6 @@
 //! Resolved P/T changes on captured permanents (CR 208.3a, 611.2c, 613.4c).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::ChosenCostAction;
 
 const IMPRISONED_IN_THE_MOON: &str =
     include_str!("../../../../../tests/fixtures/cards/339a7418-9a29-4eae-a3c2-ea590d175936.json");
@@ -66,7 +65,7 @@ fn motorcycle_pump_is_captured_before_crew() {
     assert_eq!(
         cost.reason,
         Reason::ChosenObjectCost {
-            action: ChosenCostAction::Tap
+            action: CostChoiceAction::Tap
         }
     );
     Driver::pick_object(&mut restored, crew);

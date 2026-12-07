@@ -429,6 +429,7 @@ impl Walk<'_, '_> {
                 && matches!(
                     self.domain(*slot)?,
                     TargetDomain::AnyDamageTarget
+                        | TargetDomain::PlayerOrPlaneswalker
                         | TargetDomain::BattlefieldPermanent
                         | TargetDomain::ControlledBattlefieldPermanent
                 ) =>

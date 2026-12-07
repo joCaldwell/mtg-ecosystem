@@ -4325,6 +4325,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         index: 0,
         typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
         context: Context::Spell,
+        optional_placement: None,
         vars: &crate::compose::vars::VarIds::default(),
     };
     let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {

@@ -163,6 +163,15 @@ fn check_cost_term(
             }
             Ok(())
         }
+        CostTerm::PlaceCounters { subject, .. } => {
+            let payable = match subject {
+                CounterPlacementSubject::Source => txn.counter_cost_recipient(player, source, None),
+                CounterPlacementSubject::Chosen { filter } => {
+                    !txn.counter_cost_choices(player, filter).is_empty()
+                }
+            };
+            payable.then_some(()).ok_or_else(|| ILLEGAL_ORDER.into())
+        }
         CostTerm::Loyalty { change } => txn
             .loyalty_after_cost(player, source, change)
             .map(|_| ())
@@ -212,6 +221,7 @@ fn payment_order_label<'a>(
                     "Remove counters from this permanent".into()
                 }
                 CostTerm::Loyalty { .. } => "Pay loyalty".into(),
+                CostTerm::PlaceCounters { amount, .. } => format!("Put {amount} counters"),
                 CostTerm::Object {
                     cost: ObjectCost::Source { action },
                 } => action_label(*action, true).into(),
@@ -270,7 +280,7 @@ pub(super) struct BoundCostTerm {
 }
 
 impl BoundCostTerm {
-    pub(super) fn pays_counters(&self) -> bool {
+    pub(super) fn pays_source_counters(&self) -> bool {
         matches!(
             self.term,
             CostTerm::RemoveSourceCounters { .. } | CostTerm::Loyalty { .. }
@@ -312,6 +322,22 @@ impl BoundCostTerm {
                     change: change.clone(),
                 },
             },
+            CostTerm::PlaceCounters {
+                subject,
+                counter,
+                amount,
+            } => ProposedEvent::PayCounterCost {
+                object: match subject {
+                    CounterPlacementSubject::Source => source,
+                    CounterPlacementSubject::Chosen { .. } => self.selected[0],
+                },
+                cost: CounterCost::Place {
+                    counters: CounterAmount {
+                        counter: counter.clone(),
+                        amount: amount.clone(),
+                    },
+                },
+            },
             CostTerm::Mana { .. } => unreachable!("mana has a fixed position in payment"),
         };
         EventGroup::Occurrence { proposed }
@@ -336,6 +362,11 @@ impl BoundCostTerm {
                 txn.chosen_cost_payable(self.player, self.source, cost, false, &self.selected)?
             };
             if !payable {
+                return Err(ILLEGAL_ORDER.into());
+            }
+        } else if let Some((filter, ..)) = self.term.chosen_counter_placement() {
+            if !matches!(self.selected.as_slice(), [id] if txn.counter_cost_recipient(self.player, *id, Some(filter)))
+            {
                 return Err(ILLEGAL_ORDER.into());
             }
         } else {
@@ -392,7 +423,9 @@ impl BoundPayment {
                 .map(|term| BoundCostTerm {
                     player,
                     source,
-                    selected: if term.chosen_object().is_some() {
+                    selected: if term.chosen_object().is_some()
+                        || term.chosen_counter_placement().is_some()
+                    {
                         selected.to_vec()
                     } else {
                         vec![]
@@ -729,9 +762,21 @@ fn stack_activation_payment(
             &cast.sacrifices
         }
         Some(_) if cast.sacrifices.is_empty() => selected,
-        None if selected.is_empty() => selected,
+        None if selected.is_empty()
+            || terms
+                .0
+                .iter()
+                .any(|term| term.chosen_counter_placement().is_some()) =>
+        {
+            selected
+        }
         _ => return Err("activation payment subject invariant".into()),
     };
+    if let Some((filter, ..)) = terms.0.iter().find_map(CostTerm::chosen_counter_placement)
+        && !matches!(subjects, [id] if txn.counter_cost_recipient(player, *id, Some(filter)))
+    {
+        return Ok(None);
+    }
     if let Some(chosen) = terms.chosen() {
         // Reserve the source for its symbol even if the written tap
         // would otherwise accept it before the symbol is attempted.

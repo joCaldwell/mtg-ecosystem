@@ -1953,13 +1953,15 @@ fn repeatable_cost_shapes() -> [Game; 2] {
         .as_mut()
         .unwrap()
         .optional_additional_costs
-        .push(mtg_contracts::OptionalAdditionalManaCost {
+        .push(mtg_contracts::OptionalCostDeclaration {
             identity: mtg_contracts::KICKER_COST.into(),
             source_block: 0,
-            mana: ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            },
+            terms: vec![mtg_contracts::CostTerm::Mana {
+                cost: ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                },
+            }],
             repeatable: true,
             permanent_completion: None,
         });
@@ -1990,7 +1992,7 @@ fn repeatable_cost_shapes() -> [Game; 2] {
 /// CR 702.96: the targetless alternative is a required announcement when
 /// the printed spell cannot bind a target.
 fn targetless_cost_shapes() -> [Game; 2] {
-    use mtg_contracts::{OVERLOAD_COST, OptionalAdditionalManaCost, kir};
+    use mtg_contracts::{OVERLOAD_COST, OptionalCostDeclaration, kir};
     let mut catalog = FixtureCatalog::Base.get().clone();
     let spell = catalog
         .definitions
@@ -2011,13 +2013,15 @@ fn targetless_cost_shapes() -> [Game; 2] {
         0,
     )];
     spell.alternative_spell = Some(alternate);
-    spell.alternative_cost = Some(OptionalAdditionalManaCost {
+    spell.alternative_cost = Some(OptionalCostDeclaration {
         identity: OVERLOAD_COST.into(),
         source_block: 0,
-        mana: ManaCost {
-            generic: 2.into(),
-            colored: vec![Color::U],
-        },
+        terms: vec![mtg_contracts::CostTerm::Mana {
+            cost: ManaCost {
+                generic: 2.into(),
+                colored: vec![Color::U],
+            },
+        }],
         repeatable: false,
         permanent_completion: None,
     });
@@ -2049,13 +2053,15 @@ fn registered_permanent_completion() -> Game {
         .find(|definition| definition.name == "Grizzly Bears")
         .unwrap();
     bears.source_labels = None;
-    bears.alternative_cost = Some(mtg_contracts::OptionalAdditionalManaCost {
+    bears.alternative_cost = Some(mtg_contracts::OptionalCostDeclaration {
         identity: mtg_contracts::DASH_COST.into(),
         source_block: 0,
-        mana: ManaCost {
-            generic: 0.into(),
-            colored: vec![Color::G],
-        },
+        terms: vec![mtg_contracts::CostTerm::Mana {
+            cost: ManaCost {
+                generic: 0.into(),
+                colored: vec![Color::G],
+            },
+        }],
         repeatable: false,
         permanent_completion: Some(mtg_contracts::PermanentCompletion {
             grant_haste: true,

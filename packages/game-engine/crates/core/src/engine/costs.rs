@@ -348,17 +348,21 @@ fn construct_spell_cost(
             {
                 return Err("alternative cost announced outside its casting route".into());
             }
-            alternative = Some(cost.mana.clone());
+            alternative = Some(
+                cost.mana_only()
+                    .ok_or("alternative cost must be mana")?
+                    .clone(),
+            );
             continue;
         }
-        additional.push(
+        additional.extend(
             program
                 .optional_additional_costs
                 .iter()
                 .find(|c| c.identity == *identity)
                 .ok_or("foreign additional cost")?
-                .mana
-                .clone(),
+                .mana_only()
+                .cloned(),
         );
     }
     let mut cost = total_cost(

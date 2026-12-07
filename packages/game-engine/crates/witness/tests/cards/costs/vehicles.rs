@@ -9,7 +9,7 @@ const FERRY: &str =
 #[test]
 fn crew_checks_total_power_and_uses_the_stack() {
     let reason = Reason::ChosenObjectCost {
-        action: ChosenCostAction::Tap,
+        action: CostChoiceAction::Tap,
     };
     for crew in [
         &["Llanowar Elves"][..],

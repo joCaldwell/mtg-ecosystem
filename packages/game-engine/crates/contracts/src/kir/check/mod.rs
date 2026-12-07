@@ -3652,6 +3652,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 counter,
                 amount,
             } => match from {
+                Ref::Source
+                    if self.env.context == Context::Activated
+                        && self.env.source_zone == FunctioningZone::Battlefield
+                        && matches!(counter, CounterKind::Named { .. })
+                        && counter.admitted()
+                        && *amount > Quantity::zero() =>
+                {
+                    Ok(())
+                }
                 Ref::Target { slot }
                     if *counter == CounterKind::Lore
                         && *amount == Quantity::from(1)
@@ -3663,7 +3672,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     Ok(())
                 }
-                _ => unaudited("lore counter removal recipient"),
+                _ => unaudited("counter removal recipient or amount"),
             },
             Verb::Continuous {
                 what,
