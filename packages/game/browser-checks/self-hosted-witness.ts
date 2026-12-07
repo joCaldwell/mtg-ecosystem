@@ -120,8 +120,13 @@ try {
 
   // New game: the picker offers the online server and says why the offline
   // one can't be picked; the game starts through the page.
-  await page.goto(`${site}/play?deck=${deck.id}`);
+  // A link naming a server that is gone shows it unavailable, never another host.
+  await page.goto(`${site}/play?deck=${deck.id}&server=${"e".repeat(32)}`);
   const picker = page.getByRole("combobox", { name: "Server" });
+  await until(async () => (await picker.textContent())?.includes("Removed server"), "missing server stays picked");
+  if (await page.getByRole("button", { name: "Start game" }).count()) throw new Error("A missing server offered a launch");
+  step("a missing ?server= shows Removed server · Unavailable and offers no launch");
+  await page.goto(`${site}/play?deck=${deck.id}`);
   await until(async () => (await picker.textContent())?.includes("witness-box"), "picker chooses the online server");
   await shots(page, "new-game-picker");
   await picker.click();
