@@ -198,6 +198,7 @@ mod tests {
             revealed_library_cards: vec![],
             revealed_face_down: vec![],
             random_outcomes: vec![],
+            votes: vec![],
             sacrifice_choices: vec![],
             setup: None,
             effects: vec![],

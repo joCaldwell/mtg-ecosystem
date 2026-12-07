@@ -46,6 +46,9 @@ enum Binding {
         sides: u32,
         value: u32,
     },
+    /// CR 701.38a: a finished vote's ballots, in voting order; `choice`
+    /// indexes the vote's words.
+    Ballots(Vec<(PlayerId, u32)>),
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -138,6 +141,18 @@ pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
     }
 }
 
+/// CR 701.38a: the votes cast for word `word` in the finished vote bound
+/// to `id`.
+pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, String> {
+    let Some(Binding::Ballots(ballots)) = task.bindings.get(&id) else {
+        return Err("amount variable has no vote binding".into());
+    };
+    let count = ballots.iter().filter(|(_, choice)| *choice == word).count();
+    Ok(Quantity::from(
+        i64::try_from(count).map_err(|_| "vote tally limit")?,
+    ))
+}
+
 /// CR 608.2c: "the rest" of a set is the set without the objects an
 /// enclosing object choice picked. Removes each top-level
 /// `IsNot{BoundVar}` from `filter` and returns the objects it excludes.
@@ -204,6 +219,12 @@ enum AskKind {
     /// CR 608.2d: name one value of the node's domain.
     Value {
         chooser: PlayerId,
+    },
+    /// CR 701.38a, 101.4b: the voters still to vote, in turn order from the
+    /// starting player; ballots already cast are in vote `record`.
+    Vote {
+        remaining: Vec<PlayerId>,
+        record: u64,
     },
     ObjectPayment {
         payer: PlayerId,
@@ -416,7 +437,8 @@ impl Task {
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::PickPlayers { chooser, .. }) => Some(chooser),
-            Stage::Ask(AskKind::OptionalDraws { ref remaining, .. }) => remaining.first().copied(),
+            Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
+            | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::PayLife { payer, .. })
             | Stage::Ask(AskKind::ObjectPayment { payer }) => Some(payer),
         }
@@ -457,15 +479,14 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
-    let (
-        Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
-            ..
-        },
-        _,
-    ) = txn.node_at(task).ok()?
-    else {
+    let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
+    };
+    let options = match domain {
+        ChoiceDomain::Instructions { options } => options,
+        // CR 701.38b: a vote's option is its printed word.
+        ChoiceDomain::Words { words } => return words.get(usize::from(index)).cloned(),
+        _ => return None,
     };
     let values = options
         .iter()

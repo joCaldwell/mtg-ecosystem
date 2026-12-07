@@ -413,7 +413,8 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::History { .. }
         | Amount::Total { .. }
         | Amount::Distinct { .. }
-        | Amount::UpkeepsInControl { .. } => return false,
+        | Amount::UpkeepsInControl { .. }
+        | Amount::Votes { .. } => return false,
         Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
         Amount::Difference {

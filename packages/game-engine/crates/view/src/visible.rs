@@ -583,6 +583,10 @@ pub struct PermittedView<O = ObjectHandle> {
     /// previous one, oldest first, for every seat alike.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub random_outcomes: Vec<RandomOutcome>,
+    /// CR 701.38a: the votes held this turn and the previous one, oldest
+    /// first, for every seat alike; each shows its ballots as they are cast.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub votes: Vec<Vote>,
     pub combat: Vec<VisibleAttacker<O>>,
     pub viewer: PlayerId,
     pub active: Option<PlayerId>,
@@ -809,6 +813,29 @@ pub enum RandomOutcome {
         source: RandomOutcomeSource,
         dice: Vec<RolledDie>,
     },
+}
+
+/// CR 701.38a: one vote, public to every seat. `id` is unique in the game
+/// and never reused; `turn` is the turn it happened in. `options` are the
+/// words voted between, and `ballots` the votes cast so far in voting order;
+/// a voter who left the game before their turn to vote has none (CR 800.4a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Vote {
+    pub id: u64,
+    pub turn: u64,
+    pub source: RandomOutcomeSource,
+    pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ballots: Vec<Ballot>,
+}
+
+/// One vote cast: `choice` indexes the vote's `options`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ballot {
+    pub voter: PlayerId,
+    pub choice: u32,
 }
 
 /// The exact object publicly bound to a granted trigger.

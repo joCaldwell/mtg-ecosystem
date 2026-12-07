@@ -4467,3 +4467,89 @@ fn random_picks_take_a_fixed_count_from_a_public_zone() {
         KirError::Unaudited("random pick needs a fixed count".into())
     );
 }
+
+/// CR 701.38a-b: a vote between two distinct named words, started by its
+/// controller, binds a tally its body reads only through `Amount::Votes`
+/// for one of the two words, and derives the vote capability. Another
+/// starting player, other word lists, a tally outside its vote or of a
+/// third word, and a vote over objects are rejected by name.
+#[test]
+fn a_vote_binds_its_two_word_tally() {
+    let you = PlayerExpr::you(Context::Spell);
+    let vote = |starting: PlayerExpr, words: &[&str], body: Node| Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Vote { starting },
+        domain: ChoiceDomain::Words {
+            words: words.iter().map(|word| (*word).to_owned()).collect(),
+        },
+        body: Box::new(body),
+    };
+    let tally = |word| Amount::Votes { var: 0, word };
+    let more = Node::If {
+        condition: Cond::Compare {
+            left: tally(0),
+            cmp: Cmp::AtLeast,
+            right: Amount::Sum {
+                terms: vec![tally(1), Amount::fixed(1)],
+            },
+        },
+        then: Box::new(gain(you.clone(), Amount::fixed(4))),
+        otherwise: None,
+    };
+    let counted = gain(
+        you.clone(),
+        Amount::Times {
+            factor: 3.into(),
+            of: Box::new(tally(1)),
+        },
+    );
+    let both = vote(
+        you.clone(),
+        &["death", "torture"],
+        Node::Seq(vec![more, counted.clone()]),
+    );
+    check(&both, &spell(&[])).unwrap();
+    assert!(node_capabilities(&both).contains(&Capability::VoteV1));
+
+    let targets = player_target();
+    assert_eq!(
+        check(
+            &vote(PlayerExpr::target(0), &["a", "b"], counted.clone()),
+            &spell(&targets)
+        )
+        .unwrap_err(),
+        KirError::Unaudited("a vote starts with its controller".into())
+    );
+    for words in [&["a"][..], &["a", "b", "c"], &["a", "a"], &["a", ""]] {
+        assert_eq!(
+            check(&vote(you.clone(), words, counted.clone()), &spell(&[])).unwrap_err(),
+            KirError::Type("a vote is between two distinct named words".into()),
+            "{words:?}"
+        );
+    }
+    let third = gain(you.clone(), tally(2));
+    assert_eq!(
+        check(&vote(you.clone(), &["a", "b"], third), &spell(&[])).unwrap_err(),
+        KirError::Type("a vote's tally names one of its two words".into())
+    );
+    assert!(check(&counted, &spell(&[])).is_err());
+    let object_vote = Node::Choose {
+        var: 0,
+        chooser: ChoiceBy::Vote {
+            starting: you.clone(),
+        },
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter: Pred::creatures(),
+            },
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+        },
+        body: Box::new(gain(you.clone(), Amount::fixed(1))),
+    };
+    assert_eq!(
+        check(&object_vote, &spell(&[])).unwrap_err(),
+        KirError::Type("only a vote casts ballots over named words".into())
+    );
+}

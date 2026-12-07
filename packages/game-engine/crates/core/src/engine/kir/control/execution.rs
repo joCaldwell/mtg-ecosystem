@@ -208,6 +208,35 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 ..
             },
         ) if txn.control_players(task, named)? == [*chooser] => Ok(()),
+        // CR 701.38a: the ballots cast and the voters left are a
+        // subsequence of the seats in turn order from the starting player.
+        (
+            Stage::Ask(AskKind::Vote { remaining, record }),
+            Node::Choose {
+                chooser: ChoiceBy::Vote { starting },
+                domain: ChoiceDomain::Words { .. },
+                ..
+            },
+        ) => {
+            let [starting] = txn.control_players(task, starting)?[..] else {
+                return Err("a vote starts with one player".into());
+            };
+            let mut ordered = txn
+                .ballots(*record)?
+                .iter()
+                .map(|ballot| ballot.voter)
+                .chain(remaining.iter().copied());
+            let mut next = ordered.next();
+            for seat in vote_order(starting) {
+                if next == Some(seat) {
+                    next = ordered.next();
+                }
+            }
+            if remaining.is_empty() || next.is_some() {
+                return Err("invalid vote progress".into());
+            }
+            Ok(())
+        }
         (
             Stage::Ask(AskKind::OptionalDraws { remaining, choices }),
             Node::Optional {
@@ -500,6 +529,39 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         };
         return txn.decide(task, &node, able, paid);
     }
+    if let Stage::Ask(AskKind::Vote {
+        ref mut remaining,
+        record,
+    }) = task.stage
+    {
+        let input = txn.rules_mut().pending.take();
+        let voter = remaining.remove(0);
+        // CR 800.4a: a voter who has left the game casts no ballot.
+        if txn.is_live(voter) {
+            let input = input.ok_or("missing vote")?;
+            let Candidate::Instruction { index } = input.one()? else {
+                return Err("expected a vote for one word".into());
+            };
+            txn.cast_ballot(record, voter, u32::from(*index))?;
+        }
+        if !remaining.is_empty() {
+            txn.install_kernel(task);
+            return Ok(());
+        }
+        let Node::Choose { var, .. } = node else {
+            return Err("missing vote node".into());
+        };
+        // CR 701.38a: the vote's instructions read its finished tally.
+        let ballots = txn
+            .ballots(record)?
+            .iter()
+            .map(|ballot| (ballot.voter, ballot.choice))
+            .collect();
+        let mut child = task.child(0);
+        child.bindings.insert(var, Binding::Ballots(ballots));
+        txn.install_kernel(child);
+        return Ok(());
+    }
     if let Stage::Ask(AskKind::Value { chooser }) = task.stage {
         let input = txn.rules_mut().pending.take();
         if !txn.is_live(chooser) {
@@ -721,6 +783,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Repeat { .. }
             | Stage::Complete { .. }
             | Stage::Ask(AskKind::Value { .. })
+            | Stage::Ask(AskKind::Vote { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
             | Stage::Ask(AskKind::PickInspected { .. })
             | Stage::Ask(AskKind::ObjectPayment { .. }) => {
@@ -862,6 +925,27 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             chooser: ChoiceBy::Random { .. },
             ..
         } => return txn.begin_random_choice(task),
+        // CR 701.38a, 800.4a: each player still in the game votes once,
+        // starting with the starting player and proceeding in turn order;
+        // the vote's record is public as each ballot is cast (CR 101.4b).
+        Node::Choose {
+            chooser: ChoiceBy::Vote { starting },
+            domain: ChoiceDomain::Words { words },
+            ..
+        } => {
+            let [starting] = txn.control_players(&task, starting)?[..] else {
+                return Err("a vote starts with one player".into());
+            };
+            let remaining: Vec<_> = vote_order(starting)
+                .filter(|voter| txn.is_live(*voter))
+                .collect();
+            if remaining.is_empty() {
+                return Err("a vote has no voter".into());
+            }
+            let record = txn.begin_vote(words.clone())?;
+            task.stage = Stage::Ask(AskKind::Vote { remaining, record });
+            txn.install_kernel(task);
+        }
         Node::Choose {
             chooser: ChoiceBy::Decision { player: chooser },
             domain: domain @ (ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. }),
@@ -1047,6 +1131,16 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             });
             txn.install_kernel(task);
         }
+        // `kir::check` admits words only for a vote, and a vote only over
+        // words.
+        Node::Choose {
+            chooser: ChoiceBy::Vote { .. },
+            ..
+        }
+        | Node::Choose {
+            domain: ChoiceDomain::Words { .. },
+            ..
+        } => return Err("a vote is cast only over named words".into()),
         Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
             // CR 800.4a: a payer who has left the game pays nothing.
             let Some(player) = txn.chooser(&task, payer)? else {
@@ -1147,6 +1241,11 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
 
 /// CR 608.2c: performs pass `iteration` of a repeat's body, then returns to
 /// the repeat between passes.
+/// CR 701.38a: every seat in turn order, from `starting`.
+fn vote_order(starting: PlayerId) -> impl Iterator<Item = PlayerId> {
+    (0..4).map(move |offset| PlayerId((starting.0 + offset) % 4))
+}
+
 fn repeat_pass(
     txn: &mut RulesTxn,
     task: Task,
