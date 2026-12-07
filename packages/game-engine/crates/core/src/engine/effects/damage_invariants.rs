@@ -547,12 +547,50 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         let mut redirected = None;
         let (after, prevented) = match &a.effect {
             EffectKey::IntrinsicProtectionFromEverything { source } => {
-                // The recipient may since have departed. The original
-                // occurrence binds its incarnation and retained copiable
-                // identity. Restore replays the accepted inputs.
+                // CR 615, 702.16e, 702.16j: the protector's facts kept as the
+                // damage was prevented, never the recipient as it is now (it
+                // may have left). Protection from everything has no
+                // damage-source test, so only the source's identity is read.
+                //
+                // "The kept keywords hold it" is "printed and not lost" only
+                // because protection from everything is never granted,
+                // removed or forbidden: no static grant (`statics.rs`
+                // static keyword grants), static removal or ban
+                // (`removable_keywords`), temporary grant
+                // (`supported_temporary_keywords`) or resolved removal
+                // executor admits it, and `current_keywords` starts empty
+                // when printed abilities are lost. Admitting any of those
+                // must revisit this check.
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing consumed protection-from-everything facts")?;
+                let protector = &qualification.effect_source;
+                txn.validate_fact_identity(protector)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
                 if d.recipient != (DamageRecipient::Permanent { object: *source })
-                    || !txn.printed_protection_from_everything(*source)?
-                    || a.qualification.is_some()
+                    || protector.object != *source
+                    || protector.zone != Zone::Battlefield
+                    || protector.controller.0 >= 4
+                    || protector.default_controller.0 >= 4
+                    || protector.marked_damage.is_negative()
+                    || txn
+                        .state
+                        .rules
+                        .cards
+                        .get(&source.card)
+                        .is_none_or(|card| card.owner != protector.owner)
+                    || !txn
+                        .fact_definition(
+                            protector.object,
+                            protector.transforms,
+                            protector.face_down,
+                        )?
+                        .keywords
+                        .contains(&KeywordAbility::ProtectionFromEverything)
+                    || !protector
+                        .keywords
+                        .contains(&KeywordAbility::ProtectionFromEverything)
                 {
                     return Err("invalid intrinsic prevention prefix".into());
                 }
