@@ -42,10 +42,22 @@ export interface Hello {
   human_origin: string;
   lifecycle_qualified: boolean;
 }
+/** A published `multiverse-server` download (`server/release.json`, written
+ * by `scripts/server-release.mjs publish`). `build` is the commit it was built
+ * from; the server checks the download against `sha256` before installing. */
+export interface ServerRelease {
+  build: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+}
 export type SiteMessage =
   | { type: "request"; id: number; op: RelayOperation; args: Record<string, unknown> }
   | { type: "cancel"; id: number }
-  | { type: "ping" };
+  | { type: "ping" }
+  /** After hello, when this site launches no game on the server's exact
+   * identity. `release` is the download that it does, if one is published. */
+  | { type: "update"; release: ServerRelease | null };
 export type ServerMessage =
   | Hello
   | { type: "response"; id: number; ok: true; result: unknown }
@@ -66,6 +78,18 @@ export function parseHello(value: unknown): Hello | null {
   const { catalog_sha256, profile, engine_build_id, server_build_id } = h.identity;
   return { type: "hello", version: RELAY_VERSION, server_version: h.server_version, platform: h.platform,
     identity: { catalog_sha256, profile, engine_build_id, server_build_id }, human_origin: h.human_origin, lifecycle_qualified: h.lifecycle_qualified };
+}
+
+export const RELEASE_ASSET = "multiverse-server-linux-x64.tar.gz";
+/** Downloads come only from this repository's GitHub Releases, over HTTPS. */
+const RELEASE_URL = /^https:\/\/github\.com\/joCaldwell\/mtg-ecosystem\/releases\/download\/server-([a-f0-9]{12})\/multiverse-server-linux-x64\.tar\.gz$/;
+export function parseRelease(value: unknown): ServerRelease | null {
+  const r = value as ServerRelease;
+  if (!r || typeof r !== "object" || !/^[a-f0-9]{40}$/.test(String(r.build)) || !/^[a-f0-9]{64}$/.test(String(r.sha256))
+    || !Number.isSafeInteger(r.bytes) || r.bytes <= 0 || r.bytes > 512 * 1024 * 1024) return null;
+  const tag = RELEASE_URL.exec(String(r.url));
+  if (!tag || tag[1] !== r.build.slice(0, 12)) return null;
+  return { build: r.build, url: r.url, sha256: r.sha256, bytes: r.bytes };
 }
 
 /** The site cannot read the server's private seat files, so it checks every

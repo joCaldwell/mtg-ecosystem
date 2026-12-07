@@ -7,6 +7,9 @@
 //   sh scripts/engine-env.sh cargo build --release -p mtg-server --bin mtg-server
 //   sh scripts/engine-env.sh node packages/game/browser-checks/self-hosted-witness.ts --out DIR
 //
+// `--server DIR/multiverse-server/multiverse-server` runs an unpacked download
+// (scripts/server-release.mjs) from its own directory instead of the checkout.
+//
 // The site composition below is the test-only browser qualification, like the
 // product session fixture; the production composition stays unqualified.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -25,10 +28,11 @@ import { freePort, repository } from "./lib/product-session-fixture.ts";
 import type { GameRecord } from "../shared/contracts.ts";
 
 const ORACLE_SOURCE = "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738"; // inputs.lock.json
-const { values } = parseArgs({ options: { out: { type: "string" }, native: { type: "string" }, "oracle-source": { type: "string" } } });
+const { values } = parseArgs({ options: { out: { type: "string" }, native: { type: "string" }, server: { type: "string" }, "oracle-source": { type: "string" } } });
 if (!values.out) throw new Error("Pass --out DIR for screenshots and the summary");
 const out = resolve(values.out); mkdirSync(out, { recursive: true });
-const native = resolve(values.native ?? join(repository, "target/engine/release/mtg-server"));
+const packaged = values.server ? resolve(values.server) : undefined;
+const native = resolve(values.native ?? (packaged ? join(packaged, "../bin/mtg-server") : join(repository, "target/engine/release/mtg-server")));
 const oracle = resolve(values["oracle-source"] ?? join(process.env.HOME!, ".local/share/mtg-ecosystem/inputs/sha256", ORACLE_SOURCE));
 const work = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "self-hosted-witness-"));
 const steps: string[] = [];
@@ -68,8 +72,9 @@ step(`site ${site} (local mode, disposable database)`);
 const serverData = join(work, "server");
 const output: string[] = [];
 function runServer(): ChildProcess {
-  const child = spawn(process.execPath, [join(repository, "packages/game/server/self-hosted-main.ts"), "--site", site, "--native", native, "--data", serverData, "--name", "witness-box"],
-    { env: Object.fromEntries(["PATH", "HOME", "LD_LIBRARY_PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]]] : [])), stdio: ["ignore", "pipe", "pipe"] });
+  const args = ["--site", site, "--data", serverData, "--name", "witness-box"];
+  const child = spawn(packaged ?? process.execPath, packaged ? args : [join(repository, "packages/game/server/self-hosted-main.ts"), ...args, "--native", native],
+    { cwd: packaged ? work : repository, env: Object.fromEntries(["PATH", "HOME", ...(packaged ? [] : ["LD_LIBRARY_PATH"]), "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]]] : [])), stdio: ["ignore", "pipe", "pipe"] });
   child.stdout!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n")));
   child.stderr!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n").map(l => `stderr: ${l}`)));
   return child;
@@ -140,7 +145,7 @@ try {
   step(`game ${resumed.id} active again, absent ${resumed.absent_ms} ms, same match ${resumed.id === id}`);
   await page.reload(); await page.waitForTimeout(4_000);
   await shot(page, "table-after-reconnect");
-  writeFileSync(join(out, "witness.json"), JSON.stringify({ site_mode: "local", native, oracle_source: ORACLE_SOURCE, steps }, null, 2));
+  writeFileSync(join(out, "witness.json"), JSON.stringify({ site_mode: "local", server: packaged ?? "checkout", native, oracle_source: ORACLE_SOURCE, steps }, null, 2));
 } catch (error) {
   console.error(output.join("\n")); throw error;
 } finally {

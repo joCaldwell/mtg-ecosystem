@@ -5,7 +5,7 @@
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
 import type { GameIdentity, GameServerAdapters, NativeGameAdapter } from "../shared/contracts.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
-import { CLOSE, parseHello, RELAY_LIMITS, validRemoteSeat, type Hello, type RelayOperation } from "./relay-protocol.ts";
+import { CLOSE, parseHello, RELAY_LIMITS, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
 interface Connection {
   server: string;
@@ -22,6 +22,9 @@ interface Connection {
 }
 export interface ServerRelayOptions {
   browser_session_qualified(identity: GameIdentity): boolean;
+  /** The published download a server needs when this site launches no game
+   * on its identity; null until one is published. */
+  release?: ServerRelease | null;
   /** A server finished its hello; its games can resume. */
   online?(server: string): void;
   now?: () => number;
@@ -115,6 +118,9 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         connection.hello = hello; connection.adapter = adapter(connection, hello);
         online.set(connection.server, connection);
         if (previous) { previous.peer.close(CLOSE.replaced, "replaced"); drop(previous); }
+        // The Servers page reads Update required from this same identity.
+        if (!hello.lifecycle_qualified || !options.browser_session_qualified(hello.identity))
+          connection.peer.send(JSON.stringify({ type: "update", release: options.release ?? null }));
         options.online?.(connection.server);
       }, () => connection.peer.close(1011, "unavailable"));
     }

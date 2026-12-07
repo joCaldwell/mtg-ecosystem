@@ -3,7 +3,7 @@
 // lifecycle on this machine. Losing the site stops every local game without
 // ending it, so the site can resume it exactly after reconnecting.
 import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest } from "../shared/contracts.ts";
-import { CLOSE, OPERATIONS, RELAY_LIMITS, RELAY_VERSION, type RelayOperation } from "./relay-protocol.ts";
+import { CLOSE, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
   /** wss://… (or ws://127.0.0.1… for a local site) relay URL. */
@@ -16,6 +16,8 @@ export interface BridgeOptions {
   log(line: string): void;
   /** The site refused the key; returns true when it was removed for good. */
   revoked(): Promise<boolean>;
+  /** The site launches no game on this build; `release` is the one it needs. */
+  update?(release: ServerRelease | null): void;
 }
 const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "completed", "shutdown", "owner_deleted"]);
 const gameId = (value: unknown) => typeof value === "object" && value !== null && typeof (value as GameStopTarget).id === "string" && /^[a-f0-9]{32}$/.test((value as GameStopTarget).id);
@@ -72,6 +74,7 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
       try { message = JSON.parse(String(event.data)); } catch { return socket.close(CLOSE.protocol, "json"); }
       if (message.type === "ping") return send({ type: "pong" });
       if (message.type === "cancel" && typeof message.id === "number") return inflight.get(message.id)?.abort();
+      if (message.type === "update") return options.update?.(parseRelease((message as { release?: unknown }).release));
       if (message.type !== "request" || typeof message.id !== "number" || !OPERATIONS.includes(message.op as RelayOperation) || typeof message.args !== "object" || message.args === null) return socket.close(CLOSE.protocol, "request");
       const id = message.id, controller = new AbortController();
       inflight.set(id, controller);
