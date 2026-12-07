@@ -112,7 +112,7 @@ assertions, overflow checks and panic `file:line`. Test threads keep libtest's
 default 2 MiB stack, as production threads do; the driver drops any inherited
 `RUST_MIN_STACK`, so deeper stacks fail.
 The gate reuses passing phase stamps and cached guard passes; their keys are
-documented in `check-engine-fast-gate.ts` and `scripts/check-cached.py`.
+documented in `scripts/check-engine-fast-gate.ts` and `scripts/check-cached.py`.
 `MTG_ENGINE_GATE_NO_CACHE=1` runs everything fresh and
 `MTG_ENGINE_GATE_LEGACY=1` takes the sequential path.
 Whole-archive `engine:decks coverage --all` is an optional diagnostic, never a

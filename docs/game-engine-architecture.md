@@ -343,7 +343,7 @@ python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.
 
 `register` reruns D0 against the build receipt and the current predecessor,
 verifies and extracts witnesses, regenerates catalog goldens and replaces the
-registration atomically; `report` lists changed rows and affected witnesses.
+registration, restoring the prior files if a write fails; `report` lists changed rows and affected witnesses.
 The script owns those steps. Rebuild `mtg-sim` after registration to embed
 the new authority.
 
