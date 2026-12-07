@@ -217,7 +217,7 @@ fn reservoir_count_survives_disenchant_and_restore() {
     g.respond(d.player, d.id, Answer::Number { value: 2.into() })
         .unwrap();
     let forged = restore_modified(&g, |state| {
-        state["pending"]["decision"]["reason"]["counter"] = json!(CounterKind::Lore);
+        state["pending"]["decision"]["shape"]["max"] = json!("4");
     });
     assert!(matches!(forged, Err(error) if error.contains("counter removal offer changed")));
     let target = Driver::request(&mut g, 1);
