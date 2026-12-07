@@ -13,6 +13,34 @@ impl RulesTxn {
     pub(crate) fn validate_state(&self) -> Result<(), RuleError> {
         validate_state(self)
     }
+
+    /// Whether the incarnation `id` can have entered its zone with the face
+    /// its id records. The object, transformed-object and ability-source
+    /// checks all read this one answer; what only a live object can show
+    /// (its zone, hideaway, a permanent's kind) stays with them.
+    /// - Every card and token can enter front face up.
+    /// - CR 709.3, 712.11b, 715.3: a split card's chosen half, a modal
+    ///   double-faced card's back face and an Adventure are chosen as the
+    ///   card is cast or played.
+    /// - CR 702.146b, 712.11a: a transforming card cast transformed (its
+    ///   disturb cost) is a spell, then a permanent, with its back face up.
+    /// - CR 707.8a: a token copy of a double-faced permanent with its back
+    ///   face up enters with its back face up.
+    ///
+    /// No effect on main puts a card onto the battlefield transformed
+    /// (CR 712.14a): a move keeps the moved card's face except a land
+    /// played as its back face, a modal double-faced card's choice above.
+    pub(crate) fn entered_face_admitted(&self, id: ObjectId) -> Result<bool, String> {
+        if id.face == CardFace::Front {
+            return Ok(true);
+        }
+        let root = self.definition(id.card)?;
+        Ok(matches!(
+            root.layout,
+            FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
+        ) || root.transformed_cast_cost().is_some()
+            || self.token_face_admitted(id))
+    }
 }
 
 fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
@@ -104,22 +132,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         .values()
         .filter(|o| o.id.face == CardFace::Back)
     {
-        let root = txn.definition(object.id.card)?;
-        let layout = root.layout;
         let card = txn.copiable_definition(object.id)?;
-        // CR 707.8a: a token copy of a transforming permanent with its back
-        // face up enters with its back face up.
-        let copied_back = object.zone == Zone::Battlefield
-            && root.transforms()
-            && txn.token_face_admitted(object.id);
-        // CR 702.146, 712.11-712.14, 715.3: a back face is chosen as
-        // the card moves, including a permitted transformed cast.
         if object.hideaway.is_some()
-            || !matches!(
-                layout,
-                FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-            ) && root.transformed_cast_cost().is_none()
-                && !copied_back
+            || !txn.entered_face_admitted(object.id)?
             || match object.zone {
                 Zone::Stack => card.spell.is_none(),
                 Zone::Battlefield => matches!(
@@ -138,9 +153,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         let definition = txn.definition(object.id.card)?;
         if object.zone != Zone::Battlefield
             || object.hideaway.is_some()
-            || (object.id.face != CardFace::Front
-                && definition.transformed_cast_cost().is_none()
-                && !txn.token_face_admitted(object.id))
+            || !txn.entered_face_admitted(object.id)?
             || !definition.supports_permanent_face_change()
             || definition.face(object.face()).is_none_or(|face| {
                 matches!(
@@ -219,9 +232,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         let invalid = if entry.kind.is_spell() {
             entry.source_face != CardFace::Front || entry.source_transforms != 0
         } else if definition.transforms() {
-            // CR 707.8a: a token copy can enter with its back face up.
-            entry.source_id()?.face != CardFace::Front
-                && !txn.token_face_admitted(entry.source_id()?)
+            // CR 113.7a, 400.7: the source is the incarnation that existed
+            // when the ability was created, with the face it entered with.
+            !txn.entered_face_admitted(entry.source_id()?)?
                 || txn
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)

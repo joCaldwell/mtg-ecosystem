@@ -30,6 +30,7 @@ mod cast_and_life_keywords;
 mod cast_order;
 mod chosen_objects;
 mod conditional_modes;
+mod disturb_restore;
 mod funding_projection;
 mod graveyard_and_target_costs;
 mod keyword_actions;
