@@ -36,6 +36,7 @@ mod keyword_actions;
 mod linked_additional_costs;
 mod modal_and_text_costs;
 mod monocolored_hybrid;
+mod resolution_prices;
 mod sacrifice_predicates;
 mod typed_restrictions;
 mod vehicles;
