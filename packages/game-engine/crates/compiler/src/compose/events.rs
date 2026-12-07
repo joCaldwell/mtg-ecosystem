@@ -1382,26 +1382,37 @@ pub(super) fn intervening(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         condition::public_set(filter, &you, controller, || reject("counted_set"))
     };
+    let event_role = |what: &ast::ObjectRef| {
+        use crate::resolution::{RefEntry, ResolvedRef, object_role};
+        let crate::references::Resolved {
+            entry: RefEntry::Ref(entry),
+        } = crate::references::object(what)?
+        else {
+            return None;
+        };
+        if entry.scope.is_none()
+            && let ResolvedRef::EventObject(event) = *entry.r#ref
+        {
+            return object_role(&event.role);
+        }
+        None
+    };
+    let roles = crate::operands::EventRoles::of(pattern);
+    let source = |what: &ast::ObjectRef| {
+        crate::references::names_source(what)
+            || (matches!(what, ast::ObjectRef::It(_))
+                && event_role(what).is_some_and(|role| roles.source_object(role)))
+    };
     // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
-    // source. Past tense can read the accounted object's departure facts.
+    // source, including an event pronoun proved to name that source in every
+    // alternative. Past tense can read the accounted object's departure facts.
     let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
         if previous {
-            use crate::resolution::{RefEntry, ResolvedRef, object_role};
-            let Some(crate::references::Resolved {
-                entry: RefEntry::Ref(entry),
-            }) = crate::references::object(what)
-            else {
-                return Err(reject("is_filter:event_object"));
-            };
-            if entry.scope.is_none()
-                && let ResolvedRef::EventObject(event) = *entry.r#ref
-                && let Some(role) = object_role(&event.role)
-            {
-                return Ok(kir::Ref::EventObject { role });
-            }
-            return Err(reject("is_filter:event_object"));
+            return event_role(what)
+                .map(|role| kir::Ref::EventObject { role })
+                .ok_or_else(|| reject("is_filter:event_object"));
         }
-        if !crate::references::names_source(what) {
+        if !source(what) {
             return Err(reject("is_filter"));
         }
         if pattern.functioning_zone() != Some(mtg_contracts::FunctioningZone::Battlefield) {
@@ -1446,7 +1457,7 @@ pub(super) fn intervening(
             && let ast::Condition::IsFilter(is) = negated.of.as_ref()
             && is.time.is_none()
             && is.filter.cls != Some(ast::ObjectFilterCls::Card)
-            && crate::references::names_source(&is.what)
+            && source(&is.what)
             && let [kir::Atom::Type { kind }] =
                 crate::operands::lower_object_filter(&is.filter, you.clone())?
                     .0
