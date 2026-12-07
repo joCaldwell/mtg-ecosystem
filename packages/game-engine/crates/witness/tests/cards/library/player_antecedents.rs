@@ -40,7 +40,7 @@ const KAPPA_CANNONEER: &str = r7!("7fffbe7f-ad78-4bb6-a611-c37e495c6ee0");
 
 const START: i64 = 20;
 
-fn pinned_board(cards: &[&str], seats: u8, seed: [u8; 32]) -> Board {
+fn pinned_board(cards: &[&str], seed: [u8; 32]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for card in cards {
         let result = mtg_witness::compile_pinned(card);
@@ -55,9 +55,8 @@ fn pinned_board(cards: &[&str], seats: u8, seed: [u8; 32]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut board = Board::new(catalog, "player-antecedents")
         .step(TurnStep::PrecombatMain)
-        .seats(seats)
         .seed(seed);
-    for seat in 0..seats {
+    for seat in 0..4 {
         board = board.life(PlayerId(seat), START.into());
     }
     board
@@ -105,7 +104,7 @@ fn resolve(g: &mut Game, accept: bool, target: Option<TargetEntity>) {
 #[test]
 fn massacre_wurm_drains_the_controller_of_each_creature_as_it_died() {
     let mut board =
-        pinned_board(&[MASSACRE_WURM], 3, SEED).permanent_or_hand("Massacre Wurm", 0, 0, true);
+        pinned_board(&[MASSACRE_WURM], SEED).permanent_or_hand("Massacre Wurm", 0, 0, true);
     for _ in 0..6 {
         board = board.permanent_or_hand("Swamp", 0, 0, false);
     }
@@ -140,7 +139,7 @@ fn massacre_wurm_drains_the_controller_of_each_creature_as_it_died() {
 /// creature, so seat 2 loses 5 and seat 1 nothing.
 #[test]
 fn dalek_drone_and_assault_intercessor_drain_the_destroyed_creatures_controller() {
-    let mut board = pinned_board(&[DALEK_DRONE, ASSAULT_INTERCESSOR], 3, SEED)
+    let mut board = pinned_board(&[DALEK_DRONE, ASSAULT_INTERCESSOR], SEED)
         .permanent_or_hand("Dalek Drone", 0, 0, true)
         .permanent_or_hand("Assault Intercessor", 0, 0, false);
     for _ in 0..5 {
@@ -184,7 +183,7 @@ fn chaos_warp_gives_the_owner_their_revealed_permanent_card() {
             if outcomes == [true, true] {
                 break;
             }
-            let prepared = pinned_board(&[CHAOS_WARP], 2, [seed; 32])
+            let prepared = pinned_board(&[CHAOS_WARP], [seed; 32])
                 .permanent_or_hand("Chaos Warp", 0, 0, true)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
@@ -193,6 +192,7 @@ fn chaos_warp_gives_the_owner_their_revealed_permanent_card() {
                 .library_card("Lightning Bolt", 1)
                 .library_card("Lightning Bolt", 1)
                 .library_card("Forest", 0)
+                .empty_libraries()
                 .prepare();
             let mut g = Game::new(prepared);
             let bears = Driver::object(&g, 4);
@@ -243,7 +243,7 @@ mod union_triggers_read_the_one_entering_creature {
     }
 
     fn case(accept: bool) {
-        let mut board = pinned_board(&[VERDANT_SUNS_AVATAR, ARCHON_OF_REDEMPTION], 2, SEED)
+        let mut board = pinned_board(&[VERDANT_SUNS_AVATAR, ARCHON_OF_REDEMPTION], SEED)
             .permanent_or_hand("Verdant Sun's Avatar", 0, 0, true)
             .permanent_or_hand("Archon of Redemption", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, true);

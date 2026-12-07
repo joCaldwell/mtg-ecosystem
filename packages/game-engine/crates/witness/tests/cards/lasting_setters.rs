@@ -69,9 +69,7 @@ fn catalog() -> Catalog {
 /// controller, in hand); object ids follow the order, then `top` (if any)
 /// on top of seat 0's library.
 fn game(cards: &[(&str, u8, bool)], top: Option<&str>) -> Game {
-    let mut board = Board::new(catalog(), "cap30-lasting-setters")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog(), "cap30-lasting-setters").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }

@@ -286,6 +286,7 @@ fn sdk_3_owner_departure_empties_only_the_departing_owners_pile() {
         )
         .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
         .card("Island", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
+        .empty_libraries()
         .prepare(),
     );
     let retained = game.object_id(CardId(0)).unwrap();
@@ -340,6 +341,7 @@ fn departure_does_not_publish_the_departed_owners_hidden_positions() {
                 .library_card(library[0], 1)
                 .library_card(library[1], 1)
                 .permanent_or_hand("Island", 1, 1, false)
+                .empty_libraries()
                 .prepare(),
         )
     };

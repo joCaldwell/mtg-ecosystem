@@ -42,9 +42,7 @@ const MODES: [TraceMode; 4] = [
 
 fn prepared(records: &[&str], cards: impl FnOnce(Board) -> Board) -> Prepared {
     let catalog = exact_catalog(records);
-    let board = Board::new(catalog, "e1-actuals-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let board = Board::new(catalog, "e1-actuals-witness").step(TurnStep::PrecombatMain);
     cards(board).libraries("Island", 6).seed([11; 32]).prepare()
 }
 
@@ -437,9 +435,8 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
     murder.capabilities = murder.requirements();
     let graveyard = Zone::Graveyard { owner: P0 };
     let p = {
-        let mut b = Board::new(catalog, "graveyard-cast-and-treasure")
-            .step(TurnStep::PrecombatMain)
-            .seats(2);
+        let mut b =
+            Board::new(catalog, "graveyard-cast-and-treasure").step(TurnStep::PrecombatMain);
         b = b
             .permanent_or_hand("Rapacious Dragon", 0, 0, true)
             .card("Murder", 0, 0, graveyard)
@@ -807,7 +804,6 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         "counter-actuals-four-seats",
     )
     .step(TurnStep::PrecombatMain)
-    .seats(4)
     .permanent_or_hand("History of Benalia", 0, 0, true)
     .permanent_or_hand("Jace Beleren", 1, 1, false)
     .permanent_or_hand("Contentious Plan", 0, 0, true)
@@ -1205,7 +1201,6 @@ fn abort_after_counter_payment_discards_publication() {
     feeder.capabilities = feeder.requirements();
     let prepared = Board::new(catalog, "counter-payment-abort")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Spike Feeder", 0, 0, true)
         .permanent_or_hand("Korvold, Fae-Cursed King", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)

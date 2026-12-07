@@ -58,6 +58,7 @@ fn druid_can_tap_then_sacrifice_itself_without_an_order_choice() {
             .permanent_or_hand("Quagmire Druid", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Glorious Anthem", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     begin(&mut g);
@@ -104,6 +105,7 @@ fn druid_offers_distinct_orders_that_change_kreshs_capture() {
                 .permanent_or_hand("Maraxus of Keld", 0, 0, false)
                 .permanent_or_hand("Kresh the Bloodbraided", 1, 1, false)
                 .permanent_or_hand("Glorious Anthem", 1, 1, false)
+                .empty_libraries()
                 .prepare(),
         );
         let druid = begin(&mut g);
@@ -165,7 +167,6 @@ fn poacher_with_bears_coalesces_equivalent_orders() {
 fn departing_owner_cancels_the_ordered_payment_for_its_permanent() {
     let mut g = Game::new(
         board(&[(POACHER, None), (MARAXUS, None)])
-            .seats(3)
             .permanent_or_hand("Bushmeat Poacher", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Maraxus of Keld", 2, 0, false)

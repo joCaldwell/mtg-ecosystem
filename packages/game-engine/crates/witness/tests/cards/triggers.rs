@@ -91,9 +91,7 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
 
 /// A two-seat board at `step` whose catalog adds `definitions`.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
-    Board::new(catalog_with(definitions), "r4-trigger-witness")
-        .step(step)
-        .seats(2)
+    Board::new(catalog_with(definitions), "r4-trigger-witness").step(step)
 }
 
 fn catalog_with(definitions: Vec<Definition>) -> Catalog {
@@ -567,7 +565,6 @@ fn lagonna_band_elder_counts_enchantments_twice() {
 fn shattered_angel_keeps_its_trigger_when_the_lands_controller_concedes() {
     let prepared = prepare(
         board(&[SHATTERED_ANGEL], TurnStep::PostcombatMain)
-            .seats(3)
             .permanent_or_hand("Shattered Angel", 0, 0, false)
             .permanent_or_hand("Forest", 1, 1, true),
     );

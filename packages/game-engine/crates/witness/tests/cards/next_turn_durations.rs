@@ -51,10 +51,8 @@ fn catalog() -> Catalog {
 
 /// Seat 0's precombat main phase of turn 1 with `seats` seats. Each entry is
 /// (name, controller, in hand); object ids follow the order.
-fn game(seats: u8, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "sdk5-next-turn-durations")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats);
+fn game(cards: &[(&str, u8, bool)]) -> Game {
+    let mut board = Board::new(catalog(), "sdk5-next-turn-durations").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -154,7 +152,7 @@ fn chase_steins_permissions_name_the_turn_each_was_made_in() {
         ("Island", 0, true),
         ("Island", 0, true),
     ];
-    let mut g = game(2, &cards);
+    let mut g = game(&cards);
     let chase = Driver::object(&g, 0);
 
     at(&mut g, P0, P1, TurnStep::PrecombatMain);
@@ -206,7 +204,7 @@ fn a_detain_ends_as_its_controllers_next_turn_begins() {
         ("Plains", 0, false),
         ("Grizzly Bears", 1, false),
     ];
-    let mut g = game(2, &cards);
+    let mut g = game(&cards);
     let guildmage = Driver::object(&g, 0);
     let bears = Driver::object(&g, 6);
     let detain = |g: &mut Game| {
@@ -256,7 +254,7 @@ fn chase_permission_in_four_seats(owner: PlayerId) -> Game {
         ("Island", 0, true),
         ("Island", 0, true),
     ];
-    let mut g = game(4, &cards);
+    let mut g = game(&cards);
     assert_eq!(g.state.rules.players.len(), 4);
     let chase = Driver::object(&g, 0);
     at(&mut g, P0, owner, TurnStep::PrecombatMain);

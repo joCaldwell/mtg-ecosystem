@@ -35,9 +35,7 @@ fn r7_board(cards: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-cost-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "r4-cost-witness").step(TurnStep::PrecombatMain)
 }
 
 fn offered(g: &Game, object: ObjectId) -> bool {

@@ -12,7 +12,6 @@ const TARGET: PlayerId = PlayerId(1);
 
 fn setup(record: &str, spell: &str) -> Board {
     board(&[record])
-        .seats(3)
         .permanent_or_hand(spell, 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -123,6 +122,7 @@ fn clear_the_mind_draws_after_a_self_target_shuffle_and_leaves_the_stack_last() 
         .card("Sol Ring", 0, 0, Zone::Graveyard { owner: CASTER })
         .library_card("Forest", 1)
         .library_card("Forest", 2)
+        .empty_libraries()
         .prepare();
     let mut g = Game::new(prepared);
     cast(&mut g, CASTER);

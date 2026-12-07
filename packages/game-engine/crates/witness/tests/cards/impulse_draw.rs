@@ -23,7 +23,7 @@ const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");
 
 const P0: PlayerId = PlayerId(0);
 
-fn board(seats: u8) -> Board {
+fn board() -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
         RECKLESS_IMPULSE,
@@ -50,7 +50,6 @@ fn board(seats: u8) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "impulse-draw")
         .step(TurnStep::PrecombatMain)
-        .seats(seats)
         .seed([11; 32])
 }
 
@@ -139,7 +138,7 @@ fn reckless_impulse_permits_both_cards_through_your_next_turn() {
     // Cards: 0 Reckless Impulse, 1-2 Mountain, 3 Forest (top), 4 Grizzly
     // Bears, then each seat's Islands.
     let board = lands(
-        board(2).permanent_or_hand("Reckless Impulse", 0, 0, true),
+        board().permanent_or_hand("Reckless Impulse", 0, 0, true),
         "Mountain",
         2,
     )
@@ -188,7 +187,7 @@ fn reckless_impulse_permits_both_cards_through_your_next_turn() {
 #[test]
 fn reckless_impulse_permission_ends_after_your_next_turn() {
     let board = lands(
-        board(2).permanent_or_hand("Reckless Impulse", 0, 0, true),
+        board().permanent_or_hand("Reckless Impulse", 0, 0, true),
         "Mountain",
         2,
     )
@@ -232,7 +231,7 @@ fn reckless_impulse_permission_ends_after_your_next_turn() {
 fn abbot_exile_land_uses_the_land_play_and_ends_this_turn() {
     // Cards: 0 Abbot, 1-2 Mountain, 3 Forest in hand, 4 Forest on top.
     let board = lands(
-        board(2).permanent_or_hand("Abbot of Keral Keep", 0, 0, true),
+        board().permanent_or_hand("Abbot of Keral Keep", 0, 0, true),
         "Mountain",
         2,
     )
@@ -268,7 +267,7 @@ fn abbot_exile_land_uses_the_land_play_and_ends_this_turn() {
 #[test]
 fn abbot_permission_does_not_survive_the_turn() {
     let board = lands(
-        board(2).permanent_or_hand("Abbot of Keral Keep", 0, 0, true),
+        board().permanent_or_hand("Abbot of Keral Keep", 0, 0, true),
         "Mountain",
         2,
     )
@@ -299,7 +298,7 @@ fn rundvelt_exiles_the_top_card_and_permits_only_a_goblin_creature_card() {
     for (top, goblin) in [("Goblin Dark-Dwellers", true), ("Grizzly Bears", false)] {
         // Cards: 0 Rundvelt, 1 Lightning Bolt, 2-7 Mountain, 8 the top card.
         let board = lands(
-            board(2)
+            board()
                 .permanent_or_hand("Rundvelt Hordemaster", 0, 0, false)
                 .permanent_or_hand("Lightning Bolt", 0, 0, true),
             "Mountain",
@@ -344,7 +343,7 @@ fn opponent_count_reads_the_live_opponents() {
             ("Inspired Sphinx", "Island", 7usize),
             ("Chittering Witch", "Swamp", 4),
         ] {
-            let board = lands(board(4).permanent_or_hand(name, 0, 0, true), land, cost)
+            let board = lands(board().permanent_or_hand(name, 0, 0, true), land, cost)
                 .libraries("Island", 6);
             let mut g = Game::new(board.prepare());
             if conceded {

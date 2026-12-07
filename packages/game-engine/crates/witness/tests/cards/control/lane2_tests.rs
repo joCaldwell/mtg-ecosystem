@@ -15,10 +15,8 @@ macro_rules! frozen {
     };
 }
 
-fn board(raw: &str, seats: u8, step: TurnStep) -> Board {
-    Board::new(catalog(&[raw]), "control-results-witness")
-        .seats(seats)
-        .step(step)
+fn board(raw: &str, step: TurnStep) -> Board {
+    Board::new(catalog(&[raw]), "control-results-witness").step(step)
 }
 
 fn catalog(records: &[&str]) -> mtg_contracts::Catalog {
@@ -112,7 +110,6 @@ fn decimate(target_ids: [u32; 4], bounce_creature: bool, destroyed: usize) {
             ]),
             "decimate-witness",
         )
-        .seats(2)
         .step(TurnStep::PrecombatMain)
         .permanent_or_hand("Decimate", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
@@ -173,7 +170,6 @@ fn lane2_sibilant_spirit_offers_only_the_defender_a_draw() {
     let mut game = Game::new(
         board(
             frozen!("9798d307-a44a-4f44-94c7-03e499b94962"),
-            2,
             TurnStep::BeginningCombat,
         )
         .permanent_or_hand("Sibilant Spirit", 0, 0, false)
@@ -213,7 +209,7 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
     let records = frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862");
     let catalog = catalog(&[records]);
     let mut game = Game::new(
-        board(records, 2, TurnStep::PrecombatMain)
+        board(records, TurnStep::PrecombatMain)
             .permanent_or_hand("Distant Melody", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
@@ -391,7 +387,6 @@ fn lane2_scour_for_scrap_keeps_the_search_pronoun_in_its_mode() {
     let mut game = Game::new(
         board(
             frozen!("da422b3e-1092-47ad-97d6-a7a3ef060a53"),
-            2,
             TurnStep::PrecombatMain,
         )
         .permanent_or_hand("Scour for Scrap", 0, 0, true)

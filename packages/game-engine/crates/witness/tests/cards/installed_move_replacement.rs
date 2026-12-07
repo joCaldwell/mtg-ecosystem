@@ -46,9 +46,7 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "installed-move-replacement")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "installed-move-replacement").step(TurnStep::PrecombatMain)
 }
 
 fn game(board: Board) -> Game {
@@ -592,7 +590,6 @@ fn installed_move_replacement_projection_ignores_private_effect_and_hidden_card_
 fn installed_move_replacement_restores_when_the_targets_owner_leaves() {
     let mut g = game(
         board(&[])
-            .seats(3)
             .permanent_or_hand("Magma Spray", 0, 0, true)
             .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
             .permanent_or_hand("Mountain", 0, 0, false),

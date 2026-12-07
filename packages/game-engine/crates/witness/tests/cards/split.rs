@@ -26,9 +26,7 @@ fn board(record: &str) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "split")
-        .seats(2)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog, "split").step(TurnStep::PrecombatMain)
 }
 
 fn view(game: &Game, seat: u8) -> Observation {
@@ -51,7 +49,7 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         for _ in &payment {
             setup = setup.permanent_or_hand(land, 0, 0, false);
         }
-        let mut game = Game::new(setup.prepare());
+        let mut game = Game::new(setup.empty_libraries().prepare());
         let hand = Driver::object(&game, 0);
         let legal = Driver::request(&mut game, 1);
         assert!(
@@ -191,7 +189,7 @@ fn split_combines_types_in_each_nonstack_zone_and_checks_each_half_before_castin
     for zone in zones {
         setup = setup.card("Warrant", 0, 0, zone);
     }
-    let mut game = Game::new(setup.prepare());
+    let mut game = Game::new(setup.empty_libraries().prepare());
     let decision = Driver::request(&mut game, 1);
     for (i, zone) in zones.into_iter().enumerate() {
         let id = Driver::object(&game, i as u32);

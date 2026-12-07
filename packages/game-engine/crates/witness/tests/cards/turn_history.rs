@@ -46,9 +46,7 @@ fn board(cards: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "turn-history")
-        .seats(2)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog, "turn-history").step(TurnStep::PrecombatMain)
 }
 
 fn pass_until(game: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) {
@@ -251,6 +249,7 @@ fn either_arm_of_life_change_can_collect_and_resolve_the_trigger() {
                 .permanent_or_hand("Plains", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .library_card("Island", 0)
+                .empty_libraries()
                 .prepare(),
         );
         if gain {

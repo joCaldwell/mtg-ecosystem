@@ -41,9 +41,7 @@ fn board(cards: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-modal-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "r4-modal-witness").step(TurnStep::PrecombatMain)
 }
 
 /// State validation and an exact snapshot round trip.
@@ -569,7 +567,6 @@ fn march_of_the_drowned_requires_the_full_target_group() {
     for count in 1..=2 {
         let mut b = Board::new(catalog.clone(), "march-of-the-drowned-witness")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("March of the Drowned", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false);
         for _ in 0..count {

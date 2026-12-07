@@ -119,7 +119,6 @@ fn resolution_created_next_turn_upkeep_draws_for_the_creator() {
 #[test]
 fn resolution_created_your_next_upkeep_skips_the_other_players_upkeep() {
     let mut setup = board(&[CASEY_JONES], TurnStep::PrecombatMain)
-        .seats(4)
         .seed([41; 32])
         .permanent_or_hand("Casey Jones, Vigilante", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, true);
@@ -282,12 +281,11 @@ fn resolution_created_departure_rejects_its_exile_zone_reference() {
 /// disturb {4}{W}{W} (6-11), so Generous Soul is on the battlefield: "If
 /// Generous Soul would be put into a graveyard from anywhere, exile it
 /// instead."
-fn lawbringer(soul: bool, seats: u8) -> Game {
+fn lawbringer(soul: bool) -> Game {
     let mut setup = board(
         &[RUTHLESS_LAWBRINGER, BELOVED_BEGGAR],
         TurnStep::PrecombatMain,
     )
-    .seats(seats)
     .permanent_or_hand("Ruthless Lawbringer", 0, 0, true)
     .permanent_or_hand("Plains", 0, 0, false)
     .permanent_or_hand("Swamp", 0, 0, false)
@@ -323,8 +321,8 @@ fn lawbringer(soul: bool, seats: u8) -> Game {
 
 /// The Lawbringer's resolution payment (CR 118.12), offering only the
 /// Generous Soul: "another creature" never offers the Lawbringer itself.
-fn lawbringer_payment(seats: u8) -> (Game, Decision<Rules>) {
-    let mut g = lawbringer(true, seats);
+fn lawbringer_payment() -> (Game, Decision<Rules>) {
+    let mut g = lawbringer(true);
     let payment = vocabulary::until_reason(&mut g, Reason::OptionalEffect);
     assert_eq!(payment.player, PlayerId(0));
     assert_eq!(
@@ -348,8 +346,8 @@ fn lawbringer_payment(seats: u8) -> (Game, Decision<Rules>) {
 /// the payment was made (CR 118.12), so the reflexive trigger is created and
 /// its target chosen as it is put on the stack (CR 603.12, 603.3d). Returns
 /// the game at that target choice.
-fn lawbringer_paid(seats: u8) -> (Game, Decision<Rules>) {
-    let (mut g, payment) = lawbringer_payment(seats);
+fn lawbringer_paid() -> (Game, Decision<Rules>) {
+    let (mut g, payment) = lawbringer_payment();
     let soul = Driver::object(&g, 5);
     g.respond(payment.player, payment.id, payment.pick_object(soul))
         .unwrap();
@@ -389,7 +387,7 @@ pub(super) fn no_reflexive_trigger(g: &mut Game) {
 
 #[test]
 fn when_you_do_follows_a_sacrifice_replaced_into_exile() {
-    let (mut g, target) = lawbringer_paid(2);
+    let (mut g, target) = lawbringer_paid();
     let lawbringer = g
         .state
         .rules
@@ -429,7 +427,7 @@ fn when_you_do_follows_a_sacrifice_replaced_into_exile() {
 
 #[test]
 fn when_you_do_does_not_trigger_when_the_payment_is_declined_or_impossible() {
-    let (mut g, payment) = lawbringer_payment(2);
+    let (mut g, payment) = lawbringer_payment();
     let answer = payment
         .pick_one(&Candidate::Flag {
             flag: Flag::Decline,
@@ -441,7 +439,7 @@ fn when_you_do_does_not_trigger_when_the_payment_is_declined_or_impossible() {
         g.current(Driver::object(&g, 5)).unwrap().zone,
         Zone::Battlefield
     );
-    let mut g = lawbringer(false, 2);
+    let mut g = lawbringer(false);
     no_reflexive_trigger(&mut g);
     assert_eq!(
         g.current(Driver::object(&g, 4)).unwrap().zone,
@@ -453,7 +451,7 @@ fn when_you_do_does_not_trigger_when_the_payment_is_declined_or_impossible() {
 /// target: the ability ceases to exist (CR 800.4a) and play goes on.
 #[test]
 fn when_you_do_ends_with_its_controller_leaving_the_game() {
-    let (mut g, _target) = lawbringer_paid(3);
+    let (mut g, _target) = lawbringer_paid();
     g.concede(PlayerId(0)).unwrap();
     settle(&mut g);
     assert!(g.state.rules.stack.is_empty());
@@ -477,7 +475,7 @@ fn when_you_do_ends_with_its_controller_leaving_the_game() {
 /// or amount, or another batch, is refused on restore.
 #[test]
 fn when_you_do_restore_refuses_a_forged_payment_witness() {
-    let (g, _target) = lawbringer_paid(2);
+    let (g, _target) = lawbringer_paid();
     let valid = g.snapshot().unwrap();
     let restores = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut forged: serde_json::Value = mtg_contracts::strict_read(&valid).unwrap();

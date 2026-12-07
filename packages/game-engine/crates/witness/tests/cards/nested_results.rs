@@ -37,9 +37,7 @@ fn board(raw: &str, step: TurnStep) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "cap10-nested-results-witness")
-        .step(step)
-        .seats(2)
+    Board::new(catalog, "cap10-nested-results-witness").step(step)
 }
 
 /// Libraries come after the numbered cards, so card ids follow the board.

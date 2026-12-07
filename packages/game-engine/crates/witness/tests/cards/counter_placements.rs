@@ -216,7 +216,6 @@ fn general_watcher(counter: CounterKind, extras: &[&str], step: TurnStep) -> Boa
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "general-counter-placement")
-        .seats(2)
         .step(step)
         .permanent_or_hand("Sol Ring", 0, 0, false)
 }

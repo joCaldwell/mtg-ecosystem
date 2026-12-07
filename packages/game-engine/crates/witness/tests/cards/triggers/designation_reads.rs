@@ -112,7 +112,6 @@ fn regent_and_warden_follow_the_monarch_through_combat() {
 fn marchesa_reads_an_opponent_monarch_and_rechecks_after_a_concession() {
     for concede in [false, true] {
         let mut setup = board_with(compiled(&[QUEEN_MARCHESA, THORN], false), TurnStep::Untap)
-            .seats(3)
             .permanent_or_hand("Queen Marchesa", 0, 0, false)
             .permanent_or_hand("Thorn of the Black Rose", 1, 1, true);
         for _ in 0..4 {
@@ -156,7 +155,6 @@ fn the_next_player_takes_the_designation_when_the_active_monarch_leaves() {
         compiled(&[THRONE_WARDEN, THORN], false),
         TurnStep::PostcombatMain,
     )
-    .seats(3)
     .permanent_or_hand("Thorn of the Black Rose", 0, 0, true);
     for _ in 0..4 {
         setup = setup.permanent_or_hand("Swamp", 0, 0, false);
@@ -185,7 +183,6 @@ fn the_next_player_takes_the_designation_when_the_active_monarch_leaves() {
 #[test]
 fn regent_reads_the_monarch_a_concession_hands_to_the_active_player() {
     let mut setup = board_with(compiled(&[DAWNGLADE_REGENT, THORN], false), TurnStep::Untap)
-        .seats(3)
         .permanent_or_hand("Dawnglade Regent", 0, 0, false)
         .permanent_or_hand("Thorn of the Black Rose", 1, 1, true);
     for _ in 0..4 {

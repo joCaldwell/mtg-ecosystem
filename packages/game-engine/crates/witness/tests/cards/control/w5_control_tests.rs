@@ -14,8 +14,7 @@ fn prepared(cards: &[(&str, u8, bool)]) -> Prepared {
         FixtureCatalog::Witness.get().clone(),
         "w5-control-private-witness",
     )
-    .step(TurnStep::PrecombatMain)
-    .seats(2);
+    .step(TurnStep::PrecombatMain);
     for seat in 0..2 {
         board = board.life(PlayerId(seat), LIFE.into());
     }
@@ -315,14 +314,13 @@ fn deathcap_marionette_offers_milling_only_a_whole_library_amount() {
             "w5-control-private-witness",
         )
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Deathcap Marionette", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false);
         for _ in 0..library {
             board = board.card("Forest", 0, 0, Zone::Library { owner: PlayerId(0) });
         }
-        let mut g = Game::new(board.prepare());
+        let mut g = Game::new(board.empty_libraries().prepare());
         let in_zone = |g: &Game, zone: Zone| {
             g.state
                 .rules
@@ -465,7 +463,6 @@ fn dega_sanctuary_replaces_the_original_life_gain() {
             FixtureCatalog::Witness.get().clone(),
             "dega-sanctuary-upkeep",
         )
-        .seats(2)
         .life(PlayerId(0), LIFE.into())
         .step(TurnStep::Untap)
         .permanent_or_hand("Dega Sanctuary", 0, 0, false)
@@ -514,7 +511,6 @@ fn field_research_draws_only_the_selected_amount() {
     for kicked in [false, true] {
         let mut board = Board::new(catalog.clone(), "field-research-kicker")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Field Research", 0, 0, true);
         for land in ["Island", "Forest", "Forest", "Island", "Forest", "Forest"] {
             board = board.permanent_or_hand(land, 0, 0, false);
@@ -600,7 +596,6 @@ fn avenger_landfall_optional_counter_set() {
     let board = |in_hand| {
         let mut board = Board::new(catalog.clone(), "avenger-landfall")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Avenger of Zendikar", 0, 0, in_hand)
             .permanent_or_hand("Forest", 0, 0, true);
         for _ in 0..7 {
@@ -676,7 +671,6 @@ fn emeria_angel_optional_creation() {
         let mut game = Game::new(
             Board::new(catalog.clone(), "emeria-angel-landfall")
                 .step(TurnStep::PrecombatMain)
-                .seats(3)
                 .permanent_or_hand("Emeria Angel", 1, 0, false)
                 .permanent_or_hand("Plains", 0, 0, true)
                 .libraries("Forest", 4)
@@ -733,7 +727,6 @@ fn alpharael_offers_only_the_filtered_discard_or_decline() {
     for has_artifact in [false, true] {
         let setup = Board::new(catalog.clone(), "alpharael-discard")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Alpharael, Dreaming Acolyte", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)

@@ -37,9 +37,10 @@ fn typed_discard_is_private_until_paid_and_rejected_without_a_match() {
             .permanent_or_hand("Grizzly Bears", 1, 1, true);
         let prepared = if with_creature {
             b.permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+                .empty_libraries()
                 .prepare()
         } else {
-            b.prepare()
+            b.empty_libraries().prepare()
         };
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let hounds = Driver::object(&g, 0);
@@ -100,7 +101,7 @@ fn discard_two_keeps_the_prefix_private_and_pays_only_on_completion() {
         for _ in 0..hand {
             b = b.permanent_or_hand("Forest", 0, 0, true);
         }
-        let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
         let ability = activate(Driver::object(&g, 0), 0);
         if hand < 2 {
             assert!(!actions(&mut g).contains(&ability));
@@ -165,7 +166,7 @@ fn paid_discard_two_publishes_the_same_cards_and_handles() {
         for name in hand {
             fixture = fixture.permanent_or_hand(name, 0, 0, true);
         }
-        let mut game = Game::new(fixture.prepare());
+        let mut game = Game::new(fixture.empty_libraries().prepare());
         let source = Driver::object(&game, 0);
         Driver::action(&mut game, activate(source, 0));
         (game, picks)
@@ -198,6 +199,7 @@ fn tap_two_targets_first_and_another_activation_can_untap_a_paid_object() {
         .permanent_or_hand("Pristine Talisman", 0, 0, false)
         .permanent_or_hand("Sol Ring", 0, 0, false)
         .permanent_or_hand("Wooden Sphere", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let [clock, sphere, talisman, ring, opponent] = [0, 1, 2, 3, 4].map(|n| Driver::object(&g, n));
@@ -256,6 +258,7 @@ fn written_tap_can_pay_with_the_summoning_sick_source_without_a_symbol() {
         .permanent_or_hand("Bramblesnap", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -283,7 +286,7 @@ fn evangel_offer_reserves_a_creature_after_funding_mana() {
         } else {
             board
         };
-        let mut game = Game::with_trace(board.prepare(), TraceMode::Detailed);
+        let mut game = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
         assert!(game.state.rules.players[0].mana.is_empty());
         let source = Driver::object(&game, 0);
         let elves = Driver::object(&game, 1);
@@ -315,6 +318,7 @@ fn source_symbol_and_chosen_tap_need_different_objects_and_recheck_after_mana() 
             .permanent_or_hand("Selesnya Evangel", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let [source, forest, elves] = [0, 1, 2].map(|n| Driver::object(&g, n));
@@ -372,6 +376,7 @@ fn source_tap_and_chosen_sacrifice_can_pay_with_the_same_ready_creature() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
         if cast_source {
@@ -467,6 +472,7 @@ fn conditional_mana_funds_the_mana_portion_of_a_chosen_object_cost() {
             .card("Island", 0, 0, yard)
             .card("Forest", 0, 0, yard)
             .card("Plains", 0, 0, yard)
+            .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
         let mine = Driver::object(&game, 0);
@@ -496,6 +502,7 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
         .card("Forest", 0, 0, yard(0))
         .card("Plains", 0, 0, yard(0))
         .card("Swamp", 1, 1, yard(1))
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let [source, first, second, third] = [0, 5, 6, 7].map(|n| Driver::object(&g, n));
@@ -579,6 +586,7 @@ fn pooled_artifact_mana_funds_a_chosen_discard_cost() {
     .permanent_or_hand("Soldevi Machinist", 0, 0, false)
     .permanent_or_hand("Murmuring Volume", 0, 0, false)
     .permanent_or_hand("Forest", 0, 0, true)
+    .empty_libraries()
     .prepare();
     let mut game = Game::new(prepared);
     let source = Driver::object(&game, 0);

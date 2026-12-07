@@ -58,9 +58,7 @@ fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-modal-ability-witness")
-        .step(step)
-        .seats(2)
+    Board::new(catalog, "r4-modal-ability-witness").step(step)
 }
 
 fn board(cards: &[&str], step: TurnStep) -> Board {

@@ -51,9 +51,7 @@ fn board(cards: &[(&str, Tiers)]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-target-operands")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "r4-target-operands").step(TurnStep::PrecombatMain)
 }
 
 /// State validation and an exact snapshot round trip.
@@ -135,6 +133,7 @@ fn blossoming_defense_targets_only_a_creature_you_control() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (mine, theirs) = (Driver::object(&g, 2), Driver::object(&g, 3));
@@ -169,6 +168,7 @@ fn exclusion_mage_returns_only_an_opponents_creature() {
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (mine, theirs) = (Driver::object(&g, 4), Driver::object(&g, 5));
@@ -195,6 +195,7 @@ fn breath_of_fire_deals_two_damage_to_a_target_creature() {
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 3);
@@ -225,6 +226,7 @@ fn titanias_boon_counters_each_creature_you_control() {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -279,6 +281,7 @@ fn horseshoe_crab_untaps_itself() {
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let crab = Driver::object(&g, 0);
@@ -341,6 +344,7 @@ fn selenia_returning_itself_offers_the_command_zone() {
         let prepared = board(&[(SELENIA, Tiers::EXECUTES)])
             .permanent_or_hand("Selenia, Dark Angel", 0, 0, false)
             .commander(CardId(0))
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = g.state.rules.players[0].life.clone();
@@ -391,6 +395,7 @@ fn the_art_of_tea_may_announce_zero_targets() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let (mine, theirs) = (Driver::object(&g, 3), Driver::object(&g, 4));
@@ -420,6 +425,7 @@ fn rescue_returns_a_permanent_you_control() {
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Sol Ring", 0, 0, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (mine, theirs) = (Driver::object(&g, 2), Driver::object(&g, 3));
@@ -457,6 +463,7 @@ fn animal_sanctuary_targets_creature_subtype_alternatives() {
     .permanent_or_hand("Forest", 0, 0, false)
     .permanent_or_hand("Woodland Changeling", 1, 1, false)
     .permanent_or_hand("Grizzly Bears", 1, 1, false)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let changeling = Driver::object(&g, 3);
@@ -487,6 +494,7 @@ fn by_force_announces_exactly_x_distinct_targets() {
     .permanent_or_hand("Mountain", 0, 0, false)
     .permanent_or_hand("Sol Ring", 1, 1, false)
     .permanent_or_hand("Sol Ring", 0, 0, false)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -530,6 +538,7 @@ fn scapegoat_chooses_zero_or_multiple_distinct_creatures() {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -585,12 +594,12 @@ fn announced_x_caps_a_variable_target_choice() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let prepared = Board::new(catalog, "up-to-x-targets")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("By Force", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
         .permanent_or_hand("Sol Ring", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));

@@ -49,7 +49,7 @@ fn priority_to(g: &mut Game, seat: u8) {
 #[test]
 fn hot_springs_enchants_only_a_land_its_controller_controls() {
     let mut g = with(
-        board(&[HOT_SPRINGS]).seats(2),
+        board(&[HOT_SPRINGS]),
         &[
             ("Hot Springs", 0, true),
             ("Forest", 0, false),
@@ -82,7 +82,7 @@ fn hot_springs_enchants_only_a_land_its_controller_controls() {
 #[test]
 fn setessan_training_falls_off_a_creature_another_player_takes() {
     let mut g = with(
-        board(&[SETESSAN_TRAINING, ROOTWATER_MATRIARCH]).seats(2),
+        board(&[SETESSAN_TRAINING, ROOTWATER_MATRIARCH]),
         &[
             ("Setessan Training", 0, true),
             ("Grizzly Bears", 0, false),
@@ -117,7 +117,7 @@ fn setessan_training_falls_off_a_creature_another_player_takes() {
 #[test]
 fn setessan_training_falls_off_when_its_own_controller_changes() {
     let mut g = with(
-        board(&[SETESSAN_TRAINING]).seats(2),
+        board(&[SETESSAN_TRAINING]),
         &[
             ("Setessan Training", 0, true),
             ("Grizzly Bears", 0, false),
@@ -147,7 +147,7 @@ fn setessan_training_falls_off_when_its_own_controller_changes() {
 #[test]
 fn an_animated_land_keeps_its_land_aura_and_loses_its_creature_aura() {
     let mut g = with(
-        board(&[HOT_SPRINGS, SETESSAN_TRAINING, CELESTIAL_COLONNADE]).seats(2),
+        board(&[HOT_SPRINGS, SETESSAN_TRAINING, CELESTIAL_COLONNADE]),
         &[
             ("Celestial Colonnade", 0, false),
             ("Hot Springs", 0, true),

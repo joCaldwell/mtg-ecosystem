@@ -31,7 +31,6 @@ fn board(copy: bool) -> Board {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "primal-command")
-        .seats(3)
         .step(TurnStep::PrecombatMain)
         .seed([7; 32])
         .permanent_or_hand("Primal Command", 0, 0, true)

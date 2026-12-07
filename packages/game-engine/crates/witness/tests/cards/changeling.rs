@@ -47,9 +47,7 @@ fn game(cards: &[&str], setup: impl FnOnce(Board) -> Board) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let board = Board::new(catalog, "changeling-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let board = Board::new(catalog, "changeling-witness").step(TurnStep::PrecombatMain);
     Game::with_trace(
         setup(board).libraries("Island", 4).prepare(),
         TraceMode::Detailed,

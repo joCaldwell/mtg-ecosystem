@@ -66,7 +66,6 @@ fn board() -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "cascade")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([17; 32])
 }
 
@@ -488,7 +487,6 @@ fn resolution_cast_continues_when_the_selected_cards_owner_leaves() {
     ] {
         let mut g = Game::new(
             board()
-                .seats(3)
                 .step(TurnStep::BeginningCombat)
                 .permanent_or_hand("Etali, Primal Storm", 0, 0, false)
                 .library_card("Grizzly Bears", 0)

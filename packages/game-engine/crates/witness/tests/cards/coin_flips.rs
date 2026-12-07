@@ -53,7 +53,6 @@ fn board_with(seed: u8, uncalled: bool) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "coin-flips")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([seed; 32])
 }
 

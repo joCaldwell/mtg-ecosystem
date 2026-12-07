@@ -57,7 +57,6 @@ fn board() -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "resolution-cast")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([13; 32])
 }
 
@@ -279,7 +278,6 @@ fn synthetic_permission_cast_records_only_the_completed_cast() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut g = Game::new(
         Board::new(catalog, "synthetic-permission")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Synthetic Cast Permission", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)

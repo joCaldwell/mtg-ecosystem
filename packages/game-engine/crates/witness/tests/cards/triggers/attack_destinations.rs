@@ -80,7 +80,6 @@ fn add_bears(board: Board, count: usize) -> Board {
 #[test]
 fn calculating_lich_reads_only_the_directly_attacked_opponent() {
     let board = board(&[LICH, JACE], TurnStep::BeginningCombat)
-        .seats(3)
         .card("Calculating Lich", 1, 1, Zone::Battlefield)
         .card("Jace Beleren", 2, 2, Zone::Battlefield);
     let mut g = Game::with_trace(prepare(add_bears(board, 3)), TraceMode::Detailed);
@@ -130,9 +129,12 @@ fn an_attack_binding_keeps_the_attacker_and_defender_distinct() {
     ));
     lich.capabilities = lich.requirements();
     lich.validate().unwrap();
-    let board = board_with(vec![lich], TurnStep::BeginningCombat)
-        .seats(3)
-        .card("Calculating Lich", 1, 1, Zone::Battlefield);
+    let board = board_with(vec![lich], TurnStep::BeginningCombat).card(
+        "Calculating Lich",
+        1,
+        1,
+        Zone::Battlefield,
+    );
     let prepared = prepare(add_bears(board, 1));
     let mut g = Game::with_trace(prepared.clone(), TraceMode::Detailed);
     let bear = Driver::object(&g, 1);
@@ -180,7 +182,6 @@ fn printed_attack_triggers_count_their_own_kinds_of_occurrence() {
         &[GAHIJI, DECREE, SENSOR, OATH, JACE, CHANDRA],
         TurnStep::BeginningCombat,
     )
-    .seats(4)
     .card("Gahiji, Honored One", 0, 0, Zone::Battlefield)
     .card("Marchesa's Decree", 1, 1, Zone::Battlefield)
     .card("Long-Range Sensor", 0, 0, Zone::Battlefield)
@@ -274,7 +275,6 @@ fn charge(g: &Game, sensor: ObjectId) -> Quantity {
 #[test]
 fn curses_distinguish_attacking_the_enchanted_player_from_their_planeswalker() {
     let board = board(&[DISTURBANCE, PREDATION, JACE], TurnStep::PrecombatMain)
-        .seats(4)
         .permanent_or_hand("Curse of Disturbance", 0, 0, true)
         .permanent_or_hand("Curse of Predation", 0, 0, true)
         .card("Jace Beleren", 1, 1, Zone::Battlefield)
@@ -352,7 +352,6 @@ fn a_grouped_destination_union_matches_once() {
     assert_eq!(definition_tiers(sensor).unwrap(), Tiers::EXECUTES);
 
     let board = board_with(definitions, TurnStep::BeginningCombat)
-        .seats(4)
         .card("Long-Range Sensor", 0, 0, Zone::Battlefield)
         .card("Jace Beleren", 1, 1, Zone::Battlefield)
         .card("Chandra, Novice Pyromancer", 1, 1, Zone::Battlefield);
@@ -397,7 +396,6 @@ fn a_grouped_destination_union_matches_once() {
 #[test]
 fn a_planeswalker_that_leaves_during_payment_is_still_the_chosen_destination() {
     let board = board(&[GAHIJI, BAIRD, JACE], TurnStep::BeginningCombat)
-        .seats(4)
         .card("Gahiji, Honored One", 0, 0, Zone::Battlefield)
         .card("Baird, Steward of Argive", 1, 1, Zone::Battlefield)
         .card("Jace Beleren", 1, 1, Zone::Battlefield)
@@ -587,7 +585,6 @@ fn grouped_creature_references_reject_at_the_trigger_grouping() {
 #[test]
 fn an_entering_creature_added_to_combat_does_not_declare_an_attack() {
     let board = board(&[GAHIJI, SENSOR], TurnStep::BeginningCombat)
-        .seats(4)
         .card("Gahiji, Honored One", 0, 0, Zone::Battlefield)
         .card("Long-Range Sensor", 0, 0, Zone::Battlefield)
         .card("Grizzly Bears", 0, 0, Zone::Battlefield)

@@ -71,10 +71,8 @@ fn catalog(extra: Vec<Definition>) -> Catalog {
 
 /// Seat 0's precombat main phase. Each entry is (name, controller, in
 /// hand); object ids follow the order.
-fn game(catalog: Catalog, seats: u8, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog, "cap30-lasting-durations")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats);
+fn game(catalog: Catalog, cards: &[(&str, u8, bool)]) -> Game {
+    let mut board = Board::new(catalog, "cap30-lasting-durations").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -299,7 +297,7 @@ fn aegis_angels_grant_ends_when_its_controller_loses_the_angel() {
         ("Mountain", 1, false),
         ("Mountain", 1, false),
     ]);
-    let mut g = game(catalog(vec![]), 2, &cards);
+    let mut g = game(catalog(vec![]), &cards);
     let bears = Driver::object(&g, 7);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
@@ -333,7 +331,7 @@ fn aegis_angel_stolen_in_response_never_grants_indestructible() {
     cards.extend([("Plains", 0, false); 6]);
     cards.extend([("Grizzly Bears", 1, false), ("Act of Aggression", 1, true)]);
     cards.extend([("Mountain", 1, false); 5]);
-    let mut g = game(catalog(vec![]), 2, &cards);
+    let mut g = game(catalog(vec![]), &cards);
     let bears = Driver::object(&g, 7);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
@@ -392,7 +390,7 @@ fn a_pending_grant_starts_when_its_bound_holds_later_in_the_resolution() {
     cards.extend([("Plains", 0, false); 6]);
     cards.extend([("Grizzly Bears", 1, false), ("Act of Aggression", 1, true)]);
     cards.extend([("Mountain", 1, false); 5]);
-    let mut g = game(catalog(vec![reclaiming_angel()]), 2, &cards);
+    let mut g = game(catalog(vec![reclaiming_angel()]), &cards);
     let bears = Driver::object(&g, 7);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
@@ -425,7 +423,7 @@ fn mu_yanlings_pump_ends_where_its_departed_controllers_turn_would_have_begun() 
     let mut cards = vec![("Mu Yanling, Celestial Wind", 0, true)];
     cards.extend([("Island", 0, false); 6]);
     cards.push(("Grizzly Bears", 1, false));
-    let mut g = game(catalog(vec![]), 3, &cards);
+    let mut g = game(catalog(vec![]), &cards);
     let bears = Driver::object(&g, 7);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
@@ -467,7 +465,7 @@ fn mu_yanlings_pump_lasts_until_its_controllers_next_turn() {
     let mut cards = vec![("Mu Yanling, Celestial Wind", 0, true)];
     cards.extend([("Island", 0, false); 6]);
     cards.push(("Grizzly Bears", 1, false));
-    let mut g = game(catalog(vec![]), 2, &cards);
+    let mut g = game(catalog(vec![]), &cards);
     let bears = Driver::object(&g, 7);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);

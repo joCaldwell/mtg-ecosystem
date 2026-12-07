@@ -65,9 +65,7 @@ pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "evasion-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog, "evasion-witness").step(TurnStep::PrecombatMain);
     for &(name, controller, zone) in cards {
         board = board.card(name, controller, controller, zone);
     }

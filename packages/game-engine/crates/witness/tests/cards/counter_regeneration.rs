@@ -338,9 +338,8 @@ fn counter_regeneration_single_ability_class_targets_exactly_one_of_two() {
             };
             definition.validate().unwrap();
         }
-        let mut fixture = Board::new(catalog, "single-ability-target")
-            .seats(2)
-            .step(TurnStep::PrecombatMain);
+        let mut fixture =
+            Board::new(catalog, "single-ability-target").step(TurnStep::PrecombatMain);
         for (card, player, hand) in [
             ("Drudge Skeletons", P0, false),
             ("Impact Tremors", P0, false),
@@ -465,7 +464,7 @@ fn counter_regeneration_single_ability_class_targets_exactly_one_of_two() {
 #[test]
 fn counter_regeneration_sister_announces_a_spell_or_ability() {
     for counter_spell in [false, true] {
-        let mut fixture = board().seats(2);
+        let mut fixture = board();
         for (name, controller, hand) in [
             ("Grizzly Bears", P0, true),
             ("Drudge Skeletons", P0, false),
@@ -547,7 +546,7 @@ fn counter_regeneration_sister_announces_a_spell_or_ability() {
 
 #[test]
 fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
-    let mut board = add(board().seats(3), "Colossal Dreadmaw", P1, false);
+    let mut board = add(board(), "Colossal Dreadmaw", P1, false);
     for (name, hand) in [
         ("Lightning Bolt", true),
         ("Mending Touch", true),
@@ -658,7 +657,7 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
 
 #[test]
 fn counter_regeneration_lethal_damage_batch_resumes_after_concession() {
-    let mut board = add(board().seats(3), "Grizzly Bears", P1, false);
+    let mut board = add(board(), "Grizzly Bears", P1, false);
     for (name, hand) in [
         ("Mending Touch", true),
         ("Lightning Bolt", true),

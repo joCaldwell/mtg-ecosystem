@@ -52,7 +52,6 @@ fn board(cards: &[&str]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "r5-resolution-moves")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
 }
 
@@ -177,6 +176,7 @@ fn growth_spiral(hidden: &str) -> Game {
         .permanent_or_hand("Grizzly Bears", 0, 0, true)
         .library_card("Grizzly Bears", 0)
         .library_card("Island", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -272,6 +272,7 @@ fn arboreal_grazer_puts_the_chosen_land_onto_the_battlefield_tapped() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, true)
         .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -293,6 +294,7 @@ fn elvish_piper_offers_only_creature_cards() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, true)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let piper = Driver::object(&g, 0);
@@ -329,6 +331,7 @@ fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
             .card("Isamaru, Hound of Konda", 0, 0, GRAVEYARD)
             .library_card("Island", 1)
             .commander(CardId(6))
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -377,7 +380,7 @@ fn grapple_mill_pick_replays_the_same_public_choice_after_a_hidden_swap() {
         for name in library {
             fixture = fixture.library_card(name, 0);
         }
-        let mut game = Game::with_trace(fixture.prepare(), TraceMode::Detailed);
+        let mut game = Game::with_trace(fixture.empty_libraries().prepare(), TraceMode::Detailed);
         Driver::cast(&mut game, CardId(0));
         Driver::pay(&mut game, &[1, 2]);
         let decision = card_choice(
@@ -446,7 +449,7 @@ fn inspiration_from_beyond_must_return_an_instant_or_sorcery() {
         for name in milled {
             board = board.library_card(name, 0);
         }
-        let prepared = board.library_card("Island", 1).prepare();
+        let prepared = board.library_card("Island", 1).empty_libraries().prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         // Cards: 0 spell, 1-3 lands, 4-6 milled.
         Driver::cast(&mut g, CardId(0));
@@ -492,6 +495,7 @@ fn port_of_karfell_returns_a_milled_creature_tapped() {
         .library_card("Forest", 0)
         .library_card("Island", 0)
         .library_card("Island", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let port = Driver::object(&g, 0);
@@ -533,6 +537,7 @@ fn another_chance_returns_up_to_two_creature_cards() {
             .library_card("Island", 0)
             .library_card("Island", 0)
             .library_card("Island", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -589,6 +594,7 @@ fn haunted_fengraf_returns_a_creature_card_at_random() {
             .card("Lightning Bolt", 0, 0, GRAVEYARD)
             .library_card("Island", 0)
             .library_card("Island", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = random_ordinal(&g);
@@ -621,9 +627,7 @@ fn make_a_wish_returns_two_cards_at_random() {
         &["Grizzly Bears", "Lightning Bolt", "Island"][..],
         &["Grizzly Bears", "Island"][..],
     ] {
-        let mut board = board(&[MAKE_A_WISH])
-            .seats(3)
-            .permanent_or_hand("Make a Wish", 0, 0, true);
+        let mut board = board(&[MAKE_A_WISH]).permanent_or_hand("Make a Wish", 0, 0, true);
         for _ in 0..4 {
             board = board.permanent_or_hand("Forest", 0, 0, false);
         }
@@ -633,6 +637,7 @@ fn make_a_wish_returns_two_cards_at_random() {
         let prepared = board
             .library_card("Island", 0)
             .library_card("Island", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -731,6 +736,7 @@ fn tomb_tyrant_reanimates_a_random_zombie_whose_trigger_returns_another() {
         .card("Ghoulraiser", 0, 0, GRAVEYARD)
         .library_card("Island", 0)
         .library_card("Island", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let tyrant = Driver::object(&g, 0);
@@ -775,6 +781,7 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .library_card("Island", 0)
         .library_card("Island", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     // Kona attacks, so it is tapped when the second main phase begins.
@@ -886,7 +893,6 @@ fn a_chosen_aura_without_a_host_stays_in_hand() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let prepared = Board::new(catalog, "r5-resolution-moves")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
         .permanent_or_hand("Growth Spiral", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -894,6 +900,7 @@ fn a_chosen_aura_without_a_host_stays_in_hand() {
         .permanent_or_hand("Pacifism", 0, 0, true)
         .library_card("Island", 0)
         .library_card("Island", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -918,6 +925,7 @@ fn a_random_selection_rejects_a_forged_player_choice() {
         .card("Typhoid Rats", 0, 0, GRAVEYARD)
         .library_card("Island", 0)
         .library_card("Island", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let fengraf = Driver::object(&g, 0);
@@ -986,6 +994,7 @@ fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
             .library_card("Island", 0)
             .library_card("Island", 1)
             .commander(CardId(4))
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let fengraf = Driver::object(&g, 0);

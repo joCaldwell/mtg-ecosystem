@@ -74,7 +74,6 @@ const SEED: [u8; 32] = [7; 32];
 fn board(cards: &[&str]) -> Board {
     Board::new(catalog(cards), "r4-library-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
 }
 
@@ -267,6 +266,7 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
             .library_card("Grizzly Bears", 0)
             .library_card("Plains", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -364,6 +364,7 @@ fn demonic_tutor_must_find_one_card_and_keeps_it_hidden() {
         .library_card("Island", 0)
         .library_card("Lightning Bolt", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -404,6 +405,7 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
             .library_card("Island", 0)
             .library_card("Mountain", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = g.state.rules.players[0].life.clone();
@@ -447,6 +449,7 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
             .library_card("Forest", 0)
             .library_card("Grizzly Bears", 1)
             .library_card("Swamp", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let target = Driver::object(&g, 2);
@@ -492,12 +495,12 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
 #[test]
 fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
     let prepared = board(&[PATH_TO_EXILE])
-        .seats(3)
         .permanent_or_hand("Path to Exile", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .library_card("Swamp", 1)
         .library_card("Forest", 2)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let target = Driver::object(&g, 2);
@@ -516,12 +519,12 @@ fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
 
     // Conceding during the search itself skips it as well.
     let prepared = board(&[PATH_TO_EXILE])
-        .seats(3)
         .permanent_or_hand("Path to Exile", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .library_card("Swamp", 1)
         .library_card("Forest", 2)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -682,7 +685,7 @@ fn calming_verse_checks_for_an_untapped_land_after_destroying_other_enchantments
         for _ in 0..(4 + usize::from(untapped)) {
             setup = setup.permanent_or_hand("Forest", 0, 0, false);
         }
-        let mut g = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[3, 4, 5, 6]);
         optional(&mut g, 0, false);
@@ -711,6 +714,7 @@ fn knight_of_the_mists_destroys_the_target_knight_if_payment_is_declined() {
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
             TraceMode::Detailed,
         );
@@ -753,6 +757,7 @@ fn opt_scries_one_then_draws() {
             .library_card("Island", 0)
             .library_card("Swamp", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -791,12 +796,12 @@ fn opt_scries_one_then_draws() {
 #[test]
 fn opt_with_an_empty_library_commits_one_failed_draw_loss() {
     let prepared = board(&[OPT])
-        .seats(4)
         .permanent_or_hand("Opt", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .library_card("Forest", 1)
         .library_card("Forest", 2)
         .library_card("Forest", 3)
+        .empty_libraries()
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut game, CardId(0));
@@ -830,6 +835,7 @@ fn preordain_orders_top_and_bottom_cards() {
             .library_card("Lightning Bolt", 0)
             .library_card("Swamp", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -883,6 +889,7 @@ fn consider_surveils_into_the_graveyard_then_draws() {
             .library_card("Grizzly Bears", 0)
             .library_card("Swamp", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -976,6 +983,7 @@ fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
             .library_card("Plains", 0)
             .library_card("Forest", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, mode);
         Driver::cast(&mut g, CardId(0));
@@ -1058,6 +1066,7 @@ fn troop_of_ponies_splits_its_found_lands_after_sacrificing_itself() {
         .library_card("Island", 0)
         .library_card("Mountain", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let troop = Driver::object(&g, 0);
@@ -1100,6 +1109,7 @@ fn beacon_of_destruction_shuffles_the_resolving_spell() {
         .library_card("Forest", 0)
         .library_card("Island", 0)
         .library_card("Plains", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let life = g.state.rules.players[1].life.clone();
@@ -1155,6 +1165,7 @@ fn declared_permanent_shuffles_into_owners_library() {
                 .permanent_or_hand("Forest", 0, 0, false)
                 .permanent_or_hand("Forest", 0, 0, false)
                 .library_card("Island", 1)
+                .empty_libraries()
                 .prepare();
             let mut g = Game::with_trace(prepared, TraceMode::Detailed);
             Driver::cast(&mut g, CardId(0));
@@ -1189,6 +1200,7 @@ fn natural_obsolescence_puts_only_the_target_on_the_owners_bottom() {
         .permanent_or_hand("Sol Ring", 1, 0, false)
         .library_card("Island", 1)
         .library_card("Plains", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1226,6 +1238,7 @@ fn private_top_selection_replays_and_hides_bottom_order() {
                 .library_card("Lightning Bolt", 0)
                 .library_card("Plains", 0)
                 .library_card("Forest", 1)
+                .empty_libraries()
                 .prepare();
             let mut g = Game::with_trace(prepared, TraceMode::Detailed);
             Driver::cast(&mut g, CardId(0));
@@ -1283,6 +1296,7 @@ fn private_top_selection_of_a_commander_from_a_short_library() {
         .library_card("Forest", 0)
         .library_card("Forest", 1)
         .commander(CardId(3))
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1319,7 +1333,6 @@ fn private_top_selection_of_a_commander_from_a_short_library() {
 #[test]
 fn private_top_selection_discards_pending_redirect_on_departure() {
     let prepared = board(&[ANTICIPATE])
-        .seats(3)
         .permanent_or_hand("Anticipate", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -1328,6 +1341,7 @@ fn private_top_selection_discards_pending_redirect_on_departure() {
         .library_card("Forest", 1)
         .library_card("Forest", 2)
         .commander(CardId(3))
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1385,6 +1399,7 @@ fn rampant_growth_inspects_a_library_without_basic_lands() {
         .library_card("Lightning Bolt", 0)
         .library_card("Grizzly Bears", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1423,6 +1438,7 @@ fn demonic_tutor_finding_a_commander_offers_the_command_zone() {
             .library_card("Grizzly Bears", 0)
             .library_card("Forest", 1)
             .commander(CardId(3))
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -1480,7 +1496,10 @@ fn sphere_board() -> Board {
 /// Activate the Sphere and find `found` (card ids), resolving to an empty
 /// stack with seat 0 holding priority.
 fn sphere(found: &[u32]) -> Game {
-    let mut g = Game::with_trace(sphere_board().prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(
+        sphere_board().empty_libraries().prepare(),
+        TraceMode::Detailed,
+    );
     let sphere = Driver::object(&g, 0);
     Driver::action(
         &mut g,
@@ -1563,7 +1582,12 @@ fn armillary_sphere_does_not_publish_the_searched_library_order() {
         for name in library {
             fixture = fixture.library_card(name, 0);
         }
-        let mut game = Game::new(fixture.library_card("Grizzly Bears", 0).prepare());
+        let mut game = Game::new(
+            fixture
+                .library_card("Grizzly Bears", 0)
+                .empty_libraries()
+                .prepare(),
+        );
         let source = Driver::object(&game, 0);
         Driver::action(
             &mut game,
@@ -1600,6 +1624,7 @@ fn scry_preserves_the_choosers_order_without_disclosing_it() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .library_card(physical[0], 0)
             .library_card(physical[1], 0)
+            .empty_libraries()
             .prepare();
         if reverse {
             let mut config = prepared.config.clone();
@@ -1700,6 +1725,7 @@ fn looks_at_an_empty_library_are_still_events() {
             .permanent_or_hand(name, 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let source = Driver::object(&g, 0);
@@ -1761,12 +1787,12 @@ fn looks_at_an_empty_library_are_still_events() {
 fn library_state_rejects_forged_choices_and_lost_randomness() {
     // A departed searcher's choice must still be the search's own variant.
     let prepared = board(&[PATH_TO_EXILE])
-        .seats(3)
         .permanent_or_hand("Path to Exile", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .library_card("Swamp", 1)
         .library_card("Forest", 2)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1797,6 +1823,7 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
         .library_card("Island", 0)
         .library_card("Plains", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -1878,7 +1905,6 @@ fn entry_phase(
 #[test]
 fn departed_scry_rejects_impossible_looked_cards() {
     let prepared = board(&[OPT])
-        .seats(3)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Opt", 1, 1, true)
         .permanent_or_hand("Island", 1, 1, false)
@@ -1886,6 +1912,7 @@ fn departed_scry_rejects_impossible_looked_cards() {
         .library_card("Island", 1)
         .library_card("Forest", 2)
         .library_card("Forest", 0)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     // Seat 0 passes to seat 1, who casts Opt at instant speed.
@@ -1928,13 +1955,13 @@ fn forged_partition_pool_rejected(g: &mut Game, pool: &[ObjectId], what: &str) {
 #[test]
 fn departed_scry_two_rejects_two_incarnations_of_one_card() {
     let prepared = board(&[CRYSTAL_BALL])
-        .seats(3)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Crystal Ball", 1, 1, false)
         .permanent_or_hand("Island", 1, 1, false)
         .library_card("Swamp", 1)
         .library_card("Island", 1)
         .library_card("Forest", 2)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::pass(&mut g);
@@ -2004,6 +2031,7 @@ fn two_forest_sphere() -> Game {
         .library_card("Forest", 0)
         .library_card("Island", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let sphere = Driver::object(&g, 0);
@@ -2060,9 +2088,8 @@ fn one_discard_consumes_one_known_copy() {
 /// Time of Need: "Search your library for a legendary creature card, reveal
 /// it, put it into your hand, then shuffle." Seat 0 also holds a hidden
 /// Isamaru.
-fn time_of_need(commander: bool, seats: u8) -> Game {
+fn time_of_need(commander: bool) -> Game {
     let mut board = board(&[TIME_OF_NEED])
-        .seats(seats)
         .permanent_or_hand("Time of Need", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -2073,7 +2100,7 @@ fn time_of_need(commander: bool, seats: u8) -> Game {
     if commander {
         board = board.commander(CardId(4));
     }
-    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     let found = Driver::object(&g, 4);
@@ -2099,7 +2126,7 @@ fn revealed_in_library(g: &Game, card: u32) -> bool {
 fn reversed_cast_restores_a_known_hand_copy() {
     let mut views = vec![];
     for card in [3, 4] {
-        let mut g = time_of_need(false, 2);
+        let mut g = time_of_need(false);
         settle(&mut g);
         let isamaru = (PlayerId(0), identity("Isamaru, Hound of Konda"));
         assert_eq!(
@@ -2137,7 +2164,7 @@ fn reversed_cast_restores_a_known_hand_copy() {
 #[test]
 fn time_of_need_reveals_a_commander_before_its_zone_choice() {
     for concede in [false, true] {
-        let mut g = time_of_need(true, 3);
+        let mut g = time_of_need(true);
         let d = next_choice(&mut g);
         assert!(matches!(d.reason, Reason::CommanderReturn { .. }), "{d:?}");
         assert!(revealed_in_library(&g, 4));
@@ -2234,13 +2261,13 @@ fn a_revealed_search_onto_the_battlefield_reveals_in_the_library() {
     *definition = serde_json::from_value(value).unwrap();
     let prepared = Board::new(catalog, "r4-library-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
         .permanent_or_hand("Rampant Growth", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .library_card("Island", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -2278,7 +2305,7 @@ fn a_revealed_search_onto_the_battlefield_reveals_in_the_library() {
 /// the saved flag rows cannot be swapped to change what that answer means.
 #[test]
 fn search_commander_choice_keeps_its_saved_flag_rows() {
-    let mut g = time_of_need(true, 2);
+    let mut g = time_of_need(true);
     let d = next_choice(&mut g);
     g.respond(
         d.player,
@@ -2355,6 +2382,7 @@ fn farseek_offers_a_shockland_payment_and_enters_it_tapped_either_way() {
             .permanent_or_hand("Forest", 0, 0, false)
             .library_card("Hallowed Fountain", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = life(&g, 0);
@@ -2382,6 +2410,7 @@ fn flooded_strand_finding_a_shockland_offers_its_life_payment() {
             .library_card("Hallowed Fountain", 0)
             .library_card("Island", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = life(&g, 0);
@@ -2433,6 +2462,7 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
             .library_card("Breeding Pool", 0)
             .library_card("Grizzly Bears", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -2477,7 +2507,6 @@ fn searched_entry_choices_and_handles_keep_library_order_private() {
     ]
     .map(|(lands, found)| {
         let mut fixture = board(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL])
-            .seats(4)
             .permanent_or_hand("Skyshroud Claim", 0, 0, true);
         for _ in 0..4 {
             fixture = fixture.permanent_or_hand("Forest", 0, 0, false);
@@ -2487,6 +2516,7 @@ fn searched_entry_choices_and_handles_keep_library_order_private() {
                 .library_card(lands[0], 0)
                 .library_card(lands[1], 0)
                 .library_card("Grizzly Bears", 0)
+                .empty_libraries()
                 .prepare(),
         );
         Driver::cast(&mut game, CardId(0));
@@ -2557,7 +2587,6 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
         let elves = identity_in(&catalog, hand);
         let prepared = Board::new(catalog, "r4-library-witness")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .seed(SEED)
             .permanent_or_hand("Skyshroud Claim", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -2568,6 +2597,7 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
             .library_card("Temple Garden", 0)
             .library_card("Breeding Pool", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -2649,6 +2679,7 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
         .library_card("Temple Garden", 0)
         .library_card("Breeding Pool", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -2682,9 +2713,8 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
     }
 }
 
-fn claim(starting: i64, seats: u8) -> (Game, [ObjectId; 2]) {
+fn claim(starting: i64) -> (Game, [ObjectId; 2]) {
     let prepared = board(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL])
-        .seats(seats)
         .life(PlayerId(0), Quantity::from(starting))
         .permanent_or_hand("Skyshroud Claim", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -2694,6 +2724,7 @@ fn claim(starting: i64, seats: u8) -> (Game, [ObjectId; 2]) {
         .library_card("Temple Garden", 0)
         .library_card("Breeding Pool", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -2716,7 +2747,7 @@ fn offered_entrant(d: &Decision<Rules>) -> ObjectId {
 /// searcher picked it in. Breeding Pool's Oracle ID precedes Temple Garden's.
 #[test]
 fn search_entry_found_cards_are_in_disclosed_order() {
-    let (mut g, [garden, pool]) = claim(3, 2);
+    let (mut g, [garden, pool]) = claim(3);
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     let d = next_choice(&mut g);
     assert_eq!(d.reason, Reason::OptionalEffect);
@@ -2731,7 +2762,7 @@ fn search_entry_found_cards_are_in_disclosed_order() {
 /// an accepted answer changes the offer, which the saved table rejects.
 #[test]
 fn a_pending_entry_payment_binds_to_its_entrant() {
-    let (mut g, [garden, pool]) = claim(40, 2);
+    let (mut g, [garden, pool]) = claim(40);
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     let d = next_choice(&mut g);
     assert_eq!(offered_entrant(&d), pool);
@@ -2757,7 +2788,7 @@ fn a_pending_entry_payment_binds_to_its_entrant() {
 /// rejected both while the concession is queued and after it.
 #[test]
 fn departed_search_entry_rejects_skipped_payments() {
-    let (mut g, [garden, pool]) = claim(40, 3);
+    let (mut g, [garden, pool]) = claim(40);
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
     assert_eq!(
@@ -2778,17 +2809,17 @@ fn departed_search_entry_rejects_skipped_payments() {
 /// unless it answers with Murder on Zur instead. Returns the game at the
 /// trigger's search.
 fn zur(murder: bool) -> Game {
-    zur_with(2, murder, (!murder).then_some(1))
+    zur_with(murder, (!murder).then_some(1))
 }
 
 /// Zur in a `seats`-player game; Grizzly Bears (card 8) under `bears`.
-fn zur_with(seats: u8, murder: bool, bears: Option<u8>) -> Game {
-    zur_finding(seats, murder, (PACIFISM, "Pacifism"), bears.as_slice())
+fn zur_with(murder: bool, bears: Option<u8>) -> Game {
+    zur_finding(murder, (PACIFISM, "Pacifism"), bears.as_slice())
 }
 
 /// Zur with `aura` (card 5) in its library and Grizzly Bears (cards 8 on)
 /// under each seat of `bears`.
-fn zur_finding(seats: u8, murder: bool, aura: (&str, &str), bears: &[u8]) -> Game {
+fn zur_finding(murder: bool, aura: (&str, &str), bears: &[u8]) -> Game {
     let mut board = board(&[ZUR_THE_ENCHANTER, aura.0])
         .permanent_or_hand("Zur the Enchanter", 0, 0, false)
         .permanent_or_hand("Murder", 1, 1, true)
@@ -2797,12 +2828,11 @@ fn zur_finding(seats: u8, murder: bool, aura: (&str, &str), bears: &[u8]) -> Gam
         .permanent_or_hand("Swamp", 1, 1, false)
         .library_card(aura.1, 0)
         .library_card("Grizzly Bears", 0)
-        .library_card("Forest", 1)
-        .seats(seats);
+        .library_card("Forest", 1);
     for &seat in bears {
         board = board.permanent_or_hand("Grizzly Bears", seat, seat, false);
     }
-    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
     let zur = Driver::object(&g, 0);
     let mut responded = !murder;
     for _ in 0..64 {
@@ -2908,7 +2938,7 @@ fn zur_puts_pacifism_onto_a_chosen_creature() {
 /// Zur or Zur's controller's Bears, never the opponent's Bears.
 #[test]
 fn zur_puts_setessan_training_only_on_a_creature_it_controls() {
-    let mut g = zur_finding(2, false, (SETESSAN_TRAINING, "Setessan Training"), &[0, 1]);
+    let mut g = zur_finding(false, (SETESSAN_TRAINING, "Setessan Training"), &[0, 1]);
     let [zur, training, own, foreign] = [0, 5, 8, 9].map(|id| Driver::object(&g, id));
     answer(&mut g, 0, Reason::SearchLibrary, &[training]);
     let d = next_choice(&mut g);
@@ -2972,7 +3002,6 @@ fn a_battlefield_search_leaves_a_found_sorcery_in_the_library() {
     let catalog = unrestricted_growth(&[HALLOWED_FOUNTAIN]);
     let prepared = Board::new(catalog, "r4-library-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
         .permanent_or_hand("Rampant Growth", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -2981,6 +3010,7 @@ fn a_battlefield_search_leaves_a_found_sorcery_in_the_library() {
         .library_card("Rampant Growth", 0)
         .library_card("Grizzly Bears", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -3016,7 +3046,7 @@ fn a_battlefield_search_leaves_a_found_sorcery_in_the_library() {
 /// library is still shuffled; nothing faults.
 #[test]
 fn pacifism_stays_in_the_library_when_its_last_host_leaves_during_the_choice() {
-    let mut g = zur_with(3, true, Some(2));
+    let mut g = zur_with(true, Some(2));
     let pacifism = Driver::object(&g, 5);
     answer(&mut g, 0, Reason::SearchLibrary, &[pacifism]);
     let d = next_choice(&mut g);
@@ -3040,7 +3070,7 @@ fn pacifism_stays_in_the_library_when_its_last_host_leaves_during_the_choice() {
 #[test]
 fn search_entry_answers_name_only_auras_and_affordable_payments() {
     for (life, case) in [(40, 0), (40, 1), (3, 2)] {
-        let (mut g, [garden, pool]) = claim(life, 3);
+        let (mut g, [garden, pool]) = claim(life);
         answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
         assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
         assert_eq!(
@@ -3124,7 +3154,6 @@ fn pacifism_then_fountain() -> (Game, [ObjectId; 5]) {
         "r4-library-witness",
     )
     .step(TurnStep::PrecombatMain)
-    .seats(3)
     .seed(SEED)
     .permanent_or_hand("Rampant Growth", 0, 0, true)
     .permanent_or_hand("Forest", 0, 0, false)
@@ -3135,6 +3164,7 @@ fn pacifism_then_fountain() -> (Game, [ObjectId; 5]) {
     .library_card("Grizzly Bears", 0)
     .library_card("Forest", 1)
     .permanent_or_hand("Forest", 2, 2, false)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -3249,6 +3279,7 @@ fn run_aground_puts_either_permanent_type_on_its_owners_library() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .library_card("Island", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -3324,14 +3355,14 @@ fn private_top_selection_takes_multiple_and_bottoms_the_exact_complement() {
     ] {
         let mut worlds = vec![];
         for hidden in ["Forest", "Plains"] {
-            let mut setup = board(&[raw]).seats(4).permanent_or_hand(name, 0, 0, true);
+            let mut setup = board(&[raw]).permanent_or_hand(name, 0, 0, true);
             for _ in 0..mana {
                 setup = setup.permanent_or_hand("Island", 0, 0, false);
             }
             for name in std::iter::repeat_n(hidden, size).chain(["Island"]) {
                 setup = setup.library_card(name, 0);
             }
-            let mut game = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+            let mut game = Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
             Driver::cast(&mut game, CardId(0));
             Driver::pay(&mut game, &(1..=mana).collect::<Vec<_>>());
             let pending = inspect_private_prefix(&mut game, size, size, 2, 2);
@@ -3385,7 +3416,7 @@ fn private_top_selection_reveals_only_the_optional_match_before_bottom_ordering(
     ] {
         let mut worlds = vec![];
         for hidden in ["Forest", "Island"] {
-            let mut setup = board(&[raw]).seats(4).permanent_or_hand(name, 0, 0, true);
+            let mut setup = board(&[raw]).permanent_or_hand(name, 0, 0, true);
             for land in &lands {
                 setup = setup.permanent_or_hand(land, 0, 0, false);
             }
@@ -3395,7 +3426,7 @@ fn private_top_selection_reveals_only_the_optional_match_before_bottom_ordering(
             if commander {
                 setup = setup.commander(CardId(1 + lands.len() as u32));
             }
-            let mut game = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+            let mut game = Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
             Driver::cast(&mut game, CardId(0));
             Driver::pay(&mut game, &(1..=lands.len() as u32).collect::<Vec<_>>());
             let pending = inspect_private_prefix(&mut game, 4, 1, 0, 1);
@@ -3491,7 +3522,7 @@ fn private_top_selection_randomizes_remainder_after_taking_or_declining() {
         for take in [false, true] {
             let mut worlds = vec![];
             for hidden in ["Grizzly Bears", "Isamaru, Hound of Konda"] {
-                let mut setup = board(&[raw]).seats(4).permanent_or_hand(name, 0, 0, true);
+                let mut setup = board(&[raw]).permanent_or_hand(name, 0, 0, true);
                 for land in &lands {
                     setup = setup.permanent_or_hand(land, 0, 0, false);
                 }
@@ -3501,7 +3532,8 @@ fn private_top_selection_randomizes_remainder_after_taking_or_declining() {
                 {
                     setup = setup.library_card(card, 0);
                 }
-                let mut game = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+                let mut game =
+                    Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
                 Driver::cast(&mut game, CardId(0));
                 Driver::pay(&mut game, &(1..=lands.len() as u32).collect::<Vec<_>>());
                 let pending = inspect_private_prefix(&mut game, size, 1, 0, 1);
@@ -3562,9 +3594,7 @@ const STRATEGIC_PLANNING: &str = record!("02b5acf3-47cb-4d39-9307-e02656f1879b")
 #[test]
 fn private_top_selection_puts_a_chosen_land_onto_the_battlefield_tapped() {
     let mut setup =
-        board(&[ELVISH_REJUVENATOR])
-            .seats(4)
-            .permanent_or_hand("Elvish Rejuvenator", 0, 0, true);
+        board(&[ELVISH_REJUVENATOR]).permanent_or_hand("Elvish Rejuvenator", 0, 0, true);
     for _ in 0..3 {
         setup = setup.permanent_or_hand("Forest", 0, 0, false);
     }
@@ -3578,7 +3608,7 @@ fn private_top_selection_puts_a_chosen_land_onto_the_battlefield_tapped() {
     ] {
         setup = setup.library_card(card, 0);
     }
-    let mut game = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+    let mut game = Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[1, 2, 3]);
     let original = library(&game, 0);
@@ -3605,7 +3635,6 @@ fn private_top_selection_puts_a_chosen_land_onto_the_battlefield_tapped() {
 #[test]
 fn private_top_selection_puts_the_rest_into_the_graveyard() {
     let prepared = board(&[STRATEGIC_PLANNING])
-        .seats(4)
         .permanent_or_hand("Strategic Planning", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -3613,6 +3642,7 @@ fn private_top_selection_puts_the_rest_into_the_graveyard() {
         .library_card("Island", 0)
         .library_card("Lightning Bolt", 0)
         .library_card("Forest", 0)
+        .empty_libraries()
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut game, CardId(0));
@@ -3651,6 +3681,7 @@ fn private_top_selection_places_a_single_other_card_without_an_order_prompt() {
         .library_card("Grizzly Bears", 0)
         .library_card("Forest", 0)
         .library_card("Plains", 0)
+        .empty_libraries()
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut game, CardId(0));
@@ -3671,7 +3702,10 @@ fn private_top_selection_decline_invalidates_the_old_opening_bottom_suffix() {
         setup = setup.library_card("Forest", 0);
     }
     let mut game = Game::with_trace(
-        setup.library_card("Mountain", 0).prepare(),
+        setup
+            .library_card("Mountain", 0)
+            .empty_libraries()
+            .prepare(),
         TraceMode::Detailed,
     );
     let original = library(&game, 0);
@@ -3728,6 +3762,7 @@ fn private_top_selection_resumes_the_second_commander_replacement() {
         .library_card("Island", 0)
         .commander(CardId(4))
         .commander(CardId(5))
+        .empty_libraries()
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut game, CardId(0));

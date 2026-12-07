@@ -212,7 +212,7 @@ fn simultaneous_redirect_board(defender: PlayerId, double: bool) -> Game {
         rows.push(DICTATE);
         cards.push(("Dictate of the Twin Gods", attacker.0, bf()));
     }
-    let mut g = with_catalog(catalog(&rows), 2, &cards);
+    let mut g = with_catalog(catalog(&rows), &cards);
     pass_to_main(&mut g, defender);
     let host = target(&g, 4);
     cast(&mut g, 0, vec![host]);
@@ -427,7 +427,6 @@ mod chosen_redirects_preserve_the_simultaneous_shield_choice {
 fn redirection_preserves_deathtouch_and_lifelink() {
     let mut archangel = with_catalog(
         catalog(&[ARCHANGEL, NIGHTHAWK]),
-        2,
         &[
             ("Empyrial Archangel", 1, bf()),
             ("Vampire Nighthawk", 0, bf()),
@@ -440,7 +439,6 @@ fn redirection_preserves_deathtouch_and_lifelink() {
 
     let mut shielded = with_catalog(
         catalog(&[PARIAH, NIGHTHAWK, DREADMAW, SHIELDMATES_BLESSING]),
-        2,
         &[
             ("Pariah", 0, hand(P0)),
             ("Plains", 0, bf()),
@@ -471,7 +469,6 @@ fn redirection_changes_whether_commander_damage_and_player_hit_triggers_exist() 
             .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
         let mut board = Board::new(catalog, "redirection-commander")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .card("Isamaru, Hound of Konda", 0, 0, bf())
             .commander(CardId(0))
             .card("Reconnaissance Mission", 0, 0, bf());
@@ -504,7 +501,6 @@ fn redirection_can_be_ordered_with_player_prevention_and_remains_unpreventable()
     for (unpreventable, redirect_first) in [(false, false), (false, true), (true, true)] {
         let mut g = with_catalog(
             catalog(&[PARIAH, DEFEND, DREADMAW, NIGHTHAWK, FRENZIED_BALOTH]),
-            2,
             &[
                 ("Pariah", 0, hand(P0)),
                 ("Plains", 0, bf()),
@@ -567,7 +563,6 @@ fn player_prevention_keeps_planeswalker_damage_and_riot_controls_only_its_caster
         let definition = lowered(prevention);
         let mut g = with_catalog(
             catalog(&[prevention, JACE_BELEREN, BOLT]),
-            2,
             &[
                 (&definition.name, 0, hand(P0)),
                 ("Forest", 0, bf()),
@@ -589,7 +584,6 @@ fn player_prevention_keeps_planeswalker_damage_and_riot_controls_only_its_caster
     }
     let mut g = with_catalog(
         catalog(&[RIOT, BOLT]),
-        2,
         &[
             ("Riot Control", 0, hand(P0)),
             ("Plains", 0, bf()),
@@ -619,7 +613,6 @@ fn player_prevention_keeps_planeswalker_damage_and_riot_controls_only_its_caster
 fn redirection_checks_damageable_type_and_exact_equipped_incarnation() {
     let mut g = with_catalog(
         catalog(&[PARIAHS_SHIELD, DREADMAW, BOLT, FLICKER]),
-        2,
         &[
             ("Pariah's Shield", 0, bf()),
             ("Colossal Dreadmaw", 0, bf()),
@@ -686,7 +679,7 @@ fn redirection_checks_damageable_type_and_exact_equipped_incarnation() {
         definition.static_abilities.push(redirect.clone());
         definition.capabilities = definition.requirements();
         definition.source_labels = None;
-        let mut g = with_catalog(catalog, 2, &[(name, 1, bf()), ("Grizzly Bears", 0, bf())]);
+        let mut g = with_catalog(catalog, &[(name, 1, bf()), ("Grizzly Bears", 0, bf())]);
         attack(&mut g, &[(1, player(P1))], no_choice);
         assert_eq!(
             life(&g, P1),
@@ -712,7 +705,6 @@ fn redirection_to_an_attached_artifact_uses_its_current_damageable_type() {
     catalog.definitions.push(aura);
     let mut g = with_catalog(
         catalog,
-        2,
         &[
             ("Pariah", 0, hand(P0)),
             ("Sol Ring", 0, bf()),
@@ -804,7 +796,6 @@ fn redirection_restores_a_painland_rider_before_and_after_the_redirect() {
                     DICTATE,
                     SHIELDMATES_BLESSING,
                 ]),
-                2,
                 &[
                     ("Pariah", 0, hand(P0)),
                     ("Brushland", 0, bf()),

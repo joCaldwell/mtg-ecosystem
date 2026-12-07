@@ -49,10 +49,8 @@ fn catalog() -> Catalog {
 
 /// Seat 0's turn at `step`. Each entry is (name, controller, in hand);
 /// object ids follow the order, libraries come after.
-fn game(seats: u8, step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "cap26-combat-restrictions")
-        .step(step)
-        .seats(seats);
+fn game(step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
+    let mut board = Board::new(catalog(), "cap26-combat-restrictions").step(step);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -151,7 +149,6 @@ fn unblockable(g: &mut Game, attackers: &[(ObjectId, PlayerId)], blocker: Object
 #[test]
 fn tawnos_wand_makes_a_small_creature_unblockable_this_turn() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Tawnos's Wand", 0, false),
@@ -180,7 +177,6 @@ fn tawnos_wand_makes_a_small_creature_unblockable_this_turn() {
 #[test]
 fn tawnos_wand_restricts_nothing_once_its_target_outgrows_the_filter() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Tawnos's Wand", 0, false),
@@ -230,7 +226,6 @@ fn tawnos_wand_restricts_nothing_once_its_target_outgrows_the_filter() {
 #[test]
 fn frenzied_goblin_restricts_nothing_when_its_target_pays_the_cost() {
     let mut g = game(
-        2,
         TurnStep::BeginningCombat,
         &[
             ("Frenzied Goblin", 0, false),
@@ -285,7 +280,6 @@ fn frenzied_goblin_restricts_nothing_when_its_target_pays_the_cost() {
 #[test]
 fn thassa_makes_an_animated_land_unblockable() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Thassa, God of the Sea", 0, false),
@@ -337,7 +331,6 @@ fn thassa_makes_an_animated_land_unblockable() {
 #[test]
 fn a_restriction_outlasts_its_departed_controller_until_cleanup() {
     let mut g = game(
-        3,
         TurnStep::PrecombatMain,
         &[
             ("Grizzly Bears", 0, false),

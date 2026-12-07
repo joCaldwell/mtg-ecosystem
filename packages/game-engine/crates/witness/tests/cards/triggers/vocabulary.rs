@@ -49,9 +49,8 @@ fn counted_attacks_trigger_once_for_a_declaration_across_defenders() {
         (INSTINCT, "Overwhelming Instinct", 3),
     ] {
         for count in [threshold - 1, threshold] {
-            let mut setup = board(&[raw], TurnStep::BeginningCombat)
-                .seats(4)
-                .permanent_or_hand(name, 0, 0, false);
+            let mut setup =
+                board(&[raw], TurnStep::BeginningCombat).permanent_or_hand(name, 0, 0, false);
             for _ in 0..3 {
                 setup = setup.permanent_or_hand("Grizzly Bears", 0, 0, false);
             }
@@ -579,7 +578,6 @@ fn player_auras_trigger_once_for_an_attacked_player_and_only_reward_the_attacker
     ] {
         let mut g = Game::new(prepare(
             board(&[raw], TurnStep::PrecombatMain)
-                .seats(4)
                 .permanent_or_hand(name, 0, 0, true)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -750,7 +748,6 @@ fn linked_return_asks_the_auras_owner_to_choose_a_player_before_entry() {
             &[BANISHING_LIGHT, BOUNTY, NATURALIZE],
             TurnStep::PrecombatMain,
         )
-        .seats(4)
         .permanent_or_hand("Curse of Bounty", 0, 0, true)
         .permanent_or_hand("Banishing Light", 1, 1, true)
         .permanent_or_hand("Naturalize", 1, 1, true)

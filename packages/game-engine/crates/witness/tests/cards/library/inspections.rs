@@ -33,7 +33,7 @@ const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
 const INTO_THE_WILDS: &str = record!("70d6cd9c-6311-4d8e-b74a-8edc11d1c05e");
 
 fn four(cards: &[&str]) -> Board {
-    board(cards).seats(4)
+    board(cards)
 }
 
 fn target_player(g: &mut Game, player: u8) {
@@ -98,6 +98,7 @@ fn peek_shows_a_hand_to_its_caster_alone() {
                 .card("Forest", 1, 1, hand)
                 .card(hidden, 1, 1, hand)
                 .library_card("Island", 0)
+                .empty_libraries()
                 .prepare(),
             TraceMode::Detailed,
         );
@@ -140,6 +141,7 @@ fn eye_spy_shows_the_top_card_only_while_it_resolves() {
                 .library_card("Forest", 1)
                 .library_card("Island", 0)
                 .permanent_or_hand("Evolving Wilds", 1, 1, false)
+                .empty_libraries()
                 .prepare(),
             TraceMode::Detailed,
         );
@@ -219,6 +221,7 @@ fn dryad_greenseeker_reveals_only_the_land_it_takes() {
                 .permanent_or_hand("Dryad Greenseeker", 0, 0, false)
                 .library_card(top, 0)
                 .library_card("Island", 0)
+                .empty_libraries()
                 .prepare(),
             TraceMode::Detailed,
         );
@@ -335,6 +338,7 @@ fn coiling_oracle_card_put_into_hand_is_known_to_every_seat() {
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Grizzly Bears", 0)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );

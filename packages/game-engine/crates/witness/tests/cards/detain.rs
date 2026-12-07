@@ -64,10 +64,8 @@ fn catalog() -> Catalog {
 
 /// Seat 0's turn at `step`. Each entry is (name, controller, in hand);
 /// object ids follow the order, libraries come after.
-fn game(seats: u8, step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "cap26-detain")
-        .step(step)
-        .seats(seats);
+fn game(step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
+    let mut board = Board::new(catalog(), "cap26-detain").step(step);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -392,7 +390,6 @@ fn detain_lowers_to_a_combat_restriction_and_an_activation_ban_per_slot() {
 #[test]
 fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -463,7 +460,6 @@ fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller
 #[test]
 fn lyev_skyknight_detains_an_artifact_that_later_animates() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Lyev Skyknight", 0, true),
@@ -529,7 +525,6 @@ fn lyev_skyknight_detains_an_artifact_that_later_animates() {
 #[test]
 fn lyev_decree_detains_only_its_legal_slot() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Lyev Decree", 0, true),
@@ -568,7 +563,6 @@ fn lyev_decree_detains_only_its_legal_slot() {
 #[test]
 fn a_detain_ends_where_its_departed_controllers_turn_would_have_begun() {
     let mut g = game(
-        3,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -604,7 +598,6 @@ fn a_detain_ends_where_its_departed_controllers_turn_would_have_begun() {
 #[test]
 fn a_detain_from_a_controller_who_leaves_in_their_own_turn_lasts_a_full_cycle() {
     let mut g = game(
-        3,
         TurnStep::Untap,
         &[
             ("Martial Law", 0, false),
@@ -644,7 +637,6 @@ fn a_detain_from_a_controller_who_leaves_in_their_own_turn_lasts_a_full_cycle() 
 #[test]
 fn a_flickered_permanent_returns_free_of_its_detain() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -682,7 +674,6 @@ fn a_flickered_permanent_returns_free_of_its_detain() {
 #[test]
 fn a_detained_creature_land_makes_no_mana() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Azorius Arrester", 0, true),
@@ -716,7 +707,6 @@ fn a_detained_creature_land_makes_no_mana() {
 #[test]
 fn a_detained_planeswalker_offers_no_loyalty_ability() {
     let mut g = game(
-        2,
         TurnStep::PrecombatMain,
         &[
             ("Lyev Skyknight", 0, true),

@@ -51,7 +51,6 @@ fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "counter-kinds")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([7; 32])
 }
 

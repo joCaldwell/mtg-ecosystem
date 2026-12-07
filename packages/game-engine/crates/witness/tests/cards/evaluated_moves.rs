@@ -51,13 +51,13 @@ fn lowered(raw: &str) -> Definition {
 
 /// Each frozen card compiles and every one of its moves occupies the
 /// evaluated cell or one of the two reviewed higher-tier labels.
-fn board(cards: &[&str], seats: u8) -> Board {
+fn board(cards: &[&str]) -> Board {
     let moves = cards.iter().map(|raw| lowered(raw)).collect();
-    board_of(moves, &[], seats)
+    board_of(moves, &[])
 }
 
 /// `moves` carry a move; `others` are frozen cards without one.
-fn board_of(moves: Vec<Definition>, others: &[&str], seats: u8) -> Board {
+fn board_of(moves: Vec<Definition>, others: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for definition in moves {
         catalog.definitions.push(definition);
@@ -70,7 +70,6 @@ fn board_of(moves: Vec<Definition>, others: &[&str], seats: u8) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "r5-evaluated-moves")
         .step(TurnStep::PrecombatMain)
-        .seats(seats)
         .seed([41; 32])
 }
 
@@ -150,11 +149,12 @@ fn actual_movement_result_reenters_under_the_printed_controller() {
         (FLICKER, "Flicker", PlayerId(1), &[2, 3][..]),
     ] {
         let mut game = Game::new(
-            board(&[raw], 4)
+            board(&[raw])
                 .permanent_or_hand(spell, 0, 0, true)
                 .permanent_or_hand("Grizzly Bears", 1, 0, false)
                 .permanent_or_hand("Plains", 0, 0, false)
                 .permanent_or_hand("Plains", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
         );
         let prior = Driver::object(&game, 1);
@@ -175,7 +175,7 @@ fn actual_movement_result_reenters_under_the_printed_controller() {
 #[test]
 fn flickered_aura_chooses_a_new_host() {
     let mut game = Game::new(
-        board_of(vec![lowered(FLICKER)], &[PACIFISM, SILHANA_LEDGEWALKER], 4)
+        board_of(vec![lowered(FLICKER)], &[PACIFISM, SILHANA_LEDGEWALKER])
             .permanent_or_hand("Flicker", 0, 0, true)
             .permanent_or_hand("Pacifism", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -184,6 +184,7 @@ fn flickered_aura_chooses_a_new_host() {
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let first_host = Driver::object(&game, 2);
@@ -221,10 +222,11 @@ fn flickered_aura_chooses_a_new_host() {
 #[test]
 fn incoming_controller_pays_for_a_land_owned_by_another_player() {
     let mut game = Game::new(
-        board_of(vec![lowered(RUIN_GHOST)], &[HALLOWED_FOUNTAIN], 4)
+        board_of(vec![lowered(RUIN_GHOST)], &[HALLOWED_FOUNTAIN])
             .permanent_or_hand("Ruin Ghost", 0, 0, false)
             .permanent_or_hand("Hallowed Fountain", 1, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let ghost = Driver::object(&game, 0);
@@ -276,13 +278,14 @@ fn multiple_move_results_with_individual_owners_are_rejected_at_the_return() {
 #[test]
 fn declining_restoration_angel_does_not_perform_either_move() {
     let mut game = Game::new(
-        board(&[RESTORATION_ANGEL], 4)
+        board(&[RESTORATION_ANGEL])
             .permanent_or_hand("Restoration Angel", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let prior = Driver::object(&game, 1);
@@ -316,13 +319,14 @@ fn declining_restoration_angel_does_not_perform_either_move() {
 #[test]
 fn the_plural_result_tracks_both_successors() {
     let mut game = Game::new(
-        board(&[GHOSTLY_FLICKER], 4)
+        board(&[GHOSTLY_FLICKER])
             .permanent_or_hand("Ghostly Flicker", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let prior = [Driver::object(&game, 1), Driver::object(&game, 2)];
@@ -346,13 +350,14 @@ fn the_plural_result_tracks_both_successors() {
 #[test]
 fn a_later_pump_measures_the_destroyed_targets_mana_value() {
     let mut game = Game::new(
-        board_of(vec![], &[HOARD_SMELTER], 4)
+        board_of(vec![], &[HOARD_SMELTER])
             .permanent_or_hand("Hoard-Smelter Dragon", 0, 0, false)
             .permanent_or_hand("Sol Ring", 1, 1, false)
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let source = Driver::object(&game, 0);
@@ -381,13 +386,14 @@ fn a_later_pump_measures_the_destroyed_targets_mana_value() {
 fn subdue_measures_its_creature_target_as_the_spell_resolves() {
     for returned_in_response in [false, true] {
         let mut g = Game::new(
-            board(&[SUBDUE], 2)
+            board(&[SUBDUE])
                 .permanent_or_hand("Subdue", 0, 0, true)
                 .permanent_or_hand("Unsummon", 0, 0, true)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
                 .permanent_or_hand("Forest", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
+                .empty_libraries()
                 .prepare(),
         );
         let bears = Driver::object(&g, 2);
@@ -425,13 +431,14 @@ fn subdue_measures_its_creature_target_as_the_spell_resolves() {
 #[test]
 fn counted_pump_uses_last_known_source_power() {
     let mut game = Game::new(
-        board_of(vec![], &[BRAMBLEGUARD_CAPTAIN], 4)
+        board_of(vec![], &[BRAMBLEGUARD_CAPTAIN])
             .permanent_or_hand("Brambleguard Captain", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Giant Growth", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let source = Driver::object(&game, 0);
@@ -467,7 +474,7 @@ fn counted_pump_uses_last_known_source_power() {
 #[test]
 fn counters_act_on_the_entered_incarnation() {
     let mut game = Game::new(
-        board(&[MIRACULOUS_RECOVERY], 4)
+        board(&[MIRACULOUS_RECOVERY])
             .permanent_or_hand("Miraculous Recovery", 0, 0, true)
             .card(
                 "Grizzly Bears",
@@ -480,6 +487,7 @@ fn counters_act_on_the_entered_incarnation() {
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let prior = Driver::object(&game, 1);
@@ -499,13 +507,14 @@ fn counters_act_on_the_entered_incarnation() {
 #[test]
 fn unsummon_skips_a_target_that_left_before_it_resolves() {
     let mut g = Game::new(
-        board(&[BOOMERANG], 2)
+        board(&[BOOMERANG])
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Boomerang", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let bears = Driver::object(&g, 2);
@@ -540,10 +549,11 @@ fn unsummon_skips_a_target_that_left_before_it_resolves() {
 #[test]
 fn swords_reads_the_exiled_creatures_last_known_controller_and_power() {
     let mut g = Game::new(
-        board(&[SWORDS], 2)
+        board(&[SWORDS])
             .permanent_or_hand("Swords to Plowshares", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let life = |g: &Game, seat: usize| g.state.rules.players[seat].life.clone();
@@ -562,7 +572,7 @@ fn swords_reads_the_exiled_creatures_last_known_controller_and_power() {
 #[test]
 fn reanimated_creature_triggers_for_its_controller_and_returns_to_its_owner() {
     let mut g = Game::new(
-        board(&[REANIMATE, EXCLUSION_MAGE], 2)
+        board(&[REANIMATE, EXCLUSION_MAGE])
             .permanent_or_hand("Reanimate", 0, 0, true)
             .card(
                 "Exclusion Mage",
@@ -574,6 +584,7 @@ fn reanimated_creature_triggers_for_its_controller_and_returns_to_its_owner() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let life = g.state.rules.players[0].life.clone();
@@ -613,7 +624,7 @@ fn reanimated_creature_triggers_for_its_controller_and_returns_to_its_owner() {
 fn library_moves_place_on_top_or_bottom_deterministically() {
     crate::account_rejects(OBLATION, "account:printed:recipient:/effects/0/steps/1");
     let run = || {
-        let mut setup = board(&[RUN_AGROUND, NATURAL_OBSOLESCENCE], 2)
+        let mut setup = board(&[RUN_AGROUND, NATURAL_OBSOLESCENCE])
             .permanent_or_hand("Run Aground", 0, 0, true)
             .permanent_or_hand("Natural Obsolescence", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -652,7 +663,7 @@ fn library_moves_place_on_top_or_bottom_deterministically() {
 fn four_seat_moves_reveal_nothing_about_other_hidden_cards() {
     let world = |hidden: &str| {
         let mut g = Game::new(
-            board(&[RUN_AGROUND], 4)
+            board(&[RUN_AGROUND])
                 .permanent_or_hand("Run Aground", 0, 0, true)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
                 .permanent_or_hand("Island", 0, 0, false)
@@ -686,7 +697,7 @@ fn four_seat_moves_reveal_nothing_about_other_hidden_cards() {
 fn malanthrope_counts_the_creature_cards_exiled_this_way() {
     let graveyard = Zone::Graveyard { owner: PlayerId(1) };
     let mut g = Game::new(
-        board(&[MALANTHROPE], 2)
+        board(&[MALANTHROPE])
             .permanent_or_hand("Malanthrope", 0, 0, true)
             .card("Grizzly Bears", 1, 1, graveyard)
             .card("Grizzly Bears", 1, 1, graveyard)
@@ -694,6 +705,7 @@ fn malanthrope_counts_the_creature_cards_exiled_this_way() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
@@ -748,12 +760,13 @@ fn a_returned_creature_counts_by_its_last_known_characteristics() {
     mage.source_labels = None;
     mage.capabilities = mage.requirements();
     let mut g = Game::new(
-        board_of(vec![mage], &[], 2)
+        board_of(vec![mage], &[])
             .permanent_or_hand("Exclusion Mage", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
@@ -781,7 +794,7 @@ fn a_returned_creature_counts_by_its_last_known_characteristics() {
 #[test]
 fn landscaper_colos_puts_the_card_on_the_bottom_of_its_owners_library() {
     for quantum in [1, u64::MAX] {
-        let mut board = board(&[LANDSCAPER_COLOS], 3)
+        let mut board = board(&[LANDSCAPER_COLOS])
             .permanent_or_hand("Landscaper Colos", 0, 0, true)
             .card(
                 "Grizzly Bears",
@@ -817,7 +830,6 @@ fn a_reanimated_creature_enters_with_replaced_counters() {
         board_of(
             vec![lowered(REANIMATE)],
             &[FAITHFUL_WATCHDOG, HARDENED_SCALES],
-            2,
         )
         .permanent_or_hand("Reanimate", 0, 0, true)
         .card(
@@ -828,6 +840,7 @@ fn a_reanimated_creature_enters_with_replaced_counters() {
         )
         .permanent_or_hand("Hardened Scales", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
+        .empty_libraries()
         .prepare(),
     );
     let life = g.state.rules.players[0].life.clone();
