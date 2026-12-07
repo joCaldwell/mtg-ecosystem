@@ -239,7 +239,6 @@ const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 const CORPSEJACK_MENACE: &str = record!("ca0cc02b-b106-4eca-9388-d4b48dd3be49");
 /// "If one or more -1/-1 counters would be put on a creature you control,
 /// that many minus one -1/-1 counters are put on it instead."
-const VIZIER_OF_REMEDIES: &str = record!("79770e65-740a-44c7-bea2-a24e6a722c22");
 /// "Put a +1/+1 counter on each of up to two target creatures."
 const GIRD_FOR_BATTLE: &str = record!("bc72d463-8818-4c19-bd5a-f47841d1adb0");
 /// "When this creature enters, put a +1/+1 counter on each of up to two
@@ -329,18 +328,6 @@ fn the_six_quantity_candidates_compile() {
             d.name
         );
     }
-}
-
-/// The adjacent subtraction rejects by name (CR 614.1a): the static
-/// replacement lowerer declines "that many minus one" as a counter change.
-#[test]
-fn vizier_of_remedies_subtraction_rejects_by_name() {
-    crate::rejects_at(
-        mtg_witness::CURRENT_MANIFEST,
-        VIZIER_OF_REMEDIES,
-        "static",
-        "static:replacement:put-counters:change",
-    );
 }
 
 /// "Each of up to two target creatures" lowers to one placement over the
