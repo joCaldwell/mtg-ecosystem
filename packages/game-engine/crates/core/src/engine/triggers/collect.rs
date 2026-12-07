@@ -360,10 +360,13 @@ fn collect_triggers(
         for member in members {
             // CR 120.4b, 120.8, 510.2, 603.2g, 615.6: only positive
             // published hits witness damage dealt by a source.
+            // Witness collection queues triggers without changing the
+            // battlefield appearance already visible after this occurrence.
             if let Some(Facet::Damage {
                 transaction,
                 kind,
                 hit,
+                resolving_source,
                 ..
             }) = member.facet(FacetKind::Damage)
                 && hit.amount > Quantity::zero()
@@ -372,7 +375,7 @@ fn collect_triggers(
                     kind: *kind,
                     transaction: *transaction,
                     damage: hit.clone(),
-                    match_source: None,
+                    match_source: txn.settled_damage_source(hit, resolving_source.as_deref())?,
                     match_recipient: None,
                 });
             }

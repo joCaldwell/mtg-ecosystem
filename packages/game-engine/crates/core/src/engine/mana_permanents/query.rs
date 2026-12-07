@@ -777,8 +777,11 @@ fn mana_colors(
         }
         ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
         ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
-        ManaProduction::Repeated { symbols, count } => {
-            if txn.immediate_mana_count(player, source, count)? > Quantity::zero() {
+        production @ ManaProduction::Repeated { symbols, count } => {
+            // CR 106.7: a chosen cost does not limit the hypothetical type.
+            if production.counter_removal_color().is_some()
+                || txn.immediate_mana_count(player, source, count)? > Quantity::zero()
+            {
                 symbols.clone()
             } else {
                 vec![]

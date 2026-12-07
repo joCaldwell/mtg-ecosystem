@@ -20,7 +20,7 @@ impl RulesTxn {
         source: Option<ObjectId>,
         operand: &Amount,
     ) -> Result<Quantity, String> {
-        immediate_mana_count(self, player, source, operand)
+        immediate_mana_count(self, player, source, operand, None)
     }
 
     /// CR 106.4, 608.2h: resolve a fixed or chosen production, reading a
@@ -186,6 +186,7 @@ fn immediate_mana_count(
     player: PlayerId,
     source: Option<ObjectId>,
     operand: &Amount,
+    paid: Option<&PaidCounterRemoval>,
 ) -> Result<Quantity, String> {
     match operand {
         Amount::Count {
@@ -203,8 +204,16 @@ fn immediate_mana_count(
             let source = source.ok_or("source-counter mana requires its source")?;
             Ok(txn.current(source)?.counter_count(counter))
         }
+        Amount::Var {
+            of:
+                Ref::CostResult {
+                    role: mtg_contracts::kir::StepRole::Amount,
+                },
+        } => paid
+            .map(|removal| removal.count.clone())
+            .ok_or("missing settled mana counter removal".into()),
         Amount::Times { factor, of } => {
-            let mut count = txn.immediate_mana_count(player, source, of)?;
+            let mut count = immediate_mana_count(txn, player, source, of, paid)?;
             count.multiply(factor);
             Ok(count)
         }
@@ -263,7 +272,15 @@ fn resolve_mana_ability(
     color: Option<Color>,
 ) -> Result<(), String> {
     let units = txn.mana_production_units(a.player, &a.ability.production, color, |count| {
-        txn.immediate_mana_count(a.player, Some(a.source), count)
+        immediate_mana_count(
+            txn,
+            a.player,
+            Some(a.source),
+            count,
+            a.paid
+                .as_deref()
+                .and_then(|receipt| receipt.counter_removal.as_ref()),
+        )
     })?;
     txn.produce_mana_units(a, units)
 }
@@ -1011,6 +1028,10 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || (a.stage == ManaStage::Color) != a.paid.is_some()
             || !a.hybrid_bound()
             || (a.stage == ManaStage::Order) != a.order.is_some()
+            || (a.ability.costs.chosen_counter_removal().is_some()
+                && (!matches!(a.stage, ManaStage::CounterCount | ManaStage::Order)
+                    || !a.receipts.is_empty()))
+            || (a.stage == ManaStage::CounterCount && txn.permanent_mana_request(a)?.is_none())
             || (a.stage == ManaStage::TapObject)
                 != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
             || (a.stage != ManaStage::TapObject && !a.chosen_prefix.is_empty())

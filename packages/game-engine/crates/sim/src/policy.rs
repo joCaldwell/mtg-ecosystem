@@ -525,8 +525,18 @@ impl Strategy<'_> {
                     value: capped.max(min.clone()),
                 }
             }
-            (Reason::CounterRemovalCost { .. }, Shape::Number { min, .. }) => {
-                Answer::Number { value: min.clone() }
+            (Reason::CounterRemovalCost { .. }, Shape::Number { min, max }) => {
+                let quoted = game
+                    .map(|game| game.quote_mana_counter_removal(v.viewer))
+                    .transpose()?
+                    .flatten()
+                    .unwrap_or_default();
+                let value = quoted.max(min.clone());
+                Answer::Number {
+                    value: max
+                        .as_ref()
+                        .map_or(value.clone(), |max| value.min(max.clone())),
+                }
             }
             (Reason::BottomOpening, Shape::Order { items, min, .. }) => Answer::Order {
                 order: items.iter().rev().take(*min as usize).copied().collect(),
