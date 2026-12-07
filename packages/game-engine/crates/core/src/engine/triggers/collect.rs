@@ -360,6 +360,8 @@ fn collect_triggers(
         for member in members {
             // CR 120.4b, 120.8, 510.2, 603.2g, 615.6: only positive
             // published hits witness damage dealt by a source.
+            // Witness collection queues triggers without changing the
+            // battlefield appearance already visible after this occurrence.
             if let Some(Facet::Damage {
                 transaction,
                 kind,

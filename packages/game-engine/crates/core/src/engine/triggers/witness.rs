@@ -532,16 +532,15 @@ fn collect_trigger_witness_staged(
                     if let TriggerEventWitness::DamageDealt {
                         match_recipient, ..
                     } = &mut matched_witness
-                    {
-                        if matches!(
+                        && matches!(
                             pattern,
                             EventPattern::DealsDamage {
                                 permanent_recipient: Some(_),
                                 ..
                             }
-                        ) {
-                            *match_recipient = damage_match_recipient.clone();
-                        }
+                        )
+                    {
+                        *match_recipient = damage_match_recipient.clone();
                     }
                     if pattern.attack_defender().is_some_and(|test| {
                         test.player == Some(kir::AttackPlayerTest::AttachedPlayer)
