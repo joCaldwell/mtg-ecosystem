@@ -801,6 +801,9 @@ fn valid_continuous_capture(
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             } => targets.len() == 1,
+            // CR 603.7c, 611.2c: the admitted delayed continuous effect
+            // captures one event object. Replay proves its exact identity.
+            SetExpr::Captured {} => targets.len() == 1,
             // CR 115.3, 608.2b: distinct members of the announced group,
             // at most one per slot.
             SetExpr::Targets { slots } => {
