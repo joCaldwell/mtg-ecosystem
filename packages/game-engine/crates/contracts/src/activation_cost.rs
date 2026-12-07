@@ -128,9 +128,14 @@ impl ActivationCost {
                     cost: ObjectCost::Chosen(cost),
                 } => (3, battlefield && cost.valid()),
                 CostTerm::PayLife { amount } => (4, *amount > Quantity::zero()),
-                CostTerm::RemoveSourceCounters { cost } => {
-                    (5, battlefield && cost.valid(immediate))
-                }
+                CostTerm::RemoveSourceCounters { cost } => (
+                    5,
+                    battlefield
+                        && cost.valid()
+                        && (!immediate
+                            || cost.amount.fixed().is_some()
+                            || self.0.len() == 2 && self.taps_source()),
+                ),
                 CostTerm::Loyalty { .. } => (6, battlefield && !immediate && self.0.len() == 1),
             };
             if !valid || std::mem::replace(&mut seen[slot], true) {

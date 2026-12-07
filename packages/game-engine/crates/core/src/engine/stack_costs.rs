@@ -765,24 +765,7 @@ fn counter_removal_decision(txn: &RulesTxn, cast: &Casting) -> Result<Decision<R
         .cost
         .chosen_counter_removal()
         .ok_or("missing chosen counter removal cost")?;
-    let source = entry.source_id()?;
-    let min = cost.amount.minimum().clone();
-    let max = txn.counter_removal_balance(entry.controller, source, cost)?;
-    if max < min {
-        return Err("counter removal has no payable count".into());
-    }
-    Ok(txn.decision(
-        entry.controller,
-        Reason::CounterRemovalCost {
-            source,
-            counter: cost.kind.clone(),
-        },
-        vec![],
-        Shape::Number {
-            min,
-            max: Some(max),
-        },
-    ))
+    activation_payment::counter_removal_offer(txn, entry.controller, entry.source_id()?, cost)
 }
 
 fn bind_counter_removal(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {

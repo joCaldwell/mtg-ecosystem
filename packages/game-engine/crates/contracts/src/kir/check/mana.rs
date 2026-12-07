@@ -169,6 +169,14 @@ impl Walk<'_, '_> {
 /// Only the single-color and fixed-bundle production paths and their
 /// reviewed payment routes have earned the capability's higher tiers.
 pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
+    let chosen_counter_removal = a.costs.chosen_counter_removal().is_some();
+    if chosen_counter_removal
+        && (!a.costs.validate_terms(FunctioningZone::Battlefield, true)
+            || !a.hybrid_mana.is_empty()
+            || a.production.counter_removal_color().is_none())
+    {
+        return unaudited("chosen counter removal mana activation");
+    }
     let reviewed_production = match &a.production {
         ManaProduction::Fixed { .. }
         | ManaProduction::AnyColor
@@ -184,11 +192,13 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 event: None,
                 announced_x: false,
                 single_cost_object: false,
-                chosen_counter_removal: false,
+                chosen_counter_removal,
             };
             let mut walk = Walk::new(&env);
             Walk::amount(&mut walk, count)?;
-            walk.mana_count(symbols, count, Some(a))?;
+            if !chosen_counter_removal {
+                walk.mana_count(symbols, count, Some(a))?;
+            }
             false
         }
         ManaProduction::Instead { original, .. } => {
