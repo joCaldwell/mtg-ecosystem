@@ -1,80 +1,67 @@
 # Play table plan
 
-Kind: Active plan. Delete it when phase 4 lands, after moving lasting rules into
-the [game-ui manual](../packages/game-ui/AGENTS.md), the
-[design manual](../packages/multiverse/web/DESIGN.md) and the
-[client contract](game-client.md).
+Kind: Active plan. Delete when phase 4 lands, moving lasting rules into
+[game-ui](../packages/game-ui/AGENTS.md), [design](../packages/multiverse/web/DESIGN.md)
+and [game-client](game-client.md).
 
-**Goal (Josh, 2026-12-03).** A best-in-class solo playtester, and one battlefield,
-hand and control set shared with the rules-enforced client. Modes differ only
-where they must: a live game shows opponents and asks for responses; a playtest
-can be left, resumed, undone and edited freely. Earlier table decisions are void.
-Josh's calls: card images everywhere, served from our own origin so a private
-hand can show art without revealing it; single click performs a battlefield
-card's primary action (setting for double-click); dummy opponents come after the
-shared table. References: Moxfield and Archidekt hotkeys and menus, Forge
-prompts, yields and dev mode, MTGO multiplayer layout.
+**Goal (Josh, 2026-12-03).** A best-in-class solo playtester and one battlefield,
+hand and control set shared with the rules-enforced client. Modes differ only where
+necessary: live games show opponents and prompt responses; playtest allows free
+leave/resume, undo and edits. Earlier table decisions are void. Josh's calls:
+own-origin card images everywhere (so private hands show art without leaking it);
+single click runs a battlefield card's primary action (double-click setting); dummy
+opponents follow the shared table. References: Moxfield/Archidekt hotkeys and menus,
+Forge prompts/yields/dev mode, MTGO multiplayer layout.
 
 ## Table design
 
-- **One table, two adapters.** game-ui owns seats, zone piles, lanes, hand,
-  cards, counters, hover preview, the action row and the top bar's chrome (built
-  as the playtester's bar). The host supplies a table model
-  and an affordance adapter naming each object's actions. With the engine off,
-  the table records the player's actions and doesn't enforce rules; win, loss
-  and other rules come from the engine, whose adapter offers only legal
-  candidates and turns gestures into answers.
-- **Cards.** Image-first; the text card is the fallback and a setting. Tapped
-  rotates 90°. Hover or focus shows a large preview with current state; Shift
-  shows the other face.
-- **Gestures.** Click is the primary action. Ctrl/Cmd+click or drag-box selects;
-  right-click or long-press opens the card menu; drag moves zones. Hotkeys act on
-  the hovered card, else the selection (Moxfield keys: T, F, G, E, H, B, C, L,
-  Shift+L, X); shuffle and new game need a modifier; `?` lists keys.
-- **Counters.** Badges on the card with +/- on hover; a Counters submenu of known
-  kinds (+1/+1, −1/−1, loyalty, charge, shield, stun, oil) plus custom names;
-  +/- keys; proliferate. Always-visible player counters: poison, commander damage
-  per commander, energy, experience, rad, monarch, initiative,
-  day/night. Commander tax derives from cast count.
-- **Layout.** A seat bar heads the table: one equal chip per player (life in a
-  ring draining from 40, counters, designations, menu), yours first, then
-  opponents in turn order. A chip shows its board, taking its seat colour, and
-  counts choices waiting there; no chip moves.
-  The rail holds your command zone (commander with tax badge) and library,
-  graveyard and exile piles. In a live game every total is the engine's, read-only.
-  Centred battlefield lanes (lands back, creatures front, others beside)
-  reorder; identical permanents group until anything differs; attachments
-  tuck under their host. Log, observations and tags live in a default-closed
-  drawer.
+- **One table, two adapters.** `game-ui` owns chrome and layout
+  ([manual](../packages/game-ui/AGENTS.md)); hosts supply the table model and
+  affordance adapter. Engine-off playtest records actions without enforcing rules;
+  engine-on live games offer only legal candidates and turn gestures into answers.
+- **Cards.** Image-first (text fallback + setting). Tapped rotates 90°; hover/focus
+  shows live preview; Shift shows the other face.
+- **Gestures.** Click = primary action; Ctrl/Cmd+click or drag-box selects;
+  right-click/long-press opens card menu; drag moves zones. Hotkeys act on hovered
+  card else selection (Moxfield keys: T, F, G, E, H, B, C, L, Shift+L, X); shuffle
+  and new game need a modifier; `?` lists keys.
+- **Counters.** Card badges with hover +/-; Counters submenu (+1/+1, −1/−1, loyalty,
+  charge, shield, stun, oil, custom); +/- keys; proliferate. Always-visible player
+  counters: poison, commander damage per commander, energy, experience, rad,
+  monarch, initiative, day/night. Commander tax derives from cast count.
+- **Layout.** Seat bar at top: one equal chip per player (life ring draining from
+  40, counters, designations, menu), yours first then opponents in turn order;
+  chips don't move, take seat colour when viewing their board, and count waiting
+  choices. Rail holds command zone (commander + tax badge) and library/graveyard/exile
+  piles (live totals are engine-owned, read-only). Centred reorderable battlefield
+  lanes (lands back, creatures front, others beside); identical permanents group
+  until anything differs; attachments tuck under hosts. Log, observations and tags
+  live in a default-closed drawer.
 
 ## Phases
 
-Saved playtest sessions stay readable across every phase: new fields get
-defaults, older sessions are migrated or explicitly restarted, never misread.
+Saved playtest sessions stay readable across every phase (new fields default; old
+format-1 sessions migrate or restart explicitly, never misread).
 
-3. **Live client on the table.** The live game renders on the shared table:
-   supplied candidates light up (mana-only sources don't), hover lists a card's
-   actions, a click casts or targets, and an action row
-   above the hand holds the rest with a contextual Space action; attackers and
-   blockers pair by clicking, and mana is paid by clicking sources or a
-   confirmed auto-pay of core's advice. One top bar: Back; steps (dots are
-   stops, a click toggles one; Combat ▾); one primary (Resolve the top object
-   or Pass, ▾ for yields, Always pass and Full control; a held yield with
-   Cancel; or the acting seat); a ↷ chip of auto-passes; Log, Effects,
-   Settings and ⋯. Stops (Standard; Ctrl held is full control) and trigger
-   rules stay in the browser; the host sees plain passes. Log (`PlayLog`)
-   diffs seen views. Remaining: graveyard order (SDK-3), event list; Dice and
-   Concede await client support.
-4. **Engine on/off (future goal).** Build a board by hand, then let the engine
-   resolve from it. Needs an engine entry point that loads a manual state (an
-   engine plan item then). Two verbs as in Forge: *place* without triggers and
-   *cast* through the stack; edits only at a priority boundary; manual-only facts
-   (free P/T, custom counters) are rejected on import, never guessed. Keep
-   playtest objects engine-shaped: zone, owner, controller, tapped,
-   face, face-down, summoning sickness, counter kinds, attachments, commander.
+3. **Live client on the table.** Live games render on the shared table: supplied
+   candidates light up (mana-only sources don't), hover lists actions, click casts
+   or targets, action row above hand holds the rest with contextual Space,
+   attackers/blockers pair by clicking, and mana pays via source clicks or confirmed
+   auto-pay of core advice. Top bar: Back; steps (clickable stop dots, Combat ▾);
+   primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
+   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. Browser
+   owns stops (Standard; held Ctrl = full control) and trigger rules; host sees
+   plain passes. `PlayLog` diffs seen views. Remaining: graveyard order (SDK-3),
+   event list; Dice and Concede await client support.
+4. **Engine on/off (future goal).** Build a board by hand, then hand off to an
+   engine entry point that loads manual state. Two Forge-style verbs: *place*
+   (no triggers) and *cast* (through stack); edits only at priority boundaries;
+   manual-only facts (free P/T, custom counters) reject on import, never guessed.
+   Keep playtest objects engine-shaped: zone, owner, controller, tapped, face,
+   face-down, summoning sickness, counter kinds, attachments, commander.
 
 ## Working method
 
-Fast design iteration: web typecheck, affected tests and one capture of changed
-screens per round; Josh judges screenshots; full browser QA only before a
-production promotion.
+Fast iteration: web typecheck, affected tests and one screenshot capture of changed
+screens per round (Josh judges screenshots); full browser QA only before production
+promotion.
