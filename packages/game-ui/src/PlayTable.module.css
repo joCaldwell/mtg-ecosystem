@@ -116,8 +116,11 @@
    grows when a card enters it or a drag starts (play-fit.ts sizes the cards
    to the share); a row grows past it only when its smallest cards cannot fit.
    Every row stays, empty or not, so each lane is always a drop target; an
-   empty lane keeps at least FIT.emptyRow. */
-.row { display: flex; flex: 1 1 0; flex-wrap: wrap; justify-content: flex-start; align-items: stretch; gap: .5rem; }
+   empty lane keeps at least FIT.emptyRow. Lanes sharing a row (two rows'
+   back row) stay side by side, each a column of the row: past its most
+   overlap a lane wraps its own cards inside its column, never pushing the
+   next lane onto a line of its own. */
+.row { display: flex; flex: 1 1 0; flex-wrap: nowrap; justify-content: flex-start; align-items: stretch; gap: .5rem; }
 /* The board reads as one surface: a lane shows only during a drag. */
 .lane {
   position: relative;
@@ -129,8 +132,10 @@
   align-content: center;
   gap: .5rem;
   /* Each lane's band, its drop surface, spans its share of the row and never
-     more: a lane past its most overlap wraps rather than leaving the field. */
-  flex: 1 0 auto;
+     more: lanes shrink from their full width in proportion to it, and one
+     past its most overlap wraps rather than leaving the field. */
+  flex: 1 1 auto;
+  min-inline-size: 0;
   max-inline-size: 100%;
   min-block-size: 2.5rem;
   padding: .25rem;

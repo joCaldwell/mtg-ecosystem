@@ -277,9 +277,10 @@ export function fitCards(input: FitInput): FitResult {
   let hand = handLayout(input, input.opening ? band : 0);
   // Auto shows two rows when three empty ones would hold cards narrower
   // than FIT.readable. Only the table's size decides it, never the cards
-  // in play or a prompt that comes and goes, so rows never rearrange in play.
+  // in play or in hand (the hand counts as FIT.wide cards, as for the band)
+  // or a prompt that comes and goes, so rows never rearrange in play.
   const setting = input.rowSetting ?? 'auto';
-  const free = room + (input.prompt ? input.prompt + FIT.rowGap : 0) - hand.hand * RATIO - band;
+  const free = room + (input.prompt ? input.prompt + FIT.rowGap : 0) - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
   const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
   if (input.opening) return { card: base, gaps: rows.map((row) => row.map(() => FIT.slotGap)), ...seatResult, rows: rows.length, hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
