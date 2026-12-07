@@ -198,7 +198,7 @@ fn search_chosen_funding(
 }
 
 fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
-    use mtg_contracts::kir::StaticEffect;
+    use mtg_contracts::{ManaReplacementCondition, kir::StaticEffect};
 
     use effects::ResolvedEffectKind;
 
@@ -224,6 +224,8 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
     }
     // Read the rules-visible battlefield. In particular a face-down object
     // has its copiable face-down definition, including for its controller.
+    let mut reads_battlefield = false;
+    let mut changes_counted_facts = false;
     for object in txn
         .state
         .rules
@@ -247,8 +249,28 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
         {
             return Ok(true);
         }
+        // The checked replacement reads battlefield membership, control,
+        // type, subtype or power. Independent taps preserve these facts
+        // unless power itself is defined by a changing game quantity.
+        reads_battlefield |= definition.mana_abilities.iter().any(|ability| {
+            matches!(
+                ability.production,
+                ManaProduction::Instead {
+                    condition: ManaReplacementCondition::Controlled { .. },
+                    ..
+                }
+            )
+        });
+        changes_counted_facts |= definition
+            .mana_abilities
+            .iter()
+            .any(|ability| ability.costs.has_source_object_cost(Sacrifice))
+            || definition
+                .static_abilities
+                .iter()
+                .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
     }
-    Ok(false)
+    Ok(reads_battlefield && changes_counted_facts)
 }
 
 fn chosen_funding_options(
@@ -317,15 +339,15 @@ fn chosen_funding_options(
             continue;
         }
 
-        let bundles = match ability.production {
-            ManaProduction::Fixed { symbols } => vec![symbols],
-            ManaProduction::Bundles { options } => options,
+        let bundles = match txn.active_mana_production(player, &ability.production)? {
+            ManaProduction::Fixed { symbols } => vec![symbols.clone()],
+            ManaProduction::Bundles { options } => options.clone(),
             ManaProduction::Choose {
                 colors,
                 amount,
                 source_chosen: false,
             } => {
-                options.extend(colors.into_iter().map(|color| FundingOption {
+                options.extend(colors.iter().map(|&color| FundingOption {
                     units: vec![(color, amount.clone())],
                     sacrifices_source,
                 }));
