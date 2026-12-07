@@ -542,6 +542,7 @@ fn collect_triggers(
                     member: member.id.clone(),
                     change: Box::new(change.clone()),
                     holder: Box::new(txn.object_before(object)?),
+                    ordinal: None,
                 });
             }
         }

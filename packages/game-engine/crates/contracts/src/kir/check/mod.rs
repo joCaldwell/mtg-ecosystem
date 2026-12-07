@@ -3146,6 +3146,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Delayed {
                 event,
                 capture_from,
+                capture_event_object,
                 program,
             } => {
                 if self.scan {
@@ -3163,11 +3164,42 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !program.targets.is_empty() {
                     return unaudited("delayed trigger targets");
                 }
+                if capture_event_object.is_some()
+                    && (capture_from.is_some() || event.watched_target().is_some())
+                {
+                    return unaudited("delayed trigger has multiple capture producers");
+                }
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
                 let condition = event
                     .this_turn
                     .then(|| TriggerCondition::on(event.pattern.clone()));
+                if let Some(role) = capture_event_object {
+                    // CR 603.7c/e: the intrinsic creator proves the identity
+                    // and zone. The delayed body reads only the captured set.
+                    if self.env.context != Context::Triggered
+                        || self.env.granted
+                        || !self.env.event.is_some_and(|condition| {
+                            condition.pattern().supplies_battlefield_object(*role)
+                        })
+                    {
+                        return unaudited(
+                            "delayed capture needs an intrinsic trigger's battlefield event object",
+                        );
+                    }
+                    if !matches!(
+                        child,
+                        Node::Do(Verb::Destroy {
+                            what: SetExpr::Captured {},
+                            ..
+                        })
+                    ) {
+                        return unaudited("delayed event capture body");
+                    }
+                    self.resolution_trigger_child(program, child, true)?;
+                    self.resolution_trigger();
+                    return Ok(());
+                }
                 if condition.is_some() && capture_from.is_some() {
                     return unaudited("delayed watch with a prior result capture");
                 }
@@ -3679,13 +3711,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Ok(())
                 }
                 Ref::Target { slot }
-                    if *counter == CounterKind::Lore
-                        && *amount == Quantity::from(1)
-                        && matches!(
-                            self.domain(*slot)?,
-                            TargetDomain::BattlefieldPermanent
-                                | TargetDomain::ControlledBattlefieldPermanent
-                        ) =>
+                    if counter.admitted()
+                        && *amount > Quantity::zero()
+                        && self.domain(*slot)?.is_battlefield_permanent() =>
                 {
                     Ok(())
                 }

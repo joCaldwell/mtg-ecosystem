@@ -665,6 +665,28 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     }
 }
 
+#[test]
+fn per_counter_placement_with_a_placer_is_located() {
+    let creature = card(CardKind::Creature);
+    sourced_trigger(
+        json!({
+            "trigger": "counter-change",
+            "direction": "put",
+            "counter": {"type": "+1/+1"},
+            "on": {"recipient": "object", "what": {"ref": "this", "noun": "creature"}},
+            "match": {"counters": "each", "recipients": "each"},
+            "by": {"player": "you"}
+        }),
+        json!([]),
+        |trigger, _| {
+            assert_eq!(
+                events::pattern(&creature, trigger).unwrap_err().reason,
+                "trigger:counter-change:by",
+            );
+        },
+    );
+}
+
 fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
     let condition = ast::Condition::deserialize(raw)
         .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
@@ -3916,6 +3938,7 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
                 kir::Node::Delayed {
                     event,
                     capture_from,
+                    capture_event_object: None,
                     program,
                 },
             source_block,
@@ -4093,6 +4116,7 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
                     kir::Node::Delayed {
                         event,
                         capture_from,
+                        capture_event_object: None,
                         program: body,
                     },
                 ..
@@ -4612,6 +4636,7 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
             1,
             &SpellProgram::instructions(SpellTiming::Instant),
             None,
+            crate::operands::EventRoles::default(),
         ),
         Err(failure) if failure.unsupported && failure.path == "effects.steps" && failure.reason == "verb:create-delayed-trigger:departure_capture"
     ));

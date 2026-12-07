@@ -84,13 +84,15 @@ pub enum EventPattern {
         threshold: u32,
         increasing: bool,
     },
-    /// CR 122.6, 603.2c: each permanent receiving a positive amount of
-    /// this kind supplies one occurrence, including placement on entry.
+    /// CR 122.6, 603.2c: placement on a permanent, including on entry.
+    /// A placement supplies one occurrence, or one per counter placed.
     CountersPlaced {
         object: Pred,
         counter: CounterKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placer: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        per_counter: bool,
     },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
@@ -459,7 +461,7 @@ impl EventPattern {
     /// battlefield appearance. A damage dealer can also be a spell unless
     /// the event observes combat or identifies the observer's attached
     /// permanent. A characteristic filter alone does not prove a zone.
-    pub(super) fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
+    pub fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
         use EventObjectRole as Role;
         self.supplies_object(role)
             && self.alternatives().all(|event| match (event, role) {
@@ -590,6 +592,16 @@ impl EventPattern {
             }
             _ => None,
         }
+    }
+
+    pub fn matches_each_counter_placed(&self) -> bool {
+        matches!(
+            self,
+            Self::CountersPlaced {
+                per_counter: true,
+                ..
+            }
+        )
     }
 
     /// The predicate on the event's object, when the event has one.
@@ -930,6 +942,18 @@ fn check_event_branches(
             if !counter.admitted() && *counter != CounterKind::Loyalty =>
         {
             return Err(KirError::Unaudited("counter placement kind".into()));
+        }
+        EventPattern::CountersPlaced {
+            per_counter: true,
+            placer: Some(_),
+            ..
+        } => {
+            return Err(KirError::Scope("per-counter placement by a player".into()));
+        }
+        event if event.matches_each_counter_placed() && depth > 0 => {
+            return Err(KirError::Scope(
+                "per-counter placement requires its own event".into(),
+            ));
         }
         // Spending a unit names an independent ability slot (CR 106.6).
         event if event.taps_for_mana() && depth > 0 => {

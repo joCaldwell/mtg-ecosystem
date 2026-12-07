@@ -73,6 +73,7 @@ pub(crate) struct StepCx<'a> {
     pub x_consumed: bool,
     pub result_from: Option<usize>,
     pub captured_result: Option<u32>,
+    pub captured_event_object: Option<kir::EventObjectRole>,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
 }
@@ -830,6 +831,7 @@ pub(crate) fn append_spell_effects(
                 x_consumed: false,
                 result_from: None,
                 captured_result: scope.captured_result,
+                captured_event_object: scope.captured_event_object,
                 vars,
             },
             sentence,
@@ -866,6 +868,7 @@ pub(crate) fn append_spell_effects(
                 x_consumed: false,
                 result_from: None,
                 captured_result: scope.captured_result,
+                captured_event_object: scope.captured_event_object,
                 vars,
             };
             if let Some((range, subjects)) = &member_sequence
@@ -1351,6 +1354,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 cx.source_block,
                 cx.program,
                 watched_target,
+                cx.event,
             )
         }
         // CR 603.12: the body of the payment it reads, or a reader of the
@@ -1852,6 +1856,7 @@ mod tests {
             x_consumed: false,
             result_from: None,
             captured_result: None,
+            captured_event_object: None,
             vars: &crate::compose::vars::VarIds::default(),
         };
         let player = PlayerExpr::target(0);

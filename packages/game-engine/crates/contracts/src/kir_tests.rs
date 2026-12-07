@@ -27,6 +27,7 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
         object: Pred::default(),
         counter: CounterKind::Loyalty,
         placer: Some(PlayerExpr::you(Context::Triggered)),
+        per_counter: false,
     };
     assert!(placement.supplies_amount(EventAmountRole::Occurrence));
     let mixed = pair(placement, entry.clone());
@@ -217,6 +218,7 @@ fn antecedent_movement_scan_checks_explicit_references_in_nested_verbs() {
         node: Node::Delayed {
             event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
             capture_from: None,
+            capture_event_object: None,
             program: Box::new(program),
         },
         source_block: 0,
@@ -982,6 +984,7 @@ fn control_rejects_unsupported_operands_and_children() {
         Node::Delayed {
             event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
             capture_from: None,
+            capture_event_object: None,
             program: Box::new(crate::SpellProgram::instructions(
                 crate::SpellTiming::Instant,
             )),
@@ -4568,6 +4571,7 @@ fn delayed_programs_cannot_observe_mana_production() {
             this_turn: false,
         },
         capture_from: None,
+        capture_event_object: None,
         program: Box::new(program),
     };
     assert_eq!(

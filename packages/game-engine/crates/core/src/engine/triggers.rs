@@ -146,7 +146,7 @@ enum TriggerMovement {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum TriggerSubject {
     Object(ObjectId),
-    Counter(ObjectId, kir::CounterKind),
+    Counter(ObjectId, kir::CounterKind, Option<u32>),
     BlockPair(BlockPair),
 }
 
@@ -475,6 +475,13 @@ impl EventBinding {
         )
     }
 
+    /// CR 603.7c: a delayed permanent action keeps the occurrence's
+    /// incarnation even when it has already left the battlefield.
+    pub(super) fn battlefield_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
+        let facts = &self.objects.get(&role)?.facts;
+        (facts.zone == Zone::Battlefield).then_some(facts.object)
+    }
+
     /// CR 400.7: acting on an event object requires the same incarnation
     /// in its expected zone, even when the card has since returned.
     pub(super) fn live_object(&self, txn: &RulesTxn, role: EventObjectRole) -> Option<ObjectId> {
@@ -702,6 +709,8 @@ pub enum TriggerEventWitness {
         member: EventId,
         change: Box<CounterChange>,
         holder: Box<ObjectBefore>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ordinal: Option<u32>,
     },
     /// CR 603.6a, 603.10: an entry whose pattern read the entering
     /// permanent's characteristics, with the facts it was matched on.
@@ -929,6 +938,7 @@ pub struct DeclaredAttacker {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum WitnessMember {
     Actual(EventId),
+    CounterUnit { member: EventId, ordinal: u32 },
     BlockPair(BlockPair),
 }
 
@@ -974,6 +984,14 @@ impl TriggerEventWitness {
         find_actual: impl FnOnce() -> Option<EventId>,
     ) -> Option<WitnessMember> {
         match self {
+            Self::CounterChanged {
+                member,
+                ordinal: Some(ordinal),
+                ..
+            } => Some(WitnessMember::CounterUnit {
+                member: member.clone(),
+                ordinal: *ordinal,
+            }),
             Self::CounterChanged { member, change, .. } => Some(WitnessMember::Actual(
                 change.with_entry.as_ref().unwrap_or(member).clone(),
             )),
@@ -1281,6 +1299,9 @@ impl TriggerEventWitness {
     fn occurrence_amount(&self) -> Option<Quantity> {
         match self {
             Self::DamageDealt { damage, .. } => Some(damage.amount.clone()),
+            Self::CounterChanged {
+                ordinal: Some(_), ..
+            } => Some(1.into()),
             Self::CounterChanged { change, .. } if change.current > change.previous => {
                 Some(change.delta())
             }
@@ -1471,6 +1492,7 @@ fn counter_pattern_holds(
             object,
             counter,
             placer,
+            ..
         } if change.current > change.previous
             && change.placed_by.is_some_and(|player| {
                 placer

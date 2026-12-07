@@ -24,6 +24,7 @@ pub(crate) fn delayed(
     source_block: u32,
     enclosing: &SpellProgram,
     watched_target: Option<u32>,
+    enclosing_roles: crate::operands::EventRoles,
 ) -> Result<Instruction, Failure> {
     let reject = delayed_reject;
     let event = match effect.duration.as_deref() {
@@ -73,6 +74,17 @@ pub(crate) fn delayed(
         created_result(child, enclosing, context)?
     };
     scope.captured_result = capture_from;
+    if !event.this_turn
+        && let ast::Effect::Destroy(destroy) = child
+        && let Some(role) =
+            crate::references::object(&destroy.what).and_then(|entry| entry.event_object_role())
+    {
+        if context != Context::Triggered || !enclosing_roles.supplies_battlefield_object(role) {
+            return Err(reject("unproved_event_capture"));
+        }
+        scope.captured_event_object = Some(role);
+    }
+    let capture_event_object = scope.captured_event_object;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
@@ -90,6 +102,7 @@ pub(crate) fn delayed(
         node: Node::Delayed {
             event,
             capture_from,
+            capture_event_object,
             program: Box::new(program),
         },
         source_block,
