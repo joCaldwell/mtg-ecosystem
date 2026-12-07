@@ -796,8 +796,9 @@ fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
     }
 }
 
-/// CR 400.7d, 601.2, 603.4: origin belongs to the cast that became
-/// the permanent; a cast trigger reads the paid costs of its event's spell.
+/// CR 400.7d, 601.2b, 603.4, 707.10: own entry reads the origin of the
+/// cast or the paid cost of the completing spell. A cast trigger reads
+/// the paid costs of its event's spell.
 pub(super) fn trigger_cast(
     pattern: &kir::EventPattern,
     refs: &[RefEntry],
@@ -822,10 +823,11 @@ pub(super) fn trigger_cast(
             )))
         }
         ast::Condition::Kicked(kicked)
-            if matches!(pattern, kir::EventPattern::Cast { .. })
-                && !pattern.casts_source()
-                && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
-                    if object.role == object_role_label(kir::EventObjectRole::CastSpell)) =>
+            if (*pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path))
+                || (matches!(pattern, kir::EventPattern::Cast { .. })
+                    && !pattern.casts_source()
+                    && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
+                        if object.role == object_role_label(kir::EventObjectRole::CastSpell))) =>
         {
             kicked_cost(kicked)
         }

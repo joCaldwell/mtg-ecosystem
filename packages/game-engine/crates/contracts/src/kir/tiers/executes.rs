@@ -114,32 +114,33 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                 }))
 }
 
+fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
+    match c {
+        kir::Cond::Compare { .. } => {
+            if let Some(identity) =
+                kir::HistoryQuery::compared(c).and_then(|(query, _, _)| query.paid_identity())
+            {
+                out.push(identity);
+            }
+        }
+        kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
+            paid_cost_reads(condition, out)
+        }
+        kir::Cond::All { conditions } => conditions.iter().for_each(|c| paid_cost_reads(c, out)),
+        kir::Cond::Exists { .. }
+        | kir::Cond::Among { .. }
+        | kir::Cond::Designated { .. }
+        | kir::Cond::Decision { .. }
+        | kir::Cond::Satisfies { .. }
+        | kir::Cond::Measured { .. } => {}
+    }
+}
+
 /// The optional-cost identities a node reads. The engine announces all
 /// program targets, so it cannot admit a target in a cost-gated branch
 /// (CR 601.2c, 702.33d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
-    fn cond<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
-        match c {
-            kir::Cond::Compare { .. } => {
-                if let Some(identity) =
-                    kir::HistoryQuery::compared(c).and_then(|(query, _, _)| query.paid_identity())
-                {
-                    out.push(identity);
-                }
-            }
-            kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
-                cond(condition, out)
-            }
-            kir::Cond::All { conditions } => conditions.iter().for_each(|c| cond(c, out)),
-            kir::Cond::Exists { .. }
-            | kir::Cond::Among { .. }
-            | kir::Cond::Designated { .. }
-            | kir::Cond::Decision { .. }
-            | kir::Cond::Satisfies { .. }
-            | kir::Cond::Measured { .. } => {}
-        }
-    }
     match node {
         kir::Node::Do(_) => Ok(()),
         kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
@@ -149,7 +150,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
             otherwise,
         } => {
             let before = out.len();
-            cond(condition, out);
+            paid_cost_reads(condition, out);
             if out.len() != before
                 && (!kir::target_slots(then).is_empty()
                     || otherwise
@@ -183,7 +184,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         // Later passes run only while `again` holds, so a paid-cost read in it
         // gates the body like an If condition does.
         kir::Node::Repeat { body, again, .. } => {
-            cond(again, out);
+            paid_cost_reads(again, out);
             cost_conditions(body, out)
         }
         kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
@@ -1300,10 +1301,26 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     {
         return cell("trigger", "target_announcement:once_each_turn");
     }
-    if let Some(condition) = a.condition.intervening_if()
-        && kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err()
-    {
-        return cell("trigger", format!("{key}:intervening_if"));
+    if let Some(condition) = a.condition.intervening_if() {
+        if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {
+            return cell("trigger", format!("{key}:intervening_if"));
+        }
+        // CR 607.2i, 702.33e, 702.74a: a self-entry condition reads
+        // a cost declared by its own face. A cast trigger can read a
+        // different spell's declaration.
+        if *pattern == kir::EventPattern::self_enters() {
+            let mut paid = Vec::new();
+            paid_cost_reads(condition, &mut paid);
+            if paid.iter().any(|id| {
+                !d.spell
+                    .iter()
+                    .flat_map(|spell| &spell.optional_additional_costs)
+                    .chain(&d.alternative_cost)
+                    .any(|cost| cost.identity == *id)
+            }) {
+                return cell("trigger", "undeclared_cost_condition");
+            }
+        }
     }
     let zone = pattern.functioning_zone().expect("checked event zone");
     let source_kind = match zone {

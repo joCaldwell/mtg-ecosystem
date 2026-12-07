@@ -11,7 +11,7 @@
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the committed cast on a self-entry |
+//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the triggering cast or completing spell |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | current-state reader for the caster | the existence of a commander they control |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
@@ -606,8 +606,9 @@ impl Checker<'_> {
         }
     }
 
-    /// CR 400.7d, 601.2, 603.4: a cast trigger reads its event's cast;
-    /// a self-entry reads the cast that became its source, when present.
+    /// CR 400.7d, 601.2, 603.4, 707.10: a cast trigger reads its event's
+    /// cast. Self-entry reads the completing spell for a positive paid
+    /// cost test and the cast for origin or mana.
     fn committed_cast(
         &self,
         query: &HistoryQuery,
@@ -617,18 +618,18 @@ impl Checker<'_> {
         let CondSite::Trigger { pattern } = self.site else {
             return Err(unread("committed_cast"));
         };
+        let paid = !negated
+            && query
+                .paid_identity()
+                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)
+                || paid
                 || query.entry_mana_test(Cmp::AtLeast, value));
-        let event_paid = matches!(pattern, EventPattern::Cast { .. })
-            && !pattern.casts_source()
-            && !negated
-            && query
-                .paid_identity()
-                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
+        let event_paid =
+            matches!(pattern, EventPattern::Cast { .. }) && !pattern.casts_source() && paid;
         require(
             *value == Quantity::from(1) && (own_entry || event_paid),
             "committed_cast",
