@@ -53,7 +53,13 @@ export function ConnectServerPage() {
   return <main className={styles.page} id="main-content" tabIndex={-1} aria-label="Connect a server"><div className={styles.content}>
     {connected ? <>
       <h1 className={styles.title}>Server connected</h1>
-      <div className={styles.grant}><Icon name="check" size={16} aria-hidden="true" /><span>{connected.name}</span></div>
+      <div className={styles.server}>
+        <span className={styles.dot} aria-hidden="true" />
+        <div className={styles.who}>
+          <span className={styles.name}>{connected.name}</span>
+          <span className={styles.facts}>{connected.platform} · <span className={styles.num}>{connected.version}</span></span>
+        </div>
+      </div>
       <div className={styles.actions}><ButtonLink href={href({ page: "play" })} variant="primary">Play</ButtonLink></div>
     </> : <>
       <h1 className={styles.title}>Connect a server</h1>
@@ -67,7 +73,7 @@ export function ConnectServerPage() {
       </div>}
       {!pairing ? (busy ? <Loading /> : <form className={styles.grants} onSubmit={e => { e.preventDefault(); if (typed.trim()) setCode(typed.trim().toUpperCase()); }}>
         <Field label="Code">
-          <TextField value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} maxLength={16} placeholder="KXRT-4QPM" autoFocus />
+          <TextField className={styles.code} value={typed} onChange={e => setTyped(e.target.value.toUpperCase())} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} maxLength={16} placeholder="KXRT-4QPM" autoFocus />
         </Field>
         {error && <ErrorNote>{error}</ErrorNote>}
         <div className={styles.actions}>
@@ -82,10 +88,10 @@ export function ConnectServerPage() {
         <Field label="Name">
           <TextField value={name} onChange={e => setName(e.target.value)} maxLength={60} required disabled={busy} />
         </Field>
-        <div className={styles.meta}>
-          <Text size="sm" tone="soft">{pairing.platform}</Text>
-          <Text size="sm" tone="soft" mono>{pairing.version}</Text>
-          <Text size="sm" tone="soft">Code <Text as="span" size="sm" mono>{pairing.code}</Text></Text>
+        <div className={styles.facts}>
+          <span>{pairing.platform}</span>
+          <span className={styles.num}>{pairing.version}</span>
+          <span>Code <span className={styles.mono}>{pairing.code}</span></span>
         </div>
         {error && <ErrorNote>{error}</ErrorNote>}
         <div className={styles.actions}>
