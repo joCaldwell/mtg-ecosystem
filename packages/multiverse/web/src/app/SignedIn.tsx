@@ -36,12 +36,13 @@ const StyleguidePage = lazy(() => chunks.styleguide().then(m => ({ default: m.St
 const HomePage = lazy(() => chunks.home().then(m => ({ default: m.HomePage })));
 const PlayPage = lazy(() => chunks.play().then(m => ({ default: m.PlayPage })));
 const ConnectServerPage = lazy(() => chunks.servers().then(m => ({ default: m.ConnectServerPage })));
+const ServersPage = lazy(() => chunks.servers().then(m => ({ default: m.ServersPage })));
 const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveGamePage })));
 
 // App.tsx loads this module while the session is checked; start the first
 // screen's code with it rather than after the shell renders.
 const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
-  home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", playtest: "playtest", deck: "deck", decks: "decks",
+  home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks",
   inbox: "inbox", memories: "memories", profile: "profile", activity: "activity", settings: "settings", design: "styleguide",
 };
 if (typeof location !== "undefined") {
@@ -54,9 +55,10 @@ if (typeof location !== "undefined") {
 function screen(route: Route): ReactNode {
   switch (route.page) {
     case "home": return <HomePage />;
-    case "play": return <PlayPage deckId={route.deckId} />;
+    case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
     case "live-game": return <LiveGamePage gameId={route.gameId} key={route.gameId} />;
     case "server-connect": return <ConnectServerPage />;
+    case "servers": return <ServersPage />;
     case "playtest":
       return <DesktopPlaytest deckId={route.deckId} key={route.deckId} />;
     case "deck":

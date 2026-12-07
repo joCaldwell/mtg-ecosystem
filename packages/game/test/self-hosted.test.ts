@@ -7,7 +7,7 @@ import { OWNER } from "../../deck-builder/test/actors.ts";
 import { gameApplication } from "../server/index.ts";
 import { runBridge } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat } from "../server/relay-protocol.ts";
-import type { GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameIdentity, GameRecord, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 const HUMAN = "http://127.0.0.1:8791";
@@ -221,5 +221,87 @@ test("think time runs on the site's clock, whatever the server's clock says", as
     f.setStatus({ human_waiting_since: null });
     await until(() => f.record(id).human_waiting_since === null, "no wait");
     assert.equal(f.record(id).host_waiting_since, null);
+  } finally { await f.close(); }
+});
+
+test("the Servers view shows status and games; pause, restart and remove act on one server", async () => {
+  const f = await fixture();
+  try {
+    const view = async () => await f.api("/api/games/servers").then(r => r.json()) as GameServersView;
+    const other = f.pair("Laptop");
+    const den = async () => (await view()).servers.find(s => s.id === f.server.id)!;
+    let servers = (await view()).servers;
+    assert.deepEqual(servers.map(s => [s.name, s.status, s.games.length]).sort(), [["Den PC", "offline", 0], ["Laptop", "offline", 0]]);
+    // Restart and pause need the owner; an away server cannot restart.
+    assert.equal((await f.api(`/api/games/servers/${"f".repeat(32)}/pause`, { method: "POST", body: "{}" })).status, 404);
+    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/restart`, { method: "POST", body: "{}" }).then(r => r.json()), { restarted: false });
+    f.connect();
+    await f.online(f.server.id);
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_view_01", server_id: f.server.id }) }).then(r => r.json());
+    const id = launched.game.id as string;
+    await until(() => f.record(id).state === "active", "active");
+    servers = (await view()).servers;
+    const [online, away] = [servers.find(s => s.id === f.server.id)!, servers.find(s => s.id === other.server.id)!];
+    assert.equal(online.status, "online"); assert.equal(online.engine_build_id, identity.engine_build_id);
+    assert.deepEqual(online.games.map(g => g.id), [id]); assert.equal(away.status, "offline");
+
+    // Pausing stops the seats; supervision leaves it paused and Resume restarts the same match.
+    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 1 });
+    let game = f.record(id);
+    assert.equal(game.state, "paused"); assert.equal(game.pause, "owner_paused"); assert.equal(game.consumers_stopped, true); assert.ok(f.stops.includes("owner_paused"));
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(f.record(id).state, "paused");
+    assert.equal((await f.api(`/api/games/${id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).game.state, "active");
+    game = f.record(id);
+    assert.equal(game.absent_since, null); assert.ok((game.absent_ms ?? 0) >= 150);
+
+    // Restart ends the connection; the server stops its seats, reconnects at
+    // once and the game resumes by itself.
+    const shutdowns = f.stops.filter(r => r === "shutdown").length;
+    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/restart`, { method: "POST", body: "{}" }).then(r => r.json()), { restarted: true });
+    await until(() => f.logs.includes("Restarting…"), "restart");
+    assert.ok(f.stops.filter(r => r === "shutdown").length > shutdowns);
+    await until(async () => (await den()).status === "online" && f.record(id).state === "active", "back after restart");
+
+    // Removing a server ends its games, a paused one included, with no result.
+    await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" });
+    assert.equal((await f.api(`/api/servers/${f.server.id}`, { method: "DELETE" })).status, 200);
+    await until(() => f.record(id).state === "interrupted", "removal ends the paused game");
+    assert.equal(f.record(id).outcome, null);
+    assert.deepEqual((await view()).servers.map(s => s.id), [other.server.id]);
+  } finally { await f.close(); }
+});
+
+test("a paused game whose server record is gone ends on the next sweep, even without the removal hook", async () => {
+  const f = await fixture();
+  try {
+    const bridge = f.connect();
+    await f.online(f.server.id);
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_orphan_01", server_id: f.server.id }) }).then(r => r.json());
+    const id = launched.game.id as string;
+    await until(() => f.record(id).state === "active", "active");
+    // A fault pause while the server stays online is not the owner's pause.
+    const fault = f.record(id); fault.state = "paused"; fault.pause = "native_unavailable"; fault.consumers_stopped = true;
+    f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(fault), id);
+    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 0 });
+    assert.equal(f.record(id).pause, "native_unavailable");
+    fault.state = "active"; fault.pause = null; fault.consumers_stopped = false;
+    f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(fault), id);
+    await until(() => f.record(id).state === "active", "active again");
+
+    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 1 });
+    await bridge.stop();
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(f.record(id).state, "paused");
+    // The server row disappears without the removal hook (an interrupted removal).
+    f.db.prepare("DELETE FROM game_servers WHERE id=?").run(f.server.id);
+    await until(() => f.record(id).state === "interrupted", "the sweep ends the orphaned game");
+    assert.equal(f.record(id).outcome, null);
+
+    // A new launch is no longer blocked by it.
+    const other = f.pair("Laptop"); f.connect(other.key);
+    await f.online(other.server.id);
+    const next = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_orphan_02", server_id: other.server.id }) });
+    assert.equal(next.status, 200);
   } finally { await f.close(); }
 });
