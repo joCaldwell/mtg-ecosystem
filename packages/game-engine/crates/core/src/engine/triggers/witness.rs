@@ -63,16 +63,6 @@ fn collect_trigger_witness_staged(
     } else {
         &after
     };
-    // Capture from the actual event's resulting game, including genuine
-    // legacy leaves. Prepared damage retains assignment-time facts, while
-    // a damage source's predicate reads this exact incarnation still on
-    // the battlefield under the continuous effects that exist now (603.10).
-    let damage_match_source = match &witness {
-        TriggerEventWitness::DamageDealt { damage, .. } => {
-            observers.settled_damage_source(damage)?
-        }
-        _ => None,
-    };
     // CR 700.4, 603.10a: a dying object is read on the battlefield
     // immediately before the event.
     let dying = if dies || witness.leaves() {
@@ -289,7 +279,13 @@ fn collect_trigger_witness_staged(
                         permanent_recipient,
                         ..
                     } => {
-                        if let TriggerEventWitness::DamageDealt { kind, damage, .. } = &witness {
+                        if let TriggerEventWitness::DamageDealt {
+                            kind,
+                            damage,
+                            match_source,
+                            ..
+                        } = &witness
+                        {
                             if permanent_recipient.is_some()
                                 && damage_match_recipient.is_none()
                                 && let DamageRecipient::Permanent { object } = damage.recipient
@@ -302,7 +298,7 @@ fn collect_trigger_witness_staged(
                                 *kind,
                                 damage,
                                 (
-                                    damage_match_source
+                                    match_source
                                         .as_deref()
                                         .map(|facts| observers.frozen_event_fact(facts)),
                                     damage_match_recipient
@@ -534,12 +530,9 @@ fn collect_trigger_witness_staged(
                         *card = Some(Box::new(observers.object_before(movement.successor)?));
                     }
                     if let TriggerEventWitness::DamageDealt {
-                        match_source,
-                        match_recipient,
-                        ..
+                        match_recipient, ..
                     } = &mut matched_witness
                     {
-                        *match_source = damage_match_source.clone();
                         if matches!(
                             pattern,
                             EventPattern::DealsDamage {

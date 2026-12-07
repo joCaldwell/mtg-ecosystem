@@ -364,6 +364,7 @@ fn collect_triggers(
                 transaction,
                 kind,
                 hit,
+                resolving_source,
                 ..
             }) = member.facet(FacetKind::Damage)
                 && hit.amount > Quantity::zero()
@@ -372,7 +373,7 @@ fn collect_triggers(
                     kind: *kind,
                     transaction: *transaction,
                     damage: hit.clone(),
-                    match_source: None,
+                    match_source: txn.settled_damage_source(hit, resolving_source.as_deref())?,
                     match_recipient: None,
                 });
             }
