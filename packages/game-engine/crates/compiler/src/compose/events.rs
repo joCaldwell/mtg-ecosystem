@@ -1382,6 +1382,42 @@ pub(super) fn intervening(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         condition::public_set(filter, &you, controller, || reject("counted_set"))
     };
+    // CR 603.4, 608.2h: the trigger reader has the source's current or
+    // last-known battlefield facts. An event object needs its own binding.
+    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
+        if previous || !crate::references::names_source(what) {
+            return Err(reject("is_filter"));
+        }
+        if pattern.functioning_zone() != Some(mtg_contracts::FunctioningZone::Battlefield) {
+            return Err(reject("source_zone"));
+        }
+        Ok(kir::Ref::Source)
+    };
+    let trigger_leaf = |path: &str, clause: &ast::Condition| {
+        if let Some(leaf) = leaf
+            && let Some(cond) = leaf(path, clause)?
+        {
+            return Ok(Some(cond));
+        }
+        // CR 603.4, 608.2h: a negative source type test needs the source's
+        // facts. Keep the negation inside the object predicate.
+        if let ast::Condition::Not(negated) = clause
+            && let ast::Condition::IsFilter(is) = negated.of.as_ref()
+            && is.time.is_none()
+            && is.filter.cls != Some(ast::ObjectFilterCls::Card)
+            && crate::references::names_source(&is.what)
+            && let [kir::Atom::Type { kind }] =
+                crate::operands::lower_object_filter(&is.filter, you.clone())?
+                    .0
+                    .as_slice()
+        {
+            return Ok(Some(kir::Cond::Satisfies {
+                object: object(&format!("{path}/of/what"), &is.what, false)?,
+                filter: kir::Pred(vec![kir::Atom::NotType { kind: *kind }]),
+            }));
+        }
+        Ok(None)
+    };
     let site = condition::Site {
         you: you.clone(),
         resolved: None,
@@ -1389,9 +1425,9 @@ pub(super) fn intervening(
         set: &set,
         amount: &|_| Err(reject("amount")),
         reject: &reject,
-        object: None,
+        object: Some(&object),
         at: condition::ReadAt::Source,
-        leaf,
+        leaf: Some(&trigger_leaf),
         vars: &VarIds::default(),
     };
     condition::lower_checked(
