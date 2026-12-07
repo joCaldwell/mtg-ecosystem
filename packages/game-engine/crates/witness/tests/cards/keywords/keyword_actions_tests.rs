@@ -30,6 +30,12 @@ const BLOOD_FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+/// "Whenever you cast an artifact, instant, or sorcery spell, copy that
+/// spell. ... This ability triggers only once each turn. (A copy of a
+/// permanent spell becomes a token.)"
+const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
+/// "Defender / {6}: Transform this creature. // Flying"
+const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
 
 fn compile(raw: &str) -> mtg_compiler::CompileResult {
     mtg_witness::compile_pinned(raw)
@@ -467,6 +473,14 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
         |state| {
             state["tokens"][copied.card.0.to_string()]["spec"]["original"]["card"] =
                 copied.card.0.into();
+        },
+        "token copy provenance",
+    );
+    // CR 707.8a: only a copy of a two-faced card can be up on a back face.
+    reject(
+        &game,
+        |state| {
+            state["tokens"][copied.card.0.to_string()]["spec"]["original"]["face"] = "back".into();
         },
         "token copy provenance",
     );
@@ -1243,4 +1257,153 @@ fn copies_of_nontoken_or_modified_originals_reject_by_name() {
         panic!("expected a located rejection: {result:?}");
     };
     assert_eq!(reason, "operand:token:copy_of:except");
+}
+
+/// `token`'s face up, the name of that face, and its front and back names.
+fn faces(game: &Game, token: ObjectId) -> (CardFace, String, String, Option<String>) {
+    let object = &game.state.rules.objects[&token.card];
+    let definition = game.definition(token.card).unwrap();
+    (
+        object.face(),
+        game.copiable_definition(token).unwrap().name.clone(),
+        definition.name.clone(),
+        definition.back_face.as_ref().map(|back| back.name.clone()),
+    )
+}
+
+fn transform(game: &mut Game, token: ObjectId) {
+    Driver::action(
+        game,
+        Action::ActivateAbility {
+            object: token,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    pay(game, 0, &["Plains"; 6]);
+    empty_stack(game);
+}
+
+fn populate(game: &mut Game, original: ObjectId, offered: usize) {
+    cast(game, "Wake the Reflections", 0);
+    pay(game, 0, &["Plains"]);
+    let decision = choice(game, Reason::ResolveObjectChoice);
+    assert_eq!(decision.candidates.len(), offered, "{decision:?}");
+    pick(game, &decision, &[Candidate::Object { object: original }]);
+    empty_stack(game);
+}
+
+/// CR 701.36a, 707.8a, 712.18: Jin-Gitaxias copies a Thraben Gargoyle
+/// spell into a token, which transforms. Populating that token creates a
+/// double-faced token with both faces that enters back face up; a copy of
+/// that copy does too. A front-up copy made before the transform keeps its
+/// values and can transform itself. Each copy survives restore after its
+/// original has ceased to exist (CR 704.5d).
+#[test]
+fn populate_copies_a_transformed_token_back_face_up_with_both_faces() {
+    // Murder ("Destroy target creature.") is in the witness catalog.
+    let mut scenario = board(&[WAKE_THE_REFLECTIONS, JIN_GITAXIAS, THRABEN_GARGOYLE]);
+    scenario = add(scenario, "Jin-Gitaxias, Progress Tyrant", 0, false);
+    scenario = add(scenario, "Thraben Gargoyle", 0, true);
+    for _ in 0..3 {
+        scenario = add(scenario, "Wake the Reflections", 0, true);
+    }
+    scenario = add(scenario, "Murder", 0, true);
+    for _ in 0..16 {
+        scenario = add(scenario, "Plains", 0, false);
+    }
+    for _ in 0..3 {
+        scenario = add(scenario, "Swamp", 0, false);
+    }
+    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+    let (gargoyle, stonewing) = (
+        "Thraben Gargoyle".to_string(),
+        Some("Stonewing Antagonizer".to_string()),
+    );
+
+    // CR 707.10: Jin-Gitaxias copies the artifact spell; the copy resolves
+    // into a token Gargoyle with both faces, front face up.
+    cast(&mut game, "Thraben Gargoyle", 0);
+    pay(&mut game, 0, &["Plains"]);
+    empty_stack(&mut game);
+    let [first] = tokens(&game)[..] else {
+        panic!("expected the copied Gargoyle: {:?}", tokens(&game));
+    };
+    assert_eq!(
+        faces(&game, first),
+        (
+            CardFace::Front,
+            gargoyle.clone(),
+            gargoyle.clone(),
+            stonewing.clone()
+        )
+    );
+
+    // A front-up original: unchanged behaviour, both faces, front up.
+    populate(&mut game, first, 1);
+    let [_, front_copy] = tokens(&game)[..] else {
+        panic!("expected a front-up copy: {:?}", tokens(&game));
+    };
+    assert_eq!(front_copy.face, CardFace::Front);
+
+    // CR 712.18: the original transforms; the earlier copy keeps its values.
+    transform(&mut game, first);
+    assert_eq!(
+        faces(&game, first),
+        (
+            CardFace::Back,
+            "Stonewing Antagonizer".into(),
+            gargoyle.clone(),
+            stonewing.clone()
+        )
+    );
+    assert_eq!(faces(&game, front_copy).0, CardFace::Front);
+
+    // CR 707.8a: the copy of the back-up token has both faces and enters
+    // with its back face up, with the back face's flying.
+    populate(&mut game, first, 2);
+    let [_, _, back_copy] = tokens(&game)[..] else {
+        panic!("expected a back-up copy: {:?}", tokens(&game));
+    };
+    assert_eq!((back_copy.face, back_copy.incarnation), (CardFace::Back, 0));
+    assert_eq!(
+        faces(&game, back_copy),
+        (
+            CardFace::Back,
+            "Stonewing Antagonizer".into(),
+            gargoyle.clone(),
+            stonewing.clone()
+        )
+    );
+    assert!(
+        game.current_keywords(back_copy)
+            .contains(&KeywordAbility::Flying)
+    );
+    assert_eq!(
+        game.characteristics(back_copy).unwrap().power,
+        Some(4.into())
+    );
+    checked(&game);
+    assert_recoverable((&game).into());
+
+    // CR 707.2-3: a copy of that copy is the same, back face up.
+    populate(&mut game, back_copy, 3);
+    let [_, _, _, copy_of_copy] = tokens(&game)[..] else {
+        panic!("expected a copy of the copy: {:?}", tokens(&game));
+    };
+    assert_eq!(faces(&game, copy_of_copy), faces(&game, back_copy));
+
+    // CR 712.18: the front-up copy has both faces and transforms itself.
+    transform(&mut game, front_copy);
+    assert_eq!(faces(&game, front_copy).0, CardFace::Back);
+
+    // CR 704.5d: the transformed original ceases to exist; its copies keep
+    // their values and restore.
+    cast(&mut game, "Murder", 0);
+    Driver::pick_object(&mut game, first);
+    pay(&mut game, 0, &["Swamp", "Swamp", "Swamp"]);
+    empty_stack(&mut game);
+    assert!(game.object_id(first.card).is_none());
+    assert_eq!(faces(&game, back_copy).0, CardFace::Back);
+    checked(&game);
+    assert_recoverable((&game).into());
 }
