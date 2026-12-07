@@ -128,15 +128,7 @@ impl RulesTxn {
         original: ObjectId,
         face_down: bool,
     ) -> Result<&Definition, String> {
-        Ok(copiable_values(
-            self,
-            CopiableView::Fact {
-                source: original,
-                transforms: 0,
-                face_down,
-            },
-        )?
-        .definition)
+        copied_definition(self, original, face_down)
     }
 
     /// The definition captured facts were taken from: the face-down
@@ -170,6 +162,23 @@ impl RulesTxn {
     ) -> Result<&Definition, String> {
         face_definition(self, card, face)
     }
+}
+
+#[inline]
+fn copied_definition(
+    txn: &RulesTxn,
+    original: ObjectId,
+    face_down: bool,
+) -> Result<&Definition, String> {
+    Ok(copiable_values(
+        txn,
+        CopiableView::Fact {
+            source: original,
+            transforms: 0,
+            face_down,
+        },
+    )?
+    .definition)
 }
 
 fn copiable_values<'txn>(
