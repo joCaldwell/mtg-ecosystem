@@ -45,11 +45,11 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "7657e11def6b16bfa841a7e6fcee1e4fc7fbffc83e9f558b7f7b75698caa8d1f",
+    "2e0da12e87993adfc81927e411c4ba0795cbca1b49354ec0e46032fd4dcd1c13",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "455f3cb70d541657d5597bbce28aa125951107e8cfb200a7115d98aecc68e06f",
+    "fd804fb9ec1e57e768a6c2bc4550c0a1cf8e1e51dab2b189d2b2b1e1827d823e",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
@@ -2786,6 +2786,90 @@ fn chosen_counter_removal_shapes() -> Vec<Game> {
     vec![pending, announced, game]
 }
 
+fn chosen_mana_counter_removal_offer() -> Game {
+    use mtg_contracts::kir::{CounterKind, StepRole};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let land = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Yavimaya Coast")
+        .unwrap();
+    let counter = CounterKind::Named {
+        name: "storage".into(),
+    };
+    land.source_labels = None;
+    land.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::EntersWithCounters {
+            kind: counter.clone(),
+            count: 3.into(),
+            per: None,
+        },
+    });
+    land.mana_abilities.truncate(1);
+    let ability = &mut land.mana_abilities[0];
+    ability.costs.0.push(CostTerm::RemoveSourceCounters {
+        cost: RemoveCounterCost {
+            kind: counter,
+            amount: CounterCostAmount::Chosen { minimum: 0.into() },
+        },
+    });
+    ability.production = ManaProduction::Repeated {
+        symbols: vec![Color::G],
+        count: Box::new(Amount::Var {
+            of: Ref::CostResult {
+                role: StepRole::Amount,
+            },
+        }),
+    };
+    land.capabilities = land.requirements();
+    let mut board = Board::new(catalog, "formats-chosen-mana-counter-removal")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Yavimaya Coast", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true);
+    for (seat, name) in [(0, "Plains"), (1, "Island"), (2, "Swamp"), (3, "Mountain")] {
+        for _ in 0..12 {
+            board = board.library_card(name, seat);
+        }
+    }
+    let mut game = Game::new(board.prepare());
+    let land = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::PlayLand { object: land });
+    Driver::cast(&mut game, CardId(1));
+    let land = Driver::object(&game, 0);
+    let payment = Driver::request(&mut game, u64::MAX);
+    Driver::answer(&mut game, u64::MAX, payment.activate_mana(land));
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).reason,
+        Reason::CounterRemovalCost { .. }
+    ));
+    game
+}
+
+fn chosen_mana_counter_removal_shapes() -> Vec<Game> {
+    let pending = chosen_mana_counter_removal_offer();
+    let mut game = pending.fork();
+    Driver::answer(&mut game, u64::MAX, Answer::Number { value: 2.into() });
+    let order = Driver::request(&mut game, u64::MAX);
+    assert_eq!(order.reason, Reason::OrderCosts);
+    let ordered = game.fork();
+    Driver::answer(
+        &mut game,
+        u64::MAX,
+        order.pick_one(&order.candidates[0]).unwrap(),
+    );
+    assert!(matches!(
+        Driver::request(&mut game, u64::MAX).shape,
+        Shape::Pay { .. }
+    ));
+    let raw = game.snapshot().unwrap();
+    assert!(raw.contains(r#""counter_removal":{"count":"2","event":{"#));
+    for sample in [&pending, &ordered, &game] {
+        assert_restorable(sample);
+    }
+    vec![pending, ordered, game]
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2821,6 +2905,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_attack_payment(),
             source_grouped_damage_shape(),
             suspended_damage_step(),
+            suspended_member_damage_step(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
         ]))
         .chain(Vec::from(suspended_replacement_order()))
@@ -2830,6 +2915,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(Vec::from([granted_mana(), suspended_triggered_mana()]))
         .chain(chosen_cost_shapes())
         .chain(chosen_counter_removal_shapes())
+        .chain(chosen_mana_counter_removal_shapes())
         .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
@@ -3859,18 +3945,22 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     samples.push(raw);
     samples.push(search_with_blocker_limit());
     samples.push(work_with_counter_target());
-    let counter_removal = chosen_counter_removal_offer();
-    let viewer = PlayerId(0);
-    let units = counter_removal.observation_work_units(viewer).unwrap();
-    let QueryResult::Incomplete { work, .. } =
-        counter_removal.observe(viewer, Budget::new(units - 1))
-    else {
-        panic!("counter removal observation should suspend");
-    };
-    let raw = counter_removal.save_work(&work).unwrap();
-    assert!(raw.contains(r#""reason":"counter_removal_cost""#));
-    counter_removal.restore_work(&raw).unwrap();
-    samples.push(raw);
+    for counter_removal in [
+        chosen_counter_removal_offer(),
+        chosen_mana_counter_removal_offer(),
+    ] {
+        let viewer = PlayerId(0);
+        let units = counter_removal.observation_work_units(viewer).unwrap();
+        let QueryResult::Incomplete { work, .. } =
+            counter_removal.observe(viewer, Budget::new(units - 1))
+        else {
+            panic!("counter removal observation should suspend");
+        };
+        let raw = counter_removal.save_work(&work).unwrap();
+        assert!(raw.contains(r#""reason":"counter_removal_cost""#));
+        counter_removal.restore_work(&raw).unwrap();
+        samples.push(raw);
+    }
     let saga = saga_chapter();
     let viewer = PlayerId(0);
     let units = saga.observation_work_units(viewer).unwrap();
@@ -3920,6 +4010,60 @@ fn suspended_damage_step() -> Game {
         },
     );
     assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
+    g
+}
+
+/// CR 608.2c: a damage step whose amount reads the player member saves the
+/// members it read and one amount row per (hit, member).
+fn suspended_member_damage_step() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    Driver::add_damage_activation(bears, 2.into());
+    // "{T}: This creature deals damage to each player equal to half that
+    // player's life total, rounded down."
+    let program = &mut bears.activated[0].program;
+    program.targets.clear();
+    program.instructions = vec![
+        serde_json::from_value(serde_json::json!({"op": "kernel", "source_block": 0,
+            "node": {"for_each": {"var": 0,
+                "over": {"over": "players", "players": {"player": "each_player"}},
+                "body": {"do": {"verb": "damage", "source": {"ref": "source"},
+                    "hits": [{"to": [{"to": "ref", "who": {"ref": "bound_var", "id": 0}}],
+                        "amount": {"amount": "half", "of": {"amount": "life_of",
+                            "player": {"player": "is", "who": {"ref": "bound_var", "id": 0}}}}}]}}}}}))
+        .unwrap(),
+    ];
+    bears.capabilities = bears.requirements();
+    let mut g = Game::new(
+        Board::new(catalog, "suspended-member-damage-step")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .empty_libraries()
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    while g.pending_damage().is_err() {
+        assert_eq!(
+            g.advance(Budget::new(1)),
+            Advance::Suspended {
+                required_minimum: 1
+            }
+        );
+    }
+    assert!(g.snapshot().unwrap().contains(r#""members":[0,1,2,3]"#));
     g
 }
 

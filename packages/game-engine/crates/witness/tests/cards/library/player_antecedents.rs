@@ -35,7 +35,6 @@ const DALEK_DRONE: &str = r7!("95d018f4-7f97-4b2c-abb4-cef69031caa1");
 const CHAOS_WARP: &str = r7!("07a0cba9-8768-4fd9-a3d5-b0f83b4bf8e8");
 const VERDANT_SUNS_AVATAR: &str = r7!("6ee71432-a44d-495e-86ea-d495d891c331");
 const ARCHON_OF_REDEMPTION: &str = r7!("434e58f4-4237-454f-a2d0-61885c9aafaa");
-const TREACHEROUS_TERRAIN: &str = r7!("eced76b8-b29a-4c89-b77a-cbae99f56cb7");
 const KAPPA_CANNONEER: &str = r7!("7fffbe7f-ad78-4bb6-a611-c37e495c6ee0");
 
 const START: i64 = 20;
@@ -274,16 +273,9 @@ mod union_triggers_read_the_one_entering_creature {
     }
 }
 
-/// Treacherous Terrain needs a damage amount evaluated separately for
-/// each opponent. Kappa Cannoneer's "it" names its source, and the combat
-/// restriction rejects that pronoun as its recipient.
+/// Kappa Cannoneer's "it" names its source, and the combat restriction
+/// rejects that pronoun as its recipient.
 #[test]
 fn unsupported_operands_keep_their_located_rejections() {
-    crate::rejects_at(
-        R7,
-        TREACHEROUS_TERRAIN,
-        "operand",
-        "operand:ref:member_out_of_scope",
-    );
     crate::rejects_at(R7, KAPPA_CANNONEER, "operand", "operand:cant_recipient:it");
 }

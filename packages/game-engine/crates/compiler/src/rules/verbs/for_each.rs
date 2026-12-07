@@ -101,19 +101,107 @@ fn player_body(
     }
     let path = crate::references::player_path(who)
         .ok_or_else(|| operand("for_each", "member_unplaced"))?;
-    let member = cx.vars.bind_named(&path);
-    let Instruction::Kernel { node, source_block } = lower_step(cx, body)?;
-    if !kir::distributes_player_actions(member.id(), &node) {
-        return Err(operand("for_each_body", body.tag()));
-    }
+    member_loop(cx, &path, players, |cx, var| {
+        let lowered = lower_step(cx, body)?;
+        let Instruction::Kernel { node, .. } = &lowered;
+        if !kir::distributes_player_actions(var, node) {
+            return Err(operand("for_each_body", body.tag()));
+        }
+        Ok(lowered)
+    })
+}
+
+/// CR 608.2c, 608.2f: the one constructor of a loop over the members of a
+/// player group. The quantifier at `path` is bound while `body` lowers, so
+/// every mention the account resolved to the member ("they", "their",
+/// "that player") reads it, and so does the group's own mention: inside
+/// the body it names the one member. Callers: "for each player, ..."
+/// ([`player_body`]), "each player gains control of all [permanents] they
+/// own" (`continuous::owners_regain`), and an instruction whose player
+/// group another of its operands names ([`named_member`]).
+pub(super) fn member_loop(
+    cx: &mut StepCx<'_>,
+    path: &str,
+    players: PlayerExpr,
+    body: impl FnOnce(&mut StepCx<'_>, u32) -> Result<Instruction, Failure>,
+) -> Result<Instruction, Failure> {
+    let member = cx.vars.bind_named(path);
+    let var = member.id();
+    let Instruction::Kernel { node, source_block } = body(cx, var)?;
     Ok(Instruction::Kernel {
         node: kir::Node::ForEach {
-            var: member.id(),
+            var,
             over: kir::Domain::Players { players },
             body: Box::new(node),
         },
         source_block,
     })
+}
+
+/// CR 608.2c, 608.2h: the player group an instruction is performed on,
+/// when another of its operands names that group's member: "deals damage
+/// to each player equal to the number of lands they control", "each
+/// player loses 1 life for each creature they control", "each opponent
+/// and each creature they control". Without the binding such a mention
+/// has no member to read and rejects (`referent::bound_ref`). The verbs
+/// whose amounts or recipients may read the member are damage and life
+/// loss; any other instruction, and a group whose member is already bound
+/// (an enclosing "for each player"), lowers as before.
+pub(super) fn named_member<'s>(
+    cx: &StepCx<'_>,
+    step: &'s ast::Effect,
+) -> Option<(&'s ast::PlayerRef, String)> {
+    use ast::AmountCounterCountOn::PlayerRef;
+    let groups: Vec<&ast::PlayerRef> = match step {
+        ast::Effect::Damage(damage) => match damage.to.as_ref() {
+            ast::DamageTarget::Player(to) => vec![to.r#ref.as_ref()],
+            ast::DamageTarget::Each(to) => to
+                .refs
+                .iter()
+                .filter_map(|part| match part {
+                    PlayerRef(player) => Some(player.as_ref()),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        },
+        ast::Effect::Variant99(life)
+            if life.effect == ast::ReplacementEventVariant4Event::LoseLife =>
+        {
+            vec![life.who.as_ref()]
+        }
+        _ => vec![],
+    };
+    let mut named = groups.into_iter().filter_map(|group| {
+        let path = crate::references::player_path(group)?;
+        (cx.vars.named(&path).is_none() && names_member(step, &path)).then_some((group, path))
+    });
+    let found = named.next()?;
+    named.next().is_none().then_some(found)
+}
+
+/// Whether an operand of `step` is the member the account bound at `path`.
+fn names_member(step: &ast::Effect, path: &str) -> bool {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+    use ast::AbilityNode as N;
+    let member = |resolved: Option<crate::references::Resolved>| {
+        resolved.is_some_and(|resolved| {
+            matches!(&resolved.entry, RefEntry::Ref(row)
+                if matches!(&*row.r#ref, ResolvedRef::BoundVar(bound) if bound.id == path))
+        })
+    };
+    let mut named = false;
+    step.visit_operands(|_, node| {
+        named |= match node {
+            N::Player(player) => member(crate::references::player(player)),
+            N::Filter(filter) => {
+                member(crate::references::zone_owner(filter))
+                    || member(crate::references::filter_control(filter))
+            }
+            _ => false,
+        };
+    });
+    named
 }
 
 /// Whether a body's references can only denote the same objects and players

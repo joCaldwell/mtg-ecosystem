@@ -39,6 +39,8 @@ pub enum ManaStage {
     /// nested payment.
     Hybrid,
     TapObject,
+    /// CR 601.2b, 602.2b, 605.3a: announce the counter quantity before paying.
+    CounterCount,
     Payment,
     Spend,
     Color,
@@ -50,6 +52,8 @@ struct ManaOrder {
     spending: BTreeMap<Color, Quantity>,
     restricted: Vec<RestrictedMana>,
     selected: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counter_count: Option<Quantity>,
     order: Option<Vec<u8>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +183,13 @@ pub struct ManaAbilityUse {
     pub index: u32,
     pub turn: u64,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaidCounterRemoval {
+    pub count: Quantity,
+    pub event: Option<EventId>,
+}
+
 testkit_fields! {
     /// A receipt describes only this activation's production, spending and source
     /// costs. Reverse in LIFO order so a Signet refunds its input before the land
@@ -218,6 +229,9 @@ testkit_fields! {
         /// CR 602.2b, 605.3a: the exact simultaneous written tap payment.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub written_taps: Vec<WrittenTap>,
+        /// CR 118.3, 605.3b: production reads the exact settled cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub counter_removal: Option<PaidCounterRemoval>,
         /// CR 605.3a: the ability this receipt's activation used.
         pub ability: ManaAbilityIdentity<ObjectId>,
         /// CR 733.1: every actual its costs published. A reversal removes
@@ -439,12 +453,14 @@ fn validate_mana_receipt_ability(
                     .any(|kind| basic_land_color(kind) == Some(color))
                 && receipt.own_tap.is_some()
                 && !receipt.sacrificed
+                && receipt.counter_removal.is_none()
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()
         }
         ManaAbilityIdentity::Granted { .. } => {
             receipt.own_tap.is_some()
                 && !receipt.sacrificed
+                && receipt.counter_removal.is_none()
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()
         }
@@ -462,6 +478,7 @@ fn validate_mana_receipt_ability(
                                     .has_source_object_cost(ChosenCostAction::Sacrifice)
                                     == receipt.sacrificed
                                 && txn.mana_receipt_tap_matches(ability, receipt)
+                                && counter_removal_receipt_matches(ability, receipt)
                                 && if let Some(paid) = &receipt.chosen_sacrifice {
                                     paid.matches_ability(txn, ability, receipt)
                                 } else {
@@ -493,4 +510,59 @@ fn validate_mana_receipt_ability(
         return Err("mana receipt ability evidence".into());
     }
     Ok(())
+}
+
+/// The order determines which balance the tap could see. Exact cost events,
+/// forward balances and credited amounts are also authenticated by replay,
+/// including external mana replacements and any triggered mana children.
+fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivationReceipt) -> bool {
+    let (Some(cost), Some(paid)) = (
+        ability.costs.chosen_counter_removal(),
+        &receipt.counter_removal,
+    ) else {
+        return ability.costs.chosen_counter_removal().is_none()
+            && receipt.counter_removal.is_none();
+    };
+    let (Some(color), Some(tap), Some(tap_facts)) = (
+        ability.production.counter_removal_color(),
+        &receipt.own_tap,
+        &receipt.own_tap_facts,
+    ) else {
+        return false;
+    };
+    let mut balance = receipt.source.counter_balance(Some(&cost.kind));
+    if paid.count < *cost.amount.minimum()
+        || paid.count > balance
+        || receipt.source.controller != receipt.player
+        || receipt.source.zone != Zone::Battlefield
+        || receipt.source.tapped
+        || !receipt.spent.is_empty()
+        || !receipt.spent_restricted.is_empty()
+    {
+        return false;
+    }
+    let valid = match &paid.event {
+        None => {
+            paid.count == Quantity::zero()
+                && receipt.credits.is_empty()
+                && receipt.cost_events.len() == 1
+        }
+        Some(event) => {
+            if paid.count == Quantity::zero()
+                || event.occurrence == tap.occurrence
+                || event.occurrence.batch != tap.occurrence.batch
+                || !receipt.cost_events.contains(event)
+                || receipt.cost_events.len() != 2
+            {
+                return false;
+            }
+            if event < tap {
+                balance.subtract(&paid.count);
+            }
+            receipt.credits.first().is_some_and(
+                |credit| matches!(credit.buckets.as_slice(), [bucket] if bucket.color == color),
+            )
+        }
+    };
+    valid && tap_facts.counter_balance(Some(&cost.kind)) == balance
 }
