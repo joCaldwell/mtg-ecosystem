@@ -1452,7 +1452,8 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
 }
 
 /// CR 601.2i: the cast pattern supplies the stack zone. Its spell filter
-/// reads only frozen characteristics and fixed stack mana value comparisons.
+/// reads only frozen characteristics and fixed stack mana value comparisons;
+/// "multicolored" is two or more of those frozen colours (CR 105.2b).
 pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     lower_printed_filter(filter, Some(0))
 }
@@ -1483,6 +1484,7 @@ fn lower_printed_filter(
                         | "supertypes"
                         | "colors"
                         | "colorless"
+                        | "multicolored"
                         | "properties"
                         | "all_of"
                         | "any_of"
