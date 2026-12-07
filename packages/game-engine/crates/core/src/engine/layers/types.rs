@@ -358,9 +358,13 @@ fn type_layer(txn: &RulesTxn, object: ObjectId) -> Result<TypeLayer<'_>, String>
         None => TypeLayer {
             facts: match live {
                 Some(live) => txn.copiable_characteristics(live)?,
-                // For a departed card, stack invocations retain their own
-                // spell facts. The off-stack card has both halves (CR 709.4).
-                None => txn.copiable_definition(object)?.card_characteristics(),
+                // No present object: the printed face the id names, with
+                // both halves of a split card off the stack (CR 709.4). No
+                // engine path asks this of an object that has left; the
+                // COR-20 error flip settles this branch.
+                None => txn
+                    .face_definition(object.card, object.face)?
+                    .card_characteristics(),
             },
             rules_text_removed: false,
             applied: vec![],
