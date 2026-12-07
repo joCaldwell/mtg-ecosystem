@@ -173,11 +173,7 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
     definition
 }
 
-/// CR 111.1, 707.2: whether a program printed on the creator card, on either
-/// face, satisfies `holds`. The read is card-level and fixed: the creator's
-/// current face, zone and face-down status never change the answer
-/// (CR 708.2a, 712.18), and a creator that has left is not read by its id.
-/// A token creator's card is its kept identity definition.
+/// See [`RulesTxn::token_copy_view`].
 fn token_copy_view(
     txn: &RulesTxn,
     original: ObjectId,
@@ -205,6 +201,12 @@ fn token_copy_view(
         facts.face_down,
     ))
 }
+
+/// CR 111.1, 707.2: whether a program printed on the creator card, on either
+/// face, satisfies `holds`. The read is card-level and fixed: the creator's
+/// current face, zone and face-down status never change the answer
+/// (CR 708.2a, 712.18), and a creator that has left is not read by its id.
+/// A token creator's card is its kept identity definition.
 fn creator_program_holds(
     txn: &RulesTxn,
     creator: ObjectId,
