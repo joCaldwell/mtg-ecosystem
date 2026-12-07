@@ -270,3 +270,154 @@ fn crystal_deals_damage_equal_to_a_noncreature_spells_colours() {
     assert!(!ramos_trigger_pending(&game));
     assert_eq!(game.state.rules.stack.len(), 1);
 }
+
+const SOUL: &str = record!("eb014442-5935-4333-8078-ee4896dce653");
+
+// Seat 0 holds cards 0-13; seat 1 holds 14-15. Card 0 is Soul of Ravnica.
+const SOUL_CARD: u32 = 0;
+const KAMAHL: u32 = 3;
+const SOUL_BOLT: u32 = 5;
+const SOUL_MOUNTAIN: u32 = 6;
+const SOUL_ISLANDS: [u32; 7] = [7, 8, 9, 10, 11, 12, 13];
+
+/// Seat 0 controls Soul of Ravnica (blue, or in its graveyard), Storm Crow
+/// (blue), Grizzly Bears (green), Kamahl, Pit Fighter (red) and Sol Ring
+/// (colourless); seat 1 controls Isamaru (white) and Typhoid Rats (black).
+fn soul_game(soul: Zone) -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for card in [SOUL] {
+        let result = mtg_witness::compile_pinned(card);
+        let CompileResult::Lowered { definition } = result else {
+            panic!("frozen colour-count witness did not lower: {result:?}");
+        };
+        assert!(
+            definition_tiers(&definition)
+                .unwrap()
+                .admits(ExecutionTier::Executes)
+        );
+        catalog.definitions.push(*definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut board = Board::new(catalog, "soul-of-ravnica")
+        .step(TurnStep::PrecombatMain)
+        .card("Soul of Ravnica", 0, 0, soul)
+        .permanent_or_hand("Storm Crow", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Kamahl, Pit Fighter", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .permanent_or_hand("Lightning Bolt", 0, 0, true)
+        .permanent_or_hand("Mountain", 0, 0, false);
+    for _ in SOUL_ISLANDS {
+        board = board.permanent_or_hand("Island", 0, 0, false);
+    }
+    let board = board
+        .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
+        .permanent_or_hand("Typhoid Rats", 1, 1, false)
+        .libraries("Island", 6);
+    Game::new(board.prepare())
+}
+
+fn hand(game: &Game, seat: u8) -> usize {
+    let hand = Zone::Hand {
+        owner: PlayerId(seat),
+    };
+    game.state
+        .rules
+        .objects
+        .values()
+        .filter(|object| object.zone == hand)
+        .count()
+}
+
+/// Seat 0 activates Soul's one ability its zone offers and pays {5}{U}{U}.
+fn activate_soul(game: &mut Game) {
+    let soul = Driver::object(game, SOUL_CARD);
+    let decision = Driver::request(game, u64::MAX);
+    let offered: Vec<_> = decision
+        .candidates
+        .iter()
+        .filter_map(|candidate| match candidate {
+            Candidate::Action {
+                action: action @ Action::ActivateAbility { object, .. },
+            } if *object == soul => Some(action.clone()),
+            _ => None,
+        })
+        .collect();
+    let [activation] = offered.as_slice() else {
+        panic!("Soul offers {offered:?}");
+    };
+    Driver::action(game, activation.clone());
+    Driver::pay(game, &SOUL_ISLANDS);
+}
+
+/// Pass priority until the stack is empty and seat 0 has priority.
+fn resolve_all(game: &mut Game) {
+    for _ in 0..16 {
+        let decision = Driver::request(game, 1);
+        assert_eq!(decision.reason, Reason::Priority);
+        if game.state.rules.stack.is_empty() && decision.player == P0 {
+            return;
+        }
+        let pass = mtg_witness::temporary::pass(&decision);
+        game.respond(decision.player, decision.id, pass).unwrap();
+    }
+    panic!("the stack did not resolve");
+}
+
+/// "{5}{U}{U}: Draw a card for each color among permanents you control."
+/// Two blue permanents count blue once; Sol Ring is colourless and the
+/// opponent's white and black permanents are not yours: three cards.
+/// A restore with the ability on the stack keeps the count.
+#[test]
+fn soul_draws_for_each_colour_among_permanents_you_control() {
+    let mut game = soul_game(Zone::Battlefield);
+    let before = hand(&game, 0);
+    activate_soul(&mut game);
+    assert_eq!(game.state.rules.stack.len(), 1);
+    assert_recoverable_pending(&game);
+    game = restore_snapshot(&game, &game.snapshot().unwrap());
+    resolve_all(&mut game);
+    assert_eq!(hand(&game, 0), before + 3);
+    assert_eq!(hand(&game, 1), 0);
+    assert_recoverable((&game).into());
+}
+
+/// CR 608.2h: the count is read as the ability resolves. Seat 0 bolts its
+/// only red permanent in response, so Soul draws two.
+#[test]
+fn soul_counts_the_colours_left_when_it_resolves() {
+    let mut game = soul_game(Zone::Battlefield);
+    let before = hand(&game, 0);
+    let kamahl = Driver::object(&game, KAMAHL);
+    activate_soul(&mut game);
+    Driver::cast(&mut game, CardId(SOUL_BOLT));
+    let decision = Driver::request(&mut game, 1);
+    let answer = decision
+        .pick_one(&Candidate::Object { object: kamahl })
+        .unwrap();
+    game.respond(decision.player, decision.id, answer).unwrap();
+    Driver::pay(&mut game, &[SOUL_MOUNTAIN]);
+    assert_eq!(game.state.rules.stack.len(), 2);
+    resolve_all(&mut game);
+    assert!(game.current(kamahl).is_err());
+    // The Bolt left the hand; two cards came in.
+    assert_eq!(hand(&game, 0), before - 1 + 2);
+    assert_recoverable((&game).into());
+}
+
+/// "{5}{U}{U}, Exile this card from your graveyard: Draw a card for each
+/// color among permanents you control." Soul is exiled as a cost and is no
+/// permanent: blue, green and red remain, so three cards.
+#[test]
+fn soul_draws_from_the_graveyard_and_is_exiled() {
+    let mut game = soul_game(Zone::Graveyard { owner: P0 });
+    let before = hand(&game, 0);
+    activate_soul(&mut game);
+    let soul = Driver::object(&game, SOUL_CARD);
+    assert_eq!(game.zone(soul), Some(Zone::Exile));
+    resolve_all(&mut game);
+    assert_eq!(hand(&game, 0), before + 3);
+    assert_recoverable((&game).into());
+}

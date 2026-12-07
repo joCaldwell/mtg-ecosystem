@@ -576,7 +576,7 @@ fn pilot_amount_relative(
         ast::Amount::CounterCount(count) => {
             crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
         }
-        ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct),
+        ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
         ast::Amount::AttributeExtremum(extremum) => {
             crate::operands::lower_greatest(extremum, cx.context, "amount", |filter| {
@@ -633,13 +633,15 @@ fn pilot_amount_relative(
     }
 }
 
-/// CR 105.2, 202.2, 608.2h: the number of colours one object has, read
-/// as the effect is applied ("for each of that spell's colors"). The
-/// object is a set of one; a counted set over a zone, and other
-/// characteristics, stay rejected here.
+/// CR 105.2, 202.2, 608.2h: the number of colours one object has, or the
+/// objects of a set have among them, read as the effect is applied ("for
+/// each of that spell's colors", "for each color among permanents you
+/// control"). One object is a set of one; a set is the one the same filter
+/// would count. Other characteristics stay rejected here.
 fn pilot_distinct(
     cx: &mut StepCx<'_>,
     distinct: &ast::AmountDistinctCount,
+    subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
     use ast::AmountDistinctCountCharacteristic as C;
     let ast::AmountDistinctCount {
@@ -653,6 +655,10 @@ fn pilot_distinct(
     let set = match among.as_ref() {
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => SetExpr::One {
             object: pilot_object(cx, among)?,
+        },
+        ast::ObjectRef::Each(each) => match pilot_count(cx, &each.filter, subject)? {
+            Amount::Count { set } => set,
+            _ => return Err(operand("amount", "distinct_count:among")),
         },
         _ => return Err(operand("amount", "distinct_count:among")),
     };

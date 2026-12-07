@@ -60,6 +60,9 @@ enum Quantity<'a> {
     PerCastThisTurn(i64),
     /// CR 701.38a: "[N] for each <word> vote".
     PerVote(i64, &'a str),
+    /// CR 105.1, 205.2a: "[N] for each <characteristic> among <set>", with
+    /// the characteristic's archived spelling.
+    PerDistinct(i64, &'static str),
     Expression,
 }
 
@@ -80,6 +83,9 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                 [Fixed(factor), PlayerCount(_)] => Self::PerPlayer(factor.value),
                 [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
                 [Fixed(factor), VoteCount(count)] => Self::PerVote(factor.value, &count.choice),
+                [Fixed(factor), DistinctCount(count)] => {
+                    Self::PerDistinct(factor.value, count.characteristic.as_str())
+                }
                 _ => Self::Expression,
             },
             _ => Self::Expression,
@@ -407,6 +413,24 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
                 && matches!(after, ["for", "each", "opponent" | "player", ..]) =>
         {
             count + 3
+        }
+        // CR 608.2h: "[N] for each color among permanents you control".
+        // The printed characteristic must be the counted one; the typed
+        // lowerer proves the set's own filter.
+        (Quantity::PerDistinct(factor, characteristic), None)
+            if printed == Quantity::Fixed(factor) =>
+        {
+            let ["for", "each", rest @ ..] = after else {
+                return None;
+            };
+            let words = characteristic.split('-').count();
+            if rest.len() <= words
+                || !rest[..words].iter().copied().eq(characteristic.split('-'))
+                || rest[words] != "among"
+            {
+                return None;
+            }
+            count + words + 3
         }
         (quantity, None) if quantity == printed => count,
         _ => return None,
