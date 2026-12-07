@@ -16,6 +16,7 @@ mod continuous;
 mod control;
 mod costs;
 mod counted_amounts;
+mod counted_conditions;
 mod counted_results;
 mod counter_regeneration;
 mod counters;

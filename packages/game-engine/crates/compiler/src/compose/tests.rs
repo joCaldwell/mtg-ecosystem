@@ -1930,6 +1930,7 @@ fn timing_table_lowers_printed_sorcery_speed() {
         json!({"types":["artifact"]}),
         json!({"subtypes":["Swamp"]}),
         json!({"anyOf":[{"subtypes":["Island"]},{"subtypes":["Mountain"]}]}),
+        json!({"types":["land"],"anyOf":[{"subtypes":["Island"]},{"subtypes":["Mountain"]}]}),
         json!({"supertypes":["legendary"],"types":["creature"]}),
         json!({"types":["creature"],"withAbility":["flying"]}),
     ] {
@@ -1939,7 +1940,7 @@ fn timing_table_lowers_printed_sorcery_speed() {
     for filter in [
         json!({"supertypes":["snow"],"types":["land"]}),
         json!({"anyOf":[{"subtypes":["Island"]}]}),
-        json!({"anyOf":[{"subtypes":["Island"]},{"subtypes":["Mountain"]}],"types":["land"]}),
+        json!({"anyOf":[{"subtypes":["Island"]},{"zone":{"zone":"graveyard","owner":"your"}}]}),
     ] {
         assert!(timing(Some(control(filter.clone()))).is_err(), "{filter}");
     }
@@ -1962,6 +1963,91 @@ fn timing_table_lowers_printed_sorcery_speed() {
             ..
         }
     ));
+}
+
+#[test]
+fn activation_and_intervening_if_read_the_same_public_set() {
+    let count = |of| {
+        json!({"condition":"count","of":of,
+            "comparison":{"op":"ge","value":{"amount":"fixed","value":2}}})
+    };
+    let read_trigger =
+        |clause: &serde_json::Value| read_intervening(clause, &EventPattern::self_enters());
+    let read_activation = |clause: &serde_json::Value| {
+        read_activation_restriction(
+            Some(json!({"restriction":"condition","condition":clause})),
+            &|_| Ok(None),
+        )
+        .map(|(_, restriction)| restriction.unwrap().condition.unwrap())
+    };
+    for (filter, set) in [
+        (
+            json!({"types":["creature"],"other":true,"control":"opponent",
+                "zone":{"zone":"battlefield"}}),
+            kir::SetExpr::battlefield(Pred(vec![
+                Atom::Type {
+                    kind: CardKind::Creature,
+                },
+                Atom::ControlledBy {
+                    player: PlayerExpr::opponents(Context::Triggered),
+                },
+                Atom::IsNot {
+                    object: kir::Ref::Source,
+                },
+            ])),
+        ),
+        (
+            json!({"cls":"card","zone":{"zone":"graveyard","owner":"your"},
+                "allOf":[{"anyOf":[{"types":["instant"]},{"types":["sorcery"]}]}]}),
+            kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyard {
+                    of: PlayerExpr::you(Context::Triggered),
+                },
+                filter: Pred(vec![Atom::AnyOf {
+                    alternatives: vec![
+                        Pred(vec![Atom::Type {
+                            kind: CardKind::Instant,
+                        }]),
+                        Pred(vec![Atom::Type {
+                            kind: CardKind::Sorcery,
+                        }]),
+                    ],
+                }]),
+            },
+        ),
+    ] {
+        let clause = count(filter);
+        let expected = kir::Cond::Compare {
+            left: kir::Amount::Count { set },
+            cmp: kir::Cmp::AtLeast,
+            right: kir::Amount::fixed(2),
+        };
+        assert_eq!(read_trigger(&clause).unwrap(), expected);
+        assert_eq!(read_activation(&clause).unwrap(), expected);
+    }
+
+    for (of, path, reason) in [
+        (
+            json!({"cls":"card","types":["creature"],"zone":{"zone":"hand","owner":"your"}}),
+            "abilities.condition",
+            "intervening_if:counted_set",
+        ),
+        (
+            json!({"cls":"card","status":["tapped"],"zone":{"zone":"graveyard","owner":"your"}}),
+            "operand",
+            "operand:filter:library_card:status",
+        ),
+        (
+            json!({"types":["creature"],"zone":{"zone":"battlefield","owner":"your"}}),
+            "abilities.condition",
+            "intervening_if:counted_set",
+        ),
+    ] {
+        let clause = count(of);
+        let error = read_trigger(&clause).unwrap_err();
+        assert_eq!((error.path.as_str(), error.reason.as_str()), (path, reason));
+        assert!(read_activation(&clause).is_err());
+    }
 }
 
 /// Synthetic negative mutations: each changes the printed text or a span
