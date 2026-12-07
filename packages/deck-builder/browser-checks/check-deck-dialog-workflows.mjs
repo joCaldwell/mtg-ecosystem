@@ -1,6 +1,7 @@
 // Only run against a fresh disposable fixture. This removes one slot and tag.
 import assert from "node:assert/strict";
 import { chromium, firefox } from "playwright-core";
+import { closeBrowser } from "./lib/browser.mjs";
 
 const arg = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
 const origin = arg("--origin", "http://127.0.0.1:19713");
@@ -141,5 +142,5 @@ try {
   }
   console.log(`${engine} verified pending deletes and sharing, scoped validation, Escape/focus, and clipboard statuses.`);
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }
