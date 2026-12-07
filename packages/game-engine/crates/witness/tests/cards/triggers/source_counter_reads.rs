@@ -73,9 +73,7 @@ fn play(
 /// whoever's turn it is, and the Crew ability resolves (CR 702.122a).
 fn crew(g: &mut Game, turn: u64, dragster: ObjectId, member: ObjectId) {
     play(g, &[], &[], |g, d| {
-        priority_to_a(d)
-            && g.turn().number == turn
-            && g.turn().step == TurnStep::BeginningCombat
+        priority_to_a(d) && g.turn().number == turn && g.turn().step == TurnStep::BeginningCombat
     });
     Driver::action(
         g,
@@ -265,12 +263,7 @@ fn second_combat(s: &mut Dragster, seat: u8, response: Response) {
         end_of_combat(&mut s.g, turn, &[(s.dragster, PlayerId(1))], &[]);
     } else {
         let attacker = s.attackers[usize::from(seat) - 1];
-        end_of_combat(
-            &mut s.g,
-            turn,
-            &[(attacker, A)],
-            &[(s.dragster, attacker)],
-        );
+        end_of_combat(&mut s.g, turn, &[(attacker, A)], &[(s.dragster, attacker)]);
         assert_ne!(s.g.zone(attacker), Some(Zone::Battlefield));
     }
     assert_eq!(velocity(&s.g, s.dragster), 1.into());
@@ -367,14 +360,19 @@ fn daredevil_dragster_reads_its_phased_out_counters() {
 /// (Hardened Scales or Corpsejack Menace) is cast after the counters.
 fn ayara(replacement: Option<&str>) -> (Game, ObjectId) {
     let mut definitions = compiled(&[AYARA], true);
-    definitions.extend(compiled(&[BATTLEGROWTH, HARDENED_SCALES, CORPSEJACK], false));
+    definitions.extend(compiled(
+        &[BATTLEGROWTH, HARDENED_SCALES, CORPSEJACK],
+        false,
+    ));
     let mut setup = board_with(definitions, TurnStep::PrecombatMain)
         .permanent_or_hand("Ayara's Oathsworn", 0, 0, false) // 0
         .permanent_or_hand(replacement.unwrap_or("Hardened Scales"), 0, 0, true); // 1
     for _ in 0..4 {
         setup = setup.permanent_or_hand("Battlegrowth", 0, 0, true); // 2..5
     }
-    for land in ["Forest", "Forest", "Forest", "Forest", "Forest", "Forest", "Swamp", "Swamp"] {
+    for land in [
+        "Forest", "Forest", "Forest", "Forest", "Forest", "Forest", "Swamp", "Swamp",
+    ] {
         setup = setup.permanent_or_hand(land, 0, 0, false); // 6..13
     }
     let setup = setup.library_card("Grizzly Bears", 0).seed([44; 32]);
@@ -390,7 +388,11 @@ fn ayara(replacement: Option<&str>) -> (Game, ObjectId) {
     assert_eq!(g.current(ayara).unwrap().plus_one_counters, 3.into());
     if let Some(name) = replacement {
         Driver::cast(&mut g, CardId(1));
-        let lands: &[u32] = if name == "Hardened Scales" { &[9] } else { &[9, 10, 12, 13] };
+        let lands: &[u32] = if name == "Hardened Scales" {
+            &[9]
+        } else {
+            &[9, 10, 12, 13]
+        };
         Driver::pay(&mut g, lands);
         resolve(&mut g);
     }
@@ -419,17 +421,25 @@ fn ayara_searches_when_the_placement_makes_four() {
     let bears = d
         .objects_offered()
         .into_iter()
-        .find(|&o| g.characteristics(o).is_ok_and(|c| c.has_type(CardKind::Creature)))
+        .find(|&o| {
+            g.characteristics(o)
+                .is_ok_and(|c| c.has_type(CardKind::Creature))
+        })
         .unwrap();
-    g.respond(d.player, d.id, d.pick_one(&Candidate::Object { object: bears }).unwrap())
-        .unwrap();
+    g.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Object { object: bears }).unwrap(),
+    )
+    .unwrap();
     resolve(&mut g);
     let mut expected = before;
     expected[0] += 1;
     assert_eq!(hands(&g), expected);
     for seat in 1..4u8 {
-        let QueryResult::Complete(QueryValue::Observation(o)) =
-            g.player_session(PlayerId(seat)).observe(Budget::unlimited())
+        let QueryResult::Complete(QueryValue::Observation(o)) = g
+            .player_session(PlayerId(seat))
+            .observe(Budget::unlimited())
         else {
             panic!("expected permitted observation");
         };

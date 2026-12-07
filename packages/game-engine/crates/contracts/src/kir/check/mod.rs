@@ -4183,7 +4183,9 @@ impl Walk<'_, '_> {
 impl ResolutionScope for Walk<'_, '_> {
     fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
         match amount {
-            Amount::CountersOn { object, counter } => self.source_counters(object, counter.as_ref()),
+            Amount::CountersOn { object, counter } => {
+                self.source_counters(object, counter.as_ref())
+            }
             _ => self.audit_control_amount(amount, members),
         }
     }

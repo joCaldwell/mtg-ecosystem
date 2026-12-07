@@ -1186,8 +1186,13 @@ impl Site<'_> {
                 condition,
                 unless,
             } => {
-                let condition =
-                    self.condition(path, condition, Some((siblings, uses_result)), None, source_moved)?;
+                let condition = self.condition(
+                    path,
+                    condition,
+                    Some((siblings, uses_result)),
+                    None,
+                    source_moved,
+                )?;
                 Node::If {
                     condition: if *unless {
                         Cond::Not {
@@ -2103,9 +2108,12 @@ fn repeat(
             let mut used = false;
             // CR 400.7: the body runs before each read, so any member
             // that may move an object may have moved the source.
-            let moved = instructions.iter().any(|Instruction::Kernel { node, .. }| may_move(node))
+            let moved = instructions
+                .iter()
+                .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
-            let condition = site.condition(path, printed, Some((&members, &mut used)), None, moved)?;
+            let condition =
+                site.condition(path, printed, Some((&members, &mut used)), None, moved)?;
             if *unless {
                 Cond::Not {
                     condition: Box::new(condition),
@@ -3454,5 +3462,64 @@ mod tests {
             chooser: you,
             node: Box::new(Node::Seq(vec![gain, mill])),
         }));
+    }
+
+    const DRAGSTER: &str =
+        include_str!("../../../../tests/fixtures/cards/6aa96a6e-9a88-4662-aa26-b4c16c0ef650.json");
+
+    /// Daredevil Dragster with its end-of-combat ability edited.
+    fn dragster_with(edit: impl FnOnce(&mut Value)) -> crate::compose::tests::EditedSource {
+        crate::compose::tests::edit_source(DRAGSTER, |row| {
+            let result = &mut row["faces"][0]["result"];
+            edit(&mut result["abilities"][0]);
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        })
+    }
+
+    /// CR 608.2c, 608.2h: the source's counters are read only when the
+    /// account proves nothing earlier in this resolution may have moved it
+    /// and the kind is one admitted kind, not a sum over every kind.
+    #[test]
+    fn source_counter_reads_reject_each_unproved_guard() {
+        let earlier_mass = dragster_with(|ability| {
+            let effects = &mut ability["effects"];
+            effects[0]["steps"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"effect": "return-to-hand",
+                "what": {"ref": "all", "filter": {"types": ["artifact"]}}, "to": "owner"}));
+            effects[1]["steps"].as_array_mut().unwrap().remove(0);
+        });
+        let kind = dragster_with(|ability| {
+            ability["effects"][1]["condition"]["filter"]["counterConstraints"][0]["counter"] =
+                json!({"type": "time"});
+        });
+        let any_kind = dragster_with(|ability| {
+            ability["effects"][1]["condition"]["filter"]["counterConstraints"][0]["counter"] =
+                json!("any");
+        });
+        let instead = dragster_with(|ability| {
+            let block = &mut ability["effects"][1];
+            let condition = block.as_object_mut().unwrap().remove("condition").unwrap();
+            block.as_object_mut().unwrap().remove("conditionKind");
+            let draw = block["steps"][1].clone();
+            let sacrifice = block["steps"][0].clone();
+            block["steps"] = json!([{"effect": "self-replacement", "original": draw,
+                "condition": condition, "instead": [sacrifice], "targetPolicy": "retain-original"}]);
+        });
+        for (edited, expected) in [
+            // An "instead" site has no ordered siblings to clear the source.
+            (instead, "condition:source_moved"),
+            (earlier_mass, "condition:source_moved"),
+            // A rules counter (CR 122.1, time) has no plain kind to read;
+            // the trigger site's lowering refuses it the same way.
+            (kind, "condition:counter_comparison"),
+            (any_kind, "condition:counter_kind"),
+        ] {
+            match ether_well_compiled(&edited) {
+                CompileResult::Unsupported { reason, .. } => assert_eq!(reason, expected),
+                other => panic!("{expected}: {other:?}"),
+            }
+        }
     }
 }
