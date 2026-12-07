@@ -28,14 +28,15 @@ import styles from "./PlaytestTable.module.css";
 const DRAWN_MARK_MS = 3000;
 /** How long a draw's toast offers Undo. */
 const DRAW_UNDO_MS = 3000;
-const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
+const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
 type Dialogs = "library" | "roll" | "proliferate" | "hotkeys" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
   try {
     const value = raw ? JSON.parse(raw) as Partial<TableSettings> : {};
-    return { textCards: value.textCards === true, activation: value.activation === "double" ? "double" : "click" };
+    return { textCards: value.textCards === true, activation: value.activation === "double" ? "double" : "click",
+      rows: value.rows === 2 || value.rows === 3 ? value.rows : "auto", cardMarks: value.cardMarks !== false };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -87,6 +88,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const staged = useRef<LookPlaces | null>(null);
   const setLook = (ids: string[] | null) => { staged.current = null; setLookState(ids); };
   const [settings, setSettings] = useLocalStorage("playtest.table", decodeSettings, (x) => JSON.stringify(x));
+  // A right-click on empty table space opens the bar's Game menu there.
+  const gameMenuAt = useRef<((x: number, y: number) => void) | null>(null);
   // What stepping through the turn does: the track's right-click toggles.
   const [toggles, setToggles] = useLocalStorage("playtest.track", decodeToggles, (x) => JSON.stringify(x));
   // The library panel remembers its last verb and count.
@@ -403,7 +406,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         side={side} live={live} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
-        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} onNewGame={newGame}
+        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       <div className={styles.area}>
@@ -417,6 +420,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={prompt}
+          onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}
           overlayAnchor={splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : look || counting ? "library" : viewer}

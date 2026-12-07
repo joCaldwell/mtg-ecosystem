@@ -10,8 +10,10 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
+// SQLite stores these CREATE statements, comments included, in sqlite_master;
+// upgraded databases keep the old text, so edit a comment only with a migration.
 const SCHEMA = `
 -- Explicit physical evidence survives deck membership, forks and deletion.
 -- NULL quantities mean unknown, never a count derived from deck appearances.
@@ -98,7 +100,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS decks (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  -- Spec §5.2 and §5: lifecycle controls editing. Only the owner changes it.
+  -- Spec §5.2 and §5.6: lifecycle controls editing. Only the owner changes it.
   -- Paper requires card proposals; Theorycrafted permits direct card edits;
   -- Legacy is read-only.
   category   TEXT NOT NULL DEFAULT 'theorycrafted'
@@ -110,7 +112,7 @@ CREATE TABLE IF NOT EXISTS decks (
   -- searches are unfiltered; 0 is a real (colorless) identity.
   ci_mask    INTEGER,
   color_identity TEXT NOT NULL DEFAULT '',
-  -- Bumped once per applied membership change (contract §5.1).
+  -- Bumped once per applied membership change (spec §5.1).
   revision   INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -142,11 +144,11 @@ CREATE TABLE IF NOT EXISTS deck_cards (
   oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
   slot_id   INTEGER REFERENCES slots(id) ON DELETE SET NULL,
   role      TEXT NOT NULL DEFAULT 'card' CHECK (role IN ('card', 'commander', 'companion')),
-  -- The maybe list (contract §5): considered for the deck but not in the 100.
+  -- The maybe list (spec §5.4): considered for the deck but not in the 100.
   -- A flag rather than a role or a slot because it is orthogonal to both — a
   -- parked card keeps the slot it would fill and the tags describing it.
   maybe     INTEGER NOT NULL DEFAULT 0,
-  -- Why a card was shortlisted. Free text, linted on write (contract §10.5).
+  -- Why a card was shortlisted. Free text, linted on write (spec §10.5).
   maybe_note TEXT NOT NULL DEFAULT '',
   quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
   added_at  TEXT NOT NULL DEFAULT (datetime('now')),
@@ -272,7 +274,7 @@ CREATE TABLE IF NOT EXISTS proposal_items (
   oracle_id   TEXT NOT NULL REFERENCES cards(oracle_id),
   slot_id     INTEGER,
   secondary_slot_ids_json TEXT,
-  -- Spec §8: an accepted cut moves the card to the maybe list instead of
+  -- Spec §8.1: an accepted cut moves the card to the maybe list instead of
   -- out of the deck. Only ever set on a cut.
   to_maybe    INTEGER NOT NULL DEFAULT 0 CHECK (to_maybe IN (0, 1)),
   reason      TEXT NOT NULL,
@@ -295,14 +297,14 @@ CREATE TABLE IF NOT EXISTS log (
   -- What the act was, in one line. For rulings on document edits this names
   -- the edit; for imports and batch edits it summarizes the change.
   summary       TEXT NOT NULL DEFAULT '',
-  -- The owner's optional free-text reason for a ruling (contract §8).
+  -- The owner's optional free-text reason for a ruling (spec §8.2).
   ruling_reason TEXT NOT NULL DEFAULT '',
   proposal_id   INTEGER,
   document_edit_id INTEGER,
   author        TEXT NOT NULL,
   undo_of       INTEGER REFERENCES log(id),
   undone_by     INTEGER REFERENCES log(id),
-  -- Spec §8: unset until an agent has read this entry.
+  -- Spec §8.4: unset until an agent has read this entry.
   reviewed_at   TEXT,
   ts            TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -341,7 +343,7 @@ CREATE TABLE IF NOT EXISTS memories (
   basis         TEXT NOT NULL CHECK (basis IN ('stated', 'inferred')),
   author        TEXT NOT NULL,
   -- Set once the owner has written or edited this memory. An agent cannot
-  -- edit, supersede or retire it after that (contract §7.3).
+  -- edit, supersede or retire it after that (spec §7.3).
   owner_touched INTEGER NOT NULL DEFAULT 0,
   source_log_id INTEGER,
   deck_revision INTEGER,
@@ -613,6 +615,41 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
 
   { version: 21, up: playtestHistorySteps },
 
+  { version: 22, up(db) {
+    // Self-hosted game servers (docs/self-hosted-server.md). Only SHA-256
+    // digests of host keys and pairing codes are stored. A game's server is
+    // part of its immutable capture and of the stop handoff target.
+    db.exec(`CREATE TABLE IF NOT EXISTS game_servers (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL, version TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS game_servers_user ON game_servers(user_id);
+    CREATE TABLE IF NOT EXISTS game_server_pairings (
+      code_hash TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      platform TEXT NOT NULL, version TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      requester TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS game_server_pairings_requester ON game_server_pairings(requester);
+    DROP TRIGGER IF EXISTS game_launches_immutable;
+    CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
+      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
+        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
+        OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
+        OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
+        OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
+      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;
+    DROP TRIGGER IF EXISTS game_launches_stop_handoff;
+    CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
+      WHEN json_extract(OLD.record_json,'$.consumers_stopped') IS NOT 1
+      BEGIN INSERT INTO game_stop_jobs(id,target_json)
+        VALUES(OLD.id,json_patch(json_object('id',OLD.id,'identity',json_extract(OLD.record_json,'$.identity')),
+          CASE WHEN json_type(OLD.record_json,'$.server') = 'text'
+            THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
+        ON CONFLICT(id) DO NOTHING;
+      END;`);
+  } },
+
 ];
 
 // A playtest's undo history is kept as steps instead of whole frames
@@ -814,7 +851,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19" || found === "20") return found;
+  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19" || found === "20" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

@@ -6,6 +6,7 @@ import { AppError } from "./errors.ts";
 export const LIMITS = {
   unauthenticated: { count: 120, window: 60_000 }, // shared discovery/static/health
   auth: { count: 20, window: 60_000 }, // sign-in, registration and token endpoints
+  server: { count: 60, window: 60_000 }, // self-hosted server pairing, polling and relay dials, per IP
   claim: { count: 5, window: 60_000 }, // unknown invite/owner-code attempts
   token: { count: 240, window: 60_000 }, // per OAuth client, shared connector egress
   ui: { count: 240, window: 60_000 }, // one human's UI/API

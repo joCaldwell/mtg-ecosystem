@@ -31,6 +31,18 @@ export interface GameRecord {
   human_waiting_since: number | null;
   /** Durable acknowledgment that every automated consumer has stopped. */
   consumers_stopped: boolean;
+  /** The owner's self-hosted server running this game; absent for the site's own host. */
+  server?: string;
+  /** Set while the game is paused because its server is away. Host absence is
+   * never a result: it counts toward neither lifetime nor think time. */
+  absent_since?: number | null;
+  absent_ms?: number;
+  /** When the game last resumed after absence; think time restarts here. */
+  resumed_at?: number;
+  /** A self-hosted server's own wait timestamp, used only to tell one wait
+   * from the next: its clock is never compared with the site's, so
+   * `human_waiting_since` is the site's time when it first saw this wait. */
+  host_waiting_since?: number | null;
 }
 export interface GameLaunchResult {
   admission: GameAdmission;
@@ -38,7 +50,7 @@ export interface GameLaunchResult {
 }
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
-export type GameStopTarget = Pick<GameRecord, "id" | "identity">;
+export type GameStopTarget = Pick<GameRecord, "id" | "identity" | "server">;
 /** Each bot owns one native seat consumer. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
@@ -118,8 +130,16 @@ export interface NativeGameAdapter {
    * false for extra credentials or an unqualified delivery path. */
   validateHumanBootstrap(bytes: string, game: GameRecord): boolean;
 }
+/** Connected self-hosted servers (docs/self-hosted-server.md). */
+export interface GameServerAdapters {
+  /** The adapter for a connected server, undefined while it is away. */
+  adapter(server: string): NativeGameAdapter | undefined;
+  /** Browser qualification for that server's exact identity. */
+  browser_session_qualified(identity: GameIdentity): boolean;
+}
 export interface GameCoordinatorOptions {
   native?: NativeGameAdapter;
+  servers?: GameServerAdapters;
   /** Optional private diagnostics; failures must never affect game operations. */
   diagnostic?: GameDiagnosticSink;
   /** Requires qualified public session composition, every reachable decision,

@@ -1,4 +1,6 @@
-import { applicationPorts, type ApplicationFactory } from "./application.ts";
+import { applicationPorts, SERVER_RELAY_PATH, type ApplicationFactory } from "./application.ts";
+import { approvePairing, createPairing, listServers, pairingDetails, pairingPending, pairingState, removeServer, renameServer, verifyServerKey } from "./servers.ts";
+import type { Duplex } from "node:stream";
 import { executeCommand } from "./commands.ts";
 import { commandResources, type Change } from "./changes.ts";
 export type { Change } from "./changes.ts";
@@ -23,7 +25,7 @@ import { consentHtml, consentScript } from "./consent.ts";
 import { createHostedAuth, type HostedAuth } from "./auth.ts";
 import { accountInfo, chooseHandle, createInvite, adminInfo, exportAccount, deleteAccount, connectedClients, disconnectClient } from "./accounts.ts";
 import { createRateLimiter, LIMITS, RateLimitError } from "./ratelimit.ts";
-import { clientIp, securityHeaders } from "./mode.ts";
+import { clientIp, ipBucket, securityHeaders } from "./mode.ts";
 import { allowedRequest, getMode, localActor, publicOrigin, type Mode } from "./mode.ts";
 import { createToken, listTokens, revokeToken } from "./tokens.ts";
 import { activityPage, latestActivity } from "./activity.ts";
@@ -112,6 +114,11 @@ type Handler = (actor: Actor, params: string[], body: any, url: URL) => unknown 
 type PublicHandler = (viewer: Actor | null, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
 
 /** The session seam preserves implicit user 1 in the local product. */
+/** A self-hosted server's key, only from the Authorization header. */
+function hostKey(req: IncomingMessage): string | undefined {
+  return /^Bearer (mvh_[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? "")?.[1];
+}
+
 export function resolveUiActor(req: IncomingMessage, mode: Mode, auth?: HostedAuth): Actor | null | Promise<Actor | null> {
   return mode === "local" ? localActor() : auth?.resolveUiActor(req) ?? null;
 }
@@ -549,6 +556,18 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     if (body.budgets) setBudgets(db, actor, body.budgets);
     return settings(actor);
   }));
+  // Self-hosted servers (docs/self-hosted-server.md): the owner's signed-in
+  // UI session approves a pairing code; "preview" routes do not mutate.
+  route("GET", /^\/api\/servers$/, actor => ({ servers: listServers(db, actor) }));
+  route("POST", /^\/api\/servers\/connect\/preview$/, (actor, _p, body) => ({ pairing: pairingDetails(db, actor, body.code) }));
+  route("POST", /^\/api\/servers\/connect$/, (actor, _p, body) => ({ server: approvePairing(db, actor, body.code, body.name) }));
+  route("PATCH", /^\/api\/servers\/([a-f0-9]{32})$/, (actor, [id], body) => ({ server: renameServer(db, actor, id, body.name) }));
+  route("DELETE", /^\/api\/servers\/([a-f0-9]{32})$/, (actor, [id]) => {
+    removeServer(db, actor, id);
+    // The key is revoked; its open relay connection ends now, not at the next heartbeat.
+    application?.revoked?.(id);
+    return { ok: true };
+  });
   route("POST", /^\/api\/settings\/tokens$/, (actor, _p, body) => createToken(db, actor, String(body.label ?? "")));
   route("DELETE", /^\/api\/settings\/tokens\/(\d+)$/, (actor, [id]) => {
     revokeToken(db, actor, num(id, "token id", 1));
@@ -723,6 +742,18 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         // never get a chance to select a different auth origin.
         return await auth.handle(req,res);
       }
+      // A self-hosted server offers its key for pairing and polls with it.
+      // The key is a bearer header only, never part of the URL.
+      if (url.pathname === "/api/servers/pairing") {
+        if (mode === "hosted") rateLimit("server", clientIp(req));
+        if (req.method === "POST") {
+          const body = await readJson(req);
+          return json(200, await withDatabase(() => createPairing(db, body as Parameters<typeof createPairing>[1], ipBucket(clientIp(req)))));
+        }
+        if (req.method !== "GET") return json(405, { error: "Method not allowed" });
+        const state = await withDatabase(() => pairingState(db, hostKey(req)));
+        return state ? json(200, state) : json(401, { error: "This server is not connected" });
+      }
       // Hashed build assets are immutable and need no principal: resolving a
       // session and charging the per-user or per-IP budget for each one let a
       // few page loads in a row exhaust it (a deck page requests dozens).
@@ -824,6 +855,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!m) continue;
         const body = req.method === "GET" ? {} : await readJson(req);
         validateNumbers(body);
+        // Wrong pairing codes cost the caller's guess budget, like invite codes.
+        if (mode === "hosted" && /^\/api\/servers\/connect(?:\/preview)?$/.test(url.pathname) && !pairingPending(db, body.code)) rateLimit("claim", clientIp(req));
         const isCommand = r.mutates && /^\/api\/(?:decks(?:\/|$)|memories(?:\/|$)|profile(?:\/|$)|document-edits(?:\/|$)|demo$|public\/decks\/.+\/fork$)/.test(url.pathname);
         const target = url.pathname.match(/^\/api\/decks\/(\d+)/)?.[1];
         const operation = `${req.method} ${url.pathname}`;
@@ -862,6 +895,31 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       json(500, { error: "Internal error" });
     }
   }));
+
+  // RFC 6455 §4.1 opening handshakes arrive here, outside the request
+  // handler. Only self-hosted servers with a valid host key may upgrade.
+  // Railway passes WebSocket upgrades through and exempts the connections
+  // from its request duration and idle limits:
+  // https://docs.railway.com/networking/public-networking/specs-and-limits#technical-specifications
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy());
+    const refuse = (status: string) => void socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    void (async () => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (!application?.upgrade || url.pathname !== SERVER_RELAY_PATH || url.search) return refuse("404 Not Found");
+      // Servers are not browsers. Refusing every Origin keeps pages, even
+      // our own, from opening the relay.
+      if (!allowedRequest(req, mode) || req.headers.origin !== undefined) return refuse("403 Forbidden");
+      if (mode === "hosted") rateLimit("server", clientIp(req));
+      await auth?.ready;
+      const principal = await withDatabase(() => verifyServerKey(db, hostKey(req)));
+      if (!principal) return refuse("401 Unauthorized");
+      application.upgrade({ req, socket, head, principal });
+    })().catch(error => {
+      if (!(error instanceof RateLimitError)) logging.error(error);
+      refuse(error instanceof RateLimitError ? "429 Too Many Requests" : "500 Internal Server Error");
+    });
+  });
 
   return {
     server,

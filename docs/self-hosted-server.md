@@ -51,6 +51,17 @@ and native proxy route stay unchanged; the native human origin stays loopback on
 the host machine. Server records and keys belong to the deck-builder backend
 (migrations, account deletion); keys are a new additive token format.
 
+**Phase 1 answers.** The pairing code rides in the `/servers/connect` fragment and
+the `mvh_` key only in the `Authorization` header; the site stores hashes of both,
+and each key is bound to the one site it paired with. Relay limits live in
+`packages/game/server/relay-protocol.ts`. Losing the server pauses its games
+without a result; absence counts toward neither lifetime nor think time, and a
+reconnect resumes the same match. Think time runs on the site's clock only.
+Removing a server interrupts its games without a result. The server needs a
+logged-in Linux session (seats run under the systemd user manager). Run it with
+`npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
+is `packages/game/browser-checks/self-hosted-witness.ts`.
+
 ## Phases
 
 1. **Your own server, solo, Linux.** Connection protocol and relay with bounded
@@ -69,7 +80,5 @@ the host machine. Server records and keys belong to the deck-builder backend
 - Phase 1: how the download packages the Node seat consumers (a single
   executable versus a bundled runtime), and how updates are published and
   verified.
-- Phase 1: relay limits per server and per site process, and how a relay restart
-  reconnects servers without pausing games longer than needed.
 - Phase 2: how the lifecycle binding generalizes from one human seat to several
   without weakening seat isolation or exact recovery.

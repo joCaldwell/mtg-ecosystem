@@ -17,6 +17,7 @@
     "test:journal:browser": "node ../game-server/sdk/scripts/build.mjs && node --test tests/command-journal.browser.ts",
     "test:browser:live": "node ../game-server/sdk/scripts/build.mjs && playwright test --config playwright.live.config.ts",
     "check": "node scripts/run-check.mjs",
+    "server": "node server/self-hosted-main.ts",
     "test:tooling": "node --test browser-checks/lib/*.test.ts"
   },
   "dependencies": {
