@@ -4,6 +4,9 @@
 // outside the repository.
 //
 //   node serve.ts [--port 8830] [--seed <CHECKS_ROOT>/seed/seed.db] [--dist <dir>]
+//
+// A seed at another schema than this checkout's is refused before anything
+// starts; rebuild the seeds with seed.ts.
 //   node serve.ts --build-only [--build-dir <dir>]     prints the dist path
 //
 // Sessions are mocked the way test/sharing-http.test.ts and
@@ -21,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { FROZEN_NOW, installClock, installRandom, installSqliteClock } from "./lib/determinism.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -60,15 +64,13 @@ const PORT = Number(arg("port", "8830"));
 const DEFAULT_USER = arg("default-user");
 if (DEFAULT_USER !== undefined && !/^[1-9]\d*$/.test(DEFAULT_USER)) throw new Error("Invalid fixture default user");
 const SEED = resolve(arg("seed", join(CHECKS_ROOT, "seed", "seed.db"))!);
-if (!existsSync(SEED)) throw new Error(`No seed database at ${SEED}; run node seed.ts first`);
+const REBUILD = "sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts";
+if (!existsSync(SEED)) throw new Error(`No seed database at ${SEED}; build the seeds: ${REBUILD}`);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const work = join(CHECKS_ROOT, "serve", String(PORT));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(join(work, "data"), { recursive: true });
-const dist = arg("dist") ? resolve(arg("dist")!) : buildWeb(join(work, "build"));
 const runtimeDb = join(work, "runtime.db");
-copyFileSync(SEED, runtimeDb);
-
 const env = {
   DECKBUILDER_MODE: "hosted",
   DECKBUILDER_PUBLIC_ORIGIN: ORIGIN,
@@ -86,6 +88,23 @@ Object.assign(process.env, env);
 delete process.env.DECKBUILDER_CLAIM_CODE;
 delete process.env.DECKBUILDER_INVITES_REQUIRED;
 delete process.env.DECKBUILDER_TRUST_PROXY;
+
+// src/db.ts reads DECKBUILDER_DATA at import, so it is imported only now.
+const { SCHEMA_VERSION } = await import("../src/db.ts");
+// openDb upgrades a seed at schema 21 in place without a word (src/db.ts
+// assertOurs), so the seed's own version is checked here instead.
+{
+  const seed = new DatabaseSync(SEED, { readOnly: true });
+  let found: string | null = null;
+  try {
+    found = (seed.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | undefined)?.value ?? null;
+  } catch { /* no meta table */ } finally { seed.close(); }
+  if (found !== String(SCHEMA_VERSION))
+    throw new Error(`${SEED} is at schema ${found ?? "unknown"}, not ${SCHEMA_VERSION}; rebuild the seeds: ${REBUILD}`);
+}
+
+const dist = arg("dist") ? resolve(arg("dist")!) : buildWeb(join(work, "build"));
+copyFileSync(SEED, runtimeDb);
 
 installClock(); // frozen at FROZEN_NOW: writes made during capture read "just now"
 installRandom(0x5e7e);
