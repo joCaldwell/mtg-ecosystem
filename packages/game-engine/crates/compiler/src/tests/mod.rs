@@ -93,6 +93,27 @@ fn synthetic_cast_color_uses_spell_characteristics() {
     assert!(spell.colors.contains(&Color::U));
 }
 
+/// CR 105.2b: "multicolored" is the shared two-of-five-colours predicate;
+/// its negation and "monocolored" stay refused.
+#[test]
+fn cast_multicolored_reads_two_frozen_colours() {
+    let read = |json: &str| {
+        let filter: ast::ObjectFilter = serde_json::from_str(json).unwrap();
+        lower_cast_filter(&filter)
+    };
+    let printed = read(r#"{"multicolored":true,"cls":"spell"}"#).unwrap();
+    let card: ast::ObjectFilter = serde_json::from_str(r#"{"multicolored":true}"#).unwrap();
+    assert_eq!(printed, lower_card_filter(&card).unwrap());
+    let [Atom::AnyOf { alternatives }] = &printed.0[..] else {
+        panic!("{printed:?}");
+    };
+    assert_eq!(alternatives.len(), 10);
+    let negated = read(r#"{"multicolored":false,"cls":"spell"}"#).unwrap_err();
+    assert_eq!(negated.reason, "operand:filter:multicolored:false");
+    let mono = read(r#"{"monocolored":true,"cls":"spell"}"#).unwrap_err();
+    assert_eq!(mono.reason, "trigger:cast:what");
+}
+
 #[test]
 fn cast_predicates_audit_every_alternative() {
     let filter: ast::ObjectFilter =
