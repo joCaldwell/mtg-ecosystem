@@ -492,6 +492,7 @@ fn payment_advice_declines_a_copy_with_a_public_oracle_id() {
                 original: lotus,
                 stack_id: StackId(0),
                 original_face_down: false,
+                copied_oracle_id: None,
             },
             definition,
         },
