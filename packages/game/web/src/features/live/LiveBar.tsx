@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
-  TableMenu, TableSteps, useTableMenu, type TableMenuItem, type TableStep,
+  TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep,
 } from '@multiverse/game-ui';
 import {
   COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
@@ -67,7 +67,7 @@ const LABELS: Record<StopStep, string> = {
  * primary command with what was passed; then Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, log, effects, effectMarks, onEffectMarksChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote }: {
+  back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote }: {
   readonly turn: number;
   /** Whose turn it is, as the bar says it, such as "Your turn". */
   readonly owner: string;
@@ -97,6 +97,9 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effectMarks: boolean;
   readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
+  /** Battlefield rows: auto, or always 2 or 3. */
+  readonly rows?: PlayRows | undefined;
+  readonly onRowsChange?: ((rows: PlayRows) => void) | undefined;
   readonly effectsAuto: boolean;
   readonly onEffectsAutoChange: (on: boolean) => void;
   readonly moveSound?: boolean | undefined;
@@ -184,6 +187,9 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
       { kind: 'heading', id: 'table', label: 'Table' },
       ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
         onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
+      ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Rows', value: String(rows),
+        options: [{ value: 'auto', label: 'Auto' }, { value: '2', label: '2' }, { value: '3', label: '3' }],
+        onChange: (value: string) => onRowsChange(value === '2' ? 2 : value === '3' ? 3 : 'auto') } as const] : []),
       { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
       ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
         onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),

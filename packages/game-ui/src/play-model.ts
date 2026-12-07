@@ -347,7 +347,14 @@ export interface PlaySettings {
   /** Ongoing effects show as marks on their cards and beside their players'
    * life. Off unless the host sets it. */
   readonly effectMarks?: boolean;
+  /** How many battlefield rows the table shows: 3 as the host lays them out,
+   * 2 with every row after the first side by side in the back, or `auto`
+   * (the default): 2 when a third of the board would hold cards narrower
+   * than FIT.readable. */
+  readonly rows?: PlayRows;
 }
+
+export type PlayRows = 'auto' | 2 | 3;
 
 /** When an ongoing effect ends, for grouping: this turn, this combat, at a
  * player's next turn, once a condition stops holding, or not on its own. */
@@ -586,7 +593,27 @@ export function decodeHandles(value: string | undefined): string[] {
 /** Equal stack keys in a lane share one slot at the first card's position;
  * the last card is on top. A stack whose cards attack different seats
  * counts each seat's attackers. */
-export function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: string[]; attacks: PlayAttackCount[] }[] {
+export interface PlayCardGroup {
+  /** The card shown on top: the group's last. */
+  readonly card: PlayCard;
+  readonly cards: readonly PlayCard[];
+  readonly ids: string[];
+  readonly attacks: PlayAttackCount[];
+}
+
+function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
+  const attacks = new Map<string, PlayAttackCount>();
+  for (const { attack } of cards) if (attack) {
+    const known = attacks.get(attack.seat);
+    attacks.set(attack.seat, { attack, count: (known?.count ?? 0) + 1 });
+  }
+  return { card: cards[cards.length - 1]!, cards, ids: cards.map((card) => card.id),
+    attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone) };
+}
+
+/** A lane's cards with equal stack keys gathered, in order of each stack's
+ * first card. Tapping does not split a stack (see `tappedParts`). */
+export function groupCards(cards: readonly PlayCard[]): PlayCardGroup[] {
   const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
   for (const card of cards) {
     const existing = card.stackKey ? byKey.get(card.stackKey) : undefined;
@@ -595,15 +622,15 @@ export function groupCards(cards: readonly PlayCard[]): { card: PlayCard; ids: s
     if (card.stackKey) byKey.set(card.stackKey, group);
     groups.push(group);
   }
-  return groups.map((group) => {
-    const attacks = new Map<string, PlayAttackCount>();
-    for (const { attack } of group) if (attack) {
-      const known = attacks.get(attack.seat);
-      attacks.set(attack.seat, { attack, count: (known?.count ?? 0) + 1 });
-    }
-    return { card: group[group.length - 1]!, ids: group.map((card) => card.id),
-      attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone) };
-  });
+  return groups.map(cardGroup);
+}
+
+/** A stack holding both tapped and untapped cards as its two parts, the
+ * untapped first; each part taps, counts and drags as a stack of its own.
+ * Null when every card in it is alike. */
+export function tappedParts(group: PlayCardGroup): readonly [PlayCardGroup, PlayCardGroup] | null {
+  const up = group.cards.filter((card) => !card.tapped), down = group.cards.filter((card) => card.tapped);
+  return up.length && down.length ? [cardGroup(up), cardGroup(down)] : null;
 }
 
 /** A chip in the band above the battlefield. */
@@ -659,7 +686,8 @@ export function fitLane(cards: readonly PlayCard[]): FitLane {
   const groups = groupCards(cards);
   return {
     slots: groups.length,
-    tapped: groups.filter(({ card }) => card.tapped).length,
+    // A stack with any card tapped is as wide as a tapped card.
+    tapped: groups.filter(({ cards }) => cards.some((card) => card.tapped)).length,
     tucked: Math.max(0, ...groups.map(({ card }) => attachmentTree(card).length)),
     attached: groups.reduce((sum, { card }) => sum + attachmentTree(card).length, 0),
     stacked: groups.filter(({ ids }) => ids.length > 1).length,

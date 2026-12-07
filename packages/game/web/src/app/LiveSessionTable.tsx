@@ -9,7 +9,7 @@ import { connectionDetail, connectionLabel, waitingTitle } from '../session/stat
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { loadEffectMarks, loadEffectsPanel, loadMoveSound, saveEffectMarks, saveEffectsPanel, saveMoveSound } from '../session/effects/table-display.ts';
+import { loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
 import styles from './LiveSessionTable.module.css';
@@ -56,6 +56,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [effectsAuto, setEffectsAuto] = useState(() => loadEffectsPanel(account));
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
   const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
+  const [rows, setRows] = useState(() => loadRows(account));
   // Always pass rules: every game's, and this game's by its match id. A
   // game that has an outcome drops its own rules from storage.
   const game = snapshot.read?.match_id ?? null;
@@ -102,6 +103,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
         effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { setEffectsAuto(on); saveEffectsPanel(account, on); }}
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }} log={logPanel}
+        rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
     : diagnostics

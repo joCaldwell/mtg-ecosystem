@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { baseCard, FIT, fitCards, handCard, peek, RATIO } from "../src/play-fit.ts";
+import { baseCard, FIT, fitCards, handCard, joinRows, peek, RATIO } from "../src/play-fit.ts";
 
 const lane = (slots, tapped = 0, tucked = 0, attached = tucked) => ({ slots, tapped, tucked, attached });
 // Layout boxes of 1280x800, 1440x900 and 1920x1080 windows under the app header.
@@ -16,9 +16,51 @@ const live = {}, out = { out: true };
 test("a small board keeps the base size and leaves room", () => {
   assert.equal(baseCard(1440), 120);
   assert.equal(baseCard(1920), 140);
-  assert.equal(fitCards({ ...at1440, rows: small }).card, 120);
-  assert.equal(fitCards({ ...at1920, rows: small }).card, 140);
+  const plain = [[lane(3, 1)], [lane(2)], [lane(3, 1)]];
+  assert.equal(fitCards({ ...at1440, rows: plain }).card, 120);
+  assert.equal(fitCards({ ...at1920, rows: plain }).card, 140);
   assert.deepEqual(fitCards({ ...at1440, rows: small }).gaps, [[FIT.slotGap], [FIT.slotGap], [FIT.slotGap]]);
+});
+
+// The board's height under the hand, as the rows share it.
+const boardHeight = (box, fit) => box.height - FIT.pad - FIT.fieldTop - FIT.inset - FIT.shelf - FIT.rowGap - fit.hand * RATIO;
+
+test("the rows split the board evenly, so a card entering an empty row resizes nothing", () => {
+  const lone = [[lane(1)], [lane(0)], [lane(0)]];
+  for (const box of [at1280, at1440, at1920]) {
+    for (const rowSetting of [2, 3]) {
+      const one = fitCards({ ...box, rows: lone, rowSetting });
+      // A card in every row, or the back rows only: the same size.
+      for (const rows of [[[lane(1)], [lane(1)], [lane(1)]], [[lane(0)], [lane(0)], [lane(1)]]])
+        assert.equal(fitCards({ ...box, rows, rowSetting }).card, one.card, `${box.width} ${rowSetting}`);
+      // A lone card is as large as its row's share holds, up to the base.
+      const share = (boardHeight(box, one) - FIT.rowGap * (rowSetting - 1)) / rowSetting;
+      assert.equal(one.card, Math.min(baseCard(box.width), Math.floor((share - FIT.laneBlock) / RATIO)), `${box.width} ${rowSetting}`);
+    }
+  }
+});
+
+test("rows: 2 joins the back rows side by side; auto picks 2 only on a short table", () => {
+  assert.deepEqual(joinRows([["creatures"], ["permanents"], ["lands"]], 2), [["creatures"], ["permanents", "lands"]]);
+  assert.deepEqual(joinRows([["a"], ["b"]], 2), [["a"], ["b"]]);
+  const two = fitCards({ ...at1440, rows: small, rowSetting: 2 });
+  assert.equal(two.rows, 2);
+  assert.deepEqual(two.gaps, [[FIT.slotGap], [FIT.slotGap, FIT.slotGap]]);
+  assert.equal(fitCards({ ...at1440, rows: small, rowSetting: 3 }).rows, 3);
+  // Auto: three rows on a 1440x900 window, two on a 1366x768 laptop (its
+  // three rows would hold cards under FIT.readable); 1920x1080 keeps three.
+  const you = [live];
+  assert.equal(fitCards({ ...at1440, rows: small, seats: you }).rows, 3);
+  assert.equal(fitCards({ ...at1920, rows: small, seats: you }).rows, 3);
+  const laptop = { width: 1366, height: 714, hand: 7, opening: false, seats: you };
+  assert.equal(fitCards({ ...laptop, rows: small }).rows, 2);
+  assert.ok(fitCards({ ...laptop, rows: [[lane(1)], [lane(0)], [lane(0)]], rowSetting: 3 }).card < FIT.readable);
+  // The cards in play and a prompt never change the count.
+  for (const rows of [[[lane(0)], [lane(0)], [lane(0)]], crowded])
+    for (const prompt of [0, 96]) {
+      assert.equal(fitCards({ ...laptop, rows, prompt }).rows, 2);
+      assert.equal(fitCards({ ...at1440, rows, prompt, seats: you }).rows, 3);
+    }
 });
 
 test("a crowded board shrinks smoothly, then overlaps only below the minimum", () => {
@@ -80,7 +122,7 @@ test("a stack's edges count in its row's height, so the land row stays inside th
   const stacked = [[lane(6, 1)], [lane(3)], [{ ...lane(8, 2), stacked: 1 }]];
   for (const box of [at1280, at1440, at1920]) {
     const height = box.height - 200; // tight enough that the field height binds
-    const a = fitCards({ ...box, height, rows: plain }).card, b = fitCards({ ...box, height, rows: stacked }).card;
+    const a = fitCards({ ...box, height, rows: plain, rowSetting: 3 }).card, b = fitCards({ ...box, height, rows: stacked, rowSetting: 3 }).card;
     assert.ok(a < baseCard(box.width) && b < a, `${box.width}: ${a} ${b}`);
   }
 });
@@ -130,7 +172,7 @@ test("with the drawer open, the band wraps or scrolls by its seats alone, and an
   ];
   for (const { box, seats, wraps } of cases) {
     // ...whichever board the field shows: the band never rewraps on a switch.
-    const fits = [early, small, crowded].map((board) => fitCards({ ...box, rows: board, seats }));
+    const fits = [early, small, crowded].map((board) => fitCards({ ...box, rows: board, seats, rowSetting: 3 }));
     for (const fit of fits.slice(1)) {
       assert.deepEqual(fit.seatWidths, fits[0].seatWidths);
       assert.equal(fit.seatScroll, fits[0].seatScroll);
@@ -143,8 +185,11 @@ test("with the drawer open, the band wraps or scrolls by its seats alone, and an
       assert.ok(fit.seatWidths.every((w, i) => w >= (seats[i].out ? FIT.seatPillMin : FIT.seatFloor)), `${fit.seatWidths}`);
       if (fit.card === FIT.min) return; // a board too large even at FIT.min overlaps instead
       const seatBand = rows.length * FIT.seatStrip + FIT.seatGap * (rows.length + 1) + FIT.rowGap;
-      const used = board.reduce((sum, row, i) => sum + (i ? FIT.rowGap : 0) + (row.length ? FIT.laneBlock + fit.card * RATIO
-        + Math.max(...row.map((l) => l.tucked)) * peek(fit.card) : FIT.emptyRow), 0);
+      // The rows with lanes share the board evenly: each is as tall as the tallest.
+      const shown = board.filter((row) => row.length);
+      const tallest = Math.max(...shown.map((row) => row.some((l) => l.slots) ? FIT.laneBlock + fit.card * RATIO
+        + Math.max(...row.map((l) => l.tucked)) * peek(fit.card) : FIT.emptyRow));
+      const used = shown.length * tallest + FIT.rowGap * (shown.length - 1);
       const room = box.height - FIT.pad - FIT.seatTop - FIT.inset - FIT.shelf - FIT.rowGap - fit.hand * RATIO - seatBand;
       assert.ok(used <= room, `${seats.length} seats, ${rows.length} rows: ${used} > ${room}`);
     });
@@ -226,20 +271,20 @@ test("the prompt's row costs the board only its own height", () => {
   const seats = [live, live, live, live];
   const busy = [[lane(4)], [lane(2)], [lane(5)]];
   // A two-line waiting prompt, as measured.
-  const without = fitCards({ ...at1280, rows: busy, seats });
-  const prompted = fitCards({ ...at1280, rows: busy, seats, prompt: 96 });
+  const without = fitCards({ ...at1280, rows: busy, seats, rowSetting: 3 });
+  const prompted = fitCards({ ...at1280, rows: busy, seats, prompt: 96, rowSetting: 3 });
   assert.ok(prompted.card < without.card && prompted.card > FIT.min, `${prompted.card}`);
   // Exactly the row and its gap: the same board fits in a box that much taller.
-  assert.equal(fitCards({ ...at1280, height: at1280.height + 96 + FIT.rowGap, rows: busy, seats, prompt: 96 }).card, without.card);
+  assert.equal(fitCards({ ...at1280, height: at1280.height + 96 + FIT.rowGap, rows: busy, seats, prompt: 96, rowSetting: 3 }).card, without.card);
   assert.deepEqual(prompted.seatWidths, without.seatWidths);
   assert.equal(prompted.hand, without.hand);
   // A tall choice the board at FIT.min cannot make room for takes the rest
   // from the hand, as far as FIT.handMin; a shorter one takes less.
-  const squeezed = fitCards({ ...at1280, rows: busy, seats, prompt: 130 });
+  const squeezed = fitCards({ ...at1280, rows: busy, seats, prompt: 130, rowSetting: 3 });
   assert.equal(squeezed.card, FIT.min);
   assert.ok(squeezed.hand < without.hand && squeezed.hand > FIT.handMin, `${squeezed.hand}`);
-  assert.ok(fitCards({ ...at1280, rows: busy, seats, prompt: 112 }).hand > squeezed.hand);
-  assert.equal(fitCards({ ...at1280, rows: busy, seats, prompt: 400 }).hand, FIT.handMin);
+  assert.ok(fitCards({ ...at1280, rows: busy, seats, prompt: 112, rowSetting: 3 }).hand > squeezed.hand);
+  assert.equal(fitCards({ ...at1280, rows: busy, seats, prompt: 400, rowSetting: 3 }).hand, FIT.handMin);
   // No prompt, no row.
   assert.equal(fitCards({ ...at1440, rows: small, prompt: 0 }).card, fitCards({ ...at1440, rows: small }).card);
 });
@@ -248,12 +293,12 @@ test("a prompt over a board that already overflows takes no more hand than its o
   const seats = [live, live, live, live];
   const over = [[lane(10, 2, 3)], [lane(8, 0, 3, 4)], [lane(12, 3, 2)], [lane(6, 0, 2)]];
   for (const box of [at1440, { ...at1920, height: 1000 }]) {
-    const without = fitCards({ ...box, rows: over, seats });
+    const without = fitCards({ ...box, rows: over, seats, rowSetting: 3 });
     assert.equal(without.card, FIT.min);
     for (const prompt of [8, 60]) {
-      const fit = fitCards({ ...box, rows: over, seats, prompt });
+      const fit = fitCards({ ...box, rows: over, seats, prompt, rowSetting: 3 });
       assert.equal(fit.hand, Math.max(FIT.handMin, without.hand - Math.ceil((prompt + FIT.rowGap) / RATIO)), `${box.width}x${box.height} ${prompt}: ${fit.hand}`);
     }
   }
-  assert.equal(fitCards({ ...at1440, rows: over, seats, prompt: 400 }).hand, FIT.handMin);
+  assert.equal(fitCards({ ...at1440, rows: over, seats, prompt: 400, rowSetting: 3 }).hand, FIT.handMin);
 });
