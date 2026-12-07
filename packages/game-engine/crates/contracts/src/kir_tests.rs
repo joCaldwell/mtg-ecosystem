@@ -4230,6 +4230,66 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
     assert!(check(&any_number, &triggered).is_err());
 }
 
+/// CR 111.1, 707.2, 608.2h: an activated or triggered ability that
+/// functions on the battlefield may copy its own source, read as it last
+/// existed once it has left, even as a trigger that looks back (CR
+/// 603.10a), and needs `PermanentCopyTokensV1`. A spell, a quoted grant's
+/// grantor and a source in another zone stay refused.
+#[test]
+fn token_copies_of_the_source_admit_battlefield_abilities_only() {
+    let copy = |context, original| {
+        Node::Do(Verb::CreateTokens {
+            controller: PlayerExpr::you(context),
+            count: Amount::fixed(1),
+            token: TokenSpec::Copy { original },
+            tapped: true,
+        })
+    };
+    let ability = |context, source_zone, event| Env {
+        context,
+        source_zone,
+        event,
+        ..spell(&[])
+    };
+    let upkeep = TriggerCondition::on(EventPattern::your_upkeep());
+    let dies = TriggerCondition::on(EventPattern::self_dies());
+    let battlefield = crate::FunctioningZone::Battlefield;
+    for env in [
+        ability(Context::Activated, battlefield, None),
+        ability(Context::Triggered, battlefield, Some(&upkeep)),
+        ability(Context::Triggered, battlefield, Some(&dies)),
+    ] {
+        let node = copy(env.context, Ref::Source);
+        let requirements = check(&node, &env).unwrap();
+        assert!(requirements.capabilities.contains(&Capability::PopulateV1));
+        assert_eq!(requirements.capabilities, node_capabilities(&node));
+        let mut copies = BTreeSet::new();
+        crate::kir::copy_capabilities(&[], &node, &mut copies);
+        assert_eq!(copies, BTreeSet::from([Capability::PermanentCopyTokensV1]));
+    }
+    for (env, original, refusal) in [
+        (spell(&[]), Ref::Source, "spell source as an object operand"),
+        (
+            ability(Context::Activated, crate::FunctioningZone::Graveyard, None),
+            Ref::Source,
+            "token copy of an object not proved a permanent",
+        ),
+        (
+            Env {
+                granted: true,
+                ..ability(Context::Activated, battlefield, None)
+            },
+            Ref::Grantor,
+            "token copy of an object not proved a permanent",
+        ),
+    ] {
+        assert_eq!(
+            check(&copy(env.context, original), &env),
+            Err(KirError::Unaudited(refusal.into()))
+        );
+    }
+}
+
 /// CR 608.2c, 111.1: a token recipe is read at its exact node address, and
 /// only through nodes that perform their child at most once per resolution.
 /// A noncreature Treasure under `Optional` or `If` is addressable; a path
