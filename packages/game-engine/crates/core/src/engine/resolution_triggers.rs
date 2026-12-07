@@ -1120,29 +1120,30 @@ fn created_members_match(
     created: &[ObjectId],
 ) -> bool {
     let rules = &txn.state.rules;
-    rules
-        .tokens
+    // CR 707.8a: each created token's recorded face is the one it entered
+    // with, at its first incarnation.
+    created
         .iter()
-        .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
-        .map(|(&card, identity)| {
-            let recipe_matches = identity.spec.creation_recipe().as_ref() == Some(recipe)
-                || matches!(
-                    (&identity.spec, recipe),
-                    (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. })
-                );
-            (identity.source == source
-                && recipe_matches
-                && rules
-                    .cards
-                    .get(&card)
-                    .is_some_and(|card| card.owner == controller))
-            .then_some(card)
-        })
-        // CR 707.8a: each created token's recorded face is the one it
-        // entered with, at its first incarnation.
-        .eq(created
+        .all(|id| id.incarnation == 0 && txn.token_face_admitted(*id))
+        && rules
+            .tokens
             .iter()
-            .map(|id| (id.incarnation == 0 && txn.token_face_admitted(*id)).then_some(id.card)))
+            .filter(|(_, identity)| identity.origin.as_ref() == Some(origin))
+            .map(|(&card, identity)| {
+                let recipe_matches = identity.spec.creation_recipe().as_ref() == Some(recipe)
+                    || matches!(
+                        (&identity.spec, recipe),
+                        (TokenTemplate::TokenCopy { .. }, TokenSpec::Copy { .. })
+                    );
+                (identity.source == source
+                    && recipe_matches
+                    && rules
+                        .cards
+                        .get(&card)
+                        .is_some_and(|card| card.owner == controller))
+                .then_some(card)
+            })
+            .eq(created.iter().map(|id| Some(id.card)))
 }
 
 impl RulesTxn {
