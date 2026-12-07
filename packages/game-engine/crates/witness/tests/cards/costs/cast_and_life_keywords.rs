@@ -1458,7 +1458,6 @@ fn a_back_entered_token_copy_transforms_to_its_front() {
         .permanent_or_hand("Wake the Reflections", 0, 0, true)
         .permanent_or_hand("Wake the Reflections", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
-        .seats(4)
         .libraries("Plains", 10),
     );
     Driver::cast(&mut game, CardId(0));
