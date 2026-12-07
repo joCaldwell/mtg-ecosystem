@@ -8,15 +8,10 @@ The [foundation plan](game-engine-rework.md) owns the goal and current work;
 this file owns the invariants, the pipeline and where code lives. Paths are under
 `packages/game-engine/crates/` unless stated.
 
-**Current support is defined by code, not prose:** the checker, its tests and
-the all-blocker probe say what works today. Never copy a narrow admitted shape
-as a pattern; extend the shared algebra ([work rules](game-engine-rework.md#work-rules)).
-
 The rules baseline is the frozen [2026-09-25 Comprehensive Rules](https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt),
 SHA-256 `8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca`.
-Card facts come from exact frozen archive rows and `tests/fixtures` provenance,
-never memory or a live refresh. Card names, Oracle IDs and profile names
-identify witnesses and admission data, never mechanics.
+Card names, Oracle IDs and profile names identify witnesses and admission data,
+never mechanics.
 
 ## Pipeline
 
@@ -32,8 +27,8 @@ archive cut (TS grammar AST + printed evidence)
 - **Intake.** Rust accepts only registered archive cuts and verifies their
   [printed evidence](#rust-printed-evidence) before reading a row. Migrated
   lowerers read only the generated `mtg-oracle-ast` types
-  (`scripts/generate-rust-ast.ts`), decoding the whole containing block and
-  keeping omitted, null, unknown and malformed fields distinct.
+  (`scripts/generate-rust-ast.ts`) through the
+  [archive decoder](oracle_parser.md#ast-archive), decoding the whole block.
 - **Resolution.** TypeScript records what was printed and where; Rust decides
   what it refers to. The block account (`compiler/src/compose/block_account.rs`,
   `compiler/src/resolution.rs`) proves every reference, printed step and printed
@@ -79,13 +74,11 @@ sort, checks operand classes against verb signatures and native procedures'
 typed operands, and derives capabilities and tier qualification from the
 operations it proved; every branch and leaf must pass. JSON Schema describes
 wire structure only. A new mechanic adds a typed operand, capability and tested
-rules operation only where the algebra cannot express it. Only declared, non-decomposable rules primitives become `BuiltinId` permits,
-each with its CR citation.
+rules operation only where the algebra cannot express it; `BuiltinId` permits
+follow the [one-path principle](game-engine-rework.md#binding-principles).
 
 The core evaluator (`core/src/engine/kir/`) runs checked nodes in the resolving
-task. Two side routes remain as debt to remove: some ordinary leaves still use
-the flat executor without task bindings, and optional target destruction keeps a
-standalone route ([open debt](game-engine-rework.md#open-engineering-debt)).
+task; its remaining side routes are [open debt](game-engine-rework.md#open-engineering-debt).
 
 ### Verb signatures
 
@@ -154,16 +147,13 @@ A card name, Oracle ID or profile plays no part.
 | `Hosting` | every decision it raises has source labels and a client control | profiles requesting hosting |
 
 The three reviews above `Executes` are independent. A rejected request names
-`UnreviewedCapabilities` or `UnqualifiedExecution`. Foundation work is gated
-only on `Executes`. A few shapes keep earlier higher-tier reviews; such
-carve-outs are status, not design.
+`UnreviewedCapabilities` or `UnqualifiedExecution`.
 
 **Transitional: the surface matrix.** `Executes` is still decided per surface
 (instruction × stack object, target route × stack object, cost × route, event,
 static/mana/keyword, kernel node, card shell) in
 `contracts/src/kir/tiers/executes.rs`, and a surface without a row rejects as
-`cell:<surface>:<detail>`. The direction is to admit any well-typed composition
-the checker resolves and retire the matrix
+`cell:<surface>:<detail>` until the matrix retires
 ([open debt](game-engine-rework.md#open-engineering-debt)). Until then, opening
 an existing instruction in another stack-object kind is one `executes.rs` row
 plus a witness, not a new variant.
@@ -244,9 +234,8 @@ outcomes serialize as data; clones are independent.
   objects never return and their choices skip rather than redirect.
 - **Decisions.** Under Protocol 2 the acting viewer's `Observation` carries the
   `Decision` inline; answers use decision-local candidate indices and the host
-  submits the opaque `ValidatedResponse`. Public reads mint no handles and
-  publish no history. Any new decision `Reason` (`view/src/model.rs`) needs a
-  sim/env policy arm in the same PR.
+  submits the opaque `ValidatedResponse`. Public reads and queries mint no
+  handles, publish no history and never mutate rules state.
 - **Policy boundary.** Simulator policies read only `VisibleObject` and
   `PermittedView` through `mtg_core::query`; an unpublished fact answers
   `Unknown`. Policies estimate value but never decide legality.
@@ -352,19 +341,11 @@ python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim t
 python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.jsonl"
 ```
 
-Registration reruns D0 against the build receipt and the current predecessor.
-The offline promotion commands verify every row, extract every retained and
-added witness, and regenerate all reviewed catalog goldens and digests.
-Registration replaces the lock entry, registry row, header and compile
-manifest and updates provenance and changed witness bytes. A failed write
-restores the prior tracked files. The retired archive remains available by
-its content-store path. Rebuild `mtg-sim` after registration to embed the new
-authority.
-
-The report accepts locked input names or file paths and lists changes in
-status, AST or printed evidence, their top-level ability kinds, and affected
-witness fixtures. It writes `changed-ids.txt` and commands for comparing
-blocker concepts from the checkouts that admit the respective cuts.
+`register` reruns D0 against the build receipt and the current predecessor,
+verifies and extracts witnesses, regenerates catalog goldens and replaces the
+registration atomically; `report` lists changed rows and affected witnesses.
+The script owns those steps. Rebuild `mtg-sim` after registration to embed
+the new authority.
 
 #### Rust printed evidence
 
@@ -387,10 +368,9 @@ sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen
 `sh scripts/compile-oracle.sh --inputs FROZEN_MANIFEST --out NEW_DIR` is the
 whole-archive compile; `identity --inputs FROZEN_MANIFEST` verifies cached
 inputs. Only the manifest's pinned content (`tests/fixtures/compile-inputs-*.json`;
-the newest R7 manifest is current) affects output bytes. The wrapper materializes
-the required pins for registered fixture manifests. Fresh generation fails
-when the checkout's parser differs from the pin. The archive writer resolves
-its own D0 baseline from the input lock. Output is the bulk files
+the newest R7 manifest is current) affects output bytes; the wrapper resolves
+its pins and fails fresh generation when the checkout's parser differs from
+the pin. Output is the bulk files
 byte-identical to `build-ir`, plus `outcomes.jsonl` and `compile-manifest.json`,
 published by one atomic no-replace rename.
 
