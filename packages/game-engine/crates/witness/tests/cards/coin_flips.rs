@@ -136,8 +136,8 @@ fn the_coin(outcome: &RandomOutcome) -> FlippedCoin {
 
 /// CR 705.2: Boompile's flip is called, so it is won or lost. Won, every
 /// nonland permanent is destroyed (CR 701.8a), Boompile among them; lost,
-/// nothing happens. Seeds reach both results; each is published to both
-/// seats alike with the call, the face that landed and the winner, and
+/// nothing happens. Seeds reach both results; each is published to every
+/// seat alike with the call, the face that landed and the winner, and
 /// Boompile's handle is gone once it was destroyed.
 #[test]
 fn boompile_destroys_nonland_permanents_only_when_the_flip_is_won() {
@@ -145,7 +145,18 @@ fn boompile_destroys_nonland_permanents_only_when_the_flip_is_won() {
     for seed in 0..32 {
         let g = boompile(seed, u64::MAX);
         let [entry] = outcomes(&g, P0).try_into().unwrap();
-        assert_eq!(outcomes(&g, P1).len(), 1);
+        // Every seat sees the same outcome; only the per-viewer object
+        // handle differs.
+        let unhandled = |mut outcome: RandomOutcome| {
+            if let RandomOutcome::Coin { source, .. } = &mut outcome {
+                source.object = None;
+            }
+            outcome
+        };
+        for seat in [P1, PlayerId(2), PlayerId(3)] {
+            let seen: Vec<_> = outcomes(&g, seat).into_iter().map(unhandled).collect();
+            assert_eq!(seen, [unhandled(entry.clone())]);
+        }
         let coin = the_coin(&entry);
         let won = coin.won.expect("a called flip has a winner");
         let call = coin.call.expect("a won-or-lost outcome calls the flip");

@@ -49,7 +49,7 @@ fn lowered(raw: &str) -> Definition {
     *definition
 }
 
-/// Two seats at seat 0's first main phase; `cards` are (name, seat, zone)
+/// Seat 0's first main phase; `cards` are (name, seat, zone)
 /// in board-id order.
 fn game(cards: &[(&str, u8, Zone)]) -> Game {
     seated(cards)

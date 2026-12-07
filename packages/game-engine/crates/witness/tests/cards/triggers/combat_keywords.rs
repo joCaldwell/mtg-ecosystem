@@ -160,8 +160,11 @@ fn cor4_exalted_keeps_a_land_that_turns_face_up_before_resolution() {
     let land = Driver::object(&g, 0);
     assert_eq!(power_toughness(&g, land), pt(2, 2));
 
+    // Seat 0's next turn, after seats 1-3's.
     drive(&mut g, &[], |g| {
-        g.state.rules.turn.number == 3 && matches!(g.state.rules.frame, Frame::Priority)
+        g.state.rules.turn.number == 5
+            && g.state.rules.active == Some(PlayerId(0))
+            && matches!(g.state.rules.frame, Frame::Priority)
     });
     declare(&mut g, &[(land, PlayerId(1))]);
     assert_eq!(triggers_of(&g, Driver::object(&g, 1)), 1);

@@ -28,6 +28,7 @@ const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -116,6 +117,16 @@ fn until(
 fn settled(g: &mut Game, targets: &[ObjectId]) {
     until(g, targets, |g, d| {
         d.reason == Reason::Priority && g.state.rules.stack.is_empty()
+    });
+    checked(g);
+}
+
+/// Until priority in live `seat`'s end step.
+fn end_step(g: &mut Game, seat: PlayerId) {
+    until(g, &[], |g, d| {
+        d.reason == Reason::Priority
+            && g.state.rules.active == Some(seat)
+            && g.state.rules.turn.step == TurnStep::End
     });
     checked(g);
 }
@@ -413,11 +424,11 @@ fn a_pending_grant_starts_when_its_bound_holds_later_in_the_resolution() {
     assert!(indestructible(&g, bears));
 }
 
-/// CR 611.2a, 800.4a, 800.4m: three seats. Mu Yanling's +1 gives seat 1's
-/// Bears -5/-0 until seat 0's next turn; seat 0 concedes in seat 1's turn.
-/// The change is not a control effect, so it stands through seat 1's and
-/// seat 2's turns and ends where seat 0's next turn would have begun: as
-/// seat 1's next turn begins. Cards: 0 Mu Yanling, 1-6 Islands, 7 Bears.
+/// CR 611.2a, 800.4a, 800.4m: Mu Yanling's +1 gives seat 1's Bears -5/-0
+/// until seat 0's next turn; seat 0 concedes in seat 1's turn. The change
+/// is not a control effect, so it stands through seats 1, 2 and 3's end
+/// steps and ends where seat 0's next turn would have begun: as seat 1's
+/// next turn begins. Cards: 0 Mu Yanling, 1-6 Islands, 7 Bears.
 #[test]
 fn mu_yanlings_pump_ends_where_its_departed_controllers_turn_would_have_begun() {
     let mut cards = vec![("Mu Yanling, Celestial Wind", 0, true)];
@@ -451,15 +462,17 @@ fn mu_yanlings_pump_ends_where_its_departed_controllers_turn_would_have_begun() 
     g.concede(P0).unwrap();
     checked(&g);
     assert_eq!(power(&g, bears), Some((-3).into()));
-    main_phase(&mut g, P2);
-    assert_eq!(power(&g, bears), Some((-3).into()));
+    for seat in [P1, P2, P3] {
+        end_step(&mut g, seat);
+        assert_eq!(power(&g, bears), Some((-3).into()));
+    }
     main_phase(&mut g, P1);
     assert_eq!(power(&g, bears), Some(2.into()));
     assert!(g.state.rules.effects.is_empty());
 }
 
-/// CR 611.2a: in two seats, Mu Yanling's -5/-0 lasts through the
-/// opponent's turn and ends as seat 0's next turn begins.
+/// CR 611.2a: Mu Yanling's -5/-0 lasts through seats 1, 2 and 3's end
+/// steps and ends as seat 0's next turn begins.
 #[test]
 fn mu_yanlings_pump_lasts_until_its_controllers_next_turn() {
     let mut cards = vec![("Mu Yanling, Celestial Wind", 0, true)];
@@ -480,8 +493,10 @@ fn mu_yanlings_pump_lasts_until_its_controllers_next_turn() {
     );
     settled(&mut g, &[bears]);
     assert_eq!(power(&g, bears), Some((-3).into()));
-    main_phase(&mut g, P1);
-    assert_eq!(power(&g, bears), Some((-3).into()));
+    for seat in [P1, P2, P3] {
+        end_step(&mut g, seat);
+        assert_eq!(power(&g, bears), Some((-3).into()));
+    }
     main_phase(&mut g, P0);
     assert_eq!(power(&g, bears), Some(2.into()));
 }

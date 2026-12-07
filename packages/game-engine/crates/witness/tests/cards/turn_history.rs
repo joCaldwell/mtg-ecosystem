@@ -405,7 +405,8 @@ fn graveyard_move_uses_the_battlefield_appearance_and_route() {
         checkpoint(&mut game, 0, triggers);
         settle(&mut game);
         assert_eq!(counters(&game, 0), i64::from(triggers).into());
-        step(&mut game, 3, TurnStep::End);
+        // Seat 0's next end step (turn 5, after seats 1-3's turns).
+        step(&mut game, 5, TurnStep::End);
         checkpoint(&mut game, 0, false);
         assert_eq!(counters(&game, 0), i64::from(triggers).into());
         assert_recoverable((&game).into());
@@ -543,7 +544,8 @@ fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
                 );
             } else {
                 assert_eq!(tokens_created(&game), usize::from(discarded));
-                step(&mut game, 3, TurnStep::End);
+                // Seat 0's next end step (turn 5, after seats 1-3's turns).
+                step(&mut game, 5, TurnStep::End);
                 checkpoint(&mut game, 0, false);
                 assert_eq!(tokens_created(&game), 0);
             }

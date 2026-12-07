@@ -632,8 +632,8 @@ fn zero_loyalty_cost_stamps_the_use_without_a_counter_change() {
     checked(&g);
     assert_recoverable((&g).into());
     let d = resolve(&mut g);
-    // The ability still resolved: each player drew a card.
-    assert_eq!(hands(&g), drawn + 2);
+    // The ability still resolved: each of the four players drew a card.
+    assert_eq!(hands(&g), drawn + 4);
     assert_eq!(jace_loyalty(&g, 0), 3.into());
     assert!(
         view(&g, 1)

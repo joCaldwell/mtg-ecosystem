@@ -38,7 +38,7 @@ const MIRACULOUS_RECOVERY: &str = record!("cea73a4b-e10a-4517-a92b-24a08321009f"
 const TOILS: &str = record!("a50be01d-821f-4fdc-b12a-4a1a76432a21");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
-/// A two-seat main-phase board whose catalog adds `cards`, each lowered
+/// A main-phase board whose catalog adds `cards`, each lowered
 /// from frozen source with `Executes` qualification.
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();

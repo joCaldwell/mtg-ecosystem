@@ -864,15 +864,14 @@ fn delayed_trigger_keeps_the_face_that_created_it() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut setup = Board::new(catalog, "delayed-transform")
         .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Carrier Pigeons", 0, 0, true)
-        .libraries("Plains", 2);
+        .permanent_or_hand("Carrier Pigeons", 0, 0, true);
     for _ in 0..4 {
         setup = setup.permanent_or_hand("Plains", 0, 0, false);
     }
-    let mut game = Game::new(setup.prepare());
+    let mut game = Game::new(setup.libraries("Plains", 2).prepare());
     let card = Driver::object(&game, 0);
     Driver::action(&mut game, Action::Cast { card });
-    Driver::pay(&mut game, &[5, 6, 7, 8]);
+    Driver::pay(&mut game, &[1, 2, 3, 4]);
     // Resolve the creature spell, then its enters trigger, which creates a
     // delayed trigger for the next turn's upkeep (CR 603.7).
     settle_stack(&mut game);

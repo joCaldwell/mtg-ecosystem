@@ -21,7 +21,7 @@ const GERRARD: &str = r7!("27521e70-3a1f-4819-a111-c38216ffe7c3");
 const FIXER: &str = r7!("a47b71df-9357-4118-90c0-f86fca6d362b");
 const DECOY: &str = r7!("b22e55ef-fb74-4991-a43b-9d3ce06c23e5");
 
-/// A two-seat main-phase board whose catalog adds frozen R7 `cards`.
+/// A main-phase board whose catalog adds frozen R7 `cards`.
 fn r7_board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in cards {

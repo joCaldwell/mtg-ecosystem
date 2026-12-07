@@ -99,15 +99,20 @@ fn zone(g: &Game, card: u32) -> Zone {
 
 /// Pass every decision until P0's precombat main phase of its next turn.
 fn next_own_turn(g: &mut Game) -> Decision<Rules> {
+    next_turn_of(g, P0)
+}
+
+/// Pass every decision until `seat`'s precombat main phase of its next turn.
+fn next_turn_of(g: &mut Game, seat: PlayerId) -> Decision<Rules> {
     let start = g.state.rules.turn.number;
     for _ in 0..800 {
         let d = Driver::request(g, u64::MAX);
         let rules = &g.state.rules;
         if rules.turn.number > start
-            && rules.turn_owner == P0
+            && rules.turn_owner == seat
             && rules.turn.step == TurnStep::PrecombatMain
             && d.reason == Reason::Priority
-            && d.player == P0
+            && d.player == seat
             && rules.stack.is_empty()
         {
             return d;
@@ -118,7 +123,7 @@ fn next_own_turn(g: &mut Game) -> Decision<Rules> {
         };
         g.respond(d.player, d.id, answer).unwrap();
     }
-    panic!("P0's next turn not reached");
+    panic!("{seat:?}'s next turn not reached");
 }
 
 fn permissions(g: &Game) -> usize {
@@ -177,8 +182,9 @@ fn reckless_impulse_permits_both_cards_through_your_next_turn() {
     assert_eq!(zone(&g, 4), Zone::Battlefield);
     // CR 400.7: the permission named the exiled incarnations only.
     assert_eq!(permissions(&g), 1);
-    // CR 514.2: it ends in the cleanup step of that turn.
-    next_own_turn(&mut g);
+    // CR 514.2: it ends in the cleanup step of that turn, before seat 1's
+    // next turn.
+    next_turn_of(&mut g, PlayerId(1));
     assert_eq!(permissions(&g), 0);
 }
 
@@ -198,7 +204,7 @@ fn reckless_impulse_permission_ends_after_your_next_turn() {
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     settle(&mut g);
-    // The opponent's turn keeps it; the caster's next turn still offers it.
+    // The opponents' turns keep it; the caster's next turn still offers it.
     let d = next_own_turn(&mut g);
     assert!(can(
         &d,
@@ -206,6 +212,9 @@ fn reckless_impulse_permission_ends_after_your_next_turn() {
             object: Driver::object(&g, 4)
         }
     ));
+    // It ends in that turn's cleanup (CR 514.2), before seat 1's next turn.
+    next_turn_of(&mut g, PlayerId(1));
+    assert_eq!(permissions(&g), 0);
     let d = next_own_turn(&mut g);
     assert_eq!(permissions(&g), 0);
     assert_eq!((zone(&g, 3), zone(&g, 4)), (Zone::Exile, Zone::Exile));

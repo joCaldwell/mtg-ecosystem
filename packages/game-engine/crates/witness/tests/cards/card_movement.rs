@@ -432,12 +432,12 @@ fn wheel_of_fortune_discards_the_whole_hand_without_a_choice() {
         .card("Plains", 0, 0, hand(0))
         .card("Forest", 1, 1, hand(1))
         .card("Island", 1, 1, hand(1));
-    for seat in 0..2 {
+    for seat in 0..4 {
         for _ in 0..7 {
             setup = setup.library_card("Swamp", seat);
         }
     }
-    let mut g = Game::new(setup.empty_libraries().prepare());
+    let mut g = Game::new(setup.prepare());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
     settle(&mut g);

@@ -35,7 +35,7 @@ const BREEDING_POOL: &str = record!("20283c4a-f1f0-42f0-bc08-6da87474426b");
 
 const SEED: [u8; 32] = [11; 32];
 
-/// A seeded two-seat main-phase board whose catalog adds `cards`, each
+/// A seeded main-phase board whose catalog adds `cards`, each
 /// compiled from frozen source and qualified to `Executes`.
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();

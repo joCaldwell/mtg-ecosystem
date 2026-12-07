@@ -92,11 +92,13 @@ fn mogg_war_marshal_echo_is_paid_once_or_sacrificed() {
         }
         assert_eq!(g.zone(marshal), Some(Zone::Battlefield));
         assert_eq!(goblins, 0);
-        // The next upkeep's check fails at match: it has been under its
-        // controller's control since before the last upkeep began.
+        // Its controller's next upkeep (turn 9, after seats 1-3's turns)
+        // fails at match: it has been under its controller's control since
+        // before the last upkeep began.
         advance(&mut g, |g, d| {
             d.reason == Reason::Priority
-                && g.state.rules.turn.number == 7
+                && g.state.rules.turn.number == 9
+                && g.state.rules.active == Some(PlayerId(0))
                 && g.state.rules.turn.step == TurnStep::Draw
         });
         assert_eq!(

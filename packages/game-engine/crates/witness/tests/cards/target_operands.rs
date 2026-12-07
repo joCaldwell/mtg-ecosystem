@@ -31,7 +31,7 @@ const RESCUE: &str = record!("f0ae687a-7222-4521-a514-ba10373fed7e");
 const FENCER_CLIQUE: &str = record!("58374ee4-0497-4d12-847c-0f67555f8399");
 const SELENIA: &str = record!("3db1ac09-e35a-4f50-97c4-f65dbc28daef");
 
-/// A two-seat main-phase board whose catalog adds `cards`, each compiled
+/// A main-phase board whose catalog adds `cards`, each compiled
 /// from frozen source and checked against its expected execution tiers.
 fn board(cards: &[(&str, Tiers)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();

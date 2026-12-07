@@ -35,10 +35,6 @@ fn catalog(rows: &[&str]) -> Catalog {
 }
 
 fn game(catalog: Catalog, cards: impl FnOnce(Board) -> Board) -> Game {
-    table(catalog, cards)
-}
-
-fn table(catalog: Catalog, cards: impl FnOnce(Board) -> Board) -> Game {
     let mut catalog = catalog;
     catalog
         .definitions
@@ -116,7 +112,7 @@ fn carriers(game: &Game) -> Vec<Option<(StackId, Quantity)>> {
 /// seat 0's library for search capture.
 fn cast_gadwick(x: i64, sampled: bool) -> (Game, StackId) {
     let lands_needed = usize::try_from(x).unwrap() + 3;
-    let mut game = table(catalog(&[GADWICK]), |board| {
+    let mut game = game(catalog(&[GADWICK]), |board| {
         let mut board = lands(
             board.permanent_or_hand("Gadwick, the Wizened", 0, 0, true),
             "Island",

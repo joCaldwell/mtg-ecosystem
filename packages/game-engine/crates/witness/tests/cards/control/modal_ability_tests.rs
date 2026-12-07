@@ -41,7 +41,7 @@ fn lowered(raw: &str) -> Definition {
     *definition
 }
 
-/// A two-seat board at `step` whose catalog adds `definitions`, each with a
+/// A board at `step` whose catalog adds `definitions`, each with a
 /// modal ability and `Executes` only.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();

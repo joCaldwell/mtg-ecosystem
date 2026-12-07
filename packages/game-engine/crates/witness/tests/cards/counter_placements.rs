@@ -338,6 +338,17 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                     saw_placement(&g, other, PlayerId(1), CounterKind::Lore, "main_phase_lore");
                     opponent_chapter = true;
                 }
+                // Seats 2 and 3 have no Saga: neither chapter goes on the
+                // stack on their turns.
+                if matches!(g.state.rules.active, Some(PlayerId(2) | PlayerId(3))) {
+                    assert!(
+                        g.state
+                            .rules
+                            .stack
+                            .iter()
+                            .all(|entry| entry.source != Some(own) && entry.source != Some(other))
+                    );
+                }
                 if g.turn().number > 1
                     && g.state.rules.active == Some(PlayerId(0))
                     && g.turn().step == TurnStep::PrecombatMain
@@ -373,7 +384,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
         };
         g.respond(d.player, d.id, answer).unwrap();
     }
-    panic!("did not reach the second player's chapter crossing and return");
+    panic!("did not reach seat 1's chapter crossing and return");
 }
 
 #[test]

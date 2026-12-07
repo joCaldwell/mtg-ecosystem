@@ -25,7 +25,7 @@ const THORINS_LAST_STAND: &str = record!("3c4da169-1e50-4790-abdc-214e7b8a2ad5")
 const FAREWELL: &str = record!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
 const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
 
-/// A two-seat main-phase board whose catalog adds the frozen modal `cards`.
+/// A main-phase board whose catalog adds the frozen modal `cards`.
 /// Each must lower with a modal declaration and earn `Executes` only.
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();

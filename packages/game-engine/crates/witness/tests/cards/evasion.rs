@@ -48,7 +48,7 @@ pub(super) fn rejected(raw: &str) -> String {
     }
 }
 
-/// A two-seat board at seat 0's first main phase. `cards` are
+/// A board at seat 0's first main phase. `cards` are
 /// (name, controller, zone) and every object is owned by its controller.
 pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();

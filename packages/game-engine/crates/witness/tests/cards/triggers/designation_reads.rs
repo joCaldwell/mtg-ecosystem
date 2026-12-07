@@ -244,8 +244,8 @@ fn negated(mut definition: Definition, condition: &kir::Cond) -> Definition {
 /// X damage to each opponent, where X is the number of creatures you
 /// control", beside Throne Warden. Seat 0 becomes the monarch first when
 /// `monarch`; returns the game after the Court resolves at seat 0's next
-/// upkeep, with seat 1's life before it.
-fn court_turn(court: Definition, warden: Definition, monarch: bool) -> (Game, Quantity) {
+/// upkeep, with each opponent's (seats 1-3) life before it.
+fn court_turn(court: Definition, warden: Definition, monarch: bool) -> (Game, [Quantity; 3]) {
     let thorn = compiled(&[THORN], false).remove(0);
     let mut setup = board_with(vec![court, warden, thorn], TurnStep::PostcombatMain)
         .permanent_or_hand("Court of Embereth", 0, 0, false)
@@ -255,7 +255,7 @@ fn court_turn(court: Definition, warden: Definition, monarch: bool) -> (Game, Qu
         setup = setup.permanent_or_hand("Swamp", 0, 0, false);
     }
     let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let start = life(&g, 1);
+    let start = [1, 2, 3].map(|seat| life(&g, seat));
     if monarch {
         Driver::cast(&mut g, CardId(2));
         Driver::pay(&mut g, &[3, 4, 5, 6]);
@@ -319,7 +319,14 @@ fn court_of_embereth_reads_the_monarch_on_resolution() {
         // Warden, the Knight and, when cast, the Thorn.
         let creatures = 2 + i64::from(monarch);
         let damage = if read { creatures } else { 0 };
-        assert_eq!(life(&g, 1), plus(&start, -damage), "{printed} {monarch}");
+        // "Each opponent": every other seat takes it.
+        for (seat, before) in [1, 2, 3].into_iter().zip(&start) {
+            assert_eq!(
+                life(&g, seat),
+                plus(before, -damage),
+                "{printed} {monarch} {seat}"
+            );
+        }
         assert_eq!(
             counters(&g, Driver::object(&g, 1)),
             Quantity::from(i64::from(read))

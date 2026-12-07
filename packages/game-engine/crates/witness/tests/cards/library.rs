@@ -2812,7 +2812,7 @@ fn zur(murder: bool) -> Game {
     zur_with(murder, (!murder).then_some(1))
 }
 
-/// Zur in a `seats`-player game; Grizzly Bears (card 8) under `bears`.
+/// Zur with Grizzly Bears (card 8) under `bears`.
 fn zur_with(murder: bool, bears: Option<u8>) -> Game {
     zur_finding(murder, (PACIFISM, "Pacifism"), bears.as_slice())
 }

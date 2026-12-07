@@ -323,7 +323,7 @@ fn thassa_makes_an_animated_land_unblockable() {
     unblockable(&mut g, &[(colonnade, P1)], crow);
 }
 
-/// Three seats. Seat 1 activates Tawnos's Wand during seat 0's turn at
+/// Seat 1 activates Tawnos's Wand during seat 0's turn at
 /// seat 0's Grizzly Bears, then concedes. The Wand leaves the game with it
 /// (CR 800.4a), but the restriction is not a control effect and stays:
 /// seat 2's Bears cannot block. It ends in cleanup. Cards: 0 seat 0's

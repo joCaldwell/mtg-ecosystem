@@ -788,9 +788,8 @@ fn a_returned_creature_counts_by_its_last_known_characteristics() {
 }
 
 /// CR 608.2c: Landscaper Colos's "on the bottom of their library" is the
-/// library of the target card's owner. With three seats, a card from the
-/// second opponent's graveyard goes to the bottom of that player's library;
-/// the other libraries keep their size.
+/// library of the target card's owner. A card from seat 2's graveyard goes to
+/// the bottom of seat 2's library; every other library keeps its size.
 #[test]
 fn landscaper_colos_puts_the_card_on_the_bottom_of_its_owners_library() {
     for quantum in [1, u64::MAX] {
@@ -818,6 +817,7 @@ fn landscaper_colos_puts_the_card_on_the_bottom_of_its_owners_library() {
         assert_eq!(libraries[&PlayerId(2)].len(), 3);
         assert_eq!(libraries[&PlayerId(0)].len(), 2);
         assert_eq!(libraries[&PlayerId(1)].len(), 2);
+        assert_eq!(libraries[&PlayerId(3)].len(), 2);
     }
 }
 

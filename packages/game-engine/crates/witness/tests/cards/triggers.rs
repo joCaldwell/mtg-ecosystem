@@ -67,7 +67,7 @@ const GRAVE_TITAN: &str = record!("f3abd4d1-a975-4e85-8684-aa0fce029670");
 const ICHOR_WELLSPRING: &str = record!("5b5ef43b-13fd-4461-8d2d-18be65e9a790");
 const IVORY_CRANE_NETSUKE: &str = record!("ab151429-0890-4231-a3a7-34e8455dac70");
 
-/// A two-seat board at `step` whose catalog adds `cards`, each compiled
+/// A four-seat board at `step` whose catalog adds `cards`, each compiled
 /// from frozen source to `Executes` only.
 fn board(cards: &[&str], step: TurnStep) -> Board {
     board_with(compiled(cards, true), step)
@@ -89,7 +89,7 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
         .collect()
 }
 
-/// A two-seat board at `step` whose catalog adds `definitions`.
+/// A four-seat board at `step` whose catalog adds `definitions`.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
     Board::new(catalog_with(definitions), "r4-trigger-witness").step(step)
 }

@@ -129,6 +129,7 @@ fn massacre_wurm_drains_the_controller_of_each_creature_as_it_died() {
     assert_eq!(life_of(&g, 0), START.into());
     assert_eq!(life_of(&g, 1), (START - 2).into());
     assert_eq!(life_of(&g, 2), (START - 4).into());
+    assert_eq!(life_of(&g, 3), START.into());
 }
 
 /// Dalek Drone: "When this creature enters, destroy target creature an
@@ -167,6 +168,7 @@ fn dalek_drone_and_assault_intercessor_drain_the_destroyed_creatures_controller(
     assert_eq!(life_of(&g, 0), START.into());
     assert_eq!(life_of(&g, 1), START.into());
     assert_eq!(life_of(&g, 2), (START - 5).into());
+    assert_eq!(life_of(&g, 3), START.into());
 }
 
 /// Chaos Warp: "The owner of target permanent shuffles it into their

@@ -28,6 +28,8 @@ const ACT_OF_TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
+const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -65,7 +67,7 @@ fn catalog() -> Catalog {
     catalog
 }
 
-/// Seat 0's precombat main phase with two seats. Each entry is (name,
+/// Seat 0's precombat main phase. Each entry is (name,
 /// controller, in hand); object ids follow the order, then `top` (if any)
 /// on top of seat 0's library.
 fn game(cards: &[(&str, u8, bool)], top: Option<&str>) -> Game {
@@ -357,8 +359,8 @@ fn aegis_angels_grant_reaches_a_noncreature_permanent() {
 }
 
 /// CR 611.2a: Lupari Shield (Karvanista's adventure) gives seat 0's
-/// Humans indestructible through seat 1's turn; it ends as seat 0's next
-/// turn begins. Cards: 0 Karvanista, 1-2 Forests, 3 Azure Mage.
+/// Humans indestructible through seats 1, 2 and 3's end steps; it ends as
+/// seat 0's next turn begins. Cards: 0 Karvanista, 1-2 Forests, 3 Azure Mage.
 #[test]
 fn lupari_shield_lasts_until_its_controllers_next_turn() {
     let cards = [
@@ -382,8 +384,10 @@ fn lupari_shield_lasts_until_its_controllers_next_turn() {
             .any(|e| e.duration.until == Until::ControllerNextTurn)
     );
 
-    main_phase(&mut g, P1);
-    assert!(indestructible(&g, mage));
+    for seat in [P1, P2, P3] {
+        at(&mut g, seat, TurnStep::End, &[]);
+        assert!(indestructible(&g, mage));
+    }
     main_phase(&mut g, P0);
     assert!(!indestructible(&g, mage));
 }

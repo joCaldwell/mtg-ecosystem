@@ -454,6 +454,8 @@ fn when_you_do_ends_with_its_controller_leaving_the_game() {
     let (mut g, _target) = lawbringer_paid();
     g.concede(PlayerId(0)).unwrap();
     settle(&mut g);
+    // Play goes on among the other three seats.
+    assert_eq!(g.live_players(), [PlayerId(1), PlayerId(2), PlayerId(3)]);
     assert!(g.state.rules.stack.is_empty());
     let snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
     assert!(
