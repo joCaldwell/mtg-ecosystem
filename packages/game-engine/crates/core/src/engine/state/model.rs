@@ -436,7 +436,10 @@ impl StackInstance {
     /// A triggered ability's intervening-condition bindings (CR 603.4).
     pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
         let StackKind::Triggered {
-            ability, witness, ..
+            ability,
+            witness,
+            binding,
+            ..
         } = &self.kind
         else {
             return None;
@@ -448,6 +451,7 @@ impl StackInstance {
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness,
+            binding,
         })
     }
 }

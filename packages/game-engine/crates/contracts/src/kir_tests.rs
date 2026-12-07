@@ -2505,6 +2505,55 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
     .unwrap();
 }
 
+/// CR 603.4, 603.10a: every event alternative must supply the resolved
+/// departure role, and the predicate reads only the captured characteristics.
+#[test]
+fn intervening_departures_require_a_shared_role_and_captured_characteristics() {
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let leave = EventPattern::LeavesBattlefield {
+        object: Pred::source(),
+        without_dying: true,
+    };
+    let alternatives = EventPattern::AnyOf {
+        first: Box::new(death.clone()),
+        second: Box::new(leave.clone()),
+    };
+    let power = Atom::Power {
+        cmp: Cmp::AtLeast,
+        value: Amount::fixed(3),
+    };
+    let check = |pattern, role, atom| {
+        check_cond(
+            CondSite::Trigger { pattern },
+            &Cond::Satisfies {
+                object: Ref::EventObject { role },
+                filter: Pred(vec![atom]),
+            },
+        )
+    };
+    assert_eq!(check(&death, EventObjectRole::Died, power.clone()), Ok(()));
+    assert_eq!(
+        check(&leave, EventObjectRole::LeftBattlefield, power.clone()),
+        Ok(())
+    );
+    for role in [EventObjectRole::Died, EventObjectRole::LeftBattlefield] {
+        assert!(check(&alternatives, role, power.clone()).is_err());
+    }
+    assert!(check(&death, EventObjectRole::ZoneChangeSuccessor, power.clone()).is_err());
+    assert!(
+        check(
+            &death,
+            EventObjectRole::Died,
+            Atom::AnyOf {
+                alternatives: vec![Pred(vec![power]), Pred(vec![Atom::Attacking])],
+            },
+        )
+        .is_err()
+    );
+}
+
 /// CR 603.4: a battlefield-count clause never names the source itself, at
 /// any depth of alternatives.
 #[test]

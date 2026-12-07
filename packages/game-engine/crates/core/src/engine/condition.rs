@@ -15,7 +15,8 @@
 //! | Static | `static_amount` / `static_count` (type-layer facts) and public life totals |
 //! | Resolution | `control_amount` / `control_objects` (the resolving frame) |
 //! | Entry | `entry_amount` / `entry_count` and public life totals before the move |
-//! | Trigger, activation, mana `Instead` | the current-state reader below, over derived `object_facts` |
+//! | Trigger | the current-state reader and the trigger's frozen departure facts |
+//! | Activation, mana `Instead` | the current-state reader below, over derived `object_facts` |
 //! | Effect (an "as long as" duration) | the same current-state reader, with the effect's source and controller |
 //!
 //! An operand the site can't supply reads as absent. A leaf with an absent
@@ -71,6 +72,7 @@ pub(super) struct TriggerRead<'a> {
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
     pub witness: &'a TriggerEventWitness,
+    pub binding: &'a triggers::EventBinding,
     pub stage: TriggerStage,
 }
 
@@ -300,6 +302,23 @@ impl Walk<'_, '_, '_> {
             } => self
                 .value(&Bound::of_measure(measure), |walk| walk.measured(measure))?
                 .map(|observed| compare(&observed, *cmp, value)),
+            // CR 603.4, 603.10a: both checks read the same occurrence facts.
+            // Restore can verify this leaf exactly, even after history expires.
+            Cond::Satisfies {
+                object: Ref::EventObject { role },
+                filter,
+            } if let CondCtx::Trigger(read) = self.ctx => {
+                let held = read.binding.departure_facts(*role).map(|facts| {
+                    let facts = self.txn.frozen_event_fact(facts);
+                    query::matches_pred(&facts, read.controller, filter) == Tri::Yes
+                });
+                let expected = held.map(flag);
+                let observed = self.value(&Bound::Flag, |_| Ok(expected.clone()))?;
+                if observed != expected {
+                    return Err("condition evidence differs from event departure facts".into());
+                }
+                held
+            }
             Cond::Exists { .. }
             | Cond::Satisfies { .. }
             | Cond::Among { .. }

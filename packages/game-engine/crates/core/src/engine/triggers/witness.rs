@@ -582,6 +582,8 @@ fn collect_trigger_witness_staged(
                     // CR 603.2, 603.4: the condition read as the event occurs:
                     // the occurrence's own condition, read only now, or the
                     // first of an intervening "if"'s two reads.
+                    let mut binding =
+                        EventBinding::from_witness(&matched_witness, observers, &after)?;
                     let condition = choices::match_condition(definition)?;
                     let match_condition = condition
                         .as_ref()
@@ -598,6 +600,7 @@ fn collect_trigger_witness_staged(
                                     controller: you,
                                     source_facts: Some(&source_facts),
                                     witness: &matched_witness,
+                                    binding: &binding,
                                 },
                                 TriggerStage::Match,
                             )
@@ -635,8 +638,6 @@ fn collect_trigger_witness_staged(
                     {
                         return Err("trigger limit already used".into());
                     }
-                    let mut binding =
-                        EventBinding::from_witness(&matched_witness, observers, &after)?;
                     for role in event_object_handle_roles(definition) {
                         let row = binding
                             .objects
