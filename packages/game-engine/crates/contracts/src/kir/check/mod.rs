@@ -264,7 +264,7 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
                     }
                 ) =>
         {
-            query.check_for_candidate()
+            query.check_at(super::HistoryReader::Candidate)
         }
         Atom::AnyOf { alternatives }
             if alternatives.len() >= 2 && alternatives.iter().all(|a| !a.0.is_empty()) =>

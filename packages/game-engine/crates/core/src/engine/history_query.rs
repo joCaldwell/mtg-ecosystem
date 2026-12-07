@@ -1055,7 +1055,7 @@ fn read_history(
     };
 
     let mut total = Quantity::zero();
-    let mut by_player = [0u64; 4];
+    let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
@@ -1074,11 +1074,17 @@ fn read_history(
             HistoryAggregate::Exists {} => return Ok(1.into()),
             HistoryAggregate::Count {} => total.add(&1.into()),
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
-            HistoryAggregate::MaxCountPerPlayer {} => {
-                let count = by_player
+            // CR 119.3, 800.4i: keyed to the player the occurrence belongs
+            // to, live or departed. A life row's player lost or gained it.
+            HistoryAggregate::MaxPerPlayer { field } => {
+                let weight = match field {
+                    Some(field) => record.field(*field)?,
+                    None => 1.into(),
+                };
+                by_player
                     .get_mut(record.player.0 as usize)
-                    .ok_or("invalid history seat")?;
-                *count = count.checked_add(1).ok_or("history count overflow")?;
+                    .ok_or("invalid history seat")?
+                    .add(&weight);
             }
             HistoryAggregate::DistinctDefenders {} => {
                 if let HistoryFact::Declared {
@@ -1094,9 +1100,7 @@ fn read_history(
     }
     Ok(match query.aggregate {
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
-        HistoryAggregate::MaxCountPerPlayer {} => {
-            Quantity::from_u64(by_player.into_iter().max().unwrap_or(0))
-        }
+        HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
 }
@@ -1231,6 +1235,18 @@ fn history_matches(
             !cycled || *actual
         }
         _ => false,
+    }
+}
+
+#[cfg(feature = "testkit")]
+impl Game {
+    /// A history amount as a condition `controller` controls reads it.
+    pub fn read_controller_history(
+        &self,
+        query: &HistoryQuery,
+        controller: PlayerId,
+    ) -> Result<Quantity, String> {
+        self.read_history(query, HistoryContext::for_controller(controller))
     }
 }
 

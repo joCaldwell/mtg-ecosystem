@@ -81,11 +81,16 @@ fn life(
     let player = actor(who).ok_or_else(|| reject("life_change:who"))?;
     let (cmp, value) =
         fixed_comparison(comparison).ok_or_else(|| reject("life_change:comparison"))?;
+    // CR 119.3: "a player" or "an opponent" names one player's total, never
+    // a sum across players. The maximum answers only a positive lower bound.
     let aggregate = match player {
         HistoryPlayer::Controller => HistoryAggregate::Sum {
             field: HistoryField::Amount {},
         },
         _ if (cmp, value) == (Cmp::AtLeast, 1) => HistoryAggregate::Exists {},
+        _ if cmp == Cmp::AtLeast && value > 1 => HistoryAggregate::MaxPerPlayer {
+            field: Some(HistoryField::Amount {}),
+        },
         _ => return Err(reject("life_change:per_player_amount")),
     };
     Ok(Check {
@@ -169,7 +174,7 @@ fn count_occurrences(
         if check.cmp != Cmp::AtLeast || check.value < 1.into() {
             return Err(reject("per_player_count"));
         }
-        check.query.aggregate = HistoryAggregate::MaxCountPerPlayer {};
+        check.query.aggregate = HistoryAggregate::MaxPerPlayer { field: None };
     }
     Ok(check)
 }
@@ -435,7 +440,10 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
             if matches!(who.as_ref(), PlayerRef::APlayer(_))
                 && matches!(comparison.op, ast::ComparisonOp::Ge | ast::ComparisonOp::Gt) =>
         {
-            (HistoryPlayer::Any, HistoryAggregate::MaxCountPerPlayer {})
+            (
+                HistoryPlayer::Any,
+                HistoryAggregate::MaxPerPlayer { field: None },
+            )
         }
         _ => return None,
     };

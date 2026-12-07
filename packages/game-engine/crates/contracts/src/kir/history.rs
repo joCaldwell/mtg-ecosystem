@@ -127,9 +127,31 @@ pub enum HistoryPhase {
 pub enum HistoryAggregate {
     Exists {},
     Count {},
-    Sum { field: HistoryField },
+    Sum {
+        field: HistoryField,
+    },
     DistinctDefenders {},
-    MaxCountPerPlayer {},
+    /// CR 119.3, 800.4i: the greatest total over the players the occurrences
+    /// are keyed to, departed players included. With no field each matched
+    /// occurrence weighs one; with a field it weighs that recorded value.
+    MaxPerPlayer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<HistoryField>,
+    },
+}
+
+/// The reader a query is checked for. A form is admitted only where a
+/// whole card witnesses its reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryReader {
+    /// Effect amounts and predicate atoms.
+    Shared,
+    /// A predicate atom bound to one candidate.
+    Candidate,
+    /// An intervening or triggered condition (CR 603.4).
+    Trigger,
+    /// An activation restriction (CR 602.5).
+    Activation,
 }
 
 #[derive(
@@ -304,14 +326,11 @@ impl HistoryQuery {
     /// readable in the selected window. Callers additionally prove their
     /// context supplies any required anchors and reference bindings.
     pub fn check(&self) -> Result<(), KirError> {
-        self.check_in(false)
+        self.check_at(HistoryReader::Shared)
     }
 
-    pub(super) fn check_for_candidate(&self) -> Result<(), KirError> {
-        self.check_in(true)
-    }
-
-    fn check_in(&self, binds_candidate: bool) -> Result<(), KirError> {
+    pub fn check_at(&self, reader: HistoryReader) -> Result<(), KirError> {
+        let binds_candidate = reader == HistoryReader::Candidate;
         use HistoryAggregate::*;
         use HistoryEvent::*;
         use HistoryWindow::*;
@@ -334,7 +353,7 @@ impl HistoryQuery {
                     ..
                 },
             )
-            | (MaxCountPerPlayer {}, _)
+            | (MaxPerPlayer { field: None }, _)
             | (
                 Sum {
                     field: HistoryField::Amount {},
@@ -348,6 +367,23 @@ impl HistoryQuery {
                 Cast { .. },
             ) if self.window != CastInProgress
                 || matches!(self.aggregate, Count {} | Exists {}) => {}
+            // CR 119.3: one player's settled life change, in points. Only a
+            // trigger condition's reader is witnessed for it.
+            (
+                MaxPerPlayer {
+                    field: Some(HistoryField::Amount {}),
+                },
+                Life { .. },
+            ) if self.window != CastInProgress => {
+                if reader != HistoryReader::Trigger {
+                    return Err(error(
+                        "weighted per-player maximum is read only by a trigger",
+                    ));
+                }
+            }
+            (MaxPerPlayer { field: Some(_) }, _) => {
+                return Err(error("per-player maximum weighs only life amounts"));
+            }
             _ => return Err(error("aggregate field is unavailable for occurrence")),
         }
         let appearance = match &self.event {
