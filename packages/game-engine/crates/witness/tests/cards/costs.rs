@@ -32,6 +32,7 @@ mod chosen_counter_removal;
 mod chosen_objects;
 mod conditional_modes;
 mod counter_placement;
+pub(crate) use counter_placement::add_creature_counter_replacement;
 mod disturb_restore;
 mod funding_projection;
 mod graveyard_and_target_costs;

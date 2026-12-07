@@ -483,7 +483,9 @@ fn validate_trigger_branch(
                             && (change.current > change.previous || controller == holder.controller))
                 && !change.previous.is_negative()
                 && !change.current.is_negative()
-                && change.placed_by.is_none_or(|player| player.0 < 4)
+                && (change.current > change.previous) != change.placed_by.is_empty()
+                && change.placed_by.is_sorted_by(|left, right| left < right)
+                && change.placed_by.iter().all(|player| player.0 < 4)
                 // A counter stack's timestamp is an object timestamp,
                 // issued by the timestamp clock, not a batch ID.
                 && change
@@ -1293,7 +1295,7 @@ fn check_trigger_occurrence(
             member.occurrence == *id
                 && id.batch < txn.state.rules.next_batch_id
                 && (change.current <= change.previous
-                    || change.placed_by.is_some_and(|player| {
+                    || change.placed_by.iter().copied().any(|player| {
                         txn.history_member_matches(member, player, |fact| {
                             matches!(fact, HistoryFact::CountersPlaced {
                                 change: recorded, holder: Some(facts), ..

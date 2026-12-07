@@ -297,6 +297,8 @@ const TABLE: &[(&str, KeywordAbility)] = &[
     ("haste", KeywordAbility::Haste),
     ("lifelink", KeywordAbility::Lifelink),
     ("deathtouch", KeywordAbility::Deathtouch),
+    ("wither", KeywordAbility::Wither),
+    ("infect", KeywordAbility::Infect),
     ("indestructible", KeywordAbility::Indestructible),
     // CR 702.13, 702.28, 702.31, 702.36, 702.118: evasion abilities.
     ("intimidate", KeywordAbility::Intimidate),

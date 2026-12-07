@@ -160,6 +160,7 @@ pub(super) enum QuantityMember<'a> {
         creature: bool,
         counter: &'a CounterKind,
         shown: Option<ObjectId>,
+        damage_source: Option<ObjectId>,
     },
     /// CR 111.1: the tokens one event creates under `controller`'s control.
     Tokens {
@@ -190,6 +191,8 @@ pub enum ReplacementChoice {
     Order {
         counter: CounterKind,
         amount: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        damage_source: Option<ObjectId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         applied: Vec<ReplacementKey>,
         offered: Vec<ReplacementKey>,
@@ -542,6 +545,8 @@ fn replace_quantity(
     if *original > Quantity::zero() {
         let rules = txn.live_quantity_rules()?;
         loop {
+            // CR 614.16: an effect-only rule can apply after another
+            // replacement puts counters, even if the original event wasn't an effect.
             let effect = produced_by_effect || !applied.is_empty();
             let eligible = rules.iter().filter(|rule| applies(rule, &member, effect));
             let chosen = next_replacement(
@@ -560,6 +565,7 @@ fn replace_quantity(
                         controller,
                         counter,
                         shown,
+                        damage_source,
                         ..
                     } = member
                     else {
@@ -572,6 +578,7 @@ fn replace_quantity(
                         choice: ReplacementChoice::Order {
                             counter: counter.clone(),
                             amount: amount.clone(),
+                            damage_source,
                             applied: applied.clone(),
                             offered: eligible.iter().map(|rule| rule.key).collect(),
                         },
@@ -1089,6 +1096,22 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
         )
     {
         return Err("replacement order resume is not the top frame".into());
+    }
+    let mut requests = Vec::with_capacity(order.answers.len() + 1);
+    for request in order
+        .request
+        .iter()
+        .chain(order.answers.iter().map(|answer| &answer.request))
+    {
+        if matches!(
+            &request.choice,
+            ReplacementChoice::Order { counter, damage_source: Some(_), .. }
+                if *counter != CounterKind::MinusOneMinusOne
+        ) || requests.contains(&request)
+        {
+            return Err("invalid or duplicate replacement request".into());
+        }
+        requests.push(request);
     }
     if let Some(request) = &order.request {
         let rules = txn.live_quantity_rules()?;

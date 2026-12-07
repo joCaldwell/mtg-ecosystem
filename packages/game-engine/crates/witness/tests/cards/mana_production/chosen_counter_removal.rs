@@ -335,7 +335,7 @@ fn fountain_zero_and_positive_mana_at_priority() {
             assert_eq!(change.counter, storage());
             assert_eq!(change.previous, balance.into());
             assert_eq!(change.current, (balance - count).into());
-            assert!(change.placed_by.is_none());
+            assert!(change.placed_by.is_empty());
         }
         assert_recoverable((&game).into());
     }

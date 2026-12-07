@@ -39,16 +39,53 @@ impl CounterPlacementTransaction {
         !self.players.is_empty()
     }
 }
+
+pub(super) struct SettledCounterPlacement {
+    pub placer: Option<PlayerId>,
+    pub application: replacement::QuantityApplication,
+}
+
 impl RulesTxn {
     #[inline]
-    pub(super) fn settle_counter_placement(
+    pub(super) fn place_counters(
         &mut self,
         object: ObjectId,
         counters: &[CounterAmount],
         effect: bool,
         prior: Option<&RulesTxn>,
     ) -> Result<(), String> {
-        settle_counter_placement(self, object, counters, effect, prior)
+        place_counters(self, object, counters, effect, prior)
+    }
+
+    #[inline]
+    pub(super) fn settle_counter_placement(
+        &mut self,
+        object: ObjectId,
+        placements: Vec<SettledCounterPlacement>,
+        prior: Option<&RulesTxn>,
+    ) -> Result<(), String> {
+        settle_counter_placement(self, object, placements, prior)
+    }
+
+    #[inline]
+    pub(super) fn counter_placement_application(
+        &self,
+        object: ObjectId,
+        counter: &CounterAmount,
+        effect: bool,
+        damage_source: Option<ObjectId>,
+    ) -> Result<replacement::QuantityApplication, RuleError> {
+        counter_placement_application(self, object, counter, effect, damage_source)
+    }
+
+    #[inline]
+    pub(super) fn settle_player_counter_placement(
+        &mut self,
+        player: PlayerId,
+        poison: &Quantity,
+        energy: &Quantity,
+    ) -> Result<(), String> {
+        settle_player_counter_placement(self, player, poison, energy)
     }
 
     /// CR 122.6: an evaluated kernel step's placement, which resumes `kernel`.
@@ -273,11 +310,7 @@ impl RulesTxn {
     }
 }
 
-#[inline]
-/// CR 107.1b, 118.11, 613.7c, 614.16: costs and effects propose positive
-/// quantities. A replacement can leave zero without changing any counter
-/// balance or timestamp, and the payment still retains its evidence.
-fn settle_counter_placement(
+fn place_counters(
     txn: &mut RulesTxn,
     object: ObjectId,
     counters: &[CounterAmount],
@@ -293,25 +326,67 @@ fn settle_counter_placement(
     {
         return Err("invalid counter placement".into());
     }
-    let controller = prior.unwrap_or(txn).current(object)?.controller;
-    let creature = prior.unwrap_or(txn).is_battlefield_creature(object)?;
-    let mut placed = Vec::with_capacity(counters.len());
-    for row in counters {
-        let application = prior.unwrap_or(txn).replace_quantity(
-            replacement::QuantityMember::Counters {
-                holder: object,
-                controller,
-                creature,
-                counter: &row.counter,
-                shown: Some(object),
-            },
-            &row.amount,
-            effect,
-        );
-        placed.push(txn.defer_replacement(application)?);
+    let mut placements = Vec::with_capacity(counters.len());
+    for counter in counters {
+        let application = prior
+            .unwrap_or(txn)
+            .counter_placement_application(object, counter, effect, None);
+        placements.push(SettledCounterPlacement {
+            placer: None,
+            application: txn.defer_replacement(application)?,
+        });
     }
-    let timestamp = if counters.iter().zip(&placed).any(|(row, application)| {
-        row.counter != CounterKind::Loyalty && application.amount > Quantity::zero()
+    txn.settle_counter_placement(object, placements, prior)
+}
+
+fn counter_placement_application(
+    txn: &RulesTxn,
+    object: ObjectId,
+    counter: &CounterAmount,
+    effect: bool,
+    damage_source: Option<ObjectId>,
+) -> Result<replacement::QuantityApplication, RuleError> {
+    let controller = txn.current(object)?.controller;
+    txn.replace_quantity(
+        replacement::QuantityMember::Counters {
+            holder: object,
+            controller,
+            creature: txn.is_battlefield_creature(object)?,
+            counter: &counter.counter,
+            shown: Some(object),
+            damage_source,
+        },
+        &counter.amount,
+        effect,
+    )
+}
+
+/// CR 107.1b, 118.11, 613.7c, 614.16: a zeroed placement leaves the
+/// balance and timestamp alone and still retains its replacement evidence.
+fn settle_counter_placement(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    placements: Vec<SettledCounterPlacement>,
+    prior: Option<&RulesTxn>,
+) -> Result<(), String> {
+    if !txn.current(object)?.present_on_battlefield()
+        || placements.is_empty()
+        || placements.iter().any(|row| {
+            let application = &row.application;
+            application.holder != Some(object)
+                || application.counter.is_none()
+                || application.original <= Quantity::zero()
+                || application.amount.is_negative()
+        })
+        || !placements
+            .iter()
+            .is_sorted_by_key(|row| (&row.application.counter, row.placer))
+    {
+        return Err("invalid counter placement".into());
+    }
+    let timestamp = if placements.iter().any(|row| {
+        row.application.counter != Some(CounterKind::Loyalty)
+            && row.application.amount > Quantity::zero()
     }) {
         txn.allocate_timestamp(prior)?
     } else {
@@ -322,12 +397,31 @@ fn settle_counter_placement(
         .objects
         .get_mut(&object.card)
         .ok_or("missing counter recipient")?;
-    for (row, application) in counters.iter().zip(&placed) {
-        recipient.add_counters(&row.counter, &application.amount, timestamp);
+    for row in &placements {
+        let application = &row.application;
+        let counter = application.counter.as_ref().ok_or("missing counter kind")?;
+        recipient.add_counters(counter, &application.amount, timestamp);
     }
-    for application in placed {
-        txn.record_quantity(application);
+    for row in placements {
+        txn.record_quantity(row.application);
     }
+    Ok(())
+}
+
+/// CR 120.3b, 122.1, 800.4a: the current player-counter vocabulary has no
+/// player placement replacements. Both procedures settle on a live seat.
+fn settle_player_counter_placement(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    poison: &Quantity,
+    energy: &Quantity,
+) -> Result<(), String> {
+    if !txn.is_live(player) || poison.is_negative() || energy.is_negative() {
+        return Err("invalid player counter placement".into());
+    }
+    let recipient = &mut txn.rules_mut().players[player.0 as usize];
+    recipient.poison_counters.add(poison);
+    recipient.energy_counters.add(energy);
     Ok(())
 }
 

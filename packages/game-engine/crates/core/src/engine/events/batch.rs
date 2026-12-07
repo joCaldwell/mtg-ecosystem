@@ -464,9 +464,7 @@ fn facts(
                 if let ProposedEvent::Damage { group } = event {
                     for d in &group.entries {
                         let appearance = txn.damage_source_appearance(d)?;
-                        if appearance.keywords.contains(&KeywordAbility::Lifelink)
-                            && txn.is_live(appearance.controller)
-                        {
+                        if txn.is_live(appearance.controller) {
                             players.insert(appearance.controller);
                         }
                         // Consumed damage-time properties remain distinct
@@ -1466,22 +1464,25 @@ fn apply_leaf(
             ActivatedAbilityIdentity::Granted { .. } => false,
         };
     }
-    let mut quantities = std::mem::take(&mut txn.quantity_log);
+    let quantities = std::mem::take(&mut txn.quantity_log);
     let id = OccurrenceId {
         batch,
         path: path.to_vec(),
     };
-    let counter_changes =
-        txn.committed_counter_changes(prior, &id, cause, proposed, &actual, &quantities)?;
-    quantities.retain(|row| !row.applied.is_empty());
-    out.push(OccurrenceResult {
+    let mut occurrence = OccurrenceResult {
         id,
         before,
         proposed: proposed.clone(),
         actual,
-        counter_changes,
+        counter_changes: vec![],
         quantities,
-    });
+    };
+    occurrence.counter_changes = txn.committed_counter_changes(prior, cause, &occurrence)?;
+    let damage = occurrence.actual.damage.is_some();
+    occurrence
+        .quantities
+        .retain(|row| !row.applied.is_empty() || (damage && row.counter.is_some()));
+    out.push(occurrence);
     Ok(())
 }
 
