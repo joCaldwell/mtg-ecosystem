@@ -173,26 +173,26 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
     definition
 }
 
-fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> Definition {
-    let mut d = source.clone();
-    d.back_face = None;
-    d.layout = FaceLayout::Single;
-    d.oracle_id = format!("token:{}", id.0);
-    d.name = format!("{} Token", token.subtypes.join(" "));
-    d.characteristics = token.characteristics();
-    d.intrinsic_zone = None;
-    d.spell = None;
-    d.alternative_spell = None;
-    d.modal_spell = None;
-    d.activated.clear();
-    d.mana_abilities.clear();
-    d.triggered.clear();
-    d.static_abilities.clear();
-    d.keywords = token.keywords.clone();
-    d.capabilities.clear();
-    // Provenance names the creating instruction's source. This definition is
-    // never exported as source IR, admitted to a catalog, or made castable.
-    d
+/// CR 111.1, 707.2: whether a program printed on the creator card, on either
+/// face, satisfies `holds`. The read is card-level and fixed: the creator's
+/// current face, zone and face-down status never change the answer
+/// (CR 708.2a, 712.18), and a creator that has left is not read by its id.
+/// A token creator's card is its kept identity definition.
+fn creator_program_holds(
+    txn: &RulesTxn,
+    creator: ObjectId,
+    holds: &mut dyn FnMut(&SpellProgram) -> bool,
+) -> Result<bool, String> {
+    let definition = txn.definition(creator.card)?;
+    Ok([CardFace::Front, CardFace::Back]
+        .into_iter()
+        .filter_map(|face| definition.face(face))
+        .flat_map(|face| {
+            face.spell_programs()
+                .chain(face.triggered.iter().flat_map(|a| a.programs()))
+                .chain(face.activated.iter().flat_map(|a| a.programs()))
+        })
+        .any(holds))
 }
 impl RulesTxn {
     /// CR 707.8a: a token enters front face up, unless it copies a two-faced
@@ -826,21 +826,18 @@ fn apply_token_creation(
 
     // CR 707.2, 707.8a, 708.2: a copy takes its original's copiable values
     // and enters with the same face up, or face up with the face-down values
-    // of a face-down original; any other token is face up on its front.
+    // of a face-down original. Any other token is face up on its front and
+    // has only its recipe's values (CR 111.3-4), so its creator is not read.
     let (base, face, original_face_down) = match original {
         Some(original) => {
             let values = txn.copiable_values(CopiableView::Live(original))?;
             (
-                values.definition.clone(),
+                Some(values.definition.clone()),
                 values.face,
                 txn.current(original)?.face_down,
             )
         }
-        None => (
-            txn.copiable_definition(source)?.clone(),
-            CardFace::Front,
-            false,
-        ),
+        None => (None, CardFace::Front, false),
     };
     let mut objects = Vec::new();
     let mut paying = Quantity::zero();
@@ -852,12 +849,12 @@ fn apply_token_creation(
                     original: *original,
                     original_face_down,
                 },
-                token_copy_definition(&base, card),
+                token_copy_definition(base.as_ref().ok_or("token copy has no original")?, card),
             ),
             TokenCreationSpec::Recipe { token } => match token.as_ref() {
                 TokenSpec::Creature { spec } => (
                     TokenTemplate::Created(spec.clone()),
-                    token_definition(&base, card, spec),
+                    spec.definition(format!("token:{}", card.0)),
                 ),
                 TokenSpec::Predefined { kind } => (
                     TokenTemplate::Predefined { kind: *kind },
@@ -979,18 +976,14 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             }
             Ok(false)
         };
-        let expected_for = |source: &Definition| -> Result<Definition, String> {
+        let expected = || -> Result<Definition, String> {
             if let Some(recipe) = &recipe {
                 let creates = |program: &SpellProgram| {
                     origin.is_some_and(|origin| matches_origin_recipe(program, origin, recipe))
                 };
                 // CR 111.1: the source may be a spell, an activation, or a
                 // triggered ability (including a quoted or resolving trigger).
-                if !source
-                    .spell_programs()
-                    .chain(source.triggered.iter().flat_map(|a| a.programs()))
-                    .chain(source.activated.iter().flat_map(|a| a.programs()))
-                    .any(creates)
+                if !creator_program_holds(txn, t.source, &mut |program| creates(program))?
                     && !txn.resolution_trigger_created_token(t.source, origin, recipe)?
                     && !granted_creates(&creates)?
                 {
@@ -1000,7 +993,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             Ok(match &t.spec {
                 TokenTemplate::Created(spec) => {
                     spec.validate()?;
-                    token_definition(source, *id, spec)
+                    spec.definition(format!("token:{}", id.0))
                 }
                 TokenTemplate::Predefined { kind } => kind.definition(format!("token:{}", id.0)),
                 TokenTemplate::TokenCopy {
@@ -1037,27 +1030,11 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     if !provenance
                         || txn.state.rules.tokens.contains_key(&t.source.card)
                             && t.source.card.0 >= id.0
-                        || !source
-                            .spell_programs()
-                            .chain(
-                                source
-                                    .triggered
-                                    .iter()
-                                    .flat_map(|ability| ability.programs()),
+                        || !creator_program_holds(txn, t.source, &mut |program| {
+                            program.instructions.iter().any(
+                                |Instruction::Kernel { node, .. }| node.any_verb(&mut copies_token),
                             )
-                            .chain(
-                                source
-                                    .activated
-                                    .iter()
-                                    .flat_map(|ability| ability.programs()),
-                            )
-                            .any(|program| {
-                                program.instructions.iter().any(
-                                    |Instruction::Kernel { node, .. }| {
-                                        node.any_verb(&mut copies_token)
-                                    },
-                                )
-                            })
+                        })?
                     {
                         return Err("snapshot token copy provenance invariant".into());
                     }
@@ -1127,25 +1104,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 }
             })
         };
-        // CR 712.18: a transforming creator may have turned over since it
-        // created the token; either face's program may be its recipe.
-        let creator = txn.definition(t.source.card)?;
-        let faces: Vec<&Definition> = if creator.transforms() {
-            [CardFace::Front, CardFace::Back]
-                .into_iter()
-                .filter_map(|face| creator.face(face))
-                .collect()
-        } else {
-            vec![txn.copiable_definition(t.source)?]
-        };
-        let mut expected = Err(String::from("snapshot token has no creating face"));
-        for source in faces {
-            expected = expected_for(source);
-            if expected.as_ref().is_ok_and(|e| *e == t.definition) {
-                break;
-            }
-        }
-        let expected = expected?;
+        let expected = expected()?;
         if t.definition != expected
             || txn
                 .state
