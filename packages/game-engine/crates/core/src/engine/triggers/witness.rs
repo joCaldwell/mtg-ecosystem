@@ -463,6 +463,12 @@ fn collect_trigger_witness_staged(
                     && observers.is_live(object.controller)
                 {
                     let mut matched_witness = entry_witness.unwrap_or_else(|| witness.clone());
+                    if pattern.matches_each_counter_placed()
+                        && let TriggerEventWitness::CounterChanged { ordinal, .. } =
+                            &mut matched_witness
+                    {
+                        *ordinal = Some(0);
+                    }
                     if let TriggerEventWitness::CardDrawn {
                         controller_at_match,
                         ..
@@ -625,6 +631,21 @@ fn collect_trigger_witness_staged(
                             continue;
                         }
                     }
+                    // CR 603.2c: the placement has one occurrence per
+                    // settled counter. A once-per-turn ability uses only one.
+                    let mut copies = 1;
+                    if let TriggerEventWitness::CounterChanged {
+                        ordinal: Some(_),
+                        change,
+                        ..
+                    } = &matched_witness
+                        && use_key.is_none()
+                    {
+                        let requested = change.delta().to_usize().unwrap_or(usize::MAX);
+                        txn.preflight_trigger_emission(requested)?;
+                        copies = u32::try_from(requested)
+                            .map_err(|_| "counter trigger count outside stack capacity")?;
+                    }
                     if let (Some(context), Some(key)) = (&mut before, member_key) {
                         context.seen.insert(key);
                     }
@@ -647,15 +668,36 @@ fn collect_trigger_witness_staged(
                         .granted()
                         .map(|grant| observers.object_before(grant.grantor))
                         .transpose()?;
-                    txn.enqueue_trigger(
-                        ability,
-                        source_facts.controller,
-                        Some(source_facts),
-                        grantor,
-                        death_controller,
-                        match_condition,
-                        (event.clone(), matched_witness, binding),
-                    )?;
+                    let rows = std::iter::repeat_n(
+                        (
+                            source_facts,
+                            grantor,
+                            match_condition,
+                            matched_witness,
+                            binding,
+                        ),
+                        copies as usize,
+                    );
+                    for (index, (source_facts, grantor, match_condition, mut witness, binding)) in
+                        (0..copies).zip(rows)
+                    {
+                        if let TriggerEventWitness::CounterChanged {
+                            ordinal: Some(ordinal),
+                            ..
+                        } = &mut witness
+                        {
+                            *ordinal = index;
+                        }
+                        txn.enqueue_trigger(
+                            ability,
+                            source_facts.controller,
+                            Some(source_facts),
+                            grantor,
+                            death_controller,
+                            match_condition,
+                            (event.clone(), witness, binding),
+                        )?;
+                    }
 
                     // A single witness can satisfy multiple alternatives (CR 603.2c).
                     break;

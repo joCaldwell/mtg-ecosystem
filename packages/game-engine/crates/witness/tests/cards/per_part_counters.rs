@@ -107,6 +107,7 @@ fn watched(kinds: &[CounterKind], cards: &[(&str, Zone)]) -> Game {
             object: Pred::default(),
             counter: kind.clone(),
             placer: Some(PlayerExpr::you(Context::Triggered)),
+            per_counter: false,
         });
         watch.triggered.push(trigger);
     }

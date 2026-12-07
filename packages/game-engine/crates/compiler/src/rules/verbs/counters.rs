@@ -108,8 +108,8 @@ pub(super) fn player(
     }))
 }
 
-/// CR 122.1, 609.3: remove a fixed number of named counters from the exact
-/// source, or one lore counter from an announced permanent.
+/// CR 122.1, 609.3: remove a fixed number of counters from an announced
+/// permanent, or named counters from the exact source.
 pub(super) fn remove(
     cx: &mut StepCx<'_>,
     from: &ast::ObjectRef,
@@ -131,7 +131,7 @@ pub(super) fn remove(
         && crate::references::names_source(from)
     {
         kir::Ref::Source
-    } else if counter == kir::CounterKind::Lore && amount == Quantity::from(1) {
+    } else if matches!(from, ast::ObjectRef::Target(_)) {
         let slot = bind_printed_target(cx.program, cx.slots, from, TargetRequirement::Permanent)?;
         kir::Ref::Target { slot }
     } else {

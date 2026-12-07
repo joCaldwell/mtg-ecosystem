@@ -27,6 +27,7 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
         object: Pred::default(),
         counter: CounterKind::Loyalty,
         placer: Some(PlayerExpr::you(Context::Triggered)),
+        per_counter: false,
     };
     assert!(placement.supplies_amount(EventAmountRole::Occurrence));
     let mixed = pair(placement, entry.clone());
