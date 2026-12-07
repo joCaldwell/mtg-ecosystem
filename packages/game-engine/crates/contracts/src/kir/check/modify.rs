@@ -155,8 +155,12 @@ impl Walk<'_, '_> {
         {
             return unaudited("gain control recipient");
         }
-        self.audit_continuous_objects(what)?;
-        Ok(())
+        // CR 603.7c, 611.2c: a delayed ability can fix control on the
+        // battlefield incarnation proved by its creator's event.
+        match what {
+            SetExpr::Captured {} => self.audit_control_set(what),
+            _ => self.audit_continuous_objects(what),
+        }
     }
 
     /// CR 611.2c-d, 613.1d-f, 613.4b: fixed values a resolving effect

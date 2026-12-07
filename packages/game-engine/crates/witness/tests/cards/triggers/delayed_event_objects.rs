@@ -2,7 +2,10 @@
 //! keeps the incarnation named by the creator's event.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{self, EventObjectRole, Node, SetExpr, Verb};
+use mtg_contracts::Capability;
+use mtg_contracts::kir::{
+    self, Change, DamageTo, Domain, EventObjectRole, Node, PlayerExpr, Ref, SetExpr, Until, Verb,
+};
 use serde_json::{Value, json};
 
 const SERPENTINE: &str = record!("bf0f3d2a-6b6a-4822-888d-1d897a8b5aea");
@@ -16,6 +19,9 @@ const BLINK: &str = record!("a3ec6b5d-08ec-4ae0-b1db-c4b87a1849c7");
 const ENTITY: &str = record!("17e905ca-c0bd-473d-95a7-e180ba5fea43");
 const SONG: &str = record!("7c3944fa-7c86-4979-85a9-86196aa94594");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
+const OGRE: &str = record!("473c9f27-2091-4d87-b279-64b3662c9af8");
+const ENTRANCER: &str = record!("50c8c7e2-1b45-44b2-a50b-3b514d4c4c42");
+const ORRERY: &str = record!("60d640a4-032b-4279-ac75-8f200ca776fb");
 
 #[test]
 fn delayed_event_roles_lower_from_whole_cards_and_require_intrinsic_battlefield_proof() {
@@ -161,6 +167,353 @@ fn assert_followup(g: &Game, source: ObjectId) {
             ..
         }
     ));
+}
+
+#[test]
+fn delayed_event_damage_admits_a_directed_hit_to_the_bound_capture() {
+    let ogre = compiled(&[OGRE], true).pop().unwrap();
+    let [ability] = ogre.triggered.as_slice() else {
+        panic!("expected one printed trigger");
+    };
+    let [Instruction::Kernel { node, .. }] = ability.program.instructions.as_slice() else {
+        panic!("expected one creator instruction");
+    };
+    let Node::Delayed {
+        capture_event_object: Some(EventObjectRole::CombatCounterpart),
+        program,
+        ..
+    } = node
+    else {
+        panic!("expected a delayed capture of the combat counterpart");
+    };
+    let [Instruction::Kernel { node: body, .. }] = program.instructions.as_slice() else {
+        panic!("expected one delayed instruction");
+    };
+    let Node::ForEach {
+        var,
+        over: Domain::Objects {
+            set: SetExpr::Captured {},
+        },
+        body,
+    } = body
+    else {
+        panic!("expected a loop over the captured object");
+    };
+    let Some(Verb::Damage {
+        source: Ref::Source,
+        hits,
+    }) = body.verb()
+    else {
+        panic!("expected damage from the creating ability's source");
+    };
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        hits[0].to,
+        [DamageTo::Ref {
+            who: Ref::BoundVar { id: *var },
+        }]
+    );
+    assert_eq!(hits[0].amount.as_fixed(), Some(&1.into()));
+    let env = kir::Env {
+        context: kir::Context::Triggered,
+        source_zone: FunctioningZone::Battlefield,
+        in_combat: ability.condition.only_in_combat(),
+        granted: false,
+        targets: &[],
+        event: Some(&ability.condition),
+        announced_x: false,
+        single_cost_object: false,
+        chosen_counter_removal: false,
+    };
+    let capabilities = kir::check(node, &env).unwrap().capabilities;
+    assert!(capabilities.contains(&Capability::NoncombatDamageV1));
+    assert!(!capabilities.contains(&Capability::BoardWipesV1));
+
+    let mut wrong = node.clone();
+    let Node::Delayed { program, .. } = &mut wrong else {
+        unreachable!()
+    };
+    let [
+        Instruction::Kernel {
+            node: Node::ForEach { body, .. },
+            ..
+        },
+    ] = program.instructions.as_mut_slice()
+    else {
+        unreachable!()
+    };
+    let Node::Do(Verb::Damage { hits, .. }) = body.as_mut() else {
+        unreachable!()
+    };
+    hits[0].to = vec![DamageTo::Ref { who: Ref::Source }];
+    assert_eq!(
+        kir::check(&wrong, &env).unwrap_err(),
+        kir::KirError::Unaudited("delayed event capture body".into())
+    );
+}
+
+// CR 120.1, 400.7, 603.7c/e, 608.2h: the departed Ogre deals the hit
+// only if the captured incarnation is still a legal damage recipient.
+#[test]
+fn a_departed_ogre_damages_only_its_live_damage_eligible_counterpart() {
+    for (ogre_seat, response) in [
+        (0, None),
+        (1, None),
+        (0, Some(("Momentary Blink", &[5, 6][..]))),
+        (0, Some(("Song of the Dryads", &[5, 6, 7][..]))),
+    ] {
+        let recipient_seat = 1 - ogre_seat;
+        let mut board = board_with(
+            compiled(&[OGRE, BLINK, SONG, ORRERY], false),
+            TurnStep::PrecombatMain,
+        )
+        .permanent_or_hand("Sawtooth Ogre", ogre_seat, ogre_seat, false)
+        .permanent_or_hand("Colossal Dreadmaw", recipient_seat, recipient_seat, false)
+        .permanent_or_hand("Colossal Dreadmaw", 2, 2, false);
+        if let Some((name, _)) = response {
+            board = board
+                .permanent_or_hand(name, recipient_seat, recipient_seat, true)
+                .permanent_or_hand("Vedalken Orrery", recipient_seat, recipient_seat, false)
+                .permanent_or_hand("Plains", recipient_seat, recipient_seat, false)
+                .permanent_or_hand("Forest", recipient_seat, recipient_seat, false)
+                .permanent_or_hand("Forest", recipient_seat, recipient_seat, false);
+        }
+        let mut g = Game::new(prepare(board));
+        let ogre = Driver::object(&g, 0);
+        let counterpart = Driver::object(&g, 1);
+        let decoy = Driver::object(&g, 2);
+        if ogre_seat == 0 {
+            block(&mut g, ogre, counterpart);
+        } else {
+            block(&mut g, counterpart, ogre);
+        }
+        assert_eq!(g.top().unwrap().source, Some(ogre));
+        g = checkpoint(&g);
+        settle(&mut g);
+        assert_eq!(captured(&g), [counterpart]);
+        g = checkpoint(&g);
+        if ogre_seat == 1 {
+            drive(&mut g, &[], |g| {
+                matches!(g.next_test_decision().reason,
+                    Reason::CombatDamage { source, .. } if source == counterpart)
+            });
+            let decision = Driver::request(&mut g, u64::MAX);
+            assert_eq!(
+                decision.candidates,
+                [
+                    Candidate::Object { object: ogre },
+                    Candidate::Player {
+                        player: PlayerId(1)
+                    }
+                ]
+            );
+            g.respond(
+                decision.player,
+                decision.id,
+                Answer::Distribute {
+                    amounts: vec![6.into(), 0.into()],
+                },
+            )
+            .unwrap();
+        }
+        drive(&mut g, &[], triggered);
+        assert_followup(&g, ogre);
+        assert_eq!(g.top().unwrap().controller, PlayerId(ogre_seat));
+        assert!(g.current(ogre).is_err());
+        assert_eq!(
+            g.zone(Driver::object(&g, 0)),
+            Some(Zone::Graveyard {
+                owner: PlayerId(ogre_seat),
+            })
+        );
+        assert_eq!(g.current(counterpart).unwrap().marked_damage, 3.into());
+        g = checkpoint(&g);
+        if let Some((name, lands)) = response {
+            cast_at(&mut g, recipient_seat, 3, &[counterpart], lands);
+            let current = Driver::object(&g, 1);
+            if name == "Momentary Blink" {
+                assert_ne!(current, counterpart);
+            } else {
+                assert_eq!(current, counterpart);
+                let changed = g.characteristics(current).unwrap();
+                assert!(changed.has_type(CardKind::Land));
+                assert!(!changed.has_type(CardKind::Creature));
+            }
+            assert_followup(&g, ogre);
+            g = checkpoint(&g);
+        }
+        let groups_before = g
+            .trace()
+            .occurrences()
+            .filter(|row| row.actual.damage.is_some())
+            .count();
+        settle(&mut g);
+        let hits: Vec<_> = g
+            .trace()
+            .occurrences()
+            .filter_map(|row| row.actual.damage.as_ref())
+            .skip(groups_before)
+            .flat_map(|damage| &damage.hits)
+            .collect();
+        if response.is_none() {
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].source.object, ogre);
+            assert_eq!(hits[0].source.zone, Zone::Battlefield);
+            assert_eq!(hits[0].controller, PlayerId(ogre_seat));
+            assert_eq!(hits[0].amount, 1.into());
+            assert_eq!(
+                hits[0].recipient,
+                DamageRecipient::Permanent {
+                    object: counterpart
+                }
+            );
+            assert_eq!(g.current(counterpart).unwrap().marked_damage, 4.into());
+        } else {
+            assert!(hits.is_empty());
+        }
+        assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Battlefield));
+        assert_eq!(g.current(decoy).unwrap().marked_damage, 0.into());
+        assert_recoverable((&g).into());
+    }
+}
+
+#[test]
+fn delayed_event_control_uses_the_captured_blocker_and_the_normal_control_audit() {
+    let entrancer = compiled(&[ENTRANCER], true).pop().unwrap();
+    let [ability] = entrancer.triggered.as_slice() else {
+        panic!("expected one printed trigger");
+    };
+    let [Instruction::Kernel { node, .. }] = ability.program.instructions.as_slice() else {
+        panic!("expected one creator instruction");
+    };
+    let mut wrong = node.clone();
+    let Node::Delayed {
+        capture_from: None,
+        capture_event_object: Some(EventObjectRole::CombatCounterpart),
+        program,
+        ..
+    } = &mut wrong
+    else {
+        panic!("expected a delayed capture of the combat counterpart");
+    };
+    let [
+        Instruction::Kernel {
+            node:
+                Node::Do(Verb::Continuous {
+                    what: SetExpr::Captured {},
+                    changes,
+                    until,
+                }),
+            ..
+        },
+    ] = program.instructions.as_mut_slice()
+    else {
+        panic!("expected a continuous effect on the captured object");
+    };
+    assert_eq!(
+        changes.as_slice(),
+        [Change::Controller {
+            player: PlayerExpr::you(kir::Context::Triggered),
+        }]
+    );
+    assert_eq!(*until, Until::Indefinite);
+    let env = kir::Env {
+        context: kir::Context::Triggered,
+        source_zone: FunctioningZone::Battlefield,
+        in_combat: ability.condition.only_in_combat(),
+        granted: false,
+        targets: &[],
+        event: Some(&ability.condition),
+        announced_x: false,
+        single_cost_object: false,
+        chosen_counter_removal: false,
+    };
+    assert!(kir::check(node, &env).is_ok());
+    assert!(kir::check(node, &kir::Env { event: None, ..env }).is_err());
+    assert!(
+        kir::check(
+            node,
+            &kir::Env {
+                granted: true,
+                ..env
+            }
+        )
+        .is_err()
+    );
+    *until = Until::EndOfCombat;
+    assert_eq!(
+        kir::check(&wrong, &env).unwrap_err(),
+        kir::KirError::Unaudited("gain control duration".into())
+    );
+}
+
+// CR 400.7, 603.7c/e, 611.2a/c, 613.1b: the controller of the creating
+// ability gains the same blocker if it still exists when the effect begins.
+#[test]
+fn a_departed_entrancer_wins_control_of_its_blocker_even_if_it_became_a_land() {
+    for (response, lands, expected_controller) in [
+        ("Song of the Dryads", &[5, 6, 7][..], PlayerId(0)),
+        ("Momentary Blink", &[5, 6][..], PlayerId(1)),
+    ] {
+        let mut g = Game::new(prepare(
+            board_with(
+                compiled(&[ENTRANCER, BLINK, SONG, ORRERY], false),
+                TurnStep::PrecombatMain,
+            )
+            .permanent_or_hand("Tolarian Entrancer", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+            .permanent_or_hand(response, 1, 1, true)
+            .permanent_or_hand("Vedalken Orrery", 1, 1, false)
+            .permanent_or_hand("Plains", 1, 1, false)
+            .permanent_or_hand("Forest", 1, 1, false)
+            .permanent_or_hand("Forest", 1, 1, false),
+        ));
+        let entrancer = Driver::object(&g, 0);
+        let blocker = Driver::object(&g, 1);
+        let decoy = Driver::object(&g, 2);
+        block(&mut g, entrancer, blocker);
+        assert_eq!(g.top().unwrap().source, Some(entrancer));
+        assert_eq!(g.top().unwrap().controller, PlayerId(0));
+        g = checkpoint(&g);
+        settle(&mut g);
+        assert_eq!(captured(&g), [blocker]);
+        g = checkpoint(&g);
+
+        drive(&mut g, &[], triggered);
+        assert_followup(&g, entrancer);
+        assert!(g.current(entrancer).is_err());
+        assert_eq!(g.top().unwrap().controller, PlayerId(0));
+        assert_eq!(g.current(blocker).unwrap().controller, PlayerId(1));
+        g = checkpoint(&g);
+
+        cast_at(&mut g, 1, 3, &[blocker], lands);
+        let current = Driver::object(&g, 1);
+        if response == "Song of the Dryads" {
+            assert_eq!(current, blocker);
+            let changed = g.characteristics(current).unwrap();
+            assert!(changed.has_type(CardKind::Land));
+            assert!(!changed.has_type(CardKind::Creature));
+        } else {
+            assert_ne!(current, blocker);
+        }
+        assert_followup(&g, entrancer);
+        g = checkpoint(&g);
+        assert_eq!(g.current(current).unwrap().controller, PlayerId(1));
+        settle(&mut g);
+        assert_eq!(g.current(current).unwrap().controller, expected_controller);
+        assert_eq!(g.current(decoy).unwrap().controller, PlayerId(1));
+        assert_recoverable((&g).into());
+
+        for seat in [1, 2, 3, 0] {
+            drive(&mut g, &[], |g| {
+                g.state.rules.turn_owner == PlayerId(seat)
+                    && g.state.rules.turn.step == TurnStep::PrecombatMain
+            });
+            assert_eq!(g.current(current).unwrap().controller, expected_controller);
+            assert_eq!(g.current(decoy).unwrap().controller, PlayerId(1));
+        }
+    }
 }
 
 fn reject_capture(g: &Game, capture: Value, expected: &str) {

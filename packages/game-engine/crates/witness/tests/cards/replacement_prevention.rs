@@ -974,3 +974,112 @@ fn replacement_prevention_shield_on_a_creature_prevents_combat_damage() {
     assert!(matches!(&effect.kind,
         ResolvedEffectKind::PreventDamage { remaining: Some(r), .. } if *r == 1.into()));
 }
+
+/// Restores `g` with its one pending fixed-colour protection row moved under
+/// the protection-from-everything key and edited by `forge`, and returns the
+/// refusal.
+fn forged_everything_row(g: &Game, forge: impl Fn(&mut serde_json::Value)) -> String {
+    let mut snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let group = &mut snapshot["state"]["frame"]["batch"]["occurrences"][0]["group"];
+    let rows = group["applications"].as_array_mut().unwrap();
+    let mut colour = rows
+        .iter_mut()
+        .filter(|row| row["effect"]["effect"] == "intrinsic_protection_from_color");
+    let row = colour.next().expect("a fixed-colour row");
+    assert!(colour.next().is_none());
+    let source = row["effect"]["source"].clone();
+    row["effect"] =
+        serde_json::json!({"effect": "intrinsic_protection_from_everything", "source": source});
+    forge(row);
+    snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
+    match Game::restore(g.prepared.as_ref().clone(), &snapshot.to_string()) {
+        Ok(_) => panic!("forged everything row restored"),
+        Err(refusal) => refusal,
+    }
+}
+
+/// CR 615, 702.16e, 702.16j, 800.4a: reader test. No admitted definition
+/// has protection from everything (the executes tier admits it on no card
+/// kind and the testkit validates every catalog), so no game holds the
+/// everything row. Seat 1's Vodalian Zombie blocks a green Bears and its
+/// protection from green prevents the damage while seat 2 still orders
+/// Shieldmate's Blessing and Urza's Armor in the same simultaneous damage;
+/// seat 1 then concedes. That kept colour row, moved under the everything
+/// key, is refused on restore: with no kept protector facts, with the colour
+/// row's facts as they are, and with the kept keywords naming protection
+/// from everything that the protector's definition does not print.
+#[test]
+fn replacement_prevention_everything_row_reads_its_kept_protector() {
+    let mut g = seated(&[
+        ("Vodalian Zombie", 1, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Shieldmate's Blessing", 0, hand(P0)),
+        ("Plains", 0, bf()),
+        ("Urza's Armor", 2, bf()),
+    ]);
+    cast(&mut g, 3, vec![TargetEntity::Player { player: P2 }]);
+    let zombie = object(&g, 0);
+    let (mut conceded, mut after) = (false, 0);
+    for _ in 0..120 {
+        let r = Driver::request(&mut g, u64::MAX);
+        let answer = match &r.reason {
+            Reason::Attackers => r.attack(vec![(object(&g, 1), P1), (object(&g, 2), P2)]),
+            Reason::Blockers if r.player == P1 => r.block(vec![(zombie, object(&g, 1))]),
+            Reason::Blockers => r.block(vec![]),
+            Reason::Replacement { .. } if !conceded => {
+                assert_eq!(r.player, P2);
+                let tx = g.pending_damage().unwrap();
+                assert!(tx.applications.iter().any(|a| matches!(a.effect,
+                    EffectKey::IntrinsicProtectionFromColor { source, .. } if source == zombie)));
+                checked(&g);
+                g.concede(P1).unwrap();
+                conceded = true;
+                continue;
+            }
+            Reason::Replacement { .. } => {
+                assert!(g.state.rules.objects.get(&zombie.card).is_none());
+                checked(&g);
+                let missing = forged_everything_row(&g, |row| {
+                    row.as_object_mut()
+                        .unwrap()
+                        .remove("qualification")
+                        .unwrap();
+                });
+                assert!(
+                    missing.contains("missing consumed protection-from-everything facts"),
+                    "{missing}"
+                );
+                let reused = forged_everything_row(&g, |_| {});
+                assert!(
+                    reused.contains("invalid intrinsic prevention prefix"),
+                    "{reused}"
+                );
+                let unprinted = forged_everything_row(&g, |row| {
+                    row["qualification"]["effect_source"]["keywords"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push("protection_from_everything".into());
+                });
+                assert!(
+                    unprinted.contains("invalid intrinsic prevention prefix"),
+                    "{unprinted}"
+                );
+                after += 1;
+                r.select(r.candidates[0].clone())
+            }
+            Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => break,
+            Reason::Priority => mtg_witness::temporary::pass(&r),
+            other => panic!("everything row {other:?}"),
+        };
+        g.respond(r.player, r.id, answer).unwrap();
+    }
+    assert!(conceded && after == 1 && !g.is_live(P1));
+    // The Zombie's own damage to the blocked Bears is never prevented.
+    assert_eq!(zone(&g, 1), Zone::Graveyard { owner: P0 });
+    assert_eq!(life(&g, P2), 40.into());
+    for seat in [P0, P2, PlayerId(3)] {
+        assert!(g.is_live(seat));
+    }
+    checked(&g);
+}

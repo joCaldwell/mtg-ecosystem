@@ -421,6 +421,12 @@ fn damage_application(
             {
                 return Err("wrong intrinsic protection source".into());
             }
+            // CR 615, 702.16e: the protector as it prevented the damage is
+            // kept, so a later read never asks the recipient as it is now.
+            qualification = Some(Box::new(DamageReplacementQualification {
+                effect_source: txn.object_before(*source)?,
+                damage_source: txn.damage_source_appearance(d)?,
+            }));
             (Quantity::zero(), d.amount.clone())
         }
         EffectKey::IntrinsicProtectionFromColor { source, color } => {
