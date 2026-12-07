@@ -293,7 +293,7 @@ fn a_single_publication_groups_distinct_sources_separately() {
         structural.state = forged.state.clone();
         assert_eq!(
             structural.validate_trigger_state().unwrap_err(),
-            "snapshot trigger event witness invariant",
+            "inconsistent grouped damage source facts",
         );
         let json = mtg_contracts::canonical(&forged).unwrap();
         assert!(Game::restore(g.prepared.as_ref().clone(), &json).is_err());

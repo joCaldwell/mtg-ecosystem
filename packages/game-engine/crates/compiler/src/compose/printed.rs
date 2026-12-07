@@ -333,6 +333,18 @@ impl Carriers {
         // CR 602.5, 605.1a: "can't be activated unless they're mana
         // abilities" is the prohibited abilities' `manaAbility: false`.
         ability.visit_operands(|path, node| {
+            // A mandatory "choose both instead" has a condition and no
+            // permission. The modal lowerer certifies its exact header.
+            if let ast::AbilityNode::Effect(ast::Effect::Modal(modal)) = node
+                && modal.conditional_count.as_ref().is_some_and(|alternate| {
+                    super::costs::this_spell_cost_paid(&alternate.condition)
+                })
+            {
+                let clause_path = format!("{path}/conditionalCount");
+                clauses.retain(|(at, clause)| {
+                    at != &clause_path || !matches!(clause, PrintedClause::May)
+                });
+            }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
                 && let ast::GameProhibition::Activate(x) = &*x.prohibition
                 && let ast::ObjectRef::Each(each) = &*x.abilities

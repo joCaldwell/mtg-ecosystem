@@ -180,24 +180,31 @@ fn validate_counter_outcome(
             }
         }
         InstructionOutcome::CounterPlacements { events } => {
-            let Some((first, last)) = events.first().zip(events.last()) else {
+            let Some(first) = events.first() else {
                 return Ok(());
             };
             let batch = first.occurrence.batch;
-            let simultaneous = first.occurrence != last.occurrence;
+            let simultaneous = !first.occurrence.path.is_empty();
             // Proliferate may put multiple counter kinds on one recipient.
-            // Each recipient has one occurrence and consecutive members.
+            // Each recipient has one occurrence and consecutive actual
+            // members. Replacement can erase all actuals for a recipient.
             let occurrences = events.chunk_by(|a, b| a.occurrence == b.occurrence);
+            let mut next_path = 0;
             if batch >= txn.state.rules.next_batch_id
                 || occurrences.enumerate().any(|(index, members)| {
                     let occurrence = &members[0].occurrence;
+                    let valid_path = match occurrence.path.as_slice() {
+                        [path] if simultaneous => {
+                            let in_order = *path >= next_path;
+                            next_path = path.saturating_add(1);
+                            in_order && (*path as usize) < txn.event_group_limit()
+                        }
+                        [] => !simultaneous && index == 0,
+                        _ => false,
+                    };
                     index >= txn.event_group_limit()
                         || occurrence.batch != batch
-                        || if simultaneous {
-                            occurrence.path != [index as u32]
-                        } else {
-                            !occurrence.path.is_empty()
-                        }
+                        || !valid_path
                         || members
                             .iter()
                             .enumerate()

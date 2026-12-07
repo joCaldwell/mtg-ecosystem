@@ -362,7 +362,7 @@ fn rhystic_study_does_not_use_the_casts_reduction_or_convoke() {
         &mut g,
         0,
         Reason::ChosenObjectCost {
-            action: mtg_contracts::ChosenCostAction::Tap,
+            action: CostChoiceAction::Tap,
         },
     );
     let Shape::Pick { slots, .. } = &convoke.shape else {

@@ -968,7 +968,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !event.supplies_object(*role) {
                     return scope(format!("event does not bind object {role:?}"));
                 }
-                RefKind::Object
+                if matches!(event, EventPattern::Grouped { .. })
+                    && !event.supplies_battlefield_object(*role)
+                {
+                    RefKind::StackOrBattlefield
+                } else {
+                    RefKind::Object
+                }
             }
         };
         Ok(found)
@@ -1049,7 +1055,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,
-                    &[RefKind::Object, RefKind::StackObject],
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                    ],
                     "controlled object",
                 )
                 .map(drop),
@@ -3659,6 +3669,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 counter,
                 amount,
             } => match from {
+                Ref::Source
+                    if self.env.context == Context::Activated
+                        && self.env.source_zone == FunctioningZone::Battlefield
+                        && matches!(counter, CounterKind::Named { .. })
+                        && counter.admitted()
+                        && *amount > Quantity::zero() =>
+                {
+                    Ok(())
+                }
                 Ref::Target { slot }
                     if *counter == CounterKind::Lore
                         && *amount == Quantity::from(1)
@@ -3670,7 +3689,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     Ok(())
                 }
-                _ => unaudited("lore counter removal recipient"),
+                _ => unaudited("counter removal recipient or amount"),
             },
             Verb::Continuous {
                 what,

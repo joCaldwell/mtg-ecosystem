@@ -32,6 +32,7 @@
 //! A resolving move replacement retains the announced permanent incarnation.
 //! An original modal cast retains the condition read during announcement.
 //! A chosen counter cost retains the announced count and the paid before-fact.
+//! Source-grouped damage retains the group's common dealer as an event object.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -41,11 +42,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "c1e788220c23c99c2531362b451978181394a687165eca2365e38fe6a5acb2d7",
+    "f1f697687c5c69e4c514b260477bf49e7a9c94964dce358e2992f6f1d1089ecf",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "1b5393e6afb830bb5b23fd9e60e42485e4feacf06e6c4b3e597d77c4b3b9d065",
+    "86b169d84168cc2bd2f2e3ede1208e0698803bccbb1cfdc08aa8799671efd7ca",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1953,13 +1954,15 @@ fn repeatable_cost_shapes() -> [Game; 2] {
         .as_mut()
         .unwrap()
         .optional_additional_costs
-        .push(mtg_contracts::OptionalAdditionalManaCost {
+        .push(mtg_contracts::OptionalCostDeclaration {
             identity: mtg_contracts::KICKER_COST.into(),
             source_block: 0,
-            mana: ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            },
+            terms: vec![mtg_contracts::CostTerm::Mana {
+                cost: ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                },
+            }],
             repeatable: true,
             permanent_completion: None,
         });
@@ -1990,7 +1993,7 @@ fn repeatable_cost_shapes() -> [Game; 2] {
 /// CR 702.96: the targetless alternative is a required announcement when
 /// the printed spell cannot bind a target.
 fn targetless_cost_shapes() -> [Game; 2] {
-    use mtg_contracts::{OVERLOAD_COST, OptionalAdditionalManaCost, kir};
+    use mtg_contracts::{OVERLOAD_COST, OptionalCostDeclaration, kir};
     let mut catalog = FixtureCatalog::Base.get().clone();
     let spell = catalog
         .definitions
@@ -2011,13 +2014,15 @@ fn targetless_cost_shapes() -> [Game; 2] {
         0,
     )];
     spell.alternative_spell = Some(alternate);
-    spell.alternative_cost = Some(OptionalAdditionalManaCost {
+    spell.alternative_cost = Some(OptionalCostDeclaration {
         identity: OVERLOAD_COST.into(),
         source_block: 0,
-        mana: ManaCost {
-            generic: 2.into(),
-            colored: vec![Color::U],
-        },
+        terms: vec![mtg_contracts::CostTerm::Mana {
+            cost: ManaCost {
+                generic: 2.into(),
+                colored: vec![Color::U],
+            },
+        }],
         repeatable: false,
         permanent_completion: None,
     });
@@ -2049,13 +2054,15 @@ fn registered_permanent_completion() -> Game {
         .find(|definition| definition.name == "Grizzly Bears")
         .unwrap();
     bears.source_labels = None;
-    bears.alternative_cost = Some(mtg_contracts::OptionalAdditionalManaCost {
+    bears.alternative_cost = Some(mtg_contracts::OptionalCostDeclaration {
         identity: mtg_contracts::DASH_COST.into(),
         source_block: 0,
-        mana: ManaCost {
-            generic: 0.into(),
-            colored: vec![Color::G],
-        },
+        terms: vec![mtg_contracts::CostTerm::Mana {
+            cost: ManaCost {
+                generic: 0.into(),
+                colored: vec![Color::G],
+            },
+        }],
         repeatable: false,
         permanent_completion: Some(mtg_contracts::PermanentCompletion {
             grant_haste: true,
@@ -4239,7 +4246,13 @@ fn source_grouped_damage_shape() -> Game {
         matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
     );
     let sample: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let amount = &sample["state"]["pending_triggers"][0]["order_reads"]["amount"];
+    let trigger = &sample["state"]["pending_triggers"][0];
+    let facts = &trigger["binding"]["objects"]["dealt_damage"]["facts"];
+    assert_eq!(facts["object"], serde_json::to_value(source).unwrap());
+    for member in trigger["witness"]["members"].as_array().unwrap() {
+        assert_eq!(&member["witness"]["match_source"], facts);
+    }
+    let amount = &trigger["order_reads"]["amount"];
     assert_eq!(amount["value"], "2");
     assert_eq!(amount["objects"].as_array().unwrap().len(), 1);
     g

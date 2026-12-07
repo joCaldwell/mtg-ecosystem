@@ -246,7 +246,7 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
                 &mut game,
                 0,
                 Reason::ChosenObjectCost {
-                    action: mtg_contracts::ChosenCostAction::Tap,
+                    action: CostChoiceAction::Tap,
                 },
             );
             assert_recoverable((&game).into());
@@ -371,7 +371,7 @@ fn escalate_can_pay_with_a_priced_mana_source() {
             &mut g,
             0,
             Reason::ChosenObjectCost {
-                action: mtg_contracts::ChosenCostAction::Tap,
+                action: CostChoiceAction::Tap,
             },
             &[Candidate::Object { object: payer }],
         );
@@ -824,7 +824,7 @@ fn compound_escape_exiles_only_other_cards_from_the_casters_graveyard() {
                 &mut game,
                 0,
                 Reason::ChosenObjectCost {
-                    action: mtg_contracts::ChosenCostAction::ExileFromGraveyard,
+                    action: CostChoiceAction::ExileFromGraveyard,
                 },
             );
             assert_eq!(d.candidates.len(), 1);

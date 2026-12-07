@@ -440,34 +440,55 @@ impl EventPattern {
         }
     }
 
-    /// Each alternative must supply the exact role read by the body.
+    /// CR 603.2c: each alternative must supply the exact role read by
+    /// the body. A source-keyed damage group has one dealer.
     pub fn supplies_object(&self, role: EventObjectRole) -> bool {
-        self.alternatives().all(|event| {
-            if role == EventObjectRole::ZoneChangeSuccessor {
+        self.alternatives().all(|event| match event {
+            Self::Grouped {
+                by: EventGroupBy::Source,
+                pattern,
+            } if role == EventObjectRole::DealtDamage => pattern.supplies_object(role),
+            _ if role == EventObjectRole::ZoneChangeSuccessor => {
                 matches!(event, Self::Enters { .. } | Self::Dies { .. })
-            } else {
-                event.object_role_predicate(role).is_some()
             }
+            _ => event.object_role_predicate(role).is_some(),
         })
     }
 
-    /// CR 110.1, 510.1a, 603.2c: each leaf of a real group supplies a
-    /// battlefield appearance in this role. Combat damage comes from
-    /// creatures. Noncombat damage may instead come from a spell.
-    pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
+    /// CR 110.1, 120.2, 510.1a: a live permanent action requires a
+    /// battlefield appearance. A damage dealer can also be a spell unless
+    /// the event observes combat or identifies the observer's attached
+    /// permanent. A characteristic filter alone does not prove a zone.
+    pub(super) fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
         use EventObjectRole as Role;
-        self.alternatives().all(|event| {
-            let Self::Grouped { pattern, .. } = event else {
-                return false;
-            };
-            pattern.alternatives().all(|member| {
-                // A zone-change successor needs a move receipt. An entry
-                // witness for a newly created token has no such receipt.
-                member.object_role_predicate(role).is_some()
-                    && role != Role::CastSpell
-                    && (role != Role::DealtDamage
-                        || matches!(member, Self::DealsDamage { combat: true, .. }))
+        self.supplies_object(role)
+            && self.alternatives().all(|event| match (event, role) {
+                (Self::Grouped { pattern, .. }, Role::DealtDamage) => {
+                    pattern.supplies_battlefield_object(role)
+                }
+                (Self::DealsDamage { combat, source, .. }, Role::DealtDamage) => {
+                    *combat
+                        || source.0.contains(&Atom::Is {
+                            object: Ref::AttachedTo,
+                        })
+                }
+                (
+                    _,
+                    Role::Entered
+                    | Role::Damaged
+                    | Role::Attacked
+                    | Role::CombatCounterpart
+                    | Role::ManaProducer,
+                ) => true,
+                _ => false,
             })
+    }
+
+    /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
+    /// appearance in this role.
+    pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
+        self.alternatives().all(|event| {
+            matches!(event, Self::Grouped { pattern, .. } if pattern.supplies_battlefield_object(role))
         })
     }
 

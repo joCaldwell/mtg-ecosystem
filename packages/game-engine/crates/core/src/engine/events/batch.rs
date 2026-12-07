@@ -1011,7 +1011,11 @@ fn commit_batch_inner(
     } else {
         None
     };
-    if payment.iter().flatten().any(|term| term.pays_counters()) {
+    if payment
+        .iter()
+        .flatten()
+        .any(|term| term.pays_source_counters())
+    {
         let (BatchCause::AbilityActivation { source, .. }
         | BatchCause::ManaActivation { source, .. }) = cause
         else {

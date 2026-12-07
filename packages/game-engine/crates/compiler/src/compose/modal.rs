@@ -4,7 +4,7 @@
 //! declaration; each mode lowers through its block's ordinary lowerer.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::{ConditionalModeCount, ModeCost};
+use mtg_contracts::{ConditionalModeCount, ModalCountCondition, ModeCost};
 
 fn unsupported_modal(detail: &str) -> Failure {
     unsupported("effects.steps", format!("verb:modal:{detail}"))
@@ -138,39 +138,56 @@ fn printed<'a>(
             .strip_prefix("Choose one. If ")
             .and_then(|rest| rest.split_once(", "))
             .ok_or_else(|| unsupported_modal("conditional-count-header"))?;
-        if choice_text != "you may choose both instead." {
-            return Err(unsupported_modal("conditional-count-optional"));
-        }
-        if condition_text != "you control a commander as you cast this spell"
-            || !matches!(alternate.condition.as_ref(), ast::Condition::Control(_))
+        if condition_text == "this spell's additional cost was paid"
+            && choice_text == "choose both instead."
+            && len == 2
+            && *alternate.count == exactly(2)
+            && super::costs::this_spell_cost_paid(&alternate.condition)
         {
-            return Err(unsupported_modal("conditional-count-condition"));
+            let optional_cost = site
+                .optional_placement
+                .ok_or_else(|| unsupported_modal("conditional-count-cost"))?
+                .to_owned();
+            Some(ConditionalModeCount {
+                condition: ModalCountCondition::SelectedOptionalCost { optional_cost },
+                min: 2,
+                max: 2,
+            })
+        } else {
+            if choice_text != "you may choose both instead." {
+                return Err(unsupported_modal("conditional-count-optional"));
+            }
+            if condition_text != "you control a commander as you cast this spell"
+                || !matches!(alternate.condition.as_ref(), ast::Condition::Control(_))
+            {
+                return Err(unsupported_modal("conditional-count-condition"));
+            }
+            if len != 2 || *alternate.count != range(1, 2) {
+                return Err(unsupported_modal("conditional-count-gap"));
+            }
+            let reject = |_: &str| unsupported_modal("conditional-count-condition");
+            let condition = condition::lower(
+                &condition::Site {
+                    you: PlayerExpr::you(Context::Spell),
+                    resolved: None,
+                    event_pattern: None,
+                    set: &|_, _| Err(reject("set")),
+                    amount: &|_| Err(reject("amount")),
+                    reject: &reject,
+                    object: None,
+                    at: condition::ReadAt::SpellAnnouncement,
+                    leaf: None,
+                    vars: site.vars,
+                },
+                "/effects/0/steps/0/conditionalCount/condition",
+                &alternate.condition,
+            )?;
+            Some(ConditionalModeCount {
+                condition: ModalCountCondition::Board(condition),
+                min: 1,
+                max: 2,
+            })
         }
-        if len != 2 || *alternate.count != range(1, 2) {
-            return Err(unsupported_modal("conditional-count-gap"));
-        }
-        let reject = |_: &str| unsupported_modal("conditional-count-condition");
-        let condition = condition::lower(
-            &condition::Site {
-                you: PlayerExpr::you(Context::Spell),
-                resolved: None,
-                event_pattern: None,
-                set: &|_, _| Err(reject("set")),
-                amount: &|_| Err(reject("amount")),
-                reject: &reject,
-                object: None,
-                at: condition::ReadAt::SpellAnnouncement,
-                leaf: None,
-                vars: site.vars,
-            },
-            "/effects/0/steps/0/conditionalCount/condition",
-            &alternate.condition,
-        )?;
-        Some(ConditionalModeCount {
-            condition,
-            min: 1,
-            max: 2,
-        })
     } else {
         None
     };

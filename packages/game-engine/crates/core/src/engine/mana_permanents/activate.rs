@@ -602,7 +602,9 @@ fn permanent_mana_request(
                 .action
             {
                 ChosenCostAction::Sacrifice => Reason::SacrificeCost,
-                action => Reason::ChosenObjectCost { action },
+                action => Reason::ChosenObjectCost {
+                    action: action.into(),
+                },
             },
             txn.next_mana_cost_objects(a)?,
             1,

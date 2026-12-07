@@ -264,7 +264,7 @@ fn followup_event_binding(
     txn: &RulesTxn,
     witness: &TriggerEventWitness,
 ) -> Result<EventBinding, String> {
-    EventBinding::from_witness(witness, txn, txn)
+    EventBinding::from_witness(witness, None, txn, txn)
 }
 
 fn enqueue_trigger(
@@ -547,7 +547,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .position(|t| t.id == id)
                     .ok_or("missing ordered trigger")?;
                 let trigger = txn.rules_mut().pending_triggers.remove(index);
-                trigger.binding.validate(txn, &trigger.witness)?;
+                trigger.instance().validate_binding(txn)?;
                 txn.validate_match_condition(
                     &trigger.instance(),
                     trigger.match_condition.as_ref(),

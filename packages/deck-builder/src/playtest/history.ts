@@ -4,7 +4,7 @@
 // Restoring a step gives back the frame's exact JSON, key order included.
 // Browser-safe: no server-only import.
 import { z } from "zod";
-import type { Frame, PlaytestSession, PlaytestView } from "./model.ts";
+import type { Frame, PlaytestSession } from "./model.ts";
 
 type Json = unknown;
 type Obj = Record<string, Json>;
@@ -132,16 +132,6 @@ export function framesOf(s: Pick<PlaytestSession, "frame" | "past" | "future">):
 export function stepsOf(frame: Frame, frames: Frame[]): HistoryStep[] {
   return frames.map((f, i) => stepTo(frames[i + 1] ?? frame, f));
 }
-
-/** A table with its history as whole frames: the shape every client before
- * history steps reads, still sent to a client that does not ask for steps. */
-export type FramedSession = Omit<PlaytestSession, "past" | "future"> & { past: Frame[]; future: Frame[] };
-export interface FramedView { session: FramedSession; computed: PlaytestView["computed"] }
-export function framedSession(s: PlaytestSession): FramedSession {
-  // Keys keep their places: the JSON is the whole-frame table's.
-  return { ...s, ...framesOf(s) };
-}
-export const framedView = (v: PlaytestView): FramedView => ({ session: framedSession(v.session), computed: v.computed });
 
 export const historyStepSchema: z.ZodType<HistoryStep> = z.lazy(() => z.union([
   z.object({ v: z.unknown() }).strict().refine((x) => "v" in x),

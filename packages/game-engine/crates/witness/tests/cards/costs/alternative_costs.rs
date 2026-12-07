@@ -918,7 +918,7 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
         &mut g,
         0,
         Reason::ChosenObjectCost {
-            action: mtg_contracts::ChosenCostAction::Discard,
+            action: CostChoiceAction::Discard,
         },
     );
     assert_eq!(

@@ -110,12 +110,12 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;
-            let declarations = txn.optional_cost_declarations(entry)?;
+            let declarations = txn.offered_optional_costs(entry)?;
             let candidates: Vec<_> = declarations
                 .iter()
                 .map(|c| Candidate::AdditionalCost {
                     id: c.identity.clone(),
-                    mana: c.mana.clone(),
+                    mana: c.mana_only().cloned().unwrap_or_else(zero_mana_cost),
                 })
                 .collect();
             let max = candidates.len() as u32;

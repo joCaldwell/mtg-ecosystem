@@ -574,8 +574,12 @@ fn collect_trigger_witness_staged(
                     // CR 603.2, 603.4: the condition read as the event occurs:
                     // the occurrence's own condition, read only now, or the
                     // first of an intervening "if"'s two reads.
-                    let mut binding =
-                        EventBinding::from_witness(&matched_witness, observers, &after)?;
+                    let mut binding = EventBinding::from_witness(
+                        &matched_witness,
+                        Some(definition.condition.pattern()),
+                        observers,
+                        &after,
+                    )?;
                     let condition = choices::match_condition(definition)?;
                     let match_condition = condition
                         .as_ref()

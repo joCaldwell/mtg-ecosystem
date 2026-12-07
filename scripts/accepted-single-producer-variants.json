@@ -1,3 +1,4 @@
 [
- {"variant": "Node::Repeat", "item": "CAP-10"}
+ {"variant": "Node::Repeat", "item": "CAP-10"},
+ {"variant": "QuantityModification::Subtract", "item": "CAP-28"}
 ]

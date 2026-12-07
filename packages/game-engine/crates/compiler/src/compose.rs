@@ -348,6 +348,7 @@ fn quoted_trigger(
         index: site.block,
         typed: site.typed,
         context: Context::Triggered,
+        optional_placement: None,
         vars: site.vars,
     };
     control::apply(
@@ -1598,11 +1599,21 @@ fn compose_face(
                     ])?;
                     ability_word(word, &result.lines[block].text)?;
                     slots.clear();
+                    let optional_placement = definition.spell.as_ref().and_then(|program| {
+                        let [cost] = program.optional_additional_costs.as_slice() else {
+                            return None;
+                        };
+                        cost.terms
+                            .iter()
+                            .any(|term| term.chosen_counter_placement().is_some())
+                            .then(|| cost.identity.clone())
+                    });
                     let site = control::Site {
                         resolution,
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Spell,
+                        optional_placement: optional_placement.as_deref(),
                         vars: &vars,
                     };
                     if modal::declared(effects) {
@@ -1724,6 +1735,7 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Activated,
+                        optional_placement: None,
                         vars: &vars,
                     };
                     control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
@@ -1808,6 +1820,7 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Activated,
+                            optional_placement: None,
                             vars: &vars,
                         };
                         let (mut ability, modal) = modal::lower_ability(
@@ -1945,6 +1958,7 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Activated,
+                            optional_placement: None,
                             vars: &vars,
                         };
                         control::apply(
@@ -1978,7 +1992,6 @@ fn compose_face(
                     } = &**ability;
                     ability_word(word, &result.lines[block].text)?;
                     for (field, present) in [
-                        ("optional", optional.is_some()),
                         ("cost-modifications", cost_modifications.is_some()),
                         ("variable-constraints", variable_constraints.is_some()),
                     ] {
@@ -1993,7 +2006,11 @@ fn compose_face(
                         .spell
                         .as_mut()
                         .ok_or_else(|| unsupported("additional-cost", "source"))?;
-                    costs::spell_additional(costs, &result.lines[block].text, spell)?;
+                    if optional.is_some() {
+                        costs::optional_additional(costs, &result.lines[block].text, block, spell)?;
+                    } else {
+                        costs::spell_additional(costs, &result.lines[block].text, spell)?;
+                    }
                 }
                 ast::Ability::Chapter(ability) => {
                     let ast::AbilityChapter {
@@ -2006,6 +2023,7 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
+                        optional_placement: None,
                         vars: &vars,
                     };
                     let abilities = sagas::chapters(
@@ -2053,6 +2071,7 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Triggered,
+                            optional_placement: None,
                             vars: &vars,
                         };
                         let (mut ability, modal) = modal::lower_ability(
@@ -2090,6 +2109,7 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
+                        optional_placement: None,
                         vars: &vars,
                     };
                     // Read the original payment and body before peeling control.

@@ -710,7 +710,7 @@ fn priority_spell_with_grant(
         ));
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None)?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
     {
         return Err(RuleError::illegal(
             "no legal mode selection for this proposal",
@@ -1079,7 +1079,7 @@ fn resolution_spell_announcement(
         return Ok(None);
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None)?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
     {
         return Ok(None);
     }
@@ -1275,14 +1275,36 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         return Err("spell announcement binding invariant".into());
     }
     let definition = txn.stack_definition(stack)?;
-    if definition.modal_spell.is_some() && stack.mode_mask.is_none() {
+    let optional_first = definition
+        .modal_spell
+        .as_ref()
+        .and_then(|modal| modal.conditional_count.as_ref())
+        .is_some_and(|range| {
+            matches!(
+                range.condition,
+                mtg_contracts::ModalCountCondition::SelectedOptionalCost { .. }
+            )
+        });
+    let modes_pending = definition.modal_spell.is_some() && stack.mode_mask.is_none();
+    if modes_pending && !optional_first {
         return Ok(Frame::ChooseModes { cast });
     }
     definition.spell.as_ref().ok_or("missing spell")?;
     if !txn.optional_cost_declarations(stack)?.is_empty()
         && stack.selected_additional_costs.is_none()
     {
-        return Ok(Frame::AdditionalCosts { cast });
+        if !txn.offered_optional_costs(stack)?.is_empty() {
+            return Ok(Frame::AdditionalCosts { cast });
+        }
+        txn.rules_mut()
+            .stack
+            .last_mut()
+            .ok_or("missing spell")?
+            .selected_additional_costs = Some(Vec::new());
+        return txn.spell_announcement_frame(cast);
+    }
+    if modes_pending {
+        return Ok(Frame::ChooseModes { cast });
     }
     if !definition.characteristics.hybrid_mana.is_empty() && stack.hybrid_colors.is_empty() {
         return Ok(Frame::HybridCost { cast });
