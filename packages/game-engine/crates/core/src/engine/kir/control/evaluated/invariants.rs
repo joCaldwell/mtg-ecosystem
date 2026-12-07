@@ -273,6 +273,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
         return Err("invalid distributed player task".into());
     }
     let mut scope = BTreeMap::new();
+    let mut vote_records = BTreeSet::new();
     let mut prefix = task.clone();
     prefix.path.clear();
     for &index in &task.path {
@@ -331,20 +332,29 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 }
                 scope.insert(*var, kir::RefKind::Number);
             }
-            // CR 701.38a: a finished vote binds one ballot per voter, each
-            // for one of its words.
+            // CR 701.38a: a finished vote binds its own record's ballots: the
+            // record is this resolution's vote between the node's words
+            // (`own_ballots`), and no other vote in scope binds it. The
+            // record's own invariant keeps one ballot per seat, each for one
+            // of its words.
             Node::Choose {
                 var,
                 domain: ChoiceDomain::Words { words },
                 ..
             } => {
-                if !matches!(task.bindings.get(var), Some(Binding::Ballots(ballots))
-                if ballots.iter().enumerate().all(|(at, (voter, choice))| {
-                    usize::try_from(*choice).is_ok_and(|choice| choice < words.len())
-                        && txn.state.rules.original_seating.contains(voter)
-                        && ballots[..at].iter().all(|(earlier, _)| earlier != voter)
-                })) {
+                let Some(Binding::Ballots { record, ballots }) = task.bindings.get(var) else {
                     return Err("invalid vote binding".into());
+                };
+                let cast = txn.own_ballots(*record, words)?;
+                if !vote_records.insert(*record) {
+                    return Err("two votes bind one record".into());
+                }
+                if cast.len() != ballots.len()
+                    || cast.iter().zip(ballots).any(|(ballot, (voter, choice))| {
+                        (ballot.voter, ballot.choice) != (*voter, *choice)
+                    })
+                {
+                    return Err("vote binding differs from its record".into());
                 }
                 scope.insert(*var, kir::RefKind::Votes);
             }
@@ -421,7 +431,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             }
             Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
             Some(Binding::Coin(_) | Binding::Die { .. }) => kind == kir::RefKind::Number,
-            Some(Binding::Ballots(_)) => kind == kir::RefKind::Votes,
+            Some(Binding::Ballots { .. }) => kind == kir::RefKind::Votes,
             None => false,
         };
         if !valid {

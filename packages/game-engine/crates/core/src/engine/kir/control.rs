@@ -47,8 +47,12 @@ enum Binding {
         value: u32,
     },
     /// CR 701.38a: a finished vote's ballots, in voting order; `choice`
-    /// indexes the vote's words.
-    Ballots(Vec<(PlayerId, u32)>),
+    /// indexes the vote's words. `record` names the vote's own entry in the
+    /// public record, whose ballots these equal.
+    Ballots {
+        record: u64,
+        ballots: Vec<(PlayerId, u32)>,
+    },
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -144,7 +148,7 @@ pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
 /// CR 701.38a: the votes cast for word `word` in the finished vote bound
 /// to `id`.
 pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, String> {
-    let Some(Binding::Ballots(ballots)) = task.bindings.get(&id) else {
+    let Some(Binding::Ballots { ballots, .. }) = task.bindings.get(&id) else {
         return Err("amount variable has no vote binding".into());
     };
     let count = ballots.iter().filter(|(_, choice)| *choice == word).count();

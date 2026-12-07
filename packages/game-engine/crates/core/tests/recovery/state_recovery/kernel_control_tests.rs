@@ -1741,3 +1741,115 @@ fn a_player_measure_reads_the_chosen_type_and_never_an_unbound_one() {
         "{advance:?}"
     );
 }
+
+/// A spell that votes twice between the same words, then has its
+/// controller choose a creature with both tallies bound, cast and answered
+/// through `answered` ballots: every seat votes the first word each time.
+fn twice_voted(answered: usize) -> Game {
+    use mtg_contracts::kir::{ChoiceBy, ValueKind};
+    let mut prepared = super::formats_tests::actions_scenario();
+    let catalog = Arc::make_mut(&mut prepared.catalog);
+    let def = catalog
+        .definitions
+        .iter_mut()
+        .find(|def| def.name == "Cruel Edict")
+        .unwrap();
+    let vote = |var, body: Node| Node::Choose {
+        var,
+        chooser: ChoiceBy::Vote {
+            starting: controller(),
+        },
+        domain: ChoiceDomain::Words {
+            words: vec!["death".into(), "torture".into()],
+        },
+        body: Box::new(body),
+    };
+    let tallies = Amount::Sum {
+        terms: vec![
+            Amount::Votes { var: 0, word: 0 },
+            Amount::Votes { var: 1, word: 0 },
+        ],
+    };
+    let choose = Node::Choose {
+        var: 3,
+        chooser: ChoiceBy::decision(controller()),
+        domain: ChoiceDomain::Objects {
+            set: SetExpr::battlefield(Pred::creatures()),
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+        },
+        body: Box::new(gain(controller(), tallies)),
+    };
+    def.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+        node: vote(0, vote(1, choose)),
+        source_block: 0,
+    }];
+    prepared.catalog_digest = mtg_contracts::digest(catalog).unwrap();
+    let mut game = super::formats_tests::cast_edict(prepared);
+    for _ in 0..answered {
+        let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
+            panic!("expected a decision");
+        };
+        assert_eq!(
+            request.reason,
+            Reason::ChooseValue {
+                kind: ValueKind::Vote,
+            }
+        );
+        let answer = Answer::Pick {
+            picks: vec![vec![0]],
+        };
+        game.respond(request.player, request.id, answer).unwrap();
+    }
+    let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
+        panic!("expected a decision");
+    };
+    let voting = request.reason
+        == Reason::ChooseValue {
+            kind: ValueKind::Vote,
+        };
+    assert_eq!(voting, answered < 8, "{:?}", request.reason);
+    game.validate_state().unwrap();
+    game
+}
+
+/// Suspended mid-vote, and at the choice that follows two finished votes,
+/// for the snapshot shape pins.
+pub(crate) fn suspended_votes() -> [Game; 2] {
+    [twice_voted(1), twice_voted(8)]
+}
+
+/// CR 701.38a: each finished vote binds its own record. Every seat votes
+/// the same way in both votes, so the two records hold equal ballots.
+/// Pointing the inner vote's binding at the outer vote's record passes the
+/// record's resolution, words and ballots, and is refused only because two
+/// votes would bind one record.
+#[test]
+fn two_votes_never_bind_one_record() {
+    let mut game = twice_voted(8);
+    let mut frames = serde_json::to_value(&game.state.rules.frames).unwrap();
+    let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
+    fn inner(value: &mut serde_json::Value) -> usize {
+        match value {
+            serde_json::Value::Object(fields) => {
+                let mut edited = 0;
+                if let Some(binding) = fields
+                    .get_mut("bindings")
+                    .and_then(|bindings| bindings.get_mut("1"))
+                {
+                    assert_eq!(binding["ballots"]["record"], serde_json::json!(1));
+                    binding["ballots"]["record"] = serde_json::json!(0);
+                    edited += 1;
+                }
+                edited + fields.values_mut().map(inner).sum::<usize>()
+            }
+            serde_json::Value::Array(items) => items.iter_mut().map(inner).sum(),
+            _ => 0,
+        }
+    }
+    assert!(inner(&mut frames) + inner(&mut frame) >= 1);
+    game.state.rules.frames = serde_json::from_value(frames).unwrap();
+    game.state.rules.frame = serde_json::from_value(frame).unwrap();
+    let refused = game.validate_state().unwrap_err();
+    assert!(refused.contains("two votes bind one record"), "{refused}");
+}
