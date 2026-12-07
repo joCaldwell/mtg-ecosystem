@@ -9,6 +9,7 @@ mod card_movement;
 mod changeling;
 mod characteristic_pt;
 mod coin_flips;
+mod colour_counts;
 mod combat_history;
 mod combat_restrictions;
 mod committed_event_roles;

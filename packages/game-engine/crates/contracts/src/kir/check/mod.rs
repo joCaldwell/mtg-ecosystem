@@ -1444,8 +1444,28 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
             Amount::CountPlayers { players } => self.player(players),
-            // CR 604.3: characteristic-defining values have no kernel reader.
-            Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
+            // CR 105.2, 608.2h: an effect reads the colours of one event
+            // object, each a public appearance (CR 400.2), as it is applied.
+            // Card and land types, sets over a zone, pools, bound and step
+            // objects have no reader here; a pool or a bound object can hold
+            // a card no other seat sees.
+            Amount::Distinct {
+                set,
+                characteristic,
+            } => {
+                if *characteristic != DistinctCharacteristic::Color {
+                    return kind("distinct card or land types outside a static or condition");
+                }
+                match set {
+                    SetExpr::One {
+                        object: Ref::EventObject { .. },
+                    } => self.set(set),
+                    SetExpr::One { .. } => {
+                        scope("distinct colours of an object not every seat sees")
+                    }
+                    _ => kind("distinct colours of a set outside its static"),
+                }
+            }
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }

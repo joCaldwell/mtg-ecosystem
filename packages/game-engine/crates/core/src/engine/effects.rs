@@ -8,6 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 mod characteristics;
+pub(crate) use characteristics::distinct_values;
 mod damage;
 mod damage_invariants;
 mod effect_invariants;

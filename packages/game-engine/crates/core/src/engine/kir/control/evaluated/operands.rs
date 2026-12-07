@@ -1466,6 +1466,21 @@ fn evaluated_amount(
                 },
             stat: Stat::ManaValue,
         } => txn.entry(frame.stack_id)?.kind.cast_mana_value()?,
+        // CR 105.2, 202.2, 608.2h: the object's colours after continuous
+        // effects, as it is now in its expected zone, else as it last
+        // existed there; never as it was when the event happened.
+        Amount::Distinct {
+            set: SetExpr::One { object },
+            characteristic,
+        } => {
+            let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
+                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
+            };
+            crate::engine::effects::distinct_values(
+                *characteristic,
+                std::iter::once(&facts.characteristics),
+            )?
+        }
         Amount::StatOf { object, stat } => {
             let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));
