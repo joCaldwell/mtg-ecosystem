@@ -1147,3 +1147,61 @@ fn a_commander_is_cast_face_down_only_from_the_command_zone() {
         }
     }
 }
+
+#[test]
+fn zz_scratch_cor23_effect_source_names_face_down_hermit() {
+    let mantle = lower(record!("0cc5aaa1-07bf-4872-ac72-303cef9fb143"));
+    let mut b = board();
+    {
+        let _ = &mut b;
+    }
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for record in [HERMIT] {
+        catalog.definitions.push(lower(record));
+    }
+    catalog.definitions.push(mantle);
+    catalog.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let board = Board::new(catalog, "face-down").step(TurnStep::PrecombatMain);
+    let mut game = Game::new(
+        board
+            .permanent_or_hand("Thelonite Hermit", 0, 0, true)
+            .permanent_or_hand("Dragon Mantle", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let hermit = cast_face_down(&mut game);
+    Driver::cast(&mut game, CardId(1));
+    Driver::pick_object(&mut game, hermit);
+    Driver::pay(&mut game, &[5]);
+    settle_stack(&mut game);
+    let d = Driver::request(&mut game, u64::MAX);
+    let activate = d
+        .candidates
+        .iter()
+        .find_map(|c| match c {
+            Candidate::Action { action: a @ Action::ActivateAbility { object, .. } } if *object == hermit => Some(a.clone()),
+            _ => None,
+        })
+        .expect("granted pump offered");
+    Driver::action(&mut game, activate);
+    Driver::request(&mut game, u64::MAX);
+    Driver::pay(&mut game, &[6]);
+    let id = "69d2e5f3-2f4d-4a36-bcd5-181164ecd894";
+    for seat in 0..4 {
+        let v = view(&game, seat);
+        eprintln!("STACK seat {seat} names hermit anywhere: {}", format!("{v:?}").contains(id));
+    }
+    settle_stack(&mut game);
+    Driver::request(&mut game, u64::MAX);
+    assert!(game.current(hermit).unwrap().face_down);
+    for seat in 0..4 {
+        let v = view(&game, seat);
+        eprintln!("EFFECT seat {seat} effects {:?}", v.view.effects);
+        eprintln!("EFFECT seat {seat} names hermit anywhere: {}", format!("{v:?}").contains(id));
+    }
+}
