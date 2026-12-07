@@ -48,7 +48,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "be1869bbaff4bfdefb59014dbd6118f2085083154dc729f808ba5e83a6bcecac",
+    "2fe4c3a4b2a3e64635c73349f273ea13036e85302d829782f890b961b797846f",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -56,15 +56,20 @@ const WORK_PIN: (u32, &str) = (
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "85179be0f3dee3aa0187aae92b07286a681f80667261c8ed734812fa5cff8c21",
+    "213bc32cc194a69f1a460831d315a85a99e8b7dee48cb63a04ea0dc553675f07",
 );
 
 #[test]
 fn capture_shape_fingerprint_is_pinned_to_capture_version() {
     use crate::search_work::search::shared_history_tests::{
-        format_block_history_capture, format_projection_capture,
+        format_block_history_capture, format_completion_capture, format_projection_capture,
     };
-    let samples = [format_projection_capture(), format_block_history_capture()].map(|wire| {
+    let samples = [
+        format_projection_capture(),
+        format_block_history_capture(),
+        format_completion_capture(),
+    ]
+    .map(|wire| {
         let mut value: Value = serde_json::from_str(&wire).unwrap();
         let battlefield = value["projection"]["battlefield"].as_object_mut().unwrap();
         // Opaque handles index the supplemental root facts.

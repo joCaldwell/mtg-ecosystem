@@ -1552,21 +1552,11 @@ fn reduce_history<'a>(
                         .then_some(stack_id)
                 })
             });
-            // CR 107.3m, 608.3f, 707.10: the resolving spell, cast or
+            // CR 107.3m, 400.7d, 608.3f, 707.10: the resolving spell, cast or
             // copied, is still owned by its detached entry until the
             // rule step commits.
             let completing_spell = resolved
-                .map(|(_, stack_id, _)| {
-                    Ok::<_, String>(CompletedSpell {
-                        stack_id,
-                        x: txn
-                            .entry(stack_id)
-                            .map_err(|e| e.to_string())?
-                            .x
-                            .clone()
-                            .unwrap_or_default(),
-                    })
-                })
+                .map(|(_, stack_id, _)| CompletedSpell::from_entry(txn, txn.entry(stack_id)?))
                 .transpose()?;
             push(
                 appearance.controller,

@@ -28,6 +28,7 @@ mod detain;
 mod dice_and_random_picks;
 mod end_of_combat;
 mod entry_color_mana;
+mod entry_costs;
 mod entry_replacements;
 mod entry_x;
 mod evaluated_moves;

@@ -162,7 +162,7 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
 }
 
 /// CR 603.4, 601.2, 702.74a: both trigger stages re-derive the
-/// evidence from the exact movement and its committed payment.
+/// evidence from the exact movement and its completing spell's payment.
 fn rejects_forged_entry_history(game: &Game) {
     use mtg_core::{HistoryFact, HistoryId};
 
@@ -174,7 +174,7 @@ fn rejects_forged_entry_history(game: &Game) {
         "other source",
         "wrong caster",
         "unpaid",
-        "missing link",
+        "missing completion",
         "reanimation",
         "other actual",
     ] {
@@ -221,6 +221,7 @@ fn rejects_forged_entry_history(game: &Game) {
                     from,
                     appearance,
                     completed_cast,
+                    completing_spell,
                     ..
                 } = &mut rows[movement].fact
                 else {
@@ -229,7 +230,7 @@ fn rejects_forged_entry_history(game: &Game) {
                 match change {
                     "unknown cast" => *completed_cast = Some(StackId(next_stack_id)),
                     "other successor" => appearance.object.as_mut().unwrap().incarnation += 1,
-                    "missing link" => *completed_cast = None,
+                    "missing completion" => *completing_spell = None,
                     "reanimation" => *from = Some(Zone::Graveyard { owner: PlayerId(0) }),
                     _ => unreachable!(),
                 }

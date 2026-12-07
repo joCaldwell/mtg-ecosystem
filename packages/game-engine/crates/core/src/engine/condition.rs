@@ -27,8 +27,8 @@
 //! and each player domain's members, in evaluation order. Restore replays the
 //! condition over that evidence. Every recorded value must lie within a bound
 //! that can only have grown since it was read, and the result must
-//! reproduce `passed`. A trigger's committed-cast operand is re-derived
-//! from the actual movement and cast and checked against the recorded value.
+//! reproduce `passed`. Committed spell facts are re-derived from the
+//! triggering cast or exact entry and checked against the recorded value.
 use super::*;
 use crate::engine::layers::types::Layer4;
 use crate::query::{self, ObjectFacts, Tri};
@@ -69,6 +69,7 @@ pub(super) enum TriggerStage {
 pub(super) struct TriggerRead<'a> {
     pub controller: PlayerId,
     pub source: ObjectId,
+    pub face: CardFace,
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
     pub witness: &'a TriggerEventWitness,
@@ -512,8 +513,8 @@ impl Walk<'_, '_, '_> {
         let at_most = |limit: Quantity| !value.is_negative() && *value <= limit;
         Ok(match bound {
             Bound::Flag => *value == Quantity::zero() || *value == Quantity::from(1),
-            // A committed cast is immutable, and so is a turn's history up
-            // to a retained event (CR 603.2).
+            // A cast or completion receipt is immutable, and so is a
+            // turn's history up to a retained event (CR 603.2, 603.4).
             Bound::History(query)
                 if matches!(
                     query.window,
@@ -795,7 +796,12 @@ impl Walk<'_, '_, '_> {
                     // CR 603.4: follow the triggering cast even after its
                     // spell has left the stack.
                     TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
-                    witness => entry_cast(self.txn, read.source, witness),
+                    witness => {
+                        if let Some(identity) = query.paid_identity() {
+                            return entry_paid_cost(self.txn, read, identity);
+                        }
+                        entry_cast(self.txn, read.source, witness)
+                    }
                 }
             }
             _ => None,
@@ -817,6 +823,36 @@ impl Walk<'_, '_, '_> {
             },
         )
     }
+}
+
+/// CR 400.7d, 603.4, 607.2i, 707.10: the entry's completing spell can be a
+/// copy. The triggered ability keeps its own declaration owner at both
+/// checks, independent of what the source looks like at resolution.
+fn entry_paid_cost(
+    txn: &RulesTxn,
+    read: &TriggerRead<'_>,
+    identity: &str,
+) -> Result<Quantity, String> {
+    let TriggerEventWitness::ZoneChange { member, change } = read.witness else {
+        return Ok(Quantity::zero());
+    };
+    if change.successor != read.source {
+        return Ok(Quantity::zero());
+    }
+    let Some(spell) = txn.state.rules.history.entry_completion(member, change)? else {
+        return Ok(Quantity::zero());
+    };
+    let source = ObjectId {
+        face: read.face,
+        ..read.source
+    };
+    let (definition, face) =
+        history_query::completion_owner(txn, source, read.last_known.face_down)?;
+    Ok(Quantity::from(i64::from(
+        spell.costs.oracle_id == definition.oracle_id
+            && spell.costs.face == face
+            && spell.costs.selected.iter().any(|paid| paid == identity),
+    )))
 }
 
 /// CR 400.7d: the source's entry witnessed this cast becoming a permanent.

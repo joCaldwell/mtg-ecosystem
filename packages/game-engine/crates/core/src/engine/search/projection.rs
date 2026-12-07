@@ -2,8 +2,8 @@
 //! The projection has no authoritative object IDs or unpublished card facts.
 use super::*;
 use crate::engine::history_query::{
-    CompletedSpell, HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId, HistoryLedger,
-    HistoryRecord,
+    CompletedSpell, CompletionCosts, HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId,
+    HistoryLedger, HistoryRecord,
 };
 use mtg_contracts::kir::HistoryCombatRole;
 use mtg_contracts::mana_spend::RestrictedMana;
@@ -37,6 +37,14 @@ struct ProjectedAppearance {
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
+}
+
+/// CR 107.3m, 601.2b, 707.10: the public choices of the completing spell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectedCompletion {
+    x: Quantity,
+    costs: CompletionCosts,
 }
 
 impl ProjectedAppearance {
@@ -92,10 +100,8 @@ enum ProjectedHistoryFact {
         from: Option<Zone>,
         to: Option<Zone>,
         appearance: Box<ProjectedAppearance>,
-        /// CR 107.3m, 601.2b: the public X of the spell whose resolution
-        /// made this entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        completing_x: Option<Quantity>,
+        completion: Option<ProjectedCompletion>,
     },
     Declared {
         role: HistoryCombatRole,
@@ -163,7 +169,7 @@ impl SampledWorldProjection {
                     from,
                     to,
                     appearance,
-                    completing_x,
+                    completion,
                 } => HistoryFact::Moved {
                     from: *from,
                     to: *to,
@@ -171,14 +177,14 @@ impl SampledWorldProjection {
                     // Capture has no pending invocation and the departed
                     // spell incarnation has no sampled live identity.
                     completed_cast: None,
-                    // The sample's own stack ID names the completed spell;
-                    // its X is public (CR 107.3m, 601.2b).
-                    completing_spell: completing_x.as_ref().map(|x| {
+                    // The sample assigns this public receipt its own stack ID.
+                    completing_spell: completion.as_ref().map(|receipt| {
                         let stack_id = StackId(next_stack_id);
                         next_stack_id += 1;
                         CompletedSpell {
                             stack_id,
-                            x: x.clone(),
+                            x: receipt.x.clone(),
+                            costs: receipt.costs.clone(),
                         }
                     }),
                     exiling_instruction: None,
@@ -501,7 +507,10 @@ fn project_sampled_world(
                 from: *from,
                 to: *to,
                 appearance: project(appearance, "move")?,
-                completing_x: completing_spell.as_ref().map(|spell| spell.x.clone()),
+                completion: completing_spell.as_ref().map(|spell| ProjectedCompletion {
+                    x: spell.x.clone(),
+                    costs: spell.costs.clone(),
+                }),
             },
             HistoryFact::Declared {
                 role,

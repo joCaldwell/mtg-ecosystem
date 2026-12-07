@@ -318,12 +318,16 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
+    /// The battlefield's static rules plus `target`'s own stack statics,
+    /// read from `definition`: the spell's values at the moment the caller
+    /// asks about (a live spell, or a proposal's face or face-down values).
     #[inline]
     pub(super) fn spell_static_rules<'a>(
         &'a self,
         target: &'a Object,
+        definition: &'a Definition,
     ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
-        spell_static_rules(self, target)
+        spell_static_rules(self, target, definition)
     }
 
     /// CR 602.5, 101.2: the widest activation ban the live battlefield
@@ -1259,14 +1263,17 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
 fn spell_static_rules<'a>(
     txn: &'a RulesTxn,
     target: &'a Object,
+    definition: &'a Definition,
 ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
+    // CR 601.2f, 708.4: a spell's own statics are those of the values it
+    // has, so a face-down proposal has none of its printed face's.
+    let own = definition
+        .static_abilities
+        .iter()
+        .filter(|ability| ability.functioning_zone == FunctioningZone::Stack)
+        .map(move |ability| (target, &ability.effect));
     Ok(txn
-        .live_static_rules(
-            txn.battlefield_statics(None)?.into_iter().chain(
-                txn.static_abilities_in(target, FunctioningZone::Stack)
-                    .map(move |e| (target, e)),
-            ),
-        )?
+        .live_static_rules(txn.battlefield_statics(None)?.into_iter().chain(own))?
         .into_iter())
 }
 
@@ -1298,11 +1305,14 @@ fn has_uncounterable_static(
     caster: PlayerId,
 ) -> Result<bool, String> {
     let object = txn.current(target)?;
-    let characteristics = &txn.copiable_definition(target)?.characteristics;
-    Ok(txn.spell_static_rules(object)?.any(|(source, rule)| {
-        matches!(rule, StaticRule::CantBeCountered { affects }
+    let definition = txn.copiable_definition(target)?;
+    let characteristics = &definition.characteristics;
+    Ok(txn
+        .spell_static_rules(object, definition)?
+        .any(|(source, rule)| {
+            matches!(rule, StaticRule::CantBeCountered { affects }
                 if txn.static_matches(affects, source, object, characteristics, caster))
-    }))
+        }))
 }
 
 fn static_cost_changes(
@@ -1316,17 +1326,18 @@ fn static_cost_changes(
         .objects
         .get(&proposed.card)
         .ok_or("missing spell object")?;
+    let face_down = txn.is_face_down(proposed);
     let object = Object {
         entry_selection: None,
         id: proposed,
         controller: caster,
+        face_down,
         ..object.clone()
     };
-    let characteristics = &txn
-        .proposal_definition(proposed, txn.is_face_down(proposed))?
-        .characteristics;
+    let definition = txn.proposal_definition(proposed, face_down)?;
+    let characteristics = &definition.characteristics;
     let mut changes = Vec::new();
-    for (source, rule) in txn.spell_static_rules(&object)? {
+    for (source, rule) in txn.spell_static_rules(&object, definition)? {
         let StaticRule::SpellCost {
             affects,
             caster: who,
@@ -1367,15 +1378,15 @@ fn has_flash_permission(
         face_down,
         ..object.clone()
     };
-    // CR 708.4: a face-down cast reads the face-down spell's values.
-    let characteristics = if face_down {
-        &face_down::face_down_definition().characteristics
-    } else {
-        &txn.proposal_definition(object.id, false)?.characteristics
-    };
-    Ok(txn.spell_static_rules(&object)?.any(|(source, rule)| {
-        matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
+    // CR 708.4: a face-down cast reads the face-down spell's values, its
+    // statics included.
+    let definition = txn.proposal_definition(object.id, face_down)?;
+    let characteristics = &definition.characteristics;
+    Ok(txn
+        .spell_static_rules(&object, definition)?
+        .any(|(source, rule)| {
+            matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
                 if txn.static_player(who, source.controller, caster)
                     && txn.static_matches(affects, source, &object, characteristics, caster))
-    }))
+        }))
 }
