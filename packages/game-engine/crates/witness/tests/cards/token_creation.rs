@@ -42,9 +42,7 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r5-token-creation-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2)
+    Board::new(catalog, "r5-token-creation-witness").step(TurnStep::PrecombatMain)
 }
 
 /// Libraries come after the numbered cards, so card ids follow the board.

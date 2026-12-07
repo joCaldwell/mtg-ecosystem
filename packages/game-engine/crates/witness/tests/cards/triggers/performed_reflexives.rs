@@ -79,7 +79,10 @@ fn witchstalker(library: usize, rip: bool) -> Game {
         setup = setup.permanent_or_hand("Rest in Peace", 1, 1, false);
     }
     let mut g = Game::with_trace(
-        setup.libraries("Forest", library).prepare(),
+        setup
+            .libraries("Forest", library)
+            .empty_libraries()
+            .prepare(),
         TraceMode::Detailed,
     );
     Driver::cast(&mut g, CardId(0));

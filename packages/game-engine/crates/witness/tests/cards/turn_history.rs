@@ -46,9 +46,7 @@ fn board(cards: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "turn-history")
-        .seats(2)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog, "turn-history").step(TurnStep::PrecombatMain)
 }
 
 fn pass_until(game: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) {
@@ -251,6 +249,7 @@ fn either_arm_of_life_change_can_collect_and_resolve_the_trigger() {
                 .permanent_or_hand("Plains", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .library_card("Island", 0)
+                .empty_libraries()
                 .prepare(),
         );
         if gain {
@@ -406,7 +405,8 @@ fn graveyard_move_uses_the_battlefield_appearance_and_route() {
         checkpoint(&mut game, 0, triggers);
         settle(&mut game);
         assert_eq!(counters(&game, 0), i64::from(triggers).into());
-        step(&mut game, 3, TurnStep::End);
+        // Seat 0's next end step (turn 5, after seats 1-3's turns).
+        step(&mut game, 5, TurnStep::End);
         checkpoint(&mut game, 0, false);
         assert_eq!(counters(&game, 0), i64::from(triggers).into());
         assert_recoverable((&game).into());
@@ -544,7 +544,8 @@ fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
                 );
             } else {
                 assert_eq!(tokens_created(&game), usize::from(discarded));
-                step(&mut game, 3, TurnStep::End);
+                // Seat 0's next end step (turn 5, after seats 1-3's turns).
+                step(&mut game, 5, TurnStep::End);
                 checkpoint(&mut game, 0, false);
                 assert_eq!(tokens_created(&game), 0);
             }

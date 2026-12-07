@@ -40,7 +40,6 @@ fn board() -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "reveal-until")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([13; 32])
 }
 

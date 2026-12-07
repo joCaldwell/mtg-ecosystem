@@ -139,7 +139,6 @@ fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
     spell.capabilities = spell.requirements();
     let mut board = Board::new(catalog, "decision-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Unsummon", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false);
     for name in hand {

@@ -67,9 +67,7 @@ fn game(records: &[&str], rows: &[(&str, u8, u8, bool)], attached: &[(u32, u32)]
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "simultaneous-set-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog, "simultaneous-set-witness").step(TurnStep::PrecombatMain);
     for &(name, owner, controller, hand) in rows {
         board = board.permanent_or_hand(name, owner, controller, hand);
     }

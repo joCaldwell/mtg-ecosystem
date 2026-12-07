@@ -121,6 +121,7 @@ fn bounce_lands_resolve_then_produce_both_printed_mana() {
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Island", 1, 1, false)
             .permanent_or_hand("Voyaging Satyr", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         play_land(&mut g, 0);
@@ -160,6 +161,7 @@ fn bounce_land_can_return_itself_or_a_borrowed_land_to_its_owner() {
     let prepared = board(&[(raw, Tiers::EXECUTES)])
         .permanent_or_hand(name, 0, 0, true)
         .permanent_or_hand("Forest", 1, 0, false)
+        .empty_libraries()
         .prepare();
     for (choice, owner) in [(0, 0), (1, 1)] {
         let mut g = Game::with_trace(prepared.clone(), TraceMode::Detailed);
@@ -185,6 +187,7 @@ fn chosen_commander_uses_its_owners_replacement_choice() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Isamaru, Hound of Konda", 1, 0, false)
         .commander(CardId(3))
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -217,12 +220,12 @@ fn chosen_commander_uses_its_owners_replacement_choice() {
 fn bounce_land_rejects_forged_saved_offers_and_reoffers_after_departure() {
     let (raw, name, _) = BOUNCE_LANDS[0];
     let prepared = board(&[(raw, Tiers::EXECUTES)])
-        .seats(3)
         .permanent_or_hand(name, 0, 0, true)
         .permanent_or_hand("Forest", 1, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Island", 2, 2, false)
         .permanent_or_hand("Mountain", 0, 0, true)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     play_land(&mut g, 0);
@@ -321,6 +324,7 @@ fn graveyard_target_uses_exact_characteristics_and_enters_tapped() {
     )
     .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
     .card("Storm Crow", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bear = Driver::object(&g, 2);
@@ -353,6 +357,7 @@ fn graveyard_target_fails_after_the_selected_card_pays_an_exile_cost() {
         Zone::Graveyard { owner: PlayerId(0) },
     )
     .card("Giant Growth", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let student = Driver::object(&g, 5);
@@ -379,6 +384,7 @@ fn property_target_rechecks_derived_power_on_resolution() {
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Disfigure", 1, 1, true)
         .permanent_or_hand("Swamp", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bear = Driver::object(&g, 5);
@@ -407,6 +413,7 @@ fn optional_announced_group_resolves_zero_or_surviving_targets() {
         .permanent_or_hand("Lightning Bolt", 1, 1, true)
         .permanent_or_hand("Mountain", 1, 1, false)
         .library_card("Swamp", 0)
+        .empty_libraries()
         .prepare();
     for (count, draw) in [(0, true), (1, false), (2, true)] {
         let mut g = Game::with_trace(prepared.clone(), TraceMode::Detailed);
@@ -446,9 +453,8 @@ fn optional_announced_group_resolves_zero_or_surviving_targets() {
 
 #[test]
 fn grouped_targets_are_announced_for_the_entry_trigger() {
-    let mut board = board(&[(PACKBEAST, Tiers::EXECUTES)])
-        .seats(3)
-        .permanent_or_hand("Intrusive Packbeast", 0, 0, true);
+    let mut board =
+        board(&[(PACKBEAST, Tiers::EXECUTES)]).permanent_or_hand("Intrusive Packbeast", 0, 0, true);
     for _ in 0..5 {
         board = board.permanent_or_hand("Plains", 0, 0, false);
     }
@@ -456,6 +462,7 @@ fn grouped_targets_are_announced_for_the_entry_trigger() {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Storm Crow", 2, 2, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -500,6 +507,7 @@ fn it_reuses_the_certified_target_for_untap_and_keyword_grants() {
         .permanent_or_hand("Vines of the Recluse", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let elf = Driver::object(&g, 2);

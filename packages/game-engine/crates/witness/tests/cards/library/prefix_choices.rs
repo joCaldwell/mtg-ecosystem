@@ -81,14 +81,14 @@ const GLINT_RAKER: &str = record!("e0a95a8e-5867-481b-9e85-e2d5386362b8");
 /// Four seats; `spell` in seat 0's hand with `lands` to pay for it, then
 /// `cards` on top of seat 0's library, top first.
 fn table(raw: &[&str], spell: &str, lands: &[&str], cards: &[&str]) -> Game {
-    let mut setup = board(raw).seats(4).permanent_or_hand(spell, 0, 0, true);
+    let mut setup = board(raw).permanent_or_hand(spell, 0, 0, true);
     for land in lands {
         setup = setup.permanent_or_hand(land, 0, 0, false);
     }
     for card in cards {
         setup = setup.library_card(card, 0);
     }
-    Game::with_trace(setup.prepare(), TraceMode::Detailed)
+    Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed)
 }
 
 /// Cast seat 0's card 0, paying with every land.
@@ -210,9 +210,12 @@ fn collected_company_hides_how_many_cards_it_could_take() {
 /// Kinnan on the battlefield with seven lands to pay for its activation,
 /// and `cards` on top of seat 0's library.
 fn kinnan(cards: &[&str]) -> Game {
-    let mut setup = board(&[KINNAN, CHANGELING_OUTCAST])
-        .seats(4)
-        .permanent_or_hand("Kinnan, Bonder Prodigy", 0, 0, false);
+    let mut setup = board(&[KINNAN, CHANGELING_OUTCAST]).permanent_or_hand(
+        "Kinnan, Bonder Prodigy",
+        0,
+        0,
+        false,
+    );
     for land in [
         "Forest", "Forest", "Forest", "Forest", "Forest", "Forest", "Island",
     ] {
@@ -221,7 +224,7 @@ fn kinnan(cards: &[&str]) -> Game {
     for card in cards {
         setup = setup.library_card(card, 0);
     }
-    let mut g = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
     let kinnan = Driver::object(&g, 0);
     Driver::action(
         &mut g,
@@ -419,16 +422,14 @@ fn forbidden_alchemy_hides_the_card_put_into_hand() {
 fn alchemy_preserves_the_known_prefix_without_revealing_graveyard_order() {
     let make = |prefix: [&str; 4], swap_ids: bool| {
         let mut board =
-            board(&[FORBIDDEN_ALCHEMY])
-                .seats(4)
-                .permanent_or_hand("Forbidden Alchemy", 0, 0, true);
+            board(&[FORBIDDEN_ALCHEMY]).permanent_or_hand("Forbidden Alchemy", 0, 0, true);
         for _ in 0..3 {
             board = board.permanent_or_hand("Island", 0, 0, false);
         }
         for name in prefix {
             board = board.library_card(name, 0);
         }
-        let mut prepared = board.library_card("Plains", 0).prepare();
+        let mut prepared = board.library_card("Plains", 0).empty_libraries().prepare();
         if swap_ids {
             let mut config = prepared.config.clone();
             config
@@ -758,7 +759,6 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
         };
         let prepared = Board::new(catalog.clone(), "cor14-grants")
             .step(TurnStep::PrecombatMain)
-            .seats(4)
             .permanent_or_hand("Collected Company", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -769,6 +769,7 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
             .library_card(entrants[1], 0)
             .library_card("Island", 0)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare();
         let mut config = prepared.config.clone();
         if reverse {
@@ -894,7 +895,6 @@ fn cor14_simultaneous_grants_keep_priority_positions_independent_of_physical_ids
         };
         let mut setup = Board::new(catalog.clone(), "cor14-granted-activation")
             .step(TurnStep::PrecombatMain)
-            .seats(4)
             .permanent_or_hand("United Battlefront", 0, 0, true);
         for _ in 0..6 {
             setup = setup.permanent_or_hand("Plains", 0, 0, false);
@@ -903,6 +903,7 @@ fn cor14_simultaneous_grants_keep_priority_positions_independent_of_physical_ids
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .library_card(auras[0], 0)
             .library_card(auras[1], 0)
+            .empty_libraries()
             .prepare();
         let mut config = prepared.config.clone();
         if reverse {
@@ -1020,7 +1021,6 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         };
         let mut board = Board::new(catalog.clone(), "cor14-effect-list")
             .step(TurnStep::PrecombatMain)
-            .seats(4)
             .permanent_or_hand("Collected Company", 0, 0, true);
         for _ in 0..9 {
             board = board.permanent_or_hand("Forest", 0, 0, false);
@@ -1036,7 +1036,7 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
                 .permanent_or_hand("Grizzly Bears", 0, 0, true)
                 .libraries("Island", 2);
         }
-        let prepared = board.prepare();
+        let prepared = board.empty_libraries().prepare();
         let mut config = prepared.config.clone();
         if reverse {
             config
@@ -1159,7 +1159,6 @@ fn cor14_same_index_orders_the_same_watchdog_trigger() {
     let run = |reverse| {
         let prepared = Board::new(card_catalog.clone(), "cor14-watchdogs")
             .step(TurnStep::PrecombatMain)
-            .seats(4)
             .seed(SEED)
             .permanent_or_hand("Collected Company", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -1172,6 +1171,7 @@ fn cor14_same_index_orders_the_same_watchdog_trigger() {
             .library_card("Faithful Watchdog", 0)
             .library_card("Faithful Watchdog", 0)
             .library_card("Forest", 0)
+            .empty_libraries()
             .prepare();
         let mut verifier = SnapshotVerifier::new(prepared.clone(), TraceMode::Detailed);
         let mut game = Game::with_trace(prepared, TraceMode::Detailed);
@@ -1283,7 +1283,6 @@ fn cor14_disenchant_index_follows_the_public_aura_host() {
     let run = |reverse| {
         let mut g = Game::new(
             board(&[UNITED_BATTLEFRONT, PACIFISM, DISENCHANT])
-                .seats(4)
                 .permanent_or_hand("United Battlefront", 0, 0, true)
                 .permanent_or_hand("Plains", 0, 0, false)
                 .permanent_or_hand("Plains", 0, 0, false)
@@ -1296,6 +1295,7 @@ fn cor14_disenchant_index_follows_the_public_aura_host() {
                 .permanent_or_hand("Disenchant", 1, 1, true)
                 .permanent_or_hand("Plains", 1, 1, false)
                 .permanent_or_hand("Plains", 1, 1, false)
+                .empty_libraries()
                 .prepare(),
         );
         let initial = all_seats(&g);
@@ -1354,7 +1354,6 @@ fn cor14_synchronized_strike_keeps_the_announced_slots() {
             ["Grizzly Bears", "Storm Crow"]
         };
         let prepared = Board::new(catalog.clone(), "cor14-announced-slots")
-            .seats(4)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Collected Company", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -1367,6 +1366,7 @@ fn cor14_synchronized_strike_keeps_the_announced_slots() {
             .permanent_or_hand("Synchronized Strike", 0, 0, true)
             .library_card(names[0], 0)
             .library_card(names[1], 0)
+            .empty_libraries()
             .prepare();
         let mut config = prepared.config.clone();
         if reverse {
@@ -1490,7 +1490,6 @@ fn cor14_granted_trigger_options_name_the_bearer() {
             ("Manaweft Sliver", "Gemhide Sliver")
         };
         let prepared = Board::new(catalog.clone(), "cor14-granted-trigger")
-            .seats(4)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Collected Company", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -1502,6 +1501,7 @@ fn cor14_granted_trigger_options_name_the_bearer() {
             .library_card(second, 0)
             .library_card("Island", 0)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare();
         let mut config = prepared.config.clone();
         if reverse {

@@ -564,6 +564,7 @@ mod tests {
                 .step(TurnStep::PrecombatMain)
                 .permanent_or_hand("Forest", 0, 0, false)
                 .permanent_or_hand("Plains", 1, 1, false)
+                .empty_libraries()
                 .prepare(),
         );
         let projection = |game: &Game| {

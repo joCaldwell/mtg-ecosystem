@@ -90,7 +90,7 @@ pub(super) fn equip_with(g: &mut Game, gear: ObjectId, index: u32, creature: Obj
 #[test]
 fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
     let mut g = with(
-        board(&[PATRIOT, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]).seats(2),
+        board(&[PATRIOT, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]),
         &[
             ("Patriot, Young Avenger", 0, false),
             ("Grizzly Bears", 0, false),
@@ -147,7 +147,7 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
 #[test]
 fn gate_hound_grants_vigilance_while_any_aura_is_attached_even_as_a_noncreature() {
     let mut g = with(
-        board(&[GATE_HOUND, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]).seats(2),
+        board(&[GATE_HOUND, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]),
         &[
             ("Gate Hound", 0, false),
             ("Grizzly Bears", 0, false),
@@ -195,7 +195,7 @@ fn gate_hound_grants_vigilance_while_any_aura_is_attached_even_as_a_noncreature(
 #[test]
 fn kitesail_apprentice_gets_its_bonus_only_while_equipped() {
     let mut g = with(
-        board(&[KITESAIL_APPRENTICE, ENCHANTMENTIZE, SWIFTFOOT_BOOTS]).seats(2),
+        board(&[KITESAIL_APPRENTICE, ENCHANTMENTIZE, SWIFTFOOT_BOOTS]),
         &[
             ("Kitesail Apprentice", 0, false),
             ("Swiftfoot Boots", 0, false),
@@ -232,7 +232,7 @@ fn kitesail_apprentice_gets_its_bonus_only_while_equipped() {
 /// hand, a Forest and a Plains.
 fn defender_board(raw: &str, name: &str) -> Game {
     with(
-        board(&[raw, BEQUEATHAL, SWIFTFOOT_BOOTS]).seats(2),
+        board(&[raw, BEQUEATHAL, SWIFTFOOT_BOOTS]),
         &[
             (name, 0, false),
             ("Grizzly Bears", 0, false),
@@ -303,7 +303,7 @@ fn sized(p: i64, t: i64) -> (Option<Quantity>, Option<Quantity>) {
 #[test]
 fn graceblade_artisan_counts_the_auras_attached_to_it() {
     let mut g = with(
-        board(&[GRACEBLADE_ARTISAN, BEQUEATHAL, PACIFISM]).seats(2),
+        board(&[GRACEBLADE_ARTISAN, BEQUEATHAL, PACIFISM]),
         &[
             ("Graceblade Artisan", 0, false),
             ("Bequeathal", 0, true),
@@ -336,7 +336,7 @@ fn graceblade_artisan_counts_the_auras_attached_to_it() {
 #[test]
 fn golem_skin_gauntlets_count_the_equipment_on_the_equipped_creature() {
     let mut g = with(
-        board(&[GOLEM_SKIN_GAUNTLETS, SWIFTFOOT_BOOTS]).seats(2),
+        board(&[GOLEM_SKIN_GAUNTLETS, SWIFTFOOT_BOOTS]),
         &[
             ("Grizzly Bears", 0, false),
             ("Golem-Skin Gauntlets", 0, false),
@@ -366,7 +366,7 @@ fn golem_skin_gauntlets_count_the_equipment_on_the_equipped_creature() {
 #[test]
 fn myr_adapter_stops_counting_once_it_is_not_a_creature() {
     let mut g = with(
-        board(&[MYR_ADAPTER, SWIFTFOOT_BOOTS, ENCHANTMENTIZE]).seats(2),
+        board(&[MYR_ADAPTER, SWIFTFOOT_BOOTS, ENCHANTMENTIZE]),
         &[
             ("Myr Adapter", 0, false),
             ("Swiftfoot Boots", 0, false),

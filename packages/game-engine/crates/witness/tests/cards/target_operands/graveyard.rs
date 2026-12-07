@@ -23,7 +23,7 @@ fn graveyard_target_order_uses_viewer_handles_in_both_hidden_worlds() {
         (["Unsummon", "Forest", "Giant Growth"], [2, 0]),
     ]
     .map(|(hand, spells)| {
-        let mut b = board(&[(CREMATE, Tiers::EXECUTES)]).seats(4);
+        let mut b = board(&[(CREMATE, Tiers::EXECUTES)]);
         for name in hand {
             b = b.permanent_or_hand(name, 0, 0, true);
         }
@@ -33,6 +33,7 @@ fn graveyard_target_order_uses_viewer_handles_in_both_hidden_worlds() {
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Cremate", 1, 1, true)
                 .permanent_or_hand("Swamp", 1, 1, false)
+                .empty_libraries()
                 .prepare(),
         );
         let bear = Driver::object(&game, 3);
@@ -98,6 +99,7 @@ fn sun_titan_rechecks_own_permanent_and_resumes_its_entry_choice() {
             .card("Colossal Dreadmaw", 0, 0, grave(0))
             .card("Grizzly Bears", 1, 1, grave(1))
             .card("Giant Growth", 0, 0, grave(0))
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -165,6 +167,7 @@ fn ooze_reads_the_exiled_incarnation_and_cremate_fizzles() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .card(name, 1, 1, grave(1))
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let card = Driver::object(&g, 4);
@@ -198,6 +201,7 @@ fn disposal_mummy_announces_only_opponents_graveyard_cards() {
         .permanent_or_hand("Plains", 0, 0, false)
         .card("Forest", 0, 0, grave(0))
         .card("Forest", 1, 1, grave(1))
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -222,6 +226,7 @@ fn naya_charm_uses_the_selected_modes_target() {
             .card("Forest", 1, 1, grave(1))
             .permanent_or_hand("Storm Crow", 1, 1, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
@@ -266,6 +271,7 @@ fn bombardment_announces_damage_before_paying_its_sacrifice() {
     let prepared = board(&[(raw, Tiers::EXECUTES)])
         .permanent_or_hand("Goblin Bombardment", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     activate(&mut g, 0, 0);
@@ -303,6 +309,7 @@ fn ashen_powder_returns_an_opponents_creature_under_the_spell_controllers_contro
         .card("Forest", 1, 1, grave(1))
         .permanent_or_hand("Lightning Bolt", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -353,6 +360,7 @@ fn moving_a_graveyard_target_to_the_library_and_back_breaks_the_earlier_target()
     .card("Grizzly Bears", 1, 1, grave(1))
     .library_card("Forest", 1)
     .library_card("Island", 0)
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let target = Driver::object(&g, 6);
@@ -414,6 +422,7 @@ fn mortuary_mire_puts_its_announced_creature_on_top_only_if_accepted() {
             .card("Grizzly Bears", 0, 0, grave(0))
             .card("Grizzly Bears", 1, 1, grave(1))
             .library_card("Forest", 0)
+            .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let land = Driver::object(&g, 0);
@@ -452,6 +461,7 @@ fn reanimate_uses_the_selected_graveyard_cards_mana_value() {
         .permanent_or_hand("Swamp", 0, 0, false)
         .card("Grizzly Bears", 0, 0, grave(0))
         .card("Colossal Dreadmaw", 1, 1, grave(1))
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -493,6 +503,7 @@ fn reanimate_handles_zero_mana_value_and_an_illegal_target() {
         .permanent_or_hand("Cremate", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .library_card("Forest", 0)
+        .empty_libraries()
         .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let target = Driver::object(&g, 2);
@@ -531,6 +542,7 @@ fn reborn_hope_targets_a_multicolored_card_in_your_graveyard() {
     .card("Reborn Hope", 0, 0, grave(0))
     .card("Reborn Hope", 1, 1, grave(1))
     .card("Grizzly Bears", 0, 0, grave(0))
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
@@ -559,6 +571,7 @@ fn stir_the_grave_announces_x_before_filtering_creature_cards() {
     .card("Grizzly Bears", 1, 1, grave(1))
     .card("Colossal Dreadmaw", 0, 0, grave(0))
     .card("Sol Ring", 0, 0, grave(0))
+    .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));

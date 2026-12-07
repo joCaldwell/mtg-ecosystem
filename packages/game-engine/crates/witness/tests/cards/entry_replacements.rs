@@ -35,9 +35,7 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "prospective-entry")
-        .seats(2)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog, "prospective-entry").step(TurnStep::PrecombatMain)
 }
 
 fn game(board: Board) -> Game {

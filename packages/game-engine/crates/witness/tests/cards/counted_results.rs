@@ -64,7 +64,6 @@ fn board_with(definitions: impl IntoIterator<Item = Definition>) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut board = Board::new(catalog, "counted-results")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed([23; 32]);
     for seat in 0..2 {
         board = board.life(PlayerId(seat), START.into());
@@ -506,7 +505,7 @@ fn vito_reads_the_life_gain_occurrence_at_resolution() {
 }
 
 fn group_discard_board(board: Board, name: &str, lands: u32, hands: [u32; 4]) -> Board {
-    let mut board = board.seats(4).permanent_or_hand(name, 0, 0, true);
+    let mut board = board.permanent_or_hand(name, 0, 0, true);
     for _ in 0..lands {
         board = board.permanent_or_hand("Swamp", 0, 0, false);
     }

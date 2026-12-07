@@ -35,18 +35,11 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "chosen-counter-removal")
-        .seats(4)
-        .step(TurnStep::PrecombatMain)
+    Board::new(catalog, "chosen-counter-removal").step(TurnStep::PrecombatMain)
 }
 
-fn four_libraries(mut board: Board) -> Board {
-    for (seat, basic) in [(0, "Plains"), (1, "Island"), (2, "Swamp"), (3, "Mountain")] {
-        for _ in 0..12 {
-            board = board.library_card(basic, seat);
-        }
-    }
-    board
+fn four_libraries(board: Board) -> Board {
+    board.libraries("Plains", 12)
 }
 
 fn stack_until(g: &mut Game, entries: usize) {

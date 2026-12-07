@@ -105,7 +105,6 @@ fn extort_offers_either_color_and_counts_each_actual_loss() {
     ] {
         let mut game = game(
             fixture(&[raw, BOLT])
-                .seats(4)
                 .permanent_or_hand(name, 0, 0, false)
                 .permanent_or_hand("Lightning Bolt", 0, 0, true)
                 .permanent_or_hand("Mountain", 0, 0, false)
@@ -401,7 +400,6 @@ fn disturb_aura_announces_its_host_and_exiles_when_the_host_leaves() {
 fn storm_allows_new_targets_and_does_not_count_its_copies_again() {
     let mut game = game(
         fixture(&[GRAPE, WEATHER, BOLT])
-            .seats(3)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Grapeshot", 0, 0, true)
             .permanent_or_hand("Weather the Storm", 0, 0, true)
@@ -559,7 +557,6 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
     assert_eq!(definition_tiers(spell).unwrap(), Tiers::EXECUTES);
     let mut game = game(
         board_with_catalog(&[], catalog)
-            .seats(2)
             .permanent_or_hand("Synthetic Cast Observer", 0, 0, true)
             .permanent_or_hand("Counterspell", 0, 0, true)
             .permanent_or_hand("Plains", 0, 0, false)
@@ -819,7 +816,6 @@ fn return_to_dust_announces_two_distinct_targets_outside_the_main_phase() {
     // https://media.wizards.com/2021/downloads/TSR_Release_Notes/EN_MTGTSR_FAQ_20210118.pdf#page=70
     let mut game = game(
         fixture(&[RETURN_TO_DUST, TWINCAST])
-            .seats(2)
             .step(TurnStep::Draw)
             .permanent_or_hand("Return to Dust", 0, 0, true)
             .permanent_or_hand("Twincast", 1, 1, true)
@@ -946,7 +942,6 @@ fn copying_a_spell_preserves_opponent_targets_without_copying_mana_spent() {
     for should_pay_colorless in [false, true] {
         let mut game = game(
             board_with_catalog(&[], catalog.clone())
-                .seats(2)
                 .step(TurnStep::PrecombatMain)
                 .permanent_or_hand("Synthetic Colorless Spent", 0, 0, true)
                 .permanent_or_hand("Twincast", 0, 0, true)
@@ -1036,7 +1031,6 @@ fn a_copied_spell_can_keep_a_departed_target() {
     // Unsummon moves it. The copy then has no legal target on resolution.
     let mut game = game(
         fixture(&[TWINCAST, BOLT])
-            .seats(2)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Unsummon", 0, 0, true)
             .permanent_or_hand("Twincast", 0, 0, true)
@@ -1132,7 +1126,6 @@ fn copy_permanent_spell_board_with(name: &str, raws: &[&str], zone: Zone) -> Boa
     copier.spell.as_mut().unwrap().targets[0].domain = TargetDomain::stack_spells();
     assert_eq!(definition_tiers(copier).unwrap(), Tiers::EXECUTES);
     let mut board = board_with_catalog(&[], catalog)
-        .seats(2)
         .step(TurnStep::PrecombatMain)
         .card(name, 0, 0, zone)
         .permanent_or_hand("Synthetic Permanent Spell Copier", 0, 0, true)
@@ -1465,7 +1458,6 @@ fn a_back_entered_token_copy_transforms_to_its_front() {
         .permanent_or_hand("Wake the Reflections", 0, 0, true)
         .permanent_or_hand("Wake the Reflections", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
-        .seats(4)
         .libraries("Plains", 10),
     );
     Driver::cast(&mut game, CardId(0));
@@ -1544,7 +1536,6 @@ fn cor14_storm_option_names_the_original_cast_entry() {
     const GUTTERSNIPE: &str = r7!("c6bdaf76-6a03-4695-9c4b-f040e73435af");
     let mut game = game(
         fixture(&[GRAPE, GUTTERSNIPE])
-            .seats(3)
             .permanent_or_hand("Grapeshot", 0, 0, true)
             .permanent_or_hand("Guttersnipe", 0, 0, false)
             .permanent_or_hand("Mountain", 0, 0, false)

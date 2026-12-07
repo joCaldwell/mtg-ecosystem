@@ -23,7 +23,6 @@ fn board(record: &str, name: &str) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut board = Board::new(catalog, "subtype-pump-witness")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand(name, 0, 0, true)
         .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)

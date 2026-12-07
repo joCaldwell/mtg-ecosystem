@@ -127,7 +127,7 @@ pub(crate) fn refused_parts(result: Result<(), kir::KirError>) {
 
 /// Seat 0's first main phase; `cards` are (name, seat, zone) in board-id
 /// order.
-fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
+fn seated(cards: &[(&str, u8, Zone)]) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
         GOBLIN_ARTILLERY,
@@ -157,9 +157,7 @@ fn seated(seats: u8, cards: &[(&str, u8, Zone)]) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "per-part-damage")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats);
+    let mut board = Board::new(catalog, "per-part-damage").step(TurnStep::PrecombatMain);
     for &(name, seat, zone) in cards {
         board = board.card(name, seat, seat, zone);
     }
@@ -315,12 +313,12 @@ fn per_part_damage_self_target_is_one_event_of_the_sum() {
     );
     assert_eq!(hits[1].to, [you()]);
 
-    let mut g = seated(2, &[("Goblin Artillery", 0, bf())]);
+    let mut g = seated(&[("Goblin Artillery", 0, bf())]);
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
     assert_eq!(life(&g, P0), 35.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 5)]);
 
-    let mut g = seated(2, &[("Granger Guildmage", 0, bf()), ("Mountain", 0, bf())]);
+    let mut g = seated(&[("Granger Guildmage", 0, bf()), ("Mountain", 0, bf())]);
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
     assert_eq!(life(&g, P0), 38.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 2)]);
@@ -355,7 +353,7 @@ fn per_part_damage_to_you_is_one_reference_recipient() {
         let (_, hits) = damage_verb(&card);
         assert_eq!(hits[1].to, [you()], "{name}");
 
-        let mut g = seated(3, &[(name, 0, bf())]);
+        let mut g = seated(&[(name, 0, bf())]);
         activate(&mut g, 0, 0, vec![player(P1)], no_choice);
         assert_eq!(life(&g, P1), (40 - amounts.0).into());
         assert_eq!(life(&g, P0), (40 - amounts.1).into());
@@ -364,7 +362,7 @@ fn per_part_damage_to_you_is_one_reference_recipient() {
             [to_player(P1, amounts.0), to_player(P0, amounts.1)]
         );
 
-        let mut g = seated(3, &[(name, 0, bf())]);
+        let mut g = seated(&[(name, 0, bf())]);
         let source = object(&g, 0);
         Driver::action(
             &mut g,
@@ -432,14 +430,11 @@ fn per_part_damage_checker_compares_part_amount_reads() {
 /// per hit, so its controller loses 1.
 #[test]
 fn per_part_damage_prevention_applies_once_to_the_summed_event() {
-    let mut g = seated(
-        2,
-        &[
-            ("Granger Guildmage", 0, bf()),
-            ("Mountain", 0, bf()),
-            ("Urza's Armor", 0, bf()),
-        ],
-    );
+    let mut g = seated(&[
+        ("Granger Guildmage", 0, bf()),
+        ("Mountain", 0, bf()),
+        ("Urza's Armor", 0, bf()),
+    ]);
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
     assert_eq!(life(&g, P0), 39.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 1)]);
@@ -451,18 +446,15 @@ fn per_part_damage_prevention_applies_once_to_the_summed_event() {
 /// of the 4 to Juggernaut; its controller's 2 is untouched.
 #[test]
 fn per_part_damage_prevention_on_one_hit_leaves_the_other() {
-    let mut g = seated(
-        2,
-        &[
-            ("Argivian Blacksmith", 0, bf()),
-            ("Chandra's Outrage", 0, hand(P0)),
-            ("Mountain", 0, bf()),
-            ("Mountain", 0, bf()),
-            ("Mountain", 0, bf()),
-            ("Mountain", 0, bf()),
-            ("Juggernaut", 1, bf()),
-        ],
-    );
+    let mut g = seated(&[
+        ("Argivian Blacksmith", 0, bf()),
+        ("Chandra's Outrage", 0, hand(P0)),
+        ("Mountain", 0, bf()),
+        ("Mountain", 0, bf()),
+        ("Mountain", 0, bf()),
+        ("Mountain", 0, bf()),
+        ("Juggernaut", 1, bf()),
+    ]);
     let juggernaut = target(&g, 6);
     activate(&mut g, 0, 0, vec![juggernaut], no_choice);
     dealt(&mut g);
@@ -477,15 +469,12 @@ fn per_part_damage_prevention_on_one_hit_leaves_the_other() {
 /// gain of 5.
 #[test]
 fn per_part_damage_lifelink_gains_the_sum_once() {
-    let mut g = seated(
-        2,
-        &[
-            ("Goblin Artillery", 0, bf()),
-            ("Basilisk Collar", 0, bf()),
-            ("Mountain", 0, bf()),
-            ("Mountain", 0, bf()),
-        ],
-    );
+    let mut g = seated(&[
+        ("Goblin Artillery", 0, bf()),
+        ("Basilisk Collar", 0, bf()),
+        ("Mountain", 0, bf()),
+        ("Mountain", 0, bf()),
+    ]);
     let artillery = target(&g, 0);
     activate(&mut g, 1, 0, vec![artillery], no_choice);
     dealt(&mut g);
@@ -518,10 +507,7 @@ fn per_part_damage_lifelink_gains_the_sum_once() {
 /// its controller is still dealt 3.
 #[test]
 fn per_part_damage_planeswalker_hit_removes_loyalty() {
-    let mut g = seated(
-        2,
-        &[("Goblin Artillery", 0, bf()), ("Jace Beleren", 1, bf())],
-    );
+    let mut g = seated(&[("Goblin Artillery", 0, bf()), ("Jace Beleren", 1, bf())]);
     let jace = target(&g, 1);
     activate(&mut g, 0, 0, vec![jace], no_choice);
     assert_eq!(g.current(object(&g, 1)).unwrap().loyalty_counters, 1.into());
@@ -558,7 +544,7 @@ fn per_part_damage_each_parts_fold_into_one_set() {
         ("Jace Beleren", 1, bf()),
         ("Forest", 1, bf()),
     ]);
-    let mut g = seated(2, &cards);
+    let mut g = seated(&cards);
     let (bears, jace) = (object(&g, 9), object(&g, 10));
     let land = target(&g, 11);
     cast(&mut g, 0, vec![land]);
@@ -580,7 +566,7 @@ fn per_part_damage_fold_keeps_printed_order() {
     let mut cards = vec![("Storm's Wrath", 0, hand(P0))];
     cards.extend(std::iter::repeat_n(("Mountain", 0, bf()), 4));
     cards.extend([("Jace Beleren", 1, bf()), ("Grizzly Bears", 1, bf())]);
-    let mut g = seated(2, &cards);
+    let mut g = seated(&cards);
     let (jace, bears) = (object(&g, 5), object(&g, 6));
     cast(&mut g, 0, vec![]);
     assert_eq!(
@@ -612,14 +598,11 @@ fn per_part_damage_battle_recipient_rejects() {
 /// still takes 3 − 2 = 1.
 #[test]
 fn per_part_damage_pending_order_choice_survives_concession() {
-    let mut g = seated(
-        3,
-        &[
-            ("Goblin Artillery", 0, bf()),
-            ("Urza's Armor", 0, bf()),
-            ("Urza's Armor", 0, bf()),
-        ],
-    );
+    let mut g = seated(&[
+        ("Goblin Artillery", 0, bf()),
+        ("Urza's Armor", 0, bf()),
+        ("Urza's Armor", 0, bf()),
+    ]);
     let mut conceded = false;
     let mut choices = 0;
     activate(&mut g, 0, 0, vec![player(P1)], |g, r| {
@@ -673,19 +656,16 @@ fn pass_to_main(g: &mut Game, seat: PlayerId) {
 /// hits does not decode.
 #[test]
 fn per_part_damage_saved_rows_hold_across_redirect_and_concession() {
-    let mut g = seated(
-        4,
-        &[
-            ("Goblin Artillery", 0, bf()),
-            ("Urza's Armor", 0, bf()),
-            ("Urza's Armor", 0, bf()),
-            ("Pariah", 1, hand(P1)),
-            ("Plains", 1, bf()),
-            ("Plains", 1, bf()),
-            ("Plains", 1, bf()),
-            ("Fog Bank", 2, bf()),
-        ],
-    );
+    let mut g = seated(&[
+        ("Goblin Artillery", 0, bf()),
+        ("Urza's Armor", 0, bf()),
+        ("Urza's Armor", 0, bf()),
+        ("Pariah", 1, hand(P1)),
+        ("Plains", 1, bf()),
+        ("Plains", 1, bf()),
+        ("Plains", 1, bf()),
+        ("Fog Bank", 2, bf()),
+    ]);
     pass_to_main(&mut g, P1);
     let host = target(&g, 7);
     cast(&mut g, 3, vec![host]);

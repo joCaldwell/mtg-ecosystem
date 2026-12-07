@@ -49,12 +49,10 @@ fn catalog() -> Catalog {
     catalog
 }
 
-/// Seat 0's precombat main phase of turn 1 with `seats` seats. Each entry is
-/// (name, controller, in hand); object ids follow the order.
-fn game(seats: u8, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "sdk5-next-turn-durations")
-        .step(TurnStep::PrecombatMain)
-        .seats(seats);
+/// Seat 0's precombat main phase of turn 1. Each entry is (name,
+/// controller, in hand); object ids follow the order.
+fn game(cards: &[(&str, u8, bool)]) -> Game {
+    let mut board = Board::new(catalog(), "sdk5-next-turn-durations").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -144,7 +142,7 @@ fn turn(g: &Game) -> u64 {
 /// CR 611.2a, 514.2: Chase Stein's controller activates it in seat 1's
 /// turn M and again in its own turn N. In turn N both permissions are
 /// visible, one made in M < N and one in N; only the second survives
-/// turn N's cleanup, and it ends in seat 0's next cleanup. Both seats see
+/// turn N's cleanup, and it ends in seat 0's next cleanup. Every seat sees
 /// the same values, and a restore keeps them. Cards: 0 Chase Stein, 1-2
 /// Islands in seat 0's hand.
 #[test]
@@ -154,7 +152,7 @@ fn chase_steins_permissions_name_the_turn_each_was_made_in() {
         ("Island", 0, true),
         ("Island", 0, true),
     ];
-    let mut g = game(2, &cards);
+    let mut g = game(&cards);
     let chase = Driver::object(&g, 0);
 
     at(&mut g, P0, P1, TurnStep::PrecombatMain);
@@ -173,11 +171,11 @@ fn chase_steins_permissions_name_the_turn_each_was_made_in() {
     Driver::pick_object(&mut g, island);
     settle(&mut g);
     let both = vec![through(made_in), through(now)];
-    assert_eq!(seen(&g, P0), both);
-    assert_eq!(seen(&g, P1), both);
     let restored = restore_snapshot(&g, &g.snapshot().unwrap());
-    assert_eq!(seen(&restored, P0), both);
-    assert_eq!(seen(&restored, P1), both);
+    for seat in [P0, P1, P2, P3] {
+        assert_eq!(seen(&g, seat), both);
+        assert_eq!(seen(&restored, seat), both);
+    }
 
     // Turn N's cleanup ends the permission made in turn M only.
     at(&mut g, P1, P1, TurnStep::Upkeep);
@@ -190,9 +188,10 @@ fn chase_steins_permissions_name_the_turn_each_was_made_in() {
 }
 
 /// CR 611.2a, 701.35a: New Prahv Guildmage detains seat 1's Grizzly Bears
-/// in seat 1's turn; the ban is gone as seat 0's turn begins. Detained
-/// again in seat 0's own turn, it is still there in that turn's end step
-/// and through seat 1's turn, and gone as seat 0's next turn begins.
+/// in seat 1's turn; the ban stands through seats 1, 2 and 3's end steps
+/// and is gone as seat 0's turn begins. Detained again in seat 0's own
+/// turn, it is still there in that turn's end step and through seats 1, 2
+/// and 3's end steps, and gone as seat 0's next turn begins.
 /// Cards: 0 New Prahv Guildmage, 1 Plains, 2 Island, 3-5 Plains, 6
 /// Grizzly Bears (seat 1).
 #[test]
@@ -206,7 +205,7 @@ fn a_detain_ends_as_its_controllers_next_turn_begins() {
         ("Plains", 0, false),
         ("Grizzly Bears", 1, false),
     ];
-    let mut g = game(2, &cards);
+    let mut g = game(&cards);
     let guildmage = Driver::object(&g, 0);
     let bears = Driver::object(&g, 6);
     let detain = |g: &mut Game| {
@@ -229,19 +228,26 @@ fn a_detain_ends_as_its_controllers_next_turn_begins() {
     detain(&mut g);
     assert!(!seen(&g, P1).is_empty());
     assert!(seen(&g, P1).iter().all(|d| *d == until_p0));
+    for owner in [P1, P2, P3] {
+        at(&mut g, owner, owner, TurnStep::End);
+        assert!(!seen(&g, owner).is_empty());
+        assert!(seen(&g, owner).iter().all(|d| *d == until_p0));
+    }
     at(&mut g, P0, P0, TurnStep::Upkeep);
     assert!(seen(&g, P0).is_empty());
     assert!(g.state.rules.effects.is_empty());
 
-    // Made in seat 0's own turn: there through that turn and seat 1's.
+    // Made in seat 0's own turn: there through that turn and seats 1-3's.
     at(&mut g, P0, P0, TurnStep::PrecombatMain);
     detain(&mut g);
     at(&mut g, P0, P0, TurnStep::End);
     assert!(!seen(&g, P0).is_empty());
     assert!(seen(&g, P0).iter().all(|d| *d == until_p0));
-    at(&mut g, P1, P1, TurnStep::End);
-    assert!(seen(&g, P1).iter().all(|d| *d == until_p0));
-    assert!(!seen(&g, P1).is_empty());
+    for owner in [P1, P2, P3] {
+        at(&mut g, owner, owner, TurnStep::End);
+        assert!(seen(&g, owner).iter().all(|d| *d == until_p0));
+        assert!(!seen(&g, owner).is_empty());
+    }
     at(&mut g, P0, P0, TurnStep::Upkeep);
     assert!(seen(&g, P0).is_empty());
     assert!(g.state.rules.effects.is_empty());
@@ -256,7 +262,7 @@ fn chase_permission_in_four_seats(owner: PlayerId) -> Game {
         ("Island", 0, true),
         ("Island", 0, true),
     ];
-    let mut g = game(4, &cards);
+    let mut g = game(&cards);
     assert_eq!(g.state.rules.players.len(), 4);
     let chase = Driver::object(&g, 0);
     at(&mut g, P0, owner, TurnStep::PrecombatMain);
