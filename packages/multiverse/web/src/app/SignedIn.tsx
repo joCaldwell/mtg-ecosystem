@@ -82,7 +82,7 @@ function screen(route: Route): ReactNode {
   }
 }
 
-/** Below 720 px the signed-in app is the read-and-rule phone view (D17). */
+/** Below 720 px the signed-in app is the read-and-rule phone view. */
 export function SignedIn({ route }: { route: Route }) {
   const phone = useIsPhone();
   return phone ? <PhoneApp route={route} /> : <AppShell route={route}>{screen(route)}</AppShell>;

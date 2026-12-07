@@ -1,7 +1,7 @@
 import { withReadContext } from "../read-context.ts";
 import { priceResolver } from "../prices.ts";
 import type { Actor } from "../actor.ts";
-// Text for agents (spec §10.2): compact, meant to be read, grouped the way
+// Text for agents (contract §10): compact, meant to be read, grouped the way
 // the deck is organized. No JSON blobs and no ids the agent will not need.
 // Counts are always the app's, stated outright, so the reader never counts.
 
@@ -109,7 +109,7 @@ export function decisionLine(r: CardDecision): string {
   return parts.join(" — ");
 }
 
-/** The context the app attaches to a card wherever it appears (spec §7.2, §8.3). */
+/** The context the app attaches to a card wherever it appears (contract §7, §8). */
 export interface CardContext {
   memories?: MemoryView[];
   decisions?: CardDecision[];
@@ -446,7 +446,7 @@ export function renderDeck(
   });
 }
 
-/** A shared deck as its viewers may read it (spec §18.7): PublicDeckState only. */
+/** A shared deck as its viewers may read it (contract §18.7): PublicDeckState only. */
 export function renderPublicDeck(shared: PublicDeckState, sections: readonly DeckSection[] = DECK_SECTIONS, withText = true): string {
   const d = shared.deck;
   const want = new Set(sections);
@@ -485,7 +485,7 @@ export function renderPublicDeck(shared: PublicDeckState, sections: readonly Dec
     const maybe = shared.cards.filter((c) => c.maybe);
     if (maybe.length) out.push(`## Maybe list (${maybe.length}; outside the 100)\n${maybe.map((c) => cardLine(c, { text: withText })).join("\n")}`);
   }
-  // The cost line names the store and date (D18), priced for this viewer; nothing is pending here.
+  // The cost line names the store and date, priced for this viewer; nothing is pending here.
   if (want.has("state")) out.push(`## Computed state (the app's counts; do not recount)\n${stateLines(shared)}`);
   if (want.has("checks")) out.push(`## Checks\n${findingLines(shared.checks)}`);
   if (want.has("decisions"))

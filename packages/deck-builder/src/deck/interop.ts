@@ -1,6 +1,6 @@
 import { requireDeckOwner } from "../actor.ts";
 import { requireDeck } from "./service.ts";
-// Archidekt interop (spec §12). Deck construction happens here; playtesting
+// Archidekt interop (contract §12). Deck construction happens here; playtesting
 // and goldfishing happen in Archidekt. One-way export, one-way import. There
 // is deliberately NO sync layer — Archidekt never silently becomes the source
 // of truth.
@@ -45,7 +45,7 @@ import { requireDeck } from "./service.ts";
 // https://archidekt.com/forum/thread/3223199
 //
 // ---------------------------------------------------------------------------
-// MOXFIELD — import only (spec §12), verified 2026-10-25 against Moxfield's
+// MOXFIELD — import only (contract §12), verified 2026-10-25 against Moxfield's
 // help center and 72 real exports (12 public Commander decks × every button
 // of the deck page's Export dialog; fixtures in test/fixtures/moxfield/):
 //
@@ -69,7 +69,7 @@ import { requireDeck } from "./service.ts";
 //    it differs ("Kraza, the Swarm as One"), which then fails to resolve and
 //    is reported like any unknown name. Plain Text is the one to paste.
 //    Every variant writes a flavor-named printing by its flavor name ("The
-//    Ball" for Fellwar Stone); those are reported unresolved too (spec §12).
+//    Ball" for Fellwar Stone); those are reported unresolved too (contract §12).
 //  * The commander: "Copy for MTGO", "Download for MTGO" and "Copy Plain
 //    Text" put it in a final block after a blank line, with no header (all
 //    12 decks). "Copy for Moxfield" lists it first with no marker at all, so
@@ -498,7 +498,7 @@ export interface ImportDiff {
   cut_count: number;
   unchanged: number;
   // Names the exact resolver could not match. Never guessed — suggestions are
-  // shown for the owner to fix by hand (spec §4.3 applies to pasted text too:
+  // shown for the owner to fix by hand (contract §4.3 applies to pasted text too:
   // exact match or nothing).
   unresolved: Array<{ line_no: number; name: string; suggestions: string[] }>;
   // The same printed name on several cards; needs the owner to pick.
@@ -740,7 +740,7 @@ function land(
   return { applied, log_id: logId, diff };
 }
 
-// The owner's paste-back (spec §12). It applies in full and immediately: a
+// The owner's paste-back (contract §12). It applies in full and immediately: a
 // pasted list is the owner's own list, the preview diff is the confirmation,
 // and the whole import is ONE log entry, so one undo reverts it. Names that do
 // not resolve are reported and left out; they never block the rest.
@@ -758,7 +758,7 @@ export function applyImport(
 
 // Filling a deck from a pasted list on an agent's behalf (create_deck). The
 // agent rule applies in full: one name that does not resolve fails the whole
-// call (spec §4.3), and applyChanges refuses unless the deck is Theorycrafted.
+// call (contract §4.3), and applyChanges refuses unless the deck is Theorycrafted.
 export function fillFromList(
   db: Database,
   actor: Actor,

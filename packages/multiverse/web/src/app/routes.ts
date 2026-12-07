@@ -1,7 +1,7 @@
-// The route table (spec §11.1). Path routes, so a shared deck has a real URL
+// The route table (contract §11). Path routes, so a shared deck has a real URL
 // whose link preview the server fills in, and every link in the UI is built
 // with href(): a path changes here and nowhere else. The server answers these
-// paths with index.html and nothing else (D16).
+// paths with index.html and nothing else.
 
 import { useEffect, useLayoutEffect, useState } from "react";
 

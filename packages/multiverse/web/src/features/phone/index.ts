@@ -1,2 +1,2 @@
-// The phone view (spec §11.2, D17).
+// The phone view (contract §11).
 export { PhoneApp } from "./PhoneApp.tsx";

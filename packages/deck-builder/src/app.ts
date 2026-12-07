@@ -6,7 +6,7 @@ import { agentConnections } from "./agent-status.ts";
 import { visitBackdrop } from "./art.ts";
 import { createDemo } from "./demo.ts";
 import { uiPreferences, setSidebarCollapsed } from "./preferences.ts";
-// The app's one HTTP server (spec §10.1): the UI, its JSON API, the live
+// The app's one HTTP server (contract §10.1): the UI, its JSON API, the live
 // event stream, and the agent endpoint, all in the process that owns the
 // database. Every request resolves a principal and both doors call the same
 // actor-scoped capability layer.
@@ -108,7 +108,7 @@ export interface AppOptions {
 }
 
 type Handler = (actor: Actor, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
-/** A route anyone may call, signed in or not (spec §18.6); the capability takes the nullable viewer. */
+/** A route anyone may call, signed in or not (contract §18.6); the capability takes the nullable viewer. */
 type PublicHandler = (viewer: Actor | null, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
 
 /** The session seam preserves implicit user 1 in the local product. */
@@ -177,7 +177,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const publicRoute = (pattern: RegExp, handler: PublicHandler) =>
     routes.push({ method: "GET", pattern, handler, mutates: false, anonymous: true });
 
-  // ---------- live updates (spec §11) ----------
+  // ---------- live updates (contract §11) ----------
   // The stream says only "something changed"; the page refetches what it is
   // showing. A proposal made in a terminal appears without a reload.
   const listeners = new Map<number, Set<ServerResponse>>();
@@ -245,7 +245,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     return compareDecks(db, actor, num(id), slug ? { slug } : other ? num(other) : undefined);
   });
 
-  // ---------- sharing (spec §18) ----------
+  // ---------- sharing (contract §18) ----------
   route("PATCH", /^\/api\/decks\/(\d+)\/sharing$/, (actor, [id], body) => withTransaction(db, () => {
     if (body.visibility !== undefined) setVisibility(db, actor, num(id), body.visibility);
     if (body.publish_decisions !== undefined) setPublishDecisions(db, actor, num(id), body.publish_decisions);
@@ -358,7 +358,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     return { state: state(actor, num(id)) };
   });
 
-  // ---------- proposals and decisions (spec §8) ----------
+  // ---------- proposals and decisions (contract §8) ----------
   const inbox = (actor: Actor) => ({
     proposals: listProposals(db, actor, { status: "open" }).filter(p => requireDeck(db, actor, p.deck_id).category !== "archived"),
     document_edits: listDocumentEdits(db, actor, { status: "pending" }).filter(e => e.deck_id == null || requireDeck(db, actor, e.deck_id).category !== "archived"),
@@ -424,7 +424,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     }),
   );
 
-  // ---------- deck power (spec §5.7) ----------
+  // ---------- deck power (contract §5.7) ----------
   route("GET", /^\/api\/decks\/(\d+)\/power$/, (actor, [id]) => getPower(db, actor, num(id)));
   route("PUT", /^\/api\/decks\/(\d+)\/power\/target$/, (actor, [id], body) => {
     setPowerTarget(db, actor, num(id), body.target);
@@ -435,7 +435,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     return { assessment_id: assessmentId, state: state(actor, num(id)) };
   });
 
-  // ---------- documents (spec §6) ----------
+  // ---------- documents (contract §6) ----------
   route("PUT", /^\/api\/decks\/(\d+)\/brief$/, (actor, [id], body) => {
     updateBrief(db, actor, num(id), { thesis: body.thesis, constraints_md: body.constraints_md });
     return { state: state(actor, num(id)) };
@@ -454,13 +454,13 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     return { profile: getProfile(db, actor) };
   });
 
-  // §11.3: optional cards the installed data lacks are skipped and named.
+  // §11: optional cards the installed data lacks are skipped and named.
   route("POST", /^\/api\/demo$/, (actor) => {
     const { deckId, missing } = createDemo(db, actor);
     return { state: state(actor, deckId), missing };
   });
 
-  // ---------- memories (spec §7.5) ----------
+  // ---------- memories (contract §7.5) ----------
   route("GET", /^\/api\/memories$/, (actor, _p, _b, url) => {
     const q = url.searchParams;
     const global = loadScope(db, actor, "global");
@@ -500,7 +500,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   // ---------- activity, stats, focus, settings ----------
   // The sidebar presence: a real agent's latest write, never the sample's.
   route("GET", /^\/api\/activity\/latest$/, (actor) => latestActivity(db, actor));
-  // Keyset pages of 100 (§11.3); the agent filter applies before the page.
+  // Keyset pages of 100 (§11); the agent filter applies before the page.
   route("GET", /^\/api\/activity$/, (actor, _p, _b, url) => {
     const q = url.searchParams;
     return activityPage(db, actor, {
@@ -561,7 +561,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     return settings(actor);
   });
 
-  // ---------- Archidekt interop (spec §12) ----------
+  // ---------- Archidekt interop (contract §12) ----------
   route("GET", /^\/api\/decks\/(\d+)\/export$/, (actor, [id], _b, url) =>
     exportDeck(db, actor, num(id), {
       categories: url.searchParams.get("categories") !== "off",

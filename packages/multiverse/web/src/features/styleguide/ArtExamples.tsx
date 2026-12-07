@@ -21,7 +21,7 @@ function Example({ label, children }: { label: string; children: string }) {
 
 export function ArtExamples() {
   const { session } = useSession();
-  return <Section title="Deck art · D21"><Stack gap={6}>
+  return <Section title="Deck art"><Stack gap={6}>
     <Text>Real Scryfall crops in gallery tiles and header bands, each credited inside its own crop. Frames reserve their space before images load.</Text>
     <div className={styles.grid}>
       <DeckArt cards={[AKIRI]} identity="W"><Example label="Strip · single">Roster card. The commander is named on the card, so the credit is the artist alone.</Example></DeckArt>

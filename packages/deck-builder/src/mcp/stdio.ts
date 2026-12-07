@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The stdio shim (spec §10.1), for clients that only launch stdio servers.
+// The stdio shim (contract §10.1), for clients that only launch stdio servers.
 //
 // It is a pipe, not a second server: each JSON-RPC message read from stdin is
 // POSTed to the running app's agent endpoint and the reply is written to

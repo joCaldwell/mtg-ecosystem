@@ -93,7 +93,7 @@ function CardReasons({ cards }: { cards: LogCard[] }) {
   );
 }
 
-/** One entry of the decisions log (spec §8.2), compact enough to list dozens. */
+/** One entry of the decisions log (contract §8), compact enough to list dozens. */
 export function LogRow({
   entry,
   onUndo,

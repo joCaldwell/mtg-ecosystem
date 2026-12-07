@@ -3,9 +3,9 @@ import { requireDeckOwner } from "../actor.ts";
 // Membership: the one place the contents of a deck change. Accepted
 // proposals, direct edits, imports and undos all arrive here as a list of
 // changes, are applied together, bump the revision once, and leave one log
-// entry (spec §5.1, §8.2).
+// entry (contract §5.1, §8).
 //
-// The permission rule of the whole app lives in applyChanges (spec §5.2): an
+// The permission rule of the whole app lives in applyChanges (contract §5.2): an
 // agent may change membership directly only on a Theorycrafted deck.
 
 import type { Database } from "../sqlite.ts";
@@ -305,7 +305,7 @@ function summarize(cards: LogCardInput[]): string {
   return `${parts.join(", ")} cards`;
 }
 
-// ---------- undo (spec §8.2: the reversal of a log entry) ----------
+// ---------- undo (contract §8: the reversal of a log entry) ----------
 
 export interface UndoResult {
   log_id: number;

@@ -1,4 +1,4 @@
-// Adding or changing an engine (spec §6.2). Pieces are cards, so they are found
+// Adding or changing an engine (contract §6). Pieces are cards, so they are found
 // by searching rather than typed as names that might not resolve.
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";

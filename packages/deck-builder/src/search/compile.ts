@@ -177,11 +177,11 @@ function compileFilter(key: string, op: Op, value: string, ctx: CompileContext):
     }
 
     // Scryfall compares each printing's price; a card here has one price, its
-    // cheapest printing's (spec §4.4), so this is Scryfall's `cheapest:usd`
+    // cheapest printing's (contract §4.4), so this is Scryfall's `cheapest:usd`
     // view of the same filter. A card with no price matches no comparison.
     // Verified 2026-10-25: https://scryfall.com/docs/syntax#prices documents
     // usd/eur numeric comparisons and cheapest:usd / cheapest:eur. The
-    // actor-scoped expressions come only from priceResolver (D18).
+    // actor-scoped expressions come only from priceResolver.
     case "usd": case "eur": {
       if (!/^\d+(\.\d+)?$/.test(value))
         throw new SearchError(`Expected an amount for '${key}', got '${value}' (for example usd<=2 or usd>0.50)`);

@@ -1,11 +1,11 @@
 import { withActivity } from "../activity.ts";
 import { requireDeckOwner } from "../actor.ts";
-// Forks and comparison (spec §5.3). A fork copies a deck's list,
+// Forks and comparison (contract §5.3). A fork copies a deck's list,
 // organization, brief and deck memories into a new Theorycrafted deck and records the
 // parent. The copies then diverge; the link exists so the two can be compared.
 // Forks replace named checkpoints: there is no snapshot system and no DAG.
 //
-// Another user's shared deck is forked by its slug (spec §18.4) and copies
+// Another user's shared deck is forked by its slug (contract §18.4) and copies
 // less: never memories, ownership evidence, the power target, assessments,
 // proposals or log entries, and the maybe list arrives without its notes.
 
@@ -58,7 +58,7 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
         );
 
       // Tags record sourcing and status, "Have" being ownership evidence
-      // (§5.4, §5.5): another user's are about their copies, not the forker's.
+      // (§5, §5.5): another user's are about their copies, not the forker's.
       const tagMap = new Map<number, number>();
       const insTag = db.prepare("INSERT INTO tags (deck_id, name) VALUES (?, ?)");
       for (const t of (foreign ? [] : db.prepare("SELECT id, name FROM tags WHERE deck_id = ?").all(deckId)) as unknown as Array<{

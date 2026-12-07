@@ -1,5 +1,5 @@
 import { useVoice } from "../../app/Preferences.tsx";
-// Decision on a phone (spec §8.2, §11.2): each decision — an add, a cut, a swap
+// Decision on a phone (contract §8, §11): each decision — an add, a cut, a swap
 // or a group — with Accept and Reject. Bulk decisions live in a disclosure. Each takes
 // the optional reason, which the agent reads at its next session. The changes
 // themselves are drawn into the list below, as on desktop, and the decision

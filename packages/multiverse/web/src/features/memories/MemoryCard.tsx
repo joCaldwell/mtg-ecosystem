@@ -14,7 +14,7 @@ function namedInText(text: string): Set<string> {
 }
 
 /**
- * One memory, as the owner sees it (spec §7.5): what it says, where it came
+ * One memory, as the owner sees it (contract §7.5): what it says, where it came
  * from, and what the owner can do. Agents write memories without asking, so
  * nothing is hidden here. Editing one makes it the owner's, after which no
  * agent can change it (§7.3).

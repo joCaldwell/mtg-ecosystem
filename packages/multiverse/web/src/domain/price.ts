@@ -1,6 +1,6 @@
 import type { Currency, Store } from "../api/client.ts";
 
-// Prices arrive as whole cents (spec §4.4) so that totals are exact; this is
+// Prices arrive as whole cents (contract §4.4) so that totals are exact; this is
 // the one place they become text.
 
 export function formatPrice(cents: number, currency: Currency = "USD"): string {

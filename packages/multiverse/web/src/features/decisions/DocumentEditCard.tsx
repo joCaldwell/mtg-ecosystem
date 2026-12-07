@@ -41,7 +41,7 @@ function Change({ edit }: { edit: DocumentEdit }) {
 }
 
 /**
- * A proposed edit to a document the owner writes (spec §6): the brief or the
+ * A proposed edit to a document the owner writes (contract §6): the brief or the
  * profile. Ruled on where it is shown, because the change itself is the whole
  * decision; there is no list of cards to read it against.
  */
