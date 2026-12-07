@@ -1166,6 +1166,15 @@ fn finish_kernel_counters<'a>(
     let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
         return Err("missing kernel counter task".into());
     };
+    // A saved result carries only what the step's signature projects: a
+    // proliferate (`EXISTING_COUNTERS`) projects no objects, and a later step
+    // in its sequence, such as a second proliferate, reads none.
+    let projects_objects = txn
+        .node_at(&task)?
+        .0
+        .verb()
+        .and_then(kir::producer_signature)
+        .is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
     let mut result = StepResult::default();
     let mut amount = Quantity::zero();
     let mut events = vec![];
@@ -1193,7 +1202,7 @@ fn finish_kernel_counters<'a>(
                 continue;
             }
         };
-        if !result.objects.iter().any(|o| o.prior == object) {
+        if projects_objects && !result.objects.iter().any(|o| o.prior == object) {
             result.objects.push(ResultObject {
                 prior: object,
                 successor: None,
