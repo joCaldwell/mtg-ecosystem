@@ -6,7 +6,7 @@ use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
 use mtg_contracts::kir::{Atom, Pred};
 
 mod mana;
-pub(super) use mana::ChosenFunding;
+pub(super) use mana::{ChosenFunding, FundingVerdict};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,8 +98,9 @@ impl RulesTxn {
         source: ObjectId,
         terms: &ActivationCost,
         cost: &ChosenObjectCost,
+        mana: Option<&ManaCost>,
     ) -> Result<bool, String> {
-        can_choose_cost(self, player, source, terms, cost)
+        can_choose_cost(self, player, source, terms, cost, mana)
     }
 
     #[inline]
@@ -386,6 +387,7 @@ fn can_choose_cost(
     source: ObjectId,
     terms: &ActivationCost,
     cost: &ChosenObjectCost,
+    mana: Option<&ManaCost>,
 ) -> Result<bool, String> {
     let eligible = txn.eligible_cost_objects(player, source, cost, terms.taps_source())?;
     if let Some(minimum) = cost.minimum_power {
@@ -398,8 +400,8 @@ fn can_choose_cost(
     if eligible.len() < count {
         return Ok(false);
     }
-    if let Some(mana) = terms.mana().filter(|_| cost.action != Sacrifice) {
-        txn.can_fund_chosen_cost(
+    if let Some(mana) = mana.filter(|_| cost.action != Sacrifice) {
+        txn.chosen_cost_funding(
             mana,
             ChosenFunding {
                 player,
@@ -409,6 +411,7 @@ fn can_choose_cost(
                 reserved_tap: terms.taps_source().then_some(source),
             },
         )
+        .map(FundingVerdict::allows_offer)
     } else {
         Ok(true)
     }

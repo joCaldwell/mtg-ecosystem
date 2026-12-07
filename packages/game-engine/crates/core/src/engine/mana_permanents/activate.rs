@@ -297,7 +297,7 @@ fn validate_permanent_mana_costs(
         return Err("invalid permanent mana source or tap eligibility".into());
     }
     if let Some(cost) = a.costs.chosen()
-        && !txn.can_choose_cost(player, source, &a.costs, cost)?
+        && !txn.can_choose_cost(player, source, &a.costs, cost, a.costs.mana())?
     {
         return Err("no eligible object for mana cost".into());
     }
@@ -764,7 +764,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             }
         }
         Answer::Pick { .. } if a.stage == ManaStage::Color => match input.one()? {
-            Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color))?,
+            Candidate::Color { color } => txn.resolve_mana_ability(a, Some(*color), &[])?,
             Candidate::ManaBundle { symbols } => {
                 let production = ManaProduction::Fixed {
                     symbols: symbols.clone(),
@@ -1078,14 +1078,14 @@ fn settle_mana_ability(
     a.paid = Some(Box::new(receipt));
     match rules_txn.active_mana_production(a.player, &a.ability.production)? {
         ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
-            rules_txn.resolve_mana_ability(a, None)
+            rules_txn.resolve_mana_ability(a, None, &journal.actuals)
         }
         // CR 106.7: no type of mana is defined, so the ability adds none.
         _ if rules_txn
             .mana_colors(a.player, &a.ability.production, Some(a.source))?
             .is_empty() =>
         {
-            rules_txn.resolve_mana_ability(a, None)
+            rules_txn.resolve_mana_ability(a, None, &journal.actuals)
         }
         _ => {
             a.stage = ManaStage::Color;

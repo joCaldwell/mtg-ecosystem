@@ -11,7 +11,7 @@
 //! The public stack exposes the full index list and its union mask.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use chosen_cost::ChosenFunding;
+use chosen_cost::{ChosenFunding, FundingVerdict};
 use costs::SpellCostChoices;
 use mtg_contracts::{ChosenObjectCost, ModalSpell};
 
@@ -210,6 +210,8 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     // These announcements can still change the mana due. Their own payment
     // window checks the locked cost once those choices are available.
     if definition.x_mana_cost
+        || definition.convoke
+        || definition.improvise
         || definition.delve
         || !txn.entry_hybrid_symbols(entry)?.is_empty()
         || !txn.optional_cost_declarations(entry)?.is_empty()
@@ -231,7 +233,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         None,
         &lock,
     )?;
-    txn.can_fund_chosen_cost(
+    txn.chosen_cost_funding(
         &mana,
         ChosenFunding {
             player: entry.controller,
@@ -241,6 +243,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
             reserved_tap: None,
         },
     )
+    .map(FundingVerdict::allows_offer)
 }
 
 fn modal_declaration<'txn>(

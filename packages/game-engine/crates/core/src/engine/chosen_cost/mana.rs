@@ -11,9 +11,22 @@ pub(in crate::engine) struct ChosenFunding<'a> {
     pub reserved_tap: Option<ObjectId>,
 }
 
-// A priority offer is a bounded query. A large set of alternative mana
-// allocations can exhaust this proof, so only offer a payment we can prove.
+// A large set of alternative allocations can exhaust the proof. An
+// unfinished search cannot establish a rules prohibition.
 const MAX_FUNDING_STATES: usize = 4096;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::engine) enum FundingVerdict {
+    Funded,
+    Shortfall,
+    Unproven,
+}
+
+impl FundingVerdict {
+    pub(in crate::engine) fn allows_offer(self) -> bool {
+        self != Self::Shortfall
+    }
+}
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 struct ManaShortfall {
@@ -57,30 +70,29 @@ impl ManaShortfall {
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn can_fund_chosen_cost(
+    pub(in crate::engine) fn chosen_cost_funding(
         &self,
         mana: &ManaCost,
         funding: ChosenFunding<'_>,
-    ) -> Result<bool, String> {
-        can_fund_chosen_cost(self, mana, funding)
-    }
-
-    #[inline]
-    fn chosen_funding_options(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        use_on: &ManaUse,
-    ) -> Result<Vec<FundingOption>, String> {
-        chosen_funding_options(self, player, source, use_on)
+    ) -> Result<FundingVerdict, String> {
+        chosen_cost_funding(self, mana, funding)
     }
 }
 
-fn can_fund_chosen_cost(
+fn chosen_cost_funding(
     txn: &RulesTxn,
     mana: &ManaCost,
     funding: ChosenFunding<'_>,
-) -> Result<bool, String> {
+) -> Result<FundingVerdict, String> {
+    search_chosen_funding(txn, mana, funding, MAX_FUNDING_STATES)
+}
+
+fn search_chosen_funding(
+    txn: &RulesTxn,
+    mana: &ManaCost,
+    funding: ChosenFunding<'_>,
+    max_states: usize,
+) -> Result<FundingVerdict, String> {
     let ChosenFunding {
         player,
         use_on,
@@ -89,25 +101,41 @@ fn can_fund_chosen_cost(
         reserved_tap,
     } = funding;
     let Some(can_spend) = eligible.len().checked_sub(cost.count as usize) else {
-        return Ok(false);
+        return Ok(FundingVerdict::Shortfall);
     };
-    let initial = ManaShortfall::new(
-        mana,
-        &txn.mana_payment_pool(player, use_on.clone())?.available(),
-    );
+    let initial = ManaShortfall::new(mana, &txn.mana_payment_pool(player, use_on)?.available());
     if initial.paid() {
-        return Ok(true);
+        return Ok(FundingVerdict::Funded);
     }
+    if funding_has_interference(txn)? {
+        return Ok(FundingVerdict::Unproven);
+    }
+    // Optimistic pool for the first priced activation. Include mana of every
+    // color already floating, even if restricted, and every option from an
+    // independent producer. These units need not be simultaneously usable.
+    let account = &txn.state.rules.players[usize::from(player.0)];
+    let mut upper_pool = account.mana.clone();
+    for unit in &account.restricted_mana {
+        upper_pool.entry(unit.color).or_default().add(&unit.amount);
+    }
+
+    let mut priced = Vec::new();
     let mut plans = BTreeMap::from([(initial, 0usize)]);
     for object in txn.state.rules.objects.values() {
-        if !object.present_on_battlefield()
-            || object.controller != player
-            || reserved_tap == Some(object.id)
-        {
+        if !object.present_on_battlefield() || object.controller != player {
             continue;
         }
+        let Some(production) =
+            chosen_funding_options(txn, player, object.id, reserved_tap, &mut priced)?
+        else {
+            return Ok(FundingVerdict::Unproven);
+        };
+        for output in &production {
+            for (color, amount) in &output.units {
+                upper_pool.entry(*color).or_default().add(amount);
+            }
+        }
         let is_candidate = eligible.binary_search(&object.id).is_ok();
-        let production = txn.chosen_funding_options(player, object.id, &use_on)?;
         if production.is_empty() {
             continue;
         }
@@ -133,117 +161,234 @@ fn can_fund_chosen_cost(
                     remaining.credit(*color, amount);
                 }
                 if remaining.paid() {
-                    return Ok(true);
+                    return Ok(FundingVerdict::Funded);
                 }
                 next.entry(remaining)
                     .and_modify(|n| *n = (*n).min(spent))
                     .or_insert(spent);
-                if next.len() > MAX_FUNDING_STATES {
-                    return Ok(false);
+                if next.len() > max_states {
+                    return Ok(FundingVerdict::Unproven);
                 }
             }
         }
         plans = next;
     }
+    // CR 605.3a: a chain of priced activations needs a first activation
+    // funded without any of the priced outputs. If any price could be
+    // funded from the optimistic pool, leave the actual chain to payment.
+    let could_start = priced.iter().any(|ability: &ManaAbility| {
+        mtg_contracts::mana_spend::payment(&ability.costs.fixed_mana(), &upper_pool).is_some()
+            && ability.hybrid_mana.iter().all(|symbol| {
+                symbol
+                    .colors
+                    .iter()
+                    .filter_map(|payment| payment.color())
+                    .any(|color| {
+                        upper_pool
+                            .get(&color)
+                            .is_some_and(|amount| *amount > Quantity::zero())
+                    })
+            })
+    });
+    Ok(if could_start {
+        FundingVerdict::Unproven
+    } else {
+        FundingVerdict::Shortfall
+    })
+}
+
+fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
+    use mtg_contracts::kir::StaticEffect;
+
+    use effects::ResolvedEffectKind;
+
+    // A hidden-zone permission cannot change a battlefield payment. Only
+    // examine resolved changes that name a still-present permanent.
+    if txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .chain(&txn.state.rules.pending_effects)
+        .any(|effect| match &effect.kind {
+            ResolvedEffectKind::Continuous { targets, .. } => targets
+                .iter()
+                .any(|&target| txn.is_battlefield_object(target)),
+            ResolvedEffectKind::MoveReplacement { target, .. } => {
+                txn.is_battlefield_object(*target)
+            }
+            _ => false,
+        })
+    {
+        return Ok(true);
+    }
+    // Read the rules-visible battlefield. In particular a face-down object
+    // has its copiable face-down definition, including for its controller.
+    for object in txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.present_on_battlefield())
+    {
+        let definition = txn.copiable_definition(object.id)?;
+        if definition
+            .triggered
+            .iter()
+            .any(|ability| ability.immediate_mana_output().is_some())
+            || txn
+                .static_abilities_in(object, FunctioningZone::Battlefield)
+                .any(|effect| {
+                    matches!(
+                        effect,
+                        StaticEffect::Continuous { .. } | StaticEffect::Rule { .. }
+                    )
+                })
+        {
+            return Ok(true);
+        }
+    }
     Ok(false)
 }
+
 fn chosen_funding_options(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    use_on: &ManaUse,
-) -> Result<Vec<FundingOption>, String> {
+    reserved_tap: Option<ObjectId>,
+    priced: &mut Vec<ManaAbility>,
+) -> Result<Option<Vec<FundingOption>>, String> {
     let one = Quantity::from(1);
-    let mut options = txn
-        .intrinsic_choice_colors(player, source)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|color| FundingOption {
-            units: vec![(color, one.clone())],
-            sacrifices_source: false,
-        })
-        .collect::<Vec<_>>();
+    let reserved = reserved_tap == Some(source);
+    let mut options = vec![];
+    if !reserved {
+        options.extend(
+            txn.intrinsic_choice_colors(player, source)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|color| FundingOption {
+                    units: vec![(color, one.clone())],
+                    sacrifices_source: false,
+                }),
+        );
+    }
     for (slot, ability) in txn.current_mana_abilities(source)? {
         let sacrifices_source = ability.costs.has_source_object_cost(Sacrifice);
-        // Only independent sources belong in this bounded proof. Check the
-        // shape before validating so an ability with its own funding query
-        // cannot reenter the proof.
-        if !(ability.taps_source() || sacrifices_source)
+        let consumes_source = ability.taps_source() || sacrifices_source;
+        if reserved && consumes_source {
+            continue;
+        }
+
+        // Test non-mana source terms before rejecting the proof for this
+        // producer. An inactive independent source cannot become available
+        // during this query. Chosen-object validation may reenter funding.
+        if txn
+            .check_activation_source_terms(player, source, &ability.costs)
+            .is_err()
+        {
+            continue;
+        }
+        if !consumes_source
+            || ability.condition.is_some()
+            || ability.restriction.is_some()
+            || ability.spend_restriction.is_some()
+            || !ability.riders.is_empty()
             || ability.costs.0.iter().any(|term| {
                 !matches!(
                     term,
-                    CostTerm::TapSource
+                    CostTerm::Mana { .. }
+                        | CostTerm::TapSource
                         | CostTerm::Object {
                             cost: ObjectCost::Source { action: Sacrifice }
                         }
                 )
             })
-            || !ability.hybrid_mana.is_empty()
-            || !ability.riders.is_empty()
-            || ability
-                .spend_restriction
-                .as_ref()
-                .is_some_and(|rule| !use_on.permits(rule))
-            || txn
-                .validate_permanent_mana_costs(player, source, slot)
-                .is_err()
+        {
+            return Ok(None);
+        }
+        if txn
+            .validate_permanent_mana_costs(player, source, slot)
+            .is_err()
         {
             continue;
         }
-        let mut bundles = vec![];
-        match txn.active_mana_production(player, &ability.production)? {
-            ManaProduction::Fixed { symbols } => {
-                bundles.push(symbols.iter().map(|&color| (color, one.clone())).collect())
-            }
-            ManaProduction::Bundles { options } => bundles.extend(
-                options
-                    .iter()
-                    .map(|symbols| symbols.iter().map(|&c| (c, one.clone())).collect()),
-            ),
-            ManaProduction::Choose { colors, amount, .. } => {
-                bundles.extend(colors.iter().map(|&color| vec![(color, amount.clone())]))
-            }
-            // This solver uses independent static source bundles. A
-            // counted activation needs the board after earlier taps.
-            production @ ManaProduction::Repeated { count, .. } => {
-                use mtg_contracts::kir::{Amount, Ref};
-                let operand = match count.as_ref() {
-                    Amount::Times { of, .. } => of.as_ref(),
-                    count => count,
-                };
-                if matches!(
-                    operand,
-                    Amount::CountersOn {
-                        object: Ref::Source,
-                        ..
-                    }
-                ) {
-                    let units = txn.mana_production_units(player, production, None, |count| {
-                        txn.immediate_mana_count(player, Some(source), count)
-                    })?;
-                    if !units.is_empty() {
-                        bundles.push(units);
-                    }
-                }
-            }
-            production @ ManaProduction::ChooseDevotion {} => {
-                for color in txn.mana_colors(player, production, Some(source))? {
-                    let amount = txn.devotion(player, &[color])?;
-                    if amount > Quantity::zero() {
-                        bundles.push(vec![(color, amount)]);
-                    }
-                }
-            }
-            production => bundles.extend(
-                txn.mana_colors(player, production, Some(source))?
-                    .into_iter()
-                    .map(|color| vec![(color, one.clone())]),
-            ),
+        if ability.costs.mana().is_some() || !ability.hybrid_mana.is_empty() {
+            priced.push(ability);
+            continue;
         }
-        options.extend(bundles.into_iter().map(|units| FundingOption {
-            units,
-            sacrifices_source,
+
+        let bundles = match ability.production {
+            ManaProduction::Fixed { symbols } => vec![symbols],
+            ManaProduction::Bundles { options } => options,
+            ManaProduction::Choose {
+                colors,
+                amount,
+                source_chosen: false,
+            } => {
+                options.extend(colors.into_iter().map(|color| FundingOption {
+                    units: vec![(color, amount.clone())],
+                    sacrifices_source,
+                }));
+                continue;
+            }
+            ManaProduction::AnyColor => [Color::W, Color::U, Color::B, Color::R, Color::G]
+                .into_iter()
+                .map(|color| vec![color])
+                .collect(),
+            _ => return Ok(None),
+        };
+        options.extend(bundles.into_iter().map(|symbols| {
+            FundingOption {
+                units: symbols
+                    .into_iter()
+                    .map(|color| (color, one.clone()))
+                    .collect(),
+                sacrifices_source,
+            }
         }));
     }
-    Ok(options)
+    Ok(Some(options))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{Board, FixtureCatalog};
+    use mtg_contracts::kir::Pred;
+
+    #[test]
+    fn an_exhausted_funding_search_preserves_the_offer() {
+        let prepared = Board::new(FixtureCatalog::Base.get().clone(), "chosen-funding-limit")
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, true)
+            .empty_libraries()
+            .prepare();
+        let txn = RulesTxn::new(prepared);
+        let cost = ChosenObjectCost {
+            action: Discard,
+            filter: Pred::default(),
+            count: 1,
+            minimum_power: None,
+            another: false,
+        };
+        let eligible = [txn.state.rules.objects[&CardId(1)].id];
+        let mana = ManaCost {
+            generic: 2.into(),
+            colored: vec![],
+        };
+        let funding = || ChosenFunding {
+            player: PlayerId(0),
+            use_on: ManaUse::Resolution,
+            cost: &cost,
+            eligible: &eligible,
+            reserved_tap: None,
+        };
+        assert_eq!(
+            chosen_cost_funding(&txn, &mana, funding()),
+            Ok(FundingVerdict::Shortfall),
+        );
+        let limited = search_chosen_funding(&txn, &mana, funding(), 1).unwrap();
+        assert_eq!(limited, FundingVerdict::Unproven);
+        assert!(limited.allows_offer());
+    }
 }
