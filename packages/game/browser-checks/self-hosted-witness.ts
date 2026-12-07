@@ -175,8 +175,13 @@ try {
   await page.getByRole("button", { name: "Actions for witness-box" }).click();
   await page.getByText("Restart", { exact: true }).click();
   await until(() => output.some(l => l === "Restarting…") && output.some(l => l === "Connected."), "restart from the Servers page");
-  const restarted = await until(async () => { const g = await record(); return g.state === "active" && g.absent_ms! > resumed.absent_ms! ? g : undefined; }, "resume after restart", 150_000);
+  // A quick reconnect may beat the absence pause; either way supervision
+  // ensures the same match again on the new connection.
+  const reconnected = Date.now();
+  const restarted = await until(async () => { const g = await record(); return g.state === "active" && g.updated_at > reconnected ? g : undefined; }, "resume after restart", 150_000);
   step(`Servers page restart: ${output.join(" | ")}; game ${restarted.id} active again, absent ${restarted.absent_ms} ms`);
+  await page.goto(`${site}/play/games/${id}`); await page.waitForTimeout(4_000);
+  await shot(page, "table-after-page-restart");
   writeFileSync(join(out, "witness.json"), JSON.stringify({ site_mode: "local", native, oracle_source: ORACLE_SOURCE, steps }, null, 2));
 } catch (error) {
   console.error(output.join("\n")); throw error;
