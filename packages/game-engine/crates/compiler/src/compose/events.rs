@@ -1295,17 +1295,20 @@ fn gate_reject(detail: &str) -> Failure {
 /// ability triggers only if the condition holds as the event occurs, and the
 /// condition is never checked again (unlike an intervening "if", CR 603.4).
 /// It lowers to the event's pattern ([`pattern`]) and its `match_if`,
-/// admitted by [`kir::check_trigger_gate`]. Each class it doesn't admit
-/// rejects by name, classed by the lowered event:
+/// through the intervening "if" lowering ([`intervening`]) and admitted by
+/// [`kir::check_trigger_gate`]: one reader, at the event. Each class it
+/// doesn't admit rejects by name:
 ///
+/// - `modifier`: a qualifier on the gated event;
 /// - `subject_status:saddled` (CR 702.171b);
-/// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
-///   whose gate would be read before the event (CR 603.10a);
-/// - `cast`: a cast event (CR 601.2i);
-/// - `designation`: a player designation such as the monarch (CR 724);
-/// - `source_state`: the source's own status, counters or zone;
 /// - `nested`: a gate inside another gate;
-/// - `pattern:<event>` and `predicate`: any other event or condition.
+/// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
+///   alone or in a "one or more" group, whose gate would be read before the
+///   event (CR 603.10a);
+/// - `cast`: a cast event (CR 601.2i);
+/// - `designation`, `source_state` and `predicate`: a player designation
+///   such as the monarch (CR 725), the source's own status, counters or
+///   zone, or any other condition the reader can't read at this event.
 fn gated(
     card: &Card<'_>,
     gated: &ast::TriggerEventGated,
@@ -1334,10 +1337,7 @@ fn gated(
     if pattern.looks_back() {
         return Err(gate_reject("look_back"));
     }
-    if pattern
-        .alternatives()
-        .any(|event| matches!(event, EventPattern::Cast { .. }))
-    {
+    if pattern.observes_cast() {
         return Err(gate_reject("cast"));
     }
     let source = |what: &ast::ObjectRef| {
@@ -1346,23 +1346,14 @@ fn gated(
             ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
         )
     };
-    match clause {
-        ast::Condition::Designation(_) if !pattern.supports_trigger_gate() => {
-            return Err(gate_reject("designation"));
-        }
-        ast::Condition::IsFilter(state) if source(&state.what) => {
-            return Err(gate_reject("source_state"));
-        }
-        ast::Condition::Status(state) if source(&state.what) => {
-            return Err(gate_reject("source_state"));
-        }
-        _ => {}
-    }
-    if !pattern.supports_trigger_gate() {
-        return Err(gate_reject(&format!("pattern:{}", pattern.reporting_key())));
-    }
-    let cond = intervening(clause, &pattern, None).map_err(|_| gate_reject("predicate"))?;
-    kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject("predicate"))?;
+    let class = match clause {
+        ast::Condition::Designation(_) => "designation",
+        ast::Condition::IsFilter(state) if source(&state.what) => "source_state",
+        ast::Condition::Status(state) if source(&state.what) => "source_state",
+        _ => "predicate",
+    };
+    let cond = intervening(clause, &pattern, None).map_err(|_| gate_reject(class))?;
+    kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject(class))?;
     Ok((pattern, cond))
 }
 

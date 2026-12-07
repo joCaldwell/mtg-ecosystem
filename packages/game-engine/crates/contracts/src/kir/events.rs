@@ -391,13 +391,19 @@ impl EventPattern {
         )
     }
 
-    /// A match-time gate reads the event the source observed (CR 603.2).
+    /// CR 603.2, 603.10: a printed "while" is read in the state immediately
+    /// after its event. A look-back event ([`Self::looks_back`], CR 603.10a)
+    /// would read it before the event, and a cast event as the spell becomes
+    /// cast (CR 601.2i); neither has a gate reader.
     pub fn supports_trigger_gate(&self) -> bool {
-        self.alternatives().all(|event| {
-            event.taps_for_mana()
-                || matches!(event,
-                Self::Attacks { attacker: object, .. } | Self::Blocks { blocker: object }
-                if *object == Pred::source())
+        !self.looks_back() && !self.observes_cast()
+    }
+
+    /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.
+    pub fn observes_cast(&self) -> bool {
+        self.alternatives().any(|event| match event {
+            Self::Grouped { pattern, .. } => pattern.observes_cast(),
+            event => matches!(event, Self::Cast { .. }),
         })
     }
 

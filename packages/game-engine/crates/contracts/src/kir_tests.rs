@@ -5549,3 +5549,53 @@ fn a_grouped_death_looks_back() {
     };
     assert!(check_trigger_gate(&grouped(death), &monarch).is_err());
 }
+
+/// Reader test, not a card witness: a printed "while" admits what an
+/// intervening "if" on the same event admits at its first read (CR 603.2,
+/// 603.10). Encumbered Reejerey's and Reluctant Dounguard's -1/-1 counter on
+/// the source is read after a tap and after another creature enters; a
+/// targeting trigger reads no condition (CR 601.2c), and a cast has no gate
+/// reader (CR 601.2i).
+#[test]
+fn a_gate_admits_what_an_intervening_if_first_reads() {
+    let counter = Cond::Compare {
+        left: Amount::CountersOn {
+            object: Ref::Source,
+            counter: Some(CounterKind::MinusOneMinusOne),
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(1),
+    };
+    let tapped = EventPattern::BecomesTapped {
+        object: Pred::source(),
+        activator: None,
+    };
+    let enters = EventPattern::Enters {
+        object: Pred::creatures(),
+    };
+    for pattern in [&tapped, &enters] {
+        assert_eq!(check_trigger_gate(pattern, &counter), Ok(()), "{pattern:?}");
+        assert_eq!(
+            check_cond(CondSite::Trigger { pattern }, &counter),
+            Ok(()),
+            "{pattern:?}"
+        );
+    }
+    let targeted = EventPattern::BecomesTarget {
+        object: Pred::source(),
+        by: PlayerExpr::opponents(Context::Triggered),
+        kind: TargetingKind::SpellOrAbility,
+    };
+    assert!(check_trigger_gate(&targeted, &counter).is_err());
+    let cast = EventPattern::Cast {
+        caster: PlayerExpr::opponents(Context::Triggered),
+        spell: Pred::default(),
+        targets_source: false,
+        target: Pred::default(),
+    };
+    let monarch = Cond::Designated {
+        players: PlayerExpr::you(Context::Triggered),
+        designation: PlayerDesignation::Monarch,
+    };
+    assert!(check_trigger_gate(&cast, &monarch).is_err());
+}
