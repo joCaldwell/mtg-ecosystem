@@ -24,6 +24,7 @@ const MU_YANLING: &str = record!("5f39accf-62fd-407a-a147-781210569d33");
 const WASP: &str = record!("002cd9b4-efce-429f-82cd-d37352d2e932");
 const ACT_OF_TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
 const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
+const ZOETIC_CAVERN: &str = record!("3763de30-28e1-4689-a71c-07d2fea3a466");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -499,4 +500,99 @@ fn mu_yanlings_pump_lasts_until_its_controllers_next_turn() {
     }
     main_phase(&mut g, P0);
     assert_eq!(power(&g, bears), Some(2.into()));
+}
+
+/// Seat 1 casts card 9 (Zoetic Cavern) face down in its first turn, paying
+/// cards 10-12, and on seat 0's next turn Mu Yanling's +1 captures it
+/// (CR 611.2c). Cards: 0 Mu Yanling, 1-6 Islands, 7 Mountain, 8 Lightning
+/// Bolt, 9 Zoetic Cavern, 10-14 seat 1's Islands.
+fn mu_yanling_captures_a_face_down_cavern() -> (Game, ObjectId) {
+    let mut cards = vec![("Mu Yanling, Celestial Wind", 0, true)];
+    cards.extend([("Island", 0, false); 6]);
+    cards.extend([("Mountain", 0, false), ("Lightning Bolt", 0, true)]);
+    cards.push(("Zoetic Cavern", 1, true));
+    cards.extend([("Island", 1, false); 5]);
+    let mut g = game(catalog(vec![lowered(ZOETIC_CAVERN)]), &cards);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
+    settled(&mut g, &[]);
+    main_phase(&mut g, P1);
+    let card = Driver::object(&g, 9);
+    Driver::action(&mut g, Action::CastFaceDown { card });
+    Driver::pay(&mut g, &[10, 11, 12]);
+    settled(&mut g, &[]);
+    let cavern = Driver::object(&g, 9);
+    assert_eq!(g.characteristics(cavern).unwrap().kind, CardKind::Creature);
+    main_phase(&mut g, P0);
+    let mu = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: mu,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    settled(&mut g, &[cavern]);
+    assert_eq!(power(&g, cavern), Some((-3).into()));
+    assert!(captures(&g, cavern));
+    (g, cavern)
+}
+
+/// Mu Yanling's -5/-0 still holds exactly the object it captured.
+fn captures(g: &Game, object: ObjectId) -> bool {
+    g.state.rules.effects.iter().any(|e| {
+        e.duration.until == Until::ControllerNextTurn
+            && matches!(&e.kind, ResolvedEffectKind::Continuous { targets, .. } if *targets == [object])
+    })
+}
+
+/// CR 110.1, 611.2c, 708.2: a captured face-down creature that dies stays
+/// in the capture, which validates and restores at seats 1, 2 and 3's end
+/// steps from where the card is, reading no face of the object that left,
+/// and ends as seat 0's next turn begins.
+#[test]
+fn a_captured_face_down_creature_that_dies_stays_captured_until_the_next_turn() {
+    let (mut g, cavern) = mu_yanling_captures_a_face_down_cavern();
+    Driver::cast(&mut g, CardId(8));
+    let d = Driver::request(&mut g, u64::MAX);
+    g.respond(d.player, d.id, d.targets(vec![cavern])).unwrap();
+    Driver::pay(&mut g, &[7]);
+    settled(&mut g, &[]);
+    assert_eq!(
+        g.zone(Driver::object(&g, 9)),
+        Some(Zone::Graveyard { owner: P1 })
+    );
+    assert!(captures(&g, cavern));
+    for seat in [P1, P2, P3] {
+        end_step(&mut g, seat);
+        assert!(captures(&g, cavern));
+    }
+    main_phase(&mut g, P0);
+    assert!(g.state.rules.effects.is_empty());
+}
+
+/// CR 110.4c, 611.2c, 708.8, 800.4a: the captured face-down Cavern is turned
+/// face up into a land, still the captured object, and leaves the game with
+/// its conceding owner. The capture validates and restores at seats 2 and
+/// 3's end steps and ends as seat 0's next turn begins.
+#[test]
+fn a_captured_cavern_turned_face_up_keeps_its_capture_after_its_owner_leaves() {
+    let (mut g, cavern) = mu_yanling_captures_a_face_down_cavern();
+    main_phase(&mut g, P1);
+    Driver::action(&mut g, Action::TurnFaceUp { object: cavern });
+    Driver::pay(&mut g, &[13, 14]);
+    checked(&g);
+    let c = g.characteristics(cavern).unwrap();
+    assert_eq!(c.kind, CardKind::Land);
+    assert!(!c.has_type(CardKind::Creature));
+    assert!(captures(&g, cavern));
+    g.concede(P1).unwrap();
+    checked(&g);
+    for seat in [P2, P3] {
+        end_step(&mut g, seat);
+        assert!(captures(&g, cavern));
+    }
+    assert!(g.state.rules.objects.get(&cavern.card).is_none());
+    main_phase(&mut g, P0);
+    assert!(g.state.rules.effects.is_empty());
 }
