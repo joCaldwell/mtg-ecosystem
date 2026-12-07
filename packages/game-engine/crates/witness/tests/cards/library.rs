@@ -61,6 +61,7 @@ const TEMPLE_GARDEN: &str = record!("f413a83d-a40d-434c-b20a-4c707c0527fa");
 const BREEDING_POOL: &str = record!("20283c4a-f1f0-42f0-bc08-6da87474426b");
 const ZUR_THE_ENCHANTER: &str = record!("d7950018-d744-48a8-81aa-0d8384703f48");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+const ZOETIC_CAVERN: &str = record!("3763de30-28e1-4689-a71c-07d2fea3a466");
 const SETESSAN_TRAINING: &str = record!("3ff3b9c4-80ec-44d9-99ec-6fea3a86468b");
 const EYES_OF_THE_WATCHER: &str = record!("350b3c1c-b37e-4279-9b49-0fb93c5e7e33");
 const RUNIC_SHOT: &str = record!("aa597788-4149-48b8-9f43-8c0de063eb68");
@@ -3219,10 +3220,122 @@ fn a_saved_aura_host_is_the_chosen_legal_object_or_departed() {
     assert_eq!(shuffles(&g, 0), 1);
 }
 
+/// CR 303.4f-g, 708.2, 800.4a: reader test for the search caller (edited
+/// IR, see [`unrestricted_growth`]). Seat 1 casts Zoetic Cavern face down in
+/// its turn; in seat 0's next turn the search finds Pacifism and Hallowed
+/// Fountain, Pacifism is answered onto the face-down Cavern, and seat 1
+/// concedes while the Fountain's payment is open. The chosen host was legal
+/// and the state reads no face of it once it has left: Pacifism stays in
+/// the library, the Fountain enters, and seats 2 and 3 play on with their
+/// life unchanged.
+#[test]
+fn a_searched_aura_keeps_a_face_down_host_that_left_with_its_owner() {
+    let prepared = Board::new(
+        unrestricted_growth(&[HALLOWED_FOUNTAIN, PACIFISM, ZOETIC_CAVERN]),
+        "r4-library-witness",
+    )
+    .step(TurnStep::PrecombatMain)
+    .seed(SEED)
+    .permanent_or_hand("Rampant Growth", 0, 0, true)
+    .permanent_or_hand("Forest", 0, 0, false)
+    .permanent_or_hand("Forest", 0, 0, false)
+    .permanent_or_hand("Zoetic Cavern", 1, 1, true)
+    .permanent_or_hand("Island", 1, 1, false)
+    .permanent_or_hand("Island", 1, 1, false)
+    .permanent_or_hand("Island", 1, 1, false)
+    .library_card("Forest", 0)
+    .library_card("Pacifism", 0)
+    .library_card("Hallowed Fountain", 0)
+    .library_card("Grizzly Bears", 0)
+    .library_card("Forest", 1)
+    .library_card("Forest", 2)
+    .library_card("Forest", 3)
+    .empty_libraries()
+    .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let main_of = |g: &mut Game, seat: u8| {
+        for _ in 0..256 {
+            let d = Driver::request(g, u64::MAX);
+            if d.reason == Reason::Priority
+                && g.state.rules.active == Some(PlayerId(seat))
+                && g.state.rules.turn.step == TurnStep::PrecombatMain
+                && g.state.rules.stack.is_empty()
+            {
+                checked(g);
+                return;
+            }
+            let answer = match d.reason {
+                Reason::Priority => mtg_witness::temporary::pass(&d),
+                Reason::Attackers => d.attack(vec![]),
+                Reason::Blockers => d.block(vec![]),
+                ref reason => panic!("unexpected decision {reason:?}"),
+            };
+            g.respond(d.player, d.id, answer).unwrap();
+        }
+        panic!("seat {seat}'s main phase never came");
+    };
+    let lives = [2, 3].map(|seat| life(&g, seat));
+    main_of(&mut g, 1);
+    let card = Driver::object(&g, 3);
+    Driver::action(&mut g, Action::CastFaceDown { card });
+    Driver::pay(&mut g, &[4, 5, 6]);
+    settle(&mut g);
+    let cavern = Driver::object(&g, 3);
+    assert!(
+        g.characteristics(cavern)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    main_of(&mut g, 2);
+    main_of(&mut g, 3);
+    main_of(&mut g, 0);
+    assert_eq!(
+        g.zone(Driver::object(&g, 7)),
+        Some(Zone::Hand { owner: PlayerId(0) })
+    );
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2]);
+    let [pacifism, fountain] = [8, 9].map(|id| Driver::object(&g, id));
+    answer(&mut g, 0, Reason::SearchLibrary, &[pacifism, fountain]);
+    let d = next_choice(&mut g);
+    assert_eq!(d.reason, Reason::EntryAttachment);
+    g.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Object { object: cavern }).unwrap(),
+    )
+    .unwrap();
+    let d = next_choice(&mut g);
+    assert_eq!(offered_entrant(&d), fountain);
+    checked(&g);
+    let before = life(&g, 0);
+    g.concede(PlayerId(1)).unwrap();
+    through_departure(&mut g, 1);
+    assert!(g.state.rules.objects.get(&cavern.card).is_none());
+    checked(&g);
+    assert_recoverable((&g).into());
+    entry_payment(&mut g, true);
+    settle(&mut g);
+    assert_eq!(
+        g.zone(Driver::object(&g, 8)),
+        Some(Zone::Library { owner: PlayerId(0) })
+    );
+    let fountain = g.current(Driver::object(&g, 9)).unwrap().clone();
+    assert_eq!((fountain.zone, fountain.tapped), (Zone::Battlefield, false));
+    assert_eq!(life(&g, 0), minus(before, 2));
+    for (seat, before) in [2, 3].into_iter().zip(lives) {
+        assert!(g.is_live(PlayerId(seat)));
+        assert_eq!(life(&g, seat), before);
+    }
+}
+
 /// CR 800.4a: after the searcher itself concedes, a saved host substituted
-/// by seat 2's Forest (still on the battlefield) or by the searcher's own
-/// Forest (gone with it) never validates, while the true Bears does, both
-/// while the concession is queued and after the departure.
+/// by seat 2's Forest (still on the battlefield) never validates, while the
+/// true Bears does, both while the concession is queued and after the
+/// departure. The searcher's own Forest never validates while it is still
+/// on the battlefield; once it has left with the searcher, the state reads
+/// no face of it (the answer was accepted only from legal hosts), so the
+/// substitution is refused by the restore replay instead.
 #[test]
 fn a_departed_searchers_saved_host_stays_the_chosen_object() {
     let (mut g, [own_forest, _, pacifism, fountain, other_forest]) = pacifism_then_fountain();
@@ -3242,10 +3355,24 @@ fn a_departed_searchers_saved_host_stays_the_chosen_object() {
         }
         g.validate_state().unwrap();
         forged_choice_rejected(&mut g, &host(other_forest), "a present Forest as host");
-        forged_choice_rejected(
-            &mut g,
-            &host(own_forest),
-            "the searcher's own Forest as host",
+        if !departed {
+            forged_choice_rejected(
+                &mut g,
+                &host(own_forest),
+                "the searcher's own Forest as host",
+            );
+            continue;
+        }
+        let mut forged = g.fork();
+        forge_search(&mut forged, |search| search["phase"] = host(own_forest));
+        forged.validate_state().unwrap();
+        let Err(error) = Game::restore(g.prepared.as_ref().clone(), &forged.snapshot().unwrap())
+        else {
+            panic!("restored the searcher's departed Forest as host");
+        };
+        assert!(
+            error.contains("snapshot is not reachable from this scenario's accepted inputs"),
+            "{error}"
         );
     }
 }

@@ -32,16 +32,6 @@ impl RulesTxn {
         historical_granted_keyword(self, keyword)
     }
 
-    /// Structural lower bound for witnesses that retain only an identity.
-    /// The replay journal authenticates the exact layer-4 history.
-    #[inline]
-    pub(in crate::engine) fn historical_creature_possible(
-        &self,
-        printed: &Characteristics,
-    ) -> bool {
-        historical_creature_possible(self, printed)
-    }
-
     /// `validate_characteristic_identity` for captured facts, whose transform
     /// count names the face they were captured with (CR 712.18).
     /// CR 122.1, 608.2h: retained counters feed last-known reads, so they
@@ -150,16 +140,6 @@ fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
     txn.continuous_change_vocabulary().any(
         |change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword)),
     )
-}
-
-fn historical_creature_possible(txn: &RulesTxn, printed: &Characteristics) -> bool {
-    // CR 110.4, 613.1d: only a layer-4 effect makes a noncreature a creature;
-    // instants and sorceries never become permanents.
-    printed.has_type(CardKind::Creature)
-            || (!matches!(printed.kind, CardKind::Instant | CardKind::Sorcery)
-                && txn.continuous_change_vocabulary().any(|change| {
-                    matches!(change, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature))
-                }))
 }
 
 fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {

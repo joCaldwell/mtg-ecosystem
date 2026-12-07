@@ -114,11 +114,15 @@ impl RulesTxn {
         entry_hosts(self, aura, foreign)
     }
 
-    /// CR 303.4a: check whether a departed host could have been legal.
-    /// Replay authenticates the selected host and its layered types.
+    /// CR 303.4f, 800.4a: whether `aura` could have been answered onto a
+    /// host that has since left with its departed owner. The host was a
+    /// legal one when chosen: the answer was accepted only from
+    /// `entry_hosts`, and restore replays that answer. So this reads no face
+    /// of the host, only that the Aura's own front face (the face it enters
+    /// with, CR 712.8a) enchants a permanent.
     #[inline]
-    fn historical_host_compatible(&self, aura: ObjectId, host: ObjectId) -> Result<bool, String> {
-        historical_host_compatible(self, aura, host)
+    fn departed_host_admissible(&self, aura: ObjectId) -> Result<bool, String> {
+        departed_host_admissible(self, aura)
     }
 
     /// CR 303.4f-g, 304.4, 307.4: the found cards that enter, each Aura on
@@ -429,32 +433,17 @@ fn entry_hosts(
     hosts.sort();
     Ok(Some(hosts))
 }
-fn historical_host_compatible(
-    txn: &RulesTxn,
-    aura: ObjectId,
-    host: ObjectId,
-) -> Result<bool, String> {
-    let printed = &txn.copiable_definition(host)?.characteristics;
+fn departed_host_admissible(txn: &RulesTxn, aura: ObjectId) -> Result<bool, String> {
     Ok(txn
-        .copiable_definition(aura)?
+        .face_definition(aura.card, CardFace::Front)?
         .spell
         .as_ref()
         .and_then(|spell| spell.targets.first())
-        .is_some_and(|spec| match spec.domain {
-            // A departed host's controller at the choice is not kept, so
-            // replay reads only the restriction's types.
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
-                spec.filter.as_ref().is_some_and(|filter| {
-                    filter.types.is_empty()
-                        || filter.types.iter().any(|kind| match kind {
-                            // CR 303.4f: the Aura can enter only attached to a
-                            // legal host. Replay proves its type at entry.
-                            CardKind::Creature => txn.historical_creature_possible(printed),
-                            _ => printed.has_type(*kind),
-                        })
-                })
-            }
-            _ => false,
+        .is_some_and(|spec| {
+            matches!(
+                spec.domain,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            )
         }))
 }
 fn search_entrants(
@@ -518,7 +507,7 @@ fn next_entry_question(
                             .cards
                             .get(&id.card)
                             .is_some_and(|card| !txn.is_live(card.owner))
-                            && txn.historical_host_compatible(*object, id)?
+                            && txn.departed_host_admissible(*object)?
                     }
                 },
             };
@@ -656,7 +645,7 @@ fn valid_entry_answers(
                     .cards
                     .get(&host.card)
                     .is_some_and(|card| !txn.is_live(card.owner))
-                    && txn.historical_host_compatible(*aura, host)?
+                    && txn.departed_host_admissible(*aura)?
             }
         };
         if !chosen {
