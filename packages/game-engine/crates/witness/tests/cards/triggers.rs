@@ -24,6 +24,7 @@ mod attack_destinations;
 mod cast_facts;
 mod cast_predicates;
 mod combat_keywords;
+mod delayed_event_objects;
 mod departed_objects;
 mod designation_reads;
 mod discard_events;
