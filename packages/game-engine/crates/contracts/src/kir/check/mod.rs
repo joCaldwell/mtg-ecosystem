@@ -3187,13 +3187,29 @@ impl<'a, 'e> Walk<'a, 'e> {
                             "delayed capture needs an intrinsic trigger's battlefield event object",
                         );
                     }
-                    if !matches!(
-                        child,
+                    let uses_capture = match child {
                         Node::Do(Verb::Destroy {
                             what: SetExpr::Captured {},
                             ..
-                        })
-                    ) {
+                        }) => true,
+                        // CR 120.1, 603.7c: the single bound incarnation is
+                        // the recipient of the directed damage instruction.
+                        Node::ForEach {
+                            var,
+                            over:
+                                Domain::Objects {
+                                    set: SetExpr::Captured {},
+                                },
+                            body,
+                        } => matches!(
+                            body.as_ref(),
+                            Node::Do(Verb::Damage { hits, .. })
+                                if matches!(hits.as_slice(), [hit]
+                                    if hit.to == [DamageTo::Ref { who: Ref::BoundVar { id: *var } }])
+                        ),
+                        _ => false,
+                    };
+                    if !uses_capture {
                         return unaudited("delayed event capture body");
                     }
                     self.resolution_trigger_child(program, child, true)?;

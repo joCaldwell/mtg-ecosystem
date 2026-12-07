@@ -229,11 +229,7 @@ pub(super) fn pronoun(
         return Ok(Some(set));
     }
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
-            if cx.captured_event_object.is_some_and(|role| {
-                references::object(object).and_then(|entry| entry.event_object_role()) == Some(role)
-            }) =>
-        {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) if captured_event_object(cx, object) => {
             Ok(Some(SetExpr::Captured {}))
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
@@ -248,6 +244,13 @@ pub(super) fn pronoun(
         })),
         _ => Ok(None),
     }
+}
+
+/// Whether the account identifies this mention as the delayed capture (CR 603.7c).
+pub(super) fn captured_event_object(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
+    cx.captured_event_object.is_some_and(|role| {
+        references::object(object).and_then(|entry| entry.event_object_role()) == Some(role)
+    })
 }
 
 /// CR 400.7e: a trigger for an object moving from the battlefield to a
