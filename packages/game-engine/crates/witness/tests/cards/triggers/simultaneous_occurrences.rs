@@ -386,6 +386,7 @@ fn counter_placement(counter: CounterKind) -> EventPattern {
         object: Pred::default(),
         counter,
         placer: None,
+        per_counter: false,
     }
 }
 
@@ -569,6 +570,7 @@ fn simultaneous_occurrences_entry_and_placement_share_one_member() {
         member,
         change,
         holder,
+        ordinal: None,
     };
     assert_forgery_rejected(&g, forged, "duplicate committed trigger member");
 }

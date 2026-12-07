@@ -146,7 +146,7 @@ enum TriggerMovement {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum TriggerSubject {
     Object(ObjectId),
-    Counter(ObjectId, kir::CounterKind),
+    Counter(ObjectId, kir::CounterKind, Option<u32>),
     BlockPair(BlockPair),
 }
 
@@ -702,6 +702,8 @@ pub enum TriggerEventWitness {
         member: EventId,
         change: Box<CounterChange>,
         holder: Box<ObjectBefore>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ordinal: Option<u32>,
     },
     /// CR 603.6a, 603.10: an entry whose pattern read the entering
     /// permanent's characteristics, with the facts it was matched on.
@@ -929,6 +931,7 @@ pub struct DeclaredAttacker {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum WitnessMember {
     Actual(EventId),
+    CounterUnit { member: EventId, ordinal: u32 },
     BlockPair(BlockPair),
 }
 
@@ -974,6 +977,14 @@ impl TriggerEventWitness {
         find_actual: impl FnOnce() -> Option<EventId>,
     ) -> Option<WitnessMember> {
         match self {
+            Self::CounterChanged {
+                member,
+                ordinal: Some(ordinal),
+                ..
+            } => Some(WitnessMember::CounterUnit {
+                member: member.clone(),
+                ordinal: *ordinal,
+            }),
             Self::CounterChanged { member, change, .. } => Some(WitnessMember::Actual(
                 change.with_entry.as_ref().unwrap_or(member).clone(),
             )),
@@ -1281,6 +1292,9 @@ impl TriggerEventWitness {
     fn occurrence_amount(&self) -> Option<Quantity> {
         match self {
             Self::DamageDealt { damage, .. } => Some(damage.amount.clone()),
+            Self::CounterChanged {
+                ordinal: Some(_), ..
+            } => Some(1.into()),
             Self::CounterChanged { change, .. } if change.current > change.previous => {
                 Some(change.delta())
             }
@@ -1471,6 +1485,7 @@ fn counter_pattern_holds(
             object,
             counter,
             placer,
+            ..
         } if change.current > change.previous
             && change.placed_by.is_some_and(|player| {
                 placer

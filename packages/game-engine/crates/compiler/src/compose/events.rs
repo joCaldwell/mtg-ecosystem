@@ -504,17 +504,23 @@ pub(super) fn pattern(
                 ObjectFilterCounterConstraintsItemCounter as PrintedCounter,
                 TriggerCounterChangeDirection as Direction,
             };
-            let placement = matches!(
-                (change.direction, change.r#match.as_ref()),
-                (Direction::Put, CounterChangeMatch::OneOrMore(m))
-                    if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each
-            );
+            let shape = (change.direction, change.r#match.as_ref());
+            let per_counter = matches!(shape, (Direction::Put, CounterChangeMatch::Each(_)));
+            let placement = per_counter
+                || matches!(
+                    shape,
+                    (Direction::Put, CounterChangeMatch::OneOrMore(m))
+                        if m.recipients == ast::CounterChangeMatchOneOrMoreRecipients::Each
+                );
+            if per_counter && change.by.is_some() {
+                return Err(trigger_field(name, "by"));
+            }
             if !only(trigger, &["direction", "counter", "on", "match", "by"])
                 || change.by.is_some() && !placement
             {
                 return Ok(None);
             }
-            let crossing = match (change.direction, change.r#match.as_ref()) {
+            let crossing = match shape {
                 _ if placement => None,
                 (Direction::Put, CounterChangeMatch::CrossesUpward(m)) => Some((
                     u32::try_from(m.threshold)
@@ -559,6 +565,7 @@ pub(super) fn pattern(
                 object,
                 counter,
                 placer,
+                per_counter,
             }))
         }),
         T::DealsDamage(damage)
