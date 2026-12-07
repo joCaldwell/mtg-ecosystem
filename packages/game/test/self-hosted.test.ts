@@ -271,3 +271,37 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.deepEqual((await view()).servers.map(s => s.id), [other.server.id]);
   } finally { await f.close(); }
 });
+
+test("a paused game whose server record is gone ends on the next sweep, even without the removal hook", async () => {
+  const f = await fixture();
+  try {
+    const bridge = f.connect();
+    await f.online(f.server.id);
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_orphan_01", server_id: f.server.id }) }).then(r => r.json());
+    const id = launched.game.id as string;
+    await until(() => f.record(id).state === "active", "active");
+    // A fault pause while the server stays online is not the owner's pause.
+    const fault = f.record(id); fault.state = "paused"; fault.pause = "native_unavailable"; fault.consumers_stopped = true;
+    f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(fault), id);
+    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 0 });
+    assert.equal(f.record(id).pause, "native_unavailable");
+    fault.state = "active"; fault.pause = null; fault.consumers_stopped = false;
+    f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(fault), id);
+    await until(() => f.record(id).state === "active", "active again");
+
+    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 1 });
+    await bridge.stop();
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(f.record(id).state, "paused");
+    // The server row disappears without the removal hook (an interrupted removal).
+    f.db.prepare("DELETE FROM game_servers WHERE id=?").run(f.server.id);
+    await until(() => f.record(id).state === "interrupted", "the sweep ends the orphaned game");
+    assert.equal(f.record(id).outcome, null);
+
+    // A new launch is no longer blocked by it.
+    const other = f.pair("Laptop"); f.connect(other.key);
+    await f.online(other.server.id);
+    const next = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_orphan_02", server_id: other.server.id }) });
+    assert.equal(next.status, 200);
+  } finally { await f.close(); }
+});

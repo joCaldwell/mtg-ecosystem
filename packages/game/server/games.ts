@@ -271,7 +271,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function resume(actor: Actor, id: string): Promise<GameLaunchResult> {
     const initial = await sql(() => read(actor, id));
     const native = adapterFor(initial);
-    if (initial.server && !native && !closed) return { admission: unavailable("native_unavailable"), game: initial };
+    // A removed server's game ends here even if its removal never finished.
+    if (initial.server && !native && !closed) return { admission: unavailable("native_unavailable"), game: await run(initial) };
     if (closed || !native?.lifecycle_qualified || !browserQualified(initial, native)) return { admission: unavailable("session_incomplete"), game: initial };
     // Reconcile the immutable game deck, never the mutable library deck.
     const admitted = await check(initial.deck, initial.server);
@@ -299,7 +300,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         await existing?.catch(() => {});
         const record = await sql(() => transaction(() => {
           const current = read(actor, game.id);
-          if (ended(current) || current.pause === "owner_paused" || current.state === "paused" && current.pause !== "native_unavailable") return null;
+          // A fault pause stays a fault; only a pause for absence becomes the owner's.
+          if (ended(current) || current.pause === "owner_paused" || current.state === "paused" && (current.pause !== "native_unavailable" || current.absent_since == null)) return null;
           current.state = "paused"; current.pause = "owner_paused"; current.absent_since ??= now();
           writeRecord(current);
           return current;
@@ -366,10 +368,15 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (closed || !options.native?.lifecycle_qualified && !options.servers) return;
     const rows = await sql(() => db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[]);
     const records = rows.map(row => JSON.parse(row.record_json) as GameRecord);
+    // A game whose server record is gone ends, paused or not, even when its
+    // removal was interrupted or predates this process.
+    const servers = new Set(records.flatMap(r => r.server && !ended(r) ? [r.server] : []));
+    const removed = new Set<string>();
+    for (const server of servers) if (!options.servers?.adapter(server) && !await sql(() => ports.servers.exists(server))) removed.add(server);
     // One queue per adapter: games on one host run in turn, but a server that
     // never answers cannot stall supervision of the site's or anyone else's.
     const queues = new Map<string, GameRecord[]>();
-    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || !record.consumers_stopped || owned.has(record.id)) {
+    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || !record.consumers_stopped || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
       const key = record.server ?? "", queue = queues.get(key);
       if (queue) queue.push(record); else queues.set(key, [record]);
     }

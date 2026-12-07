@@ -100,7 +100,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
       {server.status === "online" && <Button size="sm" onClick={onStart}>Start game</Button>}
       <Menu label="Actions" icon="more" ariaLabel={`Actions for ${server.name}`} size="sm" align="end" items={[
         { id: "rename", label: "Rename", disabled: busy, onSelect: onRename },
-        { id: "pause", label: "Pause all games", disabled: busy || !server.games.some(game => live(game) || game.pause === "native_unavailable"), onSelect: onPause },
+        { id: "pause", label: "Pause all games", disabled: busy || !server.games.some(game => live(game) || game.pause === "native_unavailable" && game.absent_since != null), onSelect: onPause },
         { id: "restart", label: "Restart", disabled: busy || offline, onSelect: onRestart },
         { id: "remove", label: "Remove server", tone: "cut", separated: true, disabled: busy, onSelect: onRemove },
       ]} />
