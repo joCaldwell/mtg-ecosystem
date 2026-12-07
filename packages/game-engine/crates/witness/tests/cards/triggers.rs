@@ -31,6 +31,7 @@ mod event_alternatives;
 mod event_gates;
 mod graveyard_entry;
 mod grouped_members;
+mod intervening_counters;
 mod intervening_departures;
 mod intervening_history;
 mod intervening_reads;

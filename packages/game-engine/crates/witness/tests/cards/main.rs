@@ -63,6 +63,7 @@ mod payment_advice;
 mod per_part_counters;
 mod per_part_damage;
 mod per_player;
+mod per_player_amounts;
 mod permanents_mana;
 mod planeswalker;
 mod player_condition_bindings;

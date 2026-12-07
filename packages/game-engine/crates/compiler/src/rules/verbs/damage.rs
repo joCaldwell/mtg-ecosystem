@@ -6,54 +6,7 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     damage: &ast::EffectDamage,
 ) -> Result<Instruction, Failure> {
-    if let Some((who, path)) = recipient_member(&damage.to) {
-        let players = pilot_player(cx, who)?;
-        let member = cx.vars.bind_named(&path);
-        let Instruction::Kernel { node, source_block } = lower_damage(cx, damage)?;
-        return Ok(Instruction::Kernel {
-            node: kir::Node::ForEach {
-                var: member.id(),
-                over: kir::Domain::Players { players },
-                body: Box::new(node),
-            },
-            source_block,
-        });
-    }
     lower_damage(cx, damage)
-}
-
-/// CR 608.2c, 608.2f: the account identifies the player group named by
-/// another recipient's controller. The action reads each member and
-/// their qualifying objects in the same damage event.
-fn recipient_member(to: &ast::DamageTarget) -> Option<(&ast::PlayerRef, String)> {
-    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
-    use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
-
-    let ast::DamageTarget::Each(to) = to else {
-        return None;
-    };
-    let mut groups = to.refs.iter().filter_map(|part| {
-        let PlayerRef(player) = part else { return None };
-        let path = crate::references::player_path(player)?;
-        to.refs
-            .iter()
-            .filter_map(|part| match part {
-                ObjectRef(object) => match object.as_ref() {
-                    ast::ObjectRef::All(set) => set.filter.controlled_by.as_deref(),
-                    ast::ObjectRef::Each(set) => set.filter.controlled_by.as_deref(),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .filter_map(crate::references::player)
-            .any(|resolved| {
-                matches!(resolved.entry, RefEntry::Ref(row)
-                    if matches!(&*row.r#ref, ResolvedRef::BoundVar(bound) if bound.id == path))
-            })
-            .then_some((player.as_ref(), path))
-    });
-    let group = groups.next()?;
-    groups.next().is_none().then_some(group)
 }
 
 fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instruction, Failure> {

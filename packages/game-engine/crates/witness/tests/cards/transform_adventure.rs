@@ -840,6 +840,19 @@ fn transform_ability_snapshot_rejects_impossible_faces() {
         panic!("accepted an impossible transform baseline");
     };
     assert!(error.contains("impossible ability face"), "{error}");
+    // CR 712.14: Ulvenwald Captive has no transformed cast, is no token
+    // copy, and no effect puts it onto the battlefield transformed, so its
+    // ability's source cannot have entered with its back face up. Only the
+    // source id is forged; the live object still shows its front face.
+    let mut forged = game.fork();
+    let source = forged.state.rules.stack[0].source.as_mut().unwrap();
+    assert_eq!(*source, captive);
+    source.face = CardFace::Back;
+    let snapshot = forged.snapshot().unwrap();
+    let Err(error) = Game::restore(forged.prepared.as_ref().clone(), &snapshot) else {
+        panic!("accepted an ability of a back face its source never entered with");
+    };
+    assert!(error.contains("impossible ability face"), "{error}");
 }
 
 const PIGEONS: &str = record!("2d30a634-43c6-4e78-ba10-7ef7ee17ac40");

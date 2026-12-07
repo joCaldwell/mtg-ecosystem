@@ -145,9 +145,15 @@ pub(super) enum StepProgress {
     /// CR 120.3, 120.4: the step's one damage event is resolving in its
     /// damage transaction. Each hit's amount (in hit order) and the merged
     /// recipients (first-seen order) were read once at first read; row n
-    /// is batch entry n.
+    /// is batch entry n. When a hit's amount reads the player member
+    /// (CR 608.2c, 608.2h), `members` are the live members it was read for,
+    /// in APNAP order, and `amounts` holds one row per hit and member,
+    /// hit-major; [`DamageRow::hits`] index those rows. Empty `members` is
+    /// one row per hit.
     Damage {
         amounts: Vec<Quantity>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        members: Vec<PlayerId>,
         recipients: Vec<DamageRow>,
     },
     /// CR 122.6, 608.2c: the step's one counter placement is being

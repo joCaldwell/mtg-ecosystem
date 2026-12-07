@@ -45,7 +45,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "73a06fa9b3ffe4140cd921f32efdd71b578d6d9bbef6f60cfb8c5a4d7cabcb6c",
+    "2e0da12e87993adfc81927e411c4ba0795cbca1b49354ec0e46032fd4dcd1c13",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2905,6 +2905,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_attack_payment(),
             source_grouped_damage_shape(),
             suspended_damage_step(),
+            suspended_member_damage_step(),
             crate::search_work::search::shared_history_tests::block_history_shape(),
         ]))
         .chain(Vec::from(suspended_replacement_order()))
@@ -4009,6 +4010,60 @@ fn suspended_damage_step() -> Game {
         },
     );
     assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
+    g
+}
+
+/// CR 608.2c: a damage step whose amount reads the player member saves the
+/// members it read and one amount row per (hit, member).
+fn suspended_member_damage_step() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    Driver::add_damage_activation(bears, 2.into());
+    // "{T}: This creature deals damage to each player equal to half that
+    // player's life total, rounded down."
+    let program = &mut bears.activated[0].program;
+    program.targets.clear();
+    program.instructions = vec![
+        serde_json::from_value(serde_json::json!({"op": "kernel", "source_block": 0,
+            "node": {"for_each": {"var": 0,
+                "over": {"over": "players", "players": {"player": "each_player"}},
+                "body": {"do": {"verb": "damage", "source": {"ref": "source"},
+                    "hits": [{"to": [{"to": "ref", "who": {"ref": "bound_var", "id": 0}}],
+                        "amount": {"amount": "half", "of": {"amount": "life_of",
+                            "player": {"player": "is", "who": {"ref": "bound_var", "id": 0}}}}}]}}}}}))
+        .unwrap(),
+    ];
+    bears.capabilities = bears.requirements();
+    let mut g = Game::new(
+        Board::new(catalog, "suspended-member-damage-step")
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .empty_libraries()
+            .prepare(),
+    );
+    let source = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: source,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    while g.pending_damage().is_err() {
+        assert_eq!(
+            g.advance(Budget::new(1)),
+            Advance::Suspended {
+                required_minimum: 1
+            }
+        );
+    }
+    assert!(g.snapshot().unwrap().contains(r#""members":[0,1,2,3]"#));
     g
 }
 
