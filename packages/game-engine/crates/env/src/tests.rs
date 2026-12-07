@@ -661,6 +661,9 @@ fn counter_removal_number_uses_the_offered_balance() {
     };
     assert!(mtg_observe::number_bound(&source.observer, &observation).is_none());
     let offer = observation.decision.as_ref().unwrap();
+    assert!(!crate::game::auto_payment(offer, false, || Ok(None)).unwrap());
+    assert!(crate::game::auto_payment(offer, true, || Ok(Some(2.into()))).unwrap());
+    assert!(crate::game::auto_payment(offer, true, || Ok(Some(0.into()))).unwrap());
     assert!(
         matches!(Composer::compose(offer, &[MAXIMUM], None).unwrap(), Step::Answer(Answer::Number { value }) if value == 3.into())
     );

@@ -1429,11 +1429,11 @@ impl CounterCostAmount {
     }
 }
 impl RemoveCounterCost {
-    pub(crate) fn valid(&self, immediate: bool) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.kind.admitted()
             && match &self.amount {
                 CounterCostAmount::Fixed(amount) => *amount > Quantity::zero(),
-                CounterCostAmount::Chosen { minimum } => !immediate && *minimum == Quantity::zero(),
+                CounterCostAmount::Chosen { minimum } => *minimum == Quantity::zero(),
             }
     }
 }
@@ -1501,6 +1501,25 @@ pub enum ManaReplacementCondition {
 }
 
 impl ManaProduction {
+    /// The single symbol produced for each counter paid by this activation.
+    pub fn counter_removal_color(&self) -> Option<Color> {
+        let Self::Repeated { symbols, count } = self else {
+            return None;
+        };
+        let [color] = symbols.as_slice() else {
+            return None;
+        };
+        matches!(
+            count.as_ref(),
+            kir::Amount::Var {
+                of: kir::Ref::CostResult {
+                    role: kir::StepRole::Amount
+                }
+            }
+        )
+        .then_some(*color)
+    }
+
     /// Whether the production reads the source's entry color (CR 607.2d)
     /// and so needs [`Self::bind_color`] before use.
     pub fn reads_source_chosen(&self) -> bool {

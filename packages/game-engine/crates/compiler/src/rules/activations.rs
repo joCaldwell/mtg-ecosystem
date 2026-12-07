@@ -213,6 +213,44 @@ fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
     }
 }
 
+/// CR 601.2h, 602.2b, 605.3b: the output counts the counters removed
+/// by this activation's checked cost.
+fn paid_counter_production(
+    mana: &ast::ManaProduction,
+    cost: &RemoveCounterCost,
+) -> Result<ManaProduction, Failure> {
+    let ast::ManaProduction::ScaledSymbol(scaled) = mana else {
+        return Err(operand("mana", "chosen_counter_removal_output"));
+    };
+    match &*scaled.amount {
+        ast::Amount::ThatMuch(_) => {}
+        ast::Amount::Variant(event) => {
+            let ast::AmountVariant::CounterRemoval(removed) = event.as_ref() else {
+                return Err(operand("amount", "chosen_counter_removal_reference"));
+            };
+            let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) =
+                removed.counter.as_ref()
+            else {
+                return Err(operand("amount", "chosen_counter_removal_reference"));
+            };
+            if removed.scope != ast::ObjectRelationEventResultScope::ThisWay
+                || crate::operands::object_counter_kind(&counter.r#type)? != cost.kind
+            {
+                return Err(operand("amount", "chosen_counter_removal_reference"));
+            }
+        }
+        _ => return Err(operand("amount", "chosen_counter_removal_reference")),
+    }
+    Ok(ManaProduction::Repeated {
+        symbols: vec![mana_symbol(&scaled.symbol)?],
+        count: Box::new(Amount::Var {
+            of: kir::Ref::CostResult {
+                role: kir::StepRole::Amount,
+            },
+        }),
+    })
+}
+
 /// CR 106.1a, 106.7: the complete production of the ability's one AddMana
 /// step. A choice lists distinct fixed bundles. A "could produce" over anything but one land
 /// controlled by "you" or "an opponent" rejects.
@@ -784,8 +822,22 @@ pub(crate) fn lower_mana_ability(
     } else {
         None
     };
-    let (production, spend_restriction) =
-        lower_mana_output(add, added, kir::Context::Activated, trigger, choice)?;
+    let chosen_removal = costs.iter().any(|cost| {
+        matches!(cost, ast::Cost::RemoveCounters(remove)
+            if matches!(&*remove.count, ast::CostRemoveCountersCount::Amount(amount)
+                if matches!(&**amount, ast::Amount::Chosen(_))))
+    });
+    let ordinary_output = if chosen_removal {
+        None
+    } else {
+        Some(lower_mana_output(
+            add,
+            added,
+            kir::Context::Activated,
+            trigger,
+            choice.clone(),
+        )?)
+    };
     if !matches!(*added.who, ast::PlayerRef::You(_)) {
         return Err(unsupported("mana", "unsupported mana recipient"));
     }
@@ -816,12 +868,30 @@ pub(crate) fn lower_mana_ability(
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
     let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
-    if costs.chosen_counter_removal().is_some() {
+    let (production, spend_restriction) = if let Some(output) = ordinary_output {
+        output
+    } else if let Some(removal) = costs.chosen_counter_removal() {
+        if choice.is_some() || !costs.taps_source() || costs.0.len() != 2 || !hybrid_mana.is_empty()
+        {
+            return Err(unsupported(
+                "cost",
+                "chosen counter removal for immediate mana",
+            ));
+        }
+        let production = paid_counter_production(&added.mana, removal)?;
+        lower_mana_output(
+            add,
+            added,
+            kir::Context::Activated,
+            trigger,
+            Some(production),
+        )?
+    } else {
         return Err(unsupported(
             "cost",
-            "chosen counter removal for immediate mana",
+            "missing chosen counter removal for immediate mana",
         ));
-    }
+    };
     if !costs.taps_source() && costs.removed_counters().is_some() {
         if costs.mana().is_some()
             || !hybrid_mana.is_empty()
