@@ -1322,7 +1322,9 @@ fn static_cost_changes(
         controller: caster,
         ..object.clone()
     };
-    let characteristics = &txn.copiable_definition(proposed)?.characteristics;
+    let characteristics = &txn
+        .proposal_definition(proposed, txn.is_face_down(proposed))?
+        .characteristics;
     let mut changes = Vec::new();
     for (source, rule) in txn.spell_static_rules(&object)? {
         let StaticRule::SpellCost {
@@ -1369,7 +1371,7 @@ fn has_flash_permission(
     let characteristics = if face_down {
         &face_down::face_down_definition().characteristics
     } else {
-        &txn.copiable_definition(object.id)?.characteristics
+        &txn.proposal_definition(object.id, false)?.characteristics
     };
     Ok(txn.spell_static_rules(&object)?.any(|(source, rule)| {
         matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }

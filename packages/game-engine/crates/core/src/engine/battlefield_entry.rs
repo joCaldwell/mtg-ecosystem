@@ -849,7 +849,7 @@ fn battlefield_entry_payment_source(
     // Bind the explanation to the card's current handle and use the
     // prospective face only for its printed name and entry cost.
     let face = entry_face(entry.object, &entry.cause);
-    let definition = txn.copiable_definition(face).ok()?;
+    let definition = txn.proposal_definition(face, txn.is_face_down(face)).ok()?;
     let consequence = if entry.force_tapped {
         "It enters tapped either way."
     } else {

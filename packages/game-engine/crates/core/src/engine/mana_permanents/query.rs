@@ -326,8 +326,11 @@ fn bind_mana_production(
 }
 
 fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String> {
+    // CR 113.7a, 608.2h: a source that left to pay the cost (a chosen
+    // sacrifice, or its own) is read from the facts its receipt kept as
+    // it was activated.
     let ability = if let Some(paid) = &a.paid
-        && paid.chosen_sacrifice.is_some()
+        && (paid.chosen_sacrifice.is_some() || txn.current(a.source).is_err())
         && paid.source.object == a.source
         && paid.ability == a.slot.identity()
     {
@@ -652,9 +655,11 @@ fn validate_mana_condition_receipt(
     let Some(evidence) = &receipt.condition else {
         return Ok(());
     };
-    // A token that ceased to exist after its activation keeps no
-    // definition to compare with; any other source does.
-    let definition = match txn.copiable_definition(source) {
+    // The condition is the ability's as it was activated: the face its
+    // receipt kept (CR 113.7a). A token that ceased to exist after its
+    // activation keeps no definition to compare with; any other source does.
+    let before = &receipt.source;
+    let definition = match txn.fact_definition(before.object, before.transforms, before.face_down) {
         Ok(definition) => definition,
         Err(_) if txn.current(source).is_err() => return Ok(()),
         Err(e) => return Err(e),
