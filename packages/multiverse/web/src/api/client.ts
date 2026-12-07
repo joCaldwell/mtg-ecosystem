@@ -162,13 +162,12 @@ export const api = {
   /** With the table this tab holds, an unchanged one is not sent again. */
   getPlaytest: (deckId: number, held?: { id: string; version: number }) =>
     request<{ playtest: PlaytestView | null } | { playtest_held: { id: string; version: number } }>("GET",
-      `/api/decks/${deckId}/playtest?history=steps${held ? `&held=${encodeURIComponent(`${held.id}:${held.version}`)}` : ""}`),
-  startPlaytest: (deckId: number, mode: Mode, previous?: PlaytestView, replace = false) => request<{ playtest: PlaytestView }>("POST", `/api/decks/${deckId}/playtest?history=steps`, { mode, replace, session_id: previous?.session.id, expected_version: previous?.session.version }),
-  // Tables keep their undo history as steps (`history=steps`), and writes ask
-  // for lean replies: the change from the table they were sent against. A
-  // server from before either answers with whole frames or the whole table.
-  playtestAction: (deckId: number, sessionId: string, version: number, action: PlaytestAction) => request<PlaytestReply>("POST", `/api/decks/${deckId}/playtest/actions?history=steps&reply=lean`, { session_id: sessionId, expected_version: version, action }),
-  playtestUi: (deckId: number, sessionId: string, version: number, ui: PlaytestUiPatch) => request<PlaytestReply>("PATCH", `/api/decks/${deckId}/playtest/ui?history=steps&reply=lean`, { session_id: sessionId, expected_version: version, ui }),
+      `/api/decks/${deckId}/playtest${held ? `?held=${encodeURIComponent(`${held.id}:${held.version}`)}` : ""}`),
+  startPlaytest: (deckId: number, mode: Mode, previous?: PlaytestView, replace = false) => request<{ playtest: PlaytestView }>("POST", `/api/decks/${deckId}/playtest`, { mode, replace, session_id: previous?.session.id, expected_version: previous?.session.version }),
+  // A write answers with its change from the table it was sent against, or
+  // the whole table when only that says it exactly.
+  playtestAction: (deckId: number, sessionId: string, version: number, action: PlaytestAction) => request<PlaytestReply>("POST", `/api/decks/${deckId}/playtest/actions`, { session_id: sessionId, expected_version: version, action }),
+  playtestUi: (deckId: number, sessionId: string, version: number, ui: PlaytestUiPatch) => request<PlaytestReply>("PATCH", `/api/decks/${deckId}/playtest/ui`, { session_id: sessionId, expected_version: version, ui }),
   playtestObservation: (deckId: number, input: { session_id: string; request_id: string; text: string; oracle_id: string | null; deck_revision?: number }) => request<{ memory: Memory }>("POST", `/api/decks/${deckId}/playtest/observations`, input),
 
   // ---------- decks ----------

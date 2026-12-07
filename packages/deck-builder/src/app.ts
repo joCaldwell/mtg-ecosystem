@@ -84,7 +84,7 @@ import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
 import { linkPreview, withPreview } from "./preview.ts";
-import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard, playtestFor, type PlaytestWire } from "./playtest/service.ts";
+import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
 import { playerStats } from "./stats.ts";
 import { logging } from "./logging.ts";
 import { CARD_IMAGE_ROUTE, createCardImages, type CardImageOptions } from "./card-images.ts";
@@ -276,14 +276,11 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tableCard(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
-  // History steps, lean replies and held rereads are opt-in, so a tab from
-  // before them keeps whole frames and whole tables.
-  const wire = (url: URL): PlaytestWire =>
-    ({ steps: url.searchParams.get("history") === "steps", lean: url.searchParams.get("reply") === "lean" });
-  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held"), wire(url)));
-  route("POST", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], body, url) => ({ playtest: playtestFor(startPlaytest(db, actor, num(id), body), wire(url)) }));
-  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body, url) => changePlaytest(db, actor, num(id), body, wire(url)));
-  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body, url) => savePlaytestUi(db, actor, num(id), body, wire(url)));
+  // History comes as steps; a write answers lean when it can.
+  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held")));
+  route("POST", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], body) => ({ playtest: startPlaytest(db, actor, num(id), body) }));
+  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body) => changePlaytest(db, actor, num(id), body, "lean"));
+  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body) => savePlaytestUi(db, actor, num(id), body, "lean"));
   route("POST", /^\/api\/decks\/(\d+)\/playtest\/observations$/, (actor, [id], body) => ({ memory: saveObservation(db, actor, num(id), body) }));
 
   // ---------- cards in a deck ----------

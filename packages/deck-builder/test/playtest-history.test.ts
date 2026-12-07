@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ServiceError } from "../src/errors.ts";
-import { framedSession, restoreFrame, stepTo } from "../src/playtest/history.ts";
+import { framesOf, restoreFrame, stepTo } from "../src/playtest/history.ts";
 import type { Frame } from "../src/playtest/model.ts";
 import { changePlaytest, getPlaytest, readPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
-import type { PlaytestAction } from "../src/playtest/service.ts";
+import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import type { Database } from "../src/sqlite.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
@@ -80,7 +80,7 @@ function play(t: ReturnType<typeof table>, seed: number, count: number, endUndos
   let past: string[] = [], future: string[] = [];
   let view = t.view;
   // Frames as a reread gives them: a write's own reply may order keys otherwise.
-  const reread = () => framedSession(getPlaytest(t.db, OWNER, t.deck)!.session);
+  const reread = () => { const s = getPlaytest(t.db, OWNER, t.deck)!.session; return { frame: s.frame, ...framesOf(s) }; };
   let current = JSON.stringify(reread().frame);
   let undos = 0, trimmed = false, crossed = 0;
   for (let i = 0; i < count; i++) {
@@ -158,21 +158,46 @@ test("undo and redo restore exactly the frames whole-frame history kept, across 
   }
 });
 
-test("a history step that does not restore answers as an unreadable table, never a server error", () => {
+test("a history step that does not restore is caught where it would be restored, never misread or a server error", () => {
   const t = table();
   const act = (action: PlaytestAction) => {
     const v = getPlaytest(t.db, OWNER, t.deck)!;
-    return changePlaytest(t.db, OWNER, t.deck, { session_id: v.session.id, expected_version: v.session.version, action }, { steps: false, lean: true });
+    return changePlaytest(t.db, OWNER, t.deck, { session_id: v.session.id, expected_version: v.session.version, action }, "lean");
   };
   act({ type: "keep" });
   act({ type: "draw", count: 1 });
-  const stored = JSON.parse((t.db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json);
-  stored.past[0] = { s: [9999, 1, []] };
-  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(stored), t.deck);
+  act({ type: "draw", count: 1 });
+  act({ type: "undo" }); // a past and a future
+  const row = () => (t.db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json;
+  const breakStep = (list: "past" | "future") => {
+    const stored = JSON.parse(row());
+    stored[list][0] = { s: [9999, 1, []] };
+    t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(stored), t.deck);
+    return stored as { id: string; version: number };
+  };
   const unreadable = (f: () => unknown) => assert.throws(f, (e) => e instanceof ServiceError && e.status === 422);
-  unreadable(() => readPlaytest(t.db, OWNER, t.deck));
-  unreadable(() => act({ type: "draw", count: 1 }));
-  unreadable(() => act({ type: "new-game" }));
-  unreadable(() => { act({ type: "undo" }); act({ type: "undo" }); });
-  assert.ok(readPlaytest(t.db, OWNER, t.deck, null, { steps: true }));
+  const cold = () => (readPlaytest(t.db, OWNER, t.deck) as { playtest: PlaytestView | null }).playtest;
+  // A bad redo step: a cold read and a held reread answer without restoring
+  // it, redo is refused, and an ordinary action discards it.
+  const s = breakStep("future");
+  assert.equal(cold()?.session.future.length, 1);
+  assert.deepEqual(readPlaytest(t.db, OWNER, t.deck, `${s.id}:${s.version}`), { playtest_held: { id: s.id, version: s.version } });
+  unreadable(() => act({ type: "redo" }));
+  act({ type: "draw", count: 1 });
+  assert.equal(getPlaytest(t.db, OWNER, t.deck)!.session.future.length, 0);
+  // A bad undo step: reads answer, undo is refused, and replacing the table
+  // checks every frame and keeps the bytes.
+  breakStep("past");
+  assert.ok(cold());
+  unreadable(() => { for (let i = 0; i < 4; i++) act({ type: "undo" }); });
+  const bytes = row(), v = getPlaytest(t.db, OWNER, t.deck)!.session;
+  startPlaytest(t.db, OWNER, t.deck, { mode: "commander", replace: true, session_id: v.id, expected_version: v.version });
+  assert.deepEqual(t.db.prepare("SELECT payload_json FROM playtest_unreadable WHERE deck_id = ?").all(t.deck).map((r) => (r as { payload_json: string }).payload_json), [bytes]);
+});
+
+test("a held reread of a row that is not JSON answers as an unreadable table", () => {
+  const t = table();
+  const s = t.view.session;
+  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run("{not json", t.deck);
+  assert.throws(() => readPlaytest(t.db, OWNER, t.deck, `${s.id}:${s.version}`), (e) => e instanceof ServiceError && e.status === 422);
 });

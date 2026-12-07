@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { expandView } from '../src/playtest/lean.ts';
 import { originArg, stubExternal } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
@@ -20,7 +21,9 @@ const api = async (method, path = '', body) => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.equal(response.ok, true, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
-  return (await response.json()).playtest;
+  const data = await response.json();
+  // A write answers with its change from the table it was sent against.
+  return 'playtest_lean' in data ? expandView(view, data.playtest_lean) : data.playtest;
 };
 // The standard seed has no token catalog, so token searches return only cards.
 {
