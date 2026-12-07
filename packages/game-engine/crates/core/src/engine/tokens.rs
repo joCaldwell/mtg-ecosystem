@@ -190,6 +190,14 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
     d
 }
 impl RulesTxn {
+    /// CR 707.8a: a token enters front face up, unless it copies a two-faced
+    /// card whose back face was up. Restore, the state invariants and the
+    /// created-token match all read this one rule.
+    #[inline]
+    pub(super) fn token_face_admitted(&self, id: ObjectId) -> bool {
+        token_face_admitted(self, id)
+    }
+
     /// CR 111.1, 707.2: a token copy's original is a token on the
     /// battlefield its creator controls, the only originals the checker
     /// admits.
@@ -448,6 +456,17 @@ fn insert_token_definition(
     );
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
 }
+fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
+    id.face == CardFace::Front
+        || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
+            matches!(token.spec, TokenTemplate::TokenCopy { .. })
+                && matches!(
+                    token.definition.layout,
+                    FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+                )
+        })
+}
+
 fn enter_token(
     txn: &mut RulesTxn,
     (prior, timestamp): (&RulesTxn, u64),
@@ -834,21 +853,18 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         transforms: 0,
                         face_down: false,
                     });
-                    let copied = match copied {
-                        Ok(copied)
-                            if original.face == copied.face
-                                && txn.state.rules.objects.get(id).is_none_or(|object| {
-                                    object.id.face == CardFace::Front
-                                        || matches!(
-                                            copied.definition.layout,
-                                            FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
-                                        )
-                                }) =>
-                        {
-                            copied
-                        }
-                        _ => return Err("snapshot token copy provenance invariant".into()),
-                    };
+                    let copied =
+                        match copied {
+                            Ok(copied)
+                                if original.face == copied.face
+                                    && txn.state.rules.objects.get(id).is_none_or(|object| {
+                                        txn.token_face_admitted(object.id)
+                                    }) =>
+                            {
+                                copied
+                            }
+                            _ => return Err("snapshot token copy provenance invariant".into()),
+                        };
                     token_copy_definition(copied.definition, *id)
                 }
                 TokenTemplate::SpellCopy {

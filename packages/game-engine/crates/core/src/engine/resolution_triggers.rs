@@ -1136,13 +1136,13 @@ fn created_members_match(
                     .cards
                     .get(&card)
                     .is_some_and(|card| card.owner == controller))
-            .then_some(ObjectId {
-                card,
-                face: CardFace::Front,
-                incarnation: 0,
-            })
+            .then_some(card)
         })
-        .eq(created.iter().copied().map(Some))
+        // CR 707.8a: each created token's recorded face is the one it
+        // entered with, at its first incarnation.
+        .eq(created
+            .iter()
+            .map(|id| (id.incarnation == 0 && txn.token_face_admitted(*id)).then_some(id.card)))
 }
 
 impl RulesTxn {

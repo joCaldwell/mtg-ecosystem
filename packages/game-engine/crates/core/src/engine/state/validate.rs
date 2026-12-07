@@ -111,10 +111,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         // face up enters with its back face up.
         let copied_back = object.zone == Zone::Battlefield
             && root.transforms()
-            && s.rules
-                .tokens
-                .get(&object.id.card)
-                .is_some_and(|token| matches!(token.spec, tokens::TokenTemplate::TokenCopy { .. }));
+            && txn.token_face_admitted(object.id);
         // CR 702.146, 712.11-712.14, 715.3: a back face is chosen as
         // the card moves, including a permitted transformed cast.
         if object.hideaway.is_some()
@@ -141,7 +138,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         let definition = txn.definition(object.id.card)?;
         if object.zone != Zone::Battlefield
             || object.hideaway.is_some()
-            || (object.id.face != CardFace::Front && definition.transformed_cast_cost().is_none())
+            || (object.id.face != CardFace::Front
+                && definition.transformed_cast_cost().is_none()
+                && !txn.token_face_admitted(object.id))
             || !definition.supports_permanent_face_change()
             || definition.face(object.face()).is_none_or(|face| {
                 matches!(
@@ -220,7 +219,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         let invalid = if entry.kind.is_spell() {
             entry.source_face != CardFace::Front || entry.source_transforms != 0
         } else if definition.transforms() {
+            // CR 707.8a: a token copy can enter with its back face up.
             entry.source_id()?.face != CardFace::Front
+                && !txn.token_face_admitted(entry.source_id()?)
                 || txn
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)
