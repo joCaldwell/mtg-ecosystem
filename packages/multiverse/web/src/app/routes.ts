@@ -18,6 +18,7 @@ export type Route =
   | { page: "playtest"; deckId: number }
   | { page: "play"; deckId?: number }
   | { page: "live-game"; gameId: string }
+  | { page: "server-connect" }
   | { page: "shared"; slug: string }
   | { page: "user"; handle: string }
   | { page: "signin" | "privacy" | "terms" }
@@ -37,6 +38,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
     return { page: "play", ...(selected === null ? {} : { deckId: Number(selected) }) };
   }
+  if (path === "/servers/connect") return { page: "server-connect" };
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) return { page: "live-game", gameId: liveGame[1] };
   const playtest = path.match(/^\/deck\/(\d+)\/playtest$/);
@@ -66,6 +68,7 @@ export function href(route: Route): string {
     case "deck": return `/deck/${route.deckId}${route.review ? "/review" : ""}${route.importing ? "?import=1" : route.review && route.proposal ? `?proposal=${route.proposal}` : ""}`;
     case "inbox": return `/inbox${route.entry ? `?${new URLSearchParams({ entry: route.entry })}` : ""}`;
     case "live-game": return `/play/games/${route.gameId}`;
+    case "server-connect": return "/servers/connect";
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "shared": return `/d/${encodeURIComponent(route.slug)}`;
     case "user": return `/u/${encodeURIComponent(route.handle)}`;

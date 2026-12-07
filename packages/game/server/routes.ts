@@ -6,6 +6,12 @@ function num(value: unknown, name = "number", min = 0): number {
   if (!Number.isSafeInteger(n) || n < min) throw new ServiceError(`${name} must be an integer >= ${min}`);
   return n;
 }
+/** Optional self-hosted server; omitted or null means the site's own host. */
+function server(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new ServiceError("Server not found", 404);
+  return value;
+}
 export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
   const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|presentation\/[a-f0-9]{64}\.json|v1\/.*)$/);
   if (nativePath) {
@@ -34,8 +40,8 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   }
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat))?$/);
-  if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision")) });
-  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), body.request_id));
+  if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), server(body.server_id)) });
+  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.list(actor) });
   if (match && req.method === "GET" && !match[2]) return json(200, { game: await games.get(actor, match[1]) });
   if (match && req.method === "POST" && match[3] === "resume") return json(200, await games.resume(actor, match[1]));
