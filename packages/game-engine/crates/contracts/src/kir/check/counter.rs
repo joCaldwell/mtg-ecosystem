@@ -15,11 +15,11 @@ impl Walk<'_, '_> {
     }
 
     pub(super) fn counter_payment(
-        &self,
+        &mut self,
         payer: &PlayerExpr,
         payment: &ResolutionCost,
         node: &Node,
-    ) -> bool {
+    ) -> Result<bool, KirError> {
         // CR 702.21a, 118.12a: "counter that spell or ability unless its
         // controller pays [a fixed mana or life cost]".
         if let (
@@ -31,7 +31,7 @@ impl Walk<'_, '_> {
             }),
         ) = (payer, node)
         {
-            return self.targeting_event()
+            return Ok(self.targeting_event()
                 && match payment {
                     ResolutionCost::PayLife { amount } => {
                         amount.as_fixed().is_some_and(|v| !v.is_negative())
@@ -40,19 +40,51 @@ impl Walk<'_, '_> {
                         !mana.generic.is_negative() && !mana.colored.contains(&crate::Color::C)
                     }),
                     _ => false,
-                };
+                });
         }
-        matches!(
-            (payer, payment, node),
-            (PlayerExpr::ControllerOf { object },
-                ResolutionCost::Mana { cost },
-                Node::Do(Verb::Counter { what }))
-                if object == what && cost.colored.is_empty()
-                    && cost.fixed_cost().is_some_and(|mana| !mana.generic.is_negative())
-        ) && (self.scan
-            || self
-                .domain(0)
-                .is_ok_and(|domain| domain.stack_allows(crate::StackTargetClass::Spell)))
+        let (
+            PlayerExpr::ControllerOf { object },
+            ResolutionCost::Mana { cost },
+            Node::Do(Verb::Counter {
+                what: what @ Ref::Target { slot },
+            }),
+        ) = (payer, payment, node)
+        else {
+            return Ok(false);
+        };
+        if object != what
+            || !cost.colored.is_empty()
+            || !cost.hybrid_mana.is_empty()
+            || (!self.scan
+                && !self
+                    .domain(*slot)?
+                    .stack_allows(crate::StackTargetClass::Spell))
+        {
+            return Ok(false);
+        }
+        self.amount(&cost.generic)?;
+        self.audit_board_price(&cost.generic)?;
+        Ok(true)
+    }
+
+    /// CR 118.3, 608.2h: a generic price may use nonnegative arithmetic
+    /// over public battlefield counts. Use the common control-set audit.
+    fn audit_board_price(&self, amount: &Amount) -> Result<(), KirError> {
+        match amount {
+            Amount::Fixed { value } if !value.is_negative() => Ok(()),
+            Amount::Count {
+                set:
+                    set @ SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    },
+            } => self.audit_control_set(set),
+            Amount::Times { factor, of } if !factor.is_negative() => self.audit_board_price(of),
+            Amount::Sum { terms } if terms.len() >= 2 => terms
+                .iter()
+                .try_for_each(|term| self.audit_board_price(term)),
+            _ => unaudited("resolution mana price"),
+        }
     }
 
     pub(super) fn audit_regenerate(&self, what: &SetExpr) -> Result<(), KirError> {

@@ -1378,11 +1378,12 @@ pub(super) fn intervening(
         };
         unsupported("abilities.condition", format!("intervening_if:{what}"))
     };
+    let you = PlayerExpr::you(Context::Triggered);
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        trigger_set(filter, controller, || reject("counted_set"))
+        condition::public_set(filter, &you, controller, || reject("counted_set"))
     };
     let site = condition::Site {
-        you: PlayerExpr::you(Context::Triggered),
+        you: you.clone(),
         resolved: None,
         event_pattern: Some(pattern),
         set: &set,
@@ -1399,47 +1400,4 @@ pub(super) fn intervening(
         clause,
         kir::CondSite::Trigger { pattern },
     )
-}
-
-/// The trigger's counted set: a board filter naming no controller or zone
-/// ("other" is not the source, CR 201.5), or cards in the controller's own
-/// graveyard, all of them, its permanent cards or one card type.
-fn trigger_set(
-    filter: &ast::ObjectFilter,
-    controller: Option<PlayerExpr>,
-    reject: impl Fn() -> Failure,
-) -> Result<kir::SetExpr, Failure> {
-    let Some(zone) = &filter.zone else {
-        if filter.control.is_some() {
-            return Err(reject());
-        }
-        let mut pred = lower_event_filter(filter)?;
-        if let Some(player) = controller {
-            pred.0.push(Atom::ControlledBy { player });
-        }
-        return Ok(kir::SetExpr::battlefield(pred));
-    };
-    if controller.is_some()
-        || filter.cls != Some(ast::ObjectFilterCls::Card)
-        || !condition::is_zone(zone, ast::Zone::Graveyard, true)
-    {
-        return Err(reject());
-    }
-    let filter = match present_fields(filter).as_slice() {
-        ["cls", "zone"] => Pred::default(),
-        ["cls", "permanent", "zone"] => Pred(vec![Atom::permanent_card()]),
-        ["types", "cls", "zone"] => match filter.types.as_deref() {
-            Some([kind]) => Pred(vec![Atom::Type {
-                kind: card_kind(kind, "abilities.condition")?,
-            }]),
-            _ => return Err(reject()),
-        },
-        _ => return Err(reject()),
-    };
-    Ok(kir::SetExpr::Matching {
-        zone: kir::ZoneExpr::Graveyard {
-            of: PlayerExpr::you(Context::Triggered),
-        },
-        filter,
-    })
 }
