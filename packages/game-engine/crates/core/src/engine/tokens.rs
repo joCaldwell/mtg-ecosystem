@@ -1005,28 +1005,30 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // source's own program. Only a nontoken can be face down
                     // (CR 110.5b), and its copy is face up on its front
                     // (CR 708.2).
-                    let provenance = match txn.state.rules.tokens.get(&original.card) {
-                        Some(prior) => {
-                            original.card.0 < id.0
-                                && original.incarnation == u32::from(prior.is_copy())
-                                && !*original_face_down
-                        }
-                        None => {
-                            txn.prepared.config.cards.iter().any(|c| c.id == original.card)
-                                && txn.state.rules.objects.get(&original.card).is_some_and(
-                                    |object| original.incarnation <= object.id.incarnation,
-                                )
-                                && (!*original_face_down
-                                    || original.face == CardFace::Front
-                                        && txn.definition(original.card)?.face_down.is_some()
-                                        && txn
-                                            .state
-                                            .rules
-                                            .objects
-                                            .get(id)
-                                            .is_none_or(|token| token.id.face == CardFace::Front))
-                        }
-                    };
+                    let provenance =
+                        match txn.state.rules.tokens.get(&original.card) {
+                            Some(prior) => {
+                                original.card.0 < id.0
+                                    && original.incarnation == u32::from(prior.is_copy())
+                                    && !*original_face_down
+                            }
+                            None => {
+                                txn.prepared
+                                    .config
+                                    .cards
+                                    .iter()
+                                    .any(|c| c.id == original.card)
+                                    && txn.state.rules.objects.get(&original.card).is_some_and(
+                                        |object| original.incarnation <= object.id.incarnation,
+                                    )
+                                    && (!*original_face_down
+                                        || original.face == CardFace::Front
+                                            && txn.definition(original.card)?.face_down.is_some()
+                                            && txn.state.rules.objects.get(id).is_none_or(
+                                                |token| token.id.face == CardFace::Front,
+                                            ))
+                            }
+                        };
                     if !provenance
                         || txn.state.rules.tokens.contains_key(&t.source.card)
                             && t.source.card.0 >= id.0

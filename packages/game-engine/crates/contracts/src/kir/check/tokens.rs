@@ -83,7 +83,10 @@ impl Walk<'_, '_> {
             }
             _ => None,
         };
-        proof.map_or_else(|| unaudited("token copy of an object not proved a permanent"), Ok)
+        proof.map_or_else(
+            || unaudited("token copy of an object not proved a permanent"),
+            Ok,
+        )
     }
 }
 

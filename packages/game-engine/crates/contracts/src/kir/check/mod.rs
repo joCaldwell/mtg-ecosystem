@@ -22,9 +22,9 @@ mod movement;
 mod sacrifice;
 mod tap;
 mod tokens;
-pub(crate) use tokens::copy_capabilities;
 pub(crate) use mana::mana_replacement;
 pub use mana::{mana_ability_tiers, mana_rider};
+pub(crate) use tokens::copy_capabilities;
 
 // ---------------------------------------------------------------------------
 // Checking

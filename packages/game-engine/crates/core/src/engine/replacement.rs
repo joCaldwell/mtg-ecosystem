@@ -716,7 +716,8 @@ fn token_entry_answer(
     question: kir::EntryQuestion,
 ) -> Result<kir::EntryAnswer, RuleError> {
     let request = token_entry_request(holder, chooser, question);
-    let ReplacementAnswer::EntryQuestion { given: answer } = txn.replacement_answer(request)? else {
+    let ReplacementAnswer::EntryQuestion { given: answer } = txn.replacement_answer(request)?
+    else {
         return Err("expected a card-entry answer".into());
     };
     Ok(answer)
@@ -811,9 +812,10 @@ fn replacement_order_request(
     }
     // CR 614.12a: the token doesn't exist yet, so no slot names it.
     if let ReplacementChoice::EntryQuestion { question } = &request.choice {
-        return Ok(Some(
-            txn.unshown_entry_question_decision(request.chooser, question.clone()),
-        ));
+        return Ok(Some(txn.unshown_entry_question_decision(
+            request.chooser,
+            question.clone(),
+        )));
     }
     let mut candidates = txn.replacement_candidates(request)?;
     let allowed = (0..candidates.len() as u32).collect();
@@ -999,9 +1001,9 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                     kir::EntryAnswer::Attach {
                         host: AttachmentHost::Object(object),
                     }
-                    | kir::EntryAnswer::Reveal {
-                        card: Some(object),
-                    } => txn.current(*object).is_ok(),
+                    | kir::EntryAnswer::Reveal { card: Some(object) } => {
+                        txn.current(*object).is_ok()
+                    }
                     kir::EntryAnswer::Attach {
                         host: AttachmentHost::Player { player },
                     } => txn.is_live(*player),
