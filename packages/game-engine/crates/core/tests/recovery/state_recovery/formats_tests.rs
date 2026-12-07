@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "928ce6069188be7b9b70857c3c440916c5088b3703e61bc7900fa3c923e2eafc",
+    "e1b385e0365e3a6bfc3e0fb2a9a0c7806e460a84c96a4ab4e6f94d6cc897cd03",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "5df0d88bc4b053012a0a1db4941df739b5f074c5672722c8d9aacf612946ad1d",
+    "be1869bbaff4bfdefb59014dbd6118f2085083154dc729f808ba5e83a6bcecac",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1556,6 +1556,30 @@ fn suspended_replacement_order() -> [Game; 4] {
     // 1 + (1 + 1) × 2.
     assert_eq!(game.current(bears).unwrap().plus_one_counters, 5.into());
     [pending, rebuilding, accepted, game]
+}
+
+/// A damage-result order keeps the source incarnation even if it has left.
+/// The card witness proves the reachable pending and accepted forms.
+fn damage_counter_order_shapes() -> [String; 2] {
+    let [game, ..] = suspended_replacement_order();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let order = &mut sample["state"]["frame"]["order"];
+    let choice = &mut order["request"]["choice"];
+    assert_eq!(choice["choice"], "order");
+    choice["counter"] = serde_json::json!(CounterKind::MinusOneMinusOne);
+    choice["damage_source"] = serde_json::json!(Driver::object(&game, 2));
+    let mut pending = order["request"].clone();
+    pending["choice"]["damage_source"] = serde_json::json!(Driver::object(&game, 3));
+    let key = pending["choice"]["offered"][0].clone();
+    let mut accepted = sample.clone();
+    accepted["state"]["frame"]["order"]["answers"] = serde_json::json!([{
+        "request": pending,
+        "chosen": { "answer": "order", "key": key },
+    }]);
+    [sample, accepted].map(|sample| {
+        let _: Snapshot = serde_json::from_value(sample.clone()).unwrap();
+        canonical(&sample).unwrap()
+    })
 }
 
 /// CR 903.9b: a spell returning a commander to its owner's hand suspends
@@ -3199,6 +3223,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
+        .chain(damage_counter_order_shapes())
         .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
         .chain([
             pending_batch_shape(),
@@ -3903,6 +3928,14 @@ fn damage_settlement_shape(redirected: bool) -> String {
                 },
                 cancelled: vec![DamageId(1)],
                 life_gains: vec![],
+                placements: if redirected {
+                    vec![DamagePlacement {
+                        hits: vec![damage],
+                        placer: PlayerId(0),
+                    }]
+                } else {
+                    vec![]
+                },
             }),
             ..Default::default()
         },

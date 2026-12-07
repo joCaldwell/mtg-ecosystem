@@ -12,11 +12,24 @@ pub struct Attacker {
     pub blocked: bool,
     pub blockers: Vec<ObjectId>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "recipient", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DamageRecipient {
     Player { player: PlayerId },
     Permanent { object: ObjectId },
+}
+
+impl DamageRecipient {
+    /// CR 120.3b,d: the result kind is fixed by the final recipient.
+    pub(super) fn damage_counter(self) -> mtg_contracts::kir::CounterKind {
+        use mtg_contracts::kir::CounterKind;
+        match self {
+            Self::Player { .. } => CounterKind::Named {
+                name: "poison".into(),
+            },
+            Self::Permanent { .. } => CounterKind::MinusOneMinusOne,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

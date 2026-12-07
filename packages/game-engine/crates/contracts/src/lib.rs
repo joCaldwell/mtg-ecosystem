@@ -1976,6 +1976,10 @@ pub enum KeywordAbility {
     Haste,
     Lifelink,
     Deathtouch,
+    // CR 702.80, 702.90: these keywords determine the results of damage.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    Wither,
+    Infect,
     Indestructible,
     Trample,
     #[serde(rename = "first strike")]
@@ -2022,6 +2026,8 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "haste" => Ok(Self::Haste),
             "lifelink" => Ok(Self::Lifelink),
             "deathtouch" => Ok(Self::Deathtouch),
+            "wither" => Ok(Self::Wither),
+            "infect" => Ok(Self::Infect),
             "indestructible" => Ok(Self::Indestructible),
             "trample" => Ok(Self::Trample),
             "first strike" => Ok(Self::FirstStrike),
@@ -2059,6 +2065,8 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "haste",
                     "lifelink",
                     "deathtouch",
+                    "wither",
+                    "infect",
                     "indestructible",
                     "trample",
                     "first strike",
@@ -2860,7 +2868,11 @@ pub fn supported_temporary_keywords(keywords: &[KeywordAbility]) -> bool {
                 || keyword.fixed_protection_color().is_some()
                 || matches!(
                     keyword,
-                    KeywordAbility::Shroud | KeywordAbility::Fear | KeywordAbility::Intimidate
+                    KeywordAbility::Shroud
+                        | KeywordAbility::Fear
+                        | KeywordAbility::Intimidate
+                        | KeywordAbility::Wither
+                        | KeywordAbility::Infect
                 ))
                 && !keywords[..index].contains(keyword)
         })
@@ -2964,6 +2976,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         KeywordAbility::Haste => Capability::HasteV1,
         KeywordAbility::Lifelink => Capability::LifelinkV1,
         KeywordAbility::Deathtouch => Capability::DeathtouchV1,
+        KeywordAbility::Wither | KeywordAbility::Infect => Capability::MinusOneCountersV1,
         KeywordAbility::Indestructible => Capability::IndestructibleV1,
         KeywordAbility::Trample => Capability::TrampleV1,
         KeywordAbility::FirstStrike => Capability::FirstStrikeV1,

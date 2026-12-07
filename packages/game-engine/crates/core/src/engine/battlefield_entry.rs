@@ -576,6 +576,7 @@ fn entry_counters(
             creature,
             counter,
             shown: shown.map(|o| o.id),
+            damage_source: None,
         },
         amount,
         true,

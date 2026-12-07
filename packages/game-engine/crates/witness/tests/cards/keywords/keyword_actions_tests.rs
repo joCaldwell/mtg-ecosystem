@@ -610,7 +610,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
         assert!(game.state.rules.history.records.iter().any(|row| {
             matches!(&row.fact, mtg_core::HistoryFact::CountersPlaced { change, route, holder: None }
                 if change.holder == (CounterHolder::Player { player: PlayerId(1) })
-                    && change.placed_by == Some(PlayerId(0)) && change.delta() == 1.into()
+                    && change.placed_by == [PlayerId(0)] && change.delta() == 1.into()
                     && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == kind)
                     && serde_json::to_value(route).unwrap() == "instruction")
         }));

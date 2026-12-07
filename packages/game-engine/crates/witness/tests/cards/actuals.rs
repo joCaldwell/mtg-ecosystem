@@ -900,7 +900,7 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         }
     );
     assert_eq!(change.counter, CounterKind::Loyalty);
-    assert_eq!(change.placed_by, Some(P0));
+    assert_eq!(change.placed_by, [P0]);
     assert_eq!(
         (change.previous.clone(), change.current.clone()),
         (3.into(), 4.into())
@@ -1035,8 +1035,8 @@ fn loyalty_actuals(mode: TraceMode) -> (Game, ActualJournal) {
         && actual.entrant() == Some(jace)
         && actual.group == entry.group));
     assert_eq!(placed.delta(), 3.into());
-    assert_eq!(placed.placed_by, Some(P0));
-    assert_eq!(removed.placed_by, None);
+    assert_eq!(placed.placed_by, [P0]);
+    assert!(removed.placed_by.is_empty());
     assert_eq!(
         removed.holder,
         CounterHolder::Permanent {
@@ -1168,7 +1168,7 @@ fn paid_counter_cost(mode: TraceMode) -> (Game, ActualJournal) {
         (placed.previous.clone(), placed.current.clone()),
         (0.into(), 1.into())
     );
-    assert_eq!(placed.placed_by, Some(P0));
+    assert_eq!(placed.placed_by, [P0]);
     assert!(journal.ledger.is_empty());
     (g, journal)
 }

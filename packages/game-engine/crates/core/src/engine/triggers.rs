@@ -1494,7 +1494,7 @@ fn counter_pattern_holds(
             placer,
             ..
         } if change.current > change.previous
-            && change.placed_by.is_some_and(|player| {
+            && change.placed_by.iter().copied().any(|player| {
                 placer
                     .as_ref()
                     .is_none_or(|who| player_in(who, Some(player), you))
