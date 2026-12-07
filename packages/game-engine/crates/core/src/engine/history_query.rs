@@ -210,6 +210,20 @@ impl HistoryLedger {
         }
     }
 
+    /// CR 603.10a: the object as it last existed on the battlefield,
+    /// leaving in this exact event. History keeps this turn's and the
+    /// previous turn's rows, so a pending or stacked trigger finds it.
+    pub(super) fn departed_appearance(&self, member: &EventId) -> Option<&HistoryAppearance> {
+        self.records.iter().rev().find_map(|row| match &row.fact {
+            HistoryFact::Moved {
+                from: Some(Zone::Battlefield),
+                appearance,
+                ..
+            } if matches!(&row.id, HistoryId::Actual(id) if id == member) => Some(&**appearance),
+            _ => None,
+        })
+    }
+
     /// The committed cast identified by this exact battlefield entry.
     pub(super) fn completed_cast(&self, member: &EventId, change: &MoveOutcome) -> Option<StackId> {
         if change.from != Zone::Stack || change.destination != Zone::Battlefield {

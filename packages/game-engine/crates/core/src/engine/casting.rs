@@ -79,6 +79,19 @@ pub(super) struct ResolutionCast {
 }
 
 impl RulesTxn {
+    /// CR 601.2a-b, 708.4: the copiable values of the spell or permanent a
+    /// proposal would put on the stack or battlefield: its chosen face, or
+    /// the face-down characteristics. A proposal names its card and face;
+    /// it never answers from an incarnation that has left.
+    #[inline]
+    pub(super) fn proposal_definition(
+        &self,
+        object: ObjectId,
+        face_down: bool,
+    ) -> Result<&Definition, String> {
+        proposal_definition(self, object, face_down)
+    }
+
     #[inline]
     pub(super) fn announcement_mana_frame(&mut self, cast: Casting) -> Result<Frame, String> {
         announcement_mana_frame(self, cast)
@@ -805,7 +818,7 @@ fn quote_face_cast_cost(
         face: proposal.face,
         ..proposal.original_object
     };
-    let definition = txn.copiable_definition(source)?;
+    let definition = txn.proposal_definition(source, proposal.face_down)?;
     txn.validate_ordinary_cast_quote(definition, viewer)?;
     if !proposal.ordinary_graveyard()
         && matches!(proposal.cast_from, Zone::Graveyard { .. })
@@ -851,7 +864,7 @@ fn quote_optional_cast_cost(
         face: proposal.face,
         ..proposal.original_object
     };
-    let definition = txn.copiable_definition(source)?;
+    let definition = txn.proposal_definition(source, proposal.face_down)?;
     txn.validate_ordinary_cast_quote(definition, viewer)?;
     let program = definition
         .spell
@@ -903,7 +916,10 @@ fn quote_hybrid_face_cast_cost(
     };
     // CR 601.2b: the quote prices one complete announcement, one
     // alternative per printed symbol.
-    let symbols = &txn.copiable_definition(source)?.characteristics.hybrid_mana;
+    let symbols = &txn
+        .proposal_definition(source, proposal.face_down)?
+        .characteristics
+        .hybrid_mana;
     if symbols.is_empty() != hybrid.is_empty() {
         return Err("hybrid quote requires one choice per printed symbol".into());
     }
@@ -939,7 +955,7 @@ fn quote_face_alternative_cast_cost(
         face: proposal.face,
         ..proposal.original_object
     };
-    let definition = txn.copiable_definition(source)?;
+    let definition = txn.proposal_definition(source, proposal.face_down)?;
     let Some(alternative) = txn.alternative_cost_offer(
         definition,
         proposal.cast_from,
@@ -1726,7 +1742,7 @@ fn quote_granted_cast_cost(
         face,
         ..proposal.original_object
     };
-    txn.validate_ordinary_cast_quote(txn.copiable_definition(spell)?, player)?;
+    txn.validate_ordinary_cast_quote(txn.proposal_definition(spell, proposal.face_down)?, player)?;
     txn.casting_cost(spell, player, proposal.cast_from, None, false, true)
 }
 fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
@@ -1937,4 +1953,15 @@ fn reverse_cast(
         reason: reason.into(),
     })?;
     Ok(())
+}
+fn proposal_definition(
+    txn: &RulesTxn,
+    object: ObjectId,
+    face_down: bool,
+) -> Result<&Definition, String> {
+    txn.copiable_values(CopiableView::Spell {
+        original: object,
+        face_down,
+    })?
+    .current()
 }

@@ -3711,7 +3711,7 @@ fn another_player_decides_only_as_one_player() {
 }
 
 #[test]
-fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
+fn source_damage_groups_supply_the_dealer_and_amount() {
     let damage = |recipient| EventPattern::DealsDamage {
         source: Pred::source(),
         combat: true,
@@ -3726,12 +3726,15 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
     check_event(&source, false).unwrap();
     assert!(source.supplies_amount(EventAmountRole::Occurrence));
     assert!(!source.supplies_player(EventPlayerRole::DamagedPlayer));
-    assert!(!source.supplies_object(EventObjectRole::DealtDamage));
+    assert!(source.supplies_object(EventObjectRole::DealtDamage));
+    assert!(!source.supplies_object(EventObjectRole::Damaged));
 
     assert!(check_event(&damage(None), false).is_err());
     for by in [EventGroupBy::Event, EventGroupBy::Recipient] {
         assert!(check_event(&grouped(by, damage(None)), false).is_err());
-        check_event(&grouped(by, damage(Some(PlayerExpr::EachPlayer))), false).unwrap();
+        let group = grouped(by, damage(Some(PlayerExpr::EachPlayer)));
+        check_event(&group, false).unwrap();
+        assert!(!group.supplies_object(EventObjectRole::DealtDamage));
     }
     assert!(
         check_event(
@@ -3740,6 +3743,59 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn grouped_dealer_controller_reads_allow_a_spell_but_permanent_actions_need_a_proof() {
+    use EventObjectRole as Role;
+    let group = |source, combat| EventPattern::Grouped {
+        by: EventGroupBy::Source,
+        pattern: Box::new(EventPattern::DealsDamage {
+            source,
+            combat,
+            recipient: None,
+            permanent_recipient: None,
+        }),
+    };
+    let dealer = Ref::EventObject {
+        role: Role::DealtDamage,
+    };
+    let read = Node::Do(Verb::GainLife {
+        player: PlayerExpr::ControllerOf { object: dealer },
+        amount: Amount::Var {
+            of: Ref::EventAmount,
+        },
+    });
+    let damage = Node::Do(Verb::damage(
+        Ref::Source,
+        DamageTo::Ref { who: dealer },
+        Amount::fixed(1),
+    ));
+    let move_to_hand = Node::Do(Verb::Move {
+        what: SetExpr::One { object: dealer },
+        to: Destination::OwnerHand,
+    });
+    let spells = Pred(vec![Atom::AnyType {
+        kinds: vec![crate::CardKind::Instant, crate::CardKind::Sorcery],
+    }]);
+    for (source, combat) in [
+        (Pred::default(), false),
+        (spells, false),
+        (Pred::default(), true),
+    ] {
+        let pattern = group(source, combat);
+        check_event(&pattern, false).unwrap();
+        let event = TriggerCondition::on(pattern);
+        let env = Env {
+            context: Context::Triggered,
+            source_zone: crate::FunctioningZone::Battlefield,
+            event: Some(&event),
+            ..spell(&[])
+        };
+        check(&read, &env).unwrap();
+        assert_eq!(check(&damage, &env).is_ok(), combat);
+        assert_eq!(check(&move_to_hand, &env).is_ok(), combat);
+    }
 }
 
 #[test]
@@ -4072,9 +4128,29 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
             .contains(&Capability::ResolutionObjectChoiceV1)
     );
     assert_eq!(requirements.capabilities, node_capabilities(&populate));
-    // A nontoken original is not proved to have only copiable token values.
+    let copies = |node: &Node| {
+        let mut out = BTreeSet::new();
+        crate::kir::copy_capabilities(&[], node, &mut out);
+        out
+    };
+    assert!(copies(&populate).is_empty());
+    // CR 707.2: a chosen nontoken permanent is copied too, and needs the
+    // wider capability beside populate's.
+    let permanent = choose(controlled(false), copy.clone());
+    check(&permanent, &triggered).unwrap();
+    assert_eq!(
+        copies(&permanent),
+        BTreeSet::from([Capability::PermanentCopyTokensV1])
+    );
+    // An object chosen outside the battlefield is not a permanent.
+    let graveyard = SetExpr::Matching {
+        zone: ZoneExpr::Graveyard {
+            of: PlayerExpr::you(Context::Triggered),
+        },
+        filter: Pred(vec![]),
+    };
     assert!(matches!(
-        check(&choose(controlled(false), copy), &triggered),
+        check(&choose(graveyard, copy), &triggered),
         Err(KirError::Unaudited(_))
     ));
 

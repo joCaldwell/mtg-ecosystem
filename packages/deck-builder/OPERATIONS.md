@@ -22,6 +22,8 @@ node src/cli.ts restore /private/path/post-claim-backup.db
 npm start && curl --fail http://127.0.0.1:8787/api/health
 ```
 
+This build opens only schema 21 and 22 files and refuses others untouched. A post-claim snapshot below 21: check out `04aac89ca` (admits 2–22) in a separate worktree, restore it there with `DECKBUILDER_DB=/tmp/old-restore.db`, open it once, then restore that upgraded copy here.
+
 Nondestructive drill and read-only online copy (from repo root for `online-copy.mjs`):
 
 ```sh

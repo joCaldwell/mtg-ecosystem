@@ -79,6 +79,22 @@ impl PendingTrigger {
     }
 }
 
+impl TriggerInstance<'_> {
+    fn validate_binding(&self, txn: &RulesTxn) -> Result<(), String> {
+        let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. }) {
+            let source = self.source.ok_or("grouped trigger has no source")?;
+            Some(txn.effective_trigger(source, self.face, self.ability)?)
+        } else {
+            None
+        };
+        self.binding.validate(
+            txn,
+            self.witness,
+            definition.as_ref().map(|row| row.condition.pattern()),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerPlacement {
@@ -368,12 +384,14 @@ impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
 impl EventBinding {
     pub(super) fn from_witness(
         witness: &TriggerEventWitness,
+        pattern: Option<&EventPattern>,
         observers: &RulesTxn,
         after: &RulesTxn,
     ) -> Result<Self, String> {
         let mut binding = Self::default();
+        let group_source = witness.grouped_damage_source(pattern)?;
         for role in EventObjectRole::ALL {
-            let Some(evidence) = witness.object_evidence(role) else {
+            let Some(evidence) = witness.binding_evidence(role, group_source) else {
                 continue;
             };
             let facts = match evidence.facts {
@@ -510,7 +528,12 @@ impl EventBinding {
         }
     }
 
-    fn validate(&self, game: &RulesTxn, witness: &TriggerEventWitness) -> Result<(), String> {
+    fn validate(
+        &self,
+        game: &RulesTxn,
+        witness: &TriggerEventWitness,
+        pattern: Option<&EventPattern>,
+    ) -> Result<(), String> {
         if self.players != witness.player_bindings(self.frozen_controller(witness))
             || self.amounts != witness.amount_bindings()
             || self
@@ -520,8 +543,12 @@ impl EventBinding {
         {
             return Err("invalid triggered event binding".into());
         }
+        let group_source = witness.grouped_damage_source(pattern)?;
         for role in EventObjectRole::ALL {
-            let (row, evidence) = (self.objects.get(&role), witness.object_evidence(role));
+            let (row, evidence) = (
+                self.objects.get(&role),
+                witness.binding_evidence(role, group_source),
+            );
             let (row, evidence) = match (row, evidence) {
                 (None, None) => continue,
                 (Some(row), Some(evidence)) => (row, evidence),
@@ -1034,6 +1061,45 @@ impl TriggerEventWitness {
             | Self::ResolutionPerformed { .. } => None,
         }
     }
+    fn binding_evidence<'a>(
+        &'a self,
+        role: EventObjectRole,
+        group_source: Option<&'a ObjectBefore>,
+    ) -> Option<EventObjectEvidence<'a>> {
+        if role == EventObjectRole::DealtDamage
+            && let Some(facts) = group_source
+        {
+            return Some(facts.into());
+        }
+        self.object_evidence(role)
+    }
+
+    /// CR 603.2c, 608.2h: the group's single dealer has one appearance.
+    /// The same projection authenticates the binding when it is restored.
+    fn grouped_damage_source(
+        &self,
+        pattern: Option<&EventPattern>,
+    ) -> Result<Option<&ObjectBefore>, String> {
+        let role = EventObjectRole::DealtDamage;
+        let Self::Grouped { members, .. } = self else {
+            return Ok(None);
+        };
+        if !pattern.is_some_and(|event| event.supplies_object(role)) {
+            return Ok(None);
+        }
+        let mut sources = members
+            .iter()
+            .map(|member| member.witness.object_evidence(role).and_then(|e| e.facts));
+        let source = sources
+            .next()
+            .flatten()
+            .ok_or("missing grouped damage source")?;
+        if !sources.all(|member| member == Some(source)) {
+            return Err("inconsistent grouped damage source facts".into());
+        }
+        Ok(Some(source))
+    }
+
     fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
         use EventObjectRole as Role;
         let appearance = |id, zone| EventObjectEvidence {

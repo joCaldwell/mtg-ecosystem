@@ -32,8 +32,7 @@ function segment(raw: string): string | null {
 export function parseRoute(pathname: string, search = ""): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { page: "home" };
-  // The retired /play/preview keeps old bookmarks on Play.
-  if (path === "/play" || path === "/play/preview") {
+  if (path === "/play") {
     const selected = new URLSearchParams(search).get("deck");
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
     return { page: "play", ...(selected === null ? {} : { deckId: Number(selected) }) };
@@ -149,12 +148,6 @@ export function useScrollRestore(ready: boolean): void {
   }, [ready]);
 }
 
-/** Bookmarks from the hash-route era (`/#/deck/5`) land on their path once. */
-function adoptHashRoute(): void {
-  const legacy = location.hash.match(/^#(\/.*)$/)?.[1];
-  if (legacy) history.replaceState(null, "", legacy === "/" ? "/" : legacy);
-}
-
 // Same-origin links navigate in place. A modified click, a new tab, a
 // download or a link to another origin is left to the browser.
 function onLinkClick(e: MouseEvent): void {
@@ -174,10 +167,7 @@ function onLinkClick(e: MouseEvent): void {
 }
 
 export function useRoute(): Route {
-  const [route, setRoute] = useState<Route>(() => {
-    adoptHashRoute();
-    return parseRoute(location.pathname, location.search);
-  });
+  const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.search));
   useEffect(() => {
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     currentKey = typeof history.state?.key === "string" ? history.state.key : newKey();

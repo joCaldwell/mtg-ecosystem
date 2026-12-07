@@ -306,14 +306,6 @@ impl RulesTxn {
         register_resolution_trigger(self, frame, capture)
     }
 
-    #[inline]
-    fn permanent_completion(
-        &self,
-        source: ObjectId,
-    ) -> Result<&mtg_contracts::PermanentCompletion, String> {
-        permanent_completion(self, source)
-    }
-
     /// CR 603.7c, 608.3: capture the battlefield incarnation produced by a
     /// resolving permanent spell. Its paid cost supplies the registered body.
     #[inline]
@@ -426,7 +418,7 @@ fn resolution_trigger_root<'a>(
     row: &'a ResolutionTrigger,
 ) -> Result<&'a Node, String> {
     if row.creator_program == CreatorProgram::PermanentCompletion {
-        return Ok(&txn.permanent_completion(row.source)?.delayed);
+        return Ok(&permanent_completion(creator_definition(txn, row)?)?.delayed);
     }
     let definition = creator_definition(txn, row)?;
     let program = row
@@ -550,11 +542,12 @@ fn register_resolution_trigger(
     txn.check_history_capacity()?;
     Ok(())
 }
+/// CR 702.109a, 702.152a: the completion the resolved spell's paid
+/// alternative cost set up, read from the face it resolved as.
 fn permanent_completion(
-    txn: &RulesTxn,
-    source: ObjectId,
+    definition: &Definition,
 ) -> Result<&mtg_contracts::PermanentCompletion, String> {
-    txn.copiable_definition(source)?
+    definition
         .alternative_cost
         .as_ref()
         .and_then(|cost| cost.permanent_completion.as_ref())
@@ -1001,7 +994,7 @@ fn collect_delayed_triggers(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
-    let binding = triggers::EventBinding::from_witness(witness, before, txn)?;
+    let binding = triggers::EventBinding::from_witness(witness, None, before, txn)?;
     for creator in ready {
         txn.fire_resolution_trigger(
             creator,
@@ -1286,7 +1279,7 @@ fn validate_death_watch(
         .cards
         .get(&watched.card)
         .ok_or("delayed watch target has no card identity")?;
-    if txn.copiable_definition(watched).is_err()
+    if txn.face_definition(watched.card, watched.face).is_err()
         || rules
             .objects
             .get(&watched.card)
@@ -1472,7 +1465,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                         || !movement.successor.face.is_front()
                         || capture_target.incarnation.checked_add(1)
                             != Some(movement.successor.incarnation)
-                        || txn.copiable_definition(capture_target).is_err()
+                        || txn
+                            .face_definition(capture_target.card, capture_target.face)
+                            .is_err()
                         || txn.current(movement.previous).is_ok()
                         || rules
                             .objects

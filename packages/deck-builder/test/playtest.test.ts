@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { exportAccount } from "../src/accounts.ts";
-import { playtestHistorySteps } from "../src/db.ts";
-import { framedSession } from "../src/playtest/history.ts";
+import { framedSession, stepsOf } from "../src/playtest/history.ts";
+import { frameSchema, type Frame } from "../src/playtest/model.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 
@@ -39,17 +39,16 @@ function store(t: ReturnType<typeof table>, edit: (stored: any) => void) {
   edit(stored);
   t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(stored), t.deck);
 }
-/** Rewrites the stored payload the way an older build left it, with whole
- * frames as its history, then upgrades it as opening the database does
- * (schema 21). Returns the older build's bytes. */
+/** Rewrites the stored payload the way an older build left it: edits the
+ * table with its history as whole frames, then stores that history as the
+ * steps between the frames as read (the current frame stays as edited). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function storeFramed(t: ReturnType<typeof table>, edit: (stored: any) => void): string {
+function storeFramed(t: ReturnType<typeof table>, edit: (stored: any) => void): void {
   const stored = JSON.parse(JSON.stringify(framedSession(t.view.session)));
   edit(stored);
-  const raw = JSON.stringify(stored);
-  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(raw, t.deck);
-  playtestHistorySteps(t.db);
-  return raw;
+  const read = (frames: unknown[]) => frames.map((f) => frameSchema.parse(f) as Frame), frame = read([stored.frame])[0]!;
+  const steps = { ...stored, past: stepsOf(frame, read(stored.past)), future: stepsOf(frame, read(stored.future)) };
+  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(steps), t.deck);
 }
 /** The saved table with its history as whole frames. */
 const framed = (t: { db: ReturnType<typeof testDb>; deck: number }) => framedSession(getPlaytest(t.db, OWNER, t.deck)!.session);
@@ -83,19 +82,6 @@ test("a session saved before engine-shaped fields parses with defaults and canon
   t.act({ type: "redo" });
   assert.deepEqual(t.view.session.frame.player.counters, { energy: 1 });
   assert.deepEqual(framedSession(t.view.session).past.at(-1)!.player.counters, {});
-});
-
-test("merged counter names that would overflow keep the older table's exact bytes instead of converting it", () => {
-  const t = table();
-  t.act({ type: "draw", count: 1 });
-  t.act({ type: "undo" });
-  const raw = storeFramed(t, (stored) => {
-    const f = stored.future[0], id = f.zones.hand[0];
-    f.objects[id].counters = { Charge: 1000000, charge: 1 };
-  });
-  assert.equal(getPlaytest(t.db, OWNER, t.deck), null);
-  assert.deepEqual(t.db.prepare("SELECT deck_id, user_id, payload_json FROM playtest_unreadable").all().map((r) => ({ ...r })),
-    [{ deck_id: t.deck, user_id: OWNER.user_id, payload_json: raw }]);
 });
 
 test("prototype names are ordinary counters; __proto__ is refused", () => {

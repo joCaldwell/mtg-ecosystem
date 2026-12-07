@@ -438,13 +438,20 @@ fn validate_trigger_branch(
         live: true,
         ..txn.frozen_event_fact(facts)
     };
-    // CR 603.2, 603.10a: a creature pattern reads the event object's type,
-    // looking back before departure when required. Replay checks those
-    // event-time characteristics.
-    let creature_card = |pred: &Pred, object: ObjectId| -> Result<bool, String> {
-        Ok(!pred.0.contains(&Atom::Type {
+    // CR 603.2, 603.10a: a creature pattern reads the event object's type
+    // as it last existed on the battlefield, which this event's history row
+    // keeps (a transformed or face-down creature included, CR 708.2a).
+    let creature_card = |pred: &Pred, member: &EventId, object: ObjectId| {
+        !pred.0.contains(&Atom::Type {
             kind: CardKind::Creature,
-        }) || txn.object_creature_possible(object)?)
+        }) || txn
+            .state
+            .rules
+            .history
+            .departed_appearance(member)
+            .is_some_and(|last| {
+                last.object == Some(object) && last.characteristics.has_type(CardKind::Creature)
+            })
     };
     // CR 603.10a: exactly the reviewed opponent-death row freezes the
     // dying creature's controller, pending or on the stack alike.
@@ -1102,7 +1109,7 @@ fn validate_trigger_branch(
                             && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
                                 &identity(entrant.object)))
         }
-        TriggerEventWitness::ZoneChange { change: m, .. } => {
+        TriggerEventWitness::ZoneChange { member, change: m } => {
             let subject = if witness.enters() {
                 m.successor
             } else {
@@ -1123,7 +1130,7 @@ fn validate_trigger_branch(
                                     m.destination == (Zone::Graveyard { owner: card.owner })
                                 })
                             && identity_holds(pred, subject, &identity(subject))
-                            && creature_card(pred, subject)?
+                            && creature_card(pred, member, subject)
                     }
                     // CR 603.6c: replay proves the departed facts.
                     EventPattern::LeavesBattlefield {
@@ -1513,7 +1520,8 @@ fn check_trigger_entry(
     else {
         return Ok(None);
     };
-    binding.validate(txn, witness)?;
+    let instance = entry.trigger_instance().ok_or("missing trigger instance")?;
+    instance.validate_binding(txn)?;
     if is_immediate_trigger(txn, entry.source, entry.program_face(), *ability, witness)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
@@ -1609,10 +1617,7 @@ fn check_trigger_entry(
     {
         return Err("snapshot triggered invocation invariant".into());
     }
-    txn.validate_match_condition(
-        &entry.trigger_instance().ok_or("missing trigger instance")?,
-        match_condition.as_ref(),
-    )?;
+    txn.validate_match_condition(&instance, match_condition.as_ref())?;
     Ok(Some((*trigger_id, checked)))
 }
 
@@ -1664,7 +1669,8 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .iter()
         .map(|trigger| (trigger, false));
     for (trigger, immediate) in pending.chain(immediate.map(|trigger| (trigger, true))) {
-        trigger.binding.validate(txn, &trigger.witness)?;
+        let instance = trigger.instance();
+        instance.validate_binding(txn)?;
         validate_trigger_grantor(txn, trigger.ability, trigger.grantor.as_deref())?;
         let checked = check_trigger_occurrence(
             txn,
@@ -1734,7 +1740,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                     (&trigger.witness, &trigger.binding.handle_roles()),
                 )?;
             }
-            txn.validate_match_condition(&trigger.instance(), trigger.match_condition.as_ref())?;
+            txn.validate_match_condition(&instance, trigger.match_condition.as_ref())?;
         }
         order_reads::OrderReads::validate(txn, trigger)?;
         validate_trigger_occurrence(

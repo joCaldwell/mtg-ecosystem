@@ -1,10 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { openDb } from "../src/db.ts";
-import { exportAccount } from "../src/accounts.ts";
 import { ServiceError } from "../src/errors.ts";
 import { framedSession, restoreFrame, stepTo } from "../src/playtest/history.ts";
 import type { Frame } from "../src/playtest/model.ts";
@@ -160,59 +155,6 @@ test("undo and redo restore exactly the frames whole-frame history kept, across 
     const t = table();
     const { trimmed, crossed } = play(t, seed, 400);
     assert.ok(trimmed && crossed > 0, `seed ${seed} trims its history (${trimmed}) and crosses games (${crossed})`);
-  }
-});
-
-test("schema 21 converts a long game saved with whole frames: undo and redo restore its exact frames; an unreadable table keeps its bytes", () => {
-  const dir = mkdtempSync(join(tmpdir(), "playtest-history-"));
-  try {
-    const t = table();
-    const { current, past, future } = play(t, 11, 220, 6);
-    assert.ok(past.length >= 40 && future.length >= 1, `a long game with redo left (${past.length}, ${future.length})`);
-    // The row as the build before stored it: the session with whole frames.
-    const session = getPlaytest(t.db, OWNER, t.deck)!.session;
-    const framedRow = JSON.stringify({ ...session, past: past.map((x) => JSON.parse(x)), future: future.map((x) => JSON.parse(x)) });
-    assert.equal(framedRow, JSON.stringify(framedSession(session)), "the framed shape is that build's JSON");
-    // A table that build could not read either: a frame names an object no zone holds.
-    const broken = JSON.parse(framedRow);
-    broken.deck_id = t.other;
-    broken.past[3].objects.ghost = { ...Object.values(broken.past[3].objects)[0] as object, id: "ghost" };
-    const brokenRow = JSON.stringify(broken);
-    const save = t.db.prepare("INSERT INTO playtest_sessions (deck_id, user_id, payload_json) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET payload_json = excluded.payload_json");
-    save.run(t.deck, OWNER.user_id, framedRow);
-    save.run(t.other, OWNER.user_id, brokenRow);
-    t.db.prepare("UPDATE meta SET value = '20' WHERE key = 'schema_version'").run();
-    const path = join(dir, "old.db");
-    writeFileSync(path, t.db.serialize());
-    t.db.close();
-
-    const db = openDb(path);
-    try {
-      assert.equal((db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, "22");
-      assert.deepEqual(db.prepare("SELECT deck_id, user_id, payload_json FROM playtest_unreadable").all().map((x) => ({ ...x })),
-        [{ deck_id: t.other, user_id: OWNER.user_id, payload_json: brokenRow }]);
-      assert.equal(getPlaytest(db, OWNER, t.other), null);
-      const stored = (db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json;
-      assert.ok(stored.length * 5 < framedRow.length, `steps are a small part of whole frames (${stored.length} of ${framedRow.length})`);
-      assert.equal(JSON.stringify(framedSession(getPlaytest(db, OWNER, t.deck)!.session)), framedRow, "nothing else changes");
-      // Account export carries both.
-      const exported = JSON.stringify(exportAccount(db, OWNER).tables);
-      assert.ok(exported.includes(JSON.stringify(stored).slice(1, 200)) && exported.includes(JSON.stringify(brokenRow).slice(1, 200)));
-      // Undo to the start, then redo to the end: each frame is the old build's.
-      const act = (action: PlaytestAction) => {
-        const held = getPlaytest(db, OWNER, t.deck)!;
-        changePlaytest(db, OWNER, t.deck, { session_id: held.session.id, expected_version: held.session.version, action });
-        return getPlaytest(db, OWNER, t.deck)!;
-      };
-      const frames = [...past, current, ...[...future].reverse()];
-      let at = past.length;
-      while (at > 0) assert.equal(JSON.stringify(act({ type: "undo" }).session.frame), frames[--at], `undo to ${at}`);
-      while (at < frames.length - 1) assert.equal(JSON.stringify(act({ type: "redo" }).session.frame), frames[++at], `redo to ${at}`);
-    } finally {
-      db.close();
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 

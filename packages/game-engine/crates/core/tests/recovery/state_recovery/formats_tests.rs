@@ -32,6 +32,7 @@
 //! A resolving move replacement retains the announced permanent incarnation.
 //! An original modal cast retains the condition read during announcement.
 //! A chosen counter cost retains the announced count and the paid before-fact.
+//! Source-grouped damage retains the group's common dealer as an event object.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -41,11 +42,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "c1e788220c23c99c2531362b451978181394a687165eca2365e38fe6a5acb2d7",
+    "f1f697687c5c69e4c514b260477bf49e7a9c94964dce358e2992f6f1d1089ecf",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "2e0da12e87993adfc81927e411c4ba0795cbca1b49354ec0e46032fd4dcd1c13",
+    "86b169d84168cc2bd2f2e3ede1208e0698803bccbb1cfdc08aa8799671efd7ca",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2876,6 +2877,98 @@ fn chosen_mana_counter_removal_shapes() -> Vec<Game> {
     vec![pending, ordered, game]
 }
 
+/// CR 614.12a, 707.2: two token copies of an opponent's pay-life land,
+/// each asked as it is created, before it exists: pending the first
+/// question, and pending the second with the first's answer recorded.
+fn token_copy_entry_shapes() -> Vec<Game> {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let land = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Swamp")
+        .unwrap();
+    land.source_labels = None;
+    land.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
+    });
+    land.capabilities = land.requirements();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let program = spell.spell.as_mut().unwrap();
+    // "Create two tokens that are copies of target land."
+    program.targets = serde_json::from_value(serde_json::json!([{
+        "slot": 0, "selection_id": "line:0:7", "chooser": "controller",
+        "stage": "announcement", "domain": "battlefield_permanent",
+        "filter": {"types": ["land"], "non_types": [], "non_colors": [], "opponent": false}
+    }]))
+    .unwrap();
+    program.instructions = serde_json::from_value(serde_json::json!([{
+        "op": "kernel", "source_block": 0,
+        "node": {"do": {
+            "verb": "create_tokens",
+            "controller": {"player": "is", "who": {"ref": "controller", "role": "spell_controller"}},
+            "count": {"amount": "fixed", "value": "2"},
+            "token": {"token": "copy", "original": {"ref": "target", "slot": 0}}
+        }}
+    }]))
+    .unwrap();
+    spell.capabilities = spell.requirements();
+    catalog.validate().unwrap();
+    let mut game = Game::new(
+        Board::new(catalog, "formats-token-copy-entry")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Swamp", 2, 2, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let land = Driver::object(&game, 2);
+    Driver::pick_object(&mut game, land);
+    Driver::pay(&mut game, &[1]);
+    let mut asked = vec![];
+    loop {
+        let d = Driver::request(&mut game, u64::MAX);
+        match d.reason {
+            Reason::Priority if game.state.rules.stack.is_empty() => break,
+            Reason::Priority => Driver::pass(&mut game),
+            Reason::OptionalEffect => {
+                asked.push(game.fork());
+                Driver::answer(
+                    &mut game,
+                    u64::MAX,
+                    d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
+                );
+            }
+            reason => panic!("unexpected {reason:?}"),
+        }
+    }
+    let [first, second] = <[Game; 2]>::try_from(asked).ok().unwrap();
+    assert!(
+        first
+            .snapshot()
+            .unwrap()
+            .contains(r#""choice":"entry_question""#)
+    );
+    assert!(
+        second
+            .snapshot()
+            .unwrap()
+            .contains(r#""answer":"entry_question""#)
+    );
+    assert_eq!(game.state.rules.players[0].life, 36.into());
+    for sample in [&first, &second, &game] {
+        assert_restorable(sample);
+    }
+    vec![first, second, game]
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2922,6 +3015,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(chosen_cost_shapes())
         .chain(chosen_counter_removal_shapes())
         .chain(chosen_mana_counter_removal_shapes())
+        .chain(token_copy_entry_shapes())
         .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
@@ -3033,6 +3127,15 @@ fn token_identity_shapes() -> String {
                 path: Vec::new(),
             }),
             spec: TokenTemplate::Predefined { kind: mtg_contracts::PredefinedToken::Treasure },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100002": TokenIdentity {
+            source: original,
+            origin: None,
+            spec: TokenTemplate::TokenCopy {
+                original,
+                original_face_down: true,
+            },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         }
     });
@@ -4143,7 +4246,13 @@ fn source_grouped_damage_shape() -> Game {
         matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
     );
     let sample: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let amount = &sample["state"]["pending_triggers"][0]["order_reads"]["amount"];
+    let trigger = &sample["state"]["pending_triggers"][0];
+    let facts = &trigger["binding"]["objects"]["dealt_damage"]["facts"];
+    assert_eq!(facts["object"], serde_json::to_value(source).unwrap());
+    for member in trigger["witness"]["members"].as_array().unwrap() {
+        assert_eq!(&member["witness"]["match_source"], facts);
+    }
+    let amount = &trigger["order_reads"]["amount"];
     assert_eq!(amount["value"], "2");
     assert_eq!(amount["objects"].as_array().unwrap().len(), 1);
     g

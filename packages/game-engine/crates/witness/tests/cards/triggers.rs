@@ -30,6 +30,7 @@ mod discard_events;
 mod event_alternatives;
 mod event_gates;
 mod graveyard_entry;
+mod grouped_damage_source;
 mod grouped_members;
 mod intervening_counters;
 mod intervening_departures;

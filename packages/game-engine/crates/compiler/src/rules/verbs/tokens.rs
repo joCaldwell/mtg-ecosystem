@@ -37,10 +37,11 @@ pub(super) fn lower(
 }
 
 /// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
-/// [token] you control". The announced original is proved a token by its
-/// filter, so its definition is the whole set of copiable values. Copies of
-/// a nontoken original, of an unannounced object, with "except"
-/// modifications or entering tapped or in combat reject by name.
+/// [permanent]": any announced battlefield permanent of any controller,
+/// whose copiable values the engine reads as the step is performed (CR
+/// 707.2-707.3, 707.8a, 708.2). Copies of an unannounced object, with
+/// "except" modifications (CR 707.9) or entering tapped or in combat reject
+/// by name.
 fn copy_of(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,
@@ -74,15 +75,11 @@ fn copy_of(
         return Err(operand("token", "copy_of:original"));
     }
     let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
-    let target = &cx.program.targets[slot as usize];
-    let token_you_control = target.domain == TargetDomain::ControlledBattlefieldPermanent
-        && target
-            .filter
-            .as_ref()
-            .and_then(|filter| filter.predicate.as_ref())
-            .is_some_and(|predicate| predicate.0.contains(&Atom::Token));
-    if !token_you_control {
-        return Err(operand("token", "copy_of:nontoken"));
+    if !cx.program.targets[slot as usize]
+        .domain
+        .is_battlefield_permanent()
+    {
+        return Err(operand("token", "copy_of:original"));
     }
     Ok(cx.act(Verb::CreateTokens {
         controller: PlayerExpr::you(cx.context),
