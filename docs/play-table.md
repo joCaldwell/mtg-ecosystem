@@ -34,8 +34,11 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   chips don't move, take seat colour when viewing their board, and count waiting
   choices. Rail holds command zone (commander + tax badge) and library/graveyard/exile
   piles (live totals are engine-owned, read-only). Centred reorderable battlefield
-  lanes (lands back, creatures front, others beside); identical permanents group
-  until anything differs; attachments tuck under hosts. Log, observations and tags
+  rows split the board evenly whatever they hold (creatures front, others, lands
+  back; the Rows setting's Auto puts others and lands side by side in a back row
+  when three rows would hold unreadably small cards). Identical permanents group
+  until anything but tapping differs (tapped copies lie across the untapped);
+  attachments tuck under hosts. Log, observations and tags
   live in a default-closed drawer.
 
 ## Phases

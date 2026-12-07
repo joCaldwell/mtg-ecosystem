@@ -124,7 +124,7 @@ export function cardLabel(card: PlayCard, selected: boolean, count = 1, attacks:
 export type PlayCardSize = 'field' | 'hand' | 'mini' | 'grid' | 'tucked';
 
 /** An interactive card: gestures go to the host's adapter through PlayTable. */
-export function PlayCardView({ card, zone, size = 'field', group, attacks, style, children }: {
+export function PlayCardView({ card, zone, size = 'field', group, attacks, lifted = false, style, children }: {
   card: PlayCard;
   zone: string;
   size?: PlayCardSize;
@@ -132,6 +132,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   group?: readonly string[];
   /** The stack's attackers by seat, when they attack more than one. */
   attacks?: readonly PlayAttackCount[];
+  /** Held over its own row during a drag: its place closes up. */
+  lifted?: boolean;
   style?: CSSProperties;
   children?: ReactNode;
 }) {
@@ -259,7 +261,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, style
   </>;
   return <div className={styles.slot} data-size={size} data-tapped={card.tapped || undefined} data-stacked={ids.length > 1 || undefined}
     data-face-down={card.faceDown || undefined} data-set-aside={card.setAside || undefined} data-attacking={attack ? '' : undefined}
-    data-tone={attack?.tone}
+    data-tone={attack?.tone} data-lifted={lifted || undefined}
     data-play-slot="" data-play-ids={encodeHandles(ids)} data-play-first={ids[0]}
     style={tucked.length ? { ...style, '--game-tucked': tucked.length } as CSSProperties : style}>
     {tucked.map((attached, index) => <PlayCardView key={attached.id} card={attached} zone={zone} size="tucked"

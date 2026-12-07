@@ -93,6 +93,13 @@ test("grouping keys are structured, so free-text counter names cannot collide", 
   assert.equal(new Set(keys).size, 4);
 });
 
+test("tapping a copy keeps it in its stack", () => {
+  const view = table([object("t1", "land", { tapped: true }), object("t2", "land"), object("t3", "land", { tapped: true })],
+    { battlefield: ["t1", "t2", "t3"] });
+  const card = cardMaker(view, options);
+  assert.equal(new Set(["t1", "t2", "t3"].map((id) => card(id).stackKey)).size, 1);
+});
+
 test("dragging a mixed selection onto the hand reorders only the hand cards", () => {
   const view = table([object("h1", "creature"), object("h2", "creature"), object("f1", "creature")], { hand: ["h1", "h2"], battlefield: ["f1"] });
   const { play, sent } = recorder(view);

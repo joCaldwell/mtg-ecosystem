@@ -15,6 +15,8 @@ import styles from "./PlaytestBar.module.css";
 export interface TableSettings {
   textCards: boolean;
   activation: "click" | "double";
+  /** Battlefield rows: auto, or always 2 or 3 (PlaySettings.rows). */
+  rows: "auto" | 2 | 3;
 }
 
 /** Save state shows only once a save has taken this long. */
@@ -288,6 +290,9 @@ function Settings(p: TableBarProps) {
       { kind: "radio", id: "tap", label: "Tap with", value: p.settings.activation,
         options: [{ value: "click", label: "Click" }, { value: "double", label: "Double-click" }],
         onChange: (value) => p.onSettings({ ...p.settings, activation: value === "double" ? "double" : "click" }) },
+      { kind: "radio", id: "rows", label: "Rows", value: String(p.settings.rows),
+        options: [{ value: "auto", label: "Auto" }, { value: "2", label: "2" }, { value: "3", label: "3" }],
+        onChange: (value) => p.onSettings({ ...p.settings, rows: value === "2" ? 2 : value === "3" ? 3 : "auto" }) },
       // Day and night are the game's, not a player's (CR 731.1). Like the
       // rule above, a pending save ignores presses rather than dropping focus.
       { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,

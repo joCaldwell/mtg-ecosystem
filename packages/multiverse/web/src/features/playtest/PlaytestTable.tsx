@@ -28,14 +28,15 @@ import styles from "./PlaytestTable.module.css";
 const DRAWN_MARK_MS = 3000;
 /** How long a draw's toast offers Undo. */
 const DRAW_UNDO_MS = 3000;
-const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click" };
+const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto" };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
 type Dialogs = "library" | "roll" | "proliferate" | "hotkeys" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
   try {
     const value = raw ? JSON.parse(raw) as Partial<TableSettings> : {};
-    return { textCards: value.textCards === true, activation: value.activation === "double" ? "double" : "click" };
+    return { textCards: value.textCards === true, activation: value.activation === "double" ? "double" : "click",
+      rows: value.rows === 2 || value.rows === 3 ? value.rows : "auto" };
   } catch {
     return DEFAULT_SETTINGS;
   }

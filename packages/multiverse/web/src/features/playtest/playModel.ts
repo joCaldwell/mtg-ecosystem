@@ -240,13 +240,14 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       liveStats: stats,
       facts,
       faceDown: down,
-      // Identical permanents group, attackers apart from the rest whichever
+      // Identical permanents group, tapped or not (the tapped ones lie turned
+      // over the rest, game-ui tappedParts), attackers apart from the rest whichever
       // seat each attacks (the stack's badge counts each); anything attached, a commander, a card
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.tapped, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
