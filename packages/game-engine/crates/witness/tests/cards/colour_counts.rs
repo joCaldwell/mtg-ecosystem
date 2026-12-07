@@ -3,6 +3,7 @@
 //! from the spell on the stack, or as it last existed there once it has left.
 //! A colourless spell gives none; a hybrid card has both its colours
 //! (CR 202.2d). Ramos's mana ability removes five counters once each turn.
+//! Crystal's "X is the number of colors that spell is" is the same count.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::HybridPayment;
@@ -24,11 +25,12 @@ const RAMOS: &str = record!("3ed41d2d-211b-4013-8562-8c64d54cc43a");
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
 const BOROS_RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
+const CRYSTAL: &str = record!("32c14d7f-fdaa-4340-af94-1f10bf064f51");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-// Seat 0 holds cards 0-9; seat 1 holds 10-12.
+// Seat 0 holds cards 0-9; seat 1 holds 10-12. Card 0 is Ramos or Crystal.
 const RAMOS_CARD: u32 = 0;
 const BOLT: u32 = 1;
 const RECRUIT: u32 = 2;
@@ -43,8 +45,12 @@ const COUNTER: u32 = 10;
 const THEIR_ISLANDS: [u32; 2] = [11, 12];
 
 fn game() -> Game {
+    game_with("Ramos, Dragon Engine")
+}
+
+fn game_with(first: &str) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [RAMOS, HEROES, BOROS_RECRUIT, COUNTERSPELL] {
+    for card in [RAMOS, CRYSTAL, HEROES, BOROS_RECRUIT, COUNTERSPELL] {
         let result = mtg_witness::compile_pinned(card);
         let CompileResult::Lowered { definition } = result else {
             panic!("frozen colour-count witness did not lower: {result:?}");
@@ -61,7 +67,7 @@ fn game() -> Game {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let board = Board::new(catalog, "colour-counts")
         .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Ramos, Dragon Engine", 0, 0, false)
+        .permanent_or_hand(first, 0, 0, false)
         .permanent_or_hand("Lightning Bolt", 0, 0, true)
         .permanent_or_hand("Boros Recruit", 0, 0, true)
         .permanent_or_hand("Sol Ring", 0, 0, true)
@@ -227,4 +233,41 @@ fn ramos_removes_five_counters_for_ten_mana_once_each_turn() {
             .is_none()
     );
     assert_recoverable((&game).into());
+}
+
+fn life(game: &Game, seat: usize) -> Quantity {
+    game.state.rules.players[seat].life.clone()
+}
+
+/// "Whenever you cast a noncreature spell, Crystal deals X damage to each
+/// opponent, where X is the number of colors that spell is."
+#[test]
+fn crystal_deals_damage_equal_to_a_noncreature_spells_colours() {
+    for (card, lands, colours) in [
+        (BOLT, &[MOUNTAIN][..], 1),
+        // CR 105.2c: a colourless spell has no colour, so X is 0.
+        (SOL_RING, &[FOREST][..], 0),
+    ] {
+        let mut game = game_with("Crystal, Inhuman Princess");
+        let before: Vec<_> = (0..4).map(|seat| life(&game, seat)).collect();
+        cast(&mut game, card, lands);
+        assert!(ramos_trigger_pending(&game), "{card}");
+        resolve_trigger(&mut game);
+        assert_eq!(life(&game, 0), before[0], "{card}");
+        for seat in 1..4 {
+            let mut expected = before[seat].clone();
+            expected.subtract(&Quantity::from(colours));
+            assert_eq!(life(&game, seat), expected, "{card} seat {seat}");
+        }
+        assert_recoverable((&game).into());
+    }
+    // A creature spell does not trigger it.
+    let mut game = game_with("Crystal, Inhuman Princess");
+    cast(
+        &mut game,
+        HEROES_CARD,
+        &[PLAINS, ISLAND, SWAMP, MOUNTAIN, FOREST],
+    );
+    assert!(!ramos_trigger_pending(&game));
+    assert_eq!(game.state.rules.stack.len(), 1);
 }
