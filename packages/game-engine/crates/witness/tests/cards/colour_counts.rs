@@ -254,8 +254,7 @@ fn crystal_deals_damage_equal_to_a_noncreature_spells_colours() {
         assert!(ramos_trigger_pending(&game), "{card}");
         resolve_trigger(&mut game);
         assert_eq!(life(&game, 0), before[0], "{card}");
-        for seat in 1..4 {
-            let mut expected = before[seat].clone();
+        for (seat, mut expected) in before.into_iter().enumerate().skip(1) {
             expected.subtract(&Quantity::from(colours));
             assert_eq!(life(&game, seat), expected, "{card} seat {seat}");
         }
