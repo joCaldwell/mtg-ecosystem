@@ -2461,6 +2461,68 @@ fn intervening_departures_require_a_shared_role_and_captured_characteristics() {
     );
 }
 
+/// CR 122.2, 603.4, 608.2h: counter comparisons need a battlefield source
+/// or the same departure role in every alternative, and can be absent.
+#[test]
+fn intervening_counter_amounts_require_a_battlefield_appearance() {
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let leave = EventPattern::LeavesBattlefield {
+        object: Pred::source(),
+        without_dying: true,
+    };
+    let alternatives = EventPattern::AnyOf {
+        first: Box::new(death.clone()),
+        second: Box::new(leave.clone()),
+    };
+    let discard_source = EventPattern::Discards {
+        player: PlayerExpr::you(Context::Triggered),
+        card: Pred::source(),
+        cycled: false,
+    };
+    let compare = |object| Cond::Compare {
+        left: Amount::CountersOn {
+            object,
+            counter: Some(CounterKind::PlusOnePlusOne),
+        },
+        cmp: Cmp::Exactly,
+        right: Amount::fixed(0),
+    };
+    let check =
+        |pattern: &EventPattern, cond: &Cond| check_cond(CondSite::Trigger { pattern }, cond);
+    let source = compare(Ref::Source);
+    assert_eq!(check(&death, &source), Ok(()));
+    assert!(check(&discard_source, &source).is_err());
+    assert!(check_cond(CondSite::Activation { source: true }, &source).is_err());
+    for (pattern, role) in [
+        (&death, EventObjectRole::Died),
+        (&leave, EventObjectRole::LeftBattlefield),
+    ] {
+        let condition = compare(Ref::EventObject { role });
+        assert_eq!(check(pattern, &condition), Ok(()));
+        assert!(check(&alternatives, &condition).is_err());
+        assert!(
+            check(
+                pattern,
+                &Cond::Not {
+                    condition: Box::new(condition),
+                },
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        check(
+            &death,
+            &compare(Ref::EventObject {
+                role: EventObjectRole::ZoneChangeSuccessor,
+            }),
+        )
+        .is_err()
+    );
+}
+
 /// CR 603.4: a battlefield-count clause never names the source itself, at
 /// any depth of alternatives.
 #[test]
