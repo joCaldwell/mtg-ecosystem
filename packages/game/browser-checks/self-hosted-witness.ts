@@ -86,6 +86,32 @@ const api = async (path: string, body?: unknown) => {
 };
 const shot = async (page: Page, name: string) => { await page.locator("#boot").waitFor({ state: "detached" }); await page.screenshot({ path: join(out, `${name}.png`), fullPage: true }); step(`screenshot ${name}.png`); };
 
+/** Plays a land when the table offers one and passes with the bar's primary
+ * button (Space) until turn 2 begins; every choice is a visible control. */
+async function playFirstTurn(page: Page) {
+  const turn = async () => Number(/Turn\s*(\d+)/.exec(await page.locator("header, [role=toolbar], body").first().innerText())?.[1] ?? 0);
+  const end = Date.now() + 180_000;
+  let played = false, passes = 0, shots = 0;
+  while (await turn() < 2) {
+    if (Date.now() > end) { await shot(page, "first-turn-timeout"); throw new Error("Timed out: first turn"); }
+    // A land is played by clicking the hand card the table lights with "Play".
+    const play = page.locator('[role=button][aria-label^="Choosable: Play"]');
+    if (!played && await play.count()) {
+      await play.first().click(); played = true; step("human played a land"); await page.waitForTimeout(1_500);
+      if (shots++ < 3) await shot(page, `first-turn-${shots}`);
+      continue;
+    }
+    // A required decision such as declaring attackers: confirm the empty choice.
+    const confirm = page.getByRole("button", { name: "Confirm choice" });
+    if (await confirm.count() && await confirm.first().isEnabled()) { await confirm.first().click(); passes++; await page.waitForTimeout(700); continue; }
+    const pass = page.locator('button[aria-keyshortcuts="Space"]:not([disabled])');
+    if (await pass.count() && await pass.first().isVisible()) { await pass.first().click(); passes++; await page.waitForTimeout(700); continue; }
+    await page.waitForTimeout(500);
+  }
+  step(`turn 2 began after ${passes} passes${played ? " and a land" : ""}`);
+  await shot(page, "turn-2");
+}
+
 const browser = await chromium.launch();
 let server = runServer();
 try {
@@ -131,6 +157,7 @@ try {
   await shot(page, "table-over-relay");
   const keep = page.getByRole("button", { name: /^Keep/ });
   if (await keep.count()) { await keep.first().click(); step("human kept the opening hand"); await page.waitForTimeout(3_000); await shot(page, "table-after-keep"); }
+  await playFirstTurn(page);
 
   // Stopping the server pauses the game without a result; restarting resumes it.
   server.kill("SIGTERM");

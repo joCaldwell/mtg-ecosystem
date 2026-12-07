@@ -40,12 +40,12 @@ if (positionals.length !== 1 || !['build', 'publish'].includes(command)) throw n
 
 /** The pinned Node archive from the input store, downloading it once. */
 function nodeArchive(scratch) {
-  const stored = text('python3', ['-B', join(repo, 'scripts/inputs.py'), 'path', NODE.input]);
-  if (existsSync(stored)) return stored;
+  const stored = () => text('python3', ['-B', join(repo, 'scripts/inputs.py'), 'path', NODE.input], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try { return stored(); } catch { /* not in the store yet */ }
   const download = join(scratch, NODE.input);
   run('curl', ['-fsSL', '--proto', '=https', '-o', download, NODE.url]);
   run('python3', ['-B', join(repo, 'scripts/inputs.py'), 'import', download, '--name', NODE.input]);
-  return stored;
+  return stored();
 }
 
 async function build() {
