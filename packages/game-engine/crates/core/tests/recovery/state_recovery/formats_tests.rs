@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "9a7f9999e2107350373cd5a4b19c00cfa936d29b2fb6d48e3d4c332a556dbca4",
+    "f0386825950f3a4c2f1edc23839b2a6bf80f9cb1e4ebe9418e81ef6ad093fd56",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "c518ab372fde8814ea02550902acf020372072bed1afc58b91024d8ae8da1c9e",
+    "504f2e39611cd8f6df4927f84c8d8cdcd5401f45729e495acb42dbbb2731c87a",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3304,12 +3304,14 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     );
 }
 
-/// CR 707.2, 708.2: copies record their original appearance.
-/// CR 603.7c: created tokens record their producing instruction.
+/// CR 707.2, 708.2: copies record their original appearance and the
+/// printed card their values came from. CR 603.7c: created tokens record
+/// their producing instruction.
 fn token_identity_shapes() -> String {
     use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
     let game = suspended_copy_targets(false);
     let original = game.state.rules.stack[0].source.unwrap();
+    let printed = FixtureCatalog::Base.get().definitions[0].oracle_id.clone();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     value["state"]["tokens"] = serde_json::json!({
         "100000": TokenIdentity {
@@ -3319,6 +3321,7 @@ fn token_identity_shapes() -> String {
                 original,
                 stack_id: StackId(42),
                 original_face_down: true,
+                copied_oracle_id: None,
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         },
@@ -3338,6 +3341,28 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: true,
+                copied_oracle_id: None,
+            },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100003": TokenIdentity {
+            source: original,
+            origin: None,
+            spec: TokenTemplate::TokenCopy {
+                original,
+                original_face_down: false,
+                copied_oracle_id: Some(printed.clone()),
+            },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100004": TokenIdentity {
+            source: original,
+            origin: None,
+            spec: TokenTemplate::SpellCopy {
+                original,
+                stack_id: StackId(43),
+                original_face_down: false,
+                copied_oracle_id: Some(printed),
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         }

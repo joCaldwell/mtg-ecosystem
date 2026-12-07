@@ -6,8 +6,9 @@ import { ColorIdentity, DeckArt } from "../../mtg/index.ts";
 import { Button, ButtonLink, EmptyState, Loading } from "../../ui/index.ts";
 import styles from "./PlayPage.module.css";
 
-/** A later response for another deck cannot replace the keyed selection. */
-export function SelectedDeck({ deckId }: { deckId: number }) {
+/** A later response for another deck cannot replace the keyed selection.
+ * `host` is where the game runs; null while no picked host can run one. */
+export function SelectedDeck({ deckId, host, onLaunching }: { deckId: number; host: { server?: string } | null; onLaunching?(launching: boolean): void }) {
   const query = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId });
   if (query.error) return <EmptyState title="Deck unavailable"><Button onClick={query.reload}>Try again</Button></EmptyState>;
   if (!query.data) return <div className={styles.lobbyArt}><Loading /></div>;
@@ -27,6 +28,6 @@ export function SelectedDeck({ deckId }: { deckId: number }) {
         </div>
       </div>
     </DeckArt>
-    <GameLaunch key={state.deck.revision} deckId={deckId} revision={state.deck.revision} />
+    {host && <GameLaunch key={`${state.deck.revision}:${host.server ?? ""}`} deckId={deckId} revision={state.deck.revision} server={host.server} onLaunching={onLaunching} />}
   </>;
 }

@@ -11,6 +11,7 @@ import styles from "./LargerScreen.module.css";
 
 const HomePage = lazy(() => import("../home/index.ts").then(module => ({ default: module.HomePage })));
 const PlayPage = lazy(() => import("../play/index.ts").then(module => ({ default: module.PlayPage })));
+const ServersPage = lazy(() => import("../servers/index.ts").then(module => ({ default: module.ServersPage })));
 
 /** The signed-in app below 720 px (contract §11): read and rule. Only the
  *  desktop-only screens say "Open on a larger screen"; an address that is
@@ -19,7 +20,8 @@ export function PhoneApp({ route }: { route: Route }) {
   return (
     <PhoneShell route={route}>
       <Suspense fallback={<Loading />}>{route.page === "home" ? <HomePage />
-        : route.page === "play" ? <PlayPage deckId={route.deckId} />
+        : route.page === "play" ? <PlayPage deckId={route.deckId} server={route.server} />
+        : route.page === "servers" ? <ServersPage />
         : route.page === "decks" || route.page === "signin" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
         : route.page === "deck" ? <PhoneDeck deckId={route.deckId} proposalId={route.proposal ?? (route.review && typeof location !== "undefined" ? proposalParam(location.search) : undefined)} />
         : route.page === "inbox" ? <PhoneInbox />

@@ -120,6 +120,18 @@ test('deaths, discards, mills and tokens read by where a card came from', () => 
   assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
 });
 
+test('a created token copy is shown with the art of the card core names; a recipe token has none', () => {
+  // Core names the printed card a copy shows (CR 707.2); the log draws it like the table.
+  const url = 'https://cards.scryfall.io/normal/front/0/0/00000000-0000-0000-0000-000000000000.jpg';
+  const art = { cards: metadata.cards.map((c) => (c.oracle_id === 'bear' ? { ...c, faces: [{ ...c.faces[0]!, image_url: url }] } : c)) } as PresentationArtifact;
+  const b = view({ objects: [card('t1', '', field, 0, { names: ['Bear'], token: { name: 'Bear', keywords: [], copied_oracle_id: 'bear' } }),
+    card('t2', '', field, 0, { names: ['Gem'], token: { name: 'Gem', keywords: [] } })] });
+  const log = read(view(), b);
+  const parts = liveLogPanel(log, log.view!, art).turns.flatMap((turn) => turn.runs().flatMap((run) => run.lines.flatMap((line) => line.parts)))
+    .filter((part) => typeof part !== 'string');
+  assert.deepEqual(parts.map((part) => [part.name, part.image]), [['Bear', url], ['Gem', null]]);
+});
+
 test('a card fetched from another player\'s library is not a draw', () => {
   const a = view({ players: [seat(0), seat(1, { hand_count: 5, library_count: 40 })] });
   const b = view({ objects: [card('b1', 'land', field, 1)], players: [seat(0), seat(1, { hand_count: 5, library_count: 39 })] });

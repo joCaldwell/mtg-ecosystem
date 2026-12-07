@@ -121,6 +121,11 @@ export function recordServerConnection(db: Database, serverId: string, version: 
   db.prepare("UPDATE game_servers SET version = ?, last_seen_at = ? WHERE id = ?").run(version.slice(0, 32), new Date(now).toISOString(), serverId);
 }
 
+/** The connection ended; offline servers show when they were last seen. */
+export function recordServerDisconnection(db: Database, serverId: string, now = Date.now()): void {
+  db.prepare("UPDATE game_servers SET last_seen_at = ? WHERE id = ?").run(new Date(now).toISOString(), serverId);
+}
+
 export function listServers(db: Database, actor: Actor): GameServerRecord[] {
   requireUi(actor, "manage servers");
   return db.prepare(`SELECT ${columns} FROM game_servers WHERE user_id = ? ORDER BY created_at, id`).all(actor.user_id) as unknown as GameServerRecord[];

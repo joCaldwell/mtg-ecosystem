@@ -171,6 +171,38 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(printedSources({ ...metadata, cards: [...metadata.cards, twoFace] }, route).has('synthetic-two-face'), false);
 });
 
+test('a token copy is drawn as the card core names, with the face core names; other tokens are not', () => {
+  const route = ownOriginImages('/api/card-images');
+  const copy = structuredClone(resume);
+  if (copy.state.status !== 'available') assert.fail();
+  const v = copy.state.observation.view;
+  const obj = v.objects.find(o => o.zone.zone === 'hand' && printedSources(metadata, route).get(o.oracle_id)?.image)!;
+  const printedCard = metadata.cards.find(c => c.oracle_id === obj.oracle_id)!;
+  obj.zone = { zone: 'battlefield' };
+  const copied = obj.oracle_id;
+  obj.oracle_id = '';
+  const findCard = () => livePlayModel(copy, withTwoFace, route)!.battlefield.flat().flatMap(l => l.cards).find(c => c.id === obj.handle)!;
+  // A two-faced printed card with its back face up (CR 707.8a).
+  const front = printedCard.faces[0]!;
+  const twoFace: (typeof metadata.cards)[number] = { ...printedCard, oracle_id: 'synthetic-two-face',
+    faces: [{ ...front, name: 'Front Face' }, { ...front, face_index: 1, name: 'Back Face', image_url: front.image_url!.replace('/front/', '/back/') }] };
+  const withTwoFace = { ...metadata, cards: [...metadata.cards, twoFace] } as PresentationArtifact;
+
+  obj.token = { name: front.name, keywords: [], copied_oracle_id: copied };
+  const drawn = findCard();
+  assert.equal(drawn.face.name, front.name);
+  assert.ok(drawn.face.image?.startsWith('/api/card-images/'));
+
+  obj.token = { name: front.name, keywords: [] };
+  assert.equal(findCard().face.image, null);
+
+  obj.token = { name: 'Back Face', keywords: [], copied_oracle_id: 'synthetic-two-face' };
+  obj.faces = { layout: 'transforming', front_name: 'Front Face', back_name: 'Back Face', active_face: 'back' };
+  const back = findCard();
+  assert.equal(back.face.name, 'Back Face');
+  assert.ok(back.face.image?.includes('/back/'));
+});
+
 test('seat chips name each player’s commanders from the commander list', () => {
   const isamaru = 'Isamaru, Hound of Konda', yargle = 'Yargle and Multani';
   const partners = structuredClone(resume);

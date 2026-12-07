@@ -216,6 +216,63 @@ fn restore(g: &Game) -> Game {
     restore_snapshot(g, &g.snapshot().unwrap())
 }
 
+/// The printed card (`VisibleToken::copied_oracle_id`) each seat's view
+/// shows for its token rows, sorted.
+pub(crate) fn shown(g: &Game) -> [Vec<Option<String>>; 4] {
+    std::array::from_fn(|seat| {
+        let QueryResult::Complete(QueryValue::Observation(view)) =
+            g.observe(PlayerId(seat as u8), Budget::unlimited())
+        else {
+            panic!("observation unavailable");
+        };
+        let mut shown: Vec<_> = view
+            .view
+            .objects
+            .iter()
+            .filter_map(|row| row.token.as_ref().map(|t| t.copied_oracle_id.clone()))
+            .collect();
+        shown.sort();
+        shown
+    })
+}
+
+/// Every seat's token rows show exactly `printed`.
+pub(crate) fn shown_to_all(printed: &[Option<&str>]) -> [Vec<Option<String>>; 4] {
+    let mut printed: Vec<_> = printed.iter().map(|p| p.map(str::to_owned)).collect();
+    printed.sort();
+    std::array::from_fn(|_| printed.clone())
+}
+
+pub(crate) fn oracle_of(g: &Game, card: CardId) -> String {
+    g.definition(card).unwrap().oracle_id.clone()
+}
+
+/// CR 707.2, 707.3: a snapshot of `g` in which `token` saves `printed` as
+/// the card it shows (nothing when `None`) is refused as an invalid copy.
+pub(crate) fn assert_forged_printed_refused(g: &Game, token: ObjectId, printed: Option<&str>) {
+    let mut forged: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let spec = forged["state"]["tokens"]
+        .get_mut(token.card.0.to_string())
+        .expect("token identity in snapshot")
+        .get_mut("spec")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    match printed {
+        Some(printed) => {
+            spec.insert("copied_oracle_id".into(), printed.into());
+        }
+        None => {
+            spec.remove("copied_oracle_id");
+        }
+    }
+    forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
+    let error = Game::restore(g.prepared.as_ref().clone(), &forged.to_string())
+        .err()
+        .unwrap_or_else(|| panic!("forged printed card {printed:?} restored"));
+    assert!(error.contains("copy provenance invariant"), "{error}");
+}
+
 /// Relm's Sketching (card 4, Islands 0-3) copying seat 2's Breeding Pool
 /// (card 5): the caster owns and controls the copy, and the copy, not yet a
 /// permanent, asks the caster to pay 2 life (CR 614.12a). Paid, the life is
@@ -256,6 +313,24 @@ fn sketching_copies_an_opponents_shockland_and_pays_as_it_is_created() {
         );
         assert_eq!(copy.tapped, pay != Some(true));
         assert_eq!(name(&g, token), "Breeding Pool");
+        // CR 707.2: every seat is shown the card the copy's values came
+        // from; the row's own `oracle_id` stays empty.
+        let pool_oracle = oracle_of(&g, pool.card);
+        assert_eq!(shown(&g), shown_to_all(&[Some(&pool_oracle)]));
+        assert_eq!(shown(&restore(&g)), shown(&g));
+        assert!(
+            view(&g, 1)
+                .view
+                .objects
+                .iter()
+                .filter(|row| row.token.is_some())
+                .all(|row| row.oracle_id.is_empty())
+        );
+        if mode == TraceMode::Detailed && pay == Some(true) {
+            let sketching = oracle_of(&g, CardId(4));
+            assert_forged_printed_refused(&g, token, Some(&sketching));
+            assert_forged_printed_refused(&g, token, None);
+        }
         let paid = if pay == Some(true) { 2 } else { 0 };
         assert_eq!(life(&g, 0), Quantity::from(start - paid));
         let original = g.current(pool).unwrap();
@@ -364,6 +439,17 @@ fn sketching_copies_a_back_face_land_with_its_back_up() {
     assert!(definition.face(CardFace::Back).is_some());
     assert!(!g.current(token).unwrap().tapped);
     assert_eq!(life(&g, 0), Quantity::from(37));
+    // CR 707.8a: the table draws the copied card with the face the row
+    // names as up.
+    let witch = oracle_of(&g, meadow.card);
+    assert_eq!(shown(&g), shown_to_all(&[Some(&witch)]));
+    let row = view(&g, 2)
+        .view
+        .objects
+        .into_iter()
+        .find(|row| row.token.is_some())
+        .unwrap();
+    assert_eq!(row.faces.unwrap().active_face, Some(CardFace::Back));
     checked(&g);
     assert_recoverable((&g).into());
 }
@@ -422,11 +508,87 @@ fn sketching_copies_a_face_down_morph_as_a_nameless_two_two() {
     ));
     assert!(identity.definition.face_down.is_none());
     assert_eq!(mentions(&g), before);
+    // CR 708.2: no seat is shown a printed card, not even the controller,
+    // who may look at the original (CR 708.5).
+    assert_eq!(shown(&g), shown_to_all(&[None]));
+    assert_forged_printed_refused(&g, token, Some(&oracle));
     let restored = restore(&g);
     assert_eq!(mentions(&restored), before);
+    assert_eq!(shown(&restored), shown_to_all(&[None]));
     assert_eq!(restored.characteristics(token).unwrap(), values);
     checked(&g);
     assert_recoverable((&g).into());
+}
+
+/// Exalted Angel cast face down (card 0, Islands 1-3) and copied by Relm's
+/// Sketching (card 8, Islands 4-7), then turned face up for {2}{W}{W}
+/// (Plains 9-12), then a second Sketching (card 13, Islands 14-17) copies
+/// the nameless copy. What wasn't known as the first copy was made is never
+/// shown: neither token names the Angel to any seat, before or after a
+/// restore (CR 707.3, 708.2), and a snapshot that names it on either is
+/// refused. Runs in every trace mode.
+#[test]
+fn a_copy_of_a_face_down_copy_names_nothing_after_the_original_turns_up() {
+    for mode in [
+        TraceMode::Detailed,
+        TraceMode::Off,
+        TraceMode::Compact,
+        TraceMode::Stream,
+    ] {
+        let mut g = game_in(mode, 40, |b| {
+            let b = lands(
+                b.permanent_or_hand("Exalted Angel", 0, 0, true),
+                "Island",
+                0,
+                7,
+            )
+            .permanent_or_hand("Relm's Sketching", 0, 0, true);
+            lands(
+                lands(b, "Plains", 0, 4).permanent_or_hand("Relm's Sketching", 0, 0, true),
+                "Island",
+                0,
+                4,
+            )
+        });
+        let angel = Driver::object(&g, 0);
+        Driver::action(&mut g, Action::CastFaceDown { card: angel });
+        Driver::request(&mut g, u64::MAX);
+        Driver::pay(&mut g, &[1, 2, 3]);
+        resolve(&mut g, unexpected);
+        let angel = Driver::object(&g, 0);
+        copy(&mut g, 8, angel, &[4, 5, 6, 7], unexpected);
+        let anonymous = the_token(&g);
+
+        Driver::action(&mut g, Action::TurnFaceUp { object: angel });
+        Driver::request(&mut g, u64::MAX);
+        Driver::pay(&mut g, &[9, 10, 11, 12]);
+        let angel = Driver::object(&g, 0);
+        assert!(!g.current(angel).unwrap().face_down, "{mode:?}");
+        assert_eq!(shown(&g), shown_to_all(&[None]), "{mode:?}");
+
+        copy(&mut g, 13, anonymous, &[14, 15, 16, 17], unexpected);
+        let [first, second] = tokens(&g)[..] else {
+            panic!("{:?}", tokens(&g));
+        };
+        assert_eq!(first, anonymous);
+        assert!(matches!(
+            &g.state.rules.tokens[&second.card].spec,
+            tokens::TokenTemplate::TokenCopy {
+                original,
+                original_face_down: false,
+                copied_oracle_id: None,
+            } if *original == anonymous
+        ));
+        assert_eq!(shown(&g), shown_to_all(&[None, None]), "{mode:?}");
+        assert_eq!(shown(&restore(&g)), shown(&g), "{mode:?}");
+        if mode == TraceMode::Detailed {
+            let printed = oracle_of(&g, angel.card);
+            assert_forged_printed_refused(&g, anonymous, Some(&printed));
+            assert_forged_printed_refused(&g, second, Some(&printed));
+        }
+        checked(&g);
+        assert_recoverable((&g).into());
+    }
 }
 
 /// Cackling Counterpart copying seat 0's commander, Isamaru, Hound of
@@ -545,10 +707,21 @@ fn sketching_without_its_target_creates_nothing_and_a_copy_copies_a_copy() {
         assert_eq!(name(&g, token), "Grizzly Bears");
         assert_eq!(g.current(token).unwrap().controller, P0);
     }
+    // CR 707.3: the copy of the copy shows the card the first copy shows.
+    let bears = oracle_of(&g, mine.card);
     assert!(matches!(
-        g.state.rules.tokens[&second.card].spec,
-        tokens::TokenTemplate::TokenCopy { original, original_face_down: false } if original == first
+        &g.state.rules.tokens[&second.card].spec,
+        tokens::TokenTemplate::TokenCopy {
+            original,
+            original_face_down: false,
+            copied_oracle_id: Some(printed),
+        } if *original == first && *printed == bears
     ));
+    assert_eq!(shown(&g), shown_to_all(&[Some(&bears), Some(&bears)]));
+    assert_eq!(shown(&restore(&g)), shown(&g));
+    let counterpart = oracle_of(&g, CardId(9));
+    assert_forged_printed_refused(&g, second, Some(&counterpart));
+    assert_forged_printed_refused(&g, second, None);
     checked(&g);
     assert_recoverable((&g).into());
 }

@@ -1,0 +1,52 @@
+/* Servers (mockup screen 3): one card per server, its games beneath. */
+.list { display: grid; gap: var(--s-4); padding-block: var(--s-3) var(--s-7); }
+.server {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--s-5);
+  padding: var(--s-5) var(--s-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.update { border-color: var(--warn-line); background: linear-gradient(var(--warn-bg), var(--warn-bg)), var(--surface); }
+.dot { width: 8px; height: 8px; }
+.who { display: grid; gap: var(--s-2); min-inline-size: 0; }
+.name { margin: 0; font-size: var(--text-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-5); color: var(--muted); font-size: var(--text-sm); }
+.warn { color: var(--warn); font-weight: 600; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.actions { display: flex; align-items: center; gap: var(--s-3); }
+.games {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--s-3);
+  margin: var(--s-5) 0 0;
+  padding: var(--s-5) 0 0 var(--s-7);
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.game { display: flex; align-items: center; gap: var(--s-4); min-inline-size: 0; color: var(--text-soft); }
+.art { inline-size: 2rem; block-size: 2rem; border-radius: var(--r-sm); flex: none; }
+.seats { display: flex; gap: var(--s-1); flex: none; }
+.seat {
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  color: var(--muted);
+  font: 700 9.5px/1 var(--font-sans);
+}
+.you { background: var(--sel); color: #000; }
+.gameText { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); min-inline-size: 0; margin-inline-end: auto; }
+.deck { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.state { color: var(--muted); font-size: var(--text-sm); }
+
+@media (max-width: 719px) {
+  .server { padding: var(--s-5); column-gap: var(--s-4); }
+  .games { padding-inline-start: 0; }
+  .actions :is(button, a), .game :is(button, a) { min-block-size: var(--tap); }
+}

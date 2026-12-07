@@ -57,7 +57,10 @@ and each key is bound to the one site it paired with. Relay limits live in
 `packages/game/server/relay-protocol.ts`. Losing the server pauses its games
 without a result; absence counts toward neither lifetime nor think time, and a
 reconnect resumes the same match. Think time runs on the site's clock only.
-Removing a server interrupts its games without a result. The server needs a
+Removing a server interrupts its games without a result. Pausing a server's
+games stops their seats with `owner_paused`, which counts like absence, and only
+Resume restarts them. Restart ends the connection; the server stops its seats,
+reconnects at once and its games resume. The server needs a
 logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
 is `packages/game/browser-checks/self-hosted-witness.ts`.
