@@ -106,7 +106,15 @@ railway volume --environment staging --service deck-builder files --volume stagi
 railway ssh --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --service deck-builder -- 'setpriv --reuid=node --regid=node --init-groups node src/cli.ts restore /data/restore-production.db'
 ```
 
-Pass `--key backups/...` for a specific snapshot. Verify counts, owner IDs, schema and `PRAGMA foreign_key_check` read-only. Restore `startCommand` to `sh /usr/local/bin/deck-builder-entrypoint node ../multiverse/src/server.ts`, deploy, verify health + UID 1000 in `/proc/1/status`. Restore as node so the database and sidecars stay service-writable; if Node ever ran as root, repair ownership first. Delete the uploaded restore file; a different origin needs provider redirects and OAuth reconnects.
+Pass `--key backups/...` for a specific snapshot. Verify counts, owner IDs, schema and `PRAGMA foreign_key_check` read-only. Restore the normal start command with the same `railway environment edit` call:
+
+```sh
+railway environment edit --project 2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8 --environment staging --json <<'JSON'
+{"services":{"94e7ffb1-12ce-4fd0-a8cc-afad081d9881":{"deploy":{"startCommand":"sh /usr/local/bin/deck-builder-entrypoint node ../multiverse/src/server.ts"}}}}
+JSON
+```
+
+Deploy, verify health + UID 1000 in `/proc/1/status`. Restore as node so the database and sidecars stay service-writable; if Node ever ran as root, repair ownership first. Delete the uploaded restore file; a different origin needs provider redirects and OAuth reconnects.
 
 - **Stale server lock:** in maintenance container confirm no live process, back up if possible, remove `/data/deck-builder.db.server-lock`, redeploy. `meta['job:lock']` uses its 2 h expiry.
 - **Smoke tests:** use owner browser for session/SSE or a temporary `0600` token file for MCP (`start_session`), then revoke and delete; never forge cookies or impersonate.
