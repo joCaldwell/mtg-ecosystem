@@ -392,6 +392,15 @@ fn redirect_joins_multiple_placers_and_ordinary_marks_on_one_creature() {
             })
             .collect();
         assert_eq!(history, expected);
+        // CR 120.3d: each placer reads its own placement on the Ox; a seat
+        // whose counters were all replaced away, and a bystander, read none.
+        for seat in [P0, P1, P2] {
+            assert_eq!(
+                crate::placed_on_creature(&game, seat.0),
+                expected.contains(&seat),
+                "{seat:?}"
+            );
+        }
         assert_eq!(
             game.state
                 .rules

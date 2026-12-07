@@ -6465,3 +6465,104 @@ fn coin_flips_reject_every_unsupported_shape() {
         "verb:flip-coin:repeated_outcome"
     );
 }
+
+const THE_GAFFER: &str =
+    include_str!("../../../../tests/fixtures/cards/a177295e-3b58-4e46-a1cb-fc003a7a0848.json");
+const LASTING_TARFIRE: &str =
+    include_str!("../../../../tests/fixtures/cards/ff5502d2-37f5-4ad5-bee2-3a03ec973268.json");
+
+/// CR 122.1, 608.2i: "if you put a counter on a creature this turn" is the
+/// controller's placement existence this turn over the holder's appearance
+/// just after it; every other placer, kind, holder, window and count refuses.
+#[test]
+fn counter_placement_lowers_only_your_any_counter_this_turn() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let archive = json!({
+        "condition": "player-action-history", "who": {"player": "you"},
+        "action": {"action": "put-counters", "counter": "any",
+            "on": {"match": "filter", "filter": {"types": ["creature"]}}},
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 1}},
+        "during": "this-turn"
+    });
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::Turn);
+    assert_eq!(check.query.player, kir::HistoryPlayer::Controller);
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Exists {});
+    assert_eq!(
+        check.query.event,
+        kir::HistoryEvent::CountersPlaced {
+            holder: Pred(vec![kir::Atom::Type {
+                kind: CardKind::Creature
+            }])
+        }
+    );
+    assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 1.into()));
+
+    for (path, value, reason) in [
+        ("/who/player", json!("an-opponent"), "counter_placer"),
+        ("/action/counter", json!({"type": "+1/+1"}), "counter_kind"),
+        (
+            "/action/on",
+            json!({"match": "object", "what": {"ref": "this", "noun": "creature"}}),
+            "counter_holder",
+        ),
+        ("/during", json!("last-turn"), "counters_window"),
+        ("/comparison/value/value", json!(2), "counter_count"),
+        ("/comparison/op", json!("eq"), "counter_count"),
+    ] {
+        let mut changed = archive.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let Ok(clause) = ast::Condition::deserialize(changed) else {
+            panic!("{path}: the archive shape must deserialize");
+        };
+        let Err(error) =
+            turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+        else {
+            panic!("{path}: must refuse");
+        };
+        assert_eq!(error.reason, format!("player_action_history:{reason}"));
+    }
+}
+
+/// CR 603.4: the search projection drops counter placements, so a trigger
+/// condition reading one never earns Search, nested or not. The Gaffer's own
+/// condition over life gained keeps the tier it earns.
+#[test]
+fn unsampled_history_conditions_never_earn_search() {
+    use kir::{Cond, ExecutionTier, unqualified};
+    fn condition(d: &mut Definition) -> &mut Option<kir::Cond> {
+        let TriggerCondition::Event { intervening_if, .. } = &mut d.triggered[0].condition;
+        intervening_if
+    }
+    let lowered = |raw| {
+        let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
+            panic!("fixture must lower");
+        };
+        definition
+    };
+    let read = |d: &Definition| unqualified(d, ExecutionTier::Search).unwrap().1;
+    let gaffer = lowered(THE_GAFFER);
+    assert!(!read(&gaffer), "a sampled history read earns Search");
+    let placed = condition(&mut lowered(LASTING_TARFIRE)).clone().unwrap();
+    for read_placement in [
+        placed.clone(),
+        Cond::Not {
+            condition: Box::new(placed.clone()),
+        },
+        Cond::All {
+            conditions: vec![
+                condition(&mut gaffer.clone()).clone().unwrap(),
+                Cond::Not {
+                    condition: Box::new(placed.clone()),
+                },
+            ],
+        },
+    ] {
+        let mut changed = gaffer.clone();
+        *condition(&mut changed) = Some(read_placement);
+        assert!(read(&changed), "a counter placement must keep Search out");
+    }
+}

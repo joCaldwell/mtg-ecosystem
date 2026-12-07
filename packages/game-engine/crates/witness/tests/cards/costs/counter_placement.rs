@@ -154,6 +154,8 @@ fn druid_pays_at_zero_and_untaps_with_vizier() {
         druid.counter_count(&CounterKind::MinusOneMinusOne),
         0.into()
     );
+    // A cost placement replaced to zero places nothing.
+    assert!(!crate::placed_on_creature(&g, 0));
 }
 
 #[test]
@@ -176,6 +178,10 @@ fn unreplaced_source_placements_pay_before_resolution() {
                 placements(&g, source, &CounterKind::MinusOneMinusOne).len(),
                 n
             );
+            // The cost's placement reads as its payer's, even after the
+            // second one kills the Druid.
+            assert!(crate::placed_on_creature(&g, 0));
+            assert!(!crate::placed_on_creature(&g, 1));
         }
         assert_eq!(
             zone(&g, 0),

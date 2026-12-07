@@ -5169,3 +5169,99 @@ fn an_unscoped_sum_reads_a_tally() {
     };
     check(&gain(crowded, Amount::fixed(1)), &spell(&[])).unwrap();
 }
+
+/// CR 122.1, 608.2i: a counter placement is read only by a trigger, only as
+/// existence this turn, and only through the holder's retained appearance.
+#[test]
+fn counter_placement_is_trigger_existence_this_turn() {
+    let trigger = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let creature = Pred(vec![Atom::Type {
+        kind: CardKind::Creature,
+    }]);
+    let query = |window, aggregate, holder: Pred| HistoryQuery {
+        window,
+        player: HistoryPlayer::Controller,
+        event: HistoryEvent::CountersPlaced { holder },
+        aggregate,
+    };
+    let placed = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        creature.clone(),
+    );
+    let cond = placed.clone().compare(Cmp::AtLeast, 1.into());
+    assert_eq!(check_cond(trigger, &cond), Ok(()));
+    assert_eq!(placed.check_at(HistoryReader::Trigger), Ok(()));
+
+    let only_trigger =
+        KirError::Unaudited("history: counter placement is read only by a trigger".into());
+    assert_eq!(
+        check_cond(CondSite::Activation { source: true }, &cond),
+        Err(only_trigger.clone())
+    );
+    for reader in [
+        HistoryReader::Shared,
+        HistoryReader::Candidate,
+        HistoryReader::Activation,
+    ] {
+        assert_eq!(
+            placed.check_at(reader),
+            Err(only_trigger.clone()),
+            "{reader:?}"
+        );
+    }
+
+    let only_exists = KirError::Unaudited(
+        "history: counter placement is read only as existence this turn".into(),
+    );
+    for other in [
+        query(
+            HistoryWindow::PreviousTurn,
+            HistoryAggregate::Exists {},
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Combat,
+            HistoryAggregate::Exists {},
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Count {},
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::MaxPerPlayer { field: None },
+            creature.clone(),
+        ),
+    ] {
+        let cond = other.clone().compare(Cmp::AtLeast, 1.into());
+        assert_eq!(
+            check_cond(trigger, &cond),
+            Err(only_exists.clone()),
+            "{other:?}"
+        );
+    }
+
+    let tapped = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        Pred(vec![Atom::Tapped]),
+    );
+    assert_eq!(
+        tapped.check_at(HistoryReader::Trigger),
+        Err(KirError::Unaudited(
+            "history: predicate needs facts absent from retained appearance: Tapped".into()
+        ))
+    );
+}

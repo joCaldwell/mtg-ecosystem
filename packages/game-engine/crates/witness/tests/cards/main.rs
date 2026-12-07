@@ -244,6 +244,30 @@ fn rejects_at(manifest: &str, raw: &str, path: &str, reason: &str) {
     );
 }
 
+/// CR 122.1, 608.2i: whether `seat` put a counter this turn on a permanent
+/// that was a creature just after the placement, as a trigger condition that
+/// player controls reads it.
+#[track_caller]
+fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
+    use mtg_contracts::kir::{self, HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery};
+    let query = HistoryQuery {
+        window: kir::HistoryWindow::Turn,
+        player: HistoryPlayer::Controller,
+        event: HistoryEvent::CountersPlaced {
+            holder: kir::Pred(vec![kir::Atom::Type {
+                kind: mtg_contracts::CardKind::Creature,
+            }]),
+        },
+        aggregate: HistoryAggregate::Exists {},
+    };
+    query.check_at(kir::HistoryReader::Trigger).unwrap();
+    let read = g
+        .read_controller_history(&query, mtg_core::testkit::PlayerId(seat))
+        .unwrap();
+    assert!(read <= 1.into());
+    read == 1.into()
+}
+
 /// CR 701.34a: answers proliferate's two nested picks for `seat`, passing
 /// priority until the first. Each permanent with a counter is asked in turn
 /// and named by its decision instruction (`objects`: the permanent, and

@@ -274,6 +274,8 @@ fn entry_and_positive_loyalty_cost_reach_the_general_matcher() {
     settle(&mut g);
     assert_eq!(token_counts(&g), [3, 2]);
     saw_placement(&g, jace, PlayerId(0), CounterKind::Loyalty, "cost");
+    // Entry and cost placements on a noncreature planeswalker.
+    assert!(!crate::placed_on_creature(&g, 0));
 }
 
 #[test]
@@ -341,6 +343,8 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                     assert_eq!(g.state.rules.stack.len(), 1);
                     assert_eq!(g.top().unwrap().source, Some(other));
                     saw_placement(&g, other, PlayerId(1), CounterKind::Lore, "main_phase_lore");
+                    // CR 714.3b: a lore counter on a noncreature Saga.
+                    assert!(!crate::placed_on_creature(&g, 1));
                     opponent_chapter = true;
                 }
                 // Seats 2 and 3 have no Saga: neither chapter goes on the
@@ -374,6 +378,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                             .any(|row| row.source == Some(Driver::object(&g, 0)))
                     );
                     saw_placement(&g, own, PlayerId(0), CounterKind::Lore, "main_phase_lore");
+                    assert!(!crate::placed_on_creature(&g, 0));
                     assert!(opponent_chapter);
                     assert_recoverable_pending(&g);
                     settle(&mut g);

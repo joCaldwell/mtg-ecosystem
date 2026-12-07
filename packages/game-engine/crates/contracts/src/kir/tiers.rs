@@ -422,6 +422,24 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     if !granted.is_empty() || !triggers.is_empty() {
         tiers = Tiers::EXECUTES;
     }
+    // CR 602.5, 603.4: a sampled world keeps no row an unsampled history
+    // event reads, so search never answers such a condition.
+    let conditions = d
+        .triggered
+        .iter()
+        .flat_map(|a| [a.condition.intervening_if(), a.condition.match_if()])
+        .chain(
+            d.activated
+                .iter()
+                .map(|a| a.restriction.as_ref().and_then(|r| r.condition.as_ref())),
+        )
+        .flatten();
+    if conditions.into_iter().any(reads_unsampled_history) {
+        tiers = tiers.meet(Tiers {
+            search: false,
+            ..Tiers::ALL
+        });
+    }
 
     for a in &d.mana_abilities {
         tiers = tiers.meet(mana_ability_tiers(a)?);
@@ -449,6 +467,26 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
         tiers = tiers.meet(definition_execution_tiers(back)?);
     }
     Ok(tiers)
+}
+
+/// Whether `condition` reads a history event the search projection drops,
+/// at any depth.
+fn reads_unsampled_history(condition: &Cond) -> bool {
+    match condition {
+        Cond::Compare { left, right, .. } => [left, right]
+            .into_iter()
+            .any(|amount| matches!(amount, Amount::History { query } if !query.event.sampled())),
+        Cond::Not { condition } | Cond::AnyPlayer { condition, .. } => {
+            reads_unsampled_history(condition)
+        }
+        Cond::All { conditions } => conditions.iter().any(reads_unsampled_history),
+        Cond::Among { .. }
+        | Cond::Exists { .. }
+        | Cond::Satisfies { .. }
+        | Cond::Designated { .. }
+        | Cond::Measured { .. }
+        | Cond::Decision { .. } => false,
+    }
 }
 
 /// Qualification of the casting, payment and activation executors. The
