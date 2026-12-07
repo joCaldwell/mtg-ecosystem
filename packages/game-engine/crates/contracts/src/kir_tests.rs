@@ -3748,10 +3748,10 @@ fn source_damage_groups_supply_the_dealer_and_amount() {
 #[test]
 fn grouped_dealer_controller_reads_allow_a_spell_but_permanent_actions_need_a_proof() {
     use EventObjectRole as Role;
-    let group = |combat| EventPattern::Grouped {
+    let group = |source, combat| EventPattern::Grouped {
         by: EventGroupBy::Source,
         pattern: Box::new(EventPattern::DealsDamage {
-            source: Pred::default(),
+            source,
             combat,
             recipient: None,
             permanent_recipient: None,
@@ -3775,8 +3775,17 @@ fn grouped_dealer_controller_reads_allow_a_spell_but_permanent_actions_need_a_pr
         what: SetExpr::One { object: dealer },
         to: Destination::OwnerHand,
     });
-    for combat in [false, true] {
-        let event = TriggerCondition::on(group(combat));
+    let spells = Pred(vec![Atom::AnyType {
+        kinds: vec![crate::CardKind::Instant, crate::CardKind::Sorcery],
+    }]);
+    for (source, combat) in [
+        (Pred::default(), false),
+        (spells, false),
+        (Pred::default(), true),
+    ] {
+        let pattern = group(source, combat);
+        check_event(&pattern, false).unwrap();
+        let event = TriggerCondition::on(pattern);
         let env = Env {
             context: Context::Triggered,
             source_zone: crate::FunctioningZone::Battlefield,

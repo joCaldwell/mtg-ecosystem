@@ -457,19 +457,17 @@ impl EventPattern {
 
     /// CR 110.1, 120.2, 510.1a: a live permanent action requires a
     /// battlefield appearance. A damage dealer can also be a spell unless
-    /// the event observes combat, matches a battlefield characteristic, or
-    /// identifies the permanent that the observer is attached to.
+    /// the event observes combat or identifies the observer's attached
+    /// permanent. A characteristic filter alone does not prove a zone.
     pub(super) fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
         use EventObjectRole as Role;
         self.supplies_object(role)
             && self.alternatives().all(|event| match (event, role) {
-                (_, Role::CastSpell | Role::ZoneChangeSuccessor) => false,
                 (Self::Grouped { pattern, .. }, Role::DealtDamage) => {
                     pattern.supplies_battlefield_object(role)
                 }
                 (Self::DealsDamage { combat, source, .. }, Role::DealtDamage) => {
                     *combat
-                        || source.reads_characteristics()
                         || source.0.contains(&Atom::Is {
                             object: Ref::AttachedTo,
                         })
@@ -486,23 +484,11 @@ impl EventPattern {
             })
     }
 
-    /// CR 110.1, 510.1a, 603.2c: each leaf of a real group supplies a
-    /// battlefield appearance in this role. Combat damage comes from
-    /// creatures. Noncombat damage may instead come from a spell.
+    /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
+    /// appearance in this role.
     pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
-        use EventObjectRole as Role;
         self.alternatives().all(|event| {
-            let Self::Grouped { pattern, .. } = event else {
-                return false;
-            };
-            pattern.alternatives().all(|member| {
-                // A zone-change successor needs a move receipt. An entry
-                // witness for a newly created token has no such receipt.
-                member.object_role_predicate(role).is_some()
-                    && role != Role::CastSpell
-                    && (role != Role::DealtDamage
-                        || matches!(member, Self::DealsDamage { combat: true, .. }))
-            })
+            matches!(event, Self::Grouped { pattern, .. } if pattern.supplies_battlefield_object(role))
         })
     }
 
