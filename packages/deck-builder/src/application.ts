@@ -1,5 +1,6 @@
 /** Public in-process application ports. No game runtime/SDK dependency. */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
 import { requireDeckOwner, requireUi } from "./actor.ts";
@@ -7,7 +8,11 @@ import { accountInfo } from "./accounts.ts";
 import { databaseGate } from "./auth-database.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
+import { recordServerConnection, requireOwnedServer, serverExists, type GameServerPrincipal } from "./servers.ts";
 export { ServiceError } from "./errors.ts";
+export type { GameServerPrincipal } from "./servers.ts";
+/** Self-hosted servers dial this WebSocket path with their host key. */
+export const SERVER_RELAY_PATH = "/api/servers/relay";
 export type { Actor } from "./actor.ts";
 export interface DeckCapture {
   deck_id: number;
@@ -31,6 +36,13 @@ export function applicationPorts(db: Database) {
       const cards = db.prepare("SELECT oracle_id, role, quantity FROM deck_cards WHERE deck_id=? AND maybe=0 ORDER BY oracle_id").all(deckId) as unknown as DeckCapture["cards"];
       return { deck_id: deckId, revision, cards };
     },
+    /** Self-hosted server records. Callers hold `sql` around each call. */
+    servers: {
+      /** Only the owner's UI session may host on a server; others see 404. */
+      requireOwned: (actor: Actor, id: unknown): string => requireOwnedServer(db, actor, id).id,
+      exists: (id: string): boolean => serverExists(db, id),
+      connected: (id: string, version: string): void => recordServerConnection(db, id, version),
+    },
   };
 }
 export type ApplicationPorts = ReturnType<typeof applicationPorts>;
@@ -43,11 +55,22 @@ export interface ApplicationRequest {
   readJson(req: IncomingMessage): Promise<Record<string, any>>;
   readRequestBody(req: IncomingMessage): Promise<Buffer>;
 }
+/** A host-key-authenticated WebSocket upgrade on SERVER_RELAY_PATH. The
+ * host has checked Host, refused any browser Origin and rate limited it. */
+export interface ApplicationUpgrade {
+  req: IncomingMessage;
+  socket: Duplex;
+  head: Buffer;
+  principal: GameServerPrincipal;
+}
 /** Requests are authenticated and Origin/rate checked by the existing host,
  * then dispatched outside its handler-wide SQL reservation. */
 export interface ApplicationExtension {
   matches(url: URL): boolean;
   handle(request: ApplicationRequest): Promise<void>;
+  upgrade?(request: ApplicationUpgrade): void;
+  /** A self-hosted server was removed and its key revoked. */
+  revoked?(server_id: string): void;
   start(): void;
   close(): Promise<void>;
 }

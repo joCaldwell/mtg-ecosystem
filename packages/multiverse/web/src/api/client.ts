@@ -26,7 +26,8 @@ import type {
   Jobs,
   Currency, Store, PriceSource, PriceStatus,
   SearchResult,
-  PlayerStats
+  PlayerStats,
+  GameServerRecord, PairingDetails
 } from "@mtg-ecosystem/deck-builder/contracts";
 export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
@@ -35,6 +36,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, Lean
 
 
 export type { GameAdmission, GameRecord, GameLaunchResult };
+export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
 export type {
@@ -141,6 +143,9 @@ export const api = {
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
   humanGameSeat: (id: string, signal?: AbortSignal) => request<{ bootstrap_file: string }>("POST", `/api/games/${id}/seat`, {}, signal),
+  servers: () => request<{ servers: GameServerRecord[] }>("GET", "/api/servers"),
+  serverPairing: (code: string) => request<{ pairing: PairingDetails }>("POST", "/api/servers/connect/preview", { code }),
+  connectServer: (code: string, name: string) => request<{ server: GameServerRecord }>("POST", "/api/servers/connect", { code, name }),
   disconnectClient: (client_id:string) => request<{ok:boolean}>("DELETE","/api/account/oauth",{client_id}),
   session: () => request<Session>("GET","/api/session"),
   signup: (code:string) => request("POST","/api/signup",{code}),

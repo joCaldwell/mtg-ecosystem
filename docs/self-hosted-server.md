@@ -51,6 +51,21 @@ and native proxy route stay unchanged; the native human origin stays loopback on
 the host machine. Server records and keys belong to the deck-builder backend
 (migrations, account deletion); keys are a new additive token format.
 
+**Phase 1 answers.** Connecting is a device-style code (RFC 8628 alphabet, 10
+minutes) carried in the `/servers/connect` fragment; the site stores only hashes of
+the code and the `mvh_` key, which travels in the `Authorization` header only. The
+relay is one WebSocket per server at `/api/servers/relay` (protocol and limits in
+`packages/game/server/relay-protocol.ts`): bounded message size, pending requests,
+rate, servers per owner and connections per site process, with heartbeats. A lost
+connection or site restart stops the server's local games without ending them; the
+site pauses each game, excludes the absence from lifetime and think time, and
+resumes the same match as soon as the server reconnects (jittered 1–30 s backoff).
+Removing a server closes its connection at once and interrupts its games without a
+result. The engine runs automated seats under the user's systemd manager, so the
+server needs a logged-in Linux session. From the repository:
+`npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
+is `packages/game/browser-checks/self-hosted-witness.ts`.
+
 ## Phases
 
 1. **Your own server, solo, Linux.** Connection protocol and relay with bounded
@@ -69,7 +84,5 @@ the host machine. Server records and keys belong to the deck-builder backend
 - Phase 1: how the download packages the Node seat consumers (a single
   executable versus a bundled runtime), and how updates are published and
   verified.
-- Phase 1: relay limits per server and per site process, and how a relay restart
-  reconnects servers without pausing games longer than needed.
 - Phase 2: how the lifecycle binding generalizes from one human seat to several
   without weakening seat isolation or exact recovery.

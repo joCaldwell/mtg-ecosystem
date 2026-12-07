@@ -10,7 +10,7 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 const SCHEMA = `
 -- Explicit physical evidence survives deck membership, forks and deletion.
@@ -613,6 +613,39 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
 
   { version: 21, up: playtestHistorySteps },
 
+  { version: 22, up(db) {
+    // Self-hosted game servers (docs/self-hosted-server.md). Only SHA-256
+    // digests of host keys and pairing codes are stored. A game's server is
+    // part of its immutable capture and of the stop handoff target.
+    db.exec(`CREATE TABLE IF NOT EXISTS game_servers (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL, version TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS game_servers_user ON game_servers(user_id);
+    CREATE TABLE IF NOT EXISTS game_server_pairings (
+      code_hash TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      platform TEXT NOT NULL, version TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    DROP TRIGGER IF EXISTS game_launches_immutable;
+    CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
+      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
+        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
+        OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
+        OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
+        OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
+      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;
+    DROP TRIGGER IF EXISTS game_launches_stop_handoff;
+    CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
+      WHEN json_extract(OLD.record_json,'$.consumers_stopped') IS NOT 1
+      BEGIN INSERT INTO game_stop_jobs(id,target_json)
+        VALUES(OLD.id,json_patch(json_object('id',OLD.id,'identity',json_extract(OLD.record_json,'$.identity')),
+          CASE WHEN json_type(OLD.record_json,'$.server') = 'text'
+            THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
+        ON CONFLICT(id) DO NOTHING;
+      END;`);
+  } },
+
 ];
 
 // A playtest's undo history is kept as steps instead of whole frames
@@ -814,7 +847,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19" || found === "20") return found;
+  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19" || found === "20" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

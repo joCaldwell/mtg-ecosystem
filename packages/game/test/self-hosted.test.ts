@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import test from "node:test";
+import { approvePairing, createPairing } from "../../deck-builder/src/servers.ts";
+import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
+import { OWNER } from "../../deck-builder/test/actors.ts";
+import { gameApplication } from "../server/index.ts";
+import { runBridge } from "../server/self-hosted-bridge.ts";
+import { parseHello, validRemoteSeat } from "../server/relay-protocol.ts";
+import type { GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+
+const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
+const HUMAN = "http://127.0.0.1:8791";
+async function until(condition: () => boolean | Promise<boolean>, what: string) {
+  for (const started = Date.now(); !await condition();) {
+    if (Date.now() - started > 5_000) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+/** A site with only self-hosted play, and one paired server running a fake
+ * local lifecycle behind the real relay and bridge. */
+async function fixture() {
+  const { createApp } = await import("../../deck-builder/src/app.ts");
+  const db = testDb(), deck = newDeck(db);
+  add(db, deck, "id-atraxa", { role: "commander" }); add(db, deck, "id-solring");
+  const key = `mvh_${randomBytes(32).toString("base64url")}`;
+  const { code } = createPairing(db, { key_sha256: createHash("sha256").update(key).digest("hex"), name: "box", platform: "Linux x64", version: "0.1.0" });
+  const server = approvePairing(db, OWNER, code, "Den PC");
+  const calls: string[] = [], stops: string[] = [];
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, outcome: null };
+  const local: NativeGameAdapter = {
+    identity, lifecycle_qualified: true,
+    async admit(d) { calls.push("admit"); return { state: "supported", identity, deck_sha256: d.sha256, launch_ready: true }; },
+    async ensure(game) { calls.push(`ensure:${game.id}`); },
+    async status() { return status; },
+    async stop(_game, reason) { stops.push(reason); },
+    async proxy(_game, request) { return { status: 200, body: JSON.stringify({ echoed: request.path, auth: request.authorization }) }; },
+    async humanBootstrap() { return "not-a-seat"; },
+    validateHumanBootstrap: () => true,
+  };
+  const saved = process.env.DECKBUILDER_PUBLIC_ORIGIN;
+  process.env.DECKBUILDER_PUBLIC_ORIGIN = "http://127.0.0.1:8787";
+  const app = createApp(db, { mode: "hosted", resolveUiActor: () => OWNER, application: gameApplication({
+    browser_session_qualified: false, supervision_interval_ms: 40, operation_timeout_ms: 2_000,
+    self_hosted: { browser_session_qualified: () => true },
+  }) });
+  await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
+  const address = app.server.address(); assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`; process.env.DECKBUILDER_PUBLIC_ORIGIN = base;
+  app.startApplication();
+  const relay = new URL("/api/servers/relay", base); relay.protocol = "ws:";
+  const bridges = new Set<AbortController>();
+  const logs: string[] = [];
+  function connect(bridgeKey = key) {
+    const stop = new AbortController(); bridges.add(stop);
+    const done = runBridge({ relay, key: bridgeKey, adapter: local, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line),
+      revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401 }, stop.signal);
+    return { stop: () => { stop.abort(); return done; }, done };
+  }
+  const api = (path: string, init: RequestInit = {}) => fetch(base + path, { ...init, headers: { "Content-Type": "application/json", Origin: base, ...init.headers } });
+  const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(deck) as { revision: number }).revision;
+  const record = (id: string) => JSON.parse((db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string }).record_json) as GameRecord;
+  return {
+    db, deck, key, server, base, api, revision, record, calls, stops, logs, connect,
+    setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; },
+    async close() {
+      for (const bridge of bridges) bridge.abort();
+      await app.close(); db.close();
+      if (saved === undefined) delete process.env.DECKBUILDER_PUBLIC_ORIGIN; else process.env.DECKBUILDER_PUBLIC_ORIGIN = saved;
+    },
+  };
+}
+
+test("an owner's game runs on their server over the relay, pauses while it is away and resumes the same match", async () => {
+  const f = await fixture();
+  try {
+    const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
+    // Away servers admit nothing; a foreign or malformed server is 404.
+    assert.equal((await launch().then(r => r.json())).admission.reason, "native_unavailable");
+    assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
+    const bridge = f.connect();
+    await until(async () => (await launch().then(r => r.json())).game?.state === "active", "launch");
+    const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
+    assert.equal(game.server, f.server.id); assert.ok(f.calls.includes(`ensure:${game.id}`));
+    // The native proxy route is unchanged; the request crosses the relay intact.
+    const proxied = await f.api(`/api/games/${game.id}/native/v1/observation?x=1`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } }).then(r => r.json());
+    assert.deepEqual(proxied, { echoed: "/v1/observation?x=1", auth: `Bearer ${"e".repeat(64)}` });
+    // A seat that does not bind this game and the server's loopback origin is refused.
+    assert.equal((await f.api(`/api/games/${game.id}/seat`, { method: "POST", body: "{}" })).status, 503);
+
+    // Losing the server stops its local games without ending them and pauses
+    // the game from the moment it was last supervised.
+    await bridge.stop();
+    assert.ok(f.stops.includes("shutdown"));
+    await until(() => f.record(game.id).state === "paused", "absence pause");
+    const paused = f.record(game.id);
+    assert.equal(paused.pause, "native_unavailable"); assert.equal(paused.outcome, null); assert.ok(paused.absent_since != null);
+    assert.equal((await f.api(`/api/games/${game.id}/resume`, { method: "POST", body: "{}" }).then(r => r.json())).admission.reason, "native_unavailable");
+    await new Promise(resolve => setTimeout(resolve, 60));
+
+    // Reconnecting resumes the same match by itself.
+    const ensures = f.calls.filter(c => c === `ensure:${game.id}`).length;
+    const again = f.connect();
+    await until(() => f.record(game.id).state === "active", "resume after reconnect");
+    const resumed = f.record(game.id);
+    assert.equal(resumed.absent_since, null); assert.ok((resumed.absent_ms ?? 0) >= 60); assert.ok(resumed.resumed_at! >= paused.absent_since!);
+    assert.ok(f.calls.filter(c => c === `ensure:${game.id}`).length > ensures);
+    assert.equal(resumed.id, game.id);
+
+    // Removing the server revokes its key: the open connection is closed by
+    // the next heartbeat, and a reconnect learns it was removed for good.
+    assert.equal((await f.api(`/api/servers/${f.server.id}`, { method: "DELETE" })).status, 200);
+    await until(() => f.record(game.id).state === "interrupted", "removal interrupts");
+    assert.equal(f.record(game.id).outcome, null); assert.equal(f.record(game.id).consumers_stopped, true);
+    await again.stop();
+    assert.equal(await f.connect().done, "revoked");
+  } finally { await f.close(); }
+});
+
+test("the relay refuses keys in URLs, browser origins and unknown keys; hello is strict", async () => {
+  const f = await fixture();
+  try {
+    const upgrade = (headers: Record<string, string>, path = "/api/servers/relay") => new Promise<number>(resolve => {
+      import("node:http").then(({ request }) => {
+        const req = request(f.base + path, { headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": randomBytes(16).toString("base64"), ...headers } });
+        req.on("response", res => { res.resume(); resolve(res.statusCode!); });
+        req.on("upgrade", (res, socket) => { socket.destroy(); resolve(res.statusCode!); });
+        req.on("error", () => resolve(0));
+        req.end();
+      });
+    });
+    assert.equal(await upgrade({}), 401);
+    assert.equal(await upgrade({ Authorization: `Bearer mvh_${randomBytes(32).toString("base64url")}` }), 401);
+    assert.equal(await upgrade({ Authorization: `Bearer ${f.key}`, Origin: f.base }), 403);
+    assert.equal(await upgrade({}, `/api/servers/relay?key=${f.key}`), 404);
+    assert.equal(await upgrade({ Authorization: `Bearer ${f.key}` }), 101);
+    const hello = { type: "hello", version: 1, server_version: "0.1.0", platform: "Linux x64", identity, human_origin: HUMAN, lifecycle_qualified: true };
+    assert.ok(parseHello(hello));
+    for (const bad of [{ human_origin: "http://example.com:1" }, { human_origin: "http://localhost:8791" }, { version: 2 }, { identity: { ...identity, catalog_sha256: "x" } }, { lifecycle_qualified: "yes" }])
+      assert.equal(parseHello({ ...hello, ...bad }), null);
+    const game = { id: "a".repeat(32), identity } as GameRecord;
+    assert.equal(validRemoteSeat("{}", game, HUMAN), false);
+  } finally { await f.close(); }
+});

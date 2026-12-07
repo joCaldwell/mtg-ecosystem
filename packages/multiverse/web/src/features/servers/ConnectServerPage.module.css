@@ -1,0 +1,13 @@
+/* Standalone like sign-in: no app shell around one decision. */
+.page { min-height: 100dvh; display: grid; place-items: start center; padding: var(--s-9, 64px) var(--s-7) var(--s-7); }
+.content { display: grid; gap: var(--s-5); width: 100%; max-width: 380px; }
+.title { font-size: var(--text-xl); font-weight: 650; letter-spacing: -0.01em; }
+.account { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.avatar { display: grid; place-items: center; inline-size: 28px; block-size: 28px; border-radius: var(--r-pill); background: var(--sel); color: #000; font-weight: 650; }
+.who { display: grid; min-inline-size: 0; }
+.grants { display: grid; gap: var(--s-3); }
+.grant { display: flex; align-items: center; gap: var(--s-3); color: var(--text-soft); }
+.grant svg { color: var(--add); flex: none; }
+.meta { display: flex; flex-wrap: wrap; gap: var(--s-5); }
+.actions { display: flex; justify-content: flex-end; gap: var(--s-3); }
+@media (max-width: 719px) { .page { padding: var(--s-7) var(--s-5); } }

@@ -1,0 +1,153 @@
+// Site side of the self-hosted server relay (docs/self-hosted-server.md).
+// Each connected server becomes a remote NativeGameAdapter whose operations
+// travel over that server's own outbound WebSocket. The browser never talks
+// to the server, and the site runs no game logic.
+import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
+import type { GameIdentity, GameServerAdapters, NativeGameAdapter } from "../shared/contracts.ts";
+import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
+import { CLOSE, parseHello, RELAY_LIMITS, validRemoteSeat, type Hello, type RelayOperation } from "./relay-protocol.ts";
+
+interface Connection {
+  server: string;
+  user: number;
+  peer: WebSocketPeer;
+  hello?: Hello;
+  greeted?: boolean;
+  adapter?: NativeGameAdapter;
+  pending: Map<number, { resolve(value: unknown): void; reject(error: Error): void }>;
+  next: number;
+  heard: number;
+  tokens: number;
+  refilled: number;
+}
+export interface ServerRelayOptions {
+  browser_session_qualified(identity: GameIdentity): boolean;
+  /** A server finished its hello; its games can resume. */
+  online?(server: string): void;
+  now?: () => number;
+  limits?: Partial<typeof RELAY_LIMITS>;
+}
+const failure = () => new Error("Self-hosted server unavailable");
+
+export function createServerRelay(ports: ApplicationPorts, options: ServerRelayOptions) {
+  const limits = { ...RELAY_LIMITS, ...options.limits };
+  const now = options.now ?? Date.now;
+  const connections = new Set<Connection>();
+  const online = new Map<string, Connection>();
+  let closed = false;
+  const drop = (connection: Connection) => {
+    connections.delete(connection);
+    if (online.get(connection.server) === connection) online.delete(connection.server);
+    for (const waiter of connection.pending.values()) waiter.reject(failure());
+    connection.pending.clear();
+  };
+  const heartbeat = setInterval(() => void (async () => {
+    for (const connection of [...connections]) {
+      if (now() - connection.heard > limits.silence_ms) { connection.peer.close(1001, "silent"); continue; }
+      // Removing a server revokes its key; an open connection learns it here.
+      if (connection.hello && !await ports.sql(() => ports.servers.exists(connection.server))) { connection.peer.close(CLOSE.revoked, "removed"); continue; }
+      connection.peer.send(JSON.stringify({ type: "ping" }));
+    }
+  })().catch(() => {}), limits.heartbeat_ms);
+  heartbeat.unref();
+
+  function request(connection: Connection, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+    if (!connection.peer.open || online.get(connection.server) !== connection) return Promise.reject(failure());
+    if (connection.pending.size >= limits.pending) return Promise.reject(failure());
+    signal.throwIfAborted();
+    const id = connection.next++;
+    return new Promise<unknown>((resolve, reject) => {
+      const abort = () => {
+        if (connection.pending.delete(id)) connection.peer.send(JSON.stringify({ type: "cancel", id }));
+        reject(failure());
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      const settle = <T>(done: (value: T) => void) => (value: T) => { signal.removeEventListener("abort", abort); connection.pending.delete(id); done(value); };
+      connection.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      if (!connection.peer.send(JSON.stringify({ type: "request", id, op, args }))) connection.pending.get(id)?.reject(failure());
+    });
+  }
+  function adapter(connection: Connection, hello: Hello): NativeGameAdapter {
+    const call = (op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal) => request(connection, op, args, signal);
+    return {
+      identity: hello.identity,
+      // The server reports whether its native lifecycle is the qualified one.
+      lifecycle_qualified: hello.lifecycle_qualified,
+      admit: async (deck, signal) => await call("admit", { deck }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
+      ensure: async (game, signal) => { await call("ensure", { game }, signal); },
+      status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
+      stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
+      proxy: async (game, proxied, signal) => await call("proxy", { game, request: proxied }, signal) as Awaited<ReturnType<NonNullable<NativeGameAdapter["proxy"]>>>,
+      humanBootstrap: async (game, signal) => {
+        const bytes = await call("bootstrap", { game }, signal);
+        if (typeof bytes !== "string") throw failure();
+        return bytes;
+      },
+      validateHumanBootstrap: (bytes, game) => validRemoteSeat(bytes, game, hello.human_origin),
+    };
+  }
+  function receive(connection: Connection, text: string) {
+    connection.heard = now();
+    // Token bucket: replies are bounded by pending requests, but nothing else
+    // may let one server spend the site's time.
+    connection.tokens = Math.min(limits.messages_per_second, connection.tokens + (connection.heard - connection.refilled) * limits.messages_per_second / 1000);
+    connection.refilled = connection.heard;
+    if (connection.tokens < 1) return connection.peer.close(CLOSE.limit, "rate");
+    connection.tokens--;
+    let message: { type?: unknown; id?: unknown; ok?: unknown; result?: unknown };
+    try { message = JSON.parse(text); } catch { return connection.peer.close(CLOSE.protocol, "json"); }
+    if (!connection.hello) {
+      if (connection.greeted) return message.type === "pong" ? undefined : connection.peer.close(CLOSE.protocol, "early");
+      connection.greeted = true;
+      const hello = parseHello(message);
+      if (!hello) return connection.peer.close(CLOSE.protocol, "hello");
+      return void ports.sql(() => { ports.servers.connected(connection.server, hello.server_version); return ports.servers.exists(connection.server); }).then(exists => {
+        if (!exists) return connection.peer.close(CLOSE.revoked, "removed");
+        if (!connection.peer.open) return;
+        const others = [...online.values()].filter(c => c.user === connection.user && c.server !== connection.server).length;
+        if (others >= limits.servers_per_owner) return connection.peer.close(CLOSE.limit, "servers");
+        // One connection per server: the newest replaces the older one.
+        const previous = online.get(connection.server);
+        connection.hello = hello; connection.adapter = adapter(connection, hello);
+        online.set(connection.server, connection);
+        if (previous) { previous.peer.close(CLOSE.replaced, "replaced"); drop(previous); }
+        options.online?.(connection.server);
+      }, () => connection.peer.close(1011, "unavailable"));
+    }
+    if (message.type === "pong") return;
+    if (message.type !== "response" || typeof message.id !== "number") return connection.peer.close(CLOSE.protocol, "message");
+    const waiter = connection.pending.get(message.id);
+    // A reply may legitimately arrive after the site cancelled its request.
+    if (!waiter) return;
+    if (message.ok === true) waiter.resolve(message.result); else waiter.reject(failure());
+  }
+  return {
+    /** The host checked Host, refused any Origin and verified the key. */
+    upgrade({ req, socket, head, principal }: ApplicationUpgrade) {
+      if (closed || connections.size >= limits.connections) return refuseUpgrade(socket, "503 Service Unavailable");
+      let connection: Connection | undefined;
+      const peer = acceptWebSocket(req, socket, head, limits.message_bytes, {
+        message: text => { if (connection) receive(connection, text); },
+        closed: () => { if (connection) drop(connection); },
+      });
+      if (!peer) return;
+      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.messages_per_second, refilled: now() };
+      connections.add(connection);
+      const helloTimer = setTimeout(() => { if (!connection!.hello) peer.close(CLOSE.protocol, "hello"); }, limits.hello_ms);
+      helloTimer.unref();
+    },
+    adapters: {
+      adapter: server => online.get(server)?.adapter,
+      browser_session_qualified: identity => options.browser_session_qualified(identity),
+    } satisfies GameServerAdapters,
+    online: (server: string) => online.has(server),
+    /** The server was removed; any connection it has open ends now. */
+    revoke(server: string) {
+      for (const connection of [...connections]) if (connection.server === server) { connection.peer.close(CLOSE.revoked, "removed"); drop(connection); }
+    },
+    close() {
+      closed = true; clearInterval(heartbeat);
+      for (const connection of [...connections]) { connection.peer.close(1001, "restart"); drop(connection); }
+    },
+  };
+}
