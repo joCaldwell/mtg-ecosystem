@@ -950,56 +950,6 @@ fn validate_target_bindings(
     Ok(())
 }
 
-/// CR 605.1a, 605.3b: a targetless nonloyalty activation that could add
-/// mana uses the immediate route unless it moves a card to or from a library.
-fn immediate_mana_program(program: &SpellProgram) -> bool {
-    if !program.targets.is_empty() {
-        return false;
-    }
-    let to_library = |destination: &kir::Destination| {
-        matches!(
-            destination,
-            kir::Destination::OwnerLibraryTop
-                | kir::Destination::OwnerLibraryBottom
-                | kir::Destination::OwnerLibraryBottomRandom
-                | kir::Destination::OwnerLibraryShuffled
-        )
-    };
-    let from_library = |what: &kir::SetExpr| {
-        matches!(
-            what,
-            kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Library { .. },
-                ..
-            }
-        )
-    };
-    let mut adds = false;
-    let mut moves_library_card = false;
-    for instruction in &program.instructions {
-        let Instruction::Kernel { node, .. } = instruction;
-        kir::visit_verbs(node, &mut |verb| match verb {
-            kir::Verb::AddMana { .. } => adds = true,
-            kir::Verb::Draw { .. }
-            | kir::Verb::Mill { .. }
-            | kir::Verb::ExileLibraryTop { .. }
-            | kir::Verb::PartitionLibraryTop {
-                destination: kir::LibraryPartitionDestination::Graveyard,
-                ..
-            } => moves_library_card = true,
-            kir::Verb::Search { search, .. } => {
-                moves_library_card |= search.from.is_library() || to_library(&search.to);
-            }
-            kir::Verb::Move { what, to } => {
-                moves_library_card |= from_library(what) || to_library(to);
-            }
-            kir::Verb::Play { what, .. } => moves_library_card |= from_library(what),
-            _ => {}
-        });
-    }
-    adds && !moves_library_card
-}
-
 fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if !a.cost.validate_terms(a.functioning_zone, false) {
         return cell("cost", "activation_terms");
@@ -1018,7 +968,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     {
         return cell("cost", "loyalty");
     }
-    if a.cost.loyalty().is_none() && a.programs().any(immediate_mana_program) {
+    if a.cost.loyalty().is_none() && a.programs().any(kir::immediate_mana_program) {
         return cell("activated", "mana_production_requires_immediate_resolution");
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
@@ -1387,142 +1337,6 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
                 d.entry_trigger_reads_x(a),
             )?;
         }
-    }
-    Ok(())
-}
-
-/// The mana row: a battlefield ability of a creature, artifact or land
-/// that adds mana, may also cost mana (CR 605.3a, 601.2g-h) or life
-/// (CR 119.4), and may perform admitted riders after adding mana
-/// ([`kir::mana_rider`]).
-/// CR 605.1a, 605.3: mana abilities do not use the stack.
-/// CR 106.1, 106.4, 106.7: the admitted productions.
-pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
-    let distinct = |colors: &[Color]| {
-        colors
-            .iter()
-            .enumerate()
-            .all(|(i, c)| !colors[..i].contains(c))
-    };
-    match production {
-        ManaProduction::Fixed { symbols } => !symbols.is_empty(),
-        ManaProduction::Repeated { symbols, .. } => !symbols.is_empty(),
-        ManaProduction::Bundles { options } => {
-            (2..=128).contains(&options.len())
-                && options.iter().enumerate().all(|(i, bundle)| {
-                    (1..=5).contains(&bundle.len())
-                        && bundle.windows(2).all(|pair| pair[0] <= pair[1])
-                        && !options[..i].contains(bundle)
-                })
-        }
-        ManaProduction::AnyColor
-        | ManaProduction::SourceChosenColor
-        | ManaProduction::CommanderColor
-        | ManaProduction::ChooseDevotion {}
-        | ManaProduction::LandsCouldProduce { .. } => true,
-        ManaProduction::Choose {
-            colors,
-            amount,
-            source_chosen: false,
-        } => colors.len() >= 2 && distinct(colors) && *amount >= Quantity::from(1),
-        // CR 105.1, 607.2d: the printed options and one chosen color, which
-        // is never colorless.
-        ManaProduction::Choose {
-            colors,
-            amount,
-            source_chosen: true,
-        } => {
-            !colors.is_empty()
-                && distinct(colors)
-                && !colors.contains(&Color::C)
-                && *amount == Quantity::from(1)
-        }
-        ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => false,
-    }
-}
-
-fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
-    let sacrifices_source = a.costs.has_source_object_cost(ChosenCostAction::Sacrifice);
-    if let Some(cost) = a.costs.chosen()
-        && (!matches!(
-            cost.action,
-            ChosenCostAction::Tap | ChosenCostAction::Sacrifice
-        ) || cost.action == ChosenCostAction::Sacrifice && cost.count != 1
-            || !matches!(
-                a.production,
-                ManaProduction::Fixed { .. } | ManaProduction::AnyColor
-            )
-            || a.costs.0.len() != 1 + usize::from(a.taps_source())
-            || cost.minimum_power.is_some()
-            || !a.hybrid_mana.is_empty()
-            || a.condition.is_some()
-            || a.restriction.is_some()
-            || a.spend_restriction.is_some()
-            || !a.riders.is_empty())
-    {
-        return cell("mana", "chosen-tap-cost");
-    }
-    if !matches!(
-        d.characteristics.kind,
-        CardKind::Creature | CardKind::Artifact | CardKind::Land
-    ) || !a.costs.validate_terms(FunctioningZone::Battlefield, true)
-        || !a.costs.has_mana_object_payment()
-        || a.spend_restriction.as_ref().is_some_and(|r| {
-            !r.valid_production()
-                || r.reads_creature_type_choice()
-                    && !d.static_abilities.iter().any(|a| {
-                        matches!(
-                            a.effect,
-                            StaticEffect::ChooseOnEntry {
-                                choice: kir::EntryChoiceSpec::CreatureType
-                            }
-                        )
-                    })
-        })
-        || !(mana_production_supported(&a.production) || kir::mana_replacement(a))
-        || a.production.reads_source_chosen()
-            && !d.static_abilities.iter().any(|a| {
-                matches!(&a.effect, StaticEffect::ChooseOnEntry { choice } if choice.is_color())
-            })
-    {
-        return cell("mana", name(&a.production));
-    }
-    // CR 608.2h: a departed source needs last-known information for
-    // riders and counter reads. A chosen color also needs the source at
-    // restore. Reuse the production checker at admission.
-    if sacrifices_source
-        && (!a.riders.is_empty()
-            || a.production.reads_source_chosen()
-            || kir::mana_ability_tiers(a).is_err())
-    {
-        return cell("mana", name(&a.production));
-    }
-    // CR 107.4e, 605.3a: each hybrid symbol names two distinct colors and is
-    // announced before the nested payment; a Phyrexian life alternative is
-    // not admitted on a mana ability.
-    if !a.hybrid_mana.iter().all(|symbol| {
-        matches!(symbol.colors, [HybridPayment::Mana(x), HybridPayment::Mana(y)]
-            if x != y && x != Color::C && y != Color::C)
-    }) || a.costs.mana().is_some_and(|m| {
-        *m == ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        }
-    }) && !a.hybrid_mana.is_empty()
-    {
-        return cell("mana", "hybrid");
-    }
-    if let Some(error) = a.riders.iter().find_map(|r| kir::mana_rider(r).err()) {
-        return cell("mana", format!("rider:{error}"));
-    }
-    // A mana cost would pay nested mana after the condition was read; no
-    // admitted conditioned mana ability needs that order.
-    if a.condition.as_ref().is_some_and(|c| {
-        kir::check_cond(kir::CondSite::Activation { source: true }, c).is_err()
-            || a.costs.mana().is_some()
-            || !a.hybrid_mana.is_empty()
-    }) {
-        return cell("mana", "condition");
     }
     Ok(())
 }
@@ -2363,7 +2177,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
 /// decision and resolution surfaces as abilities on printed permanents.
 pub(in crate::kir) fn activation_surfaces(d: &Definition) -> Result<(), String> {
     for a in &d.mana_abilities {
-        mana_ability(d, a)?;
+        kir::check_printed_mana(d, a)?;
     }
     u32::try_from(d.activated.len()).map_err(|_| "activated ability index limit")?;
     for a in &d.activated {
@@ -2731,7 +2545,9 @@ mod tests {
             "cell:activated:mana_production_requires_immediate_resolution"
         );
         // Changing the source zone to the library meets CR 605.1a's exception.
-        assert!(!immediate_mana_program(&make(kir::SelectionZone::Library)));
+        assert!(!kir::immediate_mana_program(&make(
+            kir::SelectionZone::Library
+        )));
     }
 
     #[test]
@@ -2747,7 +2563,7 @@ mod tests {
             riders: vec![],
             source_block: 0,
         };
-        assert_eq!(mana_ability(&d, &a), Ok(()));
+        assert_eq!(kir::check_printed_mana(&d, &a), Ok(()));
         a.costs = ActivationCost(vec![CostTerm::Object {
             cost: crate::ObjectCost::Chosen(crate::ChosenObjectCost {
                 action: ChosenCostAction::Tap,
@@ -2758,11 +2574,11 @@ mod tests {
             }),
         }]);
         assert_eq!(
-            mana_ability(&d, &a),
+            kir::check_printed_mana(&d, &a),
             Err("cell:mana:chosen-tap-cost".into())
         );
         a.restriction = None;
-        assert_eq!(mana_ability(&d, &a), Ok(()));
+        assert_eq!(kir::check_printed_mana(&d, &a), Ok(()));
     }
 
     /// Additional mana choices, payments and riders have earned Executes.

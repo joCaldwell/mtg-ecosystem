@@ -1,4 +1,4 @@
-// A card opened from anywhere on the deck screen (spec §5.4). It need not be in
+// A card opened from anywhere on the deck screen (contract §5). It need not be in
 // the deck: a proposed add, a card named in a memory and a search result open
 // the same way. Facts come from the best source at hand, in order: the deck's
 // own row, a proposal item naming it, then a lookup by name.

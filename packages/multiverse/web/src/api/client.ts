@@ -189,7 +189,7 @@ export const api = {
   acceptProposals: (deckId: number, proposals: Array<{ proposal_id: number; acknowledge_stale?: boolean }>, expected_revision: number, reason = "") =>
     request<{ state: DeckState; inbox: Inbox }>("POST", `/api/decks/${deckId}/proposals/rule`, { proposals, expected_revision, reason }),
 
-  // ---------- sharing (spec §18) ----------
+  // ---------- sharing (contract §18) ----------
   setSharing: (deckId: number, patch: { visibility?: Visibility; publish_decisions?: boolean }) =>
     request<StateResponse>("PATCH", `/api/decks/${deckId}/sharing`, patch),
   hideLogEntry: (deckId: number, logId: number, hidden: boolean) =>
@@ -253,7 +253,7 @@ export const api = {
   deleteTag: (deckId: number, tagId: number) =>
     request<StateResponse>("DELETE", `/api/decks/${deckId}/tags/${tagId}`),
 
-  // ---------- decisions (spec §8) ----------
+  // ---------- decisions (contract §8) ----------
   getInbox: () => request<Inbox>("GET", "/api/inbox"),
   proposalHistory: () => request<{ proposals: Proposal[]; document_edits: DocumentEdit[] }>("GET", "/api/proposal-history"),
   ruleItems: (deckId: number, itemIds: number[], outcome: Outcome, reason = "", options: { expected_revision?: number; acknowledge_stale?: boolean } = {}) =>
@@ -274,7 +274,7 @@ export const api = {
   undo: (deckId: number, logId: number) =>
     request<StateResponse & { skipped: string[] }>("POST", `/api/decks/${deckId}/log/${logId}/undo`),
 
-  // ---------- documents (spec §6) ----------
+  // ---------- documents (contract §6) ----------
   updateBrief: (deckId: number, patch: Partial<{ thesis: string; constraints_md: string }>) =>
     request<StateResponse>("PUT", `/api/decks/${deckId}/brief`, patch),
   setEngine: (deckId: number, name: string, description: string, pieces: Array<{ oracle_id: string }>) =>
@@ -284,20 +284,20 @@ export const api = {
   getProfile: () => request<{ profile: Profile }>("GET", "/api/profile"),
   setProfile: (bodyMd: string) => request<{ profile: Profile }>("PUT", "/api/profile", { body_md: bodyMd }),
 
-  // ---------- deck power (spec §5.7) ----------
+  // ---------- deck power (contract §5.7) ----------
   setPowerTarget: (deckId: number, target: PowerTargetInput | null) =>
     request<{ state: DeckState }>("PUT", `/api/decks/${deckId}/power/target`, { target }),
   assessPower: (deckId: number, assessment: PowerAssessmentInput) =>
     request<{ state: DeckState; assessment_id: number }>("POST", `/api/decks/${deckId}/power/assessments`, assessment),
 
-  // ---------- memories (spec §7.5) ----------
+  // ---------- memories (contract §7.5) ----------
   /** `before_id` with `before_revised_at` (the last row of the previous page) continues a listing. */
   listMemories: (q: { scope?: string; deck?: number; card?: string; q?: string; before_id?: number; before_revised_at?: string; basis?: "stated" | "inferred"; status?: string } = {}) => {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v));
     return request<MemoryList>("GET", `/api/memories?${params}`);
   },
-  /** The active memories a deck's card rows mark (spec §7.2): the deck's own
+  /** The active memories a deck's card rows mark (contract §7): the deck's own
    *  and the global ones, every page. The list endpoint caps a response at 100
    *  and has no "this deck or global" filter, so this asks for each scope and
    *  follows has_more. */
@@ -344,7 +344,7 @@ export const api = {
   revokeToken: (id: number) => request<{ ok: true }>("DELETE", `/api/settings/tokens/${id}`),
   refreshCards: () => request<Settings>("POST", "/api/cards/refresh"),
 
-  // ---------- Archidekt interop (spec §12) ----------
+  // ---------- Archidekt interop (contract §12) ----------
   exportDeck: (deckId: number, opts: ExportOptions = {}) => {
     const params = new URLSearchParams();
     if (opts.categories === false) params.set("categories", "off");

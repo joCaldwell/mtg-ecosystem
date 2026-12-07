@@ -1,4 +1,4 @@
-// A saved engine (spec §6.2): a named combo or plan, with its pieces checked
+// A saved engine (contract §6): a named combo or plan, with its pieces checked
 // against the list as it is now.
 
 import type { Ref } from "react";

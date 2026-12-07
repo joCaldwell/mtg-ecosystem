@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS cards (
 
 CREATE INDEX IF NOT EXISTS idx_cards_name ON cards(name);
 
--- Exact-resolution table (spec §4.3): full name plus each face name,
+-- Exact-resolution table (contract §4.3): full name plus each face name,
 -- normalized. Never used for fuzzy matching.
 CREATE TABLE IF NOT EXISTS card_names (
   name_norm TEXT NOT NULL,
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS decks (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  -- Spec §5.2 and §5.6: lifecycle controls editing. Only the owner changes it.
+  -- Spec §5.2 and §5: lifecycle controls editing. Only the owner changes it.
   -- Paper requires card proposals; Theorycrafted permits direct card edits;
   -- Legacy is read-only.
   category   TEXT NOT NULL DEFAULT 'theorycrafted'
@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS decks (
   -- searches are unfiltered; 0 is a real (colorless) identity.
   ci_mask    INTEGER,
   color_identity TEXT NOT NULL DEFAULT '',
-  -- Bumped once per applied membership change (spec §5.1).
+  -- Bumped once per applied membership change (contract §5.1).
   revision   INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -142,11 +142,11 @@ CREATE TABLE IF NOT EXISTS deck_cards (
   oracle_id TEXT NOT NULL REFERENCES cards(oracle_id),
   slot_id   INTEGER REFERENCES slots(id) ON DELETE SET NULL,
   role      TEXT NOT NULL DEFAULT 'card' CHECK (role IN ('card', 'commander', 'companion')),
-  -- The maybe list (spec §5.4): considered for the deck but not in the 100.
+  -- The maybe list (contract §5): considered for the deck but not in the 100.
   -- A flag rather than a role or a slot because it is orthogonal to both — a
   -- parked card keeps the slot it would fill and the tags describing it.
   maybe     INTEGER NOT NULL DEFAULT 0,
-  -- Why a card was shortlisted. Free text, linted on write (spec §10.5).
+  -- Why a card was shortlisted. Free text, linted on write (contract §10.5).
   maybe_note TEXT NOT NULL DEFAULT '',
   quantity  INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
   added_at  TEXT NOT NULL DEFAULT (datetime('now')),
@@ -156,7 +156,7 @@ CREATE TABLE IF NOT EXISTS deck_cards (
 CREATE INDEX IF NOT EXISTS idx_deck_cards_card ON deck_cards(oracle_id);
 
 -- slot_id is the primary purpose; additional purposes belong to the same
--- deck and survive parking, forks and membership undo (spec §5.4).
+-- deck and survive parking, forks and membership undo (contract §5).
 CREATE TABLE IF NOT EXISTS deck_card_secondary_slots (
   deck_id INTEGER NOT NULL,
   oracle_id TEXT NOT NULL,
@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS deck_card_tags (
   FOREIGN KEY (deck_id, oracle_id) REFERENCES deck_cards(deck_id, oracle_id) ON DELETE CASCADE
 );
 
--- The brief (spec §6): thesis and constraints freeform, engines structured.
+-- The brief (contract §6): thesis and constraints freeform, engines structured.
 CREATE TABLE IF NOT EXISTS briefs (
   deck_id        INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE,
   thesis         TEXT NOT NULL DEFAULT '',
@@ -212,14 +212,14 @@ CREATE TABLE IF NOT EXISTS engine_pieces (
   PRIMARY KEY (engine_id, oracle_id)
 );
 
--- The player profile (spec §6): one row, the owner's document.
+-- The player profile (contract §6): one row, the owner's document.
 CREATE TABLE IF NOT EXISTS profile (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
   body_md    TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Agent-proposed edits to either document (spec §6). deck_id is NULL for the
+-- Agent-proposed edits to either document (contract §6). deck_id is NULL for the
 -- profile. The owner sees a diff and rules on it.
 CREATE TABLE IF NOT EXISTS document_edits (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -272,7 +272,7 @@ CREATE TABLE IF NOT EXISTS proposal_items (
   oracle_id   TEXT NOT NULL REFERENCES cards(oracle_id),
   slot_id     INTEGER,
   secondary_slot_ids_json TEXT,
-  -- Spec §8.1: an accepted cut moves the card to the maybe list instead of
+  -- Spec §8: an accepted cut moves the card to the maybe list instead of
   -- out of the deck. Only ever set on a cut.
   to_maybe    INTEGER NOT NULL DEFAULT 0 CHECK (to_maybe IN (0, 1)),
   reason      TEXT NOT NULL,
@@ -281,10 +281,10 @@ CREATE TABLE IF NOT EXISTS proposal_items (
   resolved_at TEXT
 );
 
--- The rulings log (spec §8.2) is the version history. One row per act: a
+-- The rulings log (contract §8) is the version history. One row per act: a
 -- ruling on one or more proposal items, a direct edit, an import, an undo.
 -- The cards an act touched are in log_cards, so "what has been decided about
--- this card in this deck" (§8.3) is one indexed query whatever the act was.
+-- this card in this deck" (§8) is one indexed query whatever the act was.
 CREATE TABLE IF NOT EXISTS log (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   -- NULL only for rulings on profile edits, which belong to no deck.
@@ -295,14 +295,14 @@ CREATE TABLE IF NOT EXISTS log (
   -- What the act was, in one line. For rulings on document edits this names
   -- the edit; for imports and batch edits it summarizes the change.
   summary       TEXT NOT NULL DEFAULT '',
-  -- The owner's optional free-text reason for a ruling (spec §8.2).
+  -- The owner's optional free-text reason for a ruling (contract §8).
   ruling_reason TEXT NOT NULL DEFAULT '',
   proposal_id   INTEGER,
   document_edit_id INTEGER,
   author        TEXT NOT NULL,
   undo_of       INTEGER REFERENCES log(id),
   undone_by     INTEGER REFERENCES log(id),
-  -- Spec §8.4: unset until an agent has read this entry.
+  -- Spec §8: unset until an agent has read this entry.
   reviewed_at   TEXT,
   ts            TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -331,7 +331,7 @@ CREATE TABLE IF NOT EXISTS log_cards (
 CREATE INDEX IF NOT EXISTS idx_log_cards_card ON log_cards(deck_id, oracle_id);
 CREATE INDEX IF NOT EXISTS idx_log_cards_log ON log_cards(log_id);
 
--- Memories (spec §7). Rows, not files, so the app can attach one to a card
+-- Memories (contract §7). Rows, not files, so the app can attach one to a card
 -- or a deck and surface it without the agent going looking.
 CREATE TABLE IF NOT EXISTS memories (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -341,7 +341,7 @@ CREATE TABLE IF NOT EXISTS memories (
   basis         TEXT NOT NULL CHECK (basis IN ('stated', 'inferred')),
   author        TEXT NOT NULL,
   -- Set once the owner has written or edited this memory. An agent cannot
-  -- edit, supersede or retire it after that (spec §7.3).
+  -- edit, supersede or retire it after that (contract §7.3).
   owner_touched INTEGER NOT NULL DEFAULT 0,
   source_log_id INTEGER,
   deck_revision INTEGER,
@@ -379,7 +379,7 @@ CREATE TABLE IF NOT EXISTS playtest_observations (
   PRIMARY KEY(deck_id, request_id)
 );
 
--- Every agent write, approved or not (spec §11): the audit trail for writes
+-- Every agent write, approved or not (contract §11): the audit trail for writes
 -- that needed no approval.
 CREATE TABLE IF NOT EXISTS activity (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -496,7 +496,7 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
       CREATE INDEX idx_card_prices_currency ON card_prices(currency,store,cents);`);
   } },
   { version: 14, up(db) {
-    // Sharing (spec §18, v3 D8). SQLite refuses UNIQUE on ADD COLUMN
+    // Sharing (contract §18). SQLite refuses UNIQUE on ADD COLUMN
     // (https://www.sqlite.org/lang_altertable.html#alter_table_add_column),
     // so the slug's uniqueness is a unique index; NULLs never collide.
     // Added by presence, like the steps above, so a rerun is harmless.
@@ -508,11 +508,11 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
     // Lineage of a cross-owner fork, snapshotted so it outlives the parent (§18.4).
     for (const column of ["parent_owner_handle", "parent_slug", "parent_name"]) addColumn(db, "decks", column, "TEXT");
     addColumn(db, "log", "hidden", "INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1))");
-    // The art crop's credit (D10). NULL until the next refresh supplies it.
+    // The art crop's credit. NULL until the next refresh supplies it.
     addColumn(db, "cards", "artist", "TEXT");
   } },
   { version: 15, up(db) {
-    // D9/D19: change only the lifecycle value, never user prose or history.
+    // Change only the lifecycle value, never user prose or history.
     // Rebuild with foreign keys disabled by openDb; validate them before COMMIT.
     // https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
     const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='decks'").get() as { sql: string };
@@ -524,7 +524,7 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
     db.exec("DROP TABLE decks; ALTER TABLE decks_v15 RENAME TO decks");
     if (sequence) db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='decks'").run(sequence.seq);
     for (const index of indexes) db.exec(index.sql);
-    // /api/settings probes each table for a non-sample agent write (§11.3);
+    // /api/settings probes each table for a non-sample agent write (§11);
     // the activity feed filters and lists actors per user before paginating.
     db.exec(`CREATE INDEX IF NOT EXISTS idx_activity_user_actor ON activity(user_id, actor_label, id);
       CREATE INDEX IF NOT EXISTS idx_memories_agent ON memories(user_id, author_label) WHERE author_via = 'agent';
@@ -600,7 +600,7 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
   } },
 
   { version: 20, up(db) {
-    // D19: replacing a playtest that no longer reads keeps its exact bytes
+    // Replacing a playtest that no longer reads keeps its exact bytes
     // here. Account export and deletion find the owner through user_id.
     db.exec(`CREATE TABLE IF NOT EXISTS playtest_unreadable (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -649,7 +649,7 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
 ];
 
 // A playtest's undo history is kept as steps instead of whole frames
-// (src/playtest/history.ts). D19: a table that no longer reads, which the
+// (src/playtest/history.ts). A table that no longer reads, which the
 // build before could not read either, keeps its exact bytes in
 // playtest_unreadable instead of being converted.
 export function playtestHistorySteps(db: Database) {

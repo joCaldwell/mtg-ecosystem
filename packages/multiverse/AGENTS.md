@@ -2,20 +2,20 @@
 
 Kind: Agent rules.
 
-This package owns the product, frontend build and process composition; read the
-root manual, [architecture](web/ARCHITECTURE.md) and [design](web/DESIGN.md) before
-changing browser code. [Application boundaries](web/ARCHITECTURE.md#application-boundaries)
-define the public backend/game dependencies and [game launch](web/ARCHITECTURE.md#game-launch)
-its gates; `../game` owns game implementation, composed here through public exports.
+Read [ARCHITECTURE.md](web/ARCHITECTURE.md) and [DESIGN.md](web/DESIGN.md) before editing browser code.
 
-- Reuse the existing Actor/account system, storage paths, DECKBUILDER settings,
-  credentials, MCP and public URLs. Browser requests go only through `web/src/api`.
-- No private cross-package imports, copied display, inferred legality or card facts.
-- Keep lazy loading, native modal containment, IME safety, text scaling, route
-  focus and responsive access; preserve drafts/selection across remote updates,
-  inspection and resizing.
+## Native admission configuration
 
-The [README](README.md) owns setup and checks; no product command starts Cargo or
-exports native schemas. Browser checks use
-[disposable actor-scoped fixtures](../deck-builder/browser-checks/README.md), never
-hosted/owner data.
+Opt-in native admission requires all five variables: `MULTIVERSE_NATIVE_EXECUTABLE`, `MULTIVERSE_NATIVE_CATALOG_SHA256`, `MULTIVERSE_NATIVE_PROFILE`, `MULTIVERSE_NATIVE_ENGINE_BUILD_ID` and `MULTIVERSE_NATIVE_SERVER_BUILD_ID`. The lifecycle bridge also requires `MULTIVERSE_NATIVE_LIFECYCLE_DIRECTORY` and `MULTIVERSE_NATIVE_HUMAN_ORIGIN`. Partial configuration refuses startup; absent configuration reports unavailable.
+
+## Verification
+
+Run from repo root with pinned Node (`sh scripts/engine-env.sh`):
+
+```sh
+sh scripts/engine-env.sh npm --prefix packages/multiverse run check --workspaces=false
+sh scripts/engine-env.sh npm --prefix packages/multiverse run build:web --workspaces=false
+sh scripts/engine-env.sh node packages/multiverse/scripts/check-public-bundle.mjs
+```
+
+Initial public JS must stay under 110,000 gzip bytes.

@@ -21,7 +21,7 @@ function clause(r: CardDecision): string {
   }
 }
 
-/** One decision about one card, for the card's panel and the review context (spec §8.3). */
+/** One decision about one card, for the card's panel and the review context (contract §8). */
 export function CardDecisionRow({ decision }: { decision: CardDecision }) {
   return (
     <div className={styles.row}>

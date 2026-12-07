@@ -5,7 +5,7 @@ import { Box, ErrorNote, Row, Stack, Text } from "../../ui/index.ts";
 import { CardLine } from "./CardLine.tsx";
 import styles from "./ImportPreview.module.css";
 
-// The preview is the approval step (spec §12). Problem lines lead the changes
+// The preview is the approval step (contract §12). Problem lines lead the changes
 // so omissions can be checked first, followed by cuts in the cut colour.
 // Names that did not resolve are never guessed.
 export function ImportPreview({ diff }: { diff: ImportDiff }) {

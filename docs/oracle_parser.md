@@ -2,233 +2,27 @@
 
 Kind: Contract.
 
-The hand-written TypeScript parser at `packages/oracle-parser` owns normalization,
-syntax AST and printed evidence. This guide owns parser syntax, archive
-contracts and ingestion. The [package manual](../packages/oracle-parser/AGENTS.md)
-owns local development constraints and commands. Rust owns semantic analysis,
-lowering and executable Card IR.
-[System architecture](../README.md#system-architecture) · [Engine architecture](game-engine-architecture.md)
-
 ## Pipeline and public API
 
-```text
-Oracle text → normalize → ability blocks → lex → parse → typed AST
-```
-
-`parseOracleText(text, cardName?, context?)` returns the discriminated
-`ParseCardResult` in [ast.ts](../packages/oracle-parser/src/ast.ts) (no separate
-JSON Schema). Successful cards have aggregate `abilities`; failures have only
-per-block `lines`, keeping successful blocks and diagnostics. `lines[].text` is
-normalized, not an original source span. `ok: true` means supported productions
-consumed every block; it is not semantic certification, and unknown syntax never
-becomes raw executable text.
-
-`normalizeOracleTextTracked` returns the same physical lines, with their UTF-8
-byte ranges and a sparse edit map from decoded Oracle text to normalized lines
-joined by LF. Copies are implicit. Edits identify punctuation, whitespace and
-reminder removal, self-names, pronouns, and literal names. Removed reminders keep
-their original ranges. `projectNormalizedRange` returns original ranges and
-generated quote anchors. `mapToOriginal` returns the enclosing original range.
-Reserved characters, invalid Unicode, and rewrites the edit map cannot represent
-return the legacy lines with an explicit unmappable reason.
-
-`parseOracleTextWithPrintedEvidence` returns the archive-context parse result
-and an inert face sidecar. [The wire schema](../packages/oracle-parser/src/printed/schema.ts)
-keeps physical token order and grammar indices, committed production spans,
-folded clause ranges, and lexical facts. Target indices count introductions
-within the enclosing ability. Removed reminders have original byte ranges
-and may supply original-only citations. Hulls locate containers: a hull's
-span is exactly the union of its child extents and the attributed clause
-runs it lists in `clauses`, disjoint from child extents, so Rust recomputes it. Unlocated nodes flag missing proof. Aliases point to the same printed
-operand when coordination shares one subject, duration, or destination.
-
-Implicit evidence identifies an unstated singular target
-(`implied-singular-target`), an omitted imperative actor
-(`imperative-controller`), or an inferred zone (`default-zone`).
-An omitted actor after a printed "you" in the same sentence, and each member
-of a "you may" group, aliases that printed "you". When the AST drops that
-printed subject (Cruel Ultimatum), the elided actor falls back to
-`implicit: imperative-controller`.
-Printed pronouns, zone names, and amounts retain their own token spans.
-When a later clause changes a recorded node, the parser folds that clause's
-tokens into the claim. At finalization the capture compares the node's own
-keys, scalar values and primitive array elements with its last recorded snapshot. An uncovered change
-increments the mutation audit count and leaves only a hull of child or
-folded spans, or an unlocated node when those spans are absent.
-
-Wire version 1 omits `generatedQuotes`. Replay derives generated enclosure
-anchors from literal edits whose original slices are unquoted after
-punctuation canonicalization. A quoted slice must parse as one JSON string
-literal. A literal token's original range remains the
-whole edit hull. Lexical and parse failures retain their diagnostic and range.
-
-Each quoted grant has a located wrapper that includes both delimiters. Its
-ability body accounts for the interior tokens in grammar order, including
-punctuation, even when parsing rewrites a named token's self-reference. A
-comma or period moved past a closing delimiter by the lexer belongs to the
-enclosing production. Facts inside an ability quote belong to the innermost
-located node in that ability. A single grant shared by several AST branches
-has one printed enclosure. Other branches can alias the grant wrapper.
-
-Quoted terms keep their enclosing ability's scope. The replayed words
-`"legend rule"` are an operand of a legend-rule exemption, and
-`"bands with other"` names the keyword family in an ability removal. Both
-delimiters must be in the span or attributed clause that covers the term.
-The containing production must cover the complete clause around the quote,
-including `the … doesn't apply` or `all … abilities`. Facts inside the term
-retain their printed location and innermost containing owner.
-The lexer treats literal names as single tokens in recognized name slots.
-
-## Responsibilities and invariants
-
-- Normalize punctuation, reminder text and exact-case self-references, preserving
-  newlines; malformed parentheses remain errors. A complete-input `CardNameCatalog`
-  supplies card, face and token names; grammar rejects unknown or ambiguous names.
-- Lines ordinarily delimit abilities. Modal headers own all following bullet,
-  Spree `+` or weighted `{P}` lines; consume every option or fail the block. An
-  instruction-only self-replacement paragraph joins its preceding spell block
-  (CR 614.15).
-- Lexing never drops unknown characters; a `null` parser result restores cursor
-  and elided-subject context through `Cursor.attempt`.
-- Diagnostics come from the original classifier attempts; farthest-failure token
-  locations are not original character offsets.
+- `ok: true` means printed text was consumed into typed AST nodes, not certified for rules execution.
+- Lexing never drops characters.
 
 ## Data contracts
 
-The [Scryfall adapter](../scripts/lib/scryfall.ts) validates consumed fields and
-preserves the rest. [Card objects](https://scryfall.com/docs/api/cards) and
-[bulk data](https://scryfall.com/docs/api/bulk-data) distinguish printing `id`
-from `oracle_id`; reversible faces carry Oracle identities. Missing/null Oracle
-text differs from present empty text. `oracle_cards` selects representative
-printings, not a complete set/printing index.
-
-Corpus calls pass each face's `typeLine` (so permanent text cannot pass as a
-one-shot spell), layout and complete `cardNames` catalog. The validator and archive
-retain source provenance. Product,
-backend and SDK contracts stay separate from this AST.
+- Scryfall printing `id` is distinct from `oracle_id`.
+- Null Oracle text is distinct from an empty string.
+- `packages/card-data/sets/` is generated output; never hand-edit or commit it.
 
 ### AST archive
 
-The [R7 writer](../scripts/archive-r7.ts) produces compact LF-terminated JSONL.
-Its schema-5 manifest declares `executable: false` and pins the corpus, paper
-evidence, parser source, rules, scope, printed contract, name catalog and
-capture counts. Its `baseline` pins the header and file hashes of the cached
-R6 grammar-batch-2 cut. Each R7 cut's compile-input fixture owns its input pins; the
-newest registered cut is the current one.
-
-Each row retains the complete Scryfall object, source index, Oracle identity
-and source hash. The writer emits rows in input order:
-
-- `excluded` records a scope or duplicate reason.
-- `parsed` records every face result and the hash of the array of face abilities.
-- `unsupported` records face results and diagnostics. Missing or null text is
-  explicit `missing-oracle-text`; empty text can parse successfully.
-
-Rows in scope append `printed` and `printedSha256`, the hash of the exact
-serialized evidence value. The ordered digest hashes one line per source row
-using `sourceIndex<TAB>oracleIdentity<TAB>printedSha256-or-excluded<LF>`.
-The name catalog digest hashes distinct original spellings in UTF-8 byte order,
-each followed by LF.
-
-`scripts/generate-rust-ast.ts` generates the AST, printed schema and vocabulary
-types used by Rust. The schema and vocabulary pins hash compact UTF-8 JSON
-descriptors with sorted declarations, fields, cases and vocabulary entries.
-The generator pin hashes the generator source bytes.
-[Rust printed evidence](game-engine-architecture.md#rust-printed-evidence)
-owns the intake checks.
-
-`PrintedCard::decode` and `PrintedFace::decode` read original JSON and locate
-omitted, null, unknown and malformed values with RFC 6901 pointers. They reject
-duplicate keys, enforce unsigned 32-bit wire integers and check tuple arity
-and range order. Rust's Serde field order can differ from the archive writer's
-order, so decoder round trips establish JSON value equality.
-
-[`archive-cut.py build`](game-engine-architecture.md#register-a-cut) runs the
-printed capture tests (`packages/oracle-parser/test/printed-capture.test.ts`),
-then `scripts/archive-parser.ts` over the locked snapshots. The current compile
-manifest selects the Oracle and paper evidence pins. The current registration
-pins the predecessor.
-
-`--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the paths to
-the [locked](game-engine-development.md#storage-and-cleanup) sources. The writer
-verifies their bytes and publishes the candidate exclusively after the header
-and source snapshots are visible. A parser or printed generator identity
-change during generation prevents publication.
-
-D0 checks the predecessor's header and whole-file pins and streams its rows
-alongside the candidate. Both files must describe the same source records in
-order, with byte-identical exclusions. The candidate must carry canonical
-rows, matching source and AST hash preimages, compact ordered printed evidence,
-ordered digests, and summaries recounted from the candidate. The receipt's
-`changedRows` lists every in-scope byte change, including evidence-only changes.
-`--verify-candidate PATH` reruns D0 against the current registration.
-
-Fresh compile reproduces the registered archive from the locked sources and
-the baseline tuple in its header. Rust checks the reproduced header, file
-digest and row population before publishing the compile bundle.
-
-For registered R7 capture comparisons,
-`python3 scripts/check-printed-regressions.py BASELINE CANDIDATE PREVIOUS`
-reports changes at the same AST paths. It rejects lost token coverage,
-downgrades from recorded, alias or implicit evidence, and blocks that stop
-reading. Newly read or reparsed blocks are listed separately, and alias
-coverage follows the canonical occurrence.
-
-### Executable output boundary
-
-Rust owns Card IR schema 1 and its validation; archive schemas are independent.
-`mtg-sim catalog build-ir ARCHIVE --out DIR` publishes whole-archive bulk IR
-([bulk admission](game-engine-architecture.md#profiles-and-admission)); per-set output
-would need complete set membership. Generated `packages/card-data/sets/` is never
-hand-edited or committed; engine catalogs remain small reviewed source fixtures.
+- Archive manifests declare `executable: false`.
+- In-scope rows carry `printedSha256` over exact serialized printed evidence.
 
 ## Ingestion
 
-These root scripts are independent of the deck-builder's ingestion and database.
-`npm run ingest` requests the Scryfall bulk manifest with descriptive User-Agent
-and Accept headers, selects `oracle_cards` and caches `.scryfall-cache/oracle-cards.json`.
-A cache younger than 24 hours is reused only after complete validation. Downloads
-stream to a unique adjacent temporary file and publish by rename after
-validation; any failure keeps the prior corpus.
-
-The reader supports gzip JSONL manifests and historical JSON arrays without
-reserializing fields or numeric spellings; invalid UTF-8, truncated gzip or
-multiple records per line reject.
-
-Validation and archive default to the frozen paper evidence in the input store.
-Scope
-`paper-printing-evidence-non-silver-non-acorn-v2` requires an eligible nonsilver,
-nonacorn paper printing of each Oracle identity; a representative's `digital`
-flag alone does not exclude it, and no Un-set is classified wholesale. Token,
-double-faced token, emblem, art-series, planar, vanguard and scheme layouts are
-excluded and counted separately; all other unsupported cards are failures. Empty
-text is valid; missing/null face text fails.
-
-Rebuild the locked paper evidence, or supply a newly locked `default_cards`
-JSONL file and its bulk manifest as explicit positional inputs:
-
 ```sh
+sh scripts/engine-env.sh npm run ingest
 sh scripts/engine-env.sh node scripts/build-paper-evidence.ts --locked NEW-evidence.json
-```
-
-The builder refuses an existing output, records one eligible printing per
-identity and hashes the complete download. Missing evidence is an error, never a
-smaller-denominator fallback.
-
-## Development and verification
-
-The [package manual](../packages/oracle-parser/AGENTS.md#focused-workflow) owns
-setup and the gate. Corpus coverage is a separate root check, run only when
-relevant:
-
-```sh
+python3 scripts/check-printed-regressions.py BASELINE CANDIDATE PREVIOUS
 sh scripts/engine-env.sh npm run validate
-sh scripts/engine-env.sh npm run validate -- --json
 ```
-
-Validation never refreshes inputs. Reports bind exact corpus, evidence, scope,
-Git revision and parser source hash (including dirty changes). Compare only
-matching, unchanged corpus/scope and review changed ASTs; reduced coverage may
-correct false successes. Before reusing a report, compare its parser source hash to `sourceIdentity()`
-in `scripts/validate-parser.ts`. R7 generation includes the archive writer in
-its parser source hash.

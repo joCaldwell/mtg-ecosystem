@@ -1,4 +1,4 @@
-// What ReadOnlyDeck draws (spec §18.5, §11.2), built from either source: a
+// What ReadOnlyDeck draws (contract §18.5, §11), built from either source: a
 // shared deck's PublicDeckState for a viewer, or the owner's own DeckState on
 // a phone. One shape, so the public page and the phone view are the same
 // component rather than two copies.
@@ -75,7 +75,7 @@ export function fromOwner(state: DeckState): ReadOnlyDeckModel {
   };
 }
 
-/** "Scryfall · TCGplayer · USD · 2026-10-25": where a price estimate comes from (D18). */
+/** "Scryfall · TCGplayer · USD · 2026-10-25": where a price estimate comes from. */
 export function priceSource(price: ReadOnlyDeckModel["price"]): string {
   const store = price.store === "tcgplayer" ? "TCGplayer" : price.store === "cardmarket" ? "Cardmarket" : price.store;
   return [price.source, store, price.currency, price.as_of?.slice(0, 10)].filter(Boolean).join(" · ");

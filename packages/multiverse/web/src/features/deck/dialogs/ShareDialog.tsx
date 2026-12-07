@@ -1,4 +1,4 @@
-// Who can read this deck (spec §18.2). Only the owner chooses, here; no
+// Who can read this deck (contract §18.2). Only the owner chooses, here; no
 // agent can. The selected control is the visibility state; a link appears
 // once the deck has one.
 

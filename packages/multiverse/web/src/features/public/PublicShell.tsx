@@ -1,4 +1,4 @@
-// The frame of a shared page (spec §18.5): no sidebar, no inbox. A top bar
+// The frame of a shared page (contract §18.5): no sidebar, no inbox. A top bar
 // with the app's name and the way into your own decks or to sign in.
 
 import type { ReactNode } from "react";

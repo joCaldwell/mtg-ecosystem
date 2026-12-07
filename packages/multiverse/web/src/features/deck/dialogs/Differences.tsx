@@ -1,4 +1,4 @@
-// What separates two decks' lists (spec §5.3): shown for one of the owner's
+// What separates two decks' lists (contract §5.3): shown for one of the owner's
 // decks against another, and for a shared deck against one of the viewer's.
 
 import type { DeckComparison } from "../../../api/client.ts";

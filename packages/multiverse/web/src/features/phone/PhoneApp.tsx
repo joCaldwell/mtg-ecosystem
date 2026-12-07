@@ -12,7 +12,7 @@ import styles from "./LargerScreen.module.css";
 const HomePage = lazy(() => import("../home/index.ts").then(module => ({ default: module.HomePage })));
 const PlayPage = lazy(() => import("../play/index.ts").then(module => ({ default: module.PlayPage })));
 
-/** The signed-in app below 720 px (spec §11.2): read and rule. Only the
+/** The signed-in app below 720 px (contract §11): read and rule. Only the
  *  desktop-only screens say "Open on a larger screen"; an address that is
  *  nothing says so, as it does on desktop. */
 export function PhoneApp({ route }: { route: Route }) {

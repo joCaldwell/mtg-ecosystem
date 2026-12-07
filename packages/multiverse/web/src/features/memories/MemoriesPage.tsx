@@ -10,10 +10,10 @@ import styles from "./MemoriesPage.module.css";
 type ScopeFilter = "all" | "global" | number;
 type BasisFilter = "any" | "stated" | "inferred";
 
-/** Every memory (spec §7.4, §7.5): browse by scope, basis and status, search, correct, retire. */
+/** Every memory (contract §7, §7.5): browse by scope, basis and status, search, correct, retire. */
 export function MemoriesPage() {
   const voice = useVoice();
-  // Keyset paging (§11.3): each earlier page is remembered by the row it
+  // Keyset paging (§11): each earlier page is remembered by the row it
   // started after, so writes between loads never shift rows.
   const [cursors, setCursors] = useState<{ before_id: number; before_revised_at: string }[]>([]);
   const cursor = cursors.at(-1);

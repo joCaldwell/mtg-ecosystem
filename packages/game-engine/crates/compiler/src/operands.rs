@@ -610,7 +610,6 @@ impl EventRoles {
         self.objects & (1 << role as u16) != 0
     }
 
-    #[cfg(test)]
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
         self.source_objects & (1 << role as u16) != 0
     }

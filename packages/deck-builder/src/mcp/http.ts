@@ -1,4 +1,4 @@
-// The agent endpoint (spec §10.1): MCP over Streamable HTTP, served by the
+// The agent endpoint (contract §10.1): MCP over Streamable HTTP, served by the
 // same process that owns the database and serves the UI.
 //
 // Built on the official TypeScript SDK's v2 line (@modelcontextprotocol/server),
@@ -47,7 +47,7 @@ export interface AgentEndpointOptions {
   onChange?: (userId: number, change: Change) => void;
 }
 
-// Who is calling, for attribution only (spec §1, rule 5) — it grants nothing.
+// Who is calling, for attribution only (contract §1, rule 5) — it grants nothing.
 // A name in the URL (/mcp/claude-code) is the owner's own label for a client
 // and wins; otherwise the client's self-reported name; otherwise its
 // User-Agent product; otherwise "agent".
@@ -72,8 +72,7 @@ function respond(res: ServerResponse, status: number, message: string, headers: 
 }
 
 export function createAgentEndpoint(db: Database, opts: AgentEndpointOptions) {
-  // Which protocol era each client speaks, logged once per client: the
-  // question spec §15 leaves to be answered by what actually connects.
+  // Which protocol era each client speaks, logged once per client.
   const mode = opts.mode ?? getMode();
   const seen = new Set<string>();
   const handler = createMcpHandler(
@@ -184,7 +183,7 @@ export function createAgentEndpoint(db: Database, opts: AgentEndpointOptions) {
       if (tool === "search_cards" || tool === "search_memories") opts.rateLimit?.("search", `mcp:${authenticated.user_id}`);
       if (tool === "compare_decks" || tool === "compare_deck_sources") opts.rateLimit?.("compare", `mcp:${authenticated.user_id}`);
     } catch (e) { if (e instanceof RateLimitError) return respond(res,429,e.message,{"Retry-After":String(e.retryAfter)}); throw e; }
-    // The sample's label marks demonstration data (§11.3); a client that
+    // The sample's label marks demonstration data (§11); a client that
     // claims it, by URL, token label or OAuth name, is attributed apart.
     const actor: Actor = { ...authenticated, label: name === SAMPLE_AGENT_LABEL ? `${name} (connected)` : name };
     logging.actor(actor);
