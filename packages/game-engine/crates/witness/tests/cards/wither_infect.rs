@@ -620,49 +620,58 @@ fn damage_counter_orders_follow_apnap_then_source_and_survive_replay() {
     }
 }
 
-#[test]
-fn wither_removes_loyalty_from_both_kinds_of_planeswalker() {
+fn jace_damage_game(spell: &str, raw: &str, animate: bool) -> Game {
     const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
     const COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
     const ENSOUL: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
-    for creature in [false, true] {
-        let mut game = Game::new(
-            damage_board(&[BLAST, JACE, COATING, ENSOUL])
-                .permanent_or_hand("Puncture Blast", 0, 0, true)
-                .permanent_or_hand("Jace Beleren", 1, 1, false)
-                .permanent_or_hand("Liquimetal Coating", 0, 0, false)
-                .permanent_or_hand("Ensoul Artifact", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .libraries("Forest", 3)
-                .prepare(),
+    let mut game = Game::new(
+        damage_board(&[raw, JACE, COATING, ENSOUL])
+            .permanent_or_hand(spell, 0, 0, true)
+            .permanent_or_hand("Jace Beleren", 1, 1, false)
+            .permanent_or_hand("Liquimetal Coating", 0, 0, false)
+            .permanent_or_hand("Ensoul Artifact", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .libraries("Forest", 3)
+            .prepare(),
+    );
+    let holder = Driver::object(&game, 1);
+    if animate {
+        let coating = Driver::object(&game, 2);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: coating,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
         );
+        Driver::pick_object(&mut game, holder);
+        settle(&mut game);
+        cast_at(
+            &mut game,
+            3,
+            TargetEntity::Object { object: holder },
+            &[4, 5],
+        );
+        settle(&mut game);
+    }
+    let characteristics = game.characteristics(holder).unwrap();
+    assert!(characteristics.has_type(mtg_contracts::CardKind::Planeswalker));
+    assert_eq!(
+        characteristics.has_type(mtg_contracts::CardKind::Creature),
+        animate
+    );
+    game
+}
+
+#[test]
+fn wither_removes_loyalty_from_both_kinds_of_planeswalker() {
+    for creature in [false, true] {
+        let mut game = jace_damage_game("Puncture Blast", BLAST, creature);
         let holder = Driver::object(&game, 1);
-        if creature {
-            let coating = Driver::object(&game, 2);
-            Driver::action(
-                &mut game,
-                Action::ActivateAbility {
-                    object: coating,
-                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
-                },
-            );
-            Driver::pick_object(&mut game, holder);
-            settle(&mut game);
-            cast_at(
-                &mut game,
-                3,
-                TargetEntity::Object { object: holder },
-                &[4, 5],
-            );
-            settle(&mut game);
-        }
-        let types = game.characteristics(holder).unwrap();
-        assert!(types.has_type(mtg_contracts::CardKind::Planeswalker));
-        assert_eq!(types.has_type(mtg_contracts::CardKind::Creature), creature);
         cast_at(
             &mut game,
             0,
@@ -680,6 +689,26 @@ fn wither_removes_loyalty_from_both_kinds_of_planeswalker() {
         );
         assert_recoverable((&game).into());
     }
+}
+
+/// CR 120.3c and 120.3e both apply to the same ordinary damage event.
+/// Reader test on a board constructed with Liquimetal Coating and Ensoul Artifact.
+#[test]
+fn ordinary_damage_removes_loyalty_and_marks_a_creature_planeswalker() {
+    const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+    let mut game = jace_damage_game("Lightning Bolt", BOLT, true);
+    let holder = Driver::object(&game, 1);
+    let before = game.current(holder).unwrap();
+    assert_eq!(before.counter_count(&CounterKind::Loyalty), 3.into());
+    assert_eq!(before.marked_damage, 0.into());
+
+    cast_at(&mut game, 0, TargetEntity::Object { object: holder }, &[6]);
+    let receipt = damage_receipt(&mut game, &[], &[]);
+    let after = game.current(holder).unwrap();
+    assert_eq!(after.counter_count(&CounterKind::Loyalty), 0.into());
+    assert_eq!(after.marked_damage, 3.into());
+    assert!(receipt.actual.damage.unwrap().placements.is_empty());
+    assert_recoverable((&game).into());
 }
 
 #[test]
