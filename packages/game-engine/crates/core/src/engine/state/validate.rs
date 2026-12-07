@@ -30,17 +30,22 @@ impl RulesTxn {
     /// No effect on main puts a card onto the battlefield transformed
     /// (CR 712.14a): a move keeps the moved card's face except a land
     /// played as its back face, a modal double-faced card's choice above.
+    #[inline]
     pub(crate) fn entered_face_admitted(&self, id: ObjectId) -> Result<bool, String> {
-        if id.face == CardFace::Front {
-            return Ok(true);
-        }
-        let root = self.definition(id.card)?;
-        Ok(matches!(
-            root.layout,
-            FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-        ) || root.transformed_cast_cost().is_some()
-            || self.token_face_admitted(id))
+        entered_face_admitted(self, id)
     }
+}
+
+fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
+    if id.face == CardFace::Front {
+        return Ok(true);
+    }
+    let root = txn.definition(id.card)?;
+    Ok(matches!(
+        root.layout,
+        FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
+    ) || root.transformed_cast_cost().is_some()
+        || txn.token_face_admitted(id))
 }
 
 fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
