@@ -42,17 +42,6 @@ impl RulesTxn {
         historical_creature_possible(self, printed)
     }
 
-    /// `historical_creature_possible` for one object: also a card with morph,
-    /// which may have been a face-down 2/2 creature when the history was
-    /// made (CR 708.2a, 708.8). Replay authenticates which it was.
-    #[inline]
-    pub(in crate::engine) fn object_creature_possible(
-        &self,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        object_creature_possible(self, object)
-    }
-
     /// `validate_characteristic_identity` for captured facts, whose transform
     /// count names the face they were captured with (CR 712.18).
     /// CR 122.1, 608.2h: retained counters feed last-known reads, so they
@@ -171,13 +160,6 @@ fn historical_creature_possible(txn: &RulesTxn, printed: &Characteristics) -> bo
                 && txn.continuous_change_vocabulary().any(|change| {
                     matches!(change, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature))
                 }))
-}
-
-fn object_creature_possible(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    Ok(
-        txn.historical_creature_possible(&txn.copiable_definition(object)?.characteristics)
-            || txn.definition(object.card)?.face_down.is_some(),
-    )
 }
 
 fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
