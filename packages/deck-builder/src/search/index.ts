@@ -35,7 +35,7 @@ const RESULT_COLUMNS =
 export interface SearchOptions {
   limit?: number;
   // Bitmask of the deck's color identity. When set, cards outside this
-  // identity are excluded before the query runs (spec §4.2).
+  // identity are excluded before the query runs (contract §4.2).
   colorIdentityMask?: number;
   // Deck context: enables slot:/tag: filters, and (unless disabled) applies
   // the deck's own color identity as the pre-filter.

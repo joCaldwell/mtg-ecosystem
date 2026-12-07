@@ -19,6 +19,7 @@ const SPHERE: &str = record!("09c96077-3804-4f12-a613-5bebc5e0413f");
 const SUBDUE: &str = record!("81bac4b8-277b-415a-9064-a80a68fd7051");
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 const PRESENCE: &str = record!("ab42398c-f0a1-4b94-ac5f-b8768e1b4e05");
+const MANTLE: &str = record!("0cc5aaa1-07bf-4872-ac72-303cef9fb143");
 
 fn lower(raw: &str) -> Definition {
     match mtg_witness::compile_pinned(raw) {
@@ -40,6 +41,7 @@ fn board() -> Board {
         SUBDUE,
         COUNTERSPELL,
         PRESENCE,
+        MANTLE,
     ] {
         catalog.definitions.push(lower(record));
     }
@@ -1351,5 +1353,151 @@ fn a_token_made_by_a_face_down_creator_restores_after_it_dies_face_down() {
         assert_elf_warrior(game);
         checkpoint(game);
     });
+    assert_recoverable((&game).into());
+}
+
+const HERMIT_ID: &str = "69d2e5f3-2f4d-4a36-bcd5-181164ecd894";
+
+/// Card 0 (Thelonite Hermit) is cast face down, card 1 (Dragon Mantle)
+/// enchants it, and its granted "{R}: This creature gets +1/+0 until end of
+/// turn." is put on the stack, paid with card 6. Forests 2-4 and 7-11,
+/// Mountains 5-6.
+fn face_down_hermit_activates_mantle(extra: impl FnOnce(Board) -> Board) -> (Game, ObjectId) {
+    let board = board()
+        .permanent_or_hand("Thelonite Hermit", 0, 0, true)
+        .permanent_or_hand("Dragon Mantle", 0, 0, true);
+    let board = lands(lands(lands(board, "Forest", 3), "Mountain", 2), "Forest", 5);
+    let mut game = Game::new(extra(board).libraries("Forest", 4).prepare());
+    let hermit = cast_face_down(&mut game);
+    Driver::cast(&mut game, CardId(1));
+    Driver::pick_object(&mut game, hermit);
+    Driver::pay(&mut game, &[5]);
+    settle_stack(&mut game);
+    let d = Driver::request(&mut game, u64::MAX);
+    let activate = d
+        .candidates
+        .iter()
+        .find_map(|c| match c {
+            Candidate::Action {
+                action: a @ Action::ActivateAbility { object, .. },
+            } if *object == hermit => Some(a.clone()),
+            _ => None,
+        })
+        .expect("the granted pump is offered");
+    Driver::action(&mut game, activate);
+    Driver::request(&mut game, u64::MAX);
+    Driver::pay(&mut game, &[6]);
+    assert_eq!(game.state.rules.stack.len(), 1);
+    assert!(game.current(hermit).unwrap().face_down);
+    (game, hermit)
+}
+
+/// The Oracle id each seat's effect list gives as the source of every
+/// effect, in seat order.
+fn effect_source_ids(game: &Game) -> Vec<Vec<String>> {
+    (0..4)
+        .map(|seat| {
+            view(game, seat)
+                .view
+                .effects
+                .iter()
+                .map(|effect| {
+                    let row = serde_json::to_value(effect).unwrap();
+                    row["origin"]["oracle_id"].as_str().unwrap().to_owned()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Save and restore, then carry on from the restored game, after checking
+/// that every seat sees the same game in both.
+fn save_and_restore(game: Game) -> Game {
+    checkpoint(&game);
+    let restored = restore(&game);
+    for seat in 0..4 {
+        assert_eq!(view(&restored, seat), view(&game, seat), "seat {seat}");
+    }
+    restored
+}
+
+#[test]
+fn an_effect_names_its_face_down_source_only_once_it_turns_face_up() {
+    let (game, hermit) = face_down_hermit_activates_mantle(|b| b);
+    // The ability on the stack: no opponent's view names its source.
+    assert_creator_hidden(&game, "Thelonite Hermit", HERMIT_ID);
+    let mut game = save_and_restore(game);
+    settle_stack(&mut game);
+    Driver::request(&mut game, u64::MAX);
+
+    // CR 708.2a, 708.5: the effect is in place and its source is still face
+    // down. Every seat's view gives the stack view's answer, no card, and
+    // no opponent's view names the Hermit anywhere.
+    assert!(game.current(hermit).unwrap().face_down);
+    assert_eq!(effect_source_ids(&game), vec![vec![String::new()]; 4]);
+    assert_creator_hidden(&game, "Thelonite Hermit", HERMIT_ID);
+    let mut game = save_and_restore(game);
+    assert_eq!(effect_source_ids(&game), vec![vec![String::new()]; 4]);
+
+    // Turned face up while the effect lasts, the Hermit is named to every
+    // seat, through its own trigger's resolution.
+    Driver::action(&mut game, Action::TurnFaceUp { object: hermit });
+    Driver::pay(&mut game, &[7, 8, 9, 10, 11]);
+    Driver::request(&mut game, u64::MAX);
+    assert!(!game.current(hermit).unwrap().face_down);
+    assert_eq!(
+        effect_source_ids(&game),
+        vec![vec![HERMIT_ID.to_owned()]; 4]
+    );
+    let mut game = save_and_restore(game);
+    settle_stack(&mut game);
+    Driver::request(&mut game, u64::MAX);
+    assert_eq!(tokens(&game, &["Saproling"]).len(), 4);
+    assert_eq!(
+        effect_source_ids(&game),
+        vec![vec![HERMIT_ID.to_owned()]; 4]
+    );
+    let game = save_and_restore(game);
+    assert_recoverable((&game).into());
+}
+
+#[test]
+fn an_effect_from_a_face_down_source_is_revealed_only_as_the_source_leaves_face_down() {
+    let (mut game, hermit) = face_down_hermit_activates_mantle(|b| {
+        b.permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+    });
+    settle_stack(&mut game);
+    Driver::request(&mut game, u64::MAX);
+    assert_eq!(effect_source_ids(&game), vec![vec![String::new()]; 4]);
+    assert_creator_hidden(&game, "Thelonite Hermit", HERMIT_ID);
+    let mut game = save_and_restore(game);
+
+    // Lightning Bolt targets the face-down 3/2: on the stack, still hidden.
+    Driver::cast(&mut game, CardId(13));
+    Driver::pick_object(&mut game, hermit);
+    Driver::pay(&mut game, &[12]);
+    Driver::request(&mut game, u64::MAX);
+    assert_eq!(effect_source_ids(&game), vec![vec![String::new()]; 4]);
+    assert_creator_hidden(&game, "Thelonite Hermit", HERMIT_ID);
+    let mut game = save_and_restore(game);
+
+    // CR 708.9: it dies face down and is revealed, so the effect, which
+    // lasts until end of turn, now names it to every seat.
+    settle_stack(&mut game);
+    Driver::request(&mut game, u64::MAX);
+    assert!(
+        game.current(hermit).is_err(),
+        "the face-down Hermit has died"
+    );
+    assert_eq!(
+        effect_source_ids(&game),
+        vec![vec![HERMIT_ID.to_owned()]; 4]
+    );
+    let game = save_and_restore(game);
+    assert_eq!(
+        effect_source_ids(&game),
+        vec![vec![HERMIT_ID.to_owned()]; 4]
+    );
     assert_recoverable((&game).into());
 }

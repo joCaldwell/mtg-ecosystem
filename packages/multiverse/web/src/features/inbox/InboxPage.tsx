@@ -12,7 +12,7 @@ import { ProposalSummary } from "./ProposalSummary.tsx";
 import styles from "./InboxPage.module.css";
 
 /**
- * Everything waiting on the owner, across decks (spec §8.4, §11). Decide a
+ * Everything waiting on the owner, across decks (contract §8, §11). Decide a
  * whole proposal here or review individual changes among the cards in the deck.
  */
 export function InboxPage({ entryKey }: { entryKey?: string }) {

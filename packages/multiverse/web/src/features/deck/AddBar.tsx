@@ -1,4 +1,4 @@
-// Add a card, or search for one (spec §4). One input does both: a name that
+// Add a card, or search for one (contract §4). One input does both: a name that
 // resolves exactly is added; anything else is a query, and its results can be
 // added from the list. Nothing is guessed; "No card matches" is the answer
 // to a name that is not a card.

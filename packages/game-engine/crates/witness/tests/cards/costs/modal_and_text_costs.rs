@@ -33,6 +33,13 @@ const SCALES: &str = r7!("655a2b78-6a6c-4b9e-b7c0-48d3768978f5");
 const SENTINELS_EYES: &str = r7!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70");
 const VELOCITY: &str = r7!("2db4c197-982b-4c23-88e7-6ddf17378bb4");
 
+const SIGNET: &str = r7!("e018773f-95b3-49a3-9674-6f04ddef2092");
+const GATE: &str = r7!("e9f5feb2-2c1a-46ce-885a-4f378d7d10af");
+const WASTES: &str = r7!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4");
+const BIRCHLORE: &str = r7!("667c5676-7a18-4fa9-b965-b26797538e23");
+const AINOK: &str = r7!("7a5dae5f-29ab-4996-b236-c754de8769bc");
+const WILD_GROWTH: &str = r7!("706ae742-1807-44b7-a4fa-f2e26f61519a");
+
 fn frozen(raw: &str) -> Definition {
     match mtg_witness::compile(R7, raw) {
         mtg_compiler::CompileResult::Lowered { definition } => *definition,
@@ -268,6 +275,144 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
                 yard(1)
             })
         );
+    }
+}
+
+fn effort_funding_board(records: &[&str]) -> Board {
+    fixture(records)
+        .permanent_or_hand("Collective Effort", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Wastes", 0, 0, false)
+        .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
+        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+}
+
+#[test]
+fn escalate_can_pay_with_a_priced_mana_source() {
+    for (name, record, hybrid) in [
+        ("Azorius Signet", SIGNET, false),
+        ("Mystic Gate", GATE, true),
+    ] {
+        let mut g = Game::new(
+            effort_funding_board(&[EFFORT, WASTES, record])
+                .permanent_or_hand(name, 0, 0, false)
+                .libraries("Forest", 12)
+                .prepare(),
+        );
+        assert!(g.state.rules.players[0].mana.is_empty());
+        Driver::cast(&mut g, CardId(0));
+        choose_modes(&mut g, 5, &[1, 4, 5]);
+        let prey = Driver::object(&g, 4);
+        let target = Driver::request(&mut g, u64::MAX);
+        g.respond(
+            target.player,
+            target.id,
+            target.entity_targets(vec![
+                TargetEntity::Object { object: prey },
+                TargetEntity::Player {
+                    player: PlayerId(0),
+                },
+            ]),
+        )
+        .unwrap();
+        assert_paid_modes_decline_advice(&mut g);
+        produce(&mut g, 5);
+
+        if hybrid {
+            let source = Driver::object(&g, 5);
+            pick(
+                &mut g,
+                0,
+                Reason::ManaAbility { source },
+                &[Candidate::ManaAbility {
+                    ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
+                }],
+            );
+            pick(
+                &mut g,
+                0,
+                Reason::ManaCostChoices,
+                &[Candidate::HybridPayment {
+                    payment: HybridPayment::Mana(Color::W),
+                }],
+            );
+        }
+        assert_recoverable((&g).into());
+        Driver::pay(&mut g, &[if hybrid { 1 } else { 2 }]);
+        if hybrid {
+            let d = Driver::request(&mut g, u64::MAX);
+            assert!(matches!(d.reason, Reason::ManaColor { .. }));
+            answer_candidate(
+                &mut g,
+                &d,
+                Candidate::ManaBundle {
+                    symbols: vec![Color::W, Color::W],
+                },
+            );
+        }
+        assert_recoverable((&g).into());
+        let mut abandoned = g.fork();
+        Driver::pay(&mut abandoned, &[]);
+        expect(&mut abandoned, 0, Reason::Priority);
+        assert_eq!(zone(&abandoned, 0), Some(hand(0)));
+        for card in [1, 2, 3, 5] {
+            assert!(
+                !abandoned
+                    .current(Driver::object(&abandoned, card))
+                    .unwrap()
+                    .tapped
+            );
+        }
+        assert_recoverable((&abandoned).into());
+
+        Driver::pay(&mut g, &[if hybrid { 2 } else { 1 }]);
+        let payer = Driver::object(&g, 3);
+        pick(
+            &mut g,
+            0,
+            Reason::ChosenObjectCost {
+                action: mtg_contracts::ChosenCostAction::Tap,
+            },
+            &[Candidate::Object { object: payer }],
+        );
+        expect(&mut g, 0, Reason::Priority);
+        assert!(g.current(payer).unwrap().tapped);
+        assert_recoverable((&g).into());
+        settle(&mut g);
+        assert_eq!(zone(&g, 4), Some(yard(1)));
+    }
+}
+
+#[test]
+fn escalate_funding_offer_uses_public_faces_and_payment_sources() {
+    for with_signet in [false, true] {
+        for face in ["Ainok Survivalist", "Birchlore Rangers"] {
+            for private in ["Forest", "Wild Growth"] {
+                let board =
+                    effort_funding_board(&[EFFORT, WASTES, SIGNET, AINOK, BIRCHLORE, WILD_GROWTH])
+                        .permanent_or_hand(face, 0, 0, true)
+                        .permanent_or_hand(private, 1, 1, true);
+                let mut board = lands(board, "Forest", 3);
+                if with_signet {
+                    board = board.permanent_or_hand("Azorius Signet", 0, 0, false);
+                }
+                let mut g = Game::new(board.libraries("Forest", 12).prepare());
+                let card = Driver::object(&g, 5);
+                Driver::action(&mut g, Action::CastFaceDown { card });
+                Driver::pay(&mut g, &[7, 8, 9]);
+                settle(&mut g);
+                assert!(g.current(Driver::object(&g, 5)).unwrap().face_down);
+                assert!(
+                    g.state.rules.players[0]
+                        .mana
+                        .values()
+                        .all(|n| *n == Quantity::zero())
+                );
+
+                Driver::cast(&mut g, CardId(0));
+                choose_modes(&mut g, 1, if with_signet { &[1, 4, 5] } else { &[1, 4] });
+            }
+        }
     }
 }
 

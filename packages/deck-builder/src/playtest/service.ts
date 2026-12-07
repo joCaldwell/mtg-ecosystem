@@ -221,7 +221,7 @@ export function startPlaytest(
       } catch (error) {
         if (!(error instanceof ServiceError) || error.status !== 422)
           throw error;
-        // D19: a table that no longer reads is kept byte for byte before
+        // A table that no longer reads is kept byte for byte before
         // anything replaces it.
         db.prepare("INSERT INTO playtest_unreadable (deck_id, user_id, payload_json) VALUES (?, ?, ?)")
           .run(deckId, actor.user_id, existingRow.payload_json);

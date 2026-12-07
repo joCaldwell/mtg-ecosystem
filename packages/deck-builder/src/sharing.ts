@@ -1,4 +1,4 @@
-// Sharing (spec §18, v3 D8): who may read a deck through its link. The owner
+// Sharing (contract §18): who may read a deck through its link. The owner
 // decides, in the app: publishing is outward-facing, so no agent can do it.
 // What a viewer then sees is publicDeckState() in state.ts.
 
@@ -62,7 +62,7 @@ export function setVisibility(db: Database, actor: Actor, deckId: number, visibi
   });
 }
 
-/** Owner, in the app. Publishing the decisions log is off by default (D8). */
+/** Owner, in the app. Publishing the decisions log is off by default. */
 export function setPublishDecisions(db: Database, actor: Actor, deckId: number, publish: boolean): Sharing {
   requireDeckOwner(db, actor, deckId, "change what this deck publishes");
   requireUi(actor, "change what a deck publishes");

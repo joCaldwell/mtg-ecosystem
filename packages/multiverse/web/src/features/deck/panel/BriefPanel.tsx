@@ -1,4 +1,4 @@
-// The Brief tab (spec §6): the owner's document about what the deck is for.
+// The Brief tab (contract §6): the owner's document about what the deck is for.
 // Agents read it every session and can only propose edits to it, which show
 // up in place under the section they concern. Archived briefs are read-only.
 

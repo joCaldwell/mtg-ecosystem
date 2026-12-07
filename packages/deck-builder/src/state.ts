@@ -37,7 +37,7 @@ function readDeckState(db: Database, actor: Actor, deckId: number) {
 
 export type DeckState = ReturnType<typeof deckState>;
 
-// ---------- what a viewer sees (spec §18.3, plan §4 PublicDeckState) ----------
+// ---------- what a viewer sees (contract §18.3, plan §4 PublicDeckState) ----------
 
 /** Who did something, as a viewer may know it: never which agent. */
 export type PublicActor = "owner" | "agent";
@@ -55,7 +55,7 @@ export interface PublicDecision {
 /** What a published entry says, written by the app from the cards it moved.
  * The stored summary is free text that can quote a proposal or an agent
  * (a brief decision's "proposed because: …", an agent's edit summary), and
- * proposals are never shown (§18.1); only the owner's own reason is. */
+ * proposals are never shown (§18); only the owner's own reason is. */
 export function publicSummary(e: Pick<LogEntry, "kind" | "cards" | "document_edit_id">, editKind?: string | null): string {
   const names = (action: LogCard["action"]) => e.cards.filter(c => c.action === action).map(c => `${c.quantity > 1 ? `${c.quantity}× ` : ""}${c.card_name}`);
   const [adds, cuts, roles] = [names("add"), names("cut"), names("role")];
@@ -80,7 +80,7 @@ export function publicDeckState(db: Database, viewer: Actor | null, slug: string
   // projection below leaves this function.
   const reader: Actor = { user_id: row.user_id, via: "ui", label: "ui" };
   // Priced as the viewer would see any card: their own choice when signed in,
-  // else USD/lowest (plan §4, D18); counted with nothing pending.
+  // else USD/lowest; counted with nothing pending.
   const view = getDeck(db, reader, row.id, { pricesFor: viewer, withoutPending: true });
   const brief = getBrief(db, reader, row.id);
   const power = getPower(db, reader, row.id);

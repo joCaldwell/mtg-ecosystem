@@ -6,7 +6,7 @@ import { DecisionControls } from "../decisions/index.ts";
 import { changesSince, staleNote } from "../../domain/staleChanges.ts";
 import styles from "./ProposalDecision.module.css";
 
-/** Decide the whole selected proposal through the existing owner capability (§8.2). */
+/** Decide the whole selected proposal through the existing owner capability (§8). */
 export function ProposalDecision({ proposal, state, onDecided }: { proposal: Proposal; state: DeckState; onDecided: () => void }) {
   const inbox = useInbox();
   const { toast } = useToast();

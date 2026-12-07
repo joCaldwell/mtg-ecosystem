@@ -3,7 +3,7 @@ import { api, type Settings } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
 import { Box, Button, ErrorNote, Row, Spacer, Stack, Text } from "../../ui/index.ts";
 
-/** The card database and its prices, ingested from Scryfall's bulk files (spec §4.1, §4.4). */
+/** The card database and its prices, ingested from Scryfall's bulk files (contract §4.1, §4.4). */
 export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { cards: Settings["cards"]; jobs: Settings["jobs"]; onChanged: () => void; canRefresh?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

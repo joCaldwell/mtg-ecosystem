@@ -1,7 +1,7 @@
 import { memoRead } from "../read-context.ts";
 import { requireDeck } from "./service.ts";
 import type { Actor } from "../actor.ts";
-// Deterministic checks (spec §9): computed on request from the current list,
+// Deterministic checks (contract §9): computed on request from the current list,
 // never stored, never a model's arithmetic. Judgement about a deck is an
 // agent's work and reaches the app as proposals and memories, not here.
 

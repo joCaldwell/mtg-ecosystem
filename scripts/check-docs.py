@@ -11,12 +11,10 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 # Whole-repository ceilings include manuals, skills, examples and fenced code.
 # Consolidate within canonical owners before considering a deliberate policy change.
-MAX_FILES = 28
-MAX_WORDS = 32_500
-MAX_FILE_WORDS = 5_500
+MAX_FILES = 23
+MAX_WORDS = 10_000
+MAX_FILE_WORDS = 2_000
 CACHE_PATH = re.compile(r"(?<![\w./-])(?:\.{1,2}/)*generated/[\w.-]+")
-# The SDK's relative paths refer to its own separately governed outputs.
-SDK_GENERATED = "packages/game-server/sdk/README.md"
 
 
 def markdown_source(path):
@@ -50,11 +48,15 @@ def anchors(source):
     return result
 
 
-def inspect_docs(root):
+def list_docs(root):
     files = subprocess.check_output(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=root
     ).decode().split("\0")
-    docs = sorted({p for p in files if p.lower().endswith((".md", ".markdown", ".mdx")) and (root / p).is_file()})
+    return sorted({p for p in files if p.lower().endswith((".md", ".markdown", ".mdx")) and (root / p).is_file()})
+
+
+def inspect_docs(root):
+    docs = list_docs(root)
     errors = []
     if len(docs) > MAX_FILES:
         errors.append(f"{len(docs)} Markdown files exceed the {MAX_FILES}-file budget; consolidate existing owners")
@@ -71,10 +73,9 @@ def inspect_docs(root):
     evidence = 0
     for name in docs:
         path = root / name
-        if name != SDK_GENERATED:
-            for number, line in enumerate(path.read_text().splitlines(), 1):
-                if match := CACHE_PATH.search(line):
-                    errors.append(f"{name}:{number}: cite a reproduction command instead of {match[0]}")
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if match := CACHE_PATH.search(line):
+                errors.append(f"{name}:{number}: cite a reproduction command instead of {match[0]}")
         source = sources[path]
         links = list(re.finditer(r"\]\(<?([^\s)>]+)>?(?:\s+\"[^\"]*\")?\)", source))
         # Reference-style definitions have the same target semantics.
@@ -91,7 +92,7 @@ def inspect_docs(root):
                 errors.append(f"{name}: link escapes repository: {link[1]}")
                 continue
             if relative.parts and relative.parts[0] == "generated":
-                if not CACHE_PATH.search(link[1]) or name == SDK_GENERATED:
+                if not CACHE_PATH.search(link[1]):
                     errors.append(f"{name}: cite a reproduction command instead of {link[1]}")
                 continue
             if relative.parts and relative.parts[0] == ".scryfall-cache":
@@ -104,8 +105,33 @@ def inspect_docs(root):
     return errors, len(docs), total_words, checked, evidence
 
 
+KINDS = ("Goal", "Architecture", "Agent rules", "Runbook", "Contract", "Active plan")
+
+
+def inspect_kinds(root, docs):
+    """Each doc names its kind right after its title (AGENTS.md, Documentation).
+
+    An Active plan names the event that deletes it: plans and specs are deleted
+    once used (Josh, 2026-12-06). Skills (YAML front matter) are exempt.
+    """
+    errors = []
+    for name in docs:
+        lines = (root / name).read_text().splitlines()
+        if lines and lines[0].strip() == "---":
+            continue
+        body = [line.strip() for line in lines if line.strip()]
+        kind = body[1] if len(body) > 1 and body[0].startswith("#") else ""
+        match = re.match(r"Kind: (%s)\b" % "|".join(KINDS), kind)
+        if not match:
+            errors.append(f"{name}: second line must be 'Kind: <{' | '.join(KINDS)}>'")
+        elif match[1] == "Active plan" and "delete" not in kind.lower():
+            errors.append(f"{name}: an Active plan's kind line must name the event that deletes it")
+    return errors
+
+
 def main():
     errors, count, words, checked, evidence = inspect_docs(ROOT)
+    errors += inspect_kinds(ROOT, list_docs(ROOT))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

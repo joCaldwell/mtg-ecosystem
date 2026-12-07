@@ -1,4 +1,4 @@
-// The Review tab (spec §8): what is waiting on the owner, with the projected
+// The Review tab (contract §8): what is waiting on the owner, with the projected
 // deck above it. One proposal is open at a time, the one holding the review
 // cursor; the others are one line each and open when clicked or reached with
 // J/K. Decision happens here, in the list (review mode) and in the banner

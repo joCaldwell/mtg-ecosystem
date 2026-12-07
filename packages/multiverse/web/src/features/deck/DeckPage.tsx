@@ -73,7 +73,7 @@ function DeckScreen({ startInReview }: { startInReview: boolean }) {
       navigate({ page: "deck", deckId: state.deck.id }, { replace: true });
     }
   }, [ui.openDialog, state.deck.id]);
-  // Only this deck's and the global memories can mark its rows (spec §7.2).
+  // Only this deck's and the global memories can mark its rows (contract §7).
   const memories = useQuery(() => api.deckMemories(state.deck.id), [state.deck.id], { resources: ["memories"], deckId: state.deck.id });
   const view = useDeckView(memories.data ?? undefined);
   const review = useReview(view.units);

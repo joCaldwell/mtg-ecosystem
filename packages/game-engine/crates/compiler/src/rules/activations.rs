@@ -892,28 +892,7 @@ pub(crate) fn lower_mana_ability(
             "missing chosen counter removal for immediate mana",
         ));
     };
-    if !costs.taps_source() && costs.removed_counters().is_some() {
-        if costs.mana().is_some()
-            || !hybrid_mana.is_empty()
-            || sacrifices
-            || costs.life().is_some()
-            || restriction.is_none()
-            || !riders.is_empty()
-            || !matches!(&production, ManaProduction::Fixed { symbols } if !symbols.is_empty())
-        {
-            return Err(unsupported(
-                "mana",
-                "unsupported counter-removal mana shape",
-            ));
-        }
-    } else if !costs.has_mana_object_payment() || restriction.is_some() {
-        return Err(unsupported("mana", "unsupported mana cost/restriction"));
-    }
-    // A rider of a sacrificed source requires last-known information.
-    if sacrifices && !riders.is_empty() {
-        return Err(unsupported("mana", "rider on a sacrificed mana source"));
-    }
-    Ok(Some(ManaAbility {
+    let ability = ManaAbility {
         restriction,
         condition: None,
         costs,
@@ -922,7 +901,19 @@ pub(crate) fn lower_mana_ability(
         spend_restriction,
         riders,
         source_block: source_block(block)?,
-    }))
+    };
+    // The printed restriction is currently lowered only with a fixed
+    // counter payment without a tap symbol.
+    if !kir::immediate_mana_payment_supported(&ability)
+        || ability.restriction.is_some()
+            && (ability.costs.taps_source() || ability.costs.removed_counters().is_none())
+    {
+        return Err(unsupported("mana", "unsupported mana cost/restriction"));
+    }
+    if sacrifices && !ability.riders.is_empty() {
+        return Err(unsupported("mana", "rider on a sacrificed mana source"));
+    }
+    Ok(Some(ability))
 }
 
 #[cfg(test)]

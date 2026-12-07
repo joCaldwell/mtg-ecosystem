@@ -8,7 +8,10 @@ import { isQualifiedProductSession } from "@multiverse/game/session-qualificatio
 // chooses its frontend, page surface and process lifecycle; no second account DB.
 try {
   const native = nativeLifecycleFromEnvironment() ?? nativeAdmissionFromEnvironment();
-  const host = await createHost({ webDist: fileURLToPath(new URL("../web/dist/", import.meta.url)), isApplicationPath, application: gameApplication({ native, browser_session_qualified: isQualifiedProductSession(native?.identity) }) });
+  const host = await createHost({ webDist: fileURLToPath(new URL("../web/dist/", import.meta.url)), isApplicationPath, application: gameApplication({ native, browser_session_qualified: isQualifiedProductSession(native?.identity),
+    // Owners' self-hosted servers connect over the relay; a server's games
+    // launch only when its exact build is a qualified product session.
+    self_hosted: { browser_session_qualified: isQualifiedProductSession } }) });
   let stopping: Promise<void> | undefined;
   const stop = (failed = false) => {
     if (failed) process.exitCode = 1;

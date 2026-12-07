@@ -43,10 +43,10 @@ function wasProposal(e: ActivityEntry): boolean {
 }
 
 
-/** Every write an agent made (spec §11): the audit trail for what needed no approval. */
+/** Every write an agent made (contract §11): the audit trail for what needed no approval. */
 export function ActivityPanel() {
   const voice = useVoice();
-  // Keyset paging (§11.3): each earlier page is remembered by the id it
+  // Keyset paging (§11): each earlier page is remembered by the id it
   // started before, so writes between loads never shift rows.
   const [cursors, setCursors] = useState<number[]>([]);
   const [agent, setAgent] = useState<string | null>(null);

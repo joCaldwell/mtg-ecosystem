@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-// The activity feed (spec §11): every write an agent makes, approved or not.
+// The activity feed (contract §11): every write an agent makes, approved or not.
 // It is the audit trail for writes that needed no approval — memories,
 // filing, shortlists, draft edits — so "silent when written" never means
 // hidden.
@@ -76,7 +76,7 @@ export function recordActivity(
 
 export interface ActivityQuery {
   limit?: number;
-  /** Keyset cursor: only entries older than this id (§11.3). */
+  /** Keyset cursor: only entries older than this id (§11). */
   beforeId?: number;
   /** Only this agent label. Applied before the limit. */
   actorLabel?: string;
@@ -101,7 +101,7 @@ export function listActivity(db: Database, actor: Actor, q: ActivityQuery = {}):
   return rows.map(row => ({ ...row, actor_display: displayAuthor(db, { author_user_id: row.actor_user_id, author_via: row.actor_via, author_label: row.actor_label }) }));
 }
 
-/** The sidebar presence (§11.3): the latest write of a real agent, or null. */
+/** The sidebar presence (§11): the latest write of a real agent, or null. */
 export function latestActivity(db: Database, actor: Actor): ActivityEntry | null {
   return listActivity(db, actor, { limit: 1, excludeSample: true })[0] ?? null;
 }

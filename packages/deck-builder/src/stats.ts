@@ -1,5 +1,5 @@
 import type { Actor } from "./actor.ts";
-// Player statistics (spec §3, §10.3): what the owner builds, computed across
+// Player statistics (contract §10.3): what the owner builds, computed across
 // their Paper decks. "The owner has three Golgari decks" is a query, never a
 // memory — so the app answers it here, and the playbook forbids storing it.
 

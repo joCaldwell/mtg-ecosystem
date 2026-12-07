@@ -118,7 +118,7 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
 
 // ---------- the list's own context ----------
 // The list, its groups and rows read only this, so the same components draw a
-// shared deck (spec §18.5) and the phone view (§11.2) as well as the editor.
+// shared deck (contract §18.5) and the phone view (§11) as well as the editor.
 
 export function useDeck(): DeckStore {
   const store = useContext(DeckContext);

@@ -16,7 +16,7 @@ export interface DecisionControlsProps {
   showKeys?: boolean;
   acceptLabel?: string;
   rejectLabel?: string;
-  /** An optional reason field above the buttons, as on the phone (§11.2),
+  /** An optional reason field above the buttons, as on the phone (§11),
    *  sent with either decision: Accept passes it to onAccept and Reject
    *  decides at once through onReject. The reject key (`rejecting`) still opens
    *  the focused reason field, starting from this text. */
@@ -24,7 +24,7 @@ export interface DecisionControlsProps {
 }
 
 /**
- * Accept, or reject with an optional reason (spec §8.2). The reason is one
+ * Accept, or reject with an optional reason (contract §8). The reason is one
  * keystroke away and may be empty, because a reason that costs effort does not
  * get written.
  */
