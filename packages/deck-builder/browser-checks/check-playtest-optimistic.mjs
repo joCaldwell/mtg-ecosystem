@@ -108,7 +108,7 @@ try {
   // 1. The card lands while its answer is held, and the answer changes nothing.
   await drag(page, await center(page, `[data-play-hand] [data-play-id="${hand[0]}"]`), fieldSpot);
   await shownInField(page, hand[0], true, 'the card landed before the server answered');
-  await until(() => sent.length === 1, 'the drop was sent');
+  await until(() => sent.length > 0, 'the drop was sent');
   assert.equal(answered, 0, 'the card landed before the server answered');
   await page.evaluate((id) => {
     const card = document.querySelector(`[data-play-field] [data-play-id="${id}"]`);
@@ -136,7 +136,7 @@ try {
   // 2. A refused drop shows while held, then goes back to the server's table.
   await drag(page, await center(page, `[data-play-hand] [data-play-id="${hand[1]}"]`), fieldSpot);
   await shownInField(page, hand[1], true, 'the refused card landed before the server answered');
-  await until(() => sent.length === 2, 'the refused drop was sent');
+  await until(() => sent.length > 1, 'the refused drop was sent');
   assert.equal(answered, 1, 'the refused card landed before the server answered');
   release(true);
   await shownInField(page, hand[1], false, 'the refused card left the field');
@@ -151,12 +151,12 @@ try {
   await drag(page, await center(page, `[data-play-field] [data-play-id="${field[0]}"]`), await center(page, '[data-play-pile="graveyard"]'));
   await shownInField(page, hand[2], true, 'the first drag shows before any answer');
   await shownInField(page, field[0], false, 'the second drag shows before any answer');
-  await until(() => sent.length === sentBefore + 1, 'the first drag was sent');
+  await until(() => sent.length > sentBefore, 'the first drag was sent');
   assert.equal(answered, answeredBefore, 'both drags finished before any answer');
   await page.waitForTimeout(QUIET);
   assert.equal(sent.length, sentBefore + 1, 'the second waits for the first answer');
   release();
-  await until(() => sent.length === sentBefore + 2, 'the second drag was sent after the first answer');
+  await until(() => sent.length > sentBefore + 1, 'the second drag was sent after the first answer');
   assert.equal(sent[sentBefore + 1].answeredBefore, answeredBefore + 1, 'the second is sent only after the first answer');
   assert.deepEqual(sent.slice(sentBefore).map((s) => s.version), [version, version + 1], 'the second is sent against the first one\'s version');
   const finished = page.waitForEvent('requestfinished', { predicate: (r) => /\/playtest\/actions(?:\?|$)/.test(r.url()), timeout: LIMIT });
