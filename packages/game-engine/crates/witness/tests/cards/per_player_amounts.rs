@@ -343,7 +343,12 @@ fn hidetsugu(life: [i64; 4], damage: [i64; 4]) {
     );
     let hidetsugu = Driver::object(&g, 0);
     priority_to(&mut g, P2);
-    cast(&mut g, 1, &[TargetEntity::Object { object: hidetsugu }], &[2]);
+    cast(
+        &mut g,
+        1,
+        &[TargetEntity::Object { object: hidetsugu }],
+        &[2],
+    );
     resolve(&mut g);
     journal(&mut g);
     priority_to(&mut g, P2);
@@ -374,7 +379,10 @@ fn hidetsugu(life: [i64; 4], damage: [i64; 4]) {
             _ => None,
         })
         .collect();
-    assert_eq!(hits.iter().map(|(hit, _)| hit.clone()).collect::<Vec<_>>(), expected);
+    assert_eq!(
+        hits.iter().map(|(hit, _)| hit.clone()).collect::<Vec<_>>(),
+        expected
+    );
     let group = hits[0].1.clone();
     assert!(group.is_some() && hits.iter().all(|(_, each)| *each == group));
     // CR 120.3f: the lifelink gain is part of that damage event and equals
@@ -540,8 +548,9 @@ fn member_loop(json: &mut serde_json::Value) -> Option<&mut serde_json::Value> {
 /// CR 608.2c, 400.2, 402.3: synthetic edits of Acidic Soil's checked KIR.
 /// A member amount may read only the member: not a count of a hidden zone
 /// by characteristics (only a hand's size is public), not "you" beside the
-/// member, not a step result; and a member-reading hit goes only to the
-/// member or what it controls. The member's hand size stays accepted.
+/// member, not a step result; and once a hit reads the member, every hit
+/// goes only to the member or what it controls. The member's hand size
+/// stays accepted.
 #[test]
 fn member_amounts_outside_the_member_predicate_are_refused() {
     let base = serde_json::to_value(lowered(ACIDIC_SOIL)).unwrap();
@@ -552,16 +561,23 @@ fn member_amounts_outside_the_member_predicate_are_refused() {
             "zone": {"zone": "hand", "of": member}, "filter": filter}})
     };
     let lands = member_loop(&mut base.clone()).unwrap()["body"]["do"]["hits"][0]["amount"].clone();
-    let edited = |amount: Option<serde_json::Value>, to: Option<serde_json::Value>| {
+    let edited = |amount: Option<serde_json::Value>,
+                  to: Option<serde_json::Value>,
+                  fixed_to_you: bool| {
         let mut json = base.clone();
         let each = member_loop(&mut json).unwrap();
         assert_eq!(each["var"], 0);
-        let hit = &mut each["body"]["do"]["hits"][0];
+        let hits = &mut each["body"]["do"]["hits"];
         if let Some(amount) = amount {
-            hit["amount"] = amount;
+            hits[0]["amount"] = amount;
         }
         if let Some(to) = to {
-            hit["to"] = serde_json::json!([to]);
+            hits[0]["to"] = serde_json::json!([to]);
+        }
+        if fixed_to_you {
+            let hit = serde_json::json!({"to": [{"to": "ref", "who": you["who"]}],
+                "amount": {"amount": "fixed", "value": "2"}});
+            hits.as_array_mut().unwrap().push(hit);
         }
         let body: mtg_contracts::kir::Node = serde_json::from_value(each["body"].clone()).unwrap();
         let definition: Definition = serde_json::from_value(json).unwrap();
@@ -570,12 +586,20 @@ fn member_amounts_outside_the_member_predicate_are_refused() {
             definition_tiers(&definition).is_ok(),
         )
     };
-    assert_eq!(edited(None, None), (true, true));
-    assert_eq!(edited(Some(hand(serde_json::json!([]))), None), (true, true));
+    assert_eq!(edited(None, None, false), (true, true));
+    assert_eq!(
+        edited(Some(hand(serde_json::json!([]))), None, false),
+        (true, true)
+    );
+    // A fixed hit to "you" beside a member amount would be dealt once per
+    // member.
+    assert_eq!(edited(None, None, true), (false, false));
     for (case, amount, to) in [
         (
             "hidden characteristics",
-            Some(hand(serde_json::json!([{"atom": "type", "kind": "creature"}]))),
+            Some(hand(
+                serde_json::json!([{"atom": "type", "kind": "creature"}]),
+            )),
             None,
         ),
         (
@@ -597,7 +621,7 @@ fn member_amounts_outside_the_member_predicate_are_refused() {
                 "who": {"ref": "controller", "role": "ability_controller"}})),
         ),
     ] {
-        assert_eq!(edited(amount, to), (false, false), "{case}");
+        assert_eq!(edited(amount, to, false), (false, false), "{case}");
     }
 }
 

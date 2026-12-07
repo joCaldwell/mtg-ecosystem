@@ -1086,17 +1086,20 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                             .as_ref()
                             .is_none_or(|amount| amount.as_fixed().is_some())
                 }
-                // CR 120.3, 608.2h: a hit whose amount reads the member
-                // deals it only to that member and what they control.
-                Verb::Damage { hits, .. } => hits.iter().all(|hit| {
-                    hit.amount.as_fixed().is_some()
-                        || super::check::member_amount(var, &hit.amount)
-                            && hit.to.iter().all(|to| member_recipient(var, to))
-                }),
+                // CR 120.3, 608.2h: once a hit's amount reads the member,
+                // the step is read once per member, so every hit deals its
+                // amount only to that member and what they control.
+                Verb::Damage { hits, .. } => {
+                    hits.iter().all(|hit| hit.amount.as_fixed().is_some())
+                        || hits.iter().all(|hit| {
+                            (hit.amount.as_fixed().is_some()
+                                || super::check::member_amount(var, &hit.amount))
+                                && hit.to.iter().all(|to| member_recipient(var, to))
+                        })
+                }
                 Verb::LoseLife { player, amount } => {
                     member(player)
-                        && (amount.as_fixed().is_some()
-                            || super::check::member_amount(var, amount))
+                        && (amount.as_fixed().is_some() || super::check::member_amount(var, amount))
                 }
                 Verb::GainLife { player, amount } | Verb::Mill { player, amount, .. } => {
                     member(player) && amount.as_fixed().is_some()
