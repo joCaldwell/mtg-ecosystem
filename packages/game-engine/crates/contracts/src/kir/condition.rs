@@ -11,7 +11,7 @@
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, turn history, the committed cast on a self-entry |
+//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | current-state reader for the caster | the existence of a commander they control |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
@@ -415,6 +415,25 @@ impl Checker<'_> {
                     self.player(player)?;
                     return Ok(true);
                 }
+                // CR 122.1–2, 603.4, 608.2h: both reads need a public
+                // battlefield appearance. A missing appearance is absent.
+                Amount::CountersOn { object, counter }
+                    if let CondSite::Trigger { pattern } = self.site =>
+                {
+                    require(
+                        counter.as_ref().is_none_or(super::CounterKind::admitted),
+                        "counter_kind",
+                    )?;
+                    match object {
+                        Ref::Source => require(
+                            pattern.functioning_zone() == Some(crate::FunctioningZone::Battlefield),
+                            "source_zone",
+                        )?,
+                        Ref::EventObject { role } => departure_role(pattern, *role)?,
+                        _ => return Err(unread("counter_object")),
+                    }
+                    return Ok(true);
+                }
                 Amount::History { query } => self.history(query),
                 _ => Err(unread("amount")),
             },
@@ -506,13 +525,7 @@ impl Checker<'_> {
             // departure role. Only characteristics kept for that appearance
             // are readable, at collection and again at resolution (CR 603.4).
             (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
-                require(
-                    matches!(
-                        role,
-                        super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
-                    ) && pattern.supplies_object(*role),
-                    "departure_role",
-                )?;
+                departure_role(pattern, *role)?;
                 require(
                     facts_pred(filter, 0, Subject::Departure),
                     "departure_filter",
@@ -644,6 +657,16 @@ fn committed_cast<'a>(
         }
         _ => None,
     }
+}
+
+fn departure_role(pattern: &EventPattern, role: super::EventObjectRole) -> Result<(), KirError> {
+    require(
+        matches!(
+            role,
+            super::EventObjectRole::Died | super::EventObjectRole::LeftBattlefield
+        ) && pattern.supplies_object(role),
+        "departure_role",
+    )
 }
 
 fn collect_controllers<'p>(filter: &'p Pred, out: &mut Vec<&'p PlayerExpr>) {
