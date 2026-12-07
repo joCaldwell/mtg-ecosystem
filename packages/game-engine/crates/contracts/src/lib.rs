@@ -2441,6 +2441,8 @@ impl Definition {
             .and_then(|cost| cost.permanent_completion.as_ref())
         {
             set.extend(kir::node_capabilities(&completion.delayed));
+            // The delayed node announces no targets of its own.
+            kir::copy_capabilities(&[], &completion.delayed, &mut set);
         }
         for program in self.spell_programs() {
             add_program_requirements(&mut set, program);

@@ -1002,9 +1002,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 } => {
                     // CR 111.1, 707.2: the original was an earlier token or
                     // a card of this game, copied by a `Copy` recipe of the
-                    // source's own program. Only a nontoken can be face down
-                    // (CR 110.5b), and its copy is face up on its front
-                    // (CR 708.2).
+                    // source's own program. Only a card is turned face down
+                    // by this engine (face-down casting, CR 708.2), and its
+                    // copy is face up on its front (CR 707.2, 708.2).
                     let provenance =
                         match txn.state.rules.tokens.get(&original.card) {
                             Some(prior) => {

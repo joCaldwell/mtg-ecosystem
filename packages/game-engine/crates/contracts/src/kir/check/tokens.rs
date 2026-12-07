@@ -162,7 +162,10 @@ pub(crate) fn copy_capabilities(
         let domain = match original {
             Ref::Target { slot } => targets.get(*slot as usize).map(OriginalDomain::Target),
             Ref::BoundVar { id } => {
-                let mut set = None;
+                // Sibling scopes may reuse a binder id, so every choice that
+                // binds it is classified: the requirement may over-state the
+                // checker's nearest-binder reading, never under-state it.
+                let mut sets = Vec::new();
                 node.any_node(&mut |node| {
                     if let Node::Choose {
                         var,
@@ -171,11 +174,14 @@ pub(crate) fn copy_capabilities(
                     } = node
                         && var == id
                     {
-                        set = Some(from.clone());
+                        sets.push(from.clone());
                     }
-                    set.is_some()
+                    false
                 });
-                return insert(set.as_ref().map(OriginalDomain::Chosen), out);
+                for set in &sets {
+                    insert(Some(OriginalDomain::Chosen(set)), out);
+                }
+                return;
             }
             _ => None,
         };
