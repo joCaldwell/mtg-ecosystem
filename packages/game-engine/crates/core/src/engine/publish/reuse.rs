@@ -61,6 +61,7 @@ impl Frame {
                 | Frame::ChooseModes { cast: _ }
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ }
+                | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
                 | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost {

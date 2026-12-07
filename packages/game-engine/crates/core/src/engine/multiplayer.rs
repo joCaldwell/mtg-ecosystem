@@ -605,6 +605,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
                 | Frame::AdditionalCosts { .. }
                 | Frame::HybridCost { .. }
                 | Frame::AnnounceX { .. }
+                | Frame::AnnounceCounterRemoval { .. }
                 | Frame::EntityTargets { .. }
                 | Frame::Targets { .. }
                 | Frame::StackTargets { .. }

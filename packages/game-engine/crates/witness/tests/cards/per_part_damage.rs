@@ -82,6 +82,7 @@ pub(crate) fn check_edited(
         targets,
         event: None,
         single_cost_object: false,
+        chosen_counter_removal: false,
         announced_x,
         granted: false,
     };

@@ -93,6 +93,7 @@ fn spell<'a>(targets: &'a [TargetSpec]) -> Env<'a> {
         event: None,
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     }
 }
 fn gain(player: PlayerExpr, amount: Amount) -> Node {
@@ -264,6 +265,7 @@ fn event_players_exist_only_for_events_that_supply_the_role() {
         event,
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     };
     let requirements = check(&caster, &triggered(Some(&cast))).unwrap();
     assert!(requirements.event_player);
@@ -315,6 +317,7 @@ fn announced_x_is_in_scope_only_when_the_object_has_x() {
     let targeted = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&targets)
     };
     for (player, env) in [
@@ -367,6 +370,7 @@ fn life_loss_projects_actual_amount_to_a_later_verb() {
     let env = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&[])
     };
     assert!(
@@ -743,6 +747,93 @@ fn measured_step_and_cost_objects_need_exactly_one_object() {
 }
 
 #[test]
+fn chosen_counter_removal_binds_only_an_activated_cost_amount() {
+    let chosen = |minimum| crate::CostTerm::RemoveSourceCounters {
+        cost: crate::RemoveCounterCost {
+            kind: CounterKind::PlusOnePlusOne,
+            amount: crate::CounterCostAmount::Chosen { minimum },
+        },
+    };
+    let cost = crate::ActivationCost(vec![chosen(0.into())]);
+    assert!(cost.validate_terms(crate::FunctioningZone::Battlefield, false));
+    assert!(!cost.validate_terms(crate::FunctioningZone::Battlefield, true));
+    assert!(!cost.validate_terms(crate::FunctioningZone::Hand, false));
+    for terms in [
+        vec![chosen(1.into())],
+        vec![chosen(0.into()), chosen(0.into())],
+    ] {
+        assert!(
+            !crate::ActivationCost(terms)
+                .validate_terms(crate::FunctioningZone::Battlefield, false)
+        );
+    }
+    let fixed = crate::CounterCostAmount::Fixed(3.into());
+    assert_eq!(
+        serde_json::to_value(&fixed).unwrap(),
+        serde_json::json!("3")
+    );
+    assert_eq!(
+        serde_json::from_value::<crate::CounterCostAmount>(serde_json::json!("3")).unwrap(),
+        fixed
+    );
+    assert!(
+        serde_json::from_value::<crate::CounterCostAmount>(
+            serde_json::json!({"minimum":"0","maximum":"3"})
+        )
+        .is_err()
+    );
+    let env = Env {
+        context: Context::Activated,
+        chosen_counter_removal: true,
+        ..spell(&[])
+    };
+    let you = PlayerExpr::you(Context::Activated);
+    let paid = Ref::CostResult {
+        role: StepRole::Amount,
+    };
+    let read = gain(you.clone(), Amount::Var { of: paid });
+    assert!(check(&read, &env).is_ok());
+    assert!(
+        check(
+            &read,
+            &Env {
+                chosen_counter_removal: false,
+                ..env
+            }
+        )
+        .is_err()
+    );
+    for role in [StepRole::Objects, StepRole::Player] {
+        let read_wrong_role = gain(
+            you.clone(),
+            Amount::Var {
+                of: Ref::CostResult { role },
+            },
+        );
+        assert!(check(&read_wrong_role, &env).is_err());
+    }
+    let payment = ResolutionCost::RemoveSourceCounters {
+        cost: cost.removed_counters().unwrap().clone(),
+    };
+    let pass = Box::new(gain(you.clone(), Amount::fixed(1)));
+    for node in [
+        Node::UnlessPays {
+            payer: you.clone(),
+            payment: payment.clone(),
+            node: pass.clone(),
+        },
+        Node::IfPays {
+            payer: you,
+            payment,
+            required: false,
+            node: pass,
+        },
+    ] {
+        assert!(check(&node, &env).is_err());
+    }
+}
+
+#[test]
 fn control_checks_branches_bindings_payments_and_capabilities() {
     let you = PlayerExpr::you(Context::Spell);
     let set = SetExpr::Matching {
@@ -826,6 +917,7 @@ fn control_checks_branches_bindings_payments_and_capabilities() {
     let env = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&[])
     };
     let requirements = check(&control, &env).unwrap();
@@ -1090,6 +1182,7 @@ fn control_admits_counted_draw_leaves() {
     let env = Env {
         announced_x: true,
         single_cost_object: false,
+        chosen_counter_removal: false,
         ..spell(&targets)
     };
     let you = PlayerExpr::you(Context::Spell);
@@ -4376,6 +4469,7 @@ fn performed_reflexive_triggers_read_only_the_adjacent_own_action() {
         event: Some(&enters),
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     };
     let you = || PlayerExpr::you(Context::Triggered);
     let reflexive = |step| {

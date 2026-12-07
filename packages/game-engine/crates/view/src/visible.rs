@@ -37,7 +37,7 @@ impl EntrySelection {
 
 impl<H> VisibleObject<H> {
     pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
-        self.counter_count(&cost.kind) >= cost.amount
+        self.counter_count(&cost.kind) >= *cost.amount.minimum()
     }
 
     /// CR 122.1: +1/+1 and loyalty balances have dedicated public fields.

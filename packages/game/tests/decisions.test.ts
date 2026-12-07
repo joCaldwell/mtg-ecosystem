@@ -84,6 +84,21 @@ test('number and quantity syntax preserve canonical values beyond Number precisi
   }
 });
 
+test('counter removal offers the source and accepts zero through its payable balance', () => {
+  const d: DecisionRequest = {
+    ...base, reason: { reason: 'counter_removal_cost', source: 'copy-a', counter: { counter: 'named', name: 'charge' } },
+    candidates: [], shape: { shape: 'number', min: '0', max: '3' },
+  };
+  const context = { source: { kind: 'activated' as const, oracle_id: 'synthetic', object: 'copy-a', text: 'Remove charge counters' } };
+  const display = decisionSurface(d, labels, context);
+  assert.ok(display.status === 'supported' && display.control.kind === 'quantity');
+  assert.deepEqual(display.control.subject, { id: 'source', label: 'Same label', detail: 'Remove charge counters', object: 'copy-a', oracle: 'synthetic' });
+  for (const value of ['0', '3']) {
+    assert.deepEqual(completeDecision(d, labels, { ...emptyDraft, quantity: value }, context), { answer: 'number', value });
+  }
+  assert.equal(completeDecision(d, labels, { ...emptyDraft, quantity: '4' }, context), null);
+});
+
 test('decision surface labels replacements, sources, stack items, modes, costs, triggers and back-face actions without guessing', () => {
   // Replacement choices
   const replacement: DecisionRequest = {
