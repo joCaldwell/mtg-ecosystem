@@ -68,9 +68,7 @@ fn game(records: &[&str], cards: &[(&str, u8, bool)]) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut b = Board::new(catalog, "cap5-token-controllers-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut b = Board::new(catalog, "cap5-token-controllers-witness").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         b = b.permanent_or_hand(name, seat, seat, hand);
     }
@@ -596,7 +594,6 @@ fn slaughter_specialists_opponents_create_together() {
     let mut g = Game::with_trace(
         Board::new(catalog, "cap5-slaughter-specialist")
             .step(TurnStep::PrecombatMain)
-            .seats(4)
             .permanent_or_hand("Slaughter Specialist", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)

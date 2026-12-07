@@ -33,9 +33,7 @@ fn game_with(cards: &[(&str, u8, bool)], adapt: impl FnOnce(&mut Catalog)) -> Ga
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     adapt(&mut catalog);
-    let mut board = Board::new(catalog, "attachment-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(3);
+    let mut board = Board::new(catalog, "attachment-witness").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }

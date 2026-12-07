@@ -48,9 +48,12 @@ fn delayed_firing(g: &Game, step: TurnStep, source: ObjectId, controller: Player
 #[test]
 fn pending_step_watches_respect_the_printed_controller_and_strictly_later_step() {
     for seat in [0, 1] {
-        let mut b = board(&[STONE_IDOL_TRAP], TurnStep::End)
-            .seats(4)
-            .permanent_or_hand("Stone Idol Trap", seat, seat, true);
+        let mut b = board(&[STONE_IDOL_TRAP], TurnStep::End).permanent_or_hand(
+            "Stone Idol Trap",
+            seat,
+            seat,
+            true,
+        );
         for _ in 0..6 {
             b = b.permanent_or_hand("Mountain", seat, seat, false);
         }
@@ -111,9 +114,8 @@ fn pending_step_watches_respect_the_printed_controller_and_strictly_later_step()
 
 #[test]
 fn pending_step_watches_retire_when_their_controller_leaves() {
-    let mut b = board(&[STONE_IDOL_TRAP], TurnStep::End)
-        .seats(4)
-        .permanent_or_hand("Stone Idol Trap", 1, 1, true);
+    let mut b =
+        board(&[STONE_IDOL_TRAP], TurnStep::End).permanent_or_hand("Stone Idol Trap", 1, 1, true);
     for _ in 0..6 {
         b = b.permanent_or_hand("Mountain", 1, 1, false);
     }

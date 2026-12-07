@@ -55,16 +55,17 @@ fn castable(g: &mut Game, card: u32) -> bool {
     })
 }
 
-fn wicked_pact(seats: u8) -> Game {
+/// `elves` owns and controls the Llanowar Elves (card 5).
+fn wicked_pact(elves: u8) -> Game {
     let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
-        .seats(seats)
         .permanent_or_hand("Wicked Pact", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Llanowar Elves", seats - 1, seats - 1, false)
+        .permanent_or_hand("Llanowar Elves", elves, elves, false)
         .permanent_or_hand("Typhoid Rats", 1, 1, false)
+        .empty_libraries()
         .prepare();
     Game::with_trace(prepared, TraceMode::Detailed)
 }
@@ -74,7 +75,7 @@ fn wicked_pact(seats: u8) -> Game {
 /// and the controller loses 5 life.
 #[test]
 fn wicked_pact_announces_two_distinct_targets_and_destroys_both() {
-    let mut g = wicked_pact(2);
+    let mut g = wicked_pact(1);
     let (bears, elves, rats) = (
         Driver::object(&g, 4),
         Driver::object(&g, 5),
@@ -125,6 +126,7 @@ fn wicked_pact_is_not_castable_with_one_legal_target() {
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Typhoid Rats", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     assert!(!castable(&mut g, 0));
@@ -136,7 +138,7 @@ fn wicked_pact_is_not_castable_with_one_legal_target() {
 #[test]
 fn wicked_pact_skips_a_departed_target_and_fizzles_when_both_depart() {
     for both in [false, true] {
-        let mut g = wicked_pact(4);
+        let mut g = wicked_pact(3);
         let (bears, elves) = (Driver::object(&g, 4), Driver::object(&g, 5));
         let before = life(&g, 0);
         Driver::cast(&mut g, CardId(0));
@@ -175,7 +177,7 @@ fn into_the_void(commander: bool) -> Game {
     if commander {
         board = board.commander(CardId(5));
     }
-    Game::with_trace(board.prepare(), TraceMode::Detailed)
+    Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed)
 }
 
 /// "Up to two": zero targets is a legal announcement and the spell
@@ -244,12 +246,12 @@ fn into_the_void_returns_both_and_offers_the_commander_zone() {
 #[test]
 fn symbiosis_pumps_the_remaining_target_after_one_departs() {
     let prepared = board(&[(SYMBIOSIS, Tiers::EXECUTES)])
-        .seats(3)
         .permanent_or_hand("Symbiosis", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 2, 2, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (mine, theirs) = (Driver::object(&g, 3), Driver::object(&g, 4));
@@ -278,6 +280,7 @@ fn lava_spike_offers_players_and_damages_the_chosen_one() {
         .permanent_or_hand("Lava Spike", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let before = life(&g, 1);
@@ -322,6 +325,7 @@ fn wicked_pact_group_spares_an_indestructible_member() {
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Darksteel Myr", 1, 1, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (bears, myr) = (Driver::object(&g, 4), Driver::object(&g, 5));

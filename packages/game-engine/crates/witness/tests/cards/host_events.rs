@@ -32,9 +32,7 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "host-event-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog, "host-event-witness").step(TurnStep::PrecombatMain);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }

@@ -2253,7 +2253,6 @@ fn mana_policy_stops_when_a_triggered_addition_pays_the_cost() {
     insert_mana_fixture(&mut catalog, *definition);
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-triggered-addition")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Wild Growth", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -2290,7 +2289,6 @@ fn printed_sacrifice_pays_the_spell_only_when_needed() {
     for forest_owner in [0, 1] {
         let mut game = Game::new(
             Board::new(catalog.clone(), "mana-policy-printed-sacrifice")
-                .seats(2)
                 .step(TurnStep::PrecombatMain)
                 .permanent_or_hand("Lotus Petal", 0, 0, false)
                 .permanent_or_hand("Forest", forest_owner, forest_owner, false)
@@ -2380,7 +2378,6 @@ fn mana_template_pays_gold_and_treasure_only_when_needed() {
         for forest_owner in [0, 1] {
             let gold = kind == PredefinedToken::Gold;
             let mut board = Board::new(catalog.clone(), "mana-policy-predefined-sacrifice")
-                .seats(2)
                 .step(TurnStep::PrecombatMain)
                 .permanent_or_hand(if gold { "Gild" } else { "Rapacious Dragon" }, 0, 0, true);
             for _ in 0..5 {
@@ -2479,7 +2476,6 @@ fn printed_mana_requires_a_public_proof_against_ability_loss() {
     for dress_down in [false, true] {
         let mut game = Game::new(
             Board::new(catalog.clone(), "mana-policy-ability-loss")
-                .seats(2)
                 .step(TurnStep::PrecombatMain)
                 .permanent_or_hand("Llanowar Elves", 0, 0, false)
                 .permanent_or_hand("Sol Ring", 0, 0, false)
@@ -2530,7 +2526,6 @@ fn mana_policy_stops_when_a_replaced_production_pays_the_cost() {
     insert_mana_fixture(&mut catalog, *definition);
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-multiplied-production")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Mana Reflection", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -2563,7 +2558,6 @@ fn mana_policy_answers_a_produced_type_choice_during_payment() {
     }
     let mut game = Game::new(
         Board::new(catalog.clone(), "mana-policy-produced-type")
-            .seats(2)
             .step(TurnStep::PrecombatMain)
             .permanent_or_hand("Simic Growth Chamber", 0, 0, false)
             .permanent_or_hand("Mana Flare", 1, 1, false)

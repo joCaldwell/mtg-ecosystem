@@ -582,7 +582,6 @@ fn zero_loyalty_cost_stamps_the_use_without_a_counter_change() {
     let mut g = Game::with_trace(
         Board::new(catalog, "r5-zero-loyalty-witness")
             .step(TurnStep::PrecombatMain)
-            .seats(2)
             .permanent_or_hand("Jace Beleren", 0, 0, false)
             .libraries("Island", 3)
             .prepare(),
@@ -633,8 +632,8 @@ fn zero_loyalty_cost_stamps_the_use_without_a_counter_change() {
     checked(&g);
     assert_recoverable((&g).into());
     let d = resolve(&mut g);
-    // The ability still resolved: each player drew a card.
-    assert_eq!(hands(&g), drawn + 2);
+    // The ability still resolved: each of the four players drew a card.
+    assert_eq!(hands(&g), drawn + 4);
     assert_eq!(jace_loyalty(&g, 0), 3.into());
     assert!(
         view(&g, 1)
@@ -703,9 +702,7 @@ fn cor10_each_damage_target_slot_reads_its_own_domain() {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "planeswalker-witness")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog, "planeswalker-witness").step(TurnStep::PrecombatMain);
     for (name, seat, zone) in [
         ("Jace Beleren", 1, Zone::Battlefield),
         ("Grizzly Bears", 1, Zone::Battlefield),

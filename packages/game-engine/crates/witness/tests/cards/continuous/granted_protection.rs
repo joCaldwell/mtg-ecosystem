@@ -69,8 +69,7 @@ fn absolute_law_grants_every_creature_protection_from_red() {
             BEQUEATHAL,
             FIREBREATHING,
             LIGHTNING_SPEAR,
-        ])
-        .seats(2),
+        ]),
         &[
             ("Graceblade Artisan", 0, false),
             ("Grizzly Bears", 0, false),
@@ -181,8 +180,7 @@ fn earnest_fellowship_grants_each_creature_protection_from_its_colors() {
             CRIMSON_WISPS,
             OPALESCENCE,
             TURN_TO_FROG,
-        ])
-        .seats(2),
+        ]),
         &[
             ("Earnest Fellowship", 0, false),
             ("Graceblade Artisan", 1, false),

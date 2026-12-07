@@ -159,7 +159,6 @@ fn assert_paid_modes_decline_advice(game: &mut Game) {
 #[test]
 fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
     let board = fixture(&[EFFORT])
-        .seats(2)
         .permanent_or_hand("Collective Effort", 0, 0, true)
         .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
@@ -276,7 +275,6 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
 fn entwine_sacrifices_two_lands_even_if_used_for_mana() {
     let board = || {
         fixture(&[SOLAR_TIDE, TWINCAST])
-            .seats(2)
             .permanent_or_hand("Solar Tide", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
@@ -378,7 +376,6 @@ fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
     // CR 700.2, 702.42, 707.10: choose targets for both copied modes. The
     // original controller paid for both modes, while the copy pays nothing.
     let board = fixture(&[RAIN, TWINCAST])
-        .seats(2)
         .permanent_or_hand("Rain of Rust", 0, 0, true)
         .permanent_or_hand("Twincast", 0, 0, true)
         .permanent_or_hand("Sol Ring", 1, 1, false)

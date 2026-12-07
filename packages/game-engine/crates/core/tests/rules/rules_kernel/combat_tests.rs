@@ -712,6 +712,7 @@ fn assert_hidden_prefix_parity(
                 .library_card(names[0], 0)
                 .library_card(names[1], 0)
                 .library_card(names[2], 0)
+                .empty_libraries()
                 .prepare(),
         )
     };
@@ -805,6 +806,7 @@ fn sdk_3_graveyard_keeps_earlier_waves_and_removes_only_exact_departures() {
             .card("Forest", 0, 0, graveyard)
             .library_card("Grizzly Bears", 0)
             .library_card("Island", 0)
+            .empty_libraries()
             .prepare(),
     );
     let forest = object(&game, 0);
@@ -882,6 +884,7 @@ fn unordered_hidden_entries_keep_trigger_positions_and_labels_private() {
                 .library_card(names[0], 0)
                 .library_card(names[1], 0)
                 .library_card("Forest", 0)
+                .empty_libraries()
                 .prepare(),
         )
     };
@@ -904,6 +907,7 @@ fn unordered_hidden_entries_keep_existing_observer_trigger_positions_private() {
             .library_card("Elvish Visionary", 0)
             .card("Essence Warden", 0, 0, Zone::Battlefield)
             .library_card("Forest", 0)
+            .empty_libraries()
             .prepare(),
     );
     let mut right = Game::new(
@@ -912,6 +916,7 @@ fn unordered_hidden_entries_keep_existing_observer_trigger_positions_private() {
             .library_card("Forest", 0)
             .card("Essence Warden", 0, 0, Zone::Battlefield)
             .library_card("Elvish Visionary", 0)
+            .empty_libraries()
             .prepare(),
     );
     // Keep the order of card identities the same while changing which
@@ -1019,6 +1024,7 @@ fn mill_keeps_the_known_top_and_hides_the_rest_of_a_shared_wave() {
             .library_card("Grizzly Bears", 0)
             .library_card("Island", 0)
             .library_card("Swamp", 1)
+            .empty_libraries()
             .prepare(),
     );
     let top = left.library_prefix(owner, &1.into()).unwrap()[0];
@@ -1100,6 +1106,7 @@ fn identical_copies_stay_interchangeable_after_a_public_copy_is_concealed() {
         .seed([21; 32])
         .permanent_or_hand("Forest", 0, 0, false)
         .library_card("Forest", 0)
+        .empty_libraries()
         .prepare(),
     );
     let revealed = object(&left, 0);
@@ -1210,7 +1217,7 @@ fn cleanup_discards_publish_the_same_set_across_private_orders() {
             for name in hand.into_iter().chain(["Forest"; 7]) {
                 board = board.permanent_or_hand(name, 0, 0, true);
             }
-            let mut game = Game::new(board.prepare());
+            let mut game = Game::new(board.empty_libraries().prepare());
             for _ in 0..4 {
                 Driver::pass(&mut game);
             }

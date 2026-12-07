@@ -13,7 +13,7 @@ const A: PlayerId = PlayerId(0);
 const GRAVEYARD: Zone = Zone::Graveyard { owner: A };
 
 fn departure_board(cards: &[&str]) -> Board {
-    board(cards, TurnStep::PrecombatMain).seats(4)
+    board(cards, TurnStep::PrecombatMain)
 }
 
 fn cast_at(g: &mut Game, card: u32, target: ObjectId, lands: &[u32]) {

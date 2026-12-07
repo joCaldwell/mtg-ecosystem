@@ -17,6 +17,7 @@ fn untapped_target_becomes_illegal_after_tapping_for_mana() {
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let elves = Driver::object(&g, 4);
@@ -43,7 +44,7 @@ fn another_excludes_source_from_castability_and_choice() {
         if with_target {
             setup = setup.permanent_or_hand("Forest", 0, 0, false);
         }
-        let mut g = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
         let source = Driver::object(&g, 0);
         let priority = Driver::request(&mut g, u64::MAX);
         assert_eq!(
@@ -73,6 +74,7 @@ fn elf_filter_offers_changeling_and_excludes_other_creatures() {
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Universal Automaton", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     activate(&mut g, 0, 0);
@@ -96,6 +98,7 @@ fn graveyard_filter_checks_owner_zone_and_printed_mana_value() {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .card("Swamp", 0, 0, own)
         .card("Colossal Dreadmaw", 0, 0, own)
+        .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 2);

@@ -30,7 +30,7 @@ fn stats(g: &Game, id: ObjectId) -> (Option<Quantity>, Option<Quantity>) {
 #[test]
 fn motorcycle_pump_is_captured_before_crew() {
     let mut g = with(
-        board(&[MOTORCYCLE]).seats(2),
+        board(&[MOTORCYCLE]),
         &[
             ("Captain America's Motorcycle", 0, true),
             ("Grizzly Bears", 0, false),
@@ -97,8 +97,7 @@ fn fang_guardian_pump_recovers_through_type_loss() {
             MOTORCYCLE,
             IMPRISONED_IN_THE_MOON,
             DISENCHANT,
-        ])
-        .seats(2),
+        ]),
         &[
             ("Fang Guardian", 0, true),
             ("Grizzly Bears", 0, false),

@@ -408,7 +408,6 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
     const LOYAL_WARHOUND: &str = record!("cc6a83c7-e645-4a53-9550-be79b42cd851");
     for ahead in [false, true] {
         let mut setup = board(&[LOYAL_WARHOUND], TurnStep::PrecombatMain)
-            .seats(4)
             .seed([8; 32])
             .permanent_or_hand("Loyal Warhound", 0, 0, true)
             .permanent_or_hand("Plains", 0, 0, false)
@@ -532,7 +531,6 @@ fn observed_events_keeper_compares_only_the_opponent_whose_step_began() {
     const KEEPER: &str = record!("49b9a3ac-d245-431a-bf40-64d1b8dc2b91");
     for ahead in [false, true] {
         let mut setup = board_with(compiled(&[KEEPER], false), TurnStep::PrecombatMain)
-            .seats(3)
             .permanent_or_hand("Keeper of the Accord", 1, 1, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Unsummon", 0, 0, true)

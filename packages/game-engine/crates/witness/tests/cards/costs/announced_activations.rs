@@ -511,7 +511,6 @@ fn simulator_scores_each_x_across_hybrid_announcements() {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let prepared = Board::new(catalog, "special-mana-x-hybrid-policy")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .permanent_or_hand("Silklash Spider", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)

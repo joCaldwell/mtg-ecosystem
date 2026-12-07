@@ -36,7 +36,6 @@ fn pinned_board(card: &str) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "pronoun-antecedents")
         .step(TurnStep::PrecombatMain)
-        .seats(2)
         .seed(SEED)
 }
 
@@ -62,6 +61,7 @@ fn roiling_regrowth_puts_the_found_lands_not_the_sacrificed_one_onto_the_battlef
             .library_card("Grizzly Bears", 0)
             .library_card("Plains", 0)
             .library_card("Forest", 1)
+            .empty_libraries()
             .prepare();
         let mut g = Game::new(prepared);
         Driver::cast(&mut g, CardId(0));
@@ -121,6 +121,7 @@ fn proctors_gaze_puts_the_found_land_not_the_returned_permanent_onto_the_battlef
         .library_card("Island", 0)
         .library_card("Grizzly Bears", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::new(prepared);
     let bears = Driver::object(&g, 5);
@@ -173,6 +174,7 @@ fn behold_the_beyond_puts_the_found_cards_into_the_hand_it_discarded() {
         .library_card("Plains", 0)
         .library_card("Swamp", 0)
         .library_card("Forest", 1)
+        .empty_libraries()
         .prepare();
     let mut g = Game::new(prepared);
     Driver::cast(&mut g, CardId(0));

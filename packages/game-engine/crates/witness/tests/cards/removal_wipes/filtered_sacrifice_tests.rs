@@ -229,7 +229,6 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut board = Board::new(catalog, "apnap-fixed-sacrifice")
-        .seats(4)
         .step(TurnStep::PrecombatMain)
         .permanent_or_hand("Barter in Blood", 0, 0, true);
     for _ in 0..4 {
@@ -336,7 +335,6 @@ fn crackling_doom_reads_each_opponents_greatest_power() {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let prepared = Board::new(catalog, "member-greatest-power")
-        .seats(4)
         .step(TurnStep::PrecombatMain)
         .permanent_or_hand("Crackling Doom", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)

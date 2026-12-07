@@ -138,7 +138,7 @@ fn flashback_sacrifice_selects_three_controlled_creatures_after_its_target() {
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
         .permanent_or_hand("Sol Ring", 0, 0, false);
-    let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
     let [target, first, second, third] = [1, 2, 3, 4].map(|id| Driver::object(&g, id));
     Driver::cast(&mut g, CardId(0));
     targets(&mut g, &[Candidate::Object { object: target }]);
@@ -168,6 +168,7 @@ fn dread_return_rejects_when_only_two_controlled_creatures_can_pay() {
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .empty_libraries()
             .prepare(),
     );
     let card = Driver::object(&g, 0);
@@ -227,6 +228,7 @@ fn checked_flashback_sacrifice_uses_the_audited_predicate() {
             .permanent_or_hand("Sol Ring", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Mountain", 0, 0, false)
+            .empty_libraries()
             .prepare(),
     );
     let target = Driver::object(&g, 1);
@@ -268,7 +270,7 @@ fn flashback_sacrifice_uses_the_printed_land_subtype_without_paying_printed_mana
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 1, 1, false)
         .permanent_or_hand("Forest", 0, 0, false);
-    let mut g = Game::with_trace(b.prepare(), TraceMode::Detailed);
+    let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     targets(
         &mut g,
@@ -364,7 +366,9 @@ fn equip_qualifiers_filter_current_hosts_but_plain_equip_can_move_the_attachment
             .permanent_or_hand(host, 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand(host, 1, 1, false);
-        let mana = lands(b, "Plains", qualified_mana + plain_mana).prepare();
+        let mana = lands(b, "Plains", qualified_mana + plain_mana)
+            .empty_libraries()
+            .prepare();
         let mut g = Game::with_trace(mana, TraceMode::Detailed);
         let [equipment, qualified, ordinary] = [0, 1, 2].map(|id| Driver::object(&g, id));
         Driver::action(&mut g, activate(equipment, 0));
@@ -412,7 +416,10 @@ fn enchant_unions_apply_to_both_targeting_and_ongoing_attachment() {
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand(added_host, 1, 1, false)
             .permanent_or_hand("Sol Ring", 1, 1, false);
-        let mut g = Game::with_trace(lands(b, "Island", mana).prepare(), TraceMode::Detailed);
+        let mut g = Game::with_trace(
+            lands(b, "Island", mana).empty_libraries().prepare(),
+            TraceMode::Detailed,
+        );
         let [creature, added_host, artifact] = [1, 2, 3].map(|id| Driver::object(&g, id));
         Driver::cast(&mut g, CardId(0));
         let offers = offered_objects(&Driver::request(&mut g, u64::MAX));
@@ -441,11 +448,13 @@ fn undaunted_locks_a_reduction_for_each_remaining_opponent() {
     ] {
         for leaves in [false, true] {
             let b = fixture(&[record])
-                .seats(4)
                 .permanent_or_hand(name, 0, 0, true)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false);
-            let mut g = Game::with_trace(lands(b, land, 7).prepare(), TraceMode::Detailed);
+            let mut g = Game::with_trace(
+                lands(b, land, 7).empty_libraries().prepare(),
+                TraceMode::Detailed,
+            );
             if leaves {
                 g.concede(PlayerId(3)).unwrap();
             }

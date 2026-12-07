@@ -44,12 +44,9 @@ fn catalog() -> Catalog {
     catalog
 }
 
-/// Seat 0's precombat main phase with two seats; each entry is (name,
-/// controller) on the battlefield, object ids in order.
+/// Seat 0's precombat main phase; each entry is (name, controller) on the battlefield, object ids in order.
 fn game(cards: &[(&str, u8)]) -> Game {
-    let mut board = Board::new(catalog(), "cap35-end-of-combat")
-        .step(TurnStep::PrecombatMain)
-        .seats(2);
+    let mut board = Board::new(catalog(), "cap35-end-of-combat").step(TurnStep::PrecombatMain);
     for &(name, seat) in cards {
         board = board.permanent_or_hand(name, seat, seat, false);
     }

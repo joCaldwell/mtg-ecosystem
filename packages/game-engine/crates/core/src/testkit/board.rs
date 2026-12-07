@@ -53,7 +53,11 @@ impl Board {
         Self {
             catalog,
             config: ScenarioConfig {
-                initial: ScenarioInitial::default(),
+                // No seat's library is stated yet; `prepare` requires all four.
+                initial: ScenarioInitial {
+                    libraries: BTreeMap::new(),
+                    ..ScenarioInitial::default()
+                },
                 mode: Mode::Scenario,
                 players: 4,
                 profile: profile.into(),
@@ -61,22 +65,6 @@ impl Board {
                 commanders: Vec::new(),
             },
         }
-    }
-
-    pub fn seats(mut self, players: u8) -> Self {
-        self.config.players = players;
-        self.config
-            .initial
-            .libraries
-            .retain(|owner, _| owner.0 < players);
-        for seat in 0..players {
-            self.config
-                .initial
-                .libraries
-                .entry(PlayerId(seat))
-                .or_default();
-        }
-        self
     }
 
     pub fn life(mut self, seat: PlayerId, life: Quantity) -> Self {
@@ -95,8 +83,8 @@ impl Board {
             self.config
                 .initial
                 .libraries
-                .get_mut(&owner)
-                .expect("library seat")
+                .entry(owner)
+                .or_default()
                 .push(id);
         }
         self.config.cards.push(CardSetup {
@@ -124,6 +112,7 @@ impl Board {
         )
     }
 
+    /// `count` copies of `name` in each of the four seats' libraries.
     pub fn libraries(mut self, name: &str, count: usize) -> Self {
         for seat in 0..self.config.players {
             for _ in 0..count {
@@ -163,7 +152,31 @@ impl Board {
         self
     }
 
+    /// Every seat whose library is not stated yet has an empty one, on
+    /// purpose: the witness reaches no draw there, or a draw from it is the
+    /// claim (CR 704.5b).
+    pub fn empty_libraries(mut self) -> Self {
+        for seat in 0..self.config.players {
+            self.config
+                .initial
+                .libraries
+                .entry(PlayerId(seat))
+                .or_default();
+        }
+        self
+    }
+
+    /// The game is always four seats (`Game::new` seats four players), so each
+    /// seat's library must be stated: by `libraries`, a library card, or
+    /// `empty_libraries`.
+    #[track_caller]
     pub fn prepare(self) -> Prepared {
+        for seat in 0..self.config.players {
+            assert!(
+                self.config.initial.libraries.contains_key(&PlayerId(seat)),
+                "seat {seat}'s library is not stated; stock it or call empty_libraries()"
+            );
+        }
         witness_scenario(self.catalog, self.config)
     }
 }
