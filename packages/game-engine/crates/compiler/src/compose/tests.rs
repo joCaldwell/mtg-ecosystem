@@ -6566,3 +6566,73 @@ fn unsampled_history_conditions_never_earn_search() {
         assert!(read(&changed), "a counter placement must keep Search out");
     }
 }
+
+/// CR 608.2c, 701.16a: "investigate twice" is two investigates, each its
+/// own lowering and performance; "X times", a count below two and a counted
+/// action no whole card prints yet stay refused by name.
+#[test]
+fn a_printed_keyword_action_count_is_that_many_performances() {
+    const WAVESIFTER: &str =
+        include_str!("../../../../tests/fixtures/cards/d1ec1e4e-faa6-4afc-9e00-a3327105c11b.json");
+    let definition = lower_current(WAVESIFTER).unwrap();
+    let [mtg_contracts::Instruction::Kernel { node, .. }] =
+        definition.triggered[0].program.instructions.as_slice()
+    else {
+        panic!("one instruction: {:?}", definition.triggered[0].program);
+    };
+    let kir::Node::Seq(nodes) = node else {
+        panic!("a sequence: {node:?}");
+    };
+    assert_eq!(nodes.len(), 2);
+    for node in nodes {
+        assert!(
+            matches!(
+                node,
+                kir::Node::Do(kir::Verb::CreateTokens {
+                    token: kir::TokenSpec::Predefined {
+                        kind: mtg_contracts::PredefinedToken::Clue
+                    },
+                    ..
+                })
+            ),
+            "{node:?}"
+        );
+    }
+    let edited = |action: &str, times: serde_json::Value| {
+        edit_source(WAVESIFTER, |row| {
+            let face = &mut row["faces"][0]["result"];
+            face["abilities"][1]["effects"][0]["steps"][0]["action"] = json!(action);
+            face["abilities"][1]["effects"][0]["steps"][0]["times"] = times;
+            face["lines"][1]["ability"] = face["abilities"][1].clone();
+        })
+    };
+    for (action, times, reason) in [
+        (
+            "investigate",
+            json!({"amount": "fixed", "value": 1}),
+            "investigate:count",
+        ),
+        (
+            "proliferate",
+            json!({"amount": "fixed", "value": 2}),
+            "proliferate:count",
+        ),
+        (
+            "populate",
+            json!({"amount": "fixed", "value": 2}),
+            "populate:count",
+        ),
+    ] {
+        let failure = lower_current(&edited(action, times)).unwrap_err();
+        assert!(failure.reason.contains(reason), "{action}: {failure:?}");
+    }
+    // "investigate X times, where X is ...".
+    let failure = lower_current(include_str!(
+        "../../../../tests/fixtures/cards/24038629-7c12-45ef-8ec4-0d2bb3e2265c.json"
+    ))
+    .unwrap_err();
+    assert!(
+        failure.reason.contains("investigate:count_not_fixed"),
+        "{failure:?}"
+    );
+}
