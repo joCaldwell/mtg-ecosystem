@@ -1,5 +1,7 @@
 use super::*;
-use mtg_contracts::kir::{ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction};
+use mtg_contracts::kir::{
+    ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction, cast_spell_matches,
+};
 
 impl RulesTxn {
     /// CR 613.7m: the APNAP rank a static source's timestamp was given.
@@ -378,6 +380,27 @@ impl RulesTxn {
         action: PlayerAction,
     ) -> Result<bool, String> {
         player_restricted(self, player, action)
+    }
+
+    /// CR 101.2, 601.3, 601.3e, 708.4: whether a rule says `player` can't
+    /// cast a spell with `spell`, the characteristics of the proposal's
+    /// chosen face or its face-down characteristics. Read where a cast
+    /// begins, where a resolution casts, and when a departure rechecks a
+    /// proposal (CR 800.4a); never after payment (CR 601.2e).
+    ///
+    /// (D) The filter is read on those copiable values alone:
+    /// characteristic changes reach only battlefield permanents, so CR
+    /// 601.3e's continuous effects add nothing. Admitting a cast choice
+    /// that changes a read value (bestow, CR 702.103b; prototype, CR
+    /// 718.3b) or an off-battlefield characteristic change first moves
+    /// this read after that choice (CR 601.3a, 601.2e).
+    #[inline]
+    pub(in crate::engine) fn cast_prohibited(
+        &self,
+        player: PlayerId,
+        spell: &Characteristics,
+    ) -> Result<bool, String> {
+        cast_prohibited(self, player, spell)
     }
 
     /// CR 702.61a–c: a completed spell restricts actions anywhere on the
@@ -1160,7 +1183,7 @@ fn player_restrictions(
             StaticRule::PlayerRestriction(PlayerRestriction {
                 player: who,
                 action,
-            }) if txn.static_player(who, source.controller, player) => Some(*action),
+            }) if txn.static_player(who, source.controller, player) => Some(action.clone()),
             _ => None,
         })
         .collect();
@@ -1174,7 +1197,7 @@ fn player_restrictions(
                 ResolvedEffectKind::PlayerRestriction { players, action }
                     if players.contains(&player) =>
                 {
-                    Some(*action)
+                    Some(action.clone())
                 }
                 _ => None,
             }),
@@ -1190,6 +1213,21 @@ fn player_restricted(
     action: PlayerAction,
 ) -> Result<bool, String> {
     Ok(player_restrictions(txn, player, None)?.contains(&action))
+}
+
+fn cast_prohibited(
+    txn: &RulesTxn,
+    player: PlayerId,
+    spell: &Characteristics,
+) -> Result<bool, String> {
+    for action in player_restrictions(txn, player, None)? {
+        if let PlayerAction::Cast { spells } = action
+            && cast_spell_matches(&spells, spell).ok_or("unread cast prohibition filter")?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn static_land_allowance(

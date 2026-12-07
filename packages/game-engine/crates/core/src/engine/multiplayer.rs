@@ -640,9 +640,14 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         // CR 601.2e/601.6: proposal legality is checked before the
         // mana/payment stages (601.2f-h). A prohibition that appears
         // during those later stages cannot undo the legal proposal.
+        // CR 800.4a: a departure can change who a rule's players are.
         let cast_prohibited = proposing
             && txn.top()?.kind.is_spell()
-            && txn.validate_cast_permission(txn.top()?.controller).is_err();
+            && (txn.validate_cast_permission(txn.top()?.controller).is_err()
+                || txn.cast_prohibited(
+                    txn.top()?.controller,
+                    &txn.stack_definition(txn.top()?)?.characteristics,
+                )?);
         if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
             txn.reverse_departure_cast(cast)?;
         }

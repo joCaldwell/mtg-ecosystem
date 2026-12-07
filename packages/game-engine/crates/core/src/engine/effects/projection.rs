@@ -432,7 +432,7 @@ fn project_effect<
                 handle,
                 origin,
                 players: players.clone(),
-                action: *action,
+                action: action.clone(),
                 duration,
             }
         }
