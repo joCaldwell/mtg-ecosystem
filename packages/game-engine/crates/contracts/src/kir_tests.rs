@@ -42,7 +42,7 @@ fn distinct_power_requires_a_trigger_and_a_creature_set() {
 /// object, a public appearance. A bound object or pool can hold a card no
 /// other seat sees; sets and card types have no effect-site reader.
 #[test]
-fn distinct_colours_at_an_effect_read_one_public_event_object() {
+fn distinct_colours_at_an_effect_read_only_public_objects() {
     let distinct = |set, characteristic| {
         gain(
             PlayerExpr::you(Context::Triggered),
@@ -112,27 +112,89 @@ fn distinct_colours_at_an_effect_read_one_public_event_object() {
             "distinct colours of an object not every seat sees".into()
         ))
     );
-    // CR 400.2: a pool or a hidden zone holds cards no other seat sees; a
-    // public set waits for its reader.
+    // CR 105.2, 400.2: the permanents a battlefield set matches are public.
     let you = PlayerExpr::you(Context::Triggered);
-    for set in [
-        SetExpr::Pool {
-            pool: Ref::BoundVar { id: 1 },
-        },
-        SetExpr::Matching {
-            zone: ZoneExpr::Hand { of: you.clone() },
-            filter: Pred::default(),
-        },
-        SetExpr::battlefield(Pred::default()),
+    let yours = SetExpr::battlefield(Pred(vec![Atom::ControlledBy {
+        player: you.clone(),
+    }]));
+    check(&colours(yours.clone()), &triggered(Some(&cast))).unwrap();
+    check(&colours(yours.clone()), &triggered(None)).unwrap();
+    // A hidden zone, or a pool or nested set that can hold a hidden card,
+    // never reaches the count; another public zone has no reader.
+    for (set, refusal) in [
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { of: you.clone() },
+                filter: Pred::default(),
+            },
+            KirError::Scope("distinct colours among cards no other seat sees".into()),
+        ),
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Library { of: you.clone() },
+                filter: Pred::default(),
+            },
+            KirError::Scope("distinct colours among cards no other seat sees".into()),
+        ),
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Anywhere,
+                filter: Pred::default(),
+            },
+            KirError::Scope("distinct colours among cards no other seat sees".into()),
+        ),
+        (
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id: 1 },
+            },
+            KirError::Scope("distinct colours of a set that can hold a hidden card".into()),
+        ),
+        (
+            SetExpr::Union {
+                parts: vec![
+                    yours.clone(),
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { id: 1 },
+                    },
+                ],
+            },
+            KirError::Scope("distinct colours of a set that can hold a hidden card".into()),
+        ),
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of: you.clone() },
+                filter: Pred::default(),
+            },
+            KirError::Type("distinct colours of a set outside the battlefield".into()),
+        ),
     ] {
         assert_eq!(
             check(&colours(set.clone()), &triggered(Some(&cast))),
-            Err(KirError::Type(
-                "distinct colours of a set outside its static".into()
-            )),
+            Err(refusal),
             "{set:?}"
         );
     }
+    // CR 105.2: no filter reads a colour count per candidate, so one inside
+    // a comparison is refused, not read.
+    let compared = SetExpr::battlefield(Pred(vec![Atom::Power {
+        cmp: Cmp::AtMost,
+        value: Amount::Times {
+            factor: 2.into(),
+            of: Box::new(Amount::Distinct {
+                set: yours,
+                characteristic: DistinctCharacteristic::Color,
+            }),
+        },
+    }]));
+    assert_eq!(
+        check(
+            &gain(you, Amount::Count { set: compared }),
+            &triggered(None)
+        ),
+        Err(KirError::Type(
+            "distinct count inside a filter comparison".into()
+        ))
+    );
 }
 
 #[test]

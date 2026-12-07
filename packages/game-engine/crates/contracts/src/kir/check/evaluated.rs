@@ -286,6 +286,16 @@ impl Walk<'_, '_> {
                     },
                 characteristic: DistinctCharacteristic::Color,
             } => Ok(()),
+            // CR 105.2, 608.2h: the colours among the permanents a
+            // battlefield set matches, read as the step is performed.
+            Amount::Distinct {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                characteristic: DistinctCharacteristic::Color,
+            } => self.audited_relative_filter(filter),
             Amount::LifeOf { player } if Self::evaluated_singleton(player) => {
                 self.audit_evaluated_player(player)
             }

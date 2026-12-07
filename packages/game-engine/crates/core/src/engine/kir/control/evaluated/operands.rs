@@ -1481,6 +1481,25 @@ fn evaluated_amount(
                 std::iter::once(&facts.characteristics),
             )?
         }
+        // CR 105.2, 608.2h: the colours among the permanents the set
+        // matches as the step is performed, each after continuous effects.
+        Amount::Distinct {
+            set:
+                SetExpr::Matching {
+                    zone: zone @ ZoneExpr::Battlefield,
+                    filter,
+                },
+            characteristic,
+        } => match txn.evaluated_set(task, zone, filter)? {
+            Resolved::Present(objects) => {
+                let members = objects
+                    .into_iter()
+                    .map(|object| txn.characteristics(object))
+                    .collect::<Result<Vec<_>, _>>()?;
+                crate::engine::effects::distinct_values(*characteristic, &members)?
+            }
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        },
         Amount::StatOf { object, stat } => {
             let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));

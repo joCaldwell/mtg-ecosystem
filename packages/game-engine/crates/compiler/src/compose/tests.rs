@@ -1480,6 +1480,27 @@ fn printed_counter_multipliers_require_the_name_and_the_count() {
     );
 }
 
+/// CR 105.1, 608.2h: "Draw a card for each color among permanents you
+/// control" proves the printed factor and the counted characteristic.
+#[test]
+fn printed_distinct_counts_require_the_factor_and_the_characteristic() {
+    let soul =
+        include_str!("../../../../tests/fixtures/cards/eb014442-5935-4333-8078-ee4896dce653.json");
+    assert!(lower(accepted_manifest(CURRENT).unwrap(), soul).is_ok());
+    let rejects = |change: fn(&mut serde_json::Value)| {
+        let changed = changed(soul, |row| {
+            change(&mut row["faces"][0]["result"]["abilities"][1]["effects"][0]["steps"][0]);
+        });
+        let failure = lower(accepted_manifest(CURRENT).unwrap(), &changed).unwrap_err();
+        assert_eq!(failure.path, "account");
+        assert_eq!(failure.reason, "account:printed:count:/effects/0/steps/0");
+    };
+    rejects(|step| step["amount"]["factors"][1]["characteristic"] = json!("card-type"));
+    rejects(|step| step["amount"]["factors"][1]["characteristic"] = json!("basic-land-type"));
+    rejects(|step| step["amount"]["factors"][0]["value"] = json!(2));
+    rejects(|step| step["amount"] = json!({"amount": "fixed", "value": 1}));
+}
+
 #[test]
 fn printed_modal_operands_cannot_borrow_another_options_words() {
     let page =

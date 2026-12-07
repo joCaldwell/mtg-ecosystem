@@ -386,6 +386,20 @@ fn counts_hidden_characteristics(amount: &Amount) -> bool {
     }
 }
 
+/// Whether `amount` counts distinct values of a characteristic anywhere.
+fn counts_distinct(amount: &Amount) -> bool {
+    match amount {
+        Amount::Distinct { .. } => true,
+        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_distinct(of),
+        Amount::Sum { terms } => terms.iter().any(counts_distinct),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => counts_distinct(minuend) || counts_distinct(subtrahend),
+        _ => false,
+    }
+}
+
 /// Whether a program can distinguish the subjects of a grouped trigger
 /// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
 pub fn reads_event_subject(program: &SpellProgram) -> bool {
@@ -602,6 +616,19 @@ impl StepProducer {
             performed: signatures::performed_producer(node)
                 .map(|verb| matches!(verb, Verb::Move { .. })),
         })
+    }
+}
+
+/// CR 400.2, 608.2h: whether every seat sees the appearance an effect reads
+/// for this event object: a permanent, a spell, or the object as it last
+/// existed in one of those public zones. Exhaustive, so a role that can name
+/// a hidden card (a drawn card) is classified here before it reaches a
+/// characteristic read.
+fn public_event_object(role: EventObjectRole) -> bool {
+    use EventObjectRole::*;
+    match role {
+        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | Attacked
+        | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
     }
 }
 
@@ -1141,9 +1168,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 }
                 Atom::ControlledBy { player } | Atom::OwnedBy { player } => self.player(player)?,
+                // CR 105.2, 608.2h: a filter compares each candidate with
+                // its value; no candidate reader counts colours, so a colour
+                // count there is refused rather than read as zero.
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
-                | Atom::ManaValue { value, .. } => self.amount(value)?,
+                | Atom::ManaValue { value, .. } => {
+                    if counts_distinct(value) {
+                        return kind("distinct count inside a filter comparison");
+                    }
+                    self.amount(value)?
+                }
                 // CR 608.2c: "the rest" excludes an enclosing pick's pool;
                 // the set audit admits that pool only where core reads it.
                 Atom::IsNot { object } => {
@@ -1444,9 +1479,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
             Amount::CountPlayers { players } => self.player(players),
-            // CR 105.2, 608.2h: an effect reads the colours of one event
-            // object, each a public appearance (CR 400.2), as it is applied.
-            // Card and land types, sets over a zone, pools, bound and step
+            // CR 105.2, 608.2h: an effect reads the colours of one public
+            // event object, or of the permanents a battlefield set matches,
+            // as it is applied; every object it reads is public (CR 400.2).
+            // Card and land types, other zones, pools, bound and step
             // objects have no reader here; a pool or a bound object can hold
             // a card no other seat sees.
             Amount::Distinct {
@@ -1458,12 +1494,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 match set {
                     SetExpr::One {
-                        object: Ref::EventObject { .. },
-                    } => self.set(set),
+                        object: Ref::EventObject { role },
+                    } if public_event_object(*role) => self.set(set),
                     SetExpr::One { .. } => {
                         scope("distinct colours of an object not every seat sees")
                     }
-                    _ => kind("distinct colours of a set outside its static"),
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    } => self.set(set),
+                    SetExpr::Matching { zone, .. }
+                        if zone.hidden() || *zone == ZoneExpr::Anywhere =>
+                    {
+                        scope("distinct colours among cards no other seat sees")
+                    }
+                    SetExpr::Matching { .. } => {
+                        kind("distinct colours of a set outside the battlefield")
+                    }
+                    _ => scope("distinct colours of a set that can hold a hidden card"),
                 }
             }
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
