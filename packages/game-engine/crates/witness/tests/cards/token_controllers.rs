@@ -8,6 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{EventPlayerRole, PlayerExpr, Ref, Verb};
 use mtg_core::testkit::*;
+mod targeted;
 
 macro_rules! record {
     ($id:literal) => {
