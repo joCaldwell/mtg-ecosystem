@@ -902,7 +902,12 @@ pub(crate) fn lower_mana_ability(
         riders,
         source_block: source_block(block)?,
     };
-    if !kir::immediate_mana_payment_supported(&ability) {
+    // The printed restriction is currently lowered only with a fixed
+    // counter payment without a tap symbol.
+    if !kir::immediate_mana_payment_supported(&ability)
+        || ability.restriction.is_some()
+            && (ability.costs.taps_source() || ability.costs.removed_counters().is_none())
+    {
         return Err(unsupported("mana", "unsupported mana cost/restriction"));
     }
     if sacrifices && !ability.riders.is_empty() {

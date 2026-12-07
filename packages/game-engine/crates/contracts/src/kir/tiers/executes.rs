@@ -2563,7 +2563,7 @@ mod tests {
             riders: vec![],
             source_block: 0,
         };
-        assert_eq!(mana_ability(&d, &a), Ok(()));
+        assert_eq!(kir::check_printed_mana(&d, &a), Ok(()));
         a.costs = ActivationCost(vec![CostTerm::Object {
             cost: crate::ObjectCost::Chosen(crate::ChosenObjectCost {
                 action: ChosenCostAction::Tap,
@@ -2574,11 +2574,11 @@ mod tests {
             }),
         }]);
         assert_eq!(
-            mana_ability(&d, &a),
+            kir::check_printed_mana(&d, &a),
             Err("cell:mana:chosen-tap-cost".into())
         );
         a.restriction = None;
-        assert_eq!(mana_ability(&d, &a), Ok(()));
+        assert_eq!(kir::check_printed_mana(&d, &a), Ok(()));
     }
 
     /// Additional mana choices, payments and riders have earned Executes.

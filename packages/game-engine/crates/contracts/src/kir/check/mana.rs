@@ -286,7 +286,7 @@ pub fn immediate_mana_payment_supported(ability: &ManaAbility) -> bool {
             && ability.hybrid_mana.is_empty()
             && ability.riders.is_empty();
     }
-    costs.has_mana_object_payment() && ability.restriction.is_none()
+    costs.has_mana_object_payment()
 }
 
 fn mana_cell(detail: impl AsRef<str>) -> Result<(), String> {
@@ -351,7 +351,7 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
                 matches!(&a.effect, StaticEffect::ChooseOnEntry { choice } if choice.is_color())
             })
     {
-        return mana_cell( production_name(&a.production));
+        return mana_cell(production_name(&a.production));
     }
     // CR 608.2h: a departed source needs last-known information for
     // riders and counter reads. A chosen color also needs the source at
