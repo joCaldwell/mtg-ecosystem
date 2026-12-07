@@ -2,6 +2,43 @@
 use super::*;
 
 #[test]
+fn distinct_power_requires_a_trigger_and_a_creature_set() {
+    let amount = |kind| Amount::Distinct {
+        set: SetExpr::battlefield(Pred(vec![Atom::Type { kind }])),
+        characteristic: DistinctCharacteristic::Power,
+    };
+    let condition = |kind| Cond::Compare {
+        left: amount(kind),
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(3),
+    };
+    let pattern = EventPattern::your_upkeep();
+    let trigger = CondSite::Trigger { pattern: &pattern };
+    assert!(check_cond(trigger, &condition(CardKind::Creature)).is_ok());
+    assert!(
+        check_cond(trigger, &condition(CardKind::Artifact))
+            .unwrap_err()
+            .to_string()
+            .contains("distinct_power_of_noncreatures")
+    );
+    for site in [
+        CondSite::Activation { source: true },
+        CondSite::Duration { recipient: None },
+        CondSite::Entry,
+        CondSite::Static,
+    ] {
+        assert!(
+            check_cond(site, &condition(CardKind::Creature))
+                .unwrap_err()
+                .to_string()
+                .contains("distinct_power_site")
+        );
+    }
+    assert!(check_cond(CondSite::SpellAnnouncement, &condition(CardKind::Creature)).is_err());
+    assert!(!super::statics::cda_amount(&amount(CardKind::Creature)));
+}
+
+#[test]
 fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
     let entry = EventPattern::self_enters();
     let pair = |first, second| EventPattern::AnyOf {

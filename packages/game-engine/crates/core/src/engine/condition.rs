@@ -489,7 +489,12 @@ impl<'a> Bound<'a> {
                         ..
                     },
             } => Self::OwnedCards(of.clone()),
-            Amount::Count { .. } | Amount::CountersOn { .. } => Self::Count,
+            Amount::Count { .. }
+            | Amount::CountersOn { .. }
+            | Amount::Distinct {
+                characteristic: DistinctCharacteristic::Power,
+                ..
+            } => Self::Count,
             Amount::Distinct {
                 characteristic: DistinctCharacteristic::CardType,
                 ..
@@ -1065,6 +1070,26 @@ impl Walk<'_, '_, '_> {
                     },
                 stat,
             } => txn.greatest_stat(self.board(filter)?, *stat)?,
+            // CR 107.1b, 208.3, 613.4: negative and positive derived
+            // powers both contribute one value, however many objects share it.
+            Amount::Distinct {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                characteristic: DistinctCharacteristic::Power,
+            } => {
+                let mut powers = BTreeSet::new();
+                for object in self.board(filter)? {
+                    powers.insert(
+                        txn.characteristics(object)?
+                            .power
+                            .ok_or("missing battlefield creature power")?,
+                    );
+                }
+                quantity(powers.len())?
+            }
             // CR 205.2a, 404: every card type among a player's graveyard cards.
             Amount::Distinct {
                 set:

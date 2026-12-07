@@ -338,6 +338,27 @@ impl Checker<'_> {
         if let Amount::Fixed { .. } = amount {
             return Ok(false);
         }
+        if let Amount::Distinct {
+            set,
+            characteristic: DistinctCharacteristic::Power,
+        } = amount
+        {
+            require(
+                matches!(self.site, CondSite::Trigger { .. }),
+                "distinct_power_site",
+            )?;
+            let SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } = set
+            else {
+                return Err(unread("distinct_power_set"));
+            };
+            // CR 208.3, 613.4: each member must have fully derived power.
+            require(filter.only_creatures(), "distinct_power_of_noncreatures")?;
+            self.board(filter)?;
+            return Ok(false);
+        }
         match self.site {
             CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
             CondSite::Duration { .. } => Err(unread("duration_amount")),

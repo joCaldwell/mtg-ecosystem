@@ -106,9 +106,9 @@ pub enum Amount {
         object: Ref,
         player: PlayerExpr,
     },
-    /// CR 205.2a, 205.3i, 105.1: how many different card types, basic land
-    /// types or colors the objects of a set have among them. Read only by a
-    /// characteristic-defining ability (`kir::statics`).
+    /// CR 105.1, 107.1b, 205.2a, 205.3i, 613.4: how many different values
+    /// of a characteristic the objects of a set have among them. The static
+    /// and condition sites admit the characteristics their readers can see.
     Distinct {
         set: SetExpr,
         characteristic: DistinctCharacteristic,
@@ -124,6 +124,7 @@ pub enum DistinctCharacteristic {
     CardType,
     BasicLandType,
     Color,
+    Power,
 }
 
 impl Amount {
