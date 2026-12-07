@@ -2,7 +2,7 @@ import { withReadContext } from "../read-context.ts";
 import { executeCommand, type CommandMeta } from "../commands.ts";
 import { priceResolver, formatPrice } from "../prices.ts";
 import { priceSourceLine } from "./render.ts";
-// The agent's tools (spec §10.3). Few, shaped around tasks, each a thin
+// The agent's tools (contract §10.3). Few, shaped around tasks, each a thin
 // adapter: resolve names, call the capability layer, render text. Every rule
 // an agent is held to is enforced below this file, in the same functions the
 // UI calls — nothing here decides what an agent may do.
@@ -189,8 +189,8 @@ function myDecksFor(db: Database, actor: Actor, oracleIds: string[], exceptDeck?
   return out;
 }
 
-// The context the app attaches to cards wherever they appear (spec §7.2,
-// §8.3): linked memories always, prior decisions and membership when a deck is
+// The context the app attaches to cards wherever they appear (contract §7,
+// §8): linked memories always, prior decisions and membership when a deck is
 // named, other decks only when the call asked (§4.2).
 function contextFor(
   db: Database, actor: Actor,
@@ -1255,8 +1255,7 @@ export const TOOLS: ToolDef[] = [
 
 // ---------- calling a tool without a transport ----------
 
-// D9 renamed these arguments in phase 4b, during the invite-only beta, with
-// no deprecation period (v3 plan D19). The old name gets a specific error.
+// A renamed argument's old name gets a specific error.
 const RENAMED_ARGUMENTS: Record<string, string> = { source_ruling: "source_decision" };
 
 /** Every tool rejects an argument it does not define, naming the key, rather

@@ -13,7 +13,7 @@ export function ProposalHistory({ unreviewed }: { unreviewed: number }) {
   const { document_edits, proposals } = history.data;
   return <Stack gap={5}>
     <Text tone="muted">Recent proposal history, including earlier drafts. Superseded and withdrawn work cannot be approved.</Text>
-    {/* The owner's decisions an agent has not read yet (§8.4). Kept here, not in the
+    {/* The owner's decisions an agent has not read yet (§8). Kept here, not in the
         inbox header, where it read as contradicting the waiting-proposal badge. */}
     {unreviewed > 0 && <Text tone="soft" size="sm">{unreviewed === 1 ? "1 of your decisions is" : `${unreviewed} of your decisions are`} not yet read by an agent</Text>}
     {!document_edits.length && !proposals.length && <EmptyState title="No proposal history yet">Proposals and their earlier drafts will appear here.</EmptyState>}

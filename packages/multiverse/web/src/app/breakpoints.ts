@@ -1,5 +1,4 @@
-// The one breakpoint the phone view and the public pages share (spec §11.2,
-// plan D17): below 720 px the signed-in app is the read-and-rule phone shell
+// The one breakpoint the phone view and the public pages share (contract §11): below 720 px the signed-in app is the read-and-rule phone shell
 // and shared pages go single-column. CSS media queries cannot read a custom
 // property, so module CSS repeats this number as `@media (max-width: 719px)`;
 // test/web-architecture.test.ts holds every such query to it.

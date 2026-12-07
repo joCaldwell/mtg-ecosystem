@@ -1,5 +1,5 @@
 import { displayAuthor, requireActor } from "./actor.ts";
-// The two documents (spec §6) and the gate in front of them. The player
+// The two documents (contract §6) and the gate in front of them. The player
 // profile and each deck's brief are the owner's voice: the owner edits either
 // directly, and an agent proposes an edit the owner sees as a diff and rules
 // on. This applies to all editable decks; Archived decks are read-only.

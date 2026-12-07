@@ -1,4 +1,4 @@
-// The read-only composition of a deck (spec §18.5, §11.2): the list by slot
+// The read-only composition of a deck (contract §18.5, §11): the list by slot
 // or type, checks, the brief and engines, power, the price and its source, and
 // the decisions when there are any. The public page and the phone view are
 // both this component: the public page feeds it a shared deck, the phone the

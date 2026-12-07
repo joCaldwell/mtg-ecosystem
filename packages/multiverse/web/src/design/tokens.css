@@ -246,7 +246,7 @@
   --toolbar-search-max: 400px;
   --toolbar-tags-w: 140px;
   --toolbar-search-min: 160px;
-  /* Shared pages and the phone view (spec §18.5, §11.2). The phone breakpoint
+  /* Shared pages and the phone view (contract §18.5, §11). The phone breakpoint
      itself is PHONE_MAX_WIDTH in app/breakpoints.ts: media queries cannot
      read a custom property. */
   --public-w: 1240px;
@@ -256,7 +256,7 @@
      --public-wide at 2560 px. */
   --public-wide: 1600px;
   --public-grow: 62.5vw;
-  /* D21 art. Overlays derive from --bg, so a palette change carries them.
+  /* Art. Overlays derive from --bg, so a palette change carries them.
      Showcase and backdrop bands reach --art-overlay-text where content starts; the
      credit pill uses the same overlay. Over pure white art the pill and the
      text below a band measure >= 6.97:1; muted credit 7.58:1

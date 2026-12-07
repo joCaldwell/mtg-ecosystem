@@ -4,7 +4,7 @@ import { roleEligibility } from "./roles.ts";
 import { creditedArt, type CardArt } from "../art.ts";
 // Decks, their organization, and the composite deck view. What is *in* a deck
 // changes only through deck/membership.ts; everything here is either deck
-// lifecycle, organization (spec §5.4 — slots, tags, the maybe list, none of
+// lifecycle, organization (contract §5 — slots, tags, the maybe list, none of
 // which touches the 100), or reading.
 
 import type { Database } from "../sqlite.ts";
@@ -172,7 +172,7 @@ export function setDeckCategory(
   });
 }
 
-// Record, or clear, which deck this one was forked from (spec §5.3). For a
+// Record, or clear, which deck this one was forked from (contract §5.3). For a
 // deck that was copied by hand before forks existed, this is how it gets the
 // link that lets the two be compared and read as one family.
 export function setDeckParent(
@@ -291,7 +291,7 @@ export function requireDirectCardEdit(db: Database, actor: Actor, deckId: number
   return deck;
 }
 
-// Deck identity = union of commander identities (spec §5.1, denormalized).
+// Deck identity = union of commander identities (contract §5.1, denormalized).
 export function recomputeIdentity(db: Database, actor: Actor, deckId: number): void {
   requireEditableDeck(db, actor, deckId);
   const commanders = db
@@ -515,7 +515,7 @@ function tagKey(name: string): string {
 
 // An existing tag the candidate would shadow, if any. Without this the
 // vocabulary grows `ramp`, `Ramp` and `ramps` in a month and tag: filters
-// quietly stop finding things (spec §5.4). Deliberately narrow: `mana ramp`
+// quietly stop finding things (contract §5). Deliberately narrow: `mana ramp`
 // beside `ramp` is a judgement call and is allowed.
 export function similarTag(existing: string[], candidate: string): string | null {
   const key = tagKey(candidate);
@@ -586,7 +586,7 @@ function findOrCreateTag(db: Database, actor: Actor, deckId: number, name: strin
   return exact ? exact.id : createTag(db, actor, deckId, name);
 }
 
-// ---------- organization of cards (spec §5.4) ----------
+// ---------- organization of cards (contract §5) ----------
 
 export interface OrganizePatch {
   /** Primary slot id, or null to clear it. Omit to leave it alone. */
@@ -754,7 +754,7 @@ export function defineSlots(db: Database, actor: Actor, deckId: number, specs: S
   }, result => ({ deckId: deckId, summary: "Updated purpose slots" }));
 }
 
-// ---------- the maybe list (spec §5.4) ----------
+// ---------- the maybe list (contract §5) ----------
 
 // Shortlisting a card that is not in the deck is organization: it sits
 // outside the 100 and bumps no revision. Moving a card between the 100 and
@@ -821,7 +821,7 @@ export interface DeckCardView extends ResolvedPrice {
   image_small: string | null;
   image_normal: string | null;
   image_art_crop: string | null;
-  /** Credit for the art crop (D10); null until a refresh supplies it. */
+  /** Credit for the art crop; null until a refresh supplies it. */
   artist: string | null;
   retired: number;
   slot_id: number | null;
@@ -947,7 +947,7 @@ export type SlotStatus = "ok" | "under" | "over" | "untargeted";
 
 const isLand = (c: { type_line: string }) => /\bLand\b/.test(c.type_line);
 
-// Computed state is handed over, never derived by whoever reads it (spec §1,
+// Computed state is handed over, never derived by whoever reads it (contract §1,
 // rule 2). If a reader would need to count something, the count belongs here.
 function computeState(
   deck: { ci_mask: number | null },

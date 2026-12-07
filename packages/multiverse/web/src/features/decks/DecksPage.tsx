@@ -58,7 +58,7 @@ function RosterCard({ deck, fork, onAction }: { deck: DeckSummary; fork: boolean
   </DeckCard>;
 }
 
-/** The roster, spec §9: every deck, how far along it is, and what is waiting on the owner. */
+/** The roster, contract §9: every deck, how far along it is, and what is waiting on the owner. */
 export function DecksPage() {
   const [scrolled, setScrolled] = useState(false);
   const [importing, setImporting] = useState(false);

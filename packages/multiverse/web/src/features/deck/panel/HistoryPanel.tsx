@@ -1,4 +1,4 @@
-// The History tab (spec §8.2): the decisions log is the deck's version history,
+// The History tab (contract §8): the decisions log is the deck's version history,
 // and any entry can be undone. Undo writes a new entry rather than erasing one.
 
 import { api, type LogEntry } from "../../../api/client.ts";
