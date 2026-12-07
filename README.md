@@ -2,85 +2,31 @@
 
 Kind: Architecture.
 
-An agent-first Commander platform: a deck library and product app backed by a
-finite, deterministic Rust rules engine. [AGENTS.md](AGENTS.md) owns package
-ownership and dev constraints. [Multiverse](packages/multiverse/AGENTS.md) composes
-the [deck-builder backend](packages/deck-builder/AGENTS.md) (the one account/data
-system) with [game](packages/game/AGENTS.md) in one process; product sign-in grants
-no Rust seat.
+## System architecture
+
+- **TypeScript:** ingestion, parser, archives, apps and SDK consumers.
+- **Rust:** compilation, rules, sim/search and hosting.
+- **Pipeline:** Scryfall → TS parser → nonexecutable AST archive → Rust compiler → IR catalog → core → sim/search and host → TS SDK.
+- Commander only; Wasm rules deferred; rules never call an LLM.
+- Separate claims: parser acceptance, compilation, pod admission, hosting/search review and browser qualification.
 
 ## Documentation map
 
-Every maintained doc names its kind under its title: Goal, Architecture, Agent
-rules, Active plan, Runbook or Contract. Current support lives in code and tests.
-
-| Task | Canonical starting point |
-| --- | --- |
-| Package/language ownership and dependency boundaries | [System architecture](#system-architecture), [application boundaries](packages/multiverse/web/ARCHITECTURE.md#application-boundaries) |
-| Product setup, browser conventions and launch gates | [Multiverse manual](packages/multiverse/AGENTS.md), [frontend architecture](packages/multiverse/web/ARCHITECTURE.md), [design](packages/multiverse/web/DESIGN.md), [game launch](packages/multiverse/web/ARCHITECTURE.md#game-launch) |
-| Deck behavior, permissions, MCP workflows and public compatibility | [Deck specification](docs/deck-builder-spec.md), [agent method skill](packages/deck-builder/skill/commander-deck-building/SKILL.md) |
-| Backend operations and checks | [Operations](packages/deck-builder/OPERATIONS.md), [test gate](packages/deck-builder/AGENTS.md#focused-test-gate) |
-| Client/session contracts | [Game client](docs/game-client.md), [game manual](packages/game/AGENTS.md) |
-| Shared play table for playtest and live games | [Play table plan](docs/play-table.md) |
-| Downloadable game servers, connecting and managing them | [Self-hosted server plan](docs/self-hosted-server.md) |
-| Engine and parser goal, foundation systems and measurement | [Foundation plan](docs/game-engine-rework.md) |
-| Engine invariants, pipeline, KIR, tiers, identity and code map | [Engine architecture](docs/game-engine-architecture.md) |
-| Engine environment, checks, publication and storage | [Development](docs/game-engine-development.md) |
-| Local hosting and generated protocol | [Host contract](docs/game-engine-server.md), [SDK manual](packages/game-server/sdk/AGENTS.md) |
-| Parser, archives and ingestion | [Parser](docs/oracle_parser.md), [data contracts](docs/oracle_parser.md#data-contracts), [Scryfall](docs/oracle_parser.md#ingestion) |
-
-Read the target package's `AGENTS.md` before editing and run its locked tools and
-focused checks; there is no root app/native acceptance command
-([handoff policy](AGENTS.md#documentation-and-handoff)).
-
-## System architecture
-
-TypeScript owns ingestion, parsing, archives, browser apps and generated SDK
-consumers; Rust owns semantic compilation, executable contracts, deterministic
-rules, native simulation/search and hosting (separate Cargo/npm toolchains and
-locks). Commander is the supported format; browser-local Wasm rules are deferred;
-runtime rules never call an LLM.
-
-```text
-Scryfall → TypeScript parser → nonexecutable source/AST archive
-                                         ↓
-                          Rust compiler → executable IR catalog
-                                         ↓
-                      deterministic core ← profile admission data
-                             ↓                       ↓
-                  native simulation/search     local Rust host
-                                                     ↓
-                                          generated TypeScript SDK
-```
-
-Compile complete supported sources or reject them; parser acceptance, compilation,
-pod admission, hosting/search review and browser qualification are separate claims.
-Core has no host I/O, clocks or OS randomness; profiles select admission data, never
-mechanics. The host owns HTTP/auth/SQLite, resource groups and durable recovery
-with its own build identity ([host contract](docs/game-engine-server.md)). Generated
-card data is never hand-edited. The deck library uses independent Scryfall/SQLite
-facts, not Card IR; external agents use MCP over the same Actor-scoped capabilities
-as HTTP.
-
-## Vocabulary
-
-- **Oracle identity:** canonical card identity, distinct from printing/object.
-- **Catalog:** compiled definitions plus source provenance and canonical digest.
-- **Profile:** reviewed deck/pod admission data and consumer requests.
-- **Capability:** supported semantics; a **seat capability** authorizes a host seat.
-- **Actor:** verified backend principal and attribution; ownership is a relation.
-- **Observation:** viewer-permitted state; snapshots, receipts and query sidecars are trusted host data.
-- **Budget/capacity fault:** resource boundary, never a rules win or draw.
+- Shared agent rules, package manuals, doc ceilings: [AGENTS.md](AGENTS.md)
+- Engine/parser foundation plan and work rules: [game-engine-rework.md](docs/game-engine-rework.md)
+- Engine pipeline, Kernel IR, invariants, catalogs: [game-engine-architecture.md](docs/game-engine-architecture.md)
+- Engine task entry, checks, deck tools, storage: [game-engine-development.md](docs/game-engine-development.md)
+- Local Rust host, protocol, recovery: [game-engine-server.md](docs/game-engine-server.md)
+- Game client, journal, native delivery: [game-client.md](docs/game-client.md)
+- Parser, AST archive, Card IR boundary: [oracle_parser.md](docs/oracle_parser.md)
+- Deck-builder contracts and privacy: [deck-builder-contract.md](docs/deck-builder-contract.md)
+- Production runbook: [OPERATIONS.md](packages/deck-builder/OPERATIONS.md)
+- Frontend boundaries, layers, game launch: [ARCHITECTURE.md](packages/multiverse/web/ARCHITECTURE.md)
+- Visual design system and inventory: [DESIGN.md](packages/multiverse/web/DESIGN.md)
+- Shared play table: [play-table.md](docs/play-table.md)
+- Self-hosted server: [self-hosted-server.md](docs/self-hosted-server.md)
+- Deck-building method skill: [SKILL.md](packages/deck-builder/skill/commander-deck-building/SKILL.md)
 
 ## Legal
 
-Project Multiverse is unofficial Fan Content permitted under the
-[Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy). Not
-approved/endorsed by Wizards. Portions of the materials used are property of
-Wizards of the Coast. ©Wizards of the Coast LLC. Card data comes from
-[Scryfall](https://scryfall.com/docs/api); precon deck lists come from
-[MTGJSON](https://mtgjson.com) under the MIT License
-([notice](packages/game-engine/rl/data/NOTICE)). The MIT [license](LICENSE)
-covers this project's code, not Wizards, Scryfall or MTGJSON material. Raw
-Scryfall bulk data and the Comprehensive Rules are not redistributed here: fetch
-them from their sources and lock them with `scripts/inputs.py import`.
+Unofficial Fan Content under the [Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy), not approved by Wizards. Card data from [Scryfall](https://scryfall.com/docs/api); precons from [MTGJSON](https://mtgjson.com) (MIT, [NOTICE](packages/game-engine/rl/data/NOTICE)). MIT [LICENSE](LICENSE) covers code only. Bulk data and CR are not redistributed; lock via `scripts/inputs.py import`.
