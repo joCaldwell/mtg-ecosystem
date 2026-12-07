@@ -258,6 +258,7 @@ fn the_checker_admits_only_canonical_unions() {
         targets: &spell.targets,
         event: None,
         single_cost_object: false,
+        chosen_counter_removal: false,
         announced_x: false,
         granted: false,
     };

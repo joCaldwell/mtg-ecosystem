@@ -28,6 +28,7 @@ mod alternative_costs;
 mod announced_activations;
 mod cast_and_life_keywords;
 mod cast_order;
+mod chosen_counter_removal;
 mod chosen_objects;
 mod conditional_modes;
 mod disturb_restore;

@@ -128,6 +128,7 @@ fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
             event: None,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();
@@ -404,6 +405,7 @@ fn opponent_combat_trigger(node: Node, battlefield: &[&str]) -> Game {
             event: Some(&condition),
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();
@@ -654,6 +656,7 @@ fn reads_of_a_wrapped_step_or_across_a_loop_fault() {
                 event: None,
                 announced_x: false,
                 single_cost_object: false,
+                chosen_counter_removal: false,
             },
         );
         assert!(

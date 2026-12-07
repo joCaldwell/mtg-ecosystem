@@ -503,7 +503,7 @@ fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity
         && ability
             .costs
             .removed_counters()
-            .is_none_or(|cost| object.can_remove_counters(cost))
+            .is_none_or(|cost| cost.amount.fixed().is_some() && object.can_remove_counters(cost))
         && !(ability.restriction.is_some() && object.mana_ability_used == Some(true))
 }
 

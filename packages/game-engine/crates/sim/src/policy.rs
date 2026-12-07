@@ -525,6 +525,9 @@ impl Strategy<'_> {
                     value: capped.max(min.clone()),
                 }
             }
+            (Reason::CounterRemovalCost { .. }, Shape::Number { min, .. }) => {
+                Answer::Number { value: min.clone() }
+            }
             (Reason::BottomOpening, Shape::Order { items, min, .. }) => Answer::Order {
                 order: items.iter().rev().take(*min as usize).copied().collect(),
             },

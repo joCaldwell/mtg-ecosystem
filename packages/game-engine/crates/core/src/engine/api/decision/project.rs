@@ -118,6 +118,10 @@ fn viewer_reason(
                 .collect::<Result<_, String>>()?,
         },
         Reason::AnnounceX => Reason::AnnounceX,
+        Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
+            source: object(source)?,
+            counter,
+        },
         Reason::LegendRule { previous } => Reason::LegendRule {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
         },

@@ -456,6 +456,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::AdditionalCosts { .. }
                     | Frame::HybridCost { .. }
                     | Frame::AnnounceX { .. }
+                    | Frame::AnnounceCounterRemoval { .. }
                     | Frame::EntityTargets { .. }
                     | Frame::Targets { .. }
                     | Frame::StackTargets { .. }
@@ -520,6 +521,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::AdditionalCosts { cast }
         | Frame::HybridCost { cast }
         | Frame::AnnounceX { cast }
+        | Frame::AnnounceCounterRemoval { cast }
         | Frame::EntityTargets { cast }
         | Frame::Targets { cast }
         | Frame::StackTargets { cast }
@@ -578,6 +580,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::AdditionalCosts { .. }
                         | Frame::HybridCost { .. }
                         | Frame::AnnounceX { .. }
+                        | Frame::AnnounceCounterRemoval { .. }
                         | Frame::EntityTargets { .. }
                         | Frame::Targets { .. }
                         | Frame::PlayerTargets { .. }
@@ -622,6 +625,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::AdditionalCosts { .. }
                         | Frame::HybridCost { .. }
                         | Frame::AnnounceX { .. }
+                        | Frame::AnnounceCounterRemoval { .. }
                 ))
                 && txn.bound_target_count(top) != 0
             {

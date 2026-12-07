@@ -565,7 +565,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     }
     if let Some(lock) = &entry.cost_lock {
         if matches!(txn.underlying_mana_frame(&txn.state.rules.frame)?,
-                Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
+                Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
         {
             return Err("spell cost locked before announcement choices".into());
         }
@@ -593,7 +593,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     // Only an unpaid entry may lack its lock: payment follows the lock.
     if entry.paid.is_none()
         && (matches!(frame,
-            Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
+            Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
             || matches!(frame, Frame::Fault { .. } | Frame::Finished { .. }))
     {
         return Ok(());

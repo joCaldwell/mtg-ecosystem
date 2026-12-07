@@ -266,6 +266,7 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
             event: None,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();
@@ -642,6 +643,7 @@ fn one_event_player_binding_feeds_life_and_draw() {
         event: Some(&condition),
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     };
     assert!(mtg_contracts::kir::check(&node, &env).is_ok());
     bears.source_labels = None;
@@ -777,6 +779,7 @@ fn edict_with_kernel(node: Node, target_domain: TargetDomain) -> Prepared {
             event: None,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();
@@ -848,6 +851,7 @@ fn if_pays_scenario() -> Prepared {
             event: None,
             announced_x: false,
             single_cost_object: false,
+            chosen_counter_removal: false,
         },
     )
     .unwrap();
@@ -1628,6 +1632,7 @@ fn an_exile_result_read_after_a_move_elsewhere_is_unaudited() {
         event: None,
         announced_x: false,
         single_cost_object: false,
+        chosen_counter_removal: false,
     };
     let read = |to| {
         Node::Seq(vec![

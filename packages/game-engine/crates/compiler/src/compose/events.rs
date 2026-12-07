@@ -1415,6 +1415,22 @@ pub(super) fn intervening(
         {
             return Ok(Some(cond));
         }
+        // CR 122.1–2, 603.4: a standalone counter comparison measures the
+        // object this condition binds, including its past appearance.
+        if let ast::Condition::IsFilter(is) = clause
+            && let Some([constraint]) = is.filter.counter_constraints.as_deref()
+            && crate::operands::present_fields(&is.filter) == ["counter_constraints"]
+        {
+            let object = object(&format!("{path}/what"), &is.what, is.time.is_some())?;
+            let (counter, cmp, value) =
+                crate::operands::lower_counter_comparison(constraint, "intervening_if")
+                    .map_err(|_| reject("counter_comparison"))?;
+            return Ok(Some(kir::Cond::Compare {
+                left: kir::Amount::CountersOn { object, counter },
+                cmp,
+                right: kir::Amount::fixed(value),
+            }));
+        }
         // CR 108.2, 111.1: the card-filter lowerer assumes a card. A
         // departing permanent can also be a token, so it cannot use that
         // lowerer to test whether it was a card.

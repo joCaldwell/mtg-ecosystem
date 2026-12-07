@@ -35,6 +35,19 @@ fn is_zero_use(n: &u32) -> bool {
 }
 
 impl RulesTxn {
+    #[inline]
+    pub(super) fn counter_removal_decision(
+        &self,
+        cast: &Casting,
+    ) -> Result<Decision<Rules>, String> {
+        counter_removal_decision(self, cast)
+    }
+
+    #[inline]
+    pub(super) fn bind_counter_removal(&mut self, cast: Casting) -> Result<(), String> {
+        bind_counter_removal(self, cast)
+    }
+
     /// CR 602.1b, 602.5, 605.3a: the one eligibility measurement shared by
     /// "is this activation offered" and "may this activation begin" for
     /// stack and mana abilities. The activation keeps what the condition
@@ -620,7 +633,9 @@ fn announce_ability(
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
-    let announces = activated.x_mana_cost || !activated.hybrid_mana.is_empty();
+    let announces = activated.x_mana_cost
+        || !activated.hybrid_mana.is_empty()
+        || activated.cost.chosen_counter_removal().is_some();
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
     let targeted = !activated.program.targets.is_empty() || activated.modal.is_some();
     let entry = StackInstance {
@@ -633,6 +648,7 @@ fn announce_ability(
         selected_additional_costs: None,
 
         x: None,
+        counter_removal: None,
         death_controller: None,
         sacrificed: None,
         sacrificed_set: vec![],
@@ -724,6 +740,8 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         Frame::HybridCost { cast }
     } else if activated.x_mana_cost && entry.x.is_none() {
         Frame::AnnounceX { cast }
+    } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
+        Frame::AnnounceCounterRemoval { cast }
     } else if let Some(target) = txn.program_for(entry)?.targets.first() {
         RulesTxn::activation_target_frame(&target.domain, cast)?
     } else {
@@ -731,6 +749,63 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     };
     Ok(())
 }
+/// CR 601.2b, 602.2b: announce any payable count before choosing targets.
+fn counter_removal_decision(txn: &RulesTxn, cast: &Casting) -> Result<Decision<Rules>, String> {
+    let entry = txn.top()?;
+    if cast.stack_id != entry.id
+        || cast.origin != AnnouncementOrigin::Activated
+        || cast.original_object != entry.source_id()?
+        || entry.paid.is_some()
+        || entry.counter_removal.is_some()
+    {
+        return Err("counter removal announcement invariant".into());
+    }
+    let cost = txn
+        .entry_activated(entry)?
+        .cost
+        .chosen_counter_removal()
+        .ok_or("missing chosen counter removal cost")?;
+    let source = entry.source_id()?;
+    let min = cost.amount.minimum().clone();
+    let max = txn.counter_removal_balance(entry.controller, source, cost)?;
+    if max < min {
+        return Err("counter removal has no payable count".into());
+    }
+    Ok(txn.decision(
+        entry.controller,
+        Reason::CounterRemovalCost {
+            source,
+            counter: cost.kind.clone(),
+        },
+        vec![],
+        Shape::Number {
+            min,
+            max: Some(max),
+        },
+    ))
+}
+
+fn bind_counter_removal(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
+    let input = txn
+        .rules_mut()
+        .pending
+        .take()
+        .ok_or("missing counter removal input")?;
+    txn.validate_pending(&input)?;
+    let Answer::Number { value } = &input.answer else {
+        return Err("counter removal answer is not a number".into());
+    };
+    txn.rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing counter removal invocation")?
+        .counter_removal = Some(CounterRemoval {
+        count: value.clone(),
+        paid: None,
+    });
+    txn.continue_announcement(cast)
+}
+
 fn continue_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     if cast.origin == AnnouncementOrigin::Activated {
         txn.activated_announcement(cast)
@@ -819,6 +894,7 @@ fn validate_activated_entry(
         Frame::ChooseModes { cast }
         | Frame::HybridCost { cast }
         | Frame::AnnounceX { cast }
+        | Frame::AnnounceCounterRemoval { cast }
         | Frame::Targets { cast }
         | Frame::PlayerTargets { cast }
         | Frame::EntityTargets { cast }
@@ -926,6 +1002,48 @@ fn validate_activated_entry(
     }
     Ok(())
 }
+fn validate_counter_removal_binding(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    before_x: bool,
+    unfinished: bool,
+) -> Result<(), String> {
+    let cost = if entry.kind.activated().is_some() {
+        txn.entry_activated(entry)?.cost.chosen_counter_removal()
+    } else {
+        None
+    };
+    let stage = txn.underlying_mana_frame(&txn.state.rules.frame)?;
+    let announcing =
+        matches!(stage, Frame::AnnounceCounterRemoval { cast } if cast.stack_id == entry.id);
+    if announcing && cost.is_none() {
+        return Err("counter removal frame requires a chosen removal cost".into());
+    }
+    match (cost, &entry.counter_removal) {
+        (None, None) => Ok(()),
+        (Some(_), None) if before_x || announcing || unfinished => Ok(()),
+        (Some(cost), Some(removal))
+            if !before_x && !announcing && removal.count >= *cost.amount.minimum() =>
+        {
+            match (&entry.paid, &removal.paid) {
+                (None, None) => Ok(()),
+                (Some(_), None) if removal.count == Quantity::zero() => Ok(()),
+                (Some(_), Some(fact))
+                    if removal.count > Quantity::zero()
+                        && fact.object == entry.source_id()?
+                        && fact.controller == entry.controller
+                        && fact.zone == Zone::Battlefield
+                        && fact.counter_balance(Some(&cost.kind)) >= removal.count =>
+                {
+                    txn.validate_fact_identity(fact)
+                }
+                _ => Err("snapshot counter removal payment evidence invariant".into()),
+            }
+        }
+        _ => Err("snapshot counter removal announcement binding invariant".into()),
+    }
+}
+
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
     if entry.mana_uncounterable && (!entry.kind.is_spell() || entry.paid.is_none()) {
@@ -1045,6 +1163,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     {
         return Err("snapshot X/death LKI binding invariant".into());
     }
+    validate_counter_removal_binding(txn, entry, before_x, unfinished)?;
     let program = txn.program_for(entry)?;
     let stack_domain = program
         .targets

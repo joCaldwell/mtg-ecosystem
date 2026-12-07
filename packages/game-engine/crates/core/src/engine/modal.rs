@@ -514,6 +514,7 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
             // In those cases replay authenticates the historical read.
             let before_mana = match &txn.state.rules.frame {
                 Frame::AnnounceX { cast }
+                | Frame::AnnounceCounterRemoval { cast }
                 | Frame::HybridCost { cast }
                 | Frame::EntityTargets { cast }
                 | Frame::Targets { cast }
