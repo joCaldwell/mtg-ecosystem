@@ -12,8 +12,8 @@ export const RELAY_LIMITS = {
   message_bytes: 20 * 1024 * 1024,
   /** Requests the site may have outstanding on one connection. */
   pending: 32,
-  /** Inbound messages per second the site accepts from one connection. */
-  messages_per_second: 100,
+  /** Inbound frames per second the site accepts from one connection. */
+  frames_per_second: 100,
   /** The site pings this often and drops a connection silent this long. */
   heartbeat_ms: 15_000,
   silence_ms: 45_000,
@@ -22,6 +22,10 @@ export const RELAY_LIMITS = {
   /** Connected servers per account and connections per site process. */
   servers_per_owner: 5,
   connections: 64,
+  /** Open connections, including those still owing hello, per account and per
+   * server key (two lets a reconnect replace a connection the site still holds). */
+  connections_per_owner: 10,
+  connections_per_server: 2,
 } as const;
 /** WebSocket close codes in the private 4000–4999 range (RFC 6455 §7.4.2). */
 export const CLOSE = { protocol: 4400, revoked: 4401, replaced: 4409, limit: 4429 } as const;

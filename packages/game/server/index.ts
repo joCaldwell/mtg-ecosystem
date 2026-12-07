@@ -1,14 +1,14 @@
 import type { ApplicationFactory } from "@mtg-ecosystem/deck-builder/application";
-import type { GameCoordinatorOptions, GameIdentity } from "../shared/contracts.ts";
+import type { GameCoordinatorOptions } from "../shared/contracts.ts";
 import { createGameCoordinator } from "./games.ts";
 import { handleGameRequest } from "./routes.ts";
-import { createServerRelay } from "./server-relay.ts";
+import { createServerRelay, type ServerRelayOptions } from "./server-relay.ts";
 export { nativeLifecycleFromEnvironment } from "./native-lifecycle.ts";
 export { nativeAdmissionFromEnvironment } from "./native-admission.ts";
 export interface GameApplicationOptions extends Omit<GameCoordinatorOptions, "servers"> {
   /** Accept the owners' self-hosted servers over the relay. Each connected
    * server's identity is browser-qualified only when this says so. */
-  self_hosted?: { browser_session_qualified(identity: GameIdentity): boolean };
+  self_hosted?: Pick<ServerRelayOptions, "browser_session_qualified" | "limits">;
 }
 export function gameApplication(options: GameApplicationOptions = {}): ApplicationFactory {
   return ports => {

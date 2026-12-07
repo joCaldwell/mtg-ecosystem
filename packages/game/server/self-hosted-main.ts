@@ -35,7 +35,7 @@ if (process.platform !== "linux") fail("Multiverse Server runs on Linux.");
 if (!process.env.XDG_RUNTIME_DIR) fail("Multiverse Server needs a logged-in systemd user session (XDG_RUNTIME_DIR is not set).");
 const data = resolve(values.data ?? join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "multiverse-server"));
 privateDirectory(data);
-const configPath = join(data, "config.json"), keyPath = join(data, "host-key");
+const configPath = join(data, "config.json");
 const saved = existsSync(configPath) ? JSON.parse(readPrivate(configPath)) as { site?: string; human_origin?: string } : {};
 const siteText = values.site ?? saved.site ?? fail("Pass --site with the Multiverse address, for example --site https://multiverse.example");
 let site: URL;
@@ -45,6 +45,9 @@ if (site.protocol !== "https:" && !(local && site.protocol === "http:")) fail("T
 const humanOrigin = saved.human_origin ?? DEFAULT_HUMAN_ORIGIN;
 if (!loopbackOrigin(humanOrigin)) fail("config.json has an invalid human_origin.");
 writePrivate(configPath, JSON.stringify({ site: site.origin, human_origin: humanOrigin }));
+// A key is bound to the site it was paired with and is only ever sent there:
+// another --site gets its own key and connects afresh.
+const keyPath = join(data, `host-key-${createHash("sha256").update(site.origin).digest("hex").slice(0, 16)}`);
 
 const executable = values.native ?? process.env.MULTIVERSE_NATIVE_EXECUTABLE ?? fileURLToPath(new URL("../../../target/engine/release/mtg-server", import.meta.url));
 if (!isAbsolute(executable) || !existsSync(executable)) fail(`No game engine at ${executable}. Build it with: sh scripts/engine-env.sh cargo build --release -p mtg-server --bin mtg-server`);

@@ -1,5 +1,5 @@
 import { applicationPorts, SERVER_RELAY_PATH, type ApplicationFactory } from "./application.ts";
-import { approvePairing, createPairing, listServers, pairingDetails, pairingState, removeServer, renameServer, verifyServerKey } from "./servers.ts";
+import { approvePairing, createPairing, listServers, pairingDetails, pairingPending, pairingState, removeServer, renameServer, verifyServerKey } from "./servers.ts";
 import type { Duplex } from "node:stream";
 import { executeCommand } from "./commands.ts";
 import { commandResources, type Change } from "./changes.ts";
@@ -25,7 +25,7 @@ import { consentHtml, consentScript } from "./consent.ts";
 import { createHostedAuth, type HostedAuth } from "./auth.ts";
 import { accountInfo, chooseHandle, createInvite, adminInfo, exportAccount, deleteAccount, connectedClients, disconnectClient } from "./accounts.ts";
 import { createRateLimiter, LIMITS, RateLimitError } from "./ratelimit.ts";
-import { clientIp, securityHeaders } from "./mode.ts";
+import { clientIp, ipBucket, securityHeaders } from "./mode.ts";
 import { allowedRequest, getMode, localActor, publicOrigin, type Mode } from "./mode.ts";
 import { createToken, listTokens, revokeToken } from "./tokens.ts";
 import { activityPage, latestActivity } from "./activity.ts";
@@ -748,7 +748,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (mode === "hosted") rateLimit("server", clientIp(req));
         if (req.method === "POST") {
           const body = await readJson(req);
-          return json(200, await withDatabase(() => createPairing(db, body as Parameters<typeof createPairing>[1])));
+          return json(200, await withDatabase(() => createPairing(db, body as Parameters<typeof createPairing>[1], ipBucket(clientIp(req)))));
         }
         if (req.method !== "GET") return json(405, { error: "Method not allowed" });
         const state = await withDatabase(() => pairingState(db, hostKey(req)));
@@ -855,6 +855,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!m) continue;
         const body = req.method === "GET" ? {} : await readJson(req);
         validateNumbers(body);
+        // Wrong pairing codes cost the caller's guess budget, like invite codes.
+        if (mode === "hosted" && /^\/api\/servers\/connect(?:\/preview)?$/.test(url.pathname) && !pairingPending(db, body.code)) rateLimit("claim", clientIp(req));
         const isCommand = r.mutates && /^\/api\/(?:decks(?:\/|$)|memories(?:\/|$)|profile(?:\/|$)|document-edits(?:\/|$)|demo$|public\/decks\/.+\/fork$)/.test(url.pathname);
         const target = url.pathname.match(/^\/api\/decks\/(\d+)/)?.[1];
         const operation = `${req.method} ${url.pathname}`;

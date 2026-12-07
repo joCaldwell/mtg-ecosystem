@@ -13,7 +13,7 @@ export const SERVER_KEY_PREFIX = "mvh_";
 export const SERVER_KEY = /^mvh_[A-Za-z0-9_-]{43}$/;
 export interface GameServerRecord { id: string; name: string; platform: string; version: string; created_at: string; last_seen_at: string | null }
 export interface GameServerPrincipal { server_id: string; user_id: number }
-const PAIRING_MS = 10 * 60_000, MAX_PAIRINGS = 500, MAX_SERVERS = 10;
+const PAIRING_MS = 10 * 60_000, MAX_PAIRINGS = 500, MAX_REQUESTER_PAIRINGS = 3, MAX_SERVERS = 10;
 // RFC 8628 §6.1: a base-20 consonant user code avoids vowels and look-alikes.
 const ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -30,8 +30,10 @@ export function normalizePairingCode(code: unknown): string | null {
   return value.length === 8 && [...value].every(c => ALPHABET.includes(c)) ? `${value.slice(0, 4)}-${value.slice(4)}` : null;
 }
 
-/** Unauthenticated: the server machine offers its key hash for approval. */
-export function createPairing(db: Database, input: { key_sha256: unknown; name: unknown; platform: unknown; version: unknown }, now = Date.now()) {
+/** Unauthenticated: the server machine offers its key hash for approval.
+ * `requester` is the caller's network bucket (stored hashed), so one address
+ * cannot hold the site-wide pending limit. */
+export function createPairing(db: Database, input: { key_sha256: unknown; name: unknown; platform: unknown; version: unknown }, requester: string, now = Date.now()) {
   const keyHash = typeof input.key_sha256 === "string" && /^[a-f0-9]{64}$/.test(input.key_sha256) ? input.key_sha256 : null;
   if (!keyHash) throw new ServiceError("key_sha256 must be a SHA-256 hex digest");
   const name = text(input.name, "Name", 60), platform = text(input.platform, "Platform", 32), version = text(input.version, "Version", 32);
@@ -39,13 +41,15 @@ export function createPairing(db: Database, input: { key_sha256: unknown; name: 
     db.prepare("DELETE FROM game_server_pairings WHERE expires_at <= ?").run(now);
     if (db.prepare("SELECT 1 FROM game_servers WHERE key_hash = ?").get(keyHash)) throw new ServiceError("This server is already connected", 409);
     db.prepare("DELETE FROM game_server_pairings WHERE key_hash = ?").run(keyHash);
+    const from = digest(requester);
+    if ((db.prepare("SELECT count(*) n FROM game_server_pairings WHERE requester = ?").get(from) as { n: number }).n >= MAX_REQUESTER_PAIRINGS) throw new ServiceError("Too many servers are connecting from here. Try again in a few minutes.", 429);
     if ((db.prepare("SELECT count(*) n FROM game_server_pairings").get() as { n: number }).n >= MAX_PAIRINGS) throw new ServiceError("Too many servers are connecting. Try again in a few minutes.", 503);
     for (;;) {
       const raw = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
       const code = `${raw.slice(0, 4)}-${raw.slice(4)}`;
       if (db.prepare("SELECT 1 FROM game_server_pairings WHERE code_hash = ?").get(digest(code))) continue;
-      db.prepare("INSERT INTO game_server_pairings (code_hash, key_hash, name, platform, version, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(digest(code), keyHash, name, platform, version, now + PAIRING_MS);
+      db.prepare("INSERT INTO game_server_pairings (code_hash, key_hash, name, platform, version, expires_at, requester) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(digest(code), keyHash, name, platform, version, now + PAIRING_MS, from);
       return { code, expires_at: now + PAIRING_MS };
     }
   });
@@ -57,6 +61,11 @@ function pending(db: Database, code: unknown, now: number) {
     .get(digest(normalized), now) as { code_hash: string; key_hash: string; name: string; platform: string; version: string } | undefined : undefined;
   if (!row) throw new ServiceError("This code has expired or does not exist. Run the server again for a new one.", 404);
   return { ...row, code: normalized! };
+}
+/** Whether a code names a live pairing; wrong guesses are rate limited. */
+export function pairingPending(db: Database, code: unknown, now = Date.now()): boolean {
+  const normalized = normalizePairingCode(code);
+  return !!normalized && !!db.prepare("SELECT 1 FROM game_server_pairings WHERE code_hash = ? AND expires_at > ?").get(digest(normalized), now);
 }
 /** What the connect page shows before the owner approves. */
 export function pairingDetails(db: Database, actor: Actor, code: unknown, now = Date.now()) {

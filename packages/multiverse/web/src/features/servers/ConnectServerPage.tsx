@@ -8,7 +8,9 @@ import styles from "./ConnectServerPage.module.css";
 
 /** A running server opens /servers/connect#CODE; the fragment never reaches
  * the site's logs. Without a browser there, its owner types the code here. */
-const codeFromHash = () => decodeURIComponent(location.hash.slice(1)).trim().toUpperCase();
+const codeFromHash = () => {
+  try { return decodeURIComponent(location.hash.slice(1)).trim().toUpperCase(); } catch { return ""; }
+};
 
 export function ConnectServerPage() {
   useWindowScroll();

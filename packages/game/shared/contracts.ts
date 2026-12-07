@@ -39,6 +39,10 @@ export interface GameRecord {
   absent_ms?: number;
   /** When the game last resumed after absence; think time restarts here. */
   resumed_at?: number;
+  /** A self-hosted server's own wait timestamp, used only to tell one wait
+   * from the next: its clock is never compared with the site's, so
+   * `human_waiting_since` is the site's time when it first saw this wait. */
+  host_waiting_since?: number | null;
 }
 export interface GameLaunchResult {
   admission: GameAdmission;

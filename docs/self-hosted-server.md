@@ -51,18 +51,14 @@ and native proxy route stay unchanged; the native human origin stays loopback on
 the host machine. Server records and keys belong to the deck-builder backend
 (migrations, account deletion); keys are a new additive token format.
 
-**Phase 1 answers.** Connecting is a device-style code (RFC 8628 alphabet, 10
-minutes) carried in the `/servers/connect` fragment; the site stores only hashes of
-the code and the `mvh_` key, which travels in the `Authorization` header only. The
-relay is one WebSocket per server at `/api/servers/relay` (protocol and limits in
-`packages/game/server/relay-protocol.ts`): bounded message size, pending requests,
-rate, servers per owner and connections per site process, with heartbeats. A lost
-connection or site restart stops the server's local games without ending them; the
-site pauses each game, excludes the absence from lifetime and think time, and
-resumes the same match as soon as the server reconnects (jittered 1–30 s backoff).
-Removing a server closes its connection at once and interrupts its games without a
-result. The engine runs automated seats under the user's systemd manager, so the
-server needs a logged-in Linux session. From the repository:
+**Phase 1 answers.** The pairing code rides in the `/servers/connect` fragment and
+the `mvh_` key only in the `Authorization` header; the site stores hashes of both,
+and each key is bound to the one site it paired with. Relay limits live in
+`packages/game/server/relay-protocol.ts`. Losing the server pauses its games
+without a result; absence counts toward neither lifetime nor think time, and a
+reconnect resumes the same match. Think time runs on the site's clock only.
+Removing a server interrupts its games without a result. The server needs a
+logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
 is `packages/game/browser-checks/self-hosted-witness.ts`.
 

@@ -9,12 +9,20 @@ import type { Duplex } from "node:stream";
 // §1.3: the fixed GUID the accept value is derived from.
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const SEND_BUFFER = 32 * 1024 * 1024;
+/** Fragments one message may span; empty non-final fragments are refused. */
+const MAX_FRAGMENTS = 1024;
 export interface WebSocketPeer {
   send(text: string): boolean;
   close(code: number, reason?: string): void;
   readonly open: boolean;
 }
-export interface WebSocketHandlers { message(text: string): void; closed(code: number): void }
+export interface WebSocketHandlers {
+  message(text: string): void;
+  closed(code: number): void;
+  /** Charged for every inbound frame, control and continuation frames
+   * included; it may close the peer to refuse it. */
+  frame?(): void;
+}
 
 /** Rejects a handshake before upgrading: the socket gets a plain HTTP reply. */
 export function refuseUpgrade(socket: Duplex, status: string, headers = ""): void {
@@ -36,6 +44,9 @@ export function acceptWebSocket(req: IncomingMessage, socket: Duplex, head: Buff
 
 function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers: WebSocketHandlers): WebSocketPeer {
   let buffer = head, open = true, closing = false, finished = false;
+  // Chunks wait in a list until a whole frame (or header) can be read, so a
+  // large frame is joined once rather than copied on every chunk.
+  let waiting: Buffer[] = [], waitingBytes = 0, need = 2;
   let message: Buffer[] | null = null, messageBytes = 0;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const finish = (code: number) => {
@@ -45,6 +56,9 @@ function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers:
   };
   const write = (opcode: number, payload: Buffer) => {
     if (socket.destroyed || !socket.writable) return false;
+    // A peer that stops reading cannot grow our memory without bound, whatever
+    // we were sending it (pongs included).
+    if (socket.writableLength > SEND_BUFFER) { closing = true; open = false; socket.destroy(); finish(1008); return false; }
     // §5.2: server frames are never masked.
     const length = payload.length;
     const header = length < 126 ? Buffer.from([0x80 | opcode, length])
@@ -64,8 +78,9 @@ function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers:
     }
     finish(code);
   };
-  const fail = (code: number) => { close(code); buffer = Buffer.alloc(0); };
+  const fail = (code: number) => { close(code); buffer = Buffer.alloc(0); waiting = []; waitingBytes = 0; };
   const parse = () => {
+    need = 2;
     while (!closing && buffer.length >= 2) {
       const first = buffer[0]!, second = buffer[1]!;
       const fin = (first & 0x80) !== 0, opcode = first & 0x0f;
@@ -73,9 +88,9 @@ function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers:
       // a client must mask every frame.
       if ((first & 0x70) !== 0 || (second & 0x80) === 0) return fail(1002);
       let length = second & 0x7f, offset = 2;
-      if (length === 126) { if (buffer.length < 4) return; length = buffer.readUInt16BE(2); offset = 4; }
+      if (length === 126) { if (buffer.length < 4) { need = 4; return; } length = buffer.readUInt16BE(2); offset = 4; }
       else if (length === 127) {
-        if (buffer.length < 10) return;
+        if (buffer.length < 10) { need = 10; return; }
         const long = buffer.readBigUInt64BE(2);
         if (long > BigInt(maxMessageBytes)) return fail(1009);
         length = Number(long); offset = 10;
@@ -84,17 +99,21 @@ function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers:
       // §5.5: control frames are unfragmented and at most 125 bytes.
       if (control && (!fin || length > 125)) return fail(1002);
       if (!control && messageBytes + length > maxMessageBytes) return fail(1009);
-      if (buffer.length < offset + 4 + length) return;
+      if (buffer.length < offset + 4 + length) { need = offset + 4 + length; return; }
+      handlers.frame?.();
+      if (closing) return;
       const mask = buffer.subarray(offset, offset + 4);
       const payload = Buffer.from(buffer.subarray(offset + 4, offset + 4 + length));
       for (let i = 0; i < payload.length; i++) payload[i]! ^= mask[i & 3]!;
       buffer = buffer.subarray(offset + 4 + length);
       if (opcode === 0x8) return close(1000);
-      if (opcode === 0x9) { write(0xa, payload); continue; }
+      if (opcode === 0x9) { write(0xa, payload); if (closing) return; continue; }
       if (opcode === 0xa) continue;
       // §5.4: a continuation needs a started message; a new one needs none.
       if (opcode === 0x0 ? message === null : opcode === 0x1 ? message !== null : true) return fail(opcode === 0x2 ? 1003 : 1002);
+      if (!fin && length === 0) return fail(1008);
       (message ??= []).push(payload); messageBytes += length;
+      if (message.length > MAX_FRAGMENTS) return fail(1009);
       if (!fin) continue;
       const bytes = Buffer.concat(message); message = null; messageBytes = 0;
       let text: string;
@@ -105,7 +124,9 @@ function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers:
   };
   socket.on("data", (chunk: Buffer) => {
     if (closing) return;
-    buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+    waiting.push(chunk); waitingBytes += chunk.length;
+    if (buffer.length + waitingBytes < need) return;
+    buffer = Buffer.concat([buffer, ...waiting]); waiting = []; waitingBytes = 0;
     try { parse(); } catch { fail(1011); }
   });
   socket.on("close", () => finish(1006));
@@ -115,8 +136,6 @@ function frames(socket: Duplex, head: Buffer, maxMessageBytes: number, handlers:
     get open() { return open && !socket.destroyed; },
     send(text) {
       if (!open) return false;
-      // A peer that stops reading cannot grow our memory without bound.
-      if (socket.writableLength > SEND_BUFFER) { close(1008, "slow reader"); return false; }
       return write(0x1, Buffer.from(text, "utf8"));
     },
     close,

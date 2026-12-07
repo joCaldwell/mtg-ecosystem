@@ -9,6 +9,7 @@ import { OWNER, agent } from "./actors.ts";
 const newKey = () => `mvh_${randomBytes(32).toString("base64url")}`;
 const sha = (key: string) => createHash("sha256").update(key).digest("hex");
 const offer = (key: string) => ({ key_sha256: sha(key), name: "workstation", platform: "Linux x64", version: "0.1.0" });
+const IP = "203.0.113.7";
 const SECOND = { user_id: 2, via: "ui" as const, label: "ui" };
 
 test("a server key pairs once through the owner's UI session and only resolves to a hosting principal", () => {
@@ -17,14 +18,14 @@ test("a server key pairs once through the owner's UI session and only resolves t
     db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'second','Second')");
     const key = newKey(), now = 1_000_000;
     assert.equal(pairingState(db, key, now), null);
-    const { code, expires_at } = createPairing(db, offer(key), now);
+    const { code, expires_at } = createPairing(db, offer(key), IP, now);
     assert.match(code, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
     assert.equal(expires_at, now + 600_000);
     assert.deepEqual(pairingState(db, key, now), { state: "pending" });
     assert.equal(normalizePairingCode(code.toLowerCase().replace("-", " ")), code);
     // Only digests are stored; a fresh offer for the same key replaces the code.
     assert.equal(JSON.stringify(db.prepare("SELECT * FROM game_server_pairings").all()).includes(key), false);
-    const again = createPairing(db, offer(key), now).code;
+    const again = createPairing(db, offer(key), IP, now).code;
     assert.throws(() => pairingDetails(db, OWNER, code, now), { status: 404 });
     assert.throws(() => approvePairing(db, agent("cli"), again, "x", now), { status: 403 });
     assert.deepEqual(pairingDetails(db, OWNER, again, now), { code: again, name: "workstation", platform: "Linux x64", version: "0.1.0", provider: null });
@@ -36,7 +37,7 @@ test("a server key pairs once through the owner's UI session and only resolves t
     assert.equal(verifyServerKey(db, newKey()), null);
     assert.equal(verifyServerKey(db, "Bearer " + key), null);
     assert.deepEqual(pairingState(db, key, now), { state: "connected", server: { id: server.id, name: "Den PC" }, owner: { display_name: (db.prepare("SELECT display_name FROM users WHERE id=1").get() as { display_name: string }).display_name } });
-    assert.throws(() => createPairing(db, offer(key), now), { status: 409 });
+    assert.throws(() => createPairing(db, offer(key), IP, now), { status: 409 });
     // Other accounts and agents never see or use the owner's server.
     assert.throws(() => requireOwnedServer(db, SECOND, server.id), { status: 404 });
     assert.throws(() => renameServer(db, SECOND, server.id, "mine"), { status: 404 });
@@ -55,13 +56,17 @@ test("a server key pairs once through the owner's UI session and only resolves t
 test("pairing input is bounded and account deletion revokes every server", () => {
   const db = testDb();
   try {
-    assert.throws(() => createPairing(db, { ...offer(newKey()), key_sha256: "not-a-digest" }), { status: 400 });
-    assert.throws(() => createPairing(db, { ...offer(newKey()), name: "x".repeat(61) }), { status: 400 });
-    assert.throws(() => createPairing(db, { ...offer(newKey()), platform: "Li\nnux" }), { status: 400 });
+    assert.throws(() => createPairing(db, { ...offer(newKey()), key_sha256: "not-a-digest" }, IP), { status: 400 });
+    assert.throws(() => createPairing(db, { ...offer(newKey()), name: "x".repeat(61) }, IP), { status: 400 });
+    assert.throws(() => createPairing(db, { ...offer(newKey()), platform: "Li\nnux" }, IP), { status: 400 });
     db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'second','Second')");
     const keys = Array.from({ length: 10 }, newKey);
-    for (const key of keys) approvePairing(db, SECOND, createPairing(db, offer(key)).code, "box");
-    assert.throws(() => approvePairing(db, SECOND, createPairing(db, offer(newKey())).code, "box"), { status: 409 });
+    for (const key of keys) approvePairing(db, SECOND, createPairing(db, offer(key), IP).code, "box");
+    assert.throws(() => approvePairing(db, SECOND, createPairing(db, offer(newKey()), IP).code, "box"), { status: 409 });
+    // One address holds at most three pending codes; others are unaffected.
+    for (let i = 0; i < 3; i++) createPairing(db, offer(newKey()), "198.51.100.9");
+    assert.throws(() => createPairing(db, offer(newKey()), "198.51.100.9"), { status: 429 });
+    assert.ok(createPairing(db, offer(newKey()), IP).code);
     deleteAccount(db, SECOND, accountInfo(db, SECOND).handle);
     assert.equal(db.prepare("SELECT count(*) n FROM game_servers").get()!.n, 0);
     for (const key of keys) assert.equal(verifyServerKey(db, key), null);

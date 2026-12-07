@@ -25,7 +25,7 @@ export interface ServerRelayOptions {
   /** A server finished its hello; its games can resume. */
   online?(server: string): void;
   now?: () => number;
-  limits?: Partial<typeof RELAY_LIMITS>;
+  limits?: Partial<Record<keyof typeof RELAY_LIMITS, number>>;
 }
 const failure = () => new Error("Self-hosted server unavailable");
 
@@ -86,14 +86,18 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       validateHumanBootstrap: (bytes, game) => validRemoteSeat(bytes, game, hello.human_origin),
     };
   }
-  function receive(connection: Connection, text: string) {
-    connection.heard = now();
-    // Token bucket: replies are bounded by pending requests, but nothing else
-    // may let one server spend the site's time.
-    connection.tokens = Math.min(limits.messages_per_second, connection.tokens + (connection.heard - connection.refilled) * limits.messages_per_second / 1000);
-    connection.refilled = connection.heard;
+  /** Token bucket charged per inbound frame (control and continuation frames
+   * included): replies are bounded by pending requests, but nothing else may
+   * let one server spend the site's time. */
+  function charge(connection: Connection) {
+    const time = now();
+    connection.tokens = Math.min(limits.frames_per_second, connection.tokens + (time - connection.refilled) * limits.frames_per_second / 1000);
+    connection.refilled = time;
     if (connection.tokens < 1) return connection.peer.close(CLOSE.limit, "rate");
     connection.tokens--;
+  }
+  function receive(connection: Connection, text: string) {
+    connection.heard = now();
     let message: { type?: unknown; id?: unknown; ok?: unknown; result?: unknown };
     try { message = JSON.parse(text); } catch { return connection.peer.close(CLOSE.protocol, "json"); }
     if (!connection.hello) {
@@ -125,13 +129,18 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
     /** The host checked Host, refused any Origin and verified the key. */
     upgrade({ req, socket, head, principal }: ApplicationUpgrade) {
       if (closed || connections.size >= limits.connections) return refuseUpgrade(socket, "503 Service Unavailable");
+      // Count before hello too, so one account or key cannot hold every slot.
+      let owner = 0, same = 0;
+      for (const c of connections) { if (c.user === principal.user_id) owner++; if (c.server === principal.server_id) same++; }
+      if (owner >= limits.connections_per_owner || same >= limits.connections_per_server) return refuseUpgrade(socket, "429 Too Many Requests");
       let connection: Connection | undefined;
       const peer = acceptWebSocket(req, socket, head, limits.message_bytes, {
         message: text => { if (connection) receive(connection, text); },
         closed: () => { if (connection) drop(connection); },
+        frame: () => { if (connection) charge(connection); },
       });
       if (!peer) return;
-      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.messages_per_second, refilled: now() };
+      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now() };
       connections.add(connection);
       const helloTimer = setTimeout(() => { if (!connection!.hello) peer.close(CLOSE.protocol, "hello"); }, limits.hello_ms);
       helloTimer.unref();

@@ -23,7 +23,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const lifetime = options.game_lifetime_ms ?? 8 * 60 * 60_000;
   const interval = options.supervision_interval_ms ?? 5_000;
   for (const n of [timeout, thinkTime, lifetime, interval]) if (!Number.isSafeInteger(n) || n < 1) throw new Error("Invalid game coordinator limits");
-  let admissionCalls = 0;
+  // Admission slots per adapter: an unresponsive server only exhausts its own.
+  const admissionCalls = new Map<NativeGameAdapter, number>();
   let closed = false, timer: ReturnType<typeof setInterval> | undefined, ticking: Promise<void> | undefined;
   const inflight = new Map<string, Promise<GameRecord>>();
   const owned = new Map<string, GameRecord>();
@@ -74,8 +75,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const native = adapterFor({ server });
     if (!native) return unavailable(server ? "native_unavailable" : "native_unconfigured");
     if (!validIdentity(native.identity)) return unavailable("identity_mismatch");
-    if (admissionCalls >= 4) return unavailable("native_unavailable");
-    admissionCalls++;
+    const calls = admissionCalls.get(native) ?? 0;
+    if (calls >= 4) return unavailable("native_unavailable");
+    admissionCalls.set(native, calls + 1);
     try {
       const answer = await call(signal => native.admit(structuredClone(deck), signal));
       if (answer.state === "supported") {
@@ -87,7 +89,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return unavailable("identity_mismatch");
       return unavailable("native_unavailable");
     } catch { return unavailable("native_unavailable"); }
-    finally { admissionCalls--; }
+    finally {
+      const left = (admissionCalls.get(native) ?? 1) - 1;
+      if (left > 0) admissionCalls.set(native, left); else admissionCalls.delete(native);
+    }
   }
   async function admission(actor: Actor, deckId: number, revision: number, server?: string): Promise<GameAdmission> {
     const deck = await sql(() => transaction( () => { owns(actor, server); return capture(actor, deckId, revision); }));
@@ -121,9 +126,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     await save(record);
     owned.delete(record.id);
   }
-  function statusValid(status: NativeGameStatus): boolean {
+  function statusValid(status: NativeGameStatus, remote: boolean): boolean {
+    // A server's clock is its own, so only the site's host is held to `now()`.
     return !!status && validIdentity(status.identity) && Array.isArray(status.consumers) && status.consumers.length === 3 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
-      (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && status.human_waiting_since <= now()) &&
+      (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
       (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && [0, 1, 2, 3].includes(status.outcome.winner));
   }
   async function reconcile(record: GameRecord): Promise<GameRecord> {
@@ -153,7 +159,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (!await save(record)) { owned.delete(record.id); return record; }
       await call(signal => native.ensure(structuredClone(record), signal), timeout, { game_id: record.id, stage: "ensure", phase: "operation" });
       const status = await call(signal => native.status(structuredClone(record), signal), timeout, { game_id: record.id, stage: "status", phase: "operation" });
-      const validStatus = statusValid(status);
+      const validStatus = statusValid(status, !!record.server);
       if (!validStatus || !sameIdentity(record.identity, status.identity)) {
         diagnostic({ source: "coordinator", game_id: record.id, stage: "status", phase: "operation", cause: validStatus ? "identity_failure" : "status_invalid" });
         await pause(native, record, "identity_mismatch"); return record;
@@ -164,7 +170,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         await pause(native, record, "completed"); return record;
       }
       if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
-      record.human_waiting_since = status.human_waiting_since;
+      if (!record.server) record.human_waiting_since = status.human_waiting_since;
+      else if (status.human_waiting_since === null) { record.human_waiting_since = null; record.host_waiting_since = null; }
+      else if (status.human_waiting_since !== record.host_waiting_since) { record.host_waiting_since = status.human_waiting_since; record.human_waiting_since = now(); }
       if (record.human_waiting_since !== null && now() - Math.max(record.human_waiting_since, record.resumed_at ?? 0) >= thinkTime) { await pause(native, record, "human_timeout"); return record; }
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); }
@@ -292,7 +300,14 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (closed || !options.native?.lifecycle_qualified && !options.servers) return;
     const rows = await sql(() => db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[]);
     const records = rows.map(row => JSON.parse(row.record_json) as GameRecord);
-    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || !record.consumers_stopped || owned.has(record.id)) await run(record);
+    // One queue per adapter: games on one host run in turn, but a server that
+    // never answers cannot stall supervision of the site's or anyone else's.
+    const queues = new Map<string, GameRecord[]>();
+    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || !record.consumers_stopped || owned.has(record.id)) {
+      const key = record.server ?? "", queue = queues.get(key);
+      if (queue) queue.push(record); else queues.set(key, [record]);
+    }
+    await Promise.allSettled([...queues.values()].map(async queue => { for (const record of queue) await run(record); }));
     await drainStopJobs();
   }
   return {

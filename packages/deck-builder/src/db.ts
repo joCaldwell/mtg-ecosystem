@@ -625,8 +625,10 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
     CREATE INDEX IF NOT EXISTS game_servers_user ON game_servers(user_id);
     CREATE TABLE IF NOT EXISTS game_server_pairings (
       code_hash TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-      platform TEXT NOT NULL, version TEXT NOT NULL, expires_at INTEGER NOT NULL
+      platform TEXT NOT NULL, version TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      requester TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS game_server_pairings_requester ON game_server_pairings(requester);
     DROP TRIGGER IF EXISTS game_launches_immutable;
     CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
       WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id

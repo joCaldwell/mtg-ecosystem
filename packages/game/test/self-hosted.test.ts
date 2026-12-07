@@ -6,7 +6,7 @@ import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER } from "../../deck-builder/test/actors.ts";
 import { gameApplication } from "../server/index.ts";
 import { runBridge } from "../server/self-hosted-bridge.ts";
-import { parseHello, validRemoteSeat } from "../server/relay-protocol.ts";
+import { parseHello, RELAY_LIMITS, validRemoteSeat } from "../server/relay-protocol.ts";
 import type { GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
@@ -20,13 +20,16 @@ async function until(condition: () => boolean | Promise<boolean>, what: string) 
 
 /** A site with only self-hosted play, and one paired server running a fake
  * local lifecycle behind the real relay and bridge. */
-async function fixture() {
+async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>> = {}) {
   const { createApp } = await import("../../deck-builder/src/app.ts");
   const db = testDb(), deck = newDeck(db);
   add(db, deck, "id-atraxa", { role: "commander" }); add(db, deck, "id-solring");
-  const key = `mvh_${randomBytes(32).toString("base64url")}`;
-  const { code } = createPairing(db, { key_sha256: createHash("sha256").update(key).digest("hex"), name: "box", platform: "Linux x64", version: "0.1.0" });
-  const server = approvePairing(db, OWNER, code, "Den PC");
+  const pair = (name = "Den PC") => {
+    const key = `mvh_${randomBytes(32).toString("base64url")}`;
+    const { code } = createPairing(db, { key_sha256: createHash("sha256").update(key).digest("hex"), name: "box", platform: "Linux x64", version: "0.1.0" }, "127.0.0.1");
+    return { key, server: approvePairing(db, OWNER, code, name) };
+  };
+  const { key, server } = pair();
   const calls: string[] = [], stops: string[] = [];
   let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, outcome: null };
   const local: NativeGameAdapter = {
@@ -43,7 +46,7 @@ async function fixture() {
   process.env.DECKBUILDER_PUBLIC_ORIGIN = "http://127.0.0.1:8787";
   const app = createApp(db, { mode: "hosted", resolveUiActor: () => OWNER, application: gameApplication({
     browser_session_qualified: false, supervision_interval_ms: 40, operation_timeout_ms: 2_000,
-    self_hosted: { browser_session_qualified: () => true },
+    self_hosted: { browser_session_qualified: () => true, limits },
   }) });
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const address = app.server.address(); assert.ok(address && typeof address !== "string");
@@ -52,9 +55,9 @@ async function fixture() {
   const relay = new URL("/api/servers/relay", base); relay.protocol = "ws:";
   const bridges = new Set<AbortController>();
   const logs: string[] = [];
-  function connect(bridgeKey = key) {
+  function connect(bridgeKey = key, adapter = local) {
     const stop = new AbortController(); bridges.add(stop);
-    const done = runBridge({ relay, key: bridgeKey, adapter: local, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line),
+    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line),
       revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401 }, stop.signal);
     return { stop: () => { stop.abort(); return done; }, done };
   }
@@ -62,7 +65,9 @@ async function fixture() {
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(deck) as { revision: number }).revision;
   const record = (id: string) => JSON.parse((db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string }).record_json) as GameRecord;
   return {
-    db, deck, key, server, base, api, revision, record, calls, stops, logs, connect,
+    db, deck, key, server, base, api, revision, record, calls, stops, logs, connect, pair, local,
+    /** Resolves once the server said hello and the site holds its adapter. */
+    online: async (id: string) => { await until(() => (db.prepare("SELECT last_seen_at FROM game_servers WHERE id=?").get(id) as { last_seen_at: string | null }).last_seen_at !== null, "hello"); await new Promise(r => setTimeout(r, 50)); },
     setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; },
     async close() {
       for (const bridge of bridges) bridge.abort();
@@ -141,5 +146,80 @@ test("the relay refuses keys in URLs, browser origins and unknown keys; hello is
       assert.equal(parseHello({ ...hello, ...bad }), null);
     const game = { id: "a".repeat(32), identity } as GameRecord;
     assert.equal(validRemoteSeat("{}", game, HUMAN), false);
+  } finally { await f.close(); }
+});
+
+/** Holds a relay connection open without saying hello; resolves its status. */
+function dial(base: string, key: string, sockets: { destroy(): void }[]) {
+  return new Promise<number>(resolve => {
+    import("node:http").then(({ request }) => {
+      const req = request(base + "/api/servers/relay", { headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": randomBytes(16).toString("base64"), Authorization: `Bearer ${key}` } });
+      req.on("response", res => { res.resume(); resolve(res.statusCode!); });
+      req.on("upgrade", (res, socket) => { sockets.push(socket); resolve(res.statusCode!); });
+      req.on("error", () => resolve(0));
+      req.end();
+    });
+  });
+}
+
+test("connections still owing hello count against their server key and their owner", async () => {
+  const f = await fixture({ connections_per_owner: 3 });
+  const sockets: { destroy(): void }[] = [];
+  try {
+    const other = f.pair("Office");
+    assert.equal(await dial(f.base, f.key, sockets), 101);
+    assert.equal(await dial(f.base, f.key, sockets), 101);
+    assert.equal(await dial(f.base, f.key, sockets), 429);
+    assert.equal(await dial(f.base, other.key, sockets), 101);
+    assert.equal(await dial(f.base, other.key, sockets), 429);
+  } finally { for (const socket of sockets) socket.destroy(); await f.close(); }
+});
+
+test("a server that never answers admission exhausts only its own slots", async () => {
+  const f = await fixture();
+  try {
+    const slow = f.pair("Slow box");
+    const hanging: NativeGameAdapter = { ...f.local, admit: (_deck, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))) };
+    f.connect(); f.connect(slow.key, hanging);
+    await f.online(f.server.id); await f.online(slow.server.id);
+    const admit = (server: string) => f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), server_id: server }) }).then(r => r.json()) as Promise<{ admission: { state: string; reason?: string } }>;
+    const stuck = Array.from({ length: 4 }, () => admit(slow.server.id));
+    await new Promise(r => setTimeout(r, 100));
+    const started = Date.now();
+    assert.equal((await admit(slow.server.id)).admission.reason, "native_unavailable");
+    assert.equal((await admit(f.server.id)).admission.state, "supported");
+    assert.ok(Date.now() - started < 1_000);
+    for (const answer of await Promise.all(stuck)) assert.equal(answer.admission.reason, "native_unavailable");
+  } finally { await f.close(); }
+});
+
+test("think time runs on the site's clock, whatever the server's clock says", async () => {
+  const f = await fixture();
+  try {
+    f.connect();
+    await f.online(f.server.id);
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_clock_01", server_id: f.server.id }) }).then(r => r.json());
+    const id = launched.game.id as string;
+    await until(() => f.record(id).state === "active", "active");
+    // A server clock an hour ahead is neither invalid status nor a long wait.
+    const ahead = Date.now() + 3_600_000, before = Date.now();
+    f.setStatus({ human_waiting_since: ahead });
+    await until(() => f.record(id).host_waiting_since === ahead, "first wait");
+    let game = f.record(id);
+    assert.equal(game.state, "active");
+    assert.ok(game.human_waiting_since! >= before && game.human_waiting_since! <= Date.now());
+    // The same wait keeps its site time on later sweeps.
+    const seen = game.human_waiting_since;
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(f.record(id).human_waiting_since, seen);
+    // A clock far behind does not time the human out early.
+    f.setStatus({ human_waiting_since: 5 });
+    await until(() => f.record(id).host_waiting_since === 5, "second wait");
+    await new Promise(r => setTimeout(r, 120));
+    game = f.record(id);
+    assert.equal(game.state, "active"); assert.ok(game.human_waiting_since! > seen!);
+    f.setStatus({ human_waiting_since: null });
+    await until(() => f.record(id).human_waiting_since === null, "no wait");
+    assert.equal(f.record(id).host_waiting_since, null);
   } finally { await f.close(); }
 });
