@@ -295,9 +295,15 @@ fn perform_step(
                 .ok_or("invalid evaluated signature")?;
             // CR 608.2c: an amount that reads the player member is read for
             // each live member, hit-major, all before any damage is dealt;
-            // a member's absent amount deals it nothing.
+            // a member's absent amount deals it nothing, and a group with
+            // no live member is dealt nothing at all.
             let members = match txn.player_action_members(&task)? {
-                Some(members) if hits.iter().any(|hit| hit.amount.as_fixed().is_none()) => members,
+                Some(members) if hits.iter().any(|hit| hit.amount.as_fixed().is_none()) => {
+                    if members.is_empty() {
+                        return txn.complete_evaluated(&task, Some(performed), [empty]);
+                    }
+                    members
+                }
                 _ => vec![],
             };
             let mut amounts = Vec::with_capacity(hits.len() * members.len().max(1));

@@ -2,8 +2,11 @@
 //! equal to the number of lands they control" and "each player loses 1 life
 //! for each creature they control" read each player's own amount, every
 //! amount before any of them changes the game, and deal or lose them as one
-//! simultaneous event (CR 120.3, 120.4, 119.3). A player whose amount is 0
-//! gets no event; a player who has left the game is skipped (CR 800.4a).
+//! simultaneous event (CR 120.3, 120.4, 119.3). "Each player draws a card
+//! for each creature card in their graveyard" reads every player's own count
+//! before the first draw, then each draws in APNAP order (CR 121.2c). A
+//! player whose amount is 0 gets no event; a player who has left the game is
+//! skipped (CR 800.4a).
 //! Four seats in seat 0's first precombat main phase, each with a library of
 //! six Forests; every witness stays in that one turn. Every decision replays
 //! in all trace modes at quanta 1 and u64::MAX.
@@ -419,19 +422,186 @@ fn heartless_hidetsugu_deals_nothing_to_a_player_at_one_life() {
     hidetsugu([40, 18, 31, 1], [20, 9, 15, 0]);
 }
 
-/// Nature's Resurgence's per-player draw stays refused until draws read
-/// per-player amounts.
+/// Seat 0's first precombat main phase with Nature's Resurgence in seat 0's
+/// hand and four Forests on its battlefield; each seat's graveyard holds
+/// `creatures` Grizzly Bears and `others` Forests, and each library six
+/// Forests.
+fn resurgence(creatures: [usize; 4], others: [usize; 4]) -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(lowered(NATURES_RESURGENCE));
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog.validate().unwrap();
+    let mut board = Board::new(catalog, "per-player-draws")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Nature's Resurgence", 0, 0, true);
+    for _ in 0..4 {
+        board = board.permanent_or_hand("Forest", 0, 0, false);
+    }
+    for (seat, (creatures, others)) in (0u8..).zip(creatures.into_iter().zip(others)) {
+        let graveyard = Zone::Graveyard {
+            owner: PlayerId(seat),
+        };
+        for _ in 0..creatures {
+            board = board.card("Grizzly Bears", seat, seat, graveyard);
+        }
+        for _ in 0..others {
+            board = board.card("Forest", seat, seat, graveyard);
+        }
+    }
+    let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
+    assert_turn(&mut g);
+    cast(&mut g, 0, &[], &[1, 2, 3, 4]);
+    checked(&g);
+    g
+}
+
+fn hand(g: &Game, owner: PlayerId) -> usize {
+    g.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Hand { owner })
+        .count()
+}
+
+fn hands(g: &Game) -> [usize; 4] {
+    SEATS.map(|seat| hand(g, seat))
+}
+
+/// The player of each draw instruction batch that proposed a draw attempt,
+/// in trace order.
+fn drawers(g: &Game) -> Vec<u8> {
+    g.trace()
+        .batches()
+        .filter_map(|batch| match batch.cause {
+            BatchCause::InstructionDraw { player, .. }
+                if batch
+                    .occurrences
+                    .iter()
+                    .any(|row| matches!(row.proposed, ProposedEvent::DrawAttempt { .. })) =>
+            {
+                Some(player.0)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// CR 608.2c, 608.2h, 121.2c: each player draws one card for each creature
+/// card in its own graveyard (3, 0, 1 and 2; Forests there do not count),
+/// in APNAP order from the active seat 0. Seat 1 counts 0 and gets no draw
+/// attempt.
 #[test]
-fn per_player_draw_amounts_stay_refused() {
-    let result = mtg_witness::compile_pinned(NATURES_RESURGENCE);
-    assert!(
-        matches!(
-            &result,
-            mtg_compiler::CompileResult::Unsupported { reason, .. }
-                if reason == "operand:ref:member_out_of_scope"
-        ),
-        "{result:?}"
+fn natures_resurgence_draws_each_players_own_creature_count() {
+    let mut g = resurgence([3, 0, 1, 2], [1, 2, 0, 1]);
+    resolve(&mut g);
+    assert_eq!(hands(&g), [3, 0, 1, 2]);
+    assert_eq!(drawers(&g), [0, 0, 0, 2, 3, 3]);
+    assert_turn(&mut g);
+    checked(&g);
+}
+
+/// CR 800.4a: seat 2 concedes with the spell on the stack and is skipped;
+/// the others still draw their own counts.
+#[test]
+fn natures_resurgence_skips_a_departed_player() {
+    let mut g = resurgence([3, 0, 1, 2], [1, 2, 0, 1]);
+    g.concede(P2).unwrap();
+    checked(&g);
+    resolve(&mut g);
+    assert!(!g.is_live(P2));
+    assert_eq!(hands(&g), [3, 0, 0, 2]);
+    assert_eq!(drawers(&g), [0, 0, 0, 3, 3]);
+    assert_turn(&mut g);
+    checked(&g);
+}
+
+/// Each pending member draw frame's (member, fixed total), in frame order.
+fn pending_draws(json: &serde_json::Value) -> Vec<(u64, String)> {
+    json["state"]["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|frame| {
+            let stage = &frame.get("task")?["stage"];
+            (stage["progress"] == "sequence").then(|| {
+                (
+                    stage["players"][0]["player"].as_u64().unwrap(),
+                    stage["total"].as_str().unwrap().to_owned(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// CR 608.2h, 121.2c: every member's count is fixed before the first
+/// member draws. Stepped one quantum at a time to seat 0's first draw, each
+/// later member (seats 3, 2 and 1, popped last-in-first-out) already waits
+/// with its own total, seat 1's at 0. A restore there finishes the same.
+/// Forged saves are refused: a dropped member, members out of order, a
+/// member row naming another seat, and a pending member already started.
+#[test]
+fn natures_resurgence_fixes_every_count_before_the_first_draw() {
+    let mut g = resurgence([3, 0, 1, 2], [1, 2, 0, 1]);
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    for _ in 0..200 {
+        if hand(&g, P0) > 0 {
+            break;
+        }
+        assert!(matches!(
+            g.advance(Budget::new(1)),
+            Advance::Suspended { .. }
+        ));
+    }
+    assert_eq!(hands(&g), [1, 0, 0, 0]);
+    let saved: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    assert_eq!(saved["state"]["frame"]["task"]["stage"]["total"], "3");
+    assert_eq!(
+        pending_draws(&saved),
+        [(3, "2"), (2, "1"), (1, "0")].map(|(seat, total)| (seat, total.to_owned()))
     );
+    let frames = saved["state"]["frames"].as_array().unwrap().len();
+    for lie in ["dropped", "reordered", "row", "started"] {
+        let mut json = saved.clone();
+        let state = &mut json["state"];
+        match lie {
+            // Seat 1's zero frame goes, and seat 0 resumes into seat 2's.
+            "dropped" => {
+                state["frames"].as_array_mut().unwrap().pop();
+                state["frame"]["task"]["resume"] = (frames - 2).into();
+            }
+            "reordered" => {
+                let frames = state["frames"].as_array_mut().unwrap();
+                let (seat3, seat2) = (frames[2]["task"].clone(), frames[3]["task"].clone());
+                for (at, from) in [(2, &seat2), (3, &seat3)] {
+                    for key in ["bindings", "iterations", "stage"] {
+                        frames[at]["task"][key] = from[key].clone();
+                    }
+                }
+            }
+            "row" => state["frames"][2]["task"]["stage"]["players"][0]["player"] = 2.into(),
+            "started" => {
+                state["frames"][2]["task"]["stage"]["players"][0]["attempted"] = "1".into()
+            }
+            _ => unreachable!(),
+        }
+        let forged: Snapshot = serde_json::from_value(json).unwrap();
+        let mut branch = g.fork();
+        branch.state = forged.state;
+        assert!(branch.validate_state().is_err(), "{lie}");
+    }
+    let restored: Snapshot = serde_json::from_value(saved).unwrap();
+    g.state = restored.state;
+    checked(&g);
+    resolve(&mut g);
+    assert_eq!(hands(&g), [3, 0, 1, 2]);
+    assert_eq!(drawers(&g), [0, 0, 0, 2, 3, 3]);
+    assert_turn(&mut g);
+    checked(&g);
 }
 
 /// The saved stage of the resolving damage step.
@@ -467,8 +637,10 @@ fn to_damage_boundary(g: &mut Game) {
 
 /// CR 608.2c, 800.4a: a damage step whose amounts read the member saves the
 /// members it read them for, and its amounts hit-major. A restore checks
-/// the rows against those saved members: reordered, missing or extra
-/// members and a changed amount are refused. Seat 3 concedes inside the
+/// the rows against those saved members, and the saved members against
+/// the live members (#735 note b): reordered, missing, short or duplicated
+/// members, a dropped member with its zero row, and a changed amount are
+/// refused. Seat 3 concedes inside the
 /// transaction; its saved member still restores, and it is dealt nothing.
 #[test]
 fn a_suspended_member_damage_step_restores_against_its_saved_members() {
@@ -503,7 +675,14 @@ fn a_suspended_member_damage_step_restores_against_its_saved_members() {
         hits,
         [(0, [0]), (1, [1]), (3, [3])].map(|(p, h)| (p.into(), serde_json::json!(h)))
     );
-    for lie in ["reordered", "missing", "extra", "amount"] {
+    for lie in [
+        "reordered",
+        "missing",
+        "short",
+        "dropped zero row",
+        "duplicate",
+        "amount",
+    ] {
         let mut json = saved.clone();
         let stage = damage_stage(&mut json);
         match lie {
@@ -511,7 +690,18 @@ fn a_suspended_member_damage_step_restores_against_its_saved_members() {
             "missing" => {
                 stage.as_object_mut().unwrap().remove("members");
             }
-            "extra" => stage["members"] = serde_json::json!([0, 1, 2]),
+            "short" => stage["members"] = serde_json::json!([0, 1, 2]),
+            // Seat 2's zero row and its member go together; every row
+            // still matches its hit.
+            "dropped zero row" => {
+                stage["members"] = serde_json::json!([0, 1, 3]);
+                stage["amounts"] = serde_json::json!(["4", "2", "1"]);
+                stage["recipients"][2]["hits"] = serde_json::json!([2]);
+            }
+            "duplicate" => {
+                stage["members"] = serde_json::json!([0, 1, 2, 3, 3]);
+                stage["amounts"] = serde_json::json!(["4", "2", "0", "1", "1"]);
+            }
             "amount" => stage["amounts"][1] = "3".into(),
             _ => unreachable!(),
         }
@@ -620,6 +810,150 @@ fn member_amounts_outside_the_member_predicate_are_refused() {
         ),
     ] {
         assert_eq!(edited(amount, to, false), (false, false), "{case}");
+    }
+}
+
+/// Reader test (#735 note a), not a card witness: a synthetic edit of each
+/// member verb's checked KIR wraps its member domain in a `Where` no player
+/// satisfies (holds a player counter;
+/// none does). Damage, life loss and draw over that
+/// empty group each resolve with nothing: no event, no draw, no fault, and
+/// the turn goes on.
+#[test]
+fn a_member_step_over_an_empty_group_does_nothing() {
+    let nobody = |players: serde_json::Value| {
+        serde_json::json!({"player": "where", "players": players, "var": 1,
+            "condition": {"cond": "compare",
+                "left": {"amount": "player_counters", "counter": null, "player":
+                    {"player": "is", "who": {"ref": "bound_var", "id": 1}}},
+                "cmp": "at_least",
+                "right": {"amount": "fixed", "value": "1"}}})
+    };
+    for (raw, name, land) in [
+        (ACIDIC_SOIL, "Acidic Soil", "Mountain"),
+        (STRONGHOLD_DISCIPLINE, "Stronghold Discipline", "Swamp"),
+        (NATURES_RESURGENCE, "Nature's Resurgence", "Forest"),
+    ] {
+        let mut json = serde_json::to_value(lowered(raw)).unwrap();
+        let each = member_loop(&mut json).unwrap();
+        let players = each["over"]["players"].take();
+        each["over"]["players"] = nobody(players);
+        let definition: Definition = serde_json::from_value(json).unwrap();
+        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+        let mut catalog = FixtureCatalog::Witness.get().clone();
+        catalog.definitions.push(definition);
+        catalog
+            .definitions
+            .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+        catalog.validate().unwrap();
+        let mut board = Board::new(catalog, "empty-member-group")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand(name, 0, 0, true);
+        for _ in 0..4 {
+            board = board.permanent_or_hand(land, 0, 0, false);
+        }
+        for seat in 0..4 {
+            board = board
+                .permanent_or_hand("Grizzly Bears", seat, seat, false)
+                .card(
+                    "Grizzly Bears",
+                    seat,
+                    seat,
+                    Zone::Graveyard {
+                        owner: PlayerId(seat),
+                    },
+                );
+        }
+        let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
+        g.actual_journal = Some(Box::default());
+        assert_turn(&mut g);
+        cast(&mut g, 0, &[], &[1, 2, 3, 4]);
+        journal(&mut g);
+        checked(&g);
+        resolve(&mut g);
+        assert!(
+            journal(&mut g).iter().all(|member| member
+                .facet(FacetKind::Damage)
+                .or(member.facet(FacetKind::Life))
+                .is_none()),
+            "{name}"
+        );
+        assert_eq!(lives(&g), quantities([40; 4]), "{name}");
+        assert_eq!(hands(&g), [0; 4], "{name}");
+        assert!(drawers(&g).is_empty(), "{name}");
+        assert_turn(&mut g);
+        checked(&g);
+    }
+}
+
+/// Reader test (#735 note c), not a card witness: synthetic edits of Nature's
+/// Resurgence's checked KIR. A history count names players too: one whose
+/// actor is "you", or that counts only "your" turns, read beside the member
+/// would be the same for every member, so the draw does not distribute and
+/// the definition is refused, as an `Amount::History` term or as an
+/// `Atom::History` inside the counted filter. The same count over any
+/// player reads no fixed player, so the draw still distributes.
+#[test]
+fn member_amounts_reading_you_in_a_history_count_are_refused() {
+    let base = serde_json::to_value(lowered(NATURES_RESURGENCE)).unwrap();
+    let creatures = member_loop(&mut base.clone()).unwrap()["body"]["do"]["amount"].clone();
+    assert_eq!(creatures["amount"], "count");
+    let query = |player: &str, event: serde_json::Value| {
+        serde_json::json!({"window": "turn", "event": event, "player": player,
+            "aggregate": {"aggregate": "count"}})
+    };
+    let draws = serde_json::json!({"event": "draw"});
+    let own_turn = serde_json::json!({"event": "cast", "filter": {"own_turn": true}});
+    let term = |query: serde_json::Value| {
+        serde_json::json!({"amount": "sum", "terms": [creatures.clone(),
+            {"amount": "history", "query": query}]})
+    };
+    let atom = |query: serde_json::Value| {
+        let mut amount = creatures.clone();
+        amount["set"]["filter"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"atom": "history", "query": query,
+                "cmp": "at_least", "value": "1"}));
+        amount
+    };
+    let edited = |amount: serde_json::Value| {
+        let mut json = base.clone();
+        let each = member_loop(&mut json).unwrap();
+        each["body"]["do"]["amount"] = amount;
+        let body: mtg_contracts::kir::Node = serde_json::from_value(each["body"].clone()).unwrap();
+        let definition: Definition = serde_json::from_value(json).unwrap();
+        (
+            mtg_contracts::kir::distributes_player_actions(0, &body),
+            definition_tiers(&definition).is_ok(),
+        )
+    };
+    // The draw distributes over a count of any player's draws.
+    assert_eq!(edited(term(query("any", draws.clone()))), (true, true));
+    assert!(edited(atom(query("any", draws.clone()))).0);
+    for (case, amount) in [
+        (
+            "history term, you",
+            term(query("controller", draws.clone())),
+        ),
+        (
+            "history term, your opponents",
+            term(query("opponents", draws.clone())),
+        ),
+        (
+            "history term, your turns",
+            term(query("any", own_turn.clone())),
+        ),
+        (
+            "history atom, you",
+            atom(query("controller", draws.clone())),
+        ),
+        (
+            "history atom, your turns",
+            atom(query("any", own_turn.clone())),
+        ),
+    ] {
+        assert_eq!(edited(amount), (false, false), "{case}");
     }
 }
 

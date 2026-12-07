@@ -68,6 +68,70 @@ impl RulesTxn {
     }
 }
 
+impl StepProgress {
+    /// A draw sequence that has not begun: no attempt, settled count,
+    /// result or outcome yet.
+    pub(in crate::engine::kir::control) fn unstarted_sequence(&self) -> bool {
+        unstarted_sequence(self)
+    }
+}
+
+fn unstarted_sequence(progress: &StepProgress) -> bool {
+    matches!(progress, StepProgress::Sequence {
+        players,
+        at: 0,
+        settled_counts,
+        result,
+        last: None,
+        ..
+    } if players.iter().all(|row| row.attempted == Quantity::zero() && row.failed == Quantity::zero())
+        && settled_counts.iter().all(Option::is_none)
+        && *result == StepResult {
+            amount: Some(Quantity::zero()),
+            ..StepResult::default()
+        })
+}
+
+/// CR 608.2h, 121.2c: the member draws of one step were scheduled for every
+/// live member when their counts were read, in APNAP order. The member
+/// this task resumes into is a later seat, and every seat between them, or
+/// after the last, that is still in the game and in the domain has its own
+/// task, so no member's draws are dropped, repeated or reordered.
+fn validate_member_draws(
+    txn: &RulesTxn,
+    task: &Task,
+    var: u32,
+    domain: &PlayerExpr,
+) -> Result<(), String> {
+    let &[ordinal] = task.iterations.as_slice() else {
+        return Err("invalid distributed player task".into());
+    };
+    let next = match txn.saved_frame(task.resume) {
+        Ok(Frame::Kernel { task: next })
+            if next.path == task.path && next.bindings.contains_key(&var) =>
+        {
+            let &[next] = next.iterations.as_slice() else {
+                return Err("invalid distributed player task".into());
+            };
+            Some(next)
+        }
+        _ => None,
+    };
+    let seats: Vec<PlayerId> = txn.apnap_seats().collect();
+    let domain = txn.control_players(task, domain)?;
+    let end = next.map_or(seats.len(), |next| next as usize);
+    if next.is_some_and(|next| next <= ordinal)
+        || seats
+            .get(ordinal as usize + 1..end)
+            .ok_or("invalid distributed player task")?
+            .iter()
+            .any(|seat| txn.is_live(*seat) && domain.contains(seat))
+    {
+        return Err("member draws differ from their player action".into());
+    }
+    Ok(())
+}
+
 fn validate_sequence(
     txn: &RulesTxn,
     task: &Task,
@@ -86,7 +150,7 @@ fn validate_sequence(
         return Err("missing draw sequence progress".into());
     };
     let Some((
-        _,
+        signature,
         Evaluated::PlayerAmount {
             player: operand,
             amount,
@@ -95,7 +159,14 @@ fn validate_sequence(
     else {
         return Err("missing sequence signature".into());
     };
-    if *at >= players.len() || settled_counts.len() != players.len() || *total <= Quantity::zero() {
+    let scope = txn.player_action_scope(task)?;
+    // CR 608.2h: a member's count was fixed before the first member drew;
+    // one fixed at 0 waits, unstarted, to complete with no draw.
+    if *at >= players.len()
+        || settled_counts.len() != players.len()
+        || total.is_negative()
+        || (*total == Quantity::zero() && (scope.is_none() || !unstarted_sequence(progress)))
+    {
         return Err("invalid draw sequence position or count".into());
     }
     let mut attempts = Quantity::zero();
@@ -117,10 +188,16 @@ fn validate_sequence(
         }
         attempts.add(&row.attempted);
     }
-    if txn.player_action_scope(task)?.is_some()
-        && txn.evaluated_amount(task, amount)? != Resolved::Present(total.clone())
-    {
-        return Err("invalid member draw quantity".into());
+    if let Some((var, domain)) = scope {
+        // A count settled by an earlier step reads the same now; a count
+        // read from the member was fixed against the state before the
+        // first member drew, so it is kept as saved.
+        if !mtg_contracts::kir::member_amount(var, amount)
+            && super::operands::member_draw_count(txn, task, signature, amount)? != *total
+        {
+            return Err("invalid member draw quantity".into());
+        }
+        validate_member_draws(txn, task, var, domain)?;
     }
     if amount.as_fixed().is_some_and(|fixed| fixed != total)
         || (amount.is_announced_x()

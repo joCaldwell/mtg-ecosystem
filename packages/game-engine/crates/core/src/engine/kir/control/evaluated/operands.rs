@@ -1662,13 +1662,34 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
 
 fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
     let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
-    if matches!(verb, Verb::Draw { .. })
+    if let Verb::Draw { amount, .. } = verb
         && let Some(members) = txn.player_action_members(&task)?
     {
-        // CR 121.2c: this action completes every attempt for the first
-        // seat before the next one can draw. Its own count is already
-        // fixed by the producer receipt.
-        return txn.schedule(task.resume, members.into_iter().map(|(_, task)| task));
+        // CR 608.2h, 121.2c: every member's count is read, in APNAP
+        // order, before the first of them draws; each member then
+        // completes all its draws before the next begins. A member whose
+        // count is 0 draws nothing at its turn.
+        let mut staged = Vec::with_capacity(members.len());
+        for (player, mut member) in members {
+            let total = member_draw_count(txn, &member, signature, amount)?;
+            member.stage = Stage::Step(StepProgress::Sequence {
+                players: vec![PlayerDrawAttempts {
+                    player,
+                    attempted: Quantity::zero(),
+                    failed: Quantity::zero(),
+                }],
+                at: 0,
+                total,
+                settled_counts: vec![None],
+                result: StepResult {
+                    amount: Some(Quantity::zero()),
+                    ..StepResult::default()
+                },
+                last: None,
+            });
+            staged.push(member);
+        }
+        return txn.schedule(task.resume, staged.into_iter());
     }
     if let Evaluated::Tokens {
         controller,
@@ -1837,6 +1858,26 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
 }
 
 /// CR 107.1b: read a signed statistic and apply the quantity rule at use.
+/// CR 608.2h: one member's draw count, read once before any member draws.
+/// An absent count draws nothing.
+pub(super) fn member_draw_count(
+    txn: &RulesTxn,
+    member: &Task,
+    signature: &mtg_contracts::kir::VerbSignature,
+    amount: &Amount,
+) -> Result<Quantity, String> {
+    let quantity = signature
+        .slots
+        .iter()
+        .find(|slot| slot.quantity.is_some())
+        .ok_or("invalid evaluated signature")?;
+    let read = txn.evaluated_amount(member, amount)?;
+    match RulesTxn::present_operand(quantity, read)? {
+        Some(count) => quantity_rule(quantity, count),
+        None => Ok(Quantity::zero()),
+    }
+}
+
 fn quantity_rule(quantity: &OperandSlot, amount: Quantity) -> Result<Quantity, String> {
     match quantity.quantity {
         Some(QuantityDomain::NonNegative | QuantityDomain::Positive) => {
