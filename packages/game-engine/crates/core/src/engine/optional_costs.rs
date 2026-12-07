@@ -91,26 +91,12 @@ impl RulesTxn {
         optional_cost_declarations(self, entry)
     }
 
+    #[inline]
     pub(super) fn offered_optional_costs<'a>(
         &'a self,
         entry: &'a StackInstance,
     ) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
-        let mut offered = Vec::new();
-        for cost in self.optional_cost_declarations(entry)? {
-            if let Some((filter, ..)) = cost
-                .terms
-                .iter()
-                .find_map(CostTerm::chosen_counter_placement)
-                && (self
-                    .counter_cost_choices(entry.controller, filter)
-                    .is_empty()
-                    || !self.modal_allows_optional_cost(entry, &cost.identity)?)
-            {
-                continue;
-            }
-            offered.push(cost);
-        }
-        Ok(offered)
+        offered_optional_costs(self, entry)
     }
 
     #[inline]
@@ -134,6 +120,28 @@ impl RulesTxn {
     ) -> Result<(), String> {
         validate_additional_cost_entry(self, entry)
     }
+}
+
+fn offered_optional_costs<'a>(
+    txn: &'a RulesTxn,
+    entry: &'a StackInstance,
+) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
+    let mut offered = Vec::new();
+    for cost in txn.optional_cost_declarations(entry)? {
+        if let Some((filter, ..)) = cost
+            .terms
+            .iter()
+            .find_map(CostTerm::chosen_counter_placement)
+            && (txn
+                .counter_cost_choices(entry.controller, filter)
+                .is_empty()
+                || !txn.modal_allows_optional_cost(entry, &cost.identity)?)
+        {
+            continue;
+        }
+        offered.push(cost);
+    }
+    Ok(offered)
 }
 
 fn alternative_cost_offer<'a>(

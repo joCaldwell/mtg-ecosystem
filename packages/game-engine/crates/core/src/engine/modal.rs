@@ -96,29 +96,38 @@ impl RulesTxn {
         mode_payment_objects(self, entry)
     }
 
+    #[inline]
     pub(super) fn modal_allows_optional_cost(
         &self,
         entry: &StackInstance,
         identity: &str,
     ) -> Result<bool, String> {
-        let Some(modal) = self.modal_declaration(entry)? else {
-            return Ok(true);
-        };
-        let source = self.targeting_characteristics(entry)?;
-        let evidence = mode_condition(self, modal, entry.controller, &[identity.to_owned()])?;
-        legal_selections(
-            self,
-            modal,
-            evidence.as_ref(),
-            entry.controller,
-            &source,
-            Some(entry.source_id()?),
-            Some(entry),
-        )
-        .next()
-        .transpose()
-        .map(|choice| choice.is_some())
+        modal_allows_optional_cost(self, entry, identity)
     }
+}
+
+fn modal_allows_optional_cost(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    identity: &str,
+) -> Result<bool, String> {
+    let Some(modal) = txn.modal_declaration(entry)? else {
+        return Ok(true);
+    };
+    let source = txn.targeting_characteristics(entry)?;
+    let evidence = mode_condition(txn, modal, entry.controller, &[identity.to_owned()])?;
+    legal_selections(
+        txn,
+        modal,
+        evidence.as_ref(),
+        entry.controller,
+        &source,
+        Some(entry.source_id()?),
+        Some(entry),
+    )
+    .next()
+    .transpose()
+    .map(|choice| choice.is_some())
 }
 
 fn modal_has_selection(
