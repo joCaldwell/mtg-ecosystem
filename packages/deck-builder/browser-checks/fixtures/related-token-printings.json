@@ -1,0 +1,3707 @@
+{
+  "about": "Related token printings that a card in the pinned Oracle snapshot links to (all_parts) but the pinned default-cards-20261010.jsonl lacks: non-English printings. Exact Scryfall card objects, read by browser-checks/seed.ts in place of the refresh's collection lookup.",
+  "source": [
+    "https://api.scryfall.com/cards/3a3cda49-3e96-47da-89ad-b961a889b8b5",
+    "https://api.scryfall.com/cards/9195ca39-64af-4c7f-8d05-5106f7645a33",
+    "https://api.scryfall.com/cards/a7d41725-95ed-455f-9e5e-d10f7e2f9c29"
+  ],
+  "fetched": "2026-12-07",
+  "cards": [
+    {
+      "object": "card",
+      "id": "3a3cda49-3e96-47da-89ad-b961a889b8b5",
+      "oracle_id": "c8790543-9399-4312-9b15-aa8a45c8fec7",
+      "multiverse_ids": [],
+      "name": "Dragon",
+      "lang": "ja",
+      "released_at": "2024-02-08",
+      "uri": "https://api.scryfall.com/cards/3a3cda49-3e96-47da-89ad-b961a889b8b5",
+      "scryfall_uri": "https://scryfall.com/card/pl24/3/ja/dragon?utm_source=api",
+      "layout": "token",
+      "highres_image": true,
+      "image_status": "highres_scan",
+      "image_updated_at": "2026-06-30T07:23:12Z",
+      "image_uris": {
+        "small": "https://cards.scryfall.io/small/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.jpg?1782804192",
+        "normal": "https://cards.scryfall.io/normal/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.jpg?1782804192",
+        "large": "https://cards.scryfall.io/large/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.jpg?1782804192",
+        "png": "https://cards.scryfall.io/png/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.png?1782804192",
+        "art_crop": "https://cards.scryfall.io/art_crop/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.jpg?1782804192",
+        "border_crop": "https://cards.scryfall.io/border_crop/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.jpg?1782804192",
+        "thumb": "https://cards.scryfall.io/thumb/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.webp?1782804192",
+        "grid": "https://cards.scryfall.io/grid/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.webp?1782804192",
+        "display": "https://cards.scryfall.io/display/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.webp?1782804192",
+        "art": "https://cards.scryfall.io/art/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.webp?1782804192",
+        "crop": "https://cards.scryfall.io/crop/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.webp?1782804192",
+        "jpeg": "https://cards.scryfall.io/normal/front/3/a/3a3cda49-3e96-47da-89ad-b961a889b8b5.jpg?1782804192"
+      },
+      "mana_cost": "",
+      "cmc": 0.0,
+      "type_line": "Token Creature — Dragon",
+      "oracle_text": "Flying",
+      "power": "4",
+      "toughness": "4",
+      "colors": [
+        "R"
+      ],
+      "color_identity": [
+        "R"
+      ],
+      "keywords": [
+        "Flying"
+      ],
+      "all_parts": [
+        {
+          "object": "related_card",
+          "id": "1d11c8df-4598-4286-b144-646f55987f60",
+          "component": "combo_piece",
+          "name": "Sarkhan Unbroken",
+          "type_line": "Legendary Planeswalker — Sarkhan",
+          "uri": "https://api.scryfall.com/cards/1d11c8df-4598-4286-b144-646f55987f60"
+        },
+        {
+          "object": "related_card",
+          "id": "94273adb-91c2-48d1-91d7-f7334c33c849",
+          "component": "combo_piece",
+          "name": "Dragon Trainer",
+          "type_line": "Creature — Human",
+          "uri": "https://api.scryfall.com/cards/94273adb-91c2-48d1-91d7-f7334c33c849"
+        },
+        {
+          "object": "related_card",
+          "id": "1e8789db-4b69-480e-9f8a-bdc5a3bf1845",
+          "component": "combo_piece",
+          "name": "Dragonback Assault",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/1e8789db-4b69-480e-9f8a-bdc5a3bf1845"
+        },
+        {
+          "object": "related_card",
+          "id": "cff8edd8-9fe5-42ed-9c1e-5ac204f88cd5",
+          "component": "combo_piece",
+          "name": "The Elder Dragon War",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/cff8edd8-9fe5-42ed-9c1e-5ac204f88cd5"
+        },
+        {
+          "object": "related_card",
+          "id": "52c34590-16e0-405c-8ef3-e915bce15cc4",
+          "component": "combo_piece",
+          "name": "Dragon Whisperer",
+          "type_line": "Creature — Human Shaman",
+          "uri": "https://api.scryfall.com/cards/52c34590-16e0-405c-8ef3-e915bce15cc4"
+        },
+        {
+          "object": "related_card",
+          "id": "7af2b135-e732-4fe8-9cb3-68ae18485349",
+          "component": "combo_piece",
+          "name": "Sarkhan the Masterless",
+          "type_line": "Legendary Planeswalker — Sarkhan",
+          "uri": "https://api.scryfall.com/cards/7af2b135-e732-4fe8-9cb3-68ae18485349"
+        },
+        {
+          "object": "related_card",
+          "id": "cd820cd4-7b0e-49e1-a054-6f155f060d80",
+          "component": "combo_piece",
+          "name": "Broodmate Dragon",
+          "type_line": "Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/cd820cd4-7b0e-49e1-a054-6f155f060d80"
+        },
+        {
+          "object": "related_card",
+          "id": "6872f2ba-2b7f-47d3-87d7-92bc63b67aa8",
+          "component": "combo_piece",
+          "name": "Rohgahh, Kher Keep Overlord",
+          "type_line": "Legendary Creature — Kobold Warrior",
+          "uri": "https://api.scryfall.com/cards/6872f2ba-2b7f-47d3-87d7-92bc63b67aa8"
+        },
+        {
+          "object": "related_card",
+          "id": "3a3cda49-3e96-47da-89ad-b961a889b8b5",
+          "component": "token",
+          "name": "Dragon",
+          "type_line": "Token Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/3a3cda49-3e96-47da-89ad-b961a889b8b5"
+        },
+        {
+          "object": "related_card",
+          "id": "031566ed-33b4-4067-95be-1a8d8a5f4535",
+          "component": "combo_piece",
+          "name": "Dragon Cultist",
+          "type_line": "Legendary Enchantment — Background",
+          "uri": "https://api.scryfall.com/cards/031566ed-33b4-4067-95be-1a8d8a5f4535"
+        },
+        {
+          "object": "related_card",
+          "id": "5e05fcab-d4da-41ec-bf0a-431667bc41b9",
+          "component": "combo_piece",
+          "name": "Descent of the Dragons",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/5e05fcab-d4da-41ec-bf0a-431667bc41b9"
+        },
+        {
+          "object": "related_card",
+          "id": "51b8a9d9-7ad7-4fbb-9524-dff544458d63",
+          "component": "combo_piece",
+          "name": "Sarkhan Vol",
+          "type_line": "Legendary Planeswalker — Sarkhan",
+          "uri": "https://api.scryfall.com/cards/51b8a9d9-7ad7-4fbb-9524-dff544458d63"
+        },
+        {
+          "object": "related_card",
+          "id": "b9b1ec41-20f6-4170-ada4-83d48676295b",
+          "component": "combo_piece",
+          "name": "Rith, Liberated Primeval",
+          "type_line": "Legendary Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/b9b1ec41-20f6-4170-ada4-83d48676295b"
+        }
+      ],
+      "legalities": {
+        "standard": "not_legal",
+        "future": "not_legal",
+        "historic": "not_legal",
+        "timeless": "not_legal",
+        "gladiator": "not_legal",
+        "pioneer": "not_legal",
+        "modern": "not_legal",
+        "legacy": "not_legal",
+        "pauper": "not_legal",
+        "vintage": "not_legal",
+        "penny": "not_legal",
+        "commander": "not_legal",
+        "oathbreaker": "not_legal",
+        "standardbrawl": "not_legal",
+        "brawl": "not_legal",
+        "competitivebrawl": "not_legal",
+        "alchemy": "not_legal",
+        "paupercommander": "not_legal",
+        "duel": "not_legal",
+        "oldschool": "not_legal",
+        "premodern": "not_legal",
+        "predh": "not_legal",
+        "tlr": "not_legal"
+      },
+      "games": [
+        "paper"
+      ],
+      "reserved": false,
+      "game_changer": false,
+      "foil": true,
+      "nonfoil": false,
+      "finishes": [
+        "foil"
+      ],
+      "oversized": false,
+      "promo": true,
+      "reprint": true,
+      "variation": false,
+      "set_id": "f5c8ab78-698b-4967-aebb-3f762d9b6044",
+      "set": "pl24",
+      "set_name": "Year of the Dragon 2024",
+      "set_type": "promo",
+      "set_uri": "https://api.scryfall.com/sets/f5c8ab78-698b-4967-aebb-3f762d9b6044",
+      "set_search_uri": "https://api.scryfall.com/cards/search?order=set&q=e%3Apl24&unique=prints",
+      "scryfall_set_uri": "https://scryfall.com/sets/pl24?utm_source=api",
+      "rulings_uri": "https://api.scryfall.com/cards/3a3cda49-3e96-47da-89ad-b961a889b8b5/rulings",
+      "prints_search_uri": "https://api.scryfall.com/cards/search?order=released&q=oracleid%3Ac8790543-9399-4312-9b15-aa8a45c8fec7&unique=prints",
+      "collector_number": "3",
+      "digital": false,
+      "rarity": "rare",
+      "card_back_id": "0aeebaf5-8c7d-4636-9e82-8c27447861f7",
+      "artist": "Song Qijin",
+      "artist_ids": [
+        "67750cc4-846d-40a2-8d1a-e8085544be07"
+      ],
+      "illustration_id": "d8f77cbc-35a9-4af4-b798-1d5afb57412b",
+      "border_color": "black",
+      "frame": "2015",
+      "full_art": false,
+      "textless": false,
+      "booster": false,
+      "story_spotlight": false,
+      "prices": {
+        "usd": null,
+        "usd_foil": null,
+        "usd_etched": null,
+        "eur": null,
+        "eur_foil": null,
+        "tix": null
+      },
+      "related_uris": {
+        "tcgplayer_infinite_articles": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&trafcat=tcgplayer.com%2Fsearch%2Farticles&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Farticles%3FproductLineName%3Dmagic%26q%3DDragon",
+        "tcgplayer_infinite_decks": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&trafcat=tcgplayer.com%2Fsearch%2Fdecks&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Fdecks%3FproductLineName%3Dmagic%26q%3DDragon",
+        "edhrec": "https://edhrec.com/route/?cc=Dragon"
+      },
+      "purchase_uris": {
+        "tcgplayer": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Fmagic%2Fproduct%3FproductLineName%3Dmagic%26q%3DDragon%26view%3Dgrid",
+        "cardmarket": "https://www.cardmarket.com/en/Magic/Products/Search?referrer=scryfall&searchString=Dragon&utm_campaign=card_prices&utm_medium=text&utm_source=scryfall",
+        "cardhoarder": "https://www.cardhoarder.com/cards?affiliate_id=scryfall&data%5Bsearch%5D=Dragon&ref=card-profile&utm_campaign=affiliate&utm_medium=card&utm_source=scryfall"
+      }
+    },
+    {
+      "object": "card",
+      "id": "9195ca39-64af-4c7f-8d05-5106f7645a33",
+      "oracle_id": "dc4e2134-f0c2-49aa-9ea3-ebf83af1445c",
+      "multiverse_ids": [
+        409735
+      ],
+      "name": "Spirit",
+      "printed_name": "スピリット",
+      "lang": "ja",
+      "released_at": "2016-02-26",
+      "uri": "https://api.scryfall.com/cards/9195ca39-64af-4c7f-8d05-5106f7645a33",
+      "scryfall_uri": "https://scryfall.com/card/ddq/79/ja/%E3%82%B9%E3%83%94%E3%83%AA%E3%83%83%E3%83%88-(spirit)?utm_source=api",
+      "layout": "token",
+      "highres_image": false,
+      "image_status": "lowres",
+      "image_updated_at": "2026-07-02T01:07:10Z",
+      "image_uris": {
+        "small": "https://cards.scryfall.io/small/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.jpg?1782954430",
+        "normal": "https://cards.scryfall.io/normal/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.jpg?1782954430",
+        "large": "https://cards.scryfall.io/large/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.jpg?1782954430",
+        "png": "https://cards.scryfall.io/png/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.png?1782954430",
+        "art_crop": "https://cards.scryfall.io/art_crop/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.jpg?1782954430",
+        "border_crop": "https://cards.scryfall.io/border_crop/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.jpg?1782954430",
+        "thumb": "https://cards.scryfall.io/thumb/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.webp?1782954430",
+        "grid": "https://cards.scryfall.io/grid/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.webp?1782954430",
+        "display": "https://cards.scryfall.io/display/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.webp?1782954430",
+        "art": "https://cards.scryfall.io/art/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.webp?1782954430",
+        "crop": "https://cards.scryfall.io/crop/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.webp?1782954430",
+        "jpeg": "https://cards.scryfall.io/normal/front/9/1/9195ca39-64af-4c7f-8d05-5106f7645a33.jpg?1782954430"
+      },
+      "mana_cost": "",
+      "cmc": 0.0,
+      "type_line": "Token Creature — Spirit",
+      "printed_type_line": "トークン・クリーチャー — スピリット",
+      "oracle_text": "Flying",
+      "printed_text": "飛行",
+      "power": "1",
+      "toughness": "1",
+      "colors": [
+        "W"
+      ],
+      "color_identity": [
+        "W"
+      ],
+      "keywords": [
+        "Flying"
+      ],
+      "all_parts": [
+        {
+          "object": "related_card",
+          "id": "aec1a571-7f0a-4323-a029-56d01b5a3aad",
+          "component": "combo_piece",
+          "name": "Kykar, Zephyr Awakener",
+          "type_line": "Legendary Creature — Bird Wizard",
+          "uri": "https://api.scryfall.com/cards/aec1a571-7f0a-4323-a029-56d01b5a3aad"
+        },
+        {
+          "object": "related_card",
+          "id": "7262f8b1-26db-4a3a-b515-3bc4bda59c6a",
+          "component": "combo_piece",
+          "name": "Funeral Pyre",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/7262f8b1-26db-4a3a-b515-3bc4bda59c6a"
+        },
+        {
+          "object": "related_card",
+          "id": "0d67d628-3732-4bcf-8cd0-f94352bb9484",
+          "component": "combo_piece",
+          "name": "Haunted Dead",
+          "type_line": "Creature — Zombie",
+          "uri": "https://api.scryfall.com/cards/0d67d628-3732-4bcf-8cd0-f94352bb9484"
+        },
+        {
+          "object": "related_card",
+          "id": "7608f24b-7666-4ec9-b804-316e7fe35bab",
+          "component": "combo_piece",
+          "name": "Blessed Defiance",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/7608f24b-7666-4ec9-b804-316e7fe35bab"
+        },
+        {
+          "object": "related_card",
+          "id": "eaa19a92-1c1f-4837-b3c7-e77af91c7e88",
+          "component": "combo_piece",
+          "name": "Slayer's Plate",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/eaa19a92-1c1f-4837-b3c7-e77af91c7e88"
+        },
+        {
+          "object": "related_card",
+          "id": "acc0513e-0c8e-448b-9da2-04c0b014294d",
+          "component": "combo_piece",
+          "name": "Lingering Souls",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/acc0513e-0c8e-448b-9da2-04c0b014294d"
+        },
+        {
+          "object": "related_card",
+          "id": "bb4d8b52-64b1-43d2-a783-5d92cfe6b007",
+          "component": "combo_piece",
+          "name": "Staff of the Storyteller",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/bb4d8b52-64b1-43d2-a783-5d92cfe6b007"
+        },
+        {
+          "object": "related_card",
+          "id": "dcf57057-65c8-4295-a2f5-407ef1e51bc3",
+          "component": "combo_piece",
+          "name": "Gallows at Willow Hill",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/dcf57057-65c8-4295-a2f5-407ef1e51bc3"
+        },
+        {
+          "object": "related_card",
+          "id": "99dd00c7-0f9c-48d2-8b47-a0a05dbf8176",
+          "component": "combo_piece",
+          "name": "Kaya the Inexorable",
+          "type_line": "Legendary Planeswalker — Kaya",
+          "uri": "https://api.scryfall.com/cards/99dd00c7-0f9c-48d2-8b47-a0a05dbf8176"
+        },
+        {
+          "object": "related_card",
+          "id": "f9fb7394-0760-4a65-8a03-1335291803bc",
+          "component": "combo_piece",
+          "name": "Nearheath Chaplain",
+          "type_line": "Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/f9fb7394-0760-4a65-8a03-1335291803bc"
+        },
+        {
+          "object": "related_card",
+          "id": "c4da34fb-f1d9-4dfa-8962-0711c4e5a614",
+          "component": "combo_piece",
+          "name": "Oath of the Grey Host",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/c4da34fb-f1d9-4dfa-8962-0711c4e5a614"
+        },
+        {
+          "object": "related_card",
+          "id": "36e2945c-3225-4c66-8134-9111fafbdde5",
+          "component": "combo_piece",
+          "name": "Ethereal Investigator",
+          "type_line": "Creature — Spirit",
+          "uri": "https://api.scryfall.com/cards/36e2945c-3225-4c66-8134-9111fafbdde5"
+        },
+        {
+          "object": "related_card",
+          "id": "9223bc8d-2b88-4d1e-93dc-a3ce643d0650",
+          "component": "combo_piece",
+          "name": "Whispering Wizard",
+          "type_line": "Creature — Human Wizard",
+          "uri": "https://api.scryfall.com/cards/9223bc8d-2b88-4d1e-93dc-a3ce643d0650"
+        },
+        {
+          "object": "related_card",
+          "id": "af20c78d-7fd7-40d0-954f-242e9461d3e8",
+          "component": "combo_piece",
+          "name": "Spectral Procession",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/af20c78d-7fd7-40d0-954f-242e9461d3e8"
+        },
+        {
+          "object": "related_card",
+          "id": "8737a866-c3b4-4eb8-837d-a5dbc29a9fa0",
+          "component": "combo_piece",
+          "name": "Abzan Ascendancy",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/8737a866-c3b4-4eb8-837d-a5dbc29a9fa0"
+        },
+        {
+          "object": "related_card",
+          "id": "9d90cf07-52f4-41e0-8560-daed856833ea",
+          "component": "combo_piece",
+          "name": "Benevolent Offering",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/9d90cf07-52f4-41e0-8560-daed856833ea"
+        },
+        {
+          "object": "related_card",
+          "id": "c8fadcbb-f51b-4dce-a50a-0c5b94781a1e",
+          "component": "combo_piece",
+          "name": "King of the Oathbreakers",
+          "type_line": "Legendary Creature — Spirit Noble",
+          "uri": "https://api.scryfall.com/cards/c8fadcbb-f51b-4dce-a50a-0c5b94781a1e"
+        },
+        {
+          "object": "related_card",
+          "id": "fbf6ce81-585a-4561-a24d-c61925a4f943",
+          "component": "combo_piece",
+          "name": "Nurturing Presence",
+          "type_line": "Enchantment — Aura",
+          "uri": "https://api.scryfall.com/cards/fbf6ce81-585a-4561-a24d-c61925a4f943"
+        },
+        {
+          "object": "related_card",
+          "id": "e3b71a82-ad87-4eda-96b1-b8bc2b8e4acb",
+          "component": "combo_piece",
+          "name": "Summoner's Sending",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/e3b71a82-ad87-4eda-96b1-b8bc2b8e4acb"
+        },
+        {
+          "object": "related_card",
+          "id": "98434797-efe3-4c81-afb3-02518cc91e5e",
+          "component": "combo_piece",
+          "name": "Triplicate Spirits",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/98434797-efe3-4c81-afb3-02518cc91e5e"
+        },
+        {
+          "object": "related_card",
+          "id": "6c51d783-1e05-4f60-86f8-2e72a435e2fa",
+          "component": "combo_piece",
+          "name": "Afterlife",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/6c51d783-1e05-4f60-86f8-2e72a435e2fa"
+        },
+        {
+          "object": "related_card",
+          "id": "d287c5db-307f-4ea1-8c51-5a1f04ec3ef9",
+          "component": "combo_piece",
+          "name": "Field of Souls",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/d287c5db-307f-4ea1-8c51-5a1f04ec3ef9"
+        },
+        {
+          "object": "related_card",
+          "id": "cdb85328-6234-4742-a78b-d0be61ba8275",
+          "component": "combo_piece",
+          "name": "Kirtar's Wrath",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/cdb85328-6234-4742-a78b-d0be61ba8275"
+        },
+        {
+          "object": "related_card",
+          "id": "5e16eb96-59d6-4cef-b3d5-0810ede88059",
+          "component": "combo_piece",
+          "name": "Moorland Haunt",
+          "type_line": "Land",
+          "uri": "https://api.scryfall.com/cards/5e16eb96-59d6-4cef-b3d5-0810ede88059"
+        },
+        {
+          "object": "related_card",
+          "id": "63013c2a-cba4-4d2d-be03-a6fd88517444",
+          "component": "combo_piece",
+          "name": "Hallowed Spiritkeeper",
+          "type_line": "Creature — Avatar",
+          "uri": "https://api.scryfall.com/cards/63013c2a-cba4-4d2d-be03-a6fd88517444"
+        },
+        {
+          "object": "related_card",
+          "id": "4e6e98d3-3b84-4994-8506-fd8257dc7668",
+          "component": "combo_piece",
+          "name": "Requiem Angel",
+          "type_line": "Creature — Angel",
+          "uri": "https://api.scryfall.com/cards/4e6e98d3-3b84-4994-8506-fd8257dc7668"
+        },
+        {
+          "object": "related_card",
+          "id": "534e1292-89ad-4e77-8d98-39b82fe65fe9",
+          "component": "combo_piece",
+          "name": "Spectral Reserves",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/534e1292-89ad-4e77-8d98-39b82fe65fe9"
+        },
+        {
+          "object": "related_card",
+          "id": "ee1ce812-2a8f-4d4e-8ebf-b1c19b641856",
+          "component": "combo_piece",
+          "name": "Mausoleum Guard",
+          "type_line": "Creature — Human Scout",
+          "uri": "https://api.scryfall.com/cards/ee1ce812-2a8f-4d4e-8ebf-b1c19b641856"
+        },
+        {
+          "object": "related_card",
+          "id": "af67f666-547d-48df-b88b-3059678abda3",
+          "component": "combo_piece",
+          "name": "Occult Epiphany",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/af67f666-547d-48df-b88b-3059678abda3"
+        },
+        {
+          "object": "related_card",
+          "id": "ad0fd97c-c29b-449f-933b-58bbbf4eebcb",
+          "component": "combo_piece",
+          "name": "Hanged Executioner",
+          "type_line": "Creature — Spirit",
+          "uri": "https://api.scryfall.com/cards/ad0fd97c-c29b-449f-933b-58bbbf4eebcb"
+        },
+        {
+          "object": "related_card",
+          "id": "bae2fec4-60e0-4f90-81f7-31da5c1f5a08",
+          "component": "combo_piece",
+          "name": "Millicent, Restless Revenant",
+          "type_line": "Legendary Creature — Spirit Soldier",
+          "uri": "https://api.scryfall.com/cards/bae2fec4-60e0-4f90-81f7-31da5c1f5a08"
+        },
+        {
+          "object": "related_card",
+          "id": "67563450-6a53-413f-a94b-a1666d35415c",
+          "component": "combo_piece",
+          "name": "Kykar, Wind's Fury",
+          "type_line": "Legendary Creature — Bird Wizard",
+          "uri": "https://api.scryfall.com/cards/67563450-6a53-413f-a94b-a1666d35415c"
+        },
+        {
+          "object": "related_card",
+          "id": "02b5b401-bd87-4455-91c7-712483fa2b3a",
+          "component": "combo_piece",
+          "name": "Priest of the Blessed Graf",
+          "type_line": "Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/02b5b401-bd87-4455-91c7-712483fa2b3a"
+        },
+        {
+          "object": "related_card",
+          "id": "1c18a438-9200-4cf9-8f69-5ba350200bca",
+          "component": "combo_piece",
+          "name": "Thalisse, Reverent Medium",
+          "type_line": "Legendary Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/1c18a438-9200-4cf9-8f69-5ba350200bca"
+        },
+        {
+          "object": "related_card",
+          "id": "2a231b26-f1e6-41c2-8036-a84b1b0443d4",
+          "component": "combo_piece",
+          "name": "Sanctifier of Souls",
+          "type_line": "Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/2a231b26-f1e6-41c2-8036-a84b1b0443d4"
+        },
+        {
+          "object": "related_card",
+          "id": "584982b4-7d9b-4484-b708-26f4b234691c",
+          "component": "combo_piece",
+          "name": "Teysa, Orzhov Scion",
+          "type_line": "Legendary Creature — Human Advisor",
+          "uri": "https://api.scryfall.com/cards/584982b4-7d9b-4484-b708-26f4b234691c"
+        },
+        {
+          "object": "related_card",
+          "id": "43a2d50c-d797-4242-b1a4-ec51e1153a88",
+          "component": "combo_piece",
+          "name": "Avacyn's Collar",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/43a2d50c-d797-4242-b1a4-ec51e1153a88"
+        },
+        {
+          "object": "related_card",
+          "id": "45a1d7fd-3920-44b1-8fc0-b4796d7ac2f4",
+          "component": "combo_piece",
+          "name": "Valor of the Worthy",
+          "type_line": "Enchantment — Aura",
+          "uri": "https://api.scryfall.com/cards/45a1d7fd-3920-44b1-8fc0-b4796d7ac2f4"
+        },
+        {
+          "object": "related_card",
+          "id": "894f69a3-a1ae-44a5-a9dc-d2803f8841ae",
+          "component": "combo_piece",
+          "name": "Brine Comber // Brinebound Gift",
+          "type_line": "Creature — Spirit // Enchantment — Aura",
+          "uri": "https://api.scryfall.com/cards/894f69a3-a1ae-44a5-a9dc-d2803f8841ae"
+        },
+        {
+          "object": "related_card",
+          "id": "5274e41e-cea7-454b-824d-e62398fb32c0",
+          "component": "combo_piece",
+          "name": "Luminous Angel",
+          "type_line": "Creature — Angel",
+          "uri": "https://api.scryfall.com/cards/5274e41e-cea7-454b-824d-e62398fb32c0"
+        },
+        {
+          "object": "related_card",
+          "id": "b8414fe0-8dee-4298-9fae-a3a23f9f17d4",
+          "component": "combo_piece",
+          "name": "Seize the Soul",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/b8414fe0-8dee-4298-9fae-a3a23f9f17d4"
+        },
+        {
+          "object": "related_card",
+          "id": "50f5b090-8b54-465b-a959-a8730ddc9c6d",
+          "component": "combo_piece",
+          "name": "Heron-Blessed Geist",
+          "type_line": "Creature — Spirit",
+          "uri": "https://api.scryfall.com/cards/50f5b090-8b54-465b-a959-a8730ddc9c6d"
+        },
+        {
+          "object": "related_card",
+          "id": "1973d5dc-b30c-473b-9ead-8f946ca6bbe9",
+          "component": "combo_piece",
+          "name": "Doomed Traveler",
+          "type_line": "Creature — Human Soldier",
+          "uri": "https://api.scryfall.com/cards/1973d5dc-b30c-473b-9ead-8f946ca6bbe9"
+        },
+        {
+          "object": "related_card",
+          "id": "8bb9c18c-bc19-4071-84e8-24f12191b4f9",
+          "component": "combo_piece",
+          "name": "Midnight Haunting",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/8bb9c18c-bc19-4071-84e8-24f12191b4f9"
+        },
+        {
+          "object": "related_card",
+          "id": "e83d1b87-fcd9-4587-8dcf-852bb8186977",
+          "component": "combo_piece",
+          "name": "Drogskol Cavalry",
+          "type_line": "Creature — Spirit Knight",
+          "uri": "https://api.scryfall.com/cards/e83d1b87-fcd9-4587-8dcf-852bb8186977"
+        },
+        {
+          "object": "related_card",
+          "id": "8c6df236-9a2a-4b28-919c-cd413212f15f",
+          "component": "combo_piece",
+          "name": "Spirit Cairn",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/8c6df236-9a2a-4b28-919c-cd413212f15f"
+        },
+        {
+          "object": "related_card",
+          "id": "0101ab6d-b8bc-4043-a166-a18026f4a289",
+          "component": "combo_piece",
+          "name": "Bishop of Wings",
+          "type_line": "Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/0101ab6d-b8bc-4043-a166-a18026f4a289"
+        },
+        {
+          "object": "related_card",
+          "id": "b9273387-aa62-425a-aa4d-6f82977e9e16",
+          "component": "combo_piece",
+          "name": "Twilight Drover",
+          "type_line": "Creature — Spirit",
+          "uri": "https://api.scryfall.com/cards/b9273387-aa62-425a-aa4d-6f82977e9e16"
+        },
+        {
+          "object": "related_card",
+          "id": "b747f832-2bef-45d2-b4d5-4e32aee374b1",
+          "component": "combo_piece",
+          "name": "Path of the Ghosthunter",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/b747f832-2bef-45d2-b4d5-4e32aee374b1"
+        },
+        {
+          "object": "related_card",
+          "id": "0c2aa01e-2ef4-4183-83e2-2016bf8e7f61",
+          "component": "combo_piece",
+          "name": "Shadow Summoning",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/0c2aa01e-2ef4-4183-83e2-2016bf8e7f61"
+        },
+        {
+          "object": "related_card",
+          "id": "ad1a0e7d-91d8-4fed-ac72-769bb831510a",
+          "component": "combo_piece",
+          "name": "March of Souls",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/ad1a0e7d-91d8-4fed-ac72-769bb831510a"
+        },
+        {
+          "object": "related_card",
+          "id": "b3db4987-60b0-48a4-a5a7-9b468f3443bf",
+          "component": "combo_piece",
+          "name": "Vessel of Ephemera",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/b3db4987-60b0-48a4-a5a7-9b468f3443bf"
+        },
+        {
+          "object": "related_card",
+          "id": "4b789f2b-d17c-4516-add3-ace98514de44",
+          "component": "combo_piece",
+          "name": "Dauntless Cathar",
+          "type_line": "Creature — Human Soldier",
+          "uri": "https://api.scryfall.com/cards/4b789f2b-d17c-4516-add3-ace98514de44"
+        },
+        {
+          "object": "related_card",
+          "id": "a46219f0-5acd-4c6d-8cba-38b0ebdc0912",
+          "component": "combo_piece",
+          "name": "Ranar the Ever-Watchful",
+          "type_line": "Legendary Creature — Spirit Warrior",
+          "uri": "https://api.scryfall.com/cards/a46219f0-5acd-4c6d-8cba-38b0ebdc0912"
+        },
+        {
+          "object": "related_card",
+          "id": "fce624d1-39e6-4c71-9528-7d698e343e85",
+          "component": "combo_piece",
+          "name": "Custodi Soulbinders",
+          "type_line": "Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/fce624d1-39e6-4c71-9528-7d698e343e85"
+        },
+        {
+          "object": "related_card",
+          "id": "dcb95e08-fbb0-4c0d-8373-72c765171c6e",
+          "component": "combo_piece",
+          "name": "Alharu, Solemn Ritualist",
+          "type_line": "Legendary Creature — Human Monk",
+          "uri": "https://api.scryfall.com/cards/dcb95e08-fbb0-4c0d-8373-72c765171c6e"
+        },
+        {
+          "object": "related_card",
+          "id": "9195ca39-64af-4c7f-8d05-5106f7645a33",
+          "component": "token",
+          "name": "Spirit",
+          "type_line": "Token Creature — Spirit",
+          "uri": "https://api.scryfall.com/cards/9195ca39-64af-4c7f-8d05-5106f7645a33"
+        },
+        {
+          "object": "related_card",
+          "id": "d8e04bd4-0adf-4bd6-94e0-595444ea7af1",
+          "component": "combo_piece",
+          "name": "Clarion Spirit",
+          "type_line": "Creature — Spirit",
+          "uri": "https://api.scryfall.com/cards/d8e04bd4-0adf-4bd6-94e0-595444ea7af1"
+        },
+        {
+          "object": "related_card",
+          "id": "33aec3eb-4efa-4962-bd91-d1dde3a8df4c",
+          "component": "combo_piece",
+          "name": "Kaya, Geist Hunter",
+          "type_line": "Legendary Planeswalker — Kaya",
+          "uri": "https://api.scryfall.com/cards/33aec3eb-4efa-4962-bd91-d1dde3a8df4c"
+        },
+        {
+          "object": "related_card",
+          "id": "d8efd579-bc4f-4f54-b356-c2ae91aa636c",
+          "component": "combo_piece",
+          "name": "Not Forgotten",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/d8efd579-bc4f-4f54-b356-c2ae91aa636c"
+        },
+        {
+          "object": "related_card",
+          "id": "1e71b350-3c05-43e3-907c-a4266f134090",
+          "component": "combo_piece",
+          "name": "Geist-Honored Monk",
+          "type_line": "Creature — Human Monk",
+          "uri": "https://api.scryfall.com/cards/1e71b350-3c05-43e3-907c-a4266f134090"
+        },
+        {
+          "object": "related_card",
+          "id": "777364d0-c993-435b-9003-e2558f03a1cc",
+          "component": "combo_piece",
+          "name": "Rousing of Souls",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/777364d0-c993-435b-9003-e2558f03a1cc"
+        },
+        {
+          "object": "related_card",
+          "id": "2b7ebd61-d3f6-4087-8d51-cabd8eee92e9",
+          "component": "combo_piece",
+          "name": "Andúril, Flame of the West",
+          "type_line": "Legendary Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/2b7ebd61-d3f6-4087-8d51-cabd8eee92e9"
+        },
+        {
+          "object": "related_card",
+          "id": "c7ed3df4-0827-41d0-bf66-0e8bcee8d51f",
+          "component": "combo_piece",
+          "name": "Haunted Library",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/c7ed3df4-0827-41d0-bf66-0e8bcee8d51f"
+        },
+        {
+          "object": "related_card",
+          "id": "fb321cda-359a-4c88-a25b-4c42011e0bb7",
+          "component": "combo_piece",
+          "name": "Elgaud Inquisitor",
+          "type_line": "Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/fb321cda-359a-4c88-a25b-4c42011e0bb7"
+        },
+        {
+          "object": "related_card",
+          "id": "4fe5f4eb-d94b-4f72-bbe5-925af2c901e1",
+          "component": "combo_piece",
+          "name": "Thalia's Geistcaller",
+          "type_line": "Creature — Human Cleric",
+          "uri": "https://api.scryfall.com/cards/4fe5f4eb-d94b-4f72-bbe5-925af2c901e1"
+        },
+        {
+          "object": "related_card",
+          "id": "5dc5ec62-e338-4481-b41a-7cbbe88a2f56",
+          "component": "combo_piece",
+          "name": "Muster the Departed",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/5dc5ec62-e338-4481-b41a-7cbbe88a2f56"
+        },
+        {
+          "object": "related_card",
+          "id": "7f8863bb-c976-4bea-95b9-d1aeffc9a91f",
+          "component": "combo_piece",
+          "name": "Emissary of the Sleepless",
+          "type_line": "Creature — Spirit",
+          "uri": "https://api.scryfall.com/cards/7f8863bb-c976-4bea-95b9-d1aeffc9a91f"
+        },
+        {
+          "object": "related_card",
+          "id": "62ecbb47-d143-43a9-8e17-88821fed2941",
+          "component": "combo_piece",
+          "name": "Spirit Bonds",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/62ecbb47-d143-43a9-8e17-88821fed2941"
+        },
+        {
+          "object": "related_card",
+          "id": "0e345ccb-3dca-4f10-9ab2-3c9a0c1cba80",
+          "component": "combo_piece",
+          "name": "Transluminant",
+          "type_line": "Creature — Dryad Shaman",
+          "uri": "https://api.scryfall.com/cards/0e345ccb-3dca-4f10-9ab2-3c9a0c1cba80"
+        },
+        {
+          "object": "related_card",
+          "id": "930ebc04-3bec-4070-8cc0-7958b6898eaf",
+          "component": "combo_piece",
+          "name": "Court of Grace",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/930ebc04-3bec-4070-8cc0-7958b6898eaf"
+        },
+        {
+          "object": "related_card",
+          "id": "9cfc6c72-c146-4630-befa-b3b7b04aa0d2",
+          "component": "combo_piece",
+          "name": "Sandsteppe Outcast",
+          "type_line": "Creature — Human Warrior",
+          "uri": "https://api.scryfall.com/cards/9cfc6c72-c146-4630-befa-b3b7b04aa0d2"
+        }
+      ],
+      "legalities": {
+        "standard": "not_legal",
+        "future": "not_legal",
+        "historic": "not_legal",
+        "timeless": "not_legal",
+        "gladiator": "not_legal",
+        "pioneer": "not_legal",
+        "modern": "not_legal",
+        "legacy": "not_legal",
+        "pauper": "not_legal",
+        "vintage": "not_legal",
+        "penny": "not_legal",
+        "commander": "not_legal",
+        "oathbreaker": "not_legal",
+        "standardbrawl": "not_legal",
+        "brawl": "not_legal",
+        "competitivebrawl": "not_legal",
+        "alchemy": "not_legal",
+        "paupercommander": "not_legal",
+        "duel": "not_legal",
+        "oldschool": "not_legal",
+        "premodern": "not_legal",
+        "predh": "not_legal",
+        "tlr": "not_legal"
+      },
+      "games": [
+        "paper"
+      ],
+      "reserved": false,
+      "game_changer": false,
+      "foil": false,
+      "nonfoil": true,
+      "finishes": [
+        "nonfoil"
+      ],
+      "oversized": false,
+      "promo": false,
+      "reprint": true,
+      "variation": false,
+      "set_id": "9f6e1af2-3913-47d6-aa6a-81f34ec7224c",
+      "set": "ddq",
+      "set_name": "Duel Decks: Blessed vs. Cursed",
+      "set_type": "duel_deck",
+      "set_uri": "https://api.scryfall.com/sets/9f6e1af2-3913-47d6-aa6a-81f34ec7224c",
+      "set_search_uri": "https://api.scryfall.com/cards/search?order=set&q=e%3Addq&unique=prints",
+      "scryfall_set_uri": "https://scryfall.com/sets/ddq?utm_source=api",
+      "rulings_uri": "https://api.scryfall.com/cards/9195ca39-64af-4c7f-8d05-5106f7645a33/rulings",
+      "prints_search_uri": "https://api.scryfall.com/cards/search?order=released&q=oracleid%3Adc4e2134-f0c2-49aa-9ea3-ebf83af1445c&unique=prints",
+      "collector_number": "79",
+      "digital": false,
+      "rarity": "common",
+      "card_back_id": "0aeebaf5-8c7d-4636-9e82-8c27447861f7",
+      "artist": "Kev Walker",
+      "artist_ids": [
+        "f366a0ee-a0cd-466d-ba6a-90058c7a31a6"
+      ],
+      "illustration_id": "50d30d59-fc72-490a-b2db-04ffd0d0de5f",
+      "border_color": "black",
+      "frame": "2015",
+      "full_art": false,
+      "textless": false,
+      "booster": false,
+      "story_spotlight": false,
+      "prices": {
+        "usd": null,
+        "usd_foil": null,
+        "usd_etched": null,
+        "eur": null,
+        "eur_foil": null,
+        "tix": null
+      },
+      "related_uris": {
+        "gatherer": "https://gatherer.wizards.com/Pages/Card/Details.aspx?multiverseid=409735&printed=true",
+        "tcgplayer_infinite_articles": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&trafcat=tcgplayer.com%2Fsearch%2Farticles&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Farticles%3FproductLineName%3Dmagic%26q%3DSpirit",
+        "tcgplayer_infinite_decks": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&trafcat=tcgplayer.com%2Fsearch%2Fdecks&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Fdecks%3FproductLineName%3Dmagic%26q%3DSpirit",
+        "edhrec": "https://edhrec.com/route/?cc=Spirit"
+      },
+      "purchase_uris": {
+        "tcgplayer": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Fmagic%2Fproduct%3FproductLineName%3Dmagic%26q%3DSpirit%26view%3Dgrid",
+        "cardmarket": "https://www.cardmarket.com/en/Magic/Products/Search?referrer=scryfall&searchString=Spirit&utm_campaign=card_prices&utm_medium=text&utm_source=scryfall",
+        "cardhoarder": "https://www.cardhoarder.com/cards?affiliate_id=scryfall&data%5Bsearch%5D=Spirit&ref=card-profile&utm_campaign=affiliate&utm_medium=card&utm_source=scryfall"
+      }
+    },
+    {
+      "object": "card",
+      "id": "a7d41725-95ed-455f-9e5e-d10f7e2f9c29",
+      "oracle_id": "3c549374-6c37-42e0-8d88-a8555d46732d",
+      "multiverse_ids": [],
+      "name": "Treasure",
+      "printed_name": "Tesoro",
+      "lang": "es",
+      "released_at": "2025-06-16",
+      "uri": "https://api.scryfall.com/cards/a7d41725-95ed-455f-9e5e-d10f7e2f9c29",
+      "scryfall_uri": "https://scryfall.com/card/sld/2065/es/tesoro-(treasure)?utm_source=api",
+      "layout": "token",
+      "highres_image": true,
+      "image_status": "highres_scan",
+      "image_updated_at": "2026-06-29T21:33:16Z",
+      "image_uris": {
+        "small": "https://cards.scryfall.io/small/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.jpg?1782768796",
+        "normal": "https://cards.scryfall.io/normal/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.jpg?1782768796",
+        "large": "https://cards.scryfall.io/large/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.jpg?1782768796",
+        "png": "https://cards.scryfall.io/png/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.png?1782768796",
+        "art_crop": "https://cards.scryfall.io/art_crop/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.jpg?1782768796",
+        "border_crop": "https://cards.scryfall.io/border_crop/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.jpg?1782768796",
+        "thumb": "https://cards.scryfall.io/thumb/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.webp?1782768796",
+        "grid": "https://cards.scryfall.io/grid/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.webp?1782768796",
+        "display": "https://cards.scryfall.io/display/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.webp?1782768796",
+        "art": "https://cards.scryfall.io/art/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.webp?1782768796",
+        "crop": "https://cards.scryfall.io/crop/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.webp?1782768796",
+        "jpeg": "https://cards.scryfall.io/normal/front/a/7/a7d41725-95ed-455f-9e5e-d10f7e2f9c29.jpg?1782768796"
+      },
+      "mana_cost": "",
+      "cmc": 0.0,
+      "type_line": "Token Artifact — Treasure",
+      "printed_type_line": "Artefacto ficha - Tesoro",
+      "oracle_text": "{T}, Sacrifice this token: Add one mana of any color.",
+      "printed_text": "{T}, sacrificar esta ficha: Agrega un maná de cualquier color.",
+      "colors": [],
+      "color_identity": [],
+      "keywords": [],
+      "produced_mana": [
+        "B",
+        "G",
+        "R",
+        "U",
+        "W"
+      ],
+      "all_parts": [
+        {
+          "object": "related_card",
+          "id": "11b02de8-0520-4f7b-850d-506bd6c081c4",
+          "component": "combo_piece",
+          "name": "Ruthless Knave",
+          "type_line": "Creature — Orc Pirate",
+          "uri": "https://api.scryfall.com/cards/11b02de8-0520-4f7b-850d-506bd6c081c4"
+        },
+        {
+          "object": "related_card",
+          "id": "ac041152-3726-4e04-85c1-298ca534f2ec",
+          "component": "combo_piece",
+          "name": "Surly Badgersaur",
+          "type_line": "Creature — Badger Dinosaur",
+          "uri": "https://api.scryfall.com/cards/ac041152-3726-4e04-85c1-298ca534f2ec"
+        },
+        {
+          "object": "related_card",
+          "id": "0984523f-35a8-48e7-af4a-4a653cee5a4a",
+          "component": "combo_piece",
+          "name": "Beza, the Bounding Spring",
+          "type_line": "Legendary Creature — Elemental Elk",
+          "uri": "https://api.scryfall.com/cards/0984523f-35a8-48e7-af4a-4a653cee5a4a"
+        },
+        {
+          "object": "related_card",
+          "id": "f57818d3-92c6-4330-b3ed-6b85d0c5d96e",
+          "component": "combo_piece",
+          "name": "Gluntch, the Bestower",
+          "type_line": "Legendary Creature — Jellyfish",
+          "uri": "https://api.scryfall.com/cards/f57818d3-92c6-4330-b3ed-6b85d0c5d96e"
+        },
+        {
+          "object": "related_card",
+          "id": "8a8375df-b0c2-4656-a04d-6d0c7cf4264d",
+          "component": "combo_piece",
+          "name": "Beamtown Beatstick",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/8a8375df-b0c2-4656-a04d-6d0c7cf4264d"
+        },
+        {
+          "object": "related_card",
+          "id": "ef715bf8-c269-4528-83bb-0fd051bb9666",
+          "component": "combo_piece",
+          "name": "Professional Face-Breaker",
+          "type_line": "Creature — Human Warrior",
+          "uri": "https://api.scryfall.com/cards/ef715bf8-c269-4528-83bb-0fd051bb9666"
+        },
+        {
+          "object": "related_card",
+          "id": "bdea1a3f-f334-438a-9c82-927f8919b269",
+          "component": "combo_piece",
+          "name": "Bejeweled Warg",
+          "type_line": "Creature — Wolf",
+          "uri": "https://api.scryfall.com/cards/bdea1a3f-f334-438a-9c82-927f8919b269"
+        },
+        {
+          "object": "related_card",
+          "id": "ea15dfd5-b74a-4616-b402-7b972a415546",
+          "component": "combo_piece",
+          "name": "Don Andres, the Renegade",
+          "type_line": "Legendary Creature — Vampire Pirate",
+          "uri": "https://api.scryfall.com/cards/ea15dfd5-b74a-4616-b402-7b972a415546"
+        },
+        {
+          "object": "related_card",
+          "id": "bcf021da-0b39-4d1c-aece-5d4016d58270",
+          "component": "combo_piece",
+          "name": "Rapacious Dragon",
+          "type_line": "Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/bcf021da-0b39-4d1c-aece-5d4016d58270"
+        },
+        {
+          "object": "related_card",
+          "id": "820276c3-fec4-423c-a12d-8824150e3afe",
+          "component": "combo_piece",
+          "name": "Megaton's Fate",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/820276c3-fec4-423c-a12d-8824150e3afe"
+        },
+        {
+          "object": "related_card",
+          "id": "71019723-1f4e-4b36-bcaa-0959d007c929",
+          "component": "combo_piece",
+          "name": "Bloodroot Apothecary",
+          "type_line": "Creature — Squirrel Druid",
+          "uri": "https://api.scryfall.com/cards/71019723-1f4e-4b36-bcaa-0959d007c929"
+        },
+        {
+          "object": "related_card",
+          "id": "7e7ae8cf-2b11-4ed1-baa6-64e6ad70572d",
+          "component": "combo_piece",
+          "name": "Treasure Map // Treasure Cove",
+          "type_line": "Artifact // Land",
+          "uri": "https://api.scryfall.com/cards/7e7ae8cf-2b11-4ed1-baa6-64e6ad70572d"
+        },
+        {
+          "object": "related_card",
+          "id": "508ab646-8c3b-4692-a627-a1da9b7bd9a1",
+          "component": "combo_piece",
+          "name": "The Inner Light",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/508ab646-8c3b-4692-a627-a1da9b7bd9a1"
+        },
+        {
+          "object": "related_card",
+          "id": "621eecf8-556d-48f0-a5ff-b43c7284bc51",
+          "component": "combo_piece",
+          "name": "Boxing Ring",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/621eecf8-556d-48f0-a5ff-b43c7284bc51"
+        },
+        {
+          "object": "related_card",
+          "id": "d2d35af6-f5de-4373-9997-b732296a99eb",
+          "component": "combo_piece",
+          "name": "Xorn",
+          "type_line": "Creature — Elemental",
+          "uri": "https://api.scryfall.com/cards/d2d35af6-f5de-4373-9997-b732296a99eb"
+        },
+        {
+          "object": "related_card",
+          "id": "208f4a77-abd8-4f78-8b5f-0855e7bb5a4b",
+          "component": "combo_piece",
+          "name": "Halo Scarab",
+          "type_line": "Artifact Creature — Insect",
+          "uri": "https://api.scryfall.com/cards/208f4a77-abd8-4f78-8b5f-0855e7bb5a4b"
+        },
+        {
+          "object": "related_card",
+          "id": "c1ce6e13-80ef-42ca-8ead-37cb3d042820",
+          "component": "combo_piece",
+          "name": "Descent into Avernus",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/c1ce6e13-80ef-42ca-8ead-37cb3d042820"
+        },
+        {
+          "object": "related_card",
+          "id": "1ff2e941-f4f2-427b-9c59-cdbcc3448551",
+          "component": "combo_piece",
+          "name": "Lotho, Corrupt Shirriff",
+          "type_line": "Legendary Creature — Halfling Rogue",
+          "uri": "https://api.scryfall.com/cards/1ff2e941-f4f2-427b-9c59-cdbcc3448551"
+        },
+        {
+          "object": "related_card",
+          "id": "2c790679-5308-4771-b226-a94660804caf",
+          "component": "combo_piece",
+          "name": "Brazen Freebooter",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/2c790679-5308-4771-b226-a94660804caf"
+        },
+        {
+          "object": "related_card",
+          "id": "37239c95-d982-4267-be51-f7d44691dbaa",
+          "component": "combo_piece",
+          "name": "Most Wanted",
+          "type_line": "Enchantment — Aura",
+          "uri": "https://api.scryfall.com/cards/37239c95-d982-4267-be51-f7d44691dbaa"
+        },
+        {
+          "object": "related_card",
+          "id": "849baf88-7975-42e4-b050-64c9f4588333",
+          "component": "combo_piece",
+          "name": "Smothering Tithe",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/849baf88-7975-42e4-b050-64c9f4588333"
+        },
+        {
+          "object": "related_card",
+          "id": "7eb8c352-da07-4f4f-883c-3828a0c2c6df",
+          "component": "combo_piece",
+          "name": "Breeches, Eager Pillager",
+          "type_line": "Legendary Creature — Goblin Pirate",
+          "uri": "https://api.scryfall.com/cards/7eb8c352-da07-4f4f-883c-3828a0c2c6df"
+        },
+        {
+          "object": "related_card",
+          "id": "701730cc-7a43-4eca-80f1-6c36e075757f",
+          "component": "combo_piece",
+          "name": "Smuggler's Share",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/701730cc-7a43-4eca-80f1-6c36e075757f"
+        },
+        {
+          "object": "related_card",
+          "id": "0b69a37e-155c-435a-ac18-e7a72a3f6b08",
+          "component": "combo_piece",
+          "name": "Glittermonger",
+          "type_line": "Creature — Elf Rogue",
+          "uri": "https://api.scryfall.com/cards/0b69a37e-155c-435a-ac18-e7a72a3f6b08"
+        },
+        {
+          "object": "related_card",
+          "id": "c623cb22-13e6-4c72-8902-acc2485fb47f",
+          "component": "combo_piece",
+          "name": "Master of Ceremonies",
+          "type_line": "Creature — Rhino Druid",
+          "uri": "https://api.scryfall.com/cards/c623cb22-13e6-4c72-8902-acc2485fb47f"
+        },
+        {
+          "object": "related_card",
+          "id": "1dcb95d9-2905-4f3e-b349-10b20a830d19",
+          "component": "combo_piece",
+          "name": "Lobelia Sackville-Baggins",
+          "type_line": "Legendary Creature — Halfling Citizen",
+          "uri": "https://api.scryfall.com/cards/1dcb95d9-2905-4f3e-b349-10b20a830d19"
+        },
+        {
+          "object": "related_card",
+          "id": "e528352d-dd3c-4284-8d0d-fb6492e399d0",
+          "component": "combo_piece",
+          "name": "Hoard Robber",
+          "type_line": "Creature — Tiefling Rogue",
+          "uri": "https://api.scryfall.com/cards/e528352d-dd3c-4284-8d0d-fb6492e399d0"
+        },
+        {
+          "object": "related_card",
+          "id": "29aed590-9720-4450-ba03-36610c83e332",
+          "component": "combo_piece",
+          "name": "Mahadi, Emporium Master",
+          "type_line": "Legendary Creature — Devil",
+          "uri": "https://api.scryfall.com/cards/29aed590-9720-4450-ba03-36610c83e332"
+        },
+        {
+          "object": "related_card",
+          "id": "f63d1be4-7728-49a3-8b79-2b135e998ffb",
+          "component": "combo_piece",
+          "name": "Wanted Scoundrels",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/f63d1be4-7728-49a3-8b79-2b135e998ffb"
+        },
+        {
+          "object": "related_card",
+          "id": "84b7da33-25d3-4aea-b40d-18bef16a6054",
+          "component": "combo_piece",
+          "name": "Prosper, Tome-Bound",
+          "type_line": "Legendary Creature — Tiefling Warlock",
+          "uri": "https://api.scryfall.com/cards/84b7da33-25d3-4aea-b40d-18bef16a6054"
+        },
+        {
+          "object": "related_card",
+          "id": "a6c4efb6-df1e-4aff-980e-122805375c60",
+          "component": "combo_piece",
+          "name": "Gleaming Barrier",
+          "type_line": "Artifact Creature — Wall",
+          "uri": "https://api.scryfall.com/cards/a6c4efb6-df1e-4aff-980e-122805375c60"
+        },
+        {
+          "object": "related_card",
+          "id": "958b4a65-4d8c-4870-96d4-f99d3d675937",
+          "component": "combo_piece",
+          "name": "Smaug, Wicked Worm",
+          "type_line": "Legendary Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/958b4a65-4d8c-4870-96d4-f99d3d675937"
+        },
+        {
+          "object": "related_card",
+          "id": "ac477786-63c7-4f45-9718-804d62f8661a",
+          "component": "combo_piece",
+          "name": "Rocketeer Boostbuggy",
+          "type_line": "Artifact — Vehicle",
+          "uri": "https://api.scryfall.com/cards/ac477786-63c7-4f45-9718-804d62f8661a"
+        },
+        {
+          "object": "related_card",
+          "id": "21c8503f-8c1a-412a-b948-c51ff863419b",
+          "component": "combo_piece",
+          "name": "Alicia Masters, Skilled Sculptor",
+          "type_line": "Legendary Creature — Human Artificer",
+          "uri": "https://api.scryfall.com/cards/21c8503f-8c1a-412a-b948-c51ff863419b"
+        },
+        {
+          "object": "related_card",
+          "id": "cea7608b-7f48-4f58-872a-dbee4f39d442",
+          "component": "combo_piece",
+          "name": "Oath of the Grey Host",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/cea7608b-7f48-4f58-872a-dbee4f39d442"
+        },
+        {
+          "object": "related_card",
+          "id": "5639c525-2fac-4466-a88f-487ad611c5b0",
+          "component": "combo_piece",
+          "name": "An Offer You Can't Refuse",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/5639c525-2fac-4466-a88f-487ad611c5b0"
+        },
+        {
+          "object": "related_card",
+          "id": "981dd89f-a128-493a-a7b9-6e6ad399e5fe",
+          "component": "combo_piece",
+          "name": "Captain Lannery Storm",
+          "type_line": "Legendary Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/981dd89f-a128-493a-a7b9-6e6ad399e5fe"
+        },
+        {
+          "object": "related_card",
+          "id": "7127d99e-abb9-4859-8db7-d81871e6111c",
+          "component": "combo_piece",
+          "name": "Goblin Glasswright // Craft with Pride",
+          "type_line": "Creature — Goblin Sorcerer // Sorcery",
+          "uri": "https://api.scryfall.com/cards/7127d99e-abb9-4859-8db7-d81871e6111c"
+        },
+        {
+          "object": "related_card",
+          "id": "24272e7a-47b6-4d65-94ee-9c34c3c64466",
+          "component": "combo_piece",
+          "name": "Vaan, Street Thief",
+          "type_line": "Legendary Creature — Human Scout",
+          "uri": "https://api.scryfall.com/cards/24272e7a-47b6-4d65-94ee-9c34c3c64466"
+        },
+        {
+          "object": "related_card",
+          "id": "be93a7c1-2762-4139-a943-d4f8d3102ece",
+          "component": "combo_piece",
+          "name": "Hoard Hauler",
+          "type_line": "Artifact — Vehicle",
+          "uri": "https://api.scryfall.com/cards/be93a7c1-2762-4139-a943-d4f8d3102ece"
+        },
+        {
+          "object": "related_card",
+          "id": "c75ca350-e18f-4abf-a24a-6e792331fe67",
+          "component": "combo_piece",
+          "name": "Herald of Hadar",
+          "type_line": "Creature — Human Warlock",
+          "uri": "https://api.scryfall.com/cards/c75ca350-e18f-4abf-a24a-6e792331fe67"
+        },
+        {
+          "object": "related_card",
+          "id": "86ced5bd-89a0-4ca3-b3ac-05426b475b8a",
+          "component": "combo_piece",
+          "name": "Undercity Scrounger",
+          "type_line": "Artifact Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/86ced5bd-89a0-4ca3-b3ac-05426b475b8a"
+        },
+        {
+          "object": "related_card",
+          "id": "ff6a33cf-a6b5-4386-a1c9-f9725fc4c61f",
+          "component": "combo_piece",
+          "name": "Glóin, Dwarf Emissary",
+          "type_line": "Legendary Creature — Dwarf Advisor",
+          "uri": "https://api.scryfall.com/cards/ff6a33cf-a6b5-4386-a1c9-f9725fc4c61f"
+        },
+        {
+          "object": "related_card",
+          "id": "80e7d842-c6c8-427a-9aad-e243091b5345",
+          "component": "combo_piece",
+          "name": "Prosperous Bandit",
+          "type_line": "Creature — Raccoon Rogue",
+          "uri": "https://api.scryfall.com/cards/80e7d842-c6c8-427a-9aad-e243091b5345"
+        },
+        {
+          "object": "related_card",
+          "id": "52ca1196-6317-411d-acb7-5695c850d043",
+          "component": "combo_piece",
+          "name": "Meticulous Artisan",
+          "type_line": "Creature — Djinn Artificer",
+          "uri": "https://api.scryfall.com/cards/52ca1196-6317-411d-acb7-5695c850d043"
+        },
+        {
+          "object": "related_card",
+          "id": "def48f4e-10dd-4dac-9eaf-a18f65bcb4b8",
+          "component": "combo_piece",
+          "name": "Goldvein Hydra",
+          "type_line": "Creature — Hydra",
+          "uri": "https://api.scryfall.com/cards/def48f4e-10dd-4dac-9eaf-a18f65bcb4b8"
+        },
+        {
+          "object": "related_card",
+          "id": "610ec069-39b2-4bf6-b532-002ec47317ba",
+          "component": "combo_piece",
+          "name": "Widespread Thieving",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/610ec069-39b2-4bf6-b532-002ec47317ba"
+        },
+        {
+          "object": "related_card",
+          "id": "29c7c39f-537a-46e6-b6c6-7ca5d01b43a1",
+          "component": "combo_piece",
+          "name": "Blooming Blast",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/29c7c39f-537a-46e6-b6c6-7ca5d01b43a1"
+        },
+        {
+          "object": "related_card",
+          "id": "b024fd64-6e3b-44af-90a1-63fb9c09f243",
+          "component": "combo_piece",
+          "name": "Bilbo, Retired Burglar",
+          "type_line": "Legendary Creature — Halfling Rogue",
+          "uri": "https://api.scryfall.com/cards/b024fd64-6e3b-44af-90a1-63fb9c09f243"
+        },
+        {
+          "object": "related_card",
+          "id": "6685ef08-5897-4bc5-98b3-c0b5e74832ef",
+          "component": "combo_piece",
+          "name": "Hullbreacher",
+          "type_line": "Creature — Merfolk Pirate",
+          "uri": "https://api.scryfall.com/cards/6685ef08-5897-4bc5-98b3-c0b5e74832ef"
+        },
+        {
+          "object": "related_card",
+          "id": "8ac1720a-2f44-4d91-adcb-9a8edca12152",
+          "component": "combo_piece",
+          "name": "Young Red Dragon // Bathe in Gold",
+          "type_line": "Creature — Dragon // Instant — Adventure",
+          "uri": "https://api.scryfall.com/cards/8ac1720a-2f44-4d91-adcb-9a8edca12152"
+        },
+        {
+          "object": "related_card",
+          "id": "5d8ec472-2f5d-434f-8760-ed389299bb2c",
+          "component": "combo_piece",
+          "name": "Buy Your Silence",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/5d8ec472-2f5d-434f-8760-ed389299bb2c"
+        },
+        {
+          "object": "related_card",
+          "id": "bf091d63-ceb7-4179-9871-75ac87f390ff",
+          "component": "combo_piece",
+          "name": "Temporal Conqueror",
+          "type_line": "Creature — Na'kuhl Warrior",
+          "uri": "https://api.scryfall.com/cards/bf091d63-ceb7-4179-9871-75ac87f390ff"
+        },
+        {
+          "object": "related_card",
+          "id": "b1c9b9ad-de91-4f92-83db-514bf841fa0b",
+          "component": "combo_piece",
+          "name": "Inspired Tinkering",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/b1c9b9ad-de91-4f92-83db-514bf841fa0b"
+        },
+        {
+          "object": "related_card",
+          "id": "5d050085-0b46-4268-bdaa-e835bb49648a",
+          "component": "combo_piece",
+          "name": "Fain, the Broker",
+          "type_line": "Legendary Creature — Human Warlock",
+          "uri": "https://api.scryfall.com/cards/5d050085-0b46-4268-bdaa-e835bb49648a"
+        },
+        {
+          "object": "related_card",
+          "id": "5a5d728c-049d-42cb-b12c-090fd4faa3ed",
+          "component": "combo_piece",
+          "name": "Baeloth Barrityl, Entertainer",
+          "type_line": "Legendary Creature — Elf Shaman",
+          "uri": "https://api.scryfall.com/cards/5a5d728c-049d-42cb-b12c-090fd4faa3ed"
+        },
+        {
+          "object": "related_card",
+          "id": "37583954-4ae7-441f-ae4c-67457c3d31e5",
+          "component": "combo_piece",
+          "name": "Ant-Man's Army",
+          "type_line": "Creature — Insect",
+          "uri": "https://api.scryfall.com/cards/37583954-4ae7-441f-ae4c-67457c3d31e5"
+        },
+        {
+          "object": "related_card",
+          "id": "7446dcb7-b33d-4bde-8cd8-35ce5b7e2c87",
+          "component": "combo_piece",
+          "name": "Visions of Ruin",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/7446dcb7-b33d-4bde-8cd8-35ce5b7e2c87"
+        },
+        {
+          "object": "related_card",
+          "id": "2bb4ba40-ac45-4674-9f00-e9783a55e7e4",
+          "component": "combo_piece",
+          "name": "Heap Gate",
+          "type_line": "Land — Gate",
+          "uri": "https://api.scryfall.com/cards/2bb4ba40-ac45-4674-9f00-e9783a55e7e4"
+        },
+        {
+          "object": "related_card",
+          "id": "baca261d-5051-49cb-b9ea-87adfa7f291e",
+          "component": "combo_piece",
+          "name": "Ragavan, Nimble Pilferer",
+          "type_line": "Legendary Creature — Monkey Pirate",
+          "uri": "https://api.scryfall.com/cards/baca261d-5051-49cb-b9ea-87adfa7f291e"
+        },
+        {
+          "object": "related_card",
+          "id": "c37e8a83-1c11-4cf7-8557-f99e718a05b4",
+          "component": "combo_piece",
+          "name": "Puppet Master, String Puller",
+          "type_line": "Legendary Creature — Human Artificer Villain",
+          "uri": "https://api.scryfall.com/cards/c37e8a83-1c11-4cf7-8557-f99e718a05b4"
+        },
+        {
+          "object": "related_card",
+          "id": "c3dddecd-8675-4b36-9916-81f97ec05997",
+          "component": "combo_piece",
+          "name": "The Reaver Cleaver",
+          "type_line": "Legendary Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/c3dddecd-8675-4b36-9916-81f97ec05997"
+        },
+        {
+          "object": "related_card",
+          "id": "cfd053f5-1c11-4d88-accf-2ea142fd8b2a",
+          "component": "combo_piece",
+          "name": "Plundering Pirate",
+          "type_line": "Creature — Orc Pirate",
+          "uri": "https://api.scryfall.com/cards/cfd053f5-1c11-4d88-accf-2ea142fd8b2a"
+        },
+        {
+          "object": "related_card",
+          "id": "dc7d0449-6db2-45b0-a0f4-6dd6060e9a84",
+          "component": "combo_piece",
+          "name": "Vraska, Relic Seeker",
+          "type_line": "Legendary Planeswalker — Vraska",
+          "uri": "https://api.scryfall.com/cards/dc7d0449-6db2-45b0-a0f4-6dd6060e9a84"
+        },
+        {
+          "object": "related_card",
+          "id": "cf1e60cb-b276-48d1-983d-555d51d57958",
+          "component": "combo_piece",
+          "name": "The Golden City of Orazca",
+          "type_line": "Plane — Ixalan",
+          "uri": "https://api.scryfall.com/cards/cf1e60cb-b276-48d1-983d-555d51d57958"
+        },
+        {
+          "object": "related_card",
+          "id": "862bb031-d865-48a1-b203-b3c970999710",
+          "component": "combo_piece",
+          "name": "Treasure Vault",
+          "type_line": "Artifact Land",
+          "uri": "https://api.scryfall.com/cards/862bb031-d865-48a1-b203-b3c970999710"
+        },
+        {
+          "object": "related_card",
+          "id": "a7d41725-95ed-455f-9e5e-d10f7e2f9c29",
+          "component": "token",
+          "name": "Treasure",
+          "type_line": "Token Artifact — Treasure",
+          "uri": "https://api.scryfall.com/cards/a7d41725-95ed-455f-9e5e-d10f7e2f9c29"
+        },
+        {
+          "object": "related_card",
+          "id": "da07c67d-f279-41fe-8d9b-ce21e471920b",
+          "component": "combo_piece",
+          "name": "Namazu Trader",
+          "type_line": "Creature — Fish Citizen",
+          "uri": "https://api.scryfall.com/cards/da07c67d-f279-41fe-8d9b-ce21e471920b"
+        },
+        {
+          "object": "related_card",
+          "id": "cd40fa0b-7117-4b88-94f2-0d69d7b63142",
+          "component": "combo_piece",
+          "name": "Seize the Spotlight",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/cd40fa0b-7117-4b88-94f2-0d69d7b63142"
+        },
+        {
+          "object": "related_card",
+          "id": "746eb92a-4f06-4220-a70a-f5d02659ed71",
+          "component": "combo_piece",
+          "name": "Magda, Brazen Outlaw",
+          "type_line": "Legendary Creature — Dwarf Berserker",
+          "uri": "https://api.scryfall.com/cards/746eb92a-4f06-4220-a70a-f5d02659ed71"
+        },
+        {
+          "object": "related_card",
+          "id": "ec767d42-f2b8-4f28-93dd-81471feb9b98",
+          "component": "combo_piece",
+          "name": "Professional Wrestler",
+          "type_line": "Creature — Human Warrior Performer",
+          "uri": "https://api.scryfall.com/cards/ec767d42-f2b8-4f28-93dd-81471feb9b98"
+        },
+        {
+          "object": "related_card",
+          "id": "adeaeb14-f99a-4eb7-9b71-b40c3c937b9d",
+          "component": "combo_piece",
+          "name": "Treasure Chest",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/adeaeb14-f99a-4eb7-9b71-b40c3c937b9d"
+        },
+        {
+          "object": "related_card",
+          "id": "8efcfc01-4d4e-4acb-a4cc-35f2c566f8ed",
+          "component": "combo_piece",
+          "name": "Crack Open",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/8efcfc01-4d4e-4acb-a4cc-35f2c566f8ed"
+        },
+        {
+          "object": "related_card",
+          "id": "e054b2ca-0457-44bc-ae73-a632df32a713",
+          "component": "combo_piece",
+          "name": "Gadrak, the Crown-Scourge",
+          "type_line": "Legendary Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/e054b2ca-0457-44bc-ae73-a632df32a713"
+        },
+        {
+          "object": "related_card",
+          "id": "7d03c8b9-cb61-4d3b-9cb7-d580debd6525",
+          "component": "combo_piece",
+          "name": "Pain Distributor",
+          "type_line": "Creature — Devil Citizen",
+          "uri": "https://api.scryfall.com/cards/7d03c8b9-cb61-4d3b-9cb7-d580debd6525"
+        },
+        {
+          "object": "related_card",
+          "id": "0242e529-1c10-454c-b86f-f427a3230d26",
+          "component": "combo_piece",
+          "name": "Song of Eärendil",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/0242e529-1c10-454c-b86f-f427a3230d26"
+        },
+        {
+          "object": "related_card",
+          "id": "f0b8c626-dc37-4992-97f9-3dab315e66b2",
+          "component": "combo_piece",
+          "name": "Gold Rush",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/f0b8c626-dc37-4992-97f9-3dab315e66b2"
+        },
+        {
+          "object": "related_card",
+          "id": "78cbd3cf-6691-4535-80ee-e42c0cd8b174",
+          "component": "combo_piece",
+          "name": "Deadly Dispute",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/78cbd3cf-6691-4535-80ee-e42c0cd8b174"
+        },
+        {
+          "object": "related_card",
+          "id": "d3492159-6c9d-4b66-8dec-a485dc88bbce",
+          "component": "combo_piece",
+          "name": "Black Market Tycoon",
+          "type_line": "Creature — Cat Rogue",
+          "uri": "https://api.scryfall.com/cards/d3492159-6c9d-4b66-8dec-a485dc88bbce"
+        },
+        {
+          "object": "related_card",
+          "id": "ba9a674a-0401-46e2-802a-48126136741c",
+          "component": "combo_piece",
+          "name": "Riveteers Requisitioner",
+          "type_line": "Creature — Lizard Rogue",
+          "uri": "https://api.scryfall.com/cards/ba9a674a-0401-46e2-802a-48126136741c"
+        },
+        {
+          "object": "related_card",
+          "id": "4cc1ca52-f060-42c8-ac53-3df8bcd2dc81",
+          "component": "combo_piece",
+          "name": "Jewel Thief",
+          "type_line": "Creature — Cat Rogue",
+          "uri": "https://api.scryfall.com/cards/4cc1ca52-f060-42c8-ac53-3df8bcd2dc81"
+        },
+        {
+          "object": "related_card",
+          "id": "af16573a-7664-48cf-8650-521da62047bf",
+          "component": "combo_piece",
+          "name": "Forging the Tyrite Sword",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/af16573a-7664-48cf-8650-521da62047bf"
+        },
+        {
+          "object": "related_card",
+          "id": "535663c2-b212-422b-8d78-54fd6610d0c7",
+          "component": "combo_piece",
+          "name": "Patron of the Arts",
+          "type_line": "Creature — Dragon Noble",
+          "uri": "https://api.scryfall.com/cards/535663c2-b212-422b-8d78-54fd6610d0c7"
+        },
+        {
+          "object": "related_card",
+          "id": "c6344f25-5174-42e6-85ba-7ad35d46ea36",
+          "component": "combo_piece",
+          "name": "Ancient Copper Dragon",
+          "type_line": "Creature — Elder Dragon",
+          "uri": "https://api.scryfall.com/cards/c6344f25-5174-42e6-85ba-7ad35d46ea36"
+        },
+        {
+          "object": "related_card",
+          "id": "9d238bac-aa99-4ecd-8b27-eb972c1f1d23",
+          "component": "combo_piece",
+          "name": "Unexpected Windfall",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/9d238bac-aa99-4ecd-8b27-eb972c1f1d23"
+        },
+        {
+          "object": "related_card",
+          "id": "ace8ccc2-4527-4837-bac0-27aa6d907cec",
+          "component": "combo_piece",
+          "name": "The Western Cloud",
+          "type_line": "Plane — Gobakhan",
+          "uri": "https://api.scryfall.com/cards/ace8ccc2-4527-4837-bac0-27aa6d907cec"
+        },
+        {
+          "object": "related_card",
+          "id": "a38b88dd-3b3f-4fb6-a240-69f10fcc4bea",
+          "component": "combo_piece",
+          "name": "Urabrask // The Great Work",
+          "type_line": "Legendary Creature — Phyrexian Praetor // Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/a38b88dd-3b3f-4fb6-a240-69f10fcc4bea"
+        },
+        {
+          "object": "related_card",
+          "id": "7cdea103-cf4f-469e-b7ec-4757a7a12530",
+          "component": "combo_piece",
+          "name": "Deadly Derision",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/7cdea103-cf4f-469e-b7ec-4757a7a12530"
+        },
+        {
+          "object": "related_card",
+          "id": "eea924d6-191b-4b98-b1cc-76b102727008",
+          "component": "combo_piece",
+          "name": "Marut",
+          "type_line": "Artifact Creature — Construct",
+          "uri": "https://api.scryfall.com/cards/eea924d6-191b-4b98-b1cc-76b102727008"
+        },
+        {
+          "object": "related_card",
+          "id": "8ed70a46-3e46-4d75-a7ac-e63ff4da848c",
+          "component": "combo_piece",
+          "name": "Ruthless Technomancer",
+          "type_line": "Creature — Human Wizard",
+          "uri": "https://api.scryfall.com/cards/8ed70a46-3e46-4d75-a7ac-e63ff4da848c"
+        },
+        {
+          "object": "related_card",
+          "id": "2e60199d-7467-4ffc-a4b3-38a38474bcd8",
+          "component": "combo_piece",
+          "name": "Olivia, Opulent Outlaw",
+          "type_line": "Legendary Creature — Vampire Assassin",
+          "uri": "https://api.scryfall.com/cards/2e60199d-7467-4ffc-a4b3-38a38474bcd8"
+        },
+        {
+          "object": "related_card",
+          "id": "0b17437c-2804-44b0-bf4d-2b2f4a08d3e9",
+          "component": "combo_piece",
+          "name": "Kalain, Reclusive Painter",
+          "type_line": "Legendary Creature — Human Elf Bard",
+          "uri": "https://api.scryfall.com/cards/0b17437c-2804-44b0-bf4d-2b2f4a08d3e9"
+        },
+        {
+          "object": "related_card",
+          "id": "a36fb7c7-5f73-4450-b249-0e5f893ef658",
+          "component": "combo_piece",
+          "name": "Pictures of Spider-Man",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/a36fb7c7-5f73-4450-b249-0e5f893ef658"
+        },
+        {
+          "object": "related_card",
+          "id": "1b747b1f-f367-437b-bb4f-6cd6c2c6a36a",
+          "component": "combo_piece",
+          "name": "Life Insurance",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/1b747b1f-f367-437b-bb4f-6cd6c2c6a36a"
+        },
+        {
+          "object": "related_card",
+          "id": "757b852b-afa3-4d83-a9c2-1d377a786018",
+          "component": "combo_piece",
+          "name": "Mary Read and Anne Bonny",
+          "type_line": "Legendary Creature — Human Assassin Pirate",
+          "uri": "https://api.scryfall.com/cards/757b852b-afa3-4d83-a9c2-1d377a786018"
+        },
+        {
+          "object": "related_card",
+          "id": "8b6fa549-033e-4185-afb4-f15cc7e21c5e",
+          "component": "combo_piece",
+          "name": "Redrock Sentinel",
+          "type_line": "Artifact Creature — Golem",
+          "uri": "https://api.scryfall.com/cards/8b6fa549-033e-4185-afb4-f15cc7e21c5e"
+        },
+        {
+          "object": "related_card",
+          "id": "21ea48a0-40b4-467b-8414-63e0a676e0ba",
+          "component": "combo_piece",
+          "name": "Atsushi, the Blazing Sky",
+          "type_line": "Legendary Creature — Dragon Spirit",
+          "uri": "https://api.scryfall.com/cards/21ea48a0-40b4-467b-8414-63e0a676e0ba"
+        },
+        {
+          "object": "related_card",
+          "id": "f0a25a89-23df-4019-b178-58e80a66cc2d",
+          "component": "combo_piece",
+          "name": "Diamond Pick-Axe",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/f0a25a89-23df-4019-b178-58e80a66cc2d"
+        },
+        {
+          "object": "related_card",
+          "id": "d7fb47e7-a414-40f3-872a-9387899f816b",
+          "component": "combo_piece",
+          "name": "Village Pillagers",
+          "type_line": "Creature — Goblin Warrior",
+          "uri": "https://api.scryfall.com/cards/d7fb47e7-a414-40f3-872a-9387899f816b"
+        },
+        {
+          "object": "related_card",
+          "id": "7897bc02-f0f9-42df-a206-9d880b5c8b89",
+          "component": "combo_piece",
+          "name": "Petty Larceny",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/7897bc02-f0f9-42df-a206-9d880b5c8b89"
+        },
+        {
+          "object": "related_card",
+          "id": "dc4faa24-4fe5-4f1a-8d9c-e99cf69220d3",
+          "component": "combo_piece",
+          "name": "Vraska, the Cutting Glare",
+          "type_line": "Legendary Creature — Gorgon Assassin",
+          "uri": "https://api.scryfall.com/cards/dc4faa24-4fe5-4f1a-8d9c-e99cf69220d3"
+        },
+        {
+          "object": "related_card",
+          "id": "eac88120-f59b-48c2-90f4-1f8a551f8ab5",
+          "component": "combo_piece",
+          "name": "Scion of Opulence",
+          "type_line": "Creature — Vampire Noble",
+          "uri": "https://api.scryfall.com/cards/eac88120-f59b-48c2-90f4-1f8a551f8ab5"
+        },
+        {
+          "object": "related_card",
+          "id": "aa604c06-4994-410a-8276-309b5832110f",
+          "component": "combo_piece",
+          "name": "Mines of Moria",
+          "type_line": "Legendary Land",
+          "uri": "https://api.scryfall.com/cards/aa604c06-4994-410a-8276-309b5832110f"
+        },
+        {
+          "object": "related_card",
+          "id": "b65e92b0-b5c0-4df0-9fd9-56b00e5451e8",
+          "component": "combo_piece",
+          "name": "Dori, Bearer of Friends",
+          "type_line": "Legendary Creature — Dwarf Warrior",
+          "uri": "https://api.scryfall.com/cards/b65e92b0-b5c0-4df0-9fd9-56b00e5451e8"
+        },
+        {
+          "object": "related_card",
+          "id": "08b0f5af-7d83-45d8-aa3e-3f3664e37a54",
+          "component": "combo_piece",
+          "name": "Seize the Spoils",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/08b0f5af-7d83-45d8-aa3e-3f3664e37a54"
+        },
+        {
+          "object": "related_card",
+          "id": "9605f895-405f-4839-9d38-caac5ba0073e",
+          "component": "combo_piece",
+          "name": "Magmatic Galleon",
+          "type_line": "Artifact — Vehicle",
+          "uri": "https://api.scryfall.com/cards/9605f895-405f-4839-9d38-caac5ba0073e"
+        },
+        {
+          "object": "related_card",
+          "id": "902ff2f5-a9c7-42bc-82e3-6013def1cf94",
+          "component": "combo_piece",
+          "name": "Deadeye Plunderers",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/902ff2f5-a9c7-42bc-82e3-6013def1cf94"
+        },
+        {
+          "object": "related_card",
+          "id": "96a060d9-eaf0-49e5-8b3e-8a7b6cb4b6cd",
+          "component": "combo_piece",
+          "name": "Alchemist's Talent",
+          "type_line": "Enchantment — Class",
+          "uri": "https://api.scryfall.com/cards/96a060d9-eaf0-49e5-8b3e-8a7b6cb4b6cd"
+        },
+        {
+          "object": "related_card",
+          "id": "833a29dd-af30-4386-b4b1-8d272e79bc8e",
+          "component": "combo_piece",
+          "name": "Mine Raider",
+          "type_line": "Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/833a29dd-af30-4386-b4b1-8d272e79bc8e"
+        },
+        {
+          "object": "related_card",
+          "id": "4f8e05d6-8591-40c4-82b6-3a9df077d54c",
+          "component": "combo_piece",
+          "name": "Decadent Dragon // Expensive Taste",
+          "type_line": "Creature — Dragon // Instant — Adventure",
+          "uri": "https://api.scryfall.com/cards/4f8e05d6-8591-40c4-82b6-3a9df077d54c"
+        },
+        {
+          "object": "related_card",
+          "id": "d9cc16dc-86c0-4856-b751-c9de770db56c",
+          "component": "combo_piece",
+          "name": "Mari, the Killing Quill",
+          "type_line": "Legendary Creature — Vampire Assassin",
+          "uri": "https://api.scryfall.com/cards/d9cc16dc-86c0-4856-b751-c9de770db56c"
+        },
+        {
+          "object": "related_card",
+          "id": "809100dc-d1a1-4d9e-91d4-25276d3dc256",
+          "component": "combo_piece",
+          "name": "Gilded Ghoda",
+          "type_line": "Creature — Horse Mount",
+          "uri": "https://api.scryfall.com/cards/809100dc-d1a1-4d9e-91d4-25276d3dc256"
+        },
+        {
+          "object": "related_card",
+          "id": "50058ba1-b5b7-4d14-87bc-1c2386d8e817",
+          "component": "combo_piece",
+          "name": "Season of the Bold",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/50058ba1-b5b7-4d14-87bc-1c2386d8e817"
+        },
+        {
+          "object": "related_card",
+          "id": "15c50de8-3f89-428b-99e0-398d7ff5f086",
+          "component": "combo_piece",
+          "name": "Prying Blade",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/15c50de8-3f89-428b-99e0-398d7ff5f086"
+        },
+        {
+          "object": "related_card",
+          "id": "b21f3381-8905-4083-b9aa-95433963116f",
+          "component": "combo_piece",
+          "name": "Quark, Humble Proprietor",
+          "type_line": "Legendary Creature — Ferengi Rogue",
+          "uri": "https://api.scryfall.com/cards/b21f3381-8905-4083-b9aa-95433963116f"
+        },
+        {
+          "object": "related_card",
+          "id": "034773ea-7585-4b42-a6d4-3a16af37e712",
+          "component": "combo_piece",
+          "name": "Brass's Bounty",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/034773ea-7585-4b42-a6d4-3a16af37e712"
+        },
+        {
+          "object": "related_card",
+          "id": "6ed453e6-3674-47d4-b9d0-fbedafae2245",
+          "component": "combo_piece",
+          "name": "Spiteful Repossession",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/6ed453e6-3674-47d4-b9d0-fbedafae2245"
+        },
+        {
+          "object": "related_card",
+          "id": "3c9a6a0d-7bf4-4f6f-a93a-63bbb71df0a9",
+          "component": "combo_piece",
+          "name": "Skullport Merchant",
+          "type_line": "Creature — Dwarf Citizen",
+          "uri": "https://api.scryfall.com/cards/3c9a6a0d-7bf4-4f6f-a93a-63bbb71df0a9"
+        },
+        {
+          "object": "related_card",
+          "id": "6761fa12-d8f0-4f79-90cb-40e7662613a2",
+          "component": "combo_piece",
+          "name": "Grand Nagus Zek",
+          "type_line": "Legendary Creature — Ferengi Noble",
+          "uri": "https://api.scryfall.com/cards/6761fa12-d8f0-4f79-90cb-40e7662613a2"
+        },
+        {
+          "object": "related_card",
+          "id": "7a12698a-6420-4be8-9774-e886bee5062e",
+          "component": "combo_piece",
+          "name": "Swashbuckler Extraordinaire",
+          "type_line": "Creature — Dragon Rogue Warrior",
+          "uri": "https://api.scryfall.com/cards/7a12698a-6420-4be8-9774-e886bee5062e"
+        },
+        {
+          "object": "related_card",
+          "id": "2328431c-dbd6-4f96-a70d-c3e650c6aa3b",
+          "component": "combo_piece",
+          "name": "Prized Statue",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/2328431c-dbd6-4f96-a70d-c3e650c6aa3b"
+        },
+        {
+          "object": "related_card",
+          "id": "f0f20c53-71b1-42fe-b56c-3d011caff622",
+          "component": "combo_piece",
+          "name": "Relic Retriever",
+          "type_line": "Creature — Spirit Monkey",
+          "uri": "https://api.scryfall.com/cards/f0f20c53-71b1-42fe-b56c-3d011caff622"
+        },
+        {
+          "object": "related_card",
+          "id": "35233c77-eea5-4c94-8a6c-5b0e68097fac",
+          "component": "combo_piece",
+          "name": "Tavern Scoundrel",
+          "type_line": "Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/35233c77-eea5-4c94-8a6c-5b0e68097fac"
+        },
+        {
+          "object": "related_card",
+          "id": "050a74f6-ed46-4ef3-bcb7-ea7dd57e562a",
+          "component": "combo_piece",
+          "name": "Vault Robber",
+          "type_line": "Creature — Dwarf Rogue",
+          "uri": "https://api.scryfall.com/cards/050a74f6-ed46-4ef3-bcb7-ea7dd57e562a"
+        },
+        {
+          "object": "related_card",
+          "id": "48d22b2c-aa4a-40be-8f33-e27da8d4019f",
+          "component": "combo_piece",
+          "name": "Gemcutter Buccaneer",
+          "type_line": "Creature — Orc Pirate Artificer",
+          "uri": "https://api.scryfall.com/cards/48d22b2c-aa4a-40be-8f33-e27da8d4019f"
+        },
+        {
+          "object": "related_card",
+          "id": "185423b4-d4b7-48a9-b7f9-a16075039e7c",
+          "component": "combo_piece",
+          "name": "Dockside Extortionist",
+          "type_line": "Creature — Goblin Pirate",
+          "uri": "https://api.scryfall.com/cards/185423b4-d4b7-48a9-b7f9-a16075039e7c"
+        },
+        {
+          "object": "related_card",
+          "id": "efefc36f-5b74-461b-b436-851f32f7af2d",
+          "component": "combo_piece",
+          "name": "Nuka-Cola Vending Machine",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/efefc36f-5b74-461b-b436-851f32f7af2d"
+        },
+        {
+          "object": "related_card",
+          "id": "38a51f1b-2195-4529-bcdb-bb7b2b3ef03a",
+          "component": "combo_piece",
+          "name": "Prosperous Thief",
+          "type_line": "Creature — Human Ninja",
+          "uri": "https://api.scryfall.com/cards/38a51f1b-2195-4529-bcdb-bb7b2b3ef03a"
+        },
+        {
+          "object": "related_card",
+          "id": "372d93b3-e527-4d73-bf85-f9f98715099a",
+          "component": "combo_piece",
+          "name": "Orochi Soul-Reaver",
+          "type_line": "Creature — Snake Ninja Rogue",
+          "uri": "https://api.scryfall.com/cards/372d93b3-e527-4d73-bf85-f9f98715099a"
+        },
+        {
+          "object": "related_card",
+          "id": "d12584a6-070d-4c8b-8d91-ce0a619e0fe3",
+          "component": "combo_piece",
+          "name": "Pirate's Prize",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/d12584a6-070d-4c8b-8d91-ce0a619e0fe3"
+        },
+        {
+          "object": "related_card",
+          "id": "f93b57c8-02ae-4cad-97ba-e4624d7e44be",
+          "component": "combo_piece",
+          "name": "Long-Bodied Grey Dog",
+          "type_line": "Creature — Dog",
+          "uri": "https://api.scryfall.com/cards/f93b57c8-02ae-4cad-97ba-e4624d7e44be"
+        },
+        {
+          "object": "related_card",
+          "id": "a177840e-4be4-4c25-9cbc-281cbd40e278",
+          "component": "combo_piece",
+          "name": "Tataru Taru",
+          "type_line": "Legendary Creature — Dwarf Advisor",
+          "uri": "https://api.scryfall.com/cards/a177840e-4be4-4c25-9cbc-281cbd40e278"
+        },
+        {
+          "object": "related_card",
+          "id": "695d0503-79b6-473d-ac13-f6a05a2ec388",
+          "component": "combo_piece",
+          "name": "Kain, Traitorous Dragoon",
+          "type_line": "Legendary Creature — Human Knight",
+          "uri": "https://api.scryfall.com/cards/695d0503-79b6-473d-ac13-f6a05a2ec388"
+        },
+        {
+          "object": "related_card",
+          "id": "5c7b21ee-67f1-4343-ab17-aeda14f8f9fb",
+          "component": "combo_piece",
+          "name": "Goldspan Dragon",
+          "type_line": "Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/5c7b21ee-67f1-4343-ab17-aeda14f8f9fb"
+        },
+        {
+          "object": "related_card",
+          "id": "7b80b119-2f2f-48ee-b301-c30198d435cc",
+          "component": "combo_piece",
+          "name": "Hornswoggle",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/7b80b119-2f2f-48ee-b301-c30198d435cc"
+        },
+        {
+          "object": "related_card",
+          "id": "71d35286-b0e0-4480-99e7-48875c22474a",
+          "component": "combo_piece",
+          "name": "Sarkhan, Dragon Ascendant",
+          "type_line": "Legendary Creature — Human Druid",
+          "uri": "https://api.scryfall.com/cards/71d35286-b0e0-4480-99e7-48875c22474a"
+        },
+        {
+          "object": "related_card",
+          "id": "b59b0c48-4605-4327-922a-f97a8809ce9e",
+          "component": "combo_piece",
+          "name": "Teval's Judgment",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/b59b0c48-4605-4327-922a-f97a8809ce9e"
+        },
+        {
+          "object": "related_card",
+          "id": "5548a940-b8b5-4c4c-9340-531cf5bcc406",
+          "component": "combo_piece",
+          "name": "Storm the Vault // Vault of Catlacan",
+          "type_line": "Legendary Enchantment // Legendary Land",
+          "uri": "https://api.scryfall.com/cards/5548a940-b8b5-4c4c-9340-531cf5bcc406"
+        },
+        {
+          "object": "related_card",
+          "id": "01029a51-fbe3-4394-b20b-732a398183a6",
+          "component": "combo_piece",
+          "name": "Discerning Financier",
+          "type_line": "Creature — Human Noble",
+          "uri": "https://api.scryfall.com/cards/01029a51-fbe3-4394-b20b-732a398183a6"
+        },
+        {
+          "object": "related_card",
+          "id": "4a7718d8-627b-4cf9-95cc-63888b8f24d1",
+          "component": "combo_piece",
+          "name": "Reckless Lackey",
+          "type_line": "Creature — Goblin Pirate",
+          "uri": "https://api.scryfall.com/cards/4a7718d8-627b-4cf9-95cc-63888b8f24d1"
+        },
+        {
+          "object": "related_card",
+          "id": "6e6f68fd-2dc1-4cf5-a932-cc299b11f201",
+          "component": "combo_piece",
+          "name": "Vazi, Keen Negotiator",
+          "type_line": "Legendary Creature — Human Advisor",
+          "uri": "https://api.scryfall.com/cards/6e6f68fd-2dc1-4cf5-a932-cc299b11f201"
+        },
+        {
+          "object": "related_card",
+          "id": "7e05c19b-72cd-4b39-93de-8f3c7ae4eec8",
+          "component": "combo_piece",
+          "name": "You've Been Caught Stealing",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/7e05c19b-72cd-4b39-93de-8f3c7ae4eec8"
+        },
+        {
+          "object": "related_card",
+          "id": "a89a9787-4a9e-4a4b-9ce8-00cf5812b9a4",
+          "component": "combo_piece",
+          "name": "Exhibition Magician",
+          "type_line": "Creature — Human Wizard",
+          "uri": "https://api.scryfall.com/cards/a89a9787-4a9e-4a4b-9ce8-00cf5812b9a4"
+        },
+        {
+          "object": "related_card",
+          "id": "6ab08eda-1bce-47bb-9582-9cb9b94d6c2e",
+          "component": "combo_piece",
+          "name": "Blood Money",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/6ab08eda-1bce-47bb-9582-9cb9b94d6c2e"
+        },
+        {
+          "object": "related_card",
+          "id": "20bd6111-fa6e-4b22-be40-f888786715db",
+          "component": "combo_piece",
+          "name": "Cataclysmic Prospecting",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/20bd6111-fa6e-4b22-be40-f888786715db"
+        },
+        {
+          "object": "related_card",
+          "id": "a0834903-84ce-43a3-b503-492ba76de0db",
+          "component": "combo_piece",
+          "name": "Pirate's Pillage",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/a0834903-84ce-43a3-b503-492ba76de0db"
+        },
+        {
+          "object": "related_card",
+          "id": "2f1974de-51ca-41a1-a0ab-01d6de28bd98",
+          "component": "combo_piece",
+          "name": "Bonehoard Dracosaur",
+          "type_line": "Creature — Dinosaur Dragon",
+          "uri": "https://api.scryfall.com/cards/2f1974de-51ca-41a1-a0ab-01d6de28bd98"
+        },
+        {
+          "object": "related_card",
+          "id": "b214a9c5-7337-4244-943e-68d85bb21663",
+          "component": "combo_piece",
+          "name": "Stark Industries Executive",
+          "type_line": "Creature — Human Advisor",
+          "uri": "https://api.scryfall.com/cards/b214a9c5-7337-4244-943e-68d85bb21663"
+        },
+        {
+          "object": "related_card",
+          "id": "23f9bd73-43d1-4a7c-8ecb-d0a83bd23d1f",
+          "component": "combo_piece",
+          "name": "Loot Dispute",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/23f9bd73-43d1-4a7c-8ecb-d0a83bd23d1f"
+        },
+        {
+          "object": "related_card",
+          "id": "b2ec1457-6760-4497-9ded-162b9e03c28f",
+          "component": "combo_piece",
+          "name": "Dire Fleet Hoarder",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/b2ec1457-6760-4497-9ded-162b9e03c28f"
+        },
+        {
+          "object": "related_card",
+          "id": "0f0f40d0-d0ff-4363-8917-7eea18f658c3",
+          "component": "combo_piece",
+          "name": "Impulsive Pilferer",
+          "type_line": "Creature — Goblin Pirate",
+          "uri": "https://api.scryfall.com/cards/0f0f40d0-d0ff-4363-8917-7eea18f658c3"
+        },
+        {
+          "object": "related_card",
+          "id": "10f34582-74ca-41c6-8111-7060dcb444af",
+          "component": "combo_piece",
+          "name": "Hell to Pay",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/10f34582-74ca-41c6-8111-7060dcb444af"
+        },
+        {
+          "object": "related_card",
+          "id": "eee3ba5d-c79b-4504-accd-df28af100d7a",
+          "component": "combo_piece",
+          "name": "Involuntary Employment",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/eee3ba5d-c79b-4504-accd-df28af100d7a"
+        },
+        {
+          "object": "related_card",
+          "id": "d274ca4e-1e8e-4658-a76e-240b0d280acc",
+          "component": "combo_piece",
+          "name": "Magda, the Hoardmaster",
+          "type_line": "Legendary Creature — Dwarf Berserker",
+          "uri": "https://api.scryfall.com/cards/d274ca4e-1e8e-4658-a76e-240b0d280acc"
+        },
+        {
+          "object": "related_card",
+          "id": "8d12b469-6229-4edb-b1d7-4cdc265cbca5",
+          "component": "combo_piece",
+          "name": "Thieves' Tools",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/8d12b469-6229-4edb-b1d7-4cdc265cbca5"
+        },
+        {
+          "object": "related_card",
+          "id": "84eb2aa0-fe28-4c75-891a-a4af09978bc9",
+          "component": "combo_piece",
+          "name": "Grim Bounty",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/84eb2aa0-fe28-4c75-891a-a4af09978bc9"
+        },
+        {
+          "object": "related_card",
+          "id": "05859758-9dd2-4ae6-a2f9-bb7c36983908",
+          "component": "combo_piece",
+          "name": "Rankle and Torbran",
+          "type_line": "Legendary Creature — Faerie Dwarf",
+          "uri": "https://api.scryfall.com/cards/05859758-9dd2-4ae6-a2f9-bb7c36983908"
+        },
+        {
+          "object": "related_card",
+          "id": "a9709125-4402-4ddb-9b5e-84c1cb9ea223",
+          "component": "combo_piece",
+          "name": "Spell Swindle",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/a9709125-4402-4ddb-9b5e-84c1cb9ea223"
+        },
+        {
+          "object": "related_card",
+          "id": "e5d15186-634b-4925-bede-9a3b0d6cc8d7",
+          "component": "combo_piece",
+          "name": "Jolene, the Plunder Queen",
+          "type_line": "Legendary Creature — Human Warrior",
+          "uri": "https://api.scryfall.com/cards/e5d15186-634b-4925-bede-9a3b0d6cc8d7"
+        },
+        {
+          "object": "related_card",
+          "id": "fd987a1e-c5ce-4c3a-8d4f-5f33684a0095",
+          "component": "combo_piece",
+          "name": "Rev, Tithe Extractor",
+          "type_line": "Legendary Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/fd987a1e-c5ce-4c3a-8d4f-5f33684a0095"
+        },
+        {
+          "object": "related_card",
+          "id": "d6276e95-3eed-45fd-b58f-f351fb4eb9d1",
+          "component": "combo_piece",
+          "name": "Typhoid Mary, Fractured",
+          "type_line": "Legendary Creature — Mutant Villain",
+          "uri": "https://api.scryfall.com/cards/d6276e95-3eed-45fd-b58f-f351fb4eb9d1"
+        },
+        {
+          "object": "related_card",
+          "id": "5c9c4cf0-3710-4dd0-9a13-bcdb9a23f418",
+          "component": "combo_piece",
+          "name": "Zhentarim Bandit",
+          "type_line": "Creature — Halfling Rogue",
+          "uri": "https://api.scryfall.com/cards/5c9c4cf0-3710-4dd0-9a13-bcdb9a23f418"
+        },
+        {
+          "object": "related_card",
+          "id": "fa0cf118-098c-4991-bee8-bb6bdc9b9de5",
+          "component": "combo_piece",
+          "name": "Goldlust Triad",
+          "type_line": "Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/fa0cf118-098c-4991-bee8-bb6bdc9b9de5"
+        },
+        {
+          "object": "related_card",
+          "id": "d2f9bb1d-1870-48d2-9a5a-3a4518274332",
+          "component": "combo_piece",
+          "name": "Contested Game Ball",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/d2f9bb1d-1870-48d2-9a5a-3a4518274332"
+        },
+        {
+          "object": "related_card",
+          "id": "897ec808-09eb-49ee-a28d-ccd73085fb70",
+          "component": "combo_piece",
+          "name": "Burakos, Party Leader",
+          "type_line": "Legendary Creature — Orc",
+          "uri": "https://api.scryfall.com/cards/897ec808-09eb-49ee-a28d-ccd73085fb70"
+        },
+        {
+          "object": "related_card",
+          "id": "e45cc10b-2dfd-4e74-9b40-09203bfa7b0f",
+          "component": "combo_piece",
+          "name": "Fae Offering",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/e45cc10b-2dfd-4e74-9b40-09203bfa7b0f"
+        },
+        {
+          "object": "related_card",
+          "id": "3cb22e07-8621-4a37-8915-e57eeb943e02",
+          "component": "combo_piece",
+          "name": "Grim Hireling",
+          "type_line": "Creature — Tiefling Rogue",
+          "uri": "https://api.scryfall.com/cards/3cb22e07-8621-4a37-8915-e57eeb943e02"
+        },
+        {
+          "object": "related_card",
+          "id": "a8b4e770-bfee-49f9-8908-8cbac7081b0d",
+          "component": "combo_piece",
+          "name": "Gilded Pinions",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/a8b4e770-bfee-49f9-8908-8cbac7081b0d"
+        },
+        {
+          "object": "related_card",
+          "id": "0411eb72-f233-4e4e-b55f-9b255957833d",
+          "component": "combo_piece",
+          "name": "Vault 21: House Gambit",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/0411eb72-f233-4e4e-b55f-9b255957833d"
+        },
+        {
+          "object": "related_card",
+          "id": "1e3bc291-235e-4d70-8d11-10fcecb34f0f",
+          "component": "combo_piece",
+          "name": "Heartless Pillage",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/1e3bc291-235e-4d70-8d11-10fcecb34f0f"
+        },
+        {
+          "object": "related_card",
+          "id": "43f51dfa-8f04-4ab5-ad34-210064a332f5",
+          "component": "combo_piece",
+          "name": "Old Rutstein",
+          "type_line": "Legendary Creature — Human Peasant",
+          "uri": "https://api.scryfall.com/cards/43f51dfa-8f04-4ab5-ad34-210064a332f5"
+        },
+        {
+          "object": "related_card",
+          "id": "fa0fed6a-9462-472d-bd7f-3cbcc1d3bb29",
+          "component": "combo_piece",
+          "name": "Smoke Spirits' Aid",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/fa0fed6a-9462-472d-bd7f-3cbcc1d3bb29"
+        },
+        {
+          "object": "related_card",
+          "id": "5eaf9f2d-d537-4c77-9f6b-e0776eedb3bb",
+          "component": "combo_piece",
+          "name": "Kellogg, Dangerous Mind",
+          "type_line": "Legendary Creature — Human Mercenary",
+          "uri": "https://api.scryfall.com/cards/5eaf9f2d-d537-4c77-9f6b-e0776eedb3bb"
+        },
+        {
+          "object": "related_card",
+          "id": "c3721b1d-8c4d-4906-91d3-d053f81f2575",
+          "component": "combo_piece",
+          "name": "Gold Pan",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/c3721b1d-8c4d-4906-91d3-d053f81f2575"
+        },
+        {
+          "object": "related_card",
+          "id": "cb79c232-c62a-4f80-8677-6a3706374c91",
+          "component": "combo_piece",
+          "name": "Generous Plunderer",
+          "type_line": "Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/cb79c232-c62a-4f80-8677-6a3706374c91"
+        },
+        {
+          "object": "related_card",
+          "id": "c2e9c2b3-c823-4642-8b6d-e18b225be647",
+          "component": "combo_piece",
+          "name": "Reckless Endeavor",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/c2e9c2b3-c823-4642-8b6d-e18b225be647"
+        },
+        {
+          "object": "related_card",
+          "id": "7279f590-6a77-4a56-b092-e14609733b50",
+          "component": "combo_piece",
+          "name": "Marching Duodrone",
+          "type_line": "Artifact Creature — Construct",
+          "uri": "https://api.scryfall.com/cards/7279f590-6a77-4a56-b092-e14609733b50"
+        },
+        {
+          "object": "related_card",
+          "id": "a5dbbda7-dc4e-467d-8ee5-15a515c31a38",
+          "component": "combo_piece",
+          "name": "Cavern-Hoard Dragon",
+          "type_line": "Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/a5dbbda7-dc4e-467d-8ee5-15a515c31a38"
+        },
+        {
+          "object": "related_card",
+          "id": "c0aa7261-9953-40a6-8ee7-baa63d4dfd30",
+          "component": "combo_piece",
+          "name": "The Gold Saucer",
+          "type_line": "Land — Town",
+          "uri": "https://api.scryfall.com/cards/c0aa7261-9953-40a6-8ee7-baa63d4dfd30"
+        },
+        {
+          "object": "related_card",
+          "id": "8aba1ab9-b440-46ad-8234-eed4c456b3bb",
+          "component": "combo_piece",
+          "name": "Fountainport",
+          "type_line": "Land",
+          "uri": "https://api.scryfall.com/cards/8aba1ab9-b440-46ad-8234-eed4c456b3bb"
+        },
+        {
+          "object": "related_card",
+          "id": "df39b14a-9e64-44f9-be87-2e9bf1e194a8",
+          "component": "combo_piece",
+          "name": "Ticket Tortoise",
+          "type_line": "Artifact Creature — Turtle",
+          "uri": "https://api.scryfall.com/cards/df39b14a-9e64-44f9-be87-2e9bf1e194a8"
+        },
+        {
+          "object": "related_card",
+          "id": "d3f1b3fc-4566-4e82-95dd-fe3100038241",
+          "component": "combo_piece",
+          "name": "Volatile Fault",
+          "type_line": "Land — Cave",
+          "uri": "https://api.scryfall.com/cards/d3f1b3fc-4566-4e82-95dd-fe3100038241"
+        },
+        {
+          "object": "related_card",
+          "id": "e7e29d9c-e04e-4a64-bd64-f3b90fb68015",
+          "component": "combo_piece",
+          "name": "Ashling's Command",
+          "type_line": "Kindred Instant — Elemental",
+          "uri": "https://api.scryfall.com/cards/e7e29d9c-e04e-4a64-bd64-f3b90fb68015"
+        },
+        {
+          "object": "related_card",
+          "id": "046e9114-e6ca-4754-98a0-70620fb9058a",
+          "component": "combo_piece",
+          "name": "Enterprising Scallywag",
+          "type_line": "Creature — Goblin Pirate",
+          "uri": "https://api.scryfall.com/cards/046e9114-e6ca-4754-98a0-70620fb9058a"
+        },
+        {
+          "object": "related_card",
+          "id": "dace3667-2fe9-4225-9b46-36112f01beb2",
+          "component": "combo_piece",
+          "name": "Poetic Ingenuity",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/dace3667-2fe9-4225-9b46-36112f01beb2"
+        },
+        {
+          "object": "related_card",
+          "id": "ce2eaa1a-b90a-4281-891e-02b5a91f002b",
+          "component": "combo_piece",
+          "name": "Currency Converter",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/ce2eaa1a-b90a-4281-891e-02b5a91f002b"
+        },
+        {
+          "object": "related_card",
+          "id": "c5fdf94c-b528-4f8c-8a6a-24d1a05fb5e2",
+          "component": "combo_piece",
+          "name": "Magma Opus",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/c5fdf94c-b528-4f8c-8a6a-24d1a05fb5e2"
+        },
+        {
+          "object": "related_card",
+          "id": "477c7fa3-f8c4-46a6-afd8-90877ea94ba8",
+          "component": "combo_piece",
+          "name": "Flick a Coin",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/477c7fa3-f8c4-46a6-afd8-90877ea94ba8"
+        },
+        {
+          "object": "related_card",
+          "id": "6c00cc82-3a55-43fe-ac02-41f0ff0c7423",
+          "component": "combo_piece",
+          "name": "The Belligerent",
+          "type_line": "Legendary Artifact — Vehicle",
+          "uri": "https://api.scryfall.com/cards/6c00cc82-3a55-43fe-ac02-41f0ff0c7423"
+        },
+        {
+          "object": "related_card",
+          "id": "477754ef-5cd6-43dd-8722-799f2b5e366a",
+          "component": "combo_piece",
+          "name": "Treasure Dredger",
+          "type_line": "Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/477754ef-5cd6-43dd-8722-799f2b5e366a"
+        },
+        {
+          "object": "related_card",
+          "id": "72930fd2-d3b2-479f-a57a-0bd356a06731",
+          "component": "combo_piece",
+          "name": "Prosperous Pirates",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/72930fd2-d3b2-479f-a57a-0bd356a06731"
+        },
+        {
+          "object": "related_card",
+          "id": "ce9a4ffa-79ce-4c73-ae2d-78ce724a75c8",
+          "component": "combo_piece",
+          "name": "Charming Scoundrel",
+          "type_line": "Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/ce9a4ffa-79ce-4c73-ae2d-78ce724a75c8"
+        },
+        {
+          "object": "related_card",
+          "id": "6c8d330e-36a5-4095-b941-b8afe7d3a4ff",
+          "component": "combo_piece",
+          "name": "Spiked Pit Trap",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/6c8d330e-36a5-4095-b941-b8afe7d3a4ff"
+        },
+        {
+          "object": "related_card",
+          "id": "3e1554c7-94a7-45ea-9384-b25a2f1c5985",
+          "component": "combo_piece",
+          "name": "Piggy Bank",
+          "type_line": "Artifact Creature — Boar Toy",
+          "uri": "https://api.scryfall.com/cards/3e1554c7-94a7-45ea-9384-b25a2f1c5985"
+        },
+        {
+          "object": "related_card",
+          "id": "92314b52-9a63-42e8-aa8f-7454f9dc8585",
+          "component": "combo_piece",
+          "name": "Storm-Kiln Artist",
+          "type_line": "Creature — Dwarf Shaman",
+          "uri": "https://api.scryfall.com/cards/92314b52-9a63-42e8-aa8f-7454f9dc8585"
+        },
+        {
+          "object": "related_card",
+          "id": "4987df47-ef5a-4183-916a-3e134e128bd8",
+          "component": "combo_piece",
+          "name": "Noggle Robber",
+          "type_line": "Creature — Noggle Rogue",
+          "uri": "https://api.scryfall.com/cards/4987df47-ef5a-4183-916a-3e134e128bd8"
+        },
+        {
+          "object": "related_card",
+          "id": "6d396afb-d03e-400a-be10-3450cc928433",
+          "component": "combo_piece",
+          "name": "Ganax, Astral Hunter",
+          "type_line": "Legendary Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/6d396afb-d03e-400a-be10-3450cc928433"
+        },
+        {
+          "object": "related_card",
+          "id": "2224c2e4-9aed-4669-833f-32ba0a531982",
+          "component": "combo_piece",
+          "name": "Ramirez DePietro, Pillager",
+          "type_line": "Legendary Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/2224c2e4-9aed-4669-833f-32ba0a531982"
+        },
+        {
+          "object": "related_card",
+          "id": "e3c5638a-e41b-4119-b296-128599f5bd19",
+          "component": "combo_piece",
+          "name": "Prosperous Partnership",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/e3c5638a-e41b-4119-b296-128599f5bd19"
+        },
+        {
+          "object": "related_card",
+          "id": "28db2e2c-43e7-4908-b5ce-d2ad3a51463b",
+          "component": "combo_piece",
+          "name": "Hit the Mother Lode",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/28db2e2c-43e7-4908-b5ce-d2ad3a51463b"
+        },
+        {
+          "object": "related_card",
+          "id": "4738976b-ce2c-4171-8098-85404738c8e4",
+          "component": "combo_piece",
+          "name": "Big Score",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/4738976b-ce2c-4171-8098-85404738c8e4"
+        },
+        {
+          "object": "related_card",
+          "id": "beb1e555-6469-4cb0-a0cc-19b9e53e6c25",
+          "component": "combo_piece",
+          "name": "Malcolm, Keen-Eyed Navigator",
+          "type_line": "Legendary Creature — Siren Pirate",
+          "uri": "https://api.scryfall.com/cards/beb1e555-6469-4cb0-a0cc-19b9e53e6c25"
+        },
+        {
+          "object": "related_card",
+          "id": "2a565d16-d40c-46eb-88ae-c4574b8e7804",
+          "component": "combo_piece",
+          "name": "Ognis, the Dragon's Lash",
+          "type_line": "Legendary Creature — Lizard Warrior",
+          "uri": "https://api.scryfall.com/cards/2a565d16-d40c-46eb-88ae-c4574b8e7804"
+        },
+        {
+          "object": "related_card",
+          "id": "8e2ce567-840d-412d-b869-46f331f5fdbb",
+          "component": "combo_piece",
+          "name": "Pitiless Plunderer",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/8e2ce567-840d-412d-b869-46f331f5fdbb"
+        },
+        {
+          "object": "related_card",
+          "id": "d3f98640-e67d-4dd1-bcf9-e316d45c752f",
+          "component": "combo_piece",
+          "name": "Contract Killing",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/d3f98640-e67d-4dd1-bcf9-e316d45c752f"
+        },
+        {
+          "object": "related_card",
+          "id": "90d428bb-fd93-4108-9788-5a9a0046d2d5",
+          "component": "combo_piece",
+          "name": "Corsair Captain",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/90d428bb-fd93-4108-9788-5a9a0046d2d5"
+        },
+        {
+          "object": "related_card",
+          "id": "4028e667-3886-47d4-abb8-3eeede7bfa13",
+          "component": "combo_piece",
+          "name": "Locke, Treasure Hunter",
+          "type_line": "Legendary Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/4028e667-3886-47d4-abb8-3eeede7bfa13"
+        },
+        {
+          "object": "related_card",
+          "id": "5adeb619-1a76-4f5a-ae96-18a44bd0020b",
+          "component": "combo_piece",
+          "name": "Sanar, Unfinished Genius // Wild Idea",
+          "type_line": "Legendary Creature — Goblin Sorcerer // Sorcery",
+          "uri": "https://api.scryfall.com/cards/5adeb619-1a76-4f5a-ae96-18a44bd0020b"
+        },
+        {
+          "object": "related_card",
+          "id": "8e698fe9-70c9-4f64-b9e3-beef8ee35c95",
+          "component": "combo_piece",
+          "name": "Ancestors' Aid",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/8e698fe9-70c9-4f64-b9e3-beef8ee35c95"
+        },
+        {
+          "object": "related_card",
+          "id": "5c509e47-7f54-45fa-8b60-e92620eeb275",
+          "component": "combo_piece",
+          "name": "You Find a Cursed Idol",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/5c509e47-7f54-45fa-8b60-e92620eeb275"
+        },
+        {
+          "object": "related_card",
+          "id": "9e991ac8-6125-4fe8-968e-7246f01fd09e",
+          "component": "combo_piece",
+          "name": "Shiny Impetus",
+          "type_line": "Enchantment — Aura",
+          "uri": "https://api.scryfall.com/cards/9e991ac8-6125-4fe8-968e-7246f01fd09e"
+        },
+        {
+          "object": "related_card",
+          "id": "df229995-677a-4127-8941-5c962b3792ea",
+          "component": "combo_piece",
+          "name": "Tireless Provisioner",
+          "type_line": "Creature — Elf Scout",
+          "uri": "https://api.scryfall.com/cards/df229995-677a-4127-8941-5c962b3792ea"
+        },
+        {
+          "object": "related_card",
+          "id": "8a4e5c77-6527-4fc9-bf98-0bae5e294b37",
+          "component": "combo_piece",
+          "name": "Indulge // Excess",
+          "type_line": "Sorcery // Sorcery",
+          "uri": "https://api.scryfall.com/cards/8a4e5c77-6527-4fc9-bf98-0bae5e294b37"
+        },
+        {
+          "object": "related_card",
+          "id": "e57a4630-a9c6-4966-84a4-c01d2d7379a3",
+          "component": "combo_piece",
+          "name": "Setzer, Wandering Gambler",
+          "type_line": "Legendary Creature — Human Rogue Pilot",
+          "uri": "https://api.scryfall.com/cards/e57a4630-a9c6-4966-84a4-c01d2d7379a3"
+        },
+        {
+          "object": "related_card",
+          "id": "87d43bb3-a968-4ec3-8334-ea4a75f7804a",
+          "component": "combo_piece",
+          "name": "Warren Soultrader",
+          "type_line": "Creature — Zombie Goblin Wizard",
+          "uri": "https://api.scryfall.com/cards/87d43bb3-a968-4ec3-8334-ea4a75f7804a"
+        },
+        {
+          "object": "related_card",
+          "id": "7da17bc3-cbd8-4e57-aba7-4dc467308102",
+          "component": "combo_piece",
+          "name": "Monologue Tax",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/7da17bc3-cbd8-4e57-aba7-4dc467308102"
+        },
+        {
+          "object": "related_card",
+          "id": "3eda9794-ac04-423e-a23e-0432d7b3a176",
+          "component": "combo_piece",
+          "name": "Guild Artisan",
+          "type_line": "Legendary Enchantment — Background",
+          "uri": "https://api.scryfall.com/cards/3eda9794-ac04-423e-a23e-0432d7b3a176"
+        },
+        {
+          "object": "related_card",
+          "id": "deed64d1-8a49-47a0-998d-a3c8cdc3aaba",
+          "component": "combo_piece",
+          "name": "Fake Your Own Death",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/deed64d1-8a49-47a0-998d-a3c8cdc3aaba"
+        },
+        {
+          "object": "related_card",
+          "id": "3007f953-cf81-4c88-b505-8ec0924834cd",
+          "component": "combo_piece",
+          "name": "Kheru Goldkeeper",
+          "type_line": "Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/3007f953-cf81-4c88-b505-8ec0924834cd"
+        },
+        {
+          "object": "related_card",
+          "id": "b151e132-9fe8-4c29-8951-c476577fc920",
+          "component": "combo_piece",
+          "name": "Cutthroat Negotiator",
+          "type_line": "Creature — Orc Pirate",
+          "uri": "https://api.scryfall.com/cards/b151e132-9fe8-4c29-8951-c476577fc920"
+        },
+        {
+          "object": "related_card",
+          "id": "ae0b14fc-c909-42d7-9b3f-cdaf516db8e4",
+          "component": "combo_piece",
+          "name": "Scuzzback Scrounger",
+          "type_line": "Creature — Goblin Warrior",
+          "uri": "https://api.scryfall.com/cards/ae0b14fc-c909-42d7-9b3f-cdaf516db8e4"
+        },
+        {
+          "object": "related_card",
+          "id": "0acd1571-9bcf-4971-9c0d-532aef91102c",
+          "component": "combo_piece",
+          "name": "Safana, Calimport Cutthroat",
+          "type_line": "Legendary Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/0acd1571-9bcf-4971-9c0d-532aef91102c"
+        },
+        {
+          "object": "related_card",
+          "id": "613aea57-295e-4e90-ae4e-5314eddf650c",
+          "component": "combo_piece",
+          "name": "Great Train Heist",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/613aea57-295e-4e90-ae4e-5314eddf650c"
+        },
+        {
+          "object": "related_card",
+          "id": "d5bbc73b-91d6-453a-a768-3e6906cdb96e",
+          "component": "combo_piece",
+          "name": "Killmonger, Ruthless Usurper",
+          "type_line": "Legendary Creature — Human Villain",
+          "uri": "https://api.scryfall.com/cards/d5bbc73b-91d6-453a-a768-3e6906cdb96e"
+        },
+        {
+          "object": "related_card",
+          "id": "47da99f8-204f-475e-b566-74080b4b647f",
+          "component": "combo_piece",
+          "name": "Edward Kenway",
+          "type_line": "Legendary Creature — Human Assassin Pirate",
+          "uri": "https://api.scryfall.com/cards/47da99f8-204f-475e-b566-74080b4b647f"
+        },
+        {
+          "object": "related_card",
+          "id": "1931f604-0a6c-45c0-a499-c194369ffb54",
+          "component": "combo_piece",
+          "name": "Sword of Wealth and Power",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/1931f604-0a6c-45c0-a499-c194369ffb54"
+        },
+        {
+          "object": "related_card",
+          "id": "3ef35ed0-8ebd-42e7-9c54-49bd3bb8471e",
+          "component": "combo_piece",
+          "name": "Ultimate Green Goblin",
+          "type_line": "Legendary Creature — Goblin Villain",
+          "uri": "https://api.scryfall.com/cards/3ef35ed0-8ebd-42e7-9c54-49bd3bb8471e"
+        },
+        {
+          "object": "related_card",
+          "id": "a91b3310-b0f2-43be-927d-e9eff0e59368",
+          "component": "combo_piece",
+          "name": "Furnace Reins",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/a91b3310-b0f2-43be-927d-e9eff0e59368"
+        },
+        {
+          "object": "related_card",
+          "id": "98d79f98-9f05-4df4-a806-0e5b879cb7d4",
+          "component": "combo_piece",
+          "name": "Erestor of the Council",
+          "type_line": "Legendary Creature — Elf Noble",
+          "uri": "https://api.scryfall.com/cards/98d79f98-9f05-4df4-a806-0e5b879cb7d4"
+        },
+        {
+          "object": "related_card",
+          "id": "1036e7f7-2c16-490d-b312-96ba4c1508a1",
+          "component": "combo_piece",
+          "name": "Reckoner Bankbuster",
+          "type_line": "Artifact — Vehicle",
+          "uri": "https://api.scryfall.com/cards/1036e7f7-2c16-490d-b312-96ba4c1508a1"
+        },
+        {
+          "object": "related_card",
+          "id": "41b48650-ece1-497e-b97a-09d67e1d6daf",
+          "component": "combo_piece",
+          "name": "Rom and Leeta, Unlikely Pair",
+          "type_line": "Legendary Creature — Ferengi Bajoran",
+          "uri": "https://api.scryfall.com/cards/41b48650-ece1-497e-b97a-09d67e1d6daf"
+        },
+        {
+          "object": "related_card",
+          "id": "d68789bb-f928-4dd1-b22d-ee3274217c0e",
+          "component": "combo_piece",
+          "name": "Patient Naturalist",
+          "type_line": "Creature — Human Scout",
+          "uri": "https://api.scryfall.com/cards/d68789bb-f928-4dd1-b22d-ee3274217c0e"
+        },
+        {
+          "object": "related_card",
+          "id": "a38bb36a-2b09-4849-91ed-ab9202cb30c0",
+          "component": "combo_piece",
+          "name": "Jewel-Eyed Cobra",
+          "type_line": "Creature — Snake",
+          "uri": "https://api.scryfall.com/cards/a38bb36a-2b09-4849-91ed-ab9202cb30c0"
+        },
+        {
+          "object": "related_card",
+          "id": "57abdd4a-64e6-4b3b-90b1-f2b6f8790d26",
+          "component": "combo_piece",
+          "name": "Flamekin Gildweaver",
+          "type_line": "Creature — Elemental Sorcerer",
+          "uri": "https://api.scryfall.com/cards/57abdd4a-64e6-4b3b-90b1-f2b6f8790d26"
+        },
+        {
+          "object": "related_card",
+          "id": "9b348449-1e7f-4bda-9a26-8a79d4b47002",
+          "component": "combo_piece",
+          "name": "Korvold and the Noble Thief",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/9b348449-1e7f-4bda-9a26-8a79d4b47002"
+        },
+        {
+          "object": "related_card",
+          "id": "062e9092-d1db-43cf-82b6-8c148f8f500b",
+          "component": "combo_piece",
+          "name": "Excavation Technique",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/062e9092-d1db-43cf-82b6-8c148f8f500b"
+        },
+        {
+          "object": "related_card",
+          "id": "95df72c3-436d-4431-b44f-2416b549feeb",
+          "component": "combo_piece",
+          "name": "Misfortune Teller",
+          "type_line": "Creature — Human Warlock",
+          "uri": "https://api.scryfall.com/cards/95df72c3-436d-4431-b44f-2416b549feeb"
+        },
+        {
+          "object": "related_card",
+          "id": "42473737-2cf9-413a-abd9-d8e47d3301e3",
+          "component": "combo_piece",
+          "name": "Rashmi and Ragavan",
+          "type_line": "Legendary Creature — Elf Monkey",
+          "uri": "https://api.scryfall.com/cards/42473737-2cf9-413a-abd9-d8e47d3301e3"
+        },
+        {
+          "object": "related_card",
+          "id": "43166474-50f3-49dc-9535-ef99ad521a09",
+          "component": "combo_piece",
+          "name": "Gleaming Splendor",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/43166474-50f3-49dc-9535-ef99ad521a09"
+        },
+        {
+          "object": "related_card",
+          "id": "93b07dd1-a0a1-4de3-bb0c-c132a0e250fc",
+          "component": "combo_piece",
+          "name": "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki",
+          "type_line": "Enchantment — Saga // Enchantment Creature — Goblin Shaman",
+          "uri": "https://api.scryfall.com/cards/93b07dd1-a0a1-4de3-bb0c-c132a0e250fc"
+        },
+        {
+          "object": "related_card",
+          "id": "5a595a50-788d-4c4d-a4a6-2fedcdab0005",
+          "component": "combo_piece",
+          "name": "Prizefight",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/5a595a50-788d-4c4d-a4a6-2fedcdab0005"
+        },
+        {
+          "object": "related_card",
+          "id": "733330fe-7fb6-44bb-ad3f-1259fa58d05d",
+          "component": "combo_piece",
+          "name": "Goldvein Pick",
+          "type_line": "Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/733330fe-7fb6-44bb-ad3f-1259fa58d05d"
+        },
+        {
+          "object": "related_card",
+          "id": "520d15f7-3011-4e73-8f69-d790bdd1ae89",
+          "component": "combo_piece",
+          "name": "Death to Our Enemies",
+          "type_line": "Enchantment — Plan",
+          "uri": "https://api.scryfall.com/cards/520d15f7-3011-4e73-8f69-d790bdd1ae89"
+        },
+        {
+          "object": "related_card",
+          "id": "7a0a6091-4bd1-4528-adfe-5dfaddef0a72",
+          "component": "combo_piece",
+          "name": "Battle Angels of Tyr",
+          "type_line": "Creature — Angel Knight",
+          "uri": "https://api.scryfall.com/cards/7a0a6091-4bd1-4528-adfe-5dfaddef0a72"
+        },
+        {
+          "object": "related_card",
+          "id": "c2ee6a25-67f9-47c1-84aa-ce556d3cef0e",
+          "component": "combo_piece",
+          "name": "Strike It Rich",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/c2ee6a25-67f9-47c1-84aa-ce556d3cef0e"
+        },
+        {
+          "object": "related_card",
+          "id": "cdb2e286-ed3b-4649-b42b-ece2c87c1edb",
+          "component": "combo_piece",
+          "name": "Careening Mine Cart",
+          "type_line": "Artifact — Vehicle",
+          "uri": "https://api.scryfall.com/cards/cdb2e286-ed3b-4649-b42b-ece2c87c1edb"
+        },
+        {
+          "object": "related_card",
+          "id": "78252125-22a5-4e09-a484-389c6741c548",
+          "component": "combo_piece",
+          "name": "Boneyard Desecrator",
+          "type_line": "Creature — Zombie Mercenary",
+          "uri": "https://api.scryfall.com/cards/78252125-22a5-4e09-a484-389c6741c548"
+        },
+        {
+          "object": "related_card",
+          "id": "4d002b29-8640-4b09-85e3-2dc99d837483",
+          "component": "combo_piece",
+          "name": "Sailor of Means",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/4d002b29-8640-4b09-85e3-2dc99d837483"
+        },
+        {
+          "object": "related_card",
+          "id": "7b16db2a-771a-4cb8-9345-506672b7cf3c",
+          "component": "combo_piece",
+          "name": "The Misty Mountains Cold",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/7b16db2a-771a-4cb8-9345-506672b7cf3c"
+        },
+        {
+          "object": "related_card",
+          "id": "3d8651d9-534e-4300-a1f3-f1abc2c8e118",
+          "component": "combo_piece",
+          "name": "Smaug the Magnificent",
+          "type_line": "Legendary Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/3d8651d9-534e-4300-a1f3-f1abc2c8e118"
+        },
+        {
+          "object": "related_card",
+          "id": "f5e9bd3b-64e7-4dec-b515-7a1bf2d07dfb",
+          "component": "combo_piece",
+          "name": "Dungeoneer's Pack",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/f5e9bd3b-64e7-4dec-b515-7a1bf2d07dfb"
+        },
+        {
+          "object": "related_card",
+          "id": "1e0ca640-f527-4d99-bef8-d716d0a88736",
+          "component": "combo_piece",
+          "name": "Luxurious Locomotive",
+          "type_line": "Artifact — Vehicle",
+          "uri": "https://api.scryfall.com/cards/1e0ca640-f527-4d99-bef8-d716d0a88736"
+        },
+        {
+          "object": "related_card",
+          "id": "7a5e4e83-72d6-49ec-8206-0f445d0f6870",
+          "component": "combo_piece",
+          "name": "Swarming of Moria",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/7a5e4e83-72d6-49ec-8206-0f445d0f6870"
+        },
+        {
+          "object": "related_card",
+          "id": "483864ad-fcdd-42ac-a759-22b95ea6d311",
+          "component": "combo_piece",
+          "name": "Depths of Desire",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/483864ad-fcdd-42ac-a759-22b95ea6d311"
+        },
+        {
+          "object": "related_card",
+          "id": "d4f6c7c4-8a78-4ba3-bdca-7e2f7da17ad0",
+          "component": "combo_piece",
+          "name": "Magic Pot",
+          "type_line": "Artifact Creature — Goblin Construct",
+          "uri": "https://api.scryfall.com/cards/d4f6c7c4-8a78-4ba3-bdca-7e2f7da17ad0"
+        },
+        {
+          "object": "related_card",
+          "id": "345d312f-dd59-4b07-9f64-00efa2dcd9c0",
+          "component": "combo_piece",
+          "name": "Smashing Success",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/345d312f-dd59-4b07-9f64-00efa2dcd9c0"
+        },
+        {
+          "object": "related_card",
+          "id": "783eb811-fbcb-4c9a-9197-4c6e154cef10",
+          "component": "combo_piece",
+          "name": "Jan Jansen, Chaos Crafter",
+          "type_line": "Legendary Creature — Gnome Artificer",
+          "uri": "https://api.scryfall.com/cards/783eb811-fbcb-4c9a-9197-4c6e154cef10"
+        },
+        {
+          "object": "related_card",
+          "id": "13352892-7cd4-457a-9cac-459c315610e7",
+          "component": "combo_piece",
+          "name": "Revel in Riches",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/13352892-7cd4-457a-9cac-459c315610e7"
+        },
+        {
+          "object": "related_card",
+          "id": "199b8058-6853-4acb-a2cd-83d3a58c7be5",
+          "component": "combo_piece",
+          "name": "Tempting Contract",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/199b8058-6853-4acb-a2cd-83d3a58c7be5"
+        },
+        {
+          "object": "related_card",
+          "id": "f9ac435a-0e2b-4104-98f8-c8c3fd7fafff",
+          "component": "combo_piece",
+          "name": "Orcrist, Goblin-cleaver",
+          "type_line": "Legendary Artifact — Equipment",
+          "uri": "https://api.scryfall.com/cards/f9ac435a-0e2b-4104-98f8-c8c3fd7fafff"
+        },
+        {
+          "object": "related_card",
+          "id": "61760019-a7c7-4c11-871b-d72186b1d220",
+          "component": "combo_piece",
+          "name": "Gala Greeters",
+          "type_line": "Creature — Elf Druid",
+          "uri": "https://api.scryfall.com/cards/61760019-a7c7-4c11-871b-d72186b1d220"
+        },
+        {
+          "object": "related_card",
+          "id": "e1792a81-a47c-43e6-9fa3-b9bb7917a9b9",
+          "component": "combo_piece",
+          "name": "Stimulus Package",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/e1792a81-a47c-43e6-9fa3-b9bb7917a9b9"
+        },
+        {
+          "object": "related_card",
+          "id": "e8cb8afa-245e-49e7-b15f-faea0387e457",
+          "component": "combo_piece",
+          "name": "Axgard Artisan",
+          "type_line": "Creature — Dwarf Artificer",
+          "uri": "https://api.scryfall.com/cards/e8cb8afa-245e-49e7-b15f-faea0387e457"
+        },
+        {
+          "object": "related_card",
+          "id": "043743b7-3dd1-46ca-b6b7-87d4ff005066",
+          "component": "combo_piece",
+          "name": "Galadriel, Gift-Giver",
+          "type_line": "Legendary Creature — Elf Noble",
+          "uri": "https://api.scryfall.com/cards/043743b7-3dd1-46ca-b6b7-87d4ff005066"
+        },
+        {
+          "object": "related_card",
+          "id": "838ab6ac-c3f0-4e82-9e2e-d08a59adf93f",
+          "component": "combo_piece",
+          "name": "Bootleggers' Stash",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/838ab6ac-c3f0-4e82-9e2e-d08a59adf93f"
+        },
+        {
+          "object": "related_card",
+          "id": "9f9eba6c-b350-49b6-a255-15ebdc53f9f5",
+          "component": "combo_piece",
+          "name": "Black Market Connections",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/9f9eba6c-b350-49b6-a255-15ebdc53f9f5"
+        },
+        {
+          "object": "related_card",
+          "id": "9d7af891-b389-49ad-8ca8-834dad91fbb1",
+          "component": "combo_piece",
+          "name": "Wily Goblin",
+          "type_line": "Creature — Goblin Pirate",
+          "uri": "https://api.scryfall.com/cards/9d7af891-b389-49ad-8ca8-834dad91fbb1"
+        },
+        {
+          "object": "related_card",
+          "id": "02e50e3a-bb2e-436f-b521-ad4da48b4182",
+          "component": "combo_piece",
+          "name": "Dihada, Binder of Wills",
+          "type_line": "Legendary Planeswalker — Dihada",
+          "uri": "https://api.scryfall.com/cards/02e50e3a-bb2e-436f-b521-ad4da48b4182"
+        },
+        {
+          "object": "related_card",
+          "id": "6f413a1d-dee0-4dd8-b131-b8ed2536754f",
+          "component": "combo_piece",
+          "name": "Forsworn Paladin",
+          "type_line": "Creature — Human Knight",
+          "uri": "https://api.scryfall.com/cards/6f413a1d-dee0-4dd8-b131-b8ed2536754f"
+        },
+        {
+          "object": "related_card",
+          "id": "6449b098-9918-4dab-8a5b-d60a2deb72a0",
+          "component": "combo_piece",
+          "name": "Ziatora, the Incinerator",
+          "type_line": "Legendary Creature — Demon Dragon",
+          "uri": "https://api.scryfall.com/cards/6449b098-9918-4dab-8a5b-d60a2deb72a0"
+        },
+        {
+          "object": "related_card",
+          "id": "b10cfe7c-2dbd-42d2-9b01-63bc3da552ea",
+          "component": "combo_piece",
+          "name": "My Wealth Will Bury You",
+          "type_line": "Scheme",
+          "uri": "https://api.scryfall.com/cards/b10cfe7c-2dbd-42d2-9b01-63bc3da552ea"
+        },
+        {
+          "object": "related_card",
+          "id": "d03e0266-4245-45ae-a6ba-af4093a4cba8",
+          "component": "combo_piece",
+          "name": "Greedy Freebooter",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/d03e0266-4245-45ae-a6ba-af4093a4cba8"
+        },
+        {
+          "object": "related_card",
+          "id": "8c8ce7cf-7fc0-40a3-b9ef-857da721f87a",
+          "component": "combo_piece",
+          "name": "Culmination of Studies",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/8c8ce7cf-7fc0-40a3-b9ef-857da721f87a"
+        },
+        {
+          "object": "related_card",
+          "id": "f8a643bf-3083-4ff1-b55c-c64defff2bd2",
+          "component": "combo_piece",
+          "name": "Mr. House, President and CEO",
+          "type_line": "Legendary Artifact Creature — Human",
+          "uri": "https://api.scryfall.com/cards/f8a643bf-3083-4ff1-b55c-c64defff2bd2"
+        },
+        {
+          "object": "related_card",
+          "id": "1a408492-256e-425d-96f0-33533e13f3ce",
+          "component": "combo_piece",
+          "name": "The Balrog of Moria",
+          "type_line": "Legendary Creature — Avatar Demon",
+          "uri": "https://api.scryfall.com/cards/1a408492-256e-425d-96f0-33533e13f3ce"
+        },
+        {
+          "object": "related_card",
+          "id": "c2ab6f95-1c9b-4acc-870a-6dd9923d7dd2",
+          "component": "combo_piece",
+          "name": "Rose Room Treasurer",
+          "type_line": "Creature — Ogre Warrior",
+          "uri": "https://api.scryfall.com/cards/c2ab6f95-1c9b-4acc-870a-6dd9923d7dd2"
+        },
+        {
+          "object": "related_card",
+          "id": "828e3099-e5d5-4209-a985-3e8e3b91d6ca",
+          "component": "combo_piece",
+          "name": "Sidequest: Hunt the Mark // Yiazmat, Ultimate Mark",
+          "type_line": "Enchantment // Legendary Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/828e3099-e5d5-4209-a985-3e8e3b91d6ca"
+        },
+        {
+          "object": "related_card",
+          "id": "da03fad0-4cf6-453a-9072-e7ba3027be4a",
+          "component": "combo_piece",
+          "name": "Instrument of the Bards",
+          "type_line": "Legendary Artifact",
+          "uri": "https://api.scryfall.com/cards/da03fad0-4cf6-453a-9072-e7ba3027be4a"
+        },
+        {
+          "object": "related_card",
+          "id": "20fc24df-b4da-4796-aa39-2f10caa838b5",
+          "component": "combo_piece",
+          "name": "Grilka, Widowed Warrior",
+          "type_line": "Legendary Creature — Klingon Warrior",
+          "uri": "https://api.scryfall.com/cards/20fc24df-b4da-4796-aa39-2f10caa838b5"
+        },
+        {
+          "object": "related_card",
+          "id": "ae0d60fa-8728-4b78-885e-58ef32fe9311",
+          "component": "combo_piece",
+          "name": "Luck Bobblehead",
+          "type_line": "Artifact — Bobblehead",
+          "uri": "https://api.scryfall.com/cards/ae0d60fa-8728-4b78-885e-58ef32fe9311"
+        },
+        {
+          "object": "related_card",
+          "id": "ec97ce60-fcdd-4f35-93e0-cf98d4178e46",
+          "component": "combo_piece",
+          "name": "Avengers: Under Siege",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/ec97ce60-fcdd-4f35-93e0-cf98d4178e46"
+        },
+        {
+          "object": "related_card",
+          "id": "29091a12-1d19-4c42-906d-4d6ffa5f09ab",
+          "component": "combo_piece",
+          "name": "Henry Wu, InGen Geneticist",
+          "type_line": "Legendary Creature — Human Scientist",
+          "uri": "https://api.scryfall.com/cards/29091a12-1d19-4c42-906d-4d6ffa5f09ab"
+        },
+        {
+          "object": "related_card",
+          "id": "aad653b0-60e2-43f0-9859-b502b0571513",
+          "component": "combo_piece",
+          "name": "Plundering Barbarian",
+          "type_line": "Creature — Dwarf Barbarian",
+          "uri": "https://api.scryfall.com/cards/aad653b0-60e2-43f0-9859-b502b0571513"
+        },
+        {
+          "object": "related_card",
+          "id": "dcbb1655-551a-4ba5-857f-940598b3e446",
+          "component": "combo_piece",
+          "name": "Prosperous Innkeeper",
+          "type_line": "Creature — Halfling Citizen",
+          "uri": "https://api.scryfall.com/cards/dcbb1655-551a-4ba5-857f-940598b3e446"
+        },
+        {
+          "object": "related_card",
+          "id": "e25392dc-9c6c-4808-9184-971cd85b287b",
+          "component": "combo_piece",
+          "name": "Ingenious Mastery",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/e25392dc-9c6c-4808-9184-971cd85b287b"
+        },
+        {
+          "object": "related_card",
+          "id": "6d5a0658-aa03-4a49-a09a-16b383503b6d",
+          "component": "combo_piece",
+          "name": "Burdened Aerialist",
+          "type_line": "Creature — Human Pirate",
+          "uri": "https://api.scryfall.com/cards/6d5a0658-aa03-4a49-a09a-16b383503b6d"
+        },
+        {
+          "object": "related_card",
+          "id": "ce7346d7-7497-461b-9473-1959097b0840",
+          "component": "combo_piece",
+          "name": "There and Back Again",
+          "type_line": "Enchantment — Saga",
+          "uri": "https://api.scryfall.com/cards/ce7346d7-7497-461b-9473-1959097b0840"
+        },
+        {
+          "object": "related_card",
+          "id": "bfe1de09-79f3-430f-872e-a932072756f9",
+          "component": "combo_piece",
+          "name": "J. Jonah Jameson",
+          "type_line": "Legendary Creature — Human Citizen",
+          "uri": "https://api.scryfall.com/cards/bfe1de09-79f3-430f-872e-a932072756f9"
+        },
+        {
+          "object": "related_card",
+          "id": "9c4c173e-c28a-4818-beea-1a40e04cb6e5",
+          "component": "combo_piece",
+          "name": "Old Gnawbone",
+          "type_line": "Legendary Creature — Dragon",
+          "uri": "https://api.scryfall.com/cards/9c4c173e-c28a-4818-beea-1a40e04cb6e5"
+        },
+        {
+          "object": "related_card",
+          "id": "46775453-1984-45b2-9ccd-c728f186d98d",
+          "component": "combo_piece",
+          "name": "Redcap Thief",
+          "type_line": "Creature — Goblin Rogue",
+          "uri": "https://api.scryfall.com/cards/46775453-1984-45b2-9ccd-c728f186d98d"
+        },
+        {
+          "object": "related_card",
+          "id": "8b3473cb-972d-4dd6-a0ae-3840540b4eb9",
+          "component": "combo_piece",
+          "name": "Prompto Argentum",
+          "type_line": "Legendary Creature — Human Scout",
+          "uri": "https://api.scryfall.com/cards/8b3473cb-972d-4dd6-a0ae-3840540b4eb9"
+        },
+        {
+          "object": "related_card",
+          "id": "a23e30e7-4672-4d06-b160-2a107d928c73",
+          "component": "combo_piece",
+          "name": "Gonti, Night Minister",
+          "type_line": "Legendary Creature — Aetherborn Rogue",
+          "uri": "https://api.scryfall.com/cards/a23e30e7-4672-4d06-b160-2a107d928c73"
+        },
+        {
+          "object": "related_card",
+          "id": "e2315c72-f6e0-4fc2-abbe-267106545618",
+          "component": "combo_piece",
+          "name": "The Sackville-Bagginses",
+          "type_line": "Legendary Creature — Halfling Citizen",
+          "uri": "https://api.scryfall.com/cards/e2315c72-f6e0-4fc2-abbe-267106545618"
+        },
+        {
+          "object": "related_card",
+          "id": "94fb5efd-665b-4fea-9c28-51b48f539090",
+          "component": "combo_piece",
+          "name": "Shambling Ghast",
+          "type_line": "Creature — Zombie",
+          "uri": "https://api.scryfall.com/cards/94fb5efd-665b-4fea-9c28-51b48f539090"
+        },
+        {
+          "object": "related_card",
+          "id": "ad11c7f0-c590-4f06-af69-802d941a2134",
+          "component": "combo_piece",
+          "name": "Ancient Adamantoise",
+          "type_line": "Creature — Turtle",
+          "uri": "https://api.scryfall.com/cards/ad11c7f0-c590-4f06-af69-802d941a2134"
+        },
+        {
+          "object": "related_card",
+          "id": "3f71a358-4a1e-47ba-ba31-5c40acdf1f30",
+          "component": "combo_piece",
+          "name": "Monument to Endurance",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/3f71a358-4a1e-47ba-ba31-5c40acdf1f30"
+        },
+        {
+          "object": "related_card",
+          "id": "8402ad80-42f9-40d6-a5bd-4b469e8f83ca",
+          "component": "combo_piece",
+          "name": "Grabby Giant // That's Mine",
+          "type_line": "Creature — Giant // Instant — Adventure",
+          "uri": "https://api.scryfall.com/cards/8402ad80-42f9-40d6-a5bd-4b469e8f83ca"
+        },
+        {
+          "object": "related_card",
+          "id": "1aee3274-2a37-4189-b1ba-0b17da4d17d0",
+          "component": "combo_piece",
+          "name": "Gorbag of Minas Morgul",
+          "type_line": "Legendary Creature — Orc Soldier",
+          "uri": "https://api.scryfall.com/cards/1aee3274-2a37-4189-b1ba-0b17da4d17d0"
+        },
+        {
+          "object": "related_card",
+          "id": "35858c0c-b568-40cd-8760-ff7171909b60",
+          "component": "combo_piece",
+          "name": "Savvy Profiteer",
+          "type_line": "Creature — Ferengi Rogue",
+          "uri": "https://api.scryfall.com/cards/35858c0c-b568-40cd-8760-ff7171909b60"
+        },
+        {
+          "object": "related_card",
+          "id": "930dc4d3-dc3b-4ae6-b4da-f70bcdce53bc",
+          "component": "combo_piece",
+          "name": "Bottle-Cap Blast",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/930dc4d3-dc3b-4ae6-b4da-f70bcdce53bc"
+        },
+        {
+          "object": "related_card",
+          "id": "303efd6e-7ea3-4b3f-909d-2d80aa88da46",
+          "component": "combo_piece",
+          "name": "Elemental Masterpiece",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/303efd6e-7ea3-4b3f-909d-2d80aa88da46"
+        },
+        {
+          "object": "related_card",
+          "id": "c999169f-796d-4257-ab36-64b64ac155f0",
+          "component": "combo_piece",
+          "name": "Bill Ferny, Bree Swindler",
+          "type_line": "Legendary Creature — Human Rogue",
+          "uri": "https://api.scryfall.com/cards/c999169f-796d-4257-ab36-64b64ac155f0"
+        },
+        {
+          "object": "related_card",
+          "id": "5b61f926-b125-489d-b076-9f61e97920b2",
+          "component": "combo_piece",
+          "name": "Common Crook",
+          "type_line": "Creature — Human Rogue Villain",
+          "uri": "https://api.scryfall.com/cards/5b61f926-b125-489d-b076-9f61e97920b2"
+        },
+        {
+          "object": "related_card",
+          "id": "83298247-41a5-436b-aad3-9ae1e47ae612",
+          "component": "combo_piece",
+          "name": "Reckless Ransacking",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/83298247-41a5-436b-aad3-9ae1e47ae612"
+        },
+        {
+          "object": "related_card",
+          "id": "8bd17ba4-234f-4e3d-bee9-e1495f4c8bd5",
+          "component": "combo_piece",
+          "name": "Rain of Riches",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/8bd17ba4-234f-4e3d-bee9-e1495f4c8bd5"
+        },
+        {
+          "object": "related_card",
+          "id": "5cb758d0-4bf2-4d3a-91dc-f9390f2d610e",
+          "component": "combo_piece",
+          "name": "Bilbo's Gambit",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/5cb758d0-4bf2-4d3a-91dc-f9390f2d610e"
+        },
+        {
+          "object": "related_card",
+          "id": "8a601a9c-4cfb-4236-a3d9-666790e1381a",
+          "component": "combo_piece",
+          "name": "Undercity Dire Rat",
+          "type_line": "Creature — Rat",
+          "uri": "https://api.scryfall.com/cards/8a601a9c-4cfb-4236-a3d9-666790e1381a"
+        },
+        {
+          "object": "related_card",
+          "id": "d2abb4c6-06bb-469c-9016-b089837c04a0",
+          "component": "combo_piece",
+          "name": "Zidane, Tantalus Thief",
+          "type_line": "Legendary Creature — Human Mutant Scout",
+          "uri": "https://api.scryfall.com/cards/d2abb4c6-06bb-469c-9016-b089837c04a0"
+        },
+        {
+          "object": "related_card",
+          "id": "4429ba6e-5e1a-4352-9f1b-a8d6f95356d3",
+          "component": "combo_piece",
+          "name": "Ant-Man, Elusive Avenger",
+          "type_line": "Legendary Creature — Human Rogue Hero",
+          "uri": "https://api.scryfall.com/cards/4429ba6e-5e1a-4352-9f1b-a8d6f95356d3"
+        },
+        {
+          "object": "related_card",
+          "id": "92938de1-704b-4f14-b1cd-ff21f4708840",
+          "component": "combo_piece",
+          "name": "Academy Manufactor",
+          "type_line": "Artifact Creature — Assembly-Worker",
+          "uri": "https://api.scryfall.com/cards/92938de1-704b-4f14-b1cd-ff21f4708840"
+        },
+        {
+          "object": "related_card",
+          "id": "2e3a5b18-37a1-4def-b688-56875ae5be98",
+          "component": "combo_piece",
+          "name": "Noble's Purse",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/2e3a5b18-37a1-4def-b688-56875ae5be98"
+        },
+        {
+          "object": "related_card",
+          "id": "e846c1ef-782f-4f24-8719-b8d0021d667a",
+          "component": "combo_piece",
+          "name": "Collector's Vault",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/e846c1ef-782f-4f24-8719-b8d0021d667a"
+        },
+        {
+          "object": "related_card",
+          "id": "e996dce6-bd77-49bb-ac7a-57c24d659972",
+          "component": "combo_piece",
+          "name": "Tivit, Seller of Secrets",
+          "type_line": "Legendary Creature — Sphinx Rogue",
+          "uri": "https://api.scryfall.com/cards/e996dce6-bd77-49bb-ac7a-57c24d659972"
+        },
+        {
+          "object": "related_card",
+          "id": "9edc6223-1d72-4700-b0c3-69a5ac32aae1",
+          "component": "combo_piece",
+          "name": "Sudden Breakthrough",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/9edc6223-1d72-4700-b0c3-69a5ac32aae1"
+        },
+        {
+          "object": "related_card",
+          "id": "06a0766a-5d8f-470f-a269-061a39380a68",
+          "component": "combo_piece",
+          "name": "Trove of Temptation",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/06a0766a-5d8f-470f-a269-061a39380a68"
+        },
+        {
+          "object": "related_card",
+          "id": "15dc0005-16ca-4ee3-ba12-97e18299ef2f",
+          "component": "combo_piece",
+          "name": "Gimli of the Glittering Caves",
+          "type_line": "Legendary Creature — Dwarf Warrior",
+          "uri": "https://api.scryfall.com/cards/15dc0005-16ca-4ee3-ba12-97e18299ef2f"
+        },
+        {
+          "object": "related_card",
+          "id": "625cfbff-5ee9-4b61-ab2f-ecb1b328e40d",
+          "component": "combo_piece",
+          "name": "Bucknard's Everfull Purse",
+          "type_line": "Artifact",
+          "uri": "https://api.scryfall.com/cards/625cfbff-5ee9-4b61-ab2f-ecb1b328e40d"
+        },
+        {
+          "object": "related_card",
+          "id": "f99f5652-cad2-4cf0-91ce-8b64d063c6c6",
+          "component": "combo_piece",
+          "name": "Galazeth Prismari",
+          "type_line": "Legendary Creature — Elder Dragon",
+          "uri": "https://api.scryfall.com/cards/f99f5652-cad2-4cf0-91ce-8b64d063c6c6"
+        },
+        {
+          "object": "related_card",
+          "id": "c8702d08-cb0c-423c-83df-d29b268030f4",
+          "component": "combo_piece",
+          "name": "Jared Carthalion",
+          "type_line": "Legendary Planeswalker — Jared",
+          "uri": "https://api.scryfall.com/cards/c8702d08-cb0c-423c-83df-d29b268030f4"
+        },
+        {
+          "object": "related_card",
+          "id": "435d2c81-8dd1-41ef-af32-b953be96994f",
+          "component": "combo_piece",
+          "name": "Prismari Command",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/435d2c81-8dd1-41ef-af32-b953be96994f"
+        },
+        {
+          "object": "related_card",
+          "id": "7221a7f1-0496-44c2-ae40-61b233a07de7",
+          "component": "combo_piece",
+          "name": "Improvised Weaponry",
+          "type_line": "Sorcery",
+          "uri": "https://api.scryfall.com/cards/7221a7f1-0496-44c2-ae40-61b233a07de7"
+        },
+        {
+          "object": "related_card",
+          "id": "e87654f1-59d0-4003-b6ed-229377756c25",
+          "component": "combo_piece",
+          "name": "Sticky Fingers",
+          "type_line": "Enchantment — Aura",
+          "uri": "https://api.scryfall.com/cards/e87654f1-59d0-4003-b6ed-229377756c25"
+        },
+        {
+          "object": "related_card",
+          "id": "0370f491-269d-424a-b7a1-dbe06a50ea04",
+          "component": "combo_piece",
+          "name": "Hoarding Ogre",
+          "type_line": "Creature — Ogre",
+          "uri": "https://api.scryfall.com/cards/0370f491-269d-424a-b7a1-dbe06a50ea04"
+        },
+        {
+          "object": "related_card",
+          "id": "3baef8ee-8b58-4e7c-9136-56687b2d234c",
+          "component": "combo_piece",
+          "name": "Jolene, Plundering Pugilist",
+          "type_line": "Legendary Creature — Human Mercenary",
+          "uri": "https://api.scryfall.com/cards/3baef8ee-8b58-4e7c-9136-56687b2d234c"
+        },
+        {
+          "object": "related_card",
+          "id": "81b24566-2be0-42f3-8c45-d083de0f9300",
+          "component": "combo_piece",
+          "name": "Spiteful Banditry",
+          "type_line": "Enchantment",
+          "uri": "https://api.scryfall.com/cards/81b24566-2be0-42f3-8c45-d083de0f9300"
+        },
+        {
+          "object": "related_card",
+          "id": "e3dfdda2-a437-4a5b-8f83-82e07db97950",
+          "component": "combo_piece",
+          "name": "Invasion of Ergamon // Truga Cliffcharger",
+          "type_line": "Battle — Siege // Creature — Rhino",
+          "uri": "https://api.scryfall.com/cards/e3dfdda2-a437-4a5b-8f83-82e07db97950"
+        },
+        {
+          "object": "related_card",
+          "id": "e03988c8-f6b0-4abb-817c-96df4e8ab5d8",
+          "component": "combo_piece",
+          "name": "Summon: Yojimbo",
+          "type_line": "Enchantment Creature — Saga Samurai",
+          "uri": "https://api.scryfall.com/cards/e03988c8-f6b0-4abb-817c-96df4e8ab5d8"
+        },
+        {
+          "object": "related_card",
+          "id": "541b9ea8-cd1b-4ec7-bdba-060aea920321",
+          "component": "combo_piece",
+          "name": "Creative Outburst",
+          "type_line": "Instant",
+          "uri": "https://api.scryfall.com/cards/541b9ea8-cd1b-4ec7-bdba-060aea920321"
+        }
+      ],
+      "legalities": {
+        "standard": "not_legal",
+        "future": "not_legal",
+        "historic": "not_legal",
+        "timeless": "not_legal",
+        "gladiator": "not_legal",
+        "pioneer": "not_legal",
+        "modern": "not_legal",
+        "legacy": "not_legal",
+        "pauper": "not_legal",
+        "vintage": "not_legal",
+        "penny": "not_legal",
+        "commander": "not_legal",
+        "oathbreaker": "not_legal",
+        "standardbrawl": "not_legal",
+        "brawl": "not_legal",
+        "competitivebrawl": "not_legal",
+        "alchemy": "not_legal",
+        "paupercommander": "not_legal",
+        "duel": "not_legal",
+        "oldschool": "not_legal",
+        "premodern": "not_legal",
+        "predh": "not_legal",
+        "tlr": "not_legal"
+      },
+      "games": [
+        "paper"
+      ],
+      "reserved": false,
+      "game_changer": false,
+      "foil": true,
+      "nonfoil": true,
+      "finishes": [
+        "nonfoil",
+        "foil"
+      ],
+      "oversized": false,
+      "promo": false,
+      "reprint": true,
+      "variation": false,
+      "set_id": "4d92a8a7-ccb0-437d-abdc-9d70fc5ed672",
+      "set": "sld",
+      "set_name": "Secret Lair Drop",
+      "set_type": "box",
+      "set_uri": "https://api.scryfall.com/sets/4d92a8a7-ccb0-437d-abdc-9d70fc5ed672",
+      "set_search_uri": "https://api.scryfall.com/cards/search?order=set&q=e%3Asld&unique=prints",
+      "scryfall_set_uri": "https://scryfall.com/sets/sld?utm_source=api",
+      "rulings_uri": "https://api.scryfall.com/cards/a7d41725-95ed-455f-9e5e-d10f7e2f9c29/rulings",
+      "prints_search_uri": "https://api.scryfall.com/cards/search?order=released&q=oracleid%3A3c549374-6c37-42e0-8d88-a8555d46732d&unique=prints",
+      "collector_number": "2065",
+      "digital": false,
+      "rarity": "common",
+      "flavor_text": "\"De pronto me di cuenta, cuando vi los recuerdos en las paredes, de que también los llevo en las venas\".",
+      "card_back_id": "0aeebaf5-8c7d-4636-9e82-8c27447861f7",
+      "artist": "Josu Hernaiz",
+      "artist_ids": [
+        "74246024-92b4-43d0-a5af-a3f9f2a35d5f"
+      ],
+      "illustration_id": "44940c7b-cba7-4460-b61d-d6e0745e0a01",
+      "border_color": "black",
+      "frame": "2015",
+      "security_stamp": "oval",
+      "full_art": true,
+      "textless": false,
+      "booster": false,
+      "story_spotlight": false,
+      "prices": {
+        "usd": null,
+        "usd_foil": null,
+        "usd_etched": null,
+        "eur": null,
+        "eur_foil": null,
+        "tix": null
+      },
+      "related_uris": {
+        "tcgplayer_infinite_articles": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&trafcat=tcgplayer.com%2Fsearch%2Farticles&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Farticles%3FproductLineName%3Dmagic%26q%3DTreasure",
+        "tcgplayer_infinite_decks": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&trafcat=tcgplayer.com%2Fsearch%2Fdecks&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Fdecks%3FproductLineName%3Dmagic%26q%3DTreasure",
+        "edhrec": "https://edhrec.com/route/?cc=Treasure"
+      },
+      "purchase_uris": {
+        "tcgplayer": "https://partner.tcgplayer.com/c/4931599/1830156/21018?subId1=api&u=https%3A%2F%2Fwww.tcgplayer.com%2Fsearch%2Fmagic%2Fproduct%3FproductLineName%3Dmagic%26q%3DTreasure%26view%3Dgrid",
+        "cardmarket": "https://www.cardmarket.com/en/Magic/Products/Search?referrer=scryfall&searchString=Treasure&utm_campaign=card_prices&utm_medium=text&utm_source=scryfall",
+        "cardhoarder": "https://www.cardhoarder.com/cards?affiliate_id=scryfall&data%5Bsearch%5D=Treasure&ref=card-profile&utm_campaign=affiliate&utm_medium=card&utm_source=scryfall"
+      }
+    }
+  ]
+}

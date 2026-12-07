@@ -86,15 +86,21 @@ export async function* streamPrintings(entry: BulkEntry): AsyncGenerator<Scryfal
     createGunzip(),
     () => {},
   );
+  yield* jsonLines(text as AsyncIterable<Buffer>) as AsyncGenerator<ScryfallPrinting & TokenPrinting>;
+}
+
+/** One JSON value per non-blank line of a byte stream (Scryfall's JSONL bulk
+ * files). Bytes are decoded as a stream, since a chunk can end inside a character. */
+export async function* jsonLines(text: AsyncIterable<Buffer>): AsyncGenerator<unknown> {
   const decoder = new StringDecoder("utf8");
   let remainder = "";
   for await (const chunk of text) {
-    const lines = (remainder + decoder.write(chunk as Buffer)).split(/\r?\n/);
+    const lines = (remainder + decoder.write(chunk)).split(/\r?\n/);
     remainder = lines.pop() ?? "";
-    for (const line of lines) if (line.trim()) yield JSON.parse(line) as ScryfallPrinting & TokenPrinting;
+    for (const line of lines) if (line.trim()) yield JSON.parse(line);
   }
   remainder += decoder.end();
-  if (remainder.trim()) yield JSON.parse(remainder) as ScryfallPrinting & TokenPrinting;
+  if (remainder.trim()) yield JSON.parse(remainder);
 }
 
 export async function ensureBulkFile(force = false): Promise<string> {

@@ -1,7 +1,7 @@
 // Measures a solo playtest's stored row, per-action server time and reread
 // size on a disposable copy of the browser-check seed (never owner data):
 //   sh scripts/engine-env.sh node packages/deck-builder/scripts/playtest-history-bench.ts \
-//     --seed ~/.cache/deck-builder-browser-checks/seed-tokens/seed.db
+//     --seed ~/.cache/deck-builder-browser-checks/seed/seed.db
 // Rowan (user 1) plays Najeela against Kinnan, Caesar and Bombadil.
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

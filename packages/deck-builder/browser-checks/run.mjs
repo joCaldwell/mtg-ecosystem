@@ -18,10 +18,10 @@ const arg = (name, fallback) => {
 };
 const flag = (name) => process.argv.includes(`--${name}`);
 
+// All built by one command: sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts
 const SEEDS = {
   default: join(CHECKS_ROOT, "seed", "seed.db"),
-  tokens: join(CHECKS_ROOT, "seed-tokens", "seed.db"),
-  longNotes: join(CHECKS_ROOT, "long-note-fixture-v1", "seed.db"),
+  longNotes: join(CHECKS_ROOT, "long-notes", "seed.db"),
 };
 
 /** @type {Array<{ file: string; seed: keyof typeof SEEDS; mode: "shared" | "isolated"; args?: (ctx: { origin: string; seedPath: string }) => string[] }>} */
@@ -41,14 +41,14 @@ const SUITE = [
   { file: "check-modern-primitives.mjs", seed: "default", mode: "shared" },
   {
     file: "check-header-scroll.mjs",
-    seed: "tokens",
+    seed: "default",
     mode: "shared",
     args: ({ origin, seedPath }) => ["--regressions-only", "--seed", seedPath, "--origin", origin],
   },
   { file: "check-playtest-new-game.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-log.mjs", seed: "default", mode: "isolated" },
   { file: "check-deck-dialog-workflows.mjs", seed: "default", mode: "isolated" },
-  { file: "check-playtest-token.mjs", seed: "tokens", mode: "isolated" },
+  { file: "check-playtest-token.mjs", seed: "default", mode: "isolated" },
   { file: "check-card-controls.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-optimistic.mjs", seed: "default", mode: "isolated" },
   { file: "check-agent-contact.mjs", seed: "default", mode: "isolated" },
@@ -67,7 +67,7 @@ const only = arg("only") ? new RegExp(arg("only")) : null;
 const selected = SUITE.filter((entry) => !only || only.test(entry.file));
 if (selected.length === 0) throw new Error(`No browser checks matched --only ${arg("only")}`);
 for (const key of new Set(selected.map((e) => e.seed))) {
-  if (!existsSync(SEEDS[key])) throw new Error(`Missing required seed (${key}): ${SEEDS[key]}`);
+  if (!existsSync(SEEDS[key])) throw new Error(`Missing required seed (${key}): ${SEEDS[key]}; build the seeds: sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts`);
 }
 
 const concurrency = Math.max(1, Number(arg("concurrency", String(Math.min(4, availableParallelism())))));

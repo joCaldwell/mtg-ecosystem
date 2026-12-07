@@ -1,18 +1,22 @@
 #!/usr/bin/env node
-// Builds the deterministic fixture database the capture runs against.
+// Builds every seed the browser checks run against, from the inputs.lock.json
+// pins and tracked code only:
 //
-//   node seed.ts [--out <CHECKS_ROOT>/seed/seed.db] [--source <owner-copy.db>]
+//   sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts
 //
-// Card facts are copied from a snapshot of a real database (cards, card_names,
-// card_prices and the ingest/price meta keys only; no user row is copied).
-// Everything else is built through the capability layer: the owner's own
-// actions as a UI actor, agent writes through the MCP tool adapters as an
-// agent actor, so activity and attribution are what a real session leaves.
-// Time and randomness are fixed (lib/determinism.ts), so the same inputs give
-// the same database.
+// writes <CHECKS_ROOT>/seed/ (seed.db, seed.json) and <CHECKS_ROOT>/long-notes/
+// (seed.db, seed.json, coverage.json), each replaced whole, and caches the card
+// database under <CHECKS_ROOT>/cache/ (lib/cards.ts). Nothing else under
+// CHECKS_ROOT is touched.
+//
+// Card facts, prices and the token catalog come from lib/cards.ts. Everything
+// else is built through the capability layer: the owner's own actions as a UI
+// actor, agent writes through the MCP tool adapters as an agent actor, so
+// activity and attribution are what a real session leaves. Time and randomness
+// are fixed (lib/determinism.ts), so the same inputs give the same seeds.
 
 import { CHECKS_ROOT } from "./lib/paths.mjs";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -21,21 +25,17 @@ import { FROZEN_NOW, RealDate, installClock, installRandom, installSqliteClock, 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG = resolve(HERE, "..");
 const FIXTURES = join(PKG, "test", "fixtures", "moxfield");
-
-function arg(name: string, fallback: string): string {
-  const i = process.argv.indexOf(`--${name}`);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
-}
-const OUT = resolve(arg("out", join(CHECKS_ROOT, "seed", "seed.db")));
-const SOURCE = resolve(arg("source", "/home/josh/.t3/worktrees/mtg-ecosystem/t3-aa7eb73f/packages/deck-builder/.dev/owner-copy.db"));
+/** Lists the seed corrects; the import samples under test/fixtures stay as they are. */
+const DECKS = join(HERE, "fixtures", "decks");
+const started = performance.now();
 const CACHE = join(CHECKS_ROOT, "cache");
-// The snapshot predates stored image URLs and artists. When this Scryfall
-// oracle bulk file is present, those two facts are filled from it through the
-// app's own toRow() mapping; nothing else is taken from it.
-const IMAGES = resolve(arg("images", "/home/josh/Code/mtg-ecosystem/.scryfall-cache/oracle-cards.json"));
+const BASE = join(CHECKS_ROOT, "seed");
+const LONG_NOTES = join(CHECKS_ROOT, "long-notes");
+const partial = (dir: string) => `${dir}.partial`;
+const OUT = join(partial(BASE), "seed.db");
 
 // Never let the app's default data folder be touched: src/db.ts reads these at import.
-const scratch = join(dirname(OUT), "app-data");
+const scratch = join(CACHE, "app-data");
 mkdirSync(scratch, { recursive: true });
 process.env.DECKBUILDER_DATA = scratch;
 process.env.DECKBUILDER_DB = join(scratch, "unused.db");
@@ -57,66 +57,27 @@ const { createToken } = await import("../src/tokens.ts");
 const { createDemo } = await import("../src/demo.ts");
 const { callTool } = await import("../src/mcp/tools.ts");
 const { tryResolveCard } = await import("../src/cards.ts");
-const { toRow } = await import("../src/ingest.ts");
-const { readJsonArray } = await import("../src/json-array.ts");
+const { cardDatabase } = await import("./lib/cards.ts");
+const { buildLongNotes } = await import("./seed-long-notes.ts");
 
 type Actor = { user_id: number; via: "ui" | "agent"; label: string };
 
-// ---------- 1. card data from a snapshot of a real database ----------
-
-/** A migrated copy of the source, made with SQLite's online backup API from a read-only connection. */
-async function cardSource(): Promise<string> {
-  mkdirSync(CACHE, { recursive: true });
-  const st = statSync(SOURCE);
-  const images = existsSync(IMAGES) ? statSync(IMAGES).size : 0;
-  const target = join(CACHE, `cards-source-${st.size}-${Math.floor(st.mtimeMs)}-${images}.db`);
-  if (existsSync(target)) return target;
-  const tmp = target + ".partial";
-  rmSync(tmp, { force: true });
-  const ro = new DatabaseSync(SOURCE, { readOnly: true });
-  await backup(ro, tmp);
-  ro.close();
-  const migrated = openDb(tmp); // migrates the copy to the current schema
-  if (existsSync(IMAGES)) {
-    const update = migrated.prepare(`UPDATE cards SET image_small = :image_small, image_normal = :image_normal,
-      image_art_crop = :image_art_crop, artist = :artist WHERE oracle_id = :oracle_id AND image_normal IS NULL`);
-    migrated.exec("BEGIN");
-    let n = 0;
-    for await (const card of readJsonArray(IMAGES)) {
-      const row = toRow(card as any) as any;
-      if (!row?.image_normal) continue;
-      n += Number(update.run({ oracle_id: row.oracle_id, image_small: row.image_small, image_normal: row.image_normal, image_art_crop: row.image_art_crop, artist: row.artist }).changes);
-    }
-    migrated.exec("COMMIT");
-    console.warn(`Filled image URLs and artists for ${n} cards from ${IMAGES}`);
-  } else console.warn(`No ${IMAGES}: cards have no image URLs, so card images show their placeholder`);
-  migrated.close();
-  copyFileSync(tmp, target);
-  for (const ext of ["", "-wal", "-shm"]) rmSync(tmp + ext, { force: true });
-  return target;
-}
+// ---------- 1. card data from the pinned inputs ----------
 
 function columns(db: DatabaseSync, schema: string, table: string): string[] {
   return (db.prepare(`PRAGMA ${schema}.table_info(${table})`).all() as { name: string }[]).map(c => c.name);
 }
 
-const source = await cardSource();
-mkdirSync(dirname(OUT), { recursive: true });
-for (const ext of ["", "-wal", "-shm"]) rmSync(OUT + ext, { force: true });
+const cards = await cardDatabase(CACHE);
+rmSync(partial(BASE), { recursive: true, force: true });
+mkdirSync(partial(BASE), { recursive: true });
+{
+  const ro = new DatabaseSync(cards, { readOnly: true });
+  await backup(ro, OUT);
+  ro.close();
+}
 const db = openDb(OUT) as unknown as DatabaseSync;
 installSqliteClock(db);
-db.exec(`ATTACH DATABASE '${source.replaceAll("'", "''")}' AS src`);
-db.exec("BEGIN");
-for (const table of ["cards", "card_names", "card_prices"]) {
-  const cols = columns(db, "main", table).filter(c => columns(db, "src", table).includes(c)).map(c => `"${c}"`).join(", ");
-  db.exec(`INSERT INTO main.${table} (${cols}) SELECT ${cols} FROM src.${table} ORDER BY rowid`);
-}
-db.exec("INSERT INTO cards_fts (name, search_text, oracle_id) SELECT name, search_text, oracle_id FROM cards ORDER BY rowid");
-db.exec(`INSERT INTO main.meta (key, value) SELECT key, value FROM src.meta
-  WHERE key IN ('last_ingest', 'prices_as_of', 'price_stores_version')
-  ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
-db.exec("COMMIT");
-db.exec("DETACH DATABASE src");
 
 // ---------- 2. people ----------
 
@@ -143,12 +104,15 @@ function oracle(name: string): string {
   if ("problem" in hit) throw new Error(`Seed card does not resolve: ${name} (${hit.problem})`);
   return hit.oracle_id;
 }
-const list = (file: string) => readFileSync(join(FIXTURES, file), "utf8");
+const list = (file: string) => readFileSync(file.includes("/") ? join(HERE, file) : join(FIXTURES, file), "utf8");
 
-/** A new deck filled the way the app's Import does it: createDeck, then applyImport. */
+/** A new deck filled the way the app's Import does it: createDeck, then applyImport. Every line must land. */
 function imported(name: string, file: string, category: "paper" | "theorycrafted" | "archived"): number {
   const id = createDeck(db as any, OWNER, name, category === "theorycrafted" ? {} : { category });
-  applyImport(db as any, OWNER, id, list(file));
+  const { diff } = applyImport(db as any, OWNER, id, list(file));
+  const misses = [...diff.unresolved.map(u => `unknown "${u.name}"`), ...diff.ambiguous.map(a => `ambiguous "${a.name}"`),
+    ...diff.unparsed.map(u => `unreadable line ${u.line_no} "${u.raw}"`)];
+  if (misses.length) throw new Error(`${file} does not import cleanly: ${misses.join("; ")}. Correct the seed's own copy under ${DECKS}.`);
   return id;
 }
 /** The items of the deck's newest proposal. */
@@ -164,14 +128,14 @@ function pendingIds(deckId: number): number[] {
 at(40, "18:00");
 // User 1 exists from the first migration; claiming gives it a real identity.
 provisionIdentity(db as any, { id: "fixture-rowan", name: "Rowan Ellis", signupHandle: "rowan" }, beginSignup(db as any, env.DECKBUILDER_CLAIM_CODE, env), env);
-// The first migration stamped user 1 with the real clock; give it the fictional one.
+// Give user 1 the fictional timeline's clock, not the card build's.
 db.prepare("UPDATE users SET created_at = datetime('now') WHERE id = 1").run();
 
 at(38, "17:30");
-const rograkh = imported("Rograkh Silas", "rograkh-silas.copy-plain-text.txt", "paper");
+const rograkh = imported("Rograkh Silas", "fixtures/decks/rograkh-silas.txt", "paper");
 
 at(34, "19:05");
-const najeela = imported("Najeela Warriors", "najeela.copy-plain-text.txt", "paper");
+const najeela = imported("Najeela Warriors", "fixtures/decks/najeela.txt", "paper");
 at(33, "20:00");
 createSlot(db as any, OWNER, najeela, "fast mana", 14, 18);
 createSlot(db as any, OWNER, najeela, "tutors", 10, 14);
@@ -226,7 +190,7 @@ at(31, "18:06");
 createToken(db as any, OWNER, "codex");
 
 at(30, "20:40");
-const kinnan = imported("Kinnan Midrange", "kinnan-midrange.copy-plain-text.txt", "paper");
+const kinnan = imported("Kinnan Midrange", "fixtures/decks/kinnan-midrange.txt", "paper");
 at(29, "19:00");
 createSlot(db as any, OWNER, kinnan, "mana dorks", 8, 10);
 createSlot(db as any, OWNER, kinnan, "counterspells", 8, 12);
@@ -385,8 +349,20 @@ if (leaks.length && !FROZEN_NOW.startsWith(realToday)) throw new Error(`Real-tim
 
 const counts = Object.fromEntries(["users", "decks", "deck_cards", "proposals", "document_edits", "memories", "activity", "log", "cards", "card_prices"].map(t =>
   [t, (db.prepare(`SELECT COUNT(*) n FROM ${t}`).get() as { n: number }).n]));
-db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+// Rollback journal, so a read-only reader leaves no -wal or -shm beside the seed.
+db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE");
 db.close();
-for (const ext of ["-wal", "-shm"]) rmSync(OUT + ext, { force: true });
-writeFileSync(join(dirname(OUT), "seed.json"), JSON.stringify({ users: { owner: 1, empty: sam, sample: jordan }, decks: { najeela, kinnan, caesar, bombadil, stickers, rograkh, sample: demo.deckId }, handles: { owner: "rowan", empty: "sam", sample: "jordan" } }, null, 2) + "\n");
-console.log(JSON.stringify({ out: OUT, counts }));
+const info = { users: { owner: 1, empty: sam, sample: jordan }, decks: { najeela, kinnan, caesar, bombadil, stickers, rograkh, sample: demo.deckId }, handles: { owner: "rowan", empty: "sam", sample: "jordan" } };
+writeFileSync(join(partial(BASE), "seed.json"), JSON.stringify(info, null, 2) + "\n");
+
+/** Replaces `dir` with its finished partial build. */
+function publish(dir: string) {
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(partial(dir), dir);
+}
+publish(BASE);
+rmSync(partial(LONG_NOTES), { recursive: true, force: true });
+mkdirSync(partial(LONG_NOTES), { recursive: true });
+await buildLongNotes(BASE, partial(LONG_NOTES));
+publish(LONG_NOTES);
+console.log(JSON.stringify({ seeds: [BASE, LONG_NOTES], counts, seconds: Math.round((performance.now() - started) / 1000) }));

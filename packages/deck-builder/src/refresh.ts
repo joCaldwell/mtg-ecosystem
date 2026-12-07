@@ -5,9 +5,9 @@
 
 import type { Database } from "./sqlite.ts";
 import { withTransaction } from "./db.ts";
-import { stageTokenCatalog, tokenStatus } from "./token-catalog.ts";
+import { stageTokenCatalog, tokenStatus, type TokenPrinting } from "./token-catalog.ts";
 import { ingestFromFile } from "./ingest.ts";
-import { PRICE_STORES_VERSION, cheapestPrintings, ingestPrices, priceStatus, pricesAsOf } from "./prices.ts";
+import { PRICE_STORES_VERSION, cheapestPrintings, ingestPrices, priceStatus, pricesAsOf, type ScryfallPrinting } from "./prices.ts";
 import { bulkEntry, ensureBulkFile, streamPrintings, relatedTokenPrintings } from "./scryfall.ts";
 
 export interface RefreshResult {
@@ -32,20 +32,33 @@ export async function refreshCardData(
   } else {
     const mb = entry.compressed_size == null ? "" : ` (${(entry.compressed_size / 1e6).toFixed(0)} MB)`;
     console.log(`Downloading every printing for prices and tokens${mb}...`);
-    const staging = stageTokenCatalog(db);
-    try {
-      async function* observedPrintings() {
-        for await (const card of streamPrintings(entry)) { staging.add(card); yield card; }
-      }
-      const prices = await cheapestPrintings(observedPrintings());
-      for await (const card of relatedTokenPrintings(staging.missingPrintingIds())) staging.add(card);
-      const result = withTransaction(db, () => {
-        const tokens = staging.finish(entry.updated_at);
-        return { ...ingestPrices(db, prices, entry.updated_at), ...tokens };
-      });
-      console.log(`Done: ${result.priced} cards priced; ${result.tokens} token identities and ${result.links} card links.`);
-    } finally { staging.close(); }
+    const result = await stagePrintings(db, streamPrintings(entry), relatedTokenPrintings, entry.updated_at);
+    console.log(`Done: ${result.priced} cards priced; ${result.tokens} token identities and ${result.links} card links.`);
   }
   const { priced, unpriced } = priceStatus(db);
   return { cards, prices_updated: !current, priced, unpriced, prices_as_of: entry.updated_at };
+}
+
+/** Prices and the token catalog from one pass over every printing, plus the
+ * related token printings that pass lacked (`related` is given their ids).
+ * The one staging path: the refresh feeds Scryfall's stream, the browser-check
+ * seed (browser-checks/seed.ts) the pinned file. */
+export async function stagePrintings(
+  db: Database,
+  printings: AsyncIterable<ScryfallPrinting & TokenPrinting>,
+  related: (ids: string[]) => AsyncIterable<TokenPrinting>,
+  asOf: string,
+) {
+  const staging = stageTokenCatalog(db);
+  try {
+    async function* observedPrintings() {
+      for await (const card of printings) { staging.add(card); yield card; }
+    }
+    const prices = await cheapestPrintings(observedPrintings());
+    for await (const card of related(staging.missingPrintingIds())) staging.add(card);
+    return withTransaction(db, () => {
+      const tokens = staging.finish(asOf);
+      return { ...ingestPrices(db, prices, asOf), ...tokens };
+    });
+  } finally { staging.close(); }
 }
