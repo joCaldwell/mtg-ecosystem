@@ -84,6 +84,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
     case 'play_permission': return mark('play', 'accent');
     case 'player_restriction':
+      if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
     case 'combat_prohibition': {
       const rule = effect.restriction;
@@ -176,7 +177,8 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     }
     case 'player_restriction': {
       const every = names.players.length > 0 && names.players.every((player) => effect.players.includes(player));
-      const action = playerAction(effect.action);
+      const action = playerAction(effect.action, names, effect.origin.controller);
+      if (action === null) return { text: fallback('Rule', source), players: effect.players, affects: playerList(effect.players, names) };
       return every ? { text: `Players ${action}`, players: effect.players, affects: 'everyone', table: true }
         : { text: capital(action), players: effect.players, affects: playerList(effect.players, names) };
     }
@@ -457,7 +459,12 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'cards', nam
   return [...before, noun, ...after].join(' ');
 }
 
-function playerAction(action: Arm<'player_restriction'>['action']): string {
+function playerAction(action: Arm<'player_restriction'>['action'], names: EffectNames, controller: number): string | null {
+  if (typeof action === 'object') {
+    // CR 601.3: an empty filter is every spell.
+    const noun = nounPhrase(action.cast.spells, 'spells', names, controller);
+    return noun === null ? null : `can’t cast ${noun}`;
+  }
   switch (action) {
     case 'gain_life': return 'can’t gain life';
     case 'lose_life': return 'can’t lose life';

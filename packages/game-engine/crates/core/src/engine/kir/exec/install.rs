@@ -55,7 +55,7 @@ fn installed_rule_kind(
                 .collect();
             (!players.is_empty()).then_some(ResolvedEffectKind::PlayerRestriction {
                 players,
-                action: *action,
+                action: action.clone(),
             })
         }
         InstallableRule::DamageCantBePrevented { event } => {

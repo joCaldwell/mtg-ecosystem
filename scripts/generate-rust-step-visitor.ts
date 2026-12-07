@@ -190,6 +190,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       }
       if (key === "condition" && (type === "Box<Condition>" || type === "Option<Box<Condition>>") && tags?.[0] !== "duration")
         onlyIf([present, conditionKind && `self.${conditionKind.field}.is_none()`].filter(Boolean).join(" && "), "Condition");
+      // CR 611.3a: a prohibition's window prints its "during" condition.
+      if (key === "when" && type === "Option<Box<ProhibitionWindow>>") onlyIf(present, "Condition");
       if (key === "declined" && type === "Box<StaticEffectEntryChoiceDeclined>")
         onlyIf("", "Condition");
       if (key === "eventScope" && type === "Box<DamagePreventionEventScope>")

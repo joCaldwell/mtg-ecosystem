@@ -6,6 +6,7 @@ mod antecedents;
 mod attachments;
 mod attack_costs;
 mod card_movement;
+mod cast_prohibitions;
 mod changeling;
 mod characteristic_pt;
 mod coin_flips;
