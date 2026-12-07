@@ -32,6 +32,7 @@
 //! A resolving move replacement retains the announced permanent incarnation.
 //! An original modal cast retains the condition read during announcement.
 //! A chosen counter cost retains the announced count and the paid before-fact.
+//! Source-grouped damage retains the group's common dealer as an event object.
 use super::*;
 use mtg_contracts::kir::{Atom, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -45,7 +46,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "1b5393e6afb830bb5b23fd9e60e42485e4feacf06e6c4b3e597d77c4b3b9d065",
+    "86b169d84168cc2bd2f2e3ede1208e0698803bccbb1cfdc08aa8799671efd7ca",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -4239,7 +4240,13 @@ fn source_grouped_damage_shape() -> Game {
         matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
     );
     let sample: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let amount = &sample["state"]["pending_triggers"][0]["order_reads"]["amount"];
+    let trigger = &sample["state"]["pending_triggers"][0];
+    let facts = &trigger["binding"]["objects"]["dealt_damage"]["facts"];
+    assert_eq!(facts["object"], serde_json::to_value(source).unwrap());
+    for member in trigger["witness"]["members"].as_array().unwrap() {
+        assert_eq!(&member["witness"]["match_source"], facts);
+    }
+    let amount = &trigger["order_reads"]["amount"];
     assert_eq!(amount["value"], "2");
     assert_eq!(amount["objects"].as_array().unwrap().len(), 1);
     g

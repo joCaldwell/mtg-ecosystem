@@ -968,7 +968,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !event.supplies_object(*role) {
                     return scope(format!("event does not bind object {role:?}"));
                 }
-                RefKind::Object
+                if matches!(event, EventPattern::Grouped { .. })
+                    && !event.supplies_battlefield_object(*role)
+                {
+                    RefKind::StackOrBattlefield
+                } else {
+                    RefKind::Object
+                }
             }
         };
         Ok(found)
@@ -1049,7 +1055,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,
-                    &[RefKind::Object, RefKind::StackObject],
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                    ],
                     "controlled object",
                 )
                 .map(drop),
