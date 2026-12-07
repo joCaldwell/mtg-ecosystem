@@ -49,32 +49,6 @@ fn with_libraries(mut board: Board) -> Board {
     board
 }
 
-fn advance_round(game: &mut Game, current: u64) {
-    let mut turn = current;
-    let mut seat = 0;
-    for _ in 0..160 {
-        let decision = Driver::request(game, Q);
-        if game.turn().number != turn {
-            turn += 1;
-            seat = (seat + 1) % 4;
-            assert_eq!(game.turn().number, turn);
-        }
-        assert_eq!(game.active_player(), Some(PlayerId(seat)));
-        if turn == current + 4 && game.turn().step == TurnStep::PrecombatMain {
-            assert_eq!(decision.reason, Reason::Priority);
-            return;
-        }
-        let answer = match decision.reason {
-            Reason::Priority => decision.pass(),
-            Reason::Attackers => decision.attack(vec![]),
-            Reason::Discard => decision.pick_one(&decision.candidates[0]).unwrap(),
-            other => panic!("unexpected decision advancing round: {other:?}"),
-        };
-        game.respond(decision.player, decision.id, answer).unwrap();
-    }
-    panic!("did not reach seat zero's next main phase");
-}
-
 fn fountain(count: i64, aura: bool, floating_white: bool) -> Game {
     let mut board = board_with(&[FOUNTAIN, WHITE_KNIGHT, WILD_GROWTH])
         .permanent_or_hand("Fountain of Cho", 0, 0, true)
