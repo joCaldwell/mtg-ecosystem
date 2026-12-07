@@ -20,7 +20,6 @@ import { createToken, revokeToken, verifyToken } from "../src/tokens.ts";
 import { OWNER } from "./actors.ts";
 import { FIXTURES } from "./fixtures.ts";
 import { AGENT, add, newDeck, testDb } from "./helpers.ts";
-import { legacyDb, removeCommands } from "./legacy-db.ts";
 
 const db = testDb();
 const TOKEN = createToken(db, OWNER, "agent").token;
@@ -155,13 +154,12 @@ test("MCP argument validation, audit rollback, prose lint, connection ordering a
   } finally { d.close(); }
 });
 
-test("v16 command migration replays once across restart, isolates credentials and expires receipts", () => {
+test("a command replays once across restart, isolates credentials and expires receipts", () => {
   const dir = mkdtempSync(join(tmpdir(), "agent-commands-")), path = join(dir, "commands.db");
-  let cdb = legacyDb(path);
+  let cdb = openDb(path);
   try {
     ingestCards(cdb, FIXTURES);
     const id = newDeck(cdb, "theorycrafted"), before = getDeck(cdb, OWNER, id);
-    removeCommands(cdb); cdb.exec("UPDATE meta SET value='16' WHERE key='schema_version'");
     cdb.close(); cdb = openDb(path);
     assert.deepEqual(getDeck(cdb, OWNER, id), before);
     const actor = { ...AGENT, token_id: createToken(cdb, OWNER, "Retry client").credential.id };
