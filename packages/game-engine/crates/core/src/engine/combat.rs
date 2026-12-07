@@ -142,6 +142,13 @@ impl RulesTxn {
         is_permanent_damage_recipient(self, object)
     }
 
+    /// CR 120.1: the card types a permanent that can be dealt damage has.
+    /// The one type test for both the live recipient and kept facts.
+    #[inline]
+    pub(super) fn damageable_permanent_type(characteristics: &Characteristics) -> bool {
+        damageable_permanent_type(characteristics)
+    }
+
     // CR 508.1d: static and resolved "attacks each combat/this turn if able".
     #[inline]
     fn must_attack(&self, object: ObjectId) -> Result<bool, String> {
@@ -545,8 +552,15 @@ fn is_battlefield_planeswalker(txn: &RulesTxn, object: ObjectId) -> bool {
 /// here because battle cards are rejected at admission (`Atom::permanent_card`
 /// in contracts kir/pred.rs; contracts kir/nodes.rs maps the battle type to
 /// `None`), so no battle reaches the battlefield.
+fn damageable_permanent_type(characteristics: &Characteristics) -> bool {
+    characteristics.has_type(CardKind::Creature) || characteristics.has_type(CardKind::Planeswalker)
+}
 fn is_permanent_damage_recipient(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    Ok(txn.is_battlefield_creature(object)? || txn.is_battlefield_planeswalker(object))
+    if !txn.is_battlefield_object(object) {
+        return Ok(false);
+    }
+    let types = txn.structural_characteristics(object)?;
+    Ok(damageable_permanent_type(&types))
 }
 fn must_attack(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(txn
@@ -1859,4 +1873,37 @@ fn validate_combat_state(txn: &RulesTxn) -> Result<(), String> {
         return Err("negative damage".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod damageable_tests {
+    use super::*;
+
+    /// CR 120.1: a creature or a planeswalker can be dealt damage; an
+    /// ordinary land or a noncreature artifact cannot. The kept-facts
+    /// protection check (`effects/damage_invariants.rs`) asks this same test.
+    #[test]
+    fn only_creatures_and_planeswalkers_can_be_dealt_damage() {
+        let catalog =
+            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap();
+        let forest = &catalog
+            .definitions
+            .iter()
+            .find(|d| d.name == "Forest")
+            .unwrap()
+            .characteristics;
+        assert!(!damageable_permanent_type(forest));
+        for (kind, additional, damageable) in [
+            (CardKind::Creature, vec![], true),
+            (CardKind::Planeswalker, vec![], true),
+            (CardKind::Creature, vec![CardKind::Artifact], true),
+            (CardKind::Artifact, vec![], false),
+            (CardKind::Enchantment, vec![], false),
+        ] {
+            let mut c = forest.clone();
+            c.kind = kind;
+            c.additional_types = additional;
+            assert_eq!(damageable_permanent_type(&c), damageable, "{kind:?}");
+        }
+    }
 }

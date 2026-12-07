@@ -350,9 +350,10 @@ pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
 /// player loop bound as `var`, reads only that member. The loop's variable
 /// is its one reference: no other bound variable, no step result (a count
 /// taken after an earlier member acted), and no fixed player beside the
-/// member ("you", the source or its controller). It counts no hidden zone
-/// by characteristics (CR 400.2, 402.3: of a hand only its size is
-/// public), so no seat learns more than it can see.
+/// member ("you", the source or its controller), a history count's actor
+/// included. It counts no hidden zone by characteristics (CR 400.2, 402.3:
+/// of a hand only its size is public), so no seat learns more than it can
+/// see.
 pub fn member_amount(var: u32, amount: &Amount) -> bool {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
@@ -1127,8 +1128,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
-                | Atom::History { .. }
                 | Atom::Counters { .. } => {}
+                Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {
                     if kinds.is_empty() {
                         return kind("empty type alternatives");
@@ -1420,6 +1421,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         reads.players.insert(EventPlayerRole::Caster);
                     }
                 }
+                self.history_reads(query);
                 self.history_query(query, false)
             }
             Amount::Times { of, .. } | Amount::Half { of, .. } => self.amount(of),
@@ -1767,6 +1769,80 @@ impl<'a, 'e> Walk<'a, 'e> {
             return kind("negative control amount");
         }
         Ok(())
+    }
+
+    /// CR 608.2h: when scanning, the references a history query reads
+    /// ([`member_amount`]): "you" for an actor or defender that is the
+    /// controller or their opponents and for "during your turn", the event's
+    /// caster for the event player, and an object an appearance names
+    /// ("other than this spell"). Any player and the counted candidate's
+    /// controller are no fixed reference.
+    fn history_reads(&mut self, query: &HistoryQuery) {
+        fn named(pred: &Pred, out: &mut BTreeSet<Ref>) {
+            for atom in &pred.0 {
+                match atom {
+                    Atom::Is { object } | Atom::IsNot { object } => {
+                        out.insert(*object);
+                    }
+                    Atom::AnyOf { alternatives } => {
+                        alternatives.iter().for_each(|pred| named(pred, out))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !self.scan {
+            return;
+        }
+        let you = Ref::Controller {
+            role: self.env.context.controller_role(),
+        };
+        let mut players = vec![query.player];
+        let mut preds = Vec::new();
+        match &query.event {
+            HistoryEvent::Cast { filter } => {
+                if filter.own_turn {
+                    self.reads.insert(you);
+                }
+                if filter.exclude_invocation {
+                    self.reads.insert(Ref::Source);
+                }
+                preds.push(&filter.spell);
+            }
+            HistoryEvent::Move { object, .. } => preds.push(object),
+            HistoryEvent::CombatDeclaration {
+                participant,
+                defender,
+                counterpart,
+                ..
+            } => {
+                players.extend(*defender);
+                preds.push(participant);
+                preds.extend(counterpart);
+            }
+            HistoryEvent::Damage { source, .. } => preds.push(source),
+            HistoryEvent::Activate { .. }
+            | HistoryEvent::Life { .. }
+            | HistoryEvent::Draw {}
+            | HistoryEvent::Discard { .. }
+            | HistoryEvent::CreateToken {} => {}
+        }
+        for player in players {
+            match player {
+                HistoryPlayer::Controller | HistoryPlayer::Opponents => {
+                    self.reads.insert(you);
+                }
+                HistoryPlayer::EventPlayer => {
+                    self.reads.insert(Ref::EventPlayer {
+                        role: EventPlayerRole::Caster,
+                    });
+                }
+                HistoryPlayer::Any | HistoryPlayer::CandidateController => {}
+            }
+        }
+        for pred in preds {
+            named(pred, &mut self.reads);
+        }
     }
 
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {

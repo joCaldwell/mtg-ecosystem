@@ -1057,8 +1057,9 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
 }
 
 /// CR 608.2e–f: the straight-line player bodies the executor can perform
-/// one action at a time, across all members. Draws whose quantities are
-/// already settled read them in APNAP order (CR 121.2c).
+/// one action at a time, across all members. A draw's count, settled by
+/// an earlier step or read from the member, is fixed for every member
+/// before the first of them draws in APNAP order (CR 121.2c, 608.2h).
 pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
     let member = |player: &PlayerExpr| matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if *id == var);
     let steps = match body {
@@ -1074,7 +1075,13 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                     token: TokenSpec::Creature { .. } | TokenSpec::Predefined { .. },
                     ..
                 } => member(controller),
-                Verb::Draw { player, amount } => member(player) && settled_player_quantity(amount),
+                // CR 121.2c, 608.2h: each member's count is read before
+                // the first draw; the members then draw in APNAP order.
+                Verb::Draw { player, amount } => {
+                    member(player)
+                        && (settled_player_quantity(amount)
+                            || super::check::member_amount(var, amount))
+                }
                 Verb::Discard { player, amount, .. }
                 | Verb::Sacrifice {
                     player,
