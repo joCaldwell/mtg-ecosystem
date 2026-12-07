@@ -33,7 +33,7 @@ const NONE: ReadonlySet<string> = new Set();
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, back, menu = [], menuNote }: {
+  moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, back, menu = [], menuNote }: {
   readonly model: PlayTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -67,6 +67,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** Battlefield rows (PlaySettings.rows); the host keeps the choice. */
   readonly rows?: PlayRows;
   readonly onRowsChange?: ((rows: PlayRows) => void) | undefined;
+  /** Card marks on table cards (PlaySettings.cardMarks); the host keeps the choice. */
+  readonly cardMarks?: boolean;
+  readonly onCardMarksChange?: ((on: boolean) => void) | undefined;
   /** The game's log since this page opened the table (live-log.ts). */
   readonly log: LiveLogPanel;
   /** Printed cards by oracle id, naming a decision source without an object. */
@@ -572,7 +575,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Pairs are drawn only while their decision is current.
   const shown = useMemo(() => current && pairing && asked ? withPairs(model, pairing, asked, state.picks) : model, [current, model, pairing, asked, state.picks]);
   const effects = model.effects ?? [];
-  const settings = useMemo(() => ({ ...SETTINGS, rows, ...(effectMarks ? { effectMarks } : {}) }), [effectMarks, rows]);
+  // A right-click on empty table space opens the bar's Game menu there.
+  const menuAt = useRef<((x: number, y: number) => void) | null>(null);
+  const settings = useMemo(() => ({ ...SETTINGS, rows, cardMarks, ...(effectMarks ? { effectMarks } : {}) }), [cardMarks, effectMarks, rows]);
   // The pointed-at row lights the table, as core now states that effect.
   const lit = hot ? effects.find((effect) => effect.id === hot) ?? null : null;
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
@@ -623,12 +628,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       log={{ open: logOpen, id: logId, onToggle: () => { if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } }}
       effects={{ count: effects.length, open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } }}
       effectMarks={effectMarks} onEffectMarksChange={onEffectMarksChange} rows={rows} onRowsChange={onRowsChange}
+      cardMarks={cardMarks} onCardMarksChange={onCardMarksChange}
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}
-      menu={menu} menuNote={menuNote} />
+      menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={prompt}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
-        focus={focus} onFocusChange={setFocus} coinNotice={coinNotice} />
+        focus={focus} onFocusChange={setFocus} coinNotice={coinNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} />
     </div>
     <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start"
       onClose={() => setStackMenu(null)} items={stackItems()} />

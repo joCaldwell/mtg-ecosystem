@@ -36,10 +36,14 @@ const enabledItems = (list: HTMLElement | null) => Array.from(list?.querySelecto
 
 /** Open state for a table menu and the props for its trigger: a pointer
  * open leaves focus on the trigger, a keyboard open (Enter, Space, arrows)
- * enters the menu. */
+ * enters the menu. `openAt` opens it at a point instead, such as a
+ * right-click on the table; render `point` for it to anchor to. */
 export function useTableMenu() {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [pointAnchor, setPointAnchor] = useState<HTMLSpanElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const enter = useRef<'first' | 'last' | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const trigger = {
@@ -48,6 +52,7 @@ export function useTableMenu() {
     'aria-expanded': open,
     onClick: (e: MouseEvent<HTMLButtonElement>) => {
       enter.current = e.detail === 0 ? 'first' : null;
+      setAt(null);
       setOpen((o) => !o);
     },
     onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -60,11 +65,26 @@ export function useTableMenu() {
         return;
       }
       enter.current = e.key === 'ArrowUp' ? 'last' : 'first';
+      setAt(null);
       setOpen(true);
     },
   };
-  const close = useCallback(() => setOpen(false), []);
-  return { open, setOpen, anchor, trigger, menu: { open, anchor, enter, list, onClose: close } };
+  const close = useCallback(() => { setOpen(false); setAt(null); }, []);
+  /** Opens at a viewport point; focus returns to `from` on close. */
+  const openAt = useCallback((x: number, y: number, from: HTMLElement | null = null) => {
+    opener.current = from;
+    enter.current = null;
+    setAt({ x, y });
+    setOpen(true);
+  }, []);
+  const point = <span ref={setPointAnchor} aria-hidden="true"
+    style={{ position: 'fixed', inlineSize: 0, blockSize: 0, pointerEvents: 'none', left: at?.x ?? 0, top: at?.y ?? 0 }} />;
+  const menu = {
+    open, enter, list, onClose: close,
+    anchor: at ? pointAnchor : anchor,
+    ...(at ? { align: 'start' as const, restore: () => opener.current } : {}),
+  };
+  return { open, setOpen, anchor, trigger, openAt, point, menu };
 }
 
 /** A menu in the top layer by its anchor (native focusgroup, or one legacy

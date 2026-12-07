@@ -8,6 +8,7 @@ export const COUNTER_LABELS = {
   p1p1: "+1/+1",
   m1m1: "−1/−1",
   loyalty: "Loyalty",
+  generic: "Generic",
   charge: "Charge",
   shield: "Shield",
   stun: "Stun",

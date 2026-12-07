@@ -2,8 +2,9 @@
  * keyed like phase stops (priority-stops.ts): whether the Effects panel
  * opens by itself when effects begin (the Settings switch, on by default;
  * stored as open or closed), whether ongoing
- * effects are marked on cards and players (off by default) and how many
- * battlefield rows show (auto by default). Without an
+ * effects are marked on cards and players (off by default), how many
+ * battlefield rows show (auto by default) and whether card marks such as
+ * marked damage show on table cards (on by default). Without an
  * account, or with unreadable or blocked storage, a choice lasts for this
  * page only. */
 type DisplayStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -11,6 +12,7 @@ const PANEL_KEY = 'multiverse.game.effects-panel.v1';
 const MARKS_KEY = 'multiverse.game.effect-marks.v1';
 const SOUND_KEY = 'multiverse.game.move-sound.v1';
 const ROWS_KEY = 'multiverse.game.rows.v1';
+const CARD_MARKS_KEY = 'multiverse.game.card-marks.v1';
 export function effectsPanelKey(account: string): string {
   return `${PANEL_KEY}:${account}`;
 }
@@ -48,6 +50,13 @@ export function loadRows(account: string | undefined, storage: DisplayStorage | 
 }
 export function saveRows(account: string | undefined, rows: TableRows, storage: DisplayStorage | undefined = browserStorage()): void {
   save(account && `${ROWS_KEY}:${account}`, String(rows), storage);
+}
+/** Card marks on table cards (PlaySettings.cardMarks): on by default. */
+export function loadCardMarks(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): boolean {
+  return load(account && `${CARD_MARKS_KEY}:${account}`, storage) !== 'off';
+}
+export function saveCardMarks(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
+  save(account && `${CARD_MARKS_KEY}:${account}`, on ? 'on' : 'off', storage);
 }
 /** A short tone when it becomes the viewer's move: off by default. */
 export function loadMoveSound(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): boolean {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
   TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableMenu, TableSteps,
   useTableMenu, type TableMenuItem,
@@ -17,6 +17,8 @@ export interface TableSettings {
   activation: "click" | "double";
   /** Battlefield rows: auto, or always 2 or 3 (PlaySettings.rows). */
   rows: "auto" | 2 | 3;
+  /** Card marks such as commander tax show on table cards (PlaySettings.cardMarks). */
+  cardMarks: boolean;
 }
 
 /** Save state shows only once a save has taken this long. */
@@ -39,6 +41,8 @@ export function BarShell({ identity, center, end, seat }: { identity: ReactNode;
 
 export interface TableBarProps {
   view: PlaytestView;
+  /** Set to open the Game menu at a point, as a right-click on the table does. */
+  gameMenuAt?: RefObject<((x: number, y: number) => void) | null>;
   commanders: readonly DeckCard[];
   /** The saved deck's revision, against the one the test began with. */
   deckRevision: number;
@@ -293,6 +297,8 @@ function Settings(p: TableBarProps) {
       { kind: "radio", id: "rows", label: "Rows", value: String(p.settings.rows),
         options: [{ value: "auto", label: "Auto" }, { value: "2", label: "2" }, { value: "3", label: "3" }],
         onChange: (value) => p.onSettings({ ...p.settings, rows: value === "2" ? 2 : value === "3" ? 3 : "auto" }) },
+      { kind: "switch", id: "card-marks", label: "Card marks", checked: p.settings.cardMarks,
+        onToggle: () => p.onSettings({ ...p.settings, cardMarks: !p.settings.cardMarks }) },
       // Day and night are the game's, not a player's (CR 731.1). Like the
       // rule above, a pending save ignores presses rather than dropping focus.
       { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,
@@ -306,8 +312,15 @@ function Settings(p: TableBarProps) {
 function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number }; library: number }) {
   const m = useTableMenu();
   const count = String(p.view.session.frame.opponents?.length ?? 0);
+  const { gameMenuAt } = p, { openAt } = m;
+  useEffect(() => {
+    if (!gameMenuAt) return;
+    gameMenuAt.current = (x, y) => openAt(x, y, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    return () => { gameMenuAt.current = null; };
+  }, [gameMenuAt, openAt]);
   return <>
     <TableBarButton icon="more" label="Game" {...m.trigger} />
+    {m.point}
     <TableMenu label="Game" {...m.menu} items={[
       { kind: "action", id: "restart", label: "New game", keys: ["⇧", "N"], disabled: p.busy, onSelect: p.onNewGame },
       { kind: "radio", id: "opponents", label: "Opponents", value: count, disabled: p.busy,

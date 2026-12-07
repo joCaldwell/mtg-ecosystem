@@ -93,4 +93,5 @@
 .result[data-compact] .head { gap: var(--s-3); }
 .result[data-compact] .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .result[data-compact] .type { flex: 1; }
-.result[data-compact] .text { grid-column: 2; -webkit-line-clamp: 1; }
+.result[data-compact] .text { grid-column: 2; -webkit-line-clamp: 1; min-block-size: var(--h-sm); line-height: var(--h-sm); }
+.result[data-compact]:not(.highlighted) .text { visibility: hidden; }
