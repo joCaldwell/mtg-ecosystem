@@ -5,8 +5,9 @@
 // renames; it never replaces or deletes a built thing another checkout may
 // name, except one nobody has used for KEEP_MS. Readers get every path here.
 //
-// Left out of the seed's name: the Node and SQLite versions, and the web
-// build (each suite run builds its own).
+// Left out of the seed's name: the Node and SQLite versions, installed
+// node_modules beyond what the lockfile names, and the web build (each suite
+// run builds its own).
 
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
@@ -60,10 +61,11 @@ function cardKey() {
   return digest([lock[ORACLE].sha256, lock[DEFAULT_CARDS].sha256], [RELATED, ...CARD_CODE]);
 }
 
-/** The seed pair is a function of the card database, all of src/ (the build runs the capability layer), its builders and its deck lists. */
+/** The seed pair is a function of the card database, all of src/ (the build runs the capability layer) and its locked dependencies, its builders and its deck lists. */
 function seedKey() {
   return digest([cardKey()], [
     ...filesUnder(SRC),
+    join(PKG, "package-lock.json"),
     join(CHECKS, "seed.ts"),
     join(CHECKS, "seed-long-notes.ts"),
     ...filesUnder(join(CHECKS, "fixtures", "decks")),

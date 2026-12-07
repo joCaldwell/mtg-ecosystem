@@ -152,9 +152,8 @@ const app = createApp(db, {
   },
 });
 await new Promise<void>(r => app.server.listen(reserved, r));
-process.stderr.write(`CHECKS READY ${ORIGIN} dist=${dist} now=${FROZEN_NOW}\n`);
-
-// Work folders of servers that have stopped. A folder is removed only while
+// Work folders of servers that have stopped, removed before the ready line so
+// a check never waits on the deletion. A folder is removed only while
 // this process holds its port, so no server can be using it or start on it
 // meanwhile; a port still held is skipped.
 for (const name of readdirSync(dirname(work))) {
@@ -168,6 +167,7 @@ for (const name of readdirSync(dirname(work))) {
   rmSync(join(dirname(work), name), { recursive: true, force: true });
   await new Promise(done => probe.close(done));
 }
+process.stderr.write(`CHECKS READY ${ORIGIN} dist=${dist} now=${FROZEN_NOW}\n`);
 
 let closing = false;
 async function shutdown() {
