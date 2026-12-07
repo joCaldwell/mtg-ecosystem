@@ -28,6 +28,10 @@ const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 const MEMNARCH: &str = record!("52d8e70b-7e94-4e17-811f-70afe39ff9bd");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
 const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
+const YSHTOLA: &str = record!("3268251a-8292-44f9-9267-c961b182f739");
+const TAINTED_STRIKE: &str = record!("95a53dd7-76dc-46f1-8833-fafd02ba49c4");
+
+mod greatest_life_loss;
 
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -552,14 +556,4 @@ fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
             assert_recoverable((&game).into());
         }
     }
-}
-
-#[test]
-fn aggregate_life_amount_stays_refused_when_one_of_many_players_must_cross_it() {
-    let result = mtg_witness::compile_pinned(KNIGHT);
-    assert!(
-        matches!(&result, CompileResult::Unsupported { path, reason }
-            if path == "abilities.condition" && reason == "intervening_if:life_change:per_player_amount"),
-        "{result:?}"
-    );
 }

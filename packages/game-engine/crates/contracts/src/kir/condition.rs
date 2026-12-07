@@ -622,7 +622,11 @@ impl Checker<'_> {
                         && matches!(query.aggregate, HistoryAggregate::DistinctDefenders {})),
                     "history",
                 )?;
-                query.check()
+                query.check_at(if matches!(self.site, CondSite::Trigger { .. }) {
+                    super::HistoryReader::Trigger
+                } else {
+                    super::HistoryReader::Activation
+                })
             }
         }
     }
@@ -655,7 +659,7 @@ impl Checker<'_> {
             *value == Quantity::from(1) && (own_entry || event_paid),
             "committed_cast",
         )?;
-        query.check()
+        query.check_at(super::HistoryReader::Trigger)
     }
 }
 

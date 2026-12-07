@@ -2789,6 +2789,75 @@ fn resolved_prevention_source_filters_reject_object_identity() {
     }
 }
 
+/// CR 119.3, 603.4: one player's greatest settled life total is read only
+/// by a trigger condition; every other reader and every other weight
+/// refuses it by name. An unweighted maximum keeps its admissions.
+#[test]
+fn weighted_per_player_maximum_is_trigger_only_life() {
+    let activation = CondSite::Activation { source: true };
+    let trigger = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let query = |event, field| HistoryQuery {
+        window: HistoryWindow::Turn,
+        player: HistoryPlayer::Any,
+        event,
+        aggregate: HistoryAggregate::MaxPerPlayer { field },
+    };
+    let lost = query(
+        HistoryEvent::Life { gain: false },
+        Some(HistoryField::Amount {}),
+    );
+    let cond = lost.clone().compare(Cmp::AtLeast, 4.into());
+    assert_eq!(check_cond(trigger, &cond), Ok(()));
+    let only_trigger = KirError::Unaudited(
+        "history: weighted per-player maximum is read only by a trigger".into(),
+    );
+    assert_eq!(check_cond(activation, &cond), Err(only_trigger.clone()));
+    assert_eq!(lost.check(), Err(only_trigger.clone()));
+    assert_eq!(lost.check_at(HistoryReader::Candidate), Err(only_trigger));
+
+    let life_only =
+        KirError::Unaudited("history: per-player maximum weighs only life amounts".into());
+    for weighted in [
+        query(
+            HistoryEvent::Damage {
+                source: Pred::default(),
+                combat: false,
+            },
+            Some(HistoryField::Amount {}),
+        ),
+        query(
+            HistoryEvent::Cast {
+                filter: HistoryCast::default(),
+            },
+            Some(HistoryField::ManaValue {}),
+        ),
+        query(
+            HistoryEvent::Cast {
+                filter: HistoryCast::default(),
+            },
+            Some(HistoryField::ManaSpent { color: Color::R }),
+        ),
+        query(
+            HistoryEvent::Life { gain: false },
+            Some(HistoryField::ManaValue {}),
+        ),
+    ] {
+        let cond = weighted.compare(Cmp::AtLeast, 2.into());
+        assert_eq!(
+            check_cond(trigger, &cond),
+            Err(life_only.clone()),
+            "{cond:?}"
+        );
+    }
+
+    let discards =
+        query(HistoryEvent::Discard { cycled: false }, None).compare(Cmp::AtLeast, 2.into());
+    assert_eq!(check_cond(trigger, &discards), Ok(()));
+    assert_eq!(check_cond(activation, &discards), Ok(()));
+}
+
 /// CR 602.5, 603.4: a site admits only what its reader supplies. Evidence
 /// records exact quantities, so any comparison of an admitted read is exact.
 #[test]

@@ -442,7 +442,7 @@ fn action_history_requires_an_unqualified_subject_and_exact_player_aggregate() {
     assert_eq!(check.query.player, kir::HistoryPlayer::Opponents);
     assert_eq!(
         check.query.aggregate,
-        kir::HistoryAggregate::MaxCountPerPlayer {}
+        kir::HistoryAggregate::MaxPerPlayer { field: None }
     );
     assert_eq!(
         check.query.event,
@@ -460,6 +460,46 @@ fn action_history_requires_an_unqualified_subject_and_exact_player_aggregate() {
         panic!("a discard row cannot read its card's type");
     };
     assert_eq!(error.reason, "player_action_history:subject");
+}
+
+#[test]
+fn life_amount_for_one_of_many_players_is_their_greatest_settled_total() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let mut archive = json!({
+        "condition": "life-change", "who": {"player": "a-player"}, "change": "lost",
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 4}},
+        "during": "this-turn"
+    });
+    let weighted = kir::HistoryAggregate::MaxPerPlayer {
+        field: Some(kir::HistoryField::Amount {}),
+    };
+    for (who, player) in [
+        ("a-player", kir::HistoryPlayer::Any),
+        ("an-opponent", kir::HistoryPlayer::Opponents),
+    ] {
+        archive["who"]["player"] = json!(who);
+        let check = lower(archive.clone()).unwrap().unwrap();
+        assert_eq!(check.query.player, player);
+        assert_eq!(check.query.aggregate, weighted);
+        assert_eq!(check.query.event, kir::HistoryEvent::Life { gain: false });
+        assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 4.into()));
+    }
+
+    archive["comparison"]["value"]["value"] = json!(1);
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Exists {});
+
+    // CR 119.3: a maximum cannot say every player stayed below or at a total.
+    for op in ["eq", "le", "lt"] {
+        archive["comparison"] = json!({"op": op, "value": {"amount": "fixed", "value": 4}});
+        let Err(error) = lower(archive.clone()) else {
+            panic!("{op}: a maximum cannot establish one player's exact or bounded total");
+        };
+        assert_eq!(error.reason, "life_change:per_player_amount");
+    }
 }
 
 #[test]

@@ -124,7 +124,7 @@ fn shaman_reads_each_players_casts_in_the_previous_turn() {
         (&definition, HistoryAggregate::Count {}),
         (
             definition.face(CardFace::Back).unwrap(),
-            HistoryAggregate::MaxCountPerPlayer {},
+            HistoryAggregate::MaxPerPlayer { field: None },
         ),
     ] {
         assert!(face.triggered.iter().any(|ability| {
