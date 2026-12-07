@@ -1,5 +1,5 @@
 import { formatPrice } from "../../../domain/price.ts";
-// What the deck would be if everything still open were accepted (spec §8).
+// What the deck would be if everything still open were accepted (contract §8).
 // The numbers are the server's (`computed.pending`), so they stay right after
 // every decision without the client recounting anything.
 

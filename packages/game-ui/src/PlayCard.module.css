@@ -173,6 +173,9 @@
    clear of the type line and text box; a text-only face keeps it low. */
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges,
 .card:not([data-text]) > .badges { inset-block-end: calc(var(--game-h) * .45); }
+/* The untapped part of a partly tapped stack shows only its top under the
+   tapped part (PlayTable.module.css .split): its column sits under the title. */
+[data-play-slot]:not([data-play-ids]) > .slot:not([data-tapped]) > .badges { inset-block-end: auto; inset-block-start: calc(var(--game-h) * .12); }
 /* Badges scale with the card: every length in the column is in em. */
 .badges { font-size: clamp(.625rem, calc(var(--game-w) * .085), .75rem); }
 .badges .mark, .badges .badge, .badges .count, .badges > [data-effect-mark] { font-size: 1em; }

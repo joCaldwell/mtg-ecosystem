@@ -6,7 +6,7 @@ import { SlotsTable } from "./SlotsTable.tsx";
 import { TagsSection } from "./TagsSection.tsx";
 import styles from "./SlotsDialog.module.css";
 
-// Slots say what a card does in the deck, tags are free labels (spec §5.4).
+// Slots say what a card does in the deck, tags are free labels (contract §5).
 // The server rejects names that collide with a card type or a search prefix;
 // its message is shown as it comes. Edits save on their own, so once one has
 // landed the footer keeps saying so until the dialog closes.

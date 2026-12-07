@@ -1,4 +1,4 @@
-// `/u/<handle>` (spec §18.5): a person's display name and their public decks,
+// `/u/<handle>` (contract §18.5): a person's display name and their public decks,
 // nothing else. Unlisted decks are reachable only by their own links.
 
 import { useEffect, useState } from "react";

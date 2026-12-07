@@ -1,4 +1,4 @@
-// Shared card facts only: no tenant data and no outbound lookup (D21).
+// Shared card facts only: no tenant data and no outbound lookup.
 import { randomInt } from "node:crypto";
 import type { Database } from "./sqlite.ts";
 

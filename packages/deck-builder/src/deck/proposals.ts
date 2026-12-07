@@ -1,7 +1,7 @@
 import { priceResolver, type ResolvedPrice } from "../prices.ts";
 import { displayAuthor, requireActor } from "../actor.ts";
 import { requireDeckOwner } from "../actor.ts";
-// Proposals and decisions (spec §8). On a Paper deck an agent changes
+// Proposals and decisions (contract §8). On a Paper deck an agent changes
 // membership only by proposing; the owner rules per item, per group, or on
 // the whole proposal, with an optional free-text reason. There are no reason
 // types and no cap on items.
@@ -270,7 +270,7 @@ const ITEM_ROW = `SELECT pi.id, pi.proposal_id, p.deck_id, pi.action, pi.oracle_
   FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id`;
 
 // The items a decision covers: the ones named, widened to whole groups — a
-// group is ruled on as a unit so a swap cannot be half-accepted (spec §8.1).
+// group is ruled on as a unit so a swap cannot be half-accepted (contract §8).
 function itemsToRule(db: Database, actor: Actor, itemIds: number[]): ItemRow[] {
   if (!itemIds.length) throw new ServiceError("Name at least one item to decide");
   const byId = new Map<number, ItemRow>();
@@ -369,7 +369,7 @@ export function acceptItems(
 export function acceptProposals(
   db: Database, actor: Actor, deckId: number,
   approvals: Array<{ proposal_id: number; acknowledge_stale?: boolean }>, expectedRevision: number,
-  /** The owner's optional reason, recorded on each acceptance (§11.2). */
+  /** The owner's optional reason, recorded on each acceptance (§11). */
   reason = "",
 ): void {
   requireEditableDeck(db, actor, deckId);

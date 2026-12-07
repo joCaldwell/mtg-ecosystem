@@ -1618,7 +1618,7 @@ pub fn granted_mana_supported(
                 && a.riders.is_empty()
                 && a.spend_restriction.is_none()
                 && !a.production.reads_source_chosen()
-                && super::tiers::mana_production_supported(&a.production)
+                && super::mana_production_supported(&a.production)
     }
 }
 

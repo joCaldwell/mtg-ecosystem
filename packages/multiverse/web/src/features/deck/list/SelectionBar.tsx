@@ -1,4 +1,4 @@
-// Bulk actions on the cards the owner has selected (spec §5.3). Each call
+// Bulk actions on the cards the owner has selected (contract §5.3). Each call
 // returns the whole deck, so they run one after another and the last one's
 // state is what the list shows; one failure stops the rest and leaves the
 // selection in place for a retry.

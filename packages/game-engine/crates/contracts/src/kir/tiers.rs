@@ -17,9 +17,7 @@ use crate::{
 };
 
 mod executes;
-pub(super) use executes::{
-    activation_surfaces, mana_production_supported, validate_resolution_targets,
-};
+pub(super) use executes::{activation_surfaces, validate_resolution_targets};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node

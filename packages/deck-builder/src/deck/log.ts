@@ -2,10 +2,10 @@ import { withTransaction } from "../db.ts";
 import { withActivity } from "../activity.ts";
 import { displayAuthor, requireActor } from "../actor.ts";
 import { requireDeck } from "./service.ts";
-// The decisions log (spec §8.2): the deck's version history and the record of
+// The decisions log (contract §8): the deck's version history and the record of
 // what the owner decided and why. Every act lands here through writeLog —
 // decisions on proposals and document edits, direct edits, imports, undos — and
-// the cards an act touched are queryable per card (§8.3).
+// the cards an act touched are queryable per card (§8).
 
 import type { Database } from "../sqlite.ts";
 import { lintProse } from "../cards.ts";
@@ -14,7 +14,7 @@ import { type Actor, authorOf, requireSelf, isDeckOwner, requireDeckOwner, requi
 
 export type LogKind = "accept" | "reject" | "edit" | "import" | "undo";
 
-/** The longest reason a decision keeps (spec §8.2): a sentence or two, read by agents. */
+/** The longest reason a decision keeps (contract §8): a sentence or two, read by agents. */
 export const MAX_RULING_REASON = 500;
 /** A decision's optional reason, trimmed; blank is no reason. */
 export function decisionReason(reason: unknown): string {
@@ -46,7 +46,7 @@ export interface LogInput {
   undo_of?: number | null;
 }
 
-// Spec §8.4. An entry waits for an agent to read it when it is something the
+// Spec §8. An entry waits for an agent to read it when it is something the
 // owner did that an agent could learn from: every decision, and every direct
 // change to a Paper deck. What an agent did itself needs no review, and
 // neither does the owner assembling a Theorycrafted deck card by card.
@@ -249,7 +249,7 @@ function lineage(db: Database, actor: Actor, deckId: number): number[] {
   return chain;
 }
 
-// Spec §8.3: what has been decided about this card in this deck, newest
+// Spec §8: what has been decided about this card in this deck, newest
 // first. Attached by the app wherever the card appears, so nobody has to
 // remember to ask.
 //
@@ -306,7 +306,7 @@ export function cardHistories(
   return out;
 }
 
-// ---------- the review queue (spec §8.4) ----------
+// ---------- the review queue (contract §8) ----------
 
 export function unreviewedCount(db: Database, actor: Actor): number {
   return (db.prepare("SELECT COUNT(*) n FROM log WHERE reviewed_at IS NULL AND user_id = ?").get(actor.user_id) as { n: number })

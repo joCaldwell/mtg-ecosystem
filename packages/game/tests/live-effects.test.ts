@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectsPanel, effectsPanelAfter } from '../web/src/features/live/effects-panel.ts';
-import { effectMarksKey, effectsPanelKey, loadEffectMarks, loadEffectsPanel, saveEffectMarks, saveEffectsPanel } from '../web/src/session/effects/table-display.ts';
+import { effectMarksKey, effectsPanelKey, loadEffectMarks, loadEffectsPanel, loadCardMarks, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveRows } from '../web/src/session/effects/table-display.ts';
 import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
@@ -393,4 +393,28 @@ test('effect marks are off by default and kept per account in this browser only'
   const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
   assert.equal(loadEffectMarks('1', broken), false);
   assert.doesNotThrow(() => saveEffectMarks('1', true, broken));
+});
+
+test('battlefield rows are auto by default and kept per account', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  assert.equal(loadRows('1', storage), 'auto');
+  saveRows('1', 2, storage);
+  assert.equal(loadRows('1', storage), 2);
+  assert.equal(loadRows('2', storage), 'auto');
+  saveRows('1', 3, storage);
+  assert.equal(loadRows('1', storage), 3);
+  saveRows('1', 'auto', storage);
+  assert.equal(loadRows('1', storage), 'auto');
+});
+
+test('card marks show by default and the choice is kept per account', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  assert.equal(loadCardMarks('1', storage), true);
+  saveCardMarks('1', false, storage);
+  assert.equal(loadCardMarks('1', storage), false);
+  assert.equal(loadCardMarks('2', storage), true);
+  saveCardMarks('1', true, storage);
+  assert.equal(loadCardMarks('1', storage), true);
 });

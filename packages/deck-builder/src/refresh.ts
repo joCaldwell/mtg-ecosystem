@@ -1,4 +1,4 @@
-// Refreshing card data (spec §4.1, §4.4): the cards themselves, then what
+// Refreshing card data (contract §4.1, §4.4): the cards themselves, then what
 // each costs. One operation, because the owner means one thing by it — "make
 // the app's card data current" — whether they run the command or press the
 // button in Settings.

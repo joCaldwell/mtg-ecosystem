@@ -1,5 +1,5 @@
 import { requireDeckOwner } from "../actor.ts";
-// The deck brief (spec §6): thesis and constraints as freeform markdown,
+// The deck brief (contract §6): thesis and constraints as freeform markdown,
 // engines as structured records whose pieces are card references — so "is
 // every piece of this engine in the deck" is a check, not a judgement.
 //

@@ -5,11 +5,17 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
     };
 }
 
 mod chosen_counter_removal;
+mod source_payment;
 
 const DARK_RITUAL: &str = record!("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b");
 const SEETHING_SONG: &str = record!("64bf8929-f5f2-4d50-8667-13b1d007bcfc");
@@ -56,6 +62,32 @@ fn pass_round(game: &mut Game) {
     for _ in game.live_players() {
         Driver::pass(game);
     }
+}
+
+fn advance_round(game: &mut Game, current: u64) {
+    let mut turn = current;
+    let mut seat = 0;
+    for _ in 0..160 {
+        let decision = Driver::request(game, Q);
+        if game.turn().number != turn {
+            turn += 1;
+            seat = (seat + 1) % 4;
+            assert_eq!(game.turn().number, turn);
+        }
+        assert_eq!(game.active_player(), Some(PlayerId(seat)));
+        if turn == current + 4 && game.turn().step == TurnStep::PrecombatMain {
+            assert_eq!(decision.reason, Reason::Priority);
+            return;
+        }
+        let answer = match decision.reason {
+            Reason::Priority => decision.pass(),
+            Reason::Attackers => decision.attack(vec![]),
+            Reason::Discard => decision.pick_one(&decision.candidates[0]).unwrap(),
+            other => panic!("unexpected decision advancing round: {other:?}"),
+        };
+        game.respond(decision.player, decision.id, answer).unwrap();
+    }
+    panic!("did not reach seat zero's next main phase");
 }
 
 fn mana(game: &Game, color: Color) -> Quantity {

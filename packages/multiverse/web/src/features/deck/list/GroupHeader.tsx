@@ -19,7 +19,7 @@ export interface GroupHeaderProps {
   delta?: number;
   /** The count if everything pending were accepted. Only passed while reviewing. */
   projected?: number;
-  /** What the group costs (spec §4.4). Drawn over the rows' price column. */
+  /** What the group costs (contract §4.4). Drawn over the rows' price column. */
   cost?: GroupCost;
   /** While a filter hides rows: the copies still shown. The header then reads
    *  "2 of 14" (of the projected count while reviewing) and leaves out the

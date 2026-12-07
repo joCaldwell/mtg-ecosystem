@@ -72,7 +72,7 @@ export async function bulkEntry(type: string): Promise<BulkEntry> {
   return entry;
 }
 
-// Every printing, for pricing (spec §4.4). The file is 79 MB compressed and
+// Every printing, for pricing (contract §4.4). The file is 79 MB compressed and
 // over 600 MB as text, and one number per card is kept from it, so it is read
 // as it arrives and never written to disk.
 export async function* streamPrintings(entry: BulkEntry): AsyncGenerator<ScryfallPrinting & TokenPrinting> {
