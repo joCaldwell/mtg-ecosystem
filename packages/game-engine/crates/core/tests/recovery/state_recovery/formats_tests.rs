@@ -44,7 +44,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "aa2cd6752bead7c159f1bee97ace7dc86be963e88e968a76a88e14103712bb01",
+    "d5220ecb84753a563de654002cdcd7e2f00aa77623e3b7341916519f38ca7365",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2734,6 +2734,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(suspended_mana_replacements())
         .chain(Vec::from(repeatable_cost_shapes()))
         .chain(Vec::from(targetless_cost_shapes()))
+        .chain(Vec::from(super::kernel_control_tests::suspended_votes()))
         .map(|g| g.snapshot().unwrap())
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())

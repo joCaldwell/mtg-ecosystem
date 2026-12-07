@@ -174,3 +174,29 @@ fn a_vote_count_outside_a_vote_is_unbound() {
     let reason = reason(&raw);
     assert!(reason.contains("vote-count:unbound"), "{reason}");
 }
+
+const BRAGOS_REPRESENTATIVE: &str =
+    include_str!("../../../../tests/fixtures/cards/8877b896-8458-4828-9ff6-9e0ecc180cf7.json");
+const BALLOT_BROKER: &str =
+    include_str!("../../../../tests/fixtures/cards/e8df915f-f509-4c6c-9261-a5a16c3f06c5.json");
+const TIVIT: &str =
+    include_str!("../../../../tests/fixtures/cards/f4e0b557-4f80-4b7c-bfcc-6d4c468faf2e.json");
+
+/// CR 701.38d: an extra vote ("While voting, you get an additional vote" on
+/// Brago's Representative, "you may vote an additional time" on Ballot
+/// Broker) is refused with its located reason on the exact frozen records.
+/// Tivit, Seller of Secrets has a vote and Ballot Broker's sentence on one
+/// card; today it stops earlier, at its "for each vote" instructions. The
+/// slice that builds "for each vote" must edit this witness, and then meets
+/// Tivit's extra vote, which it must refuse or build.
+#[test]
+fn real_extra_vote_cards_refuse_with_located_reasons() {
+    let reason = |raw: &str| match compile(CURRENT, raw) {
+        CompileResult::Unsupported { reason, .. } | CompileResult::Invalid { reason, .. } => reason,
+        CompileResult::Lowered { definition } => panic!("{} lowered", definition.name),
+    };
+    let extra = "static:player-rule:additional_votes";
+    assert_eq!(reason(BRAGOS_REPRESENTATIVE), extra);
+    assert_eq!(reason(BALLOT_BROKER), extra);
+    assert_eq!(reason(TIVIT), "verb:keyword-action:forEachVote");
+}

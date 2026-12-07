@@ -1658,8 +1658,14 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 Ok(())
             }
+            // This arm serves every unscoped control amount, so it admits
+            // only a sum that reads a tally; an all-fixed sum is admitted
+            // only where the scoped arm below audits its terms.
             Amount::Sum { terms }
                 if terms.len() >= 2
+                    && terms
+                        .iter()
+                        .any(|term| matches!(term, Amount::Votes { .. }))
                     && terms.iter().all(|term| {
                         matches!(term, Amount::Votes { .. } | Amount::Fixed { .. })
                     }) =>

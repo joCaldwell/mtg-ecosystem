@@ -208,21 +208,31 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 ..
             },
         ) if txn.control_players(task, named)? == [*chooser] => Ok(()),
-        // CR 701.38a: the ballots cast and the voters left are a
-        // subsequence of the seats in turn order from the starting player.
+        // CR 701.38a: the vote is this resolution's own record between the
+        // node's words; the ballots cast and the voters left are a
+        // subsequence of the seats in turn order from the starting player,
+        // and every player still in the game is among them, so each votes.
+        // A ballot cast before its voter left stays (CR 800.4a).
         (
             Stage::Ask(AskKind::Vote { remaining, record }),
             Node::Choose {
                 chooser: ChoiceBy::Vote { starting },
-                domain: ChoiceDomain::Words { .. },
+                domain: ChoiceDomain::Words { words },
                 ..
             },
         ) => {
             let [starting] = txn.control_players(task, starting)?[..] else {
                 return Err("a vote starts with one player".into());
             };
-            let mut ordered = txn
-                .ballots(*record)?
+            let cast = txn.own_ballots(*record, words)?;
+            if vote_order(starting).any(|seat| {
+                txn.is_live(seat)
+                    && !remaining.contains(&seat)
+                    && cast.iter().all(|ballot| ballot.voter != seat)
+            }) {
+                return Err("a live seat is missing from its vote".into());
+            }
+            let mut ordered = cast
                 .iter()
                 .map(|ballot| ballot.voter)
                 .chain(remaining.iter().copied());
@@ -558,7 +568,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             .map(|ballot| (ballot.voter, ballot.choice))
             .collect();
         let mut child = task.child(0);
-        child.bindings.insert(var, Binding::Ballots(ballots));
+        child
+            .bindings
+            .insert(var, Binding::Ballots { record, ballots });
         txn.install_kernel(child);
         return Ok(());
     }
