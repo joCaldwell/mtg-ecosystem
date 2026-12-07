@@ -444,10 +444,10 @@ fn resurgence(creatures: [usize; 4], others: [usize; 4]) -> Game {
             owner: PlayerId(seat),
         };
         for _ in 0..creatures {
-            board = board.card("Grizzly Bears", seat, seat, graveyard.clone());
+            board = board.card("Grizzly Bears", seat, seat, graveyard);
         }
         for _ in 0..others {
-            board = board.card("Forest", seat, seat, graveyard.clone());
+            board = board.card("Forest", seat, seat, graveyard);
         }
     }
     let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
