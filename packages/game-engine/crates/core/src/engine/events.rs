@@ -428,10 +428,18 @@ pub struct OccurrenceResult {
     pub actual: EventFacts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counter_changes: Vec<CounterChange>,
-    /// CR 614.5, 614.16: the members a quantity replacement modified, with
-    /// their original counts and the instances applied in order.
+    /// CR 614.5, 614.16: replacement evidence, including all damage
+    /// counter applications so their results can be joined to placements.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quantities: Vec<replacement::QuantityApplication>,
+}
+
+impl OccurrenceResult {
+    pub(super) fn counter_applications(
+        &self,
+    ) -> impl Iterator<Item = &replacement::QuantityApplication> {
+        self.quantities.iter().filter(|row| row.counter.is_some())
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

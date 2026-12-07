@@ -590,6 +590,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     let mut previous_turn = turn.saturating_sub(1);
     let mut seen = BTreeSet::new();
     let mut casts = BTreeMap::new();
+    let mut counter_placements = BTreeMap::new();
     let mut carriers = BTreeSet::new();
     for record in history.records.iter() {
         if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
@@ -773,7 +774,12 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                         || record.player == controller)
                             }
                             (CounterHolder::Player { player }, None) => {
-                                valid_player(player) && *route == CounterPlacementRoute::Instruction
+                                valid_player(player)
+                                    && matches!(
+                                        route,
+                                        CounterPlacementRoute::Instruction
+                                            | CounterPlacementRoute::Damage
+                                    )
                             }
                             _ => false,
                         };
@@ -793,10 +799,24 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                             CounterPlacementRoute::Entry | CounterPlacementRoute::Instruction => {
                                 true
                             }
+                            CounterPlacementRoute::Damage => {
+                                let recipient = match change.holder {
+                                    CounterHolder::Permanent { object, .. } => {
+                                        DamageRecipient::Permanent { object }
+                                    }
+                                    CounterHolder::Player { player } => {
+                                        DamageRecipient::Player { player }
+                                    }
+                                };
+                                change.counter == recipient.damage_counter()
+                            }
                         };
                         if !valid_holder
                             || !valid_kind
-                            || change.placed_by != Some(record.player)
+                            || !change.placed_by.contains(&record.player)
+                            || !change.placed_by.is_sorted_by(|left, right| left < right)
+                            || (*route != CounterPlacementRoute::Damage
+                                && change.placed_by != [record.player])
                             || change.previous.is_negative()
                             || change.current <= change.previous
                             || change
@@ -812,7 +832,14 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         {
                             return Err(invalid());
                         }
-                        6
+                        let facts = (change, holder, route, record.turn, record.combat);
+                        let (prior, players) = counter_placements
+                            .entry(id)
+                            .or_insert_with(|| (facts, BTreeSet::new()));
+                        if *prior != facts || !players.insert(record.player) {
+                            return Err(invalid());
+                        }
+                        continue;
                     }
                     _ => return Err(invalid()),
                 };
@@ -823,6 +850,11 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
         if !valid {
             return Err(invalid());
         }
+    }
+    if counter_placements.values().any(|((change, ..), players)| {
+        !players.iter().copied().eq(change.placed_by.iter().copied())
+    }) {
+        return Err(invalid());
     }
     Ok(())
 }

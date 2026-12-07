@@ -1373,6 +1373,11 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
 /// The keyword row (CR 702): evergreen keywords with no parameters.
 fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     use KeywordAbility as K;
+    // CR 702.80c, 702.90e: either keyword works in any zone, including on
+    // an instant or another noncreature object that can deal damage.
+    if matches!(k, K::Wither | K::Infect) {
+        return true;
+    }
     let kind = if d.characteristics.subtypes == ["Vehicle"] {
         CardKind::Creature
     } else {

@@ -115,20 +115,6 @@ impl RulesTxn {
     fn landwalk_prevents_block(&self, attacker: ObjectId, keywords: &[KeywordAbility]) -> bool {
         landwalk_prevents_block(self, attacker, keywords)
     }
-
-    /// Called inside the atomic final damage commit, after all validation and
-    /// prevention. No SBA or trigger placement can occur between damage/gains.
-    /// CR 702.15e: aggregate one gain per source, distinct simultaneous sources
-    /// remain separate gains (including when a source damages several objects).
-    #[inline]
-    pub(crate) fn damage_keywords(
-        &mut self,
-        actual: &[ActualDamage],
-        source_appearances: &BTreeMap<DamageId, ObjectBefore>,
-        gain_prior: &RulesTxn,
-    ) -> Result<Vec<LifelinkGain>, String> {
-        damage_keywords(self, actual, source_appearances, gain_prior)
-    }
 }
 
 fn has_keyword<'a>(
@@ -298,84 +284,4 @@ fn landwalk_prevents_block(
                 .iter()
                 .any(|land_type| land.subtypes.iter().any(|s| s == land_type.subtype()))
     })
-}
-fn damage_keywords(
-    txn: &mut RulesTxn,
-    actual: &[ActualDamage],
-    // Assignment facts may predate control or grant changes.
-    source_appearances: &BTreeMap<DamageId, ObjectBefore>,
-    gain_prior: &RulesTxn,
-) -> Result<Vec<LifelinkGain>, String> {
-    if source_appearances.len() != actual.len() {
-        return Err("incomplete damage-time source appearances".into());
-    }
-    for damage in actual {
-        let fact = source_appearances
-            .get(&damage.id)
-            .ok_or("missing damage-time source appearance")?;
-        txn.validate_fact_identity(fact)?;
-        if fact.object != damage.source.object
-            || fact.owner != damage.source.owner
-            || fact.default_controller != damage.source.default_controller
-            || fact.zone != damage.source.zone
-            || fact.controller.0 >= 4
-            || fact.default_controller.0 >= 4
-            || fact.marked_damage.is_negative()
-            || txn
-                .state
-                .rules
-                .cards
-                .get(&fact.object.card)
-                .is_none_or(|c| c.owner != fact.owner)
-        {
-            return Err("invalid damage-time source appearance".into());
-        }
-    }
-    let mut gains: BTreeMap<(ObjectId, PlayerId), Quantity> = BTreeMap::new();
-    for d in actual {
-        if d.amount <= Quantity::zero() {
-            continue;
-        }
-        // CR 611.3a-b/702.2b,e/702.15b-c: source properties are current
-        // when damage is dealt, or latest LKI if that exact source left.
-        // Assignment-time deathtouch still separately proves the legal
-        // trample split (702.2c); it does not preserve a lost damage grant.
-        let appearance = &source_appearances[&d.id];
-        if appearance.keywords.contains(&KeywordAbility::Lifelink)
-            && txn.is_live(appearance.controller)
-        {
-            gains
-                .entry((d.source.object, appearance.controller))
-                .or_default()
-                .add(&d.amount);
-        }
-        if appearance.keywords.contains(&KeywordAbility::Deathtouch)
-            && let DamageRecipient::Permanent { object } = d.recipient
-            && txn.is_battlefield_creature(object)?
-        {
-            let o = txn
-                .rules_mut()
-                .objects
-                .get_mut(&object.card)
-                .ok_or("missing deathtouch recipient")?;
-            if o.id != object || o.zone != Zone::Battlefield {
-                return Err("stale deathtouch recipient".into());
-            }
-            o.deathtouch_damage = true;
-        }
-    }
-    let mut results = vec![];
-    for ((source, player), amount) in gains {
-        let application = gain_prior.replace_life_gain(player, Some(source), &amount);
-        let application = txn.defer_replacement(application)?;
-        let change = txn.apply_life_gain(application)?;
-        results.push(LifelinkGain {
-            source,
-            player,
-            amount: change.amount(),
-            previous: change.previous,
-            current: change.current,
-        });
-    }
-    Ok(results)
 }

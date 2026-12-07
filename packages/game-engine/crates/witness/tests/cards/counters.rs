@@ -1095,3 +1095,6 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
 
 #[path = "counter_placements.rs"]
 mod counter_placements;
+
+#[path = "wither_infect.rs"]
+mod wither_infect;

@@ -81,8 +81,10 @@ impl PendingTrigger {
 
 impl TriggerInstance<'_> {
     fn validate_binding(&self, txn: &RulesTxn) -> Result<(), String> {
-        let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. }) {
-            let source = self.source.ok_or("grouped trigger has no source")?;
+        let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. })
+            || self.witness.shared_counter_change().is_some()
+        {
+            let source = self.source.ok_or("trigger witness has no source")?;
             Some(txn.effective_trigger(source, self.face, self.ability)?)
         } else {
             None
@@ -91,6 +93,7 @@ impl TriggerInstance<'_> {
             txn,
             self.witness,
             definition.as_ref().map(|row| row.condition.pattern()),
+            self.controller,
         )
     }
 }
@@ -447,6 +450,51 @@ impl EventBinding {
         self.amounts.get(&role)
     }
 
+    fn valid_amounts(
+        &self,
+        witness: &TriggerEventWitness,
+        pattern: Option<&EventPattern>,
+        controller: PlayerId,
+    ) -> bool {
+        let (Some(change), Some(pattern)) = (witness.shared_counter_change(), pattern) else {
+            return self.amounts == witness.amount_bindings();
+        };
+        let Some(actual) = self.role_amount(EventAmountRole::Occurrence) else {
+            return false;
+        };
+        let total = change.delta();
+        // The history identifies the positive placers and the whole delta.
+        // Each represented placer contributed at least one counter. Exact
+        // shares are re-derived from the applications in accepted-input replay.
+        pattern.alternatives().any(|event| match event {
+            EventPattern::CountersPlaced {
+                counter, placer, ..
+            } if *counter == change.counter => {
+                let matched = change
+                    .placed_by
+                    .iter()
+                    .copied()
+                    .filter(|&player| {
+                        placer
+                            .as_ref()
+                            .is_none_or(|who| player_in(who, Some(player), controller))
+                    })
+                    .count();
+                let unmatched = change.placed_by.len() - matched;
+                if unmatched == 0 {
+                    return *actual == total;
+                }
+                let mut maximum = total.clone();
+                maximum.subtract(&Quantity::from(unmatched as i64));
+                matched > 0 && *actual >= Quantity::from(matched as i64) && *actual <= maximum
+            }
+            EventPattern::CounterThreshold { counter, .. } if *counter == change.counter => {
+                *actual == total
+            }
+            _ => false,
+        })
+    }
+
     /// CR 603.10a: the pre-event observer's battlefield appearance, kept
     /// by the pending or stacked trigger even after the successor moves.
     pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
@@ -540,9 +588,10 @@ impl EventBinding {
         game: &RulesTxn,
         witness: &TriggerEventWitness,
         pattern: Option<&EventPattern>,
+        controller: PlayerId,
     ) -> Result<(), String> {
         if self.players != witness.player_bindings(self.frozen_controller(witness))
-            || self.amounts != witness.amount_bindings()
+            || !self.valid_amounts(witness, pattern, controller)
             || self
                 .players
                 .values()
@@ -950,6 +999,7 @@ struct BlockPair {
 
 struct ActualTriggerContext<'a> {
     prior: &'a RulesTxn,
+    occurrence: &'a OccurrenceResult,
     members: &'a [Actual],
     all: &'a [Vec<Actual>],
     public_order: &'a [ObjectId],
@@ -958,6 +1008,17 @@ struct ActualTriggerContext<'a> {
 }
 
 impl TriggerEventWitness {
+    fn shared_counter_change(&self) -> Option<&CounterChange> {
+        match self {
+            Self::CounterChanged {
+                change,
+                ordinal: None,
+                ..
+            } if change.placed_by.len() > 1 => Some(change),
+            _ => None,
+        }
+    }
+
     fn attack_defender_key(&self) -> Option<AttackDefenderKey> {
         match self {
             Self::AttackDeclared {
@@ -1494,7 +1555,7 @@ fn counter_pattern_holds(
             placer,
             ..
         } if change.current > change.previous
-            && change.placed_by.is_some_and(|player| {
+            && change.placed_by.iter().copied().any(|player| {
                 placer
                     .as_ref()
                     .is_none_or(|who| player_in(who, Some(player), you))
