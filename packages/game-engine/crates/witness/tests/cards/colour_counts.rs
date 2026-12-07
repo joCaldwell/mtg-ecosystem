@@ -4,6 +4,10 @@
 //! A colourless spell gives none; a hybrid card has both its colours
 //! (CR 202.2d). Ramos's mana ability removes five counters once each turn.
 //! Crystal's "X is the number of colors that spell is" is the same count.
+//! Soul of Ravnica's "draw a card for each color among permanents you
+//! control", from the battlefield or exiled from the graveyard, and
+//! Luminollusk's life gain count the colours among a battlefield set as the
+//! ability resolves.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::HybridPayment;
@@ -272,20 +276,25 @@ fn crystal_deals_damage_equal_to_a_noncreature_spells_colours() {
 }
 
 const SOUL: &str = record!("eb014442-5935-4333-8078-ee4896dce653");
+const LUMINOLLUSK: &str = record!("c8bf2dce-7bcd-45cb-bf15-f53e24333a01");
 
-// Seat 0 holds cards 0-13; seat 1 holds 14-15. Card 0 is Soul of Ravnica.
+// Seat 0 holds cards 0-13 and 16-18; seat 1 holds 14-15. Card 0 is Soul
+// of Ravnica.
 const SOUL_CARD: u32 = 0;
 const KAMAHL: u32 = 3;
 const SOUL_BOLT: u32 = 5;
 const SOUL_MOUNTAIN: u32 = 6;
 const SOUL_ISLANDS: [u32; 7] = [7, 8, 9, 10, 11, 12, 13];
+const LUMINOLLUSK_CARD: u32 = 17;
+const SOUL_FOREST: u32 = 18;
 
 /// Seat 0 controls Soul of Ravnica (blue, or in its graveyard), Storm Crow
-/// (blue), Grizzly Bears (green), Kamahl, Pit Fighter (red) and Sol Ring
-/// (colourless); seat 1 controls Isamaru (white) and Typhoid Rats (black).
+/// (blue), Grizzly Bears (green), Kamahl, Pit Fighter (red), Glorious Anthem
+/// (a white enchantment) and Sol Ring (colourless), with Luminollusk in hand;
+/// seat 1 controls Isamaru (white) and Typhoid Rats (black).
 fn soul_game(soul: Zone) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [SOUL] {
+    for card in [SOUL, LUMINOLLUSK] {
         let result = mtg_witness::compile_pinned(card);
         let CompileResult::Lowered { definition } = result else {
             panic!("frozen colour-count witness did not lower: {result:?}");
@@ -315,6 +324,9 @@ fn soul_game(soul: Zone) -> Game {
     let board = board
         .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
         .permanent_or_hand("Typhoid Rats", 1, 1, false)
+        .permanent_or_hand("Glorious Anthem", 0, 0, false)
+        .permanent_or_hand("Luminollusk", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
         .libraries("Island", 6);
     Game::new(board.prepare())
 }
@@ -367,8 +379,9 @@ fn resolve_all(game: &mut Game) {
 }
 
 /// "{5}{U}{U}: Draw a card for each color among permanents you control."
-/// Two blue permanents count blue once; Sol Ring is colourless and the
-/// opponent's white and black permanents are not yours: three cards.
+/// Two blue permanents count blue once, the white enchantment counts, Sol
+/// Ring is colourless and the opponent's black permanent is not yours:
+/// four cards.
 /// A restore with the ability on the stack keeps the count.
 #[test]
 fn soul_draws_for_each_colour_among_permanents_you_control() {
@@ -379,13 +392,13 @@ fn soul_draws_for_each_colour_among_permanents_you_control() {
     assert_recoverable_pending(&game);
     game = restore_snapshot(&game, &game.snapshot().unwrap());
     resolve_all(&mut game);
-    assert_eq!(hand(&game, 0), before + 3);
+    assert_eq!(hand(&game, 0), before + 4);
     assert_eq!(hand(&game, 1), 0);
     assert_recoverable((&game).into());
 }
 
 /// CR 608.2h: the count is read as the ability resolves. Seat 0 bolts its
-/// only red permanent in response, so Soul draws two.
+/// only red permanent in response, so Soul draws three.
 #[test]
 fn soul_counts_the_colours_left_when_it_resolves() {
     let mut game = soul_game(Zone::Battlefield);
@@ -402,14 +415,14 @@ fn soul_counts_the_colours_left_when_it_resolves() {
     assert_eq!(game.state.rules.stack.len(), 2);
     resolve_all(&mut game);
     assert!(game.current(kamahl).is_err());
-    // The Bolt left the hand; two cards came in.
-    assert_eq!(hand(&game, 0), before - 1 + 2);
+    // The Bolt left the hand; three cards came in.
+    assert_eq!(hand(&game, 0), before - 1 + 3);
     assert_recoverable((&game).into());
 }
 
 /// "{5}{U}{U}, Exile this card from your graveyard: Draw a card for each
 /// color among permanents you control." Soul is exiled as a cost and is no
-/// permanent: blue, green and red remain, so three cards.
+/// permanent: blue, green, red and white remain, so four cards.
 #[test]
 fn soul_draws_from_the_graveyard_and_is_exiled() {
     let mut game = soul_game(Zone::Graveyard { owner: P0 });
@@ -418,6 +431,27 @@ fn soul_draws_from_the_graveyard_and_is_exiled() {
     let soul = Driver::object(&game, SOUL_CARD);
     assert_eq!(game.zone(soul), Some(Zone::Exile));
     resolve_all(&mut game);
-    assert_eq!(hand(&game, 0), before + 3);
+    assert_eq!(hand(&game, 0), before + 4);
+    assert_recoverable((&game).into());
+}
+
+/// "When this creature enters, you gain life equal to the number of colors
+/// among permanents you control." The count includes Luminollusk itself and
+/// a colour the board already has adds nothing: blue, green, red and white.
+#[test]
+fn luminollusk_gains_life_for_each_colour_among_your_permanents() {
+    let mut game = soul_game(Zone::Battlefield);
+    let theirs = life(&game, 1);
+    let mut expected = life(&game, 0);
+    expected.add(&Quantity::from(4));
+    Driver::cast(&mut game, CardId(LUMINOLLUSK_CARD));
+    Driver::pay(&mut game, &[SOUL_FOREST, 7, 8, 9]);
+    resolve_all(&mut game);
+    assert!(
+        game.current(Driver::object(&game, LUMINOLLUSK_CARD))
+            .is_ok()
+    );
+    assert_eq!(life(&game, 0), expected);
+    assert_eq!(life(&game, 1), theirs);
     assert_recoverable((&game).into());
 }
