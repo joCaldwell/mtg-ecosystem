@@ -595,6 +595,70 @@ fn next_turn_of(g: &mut Game, seat: PlayerId) {
     panic!("{seat:?}'s next turn not reached");
 }
 
+/// Tap Liquimetal Coating (board card `coating`) to make `target` an
+/// artifact until end of turn.
+fn coat(g: &mut Game, coating: u32, target: ObjectId) {
+    let coating = Driver::object(g, coating);
+    let d = Driver::request(g, u64::MAX);
+    let activate = d
+        .candidates
+        .iter()
+        .find(|c| {
+            matches!(c, Candidate::Action { action: Action::ActivateAbility { object, .. } }
+                if *object == coating)
+        })
+        .unwrap()
+        .clone();
+    g.respond(d.player, d.id, d.pick_one(&activate).unwrap())
+        .unwrap();
+    Driver::pick_object(g, target);
+    resolve(g, unexpected);
+}
+
+/// Liquimetal Coating (card 1) makes seat 0's The Birth of Meletis (card 0)
+/// an artifact, and Relm's Sketching (card 2) copies it: the Saga copy
+/// enters with its own lore counter (CR 714.3a) and its chapter I triggers,
+/// while the original's lore count is unchanged.
+#[test]
+fn sketching_copies_a_saga_with_its_own_lore() {
+    let mut g = game(|b| {
+        lands(
+            // Chapter I's search shuffles, so the match is seeded.
+            b.seed([7; 32])
+                .permanent_or_hand("The Birth of Meletis", 0, 0, false)
+                .permanent_or_hand("Liquimetal Coating", 0, 0, false)
+                .permanent_or_hand("Relm's Sketching", 0, 0, true),
+            "Island",
+            0,
+            4,
+        )
+    });
+    let saga = Driver::object(&g, 0);
+    let lore = |g: &Game, object: ObjectId| {
+        g.current(object)
+            .unwrap()
+            .counter_count(&mtg_contracts::kir::CounterKind::Lore)
+    };
+    let before = lore(&g, saga);
+    coat(&mut g, 1, saga);
+    // The copy's chapter I searches a library with no Plains.
+    let mut searched = 0;
+    copy(&mut g, 2, saga, &[3, 4, 5, 6], |_, d| {
+        assert_eq!(d.reason, Reason::SearchLibrary);
+        searched += 1;
+        Answer::Pick {
+            picks: vec![vec![]],
+        }
+    });
+    assert_eq!(searched, 1);
+    let token = the_token(&g);
+    assert_eq!(name(&g, token), "The Birth of Meletis");
+    assert_eq!(lore(&g, token), 1.into());
+    assert_eq!(lore(&g, saga), before);
+    checked(&g);
+    assert_recoverable((&g).into());
+}
+
 /// Seat 2 enchants its Grizzly Bears (card 1) with Setessan Training
 /// (card 0) on its turn and draws. On seat 0's next turn Liquimetal Coating
 /// (card 4) makes the Aura an artifact, so Relm's Sketching (card 5) can
@@ -635,21 +699,7 @@ fn sketching_copies_an_aura_onto_a_creature_of_its_casters() {
         assert_eq!(g.current(training).unwrap().zone, Zone::Battlefield);
         next_turn_of(&mut g, P0);
 
-        let coating = Driver::object(&g, 4);
-        let d = Driver::request(&mut g, u64::MAX);
-        let activate = d
-            .candidates
-            .iter()
-            .find(|c| {
-                matches!(c, Candidate::Action { action: Action::ActivateAbility { object, .. } }
-                    if *object == coating)
-            })
-            .unwrap()
-            .clone();
-        g.respond(d.player, d.id, d.pick_one(&activate).unwrap())
-            .unwrap();
-        Driver::pick_object(&mut g, training);
-        resolve(&mut g, unexpected);
+        coat(&mut g, 4, training);
 
         let cards = hand(&g, 0);
         let mine = Driver::object(&g, 10);
