@@ -397,6 +397,33 @@ fn prepared_damage_source_matches(
     })
 }
 
+/// CR 120.1, 615, 702.16e: an intrinsic protection row's protector, read
+/// from the facts kept as the damage was prevented, never the live object
+/// (it may have left): the recipient itself, on the battlefield then, and a
+/// permanent that could be dealt damage, by the executor's own type test
+/// (`damageable_permanent_type`). Marked damage is a mark, not a type
+/// (CR 120.6), so it is only checked for sign.
+fn kept_protector(
+    txn: &RulesTxn,
+    d: &PreparedDamage,
+    source: ObjectId,
+    protector: &ObjectBefore,
+) -> bool {
+    d.recipient == (DamageRecipient::Permanent { object: source })
+        && protector.object == source
+        && protector.zone == Zone::Battlefield
+        && RulesTxn::damageable_permanent_type(&protector.characteristics)
+        && protector.controller.0 < 4
+        && protector.default_controller.0 < 4
+        && !protector.marked_damage.is_negative()
+        && txn
+            .state
+            .rules
+            .cards
+            .get(&source.card)
+            .is_some_and(|card| card.owner == protector.owner)
+}
+
 fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String> {
     let existing_limit = txn
         .damage_limit()
@@ -568,18 +595,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 let protector = &qualification.effect_source;
                 txn.validate_fact_identity(protector)?;
                 txn.validate_source_appearance(&d, &qualification.damage_source)?;
-                if d.recipient != (DamageRecipient::Permanent { object: *source })
-                    || protector.object != *source
-                    || protector.zone != Zone::Battlefield
-                    || protector.controller.0 >= 4
-                    || protector.default_controller.0 >= 4
-                    || protector.marked_damage.is_negative()
-                    || txn
-                        .state
-                        .rules
-                        .cards
-                        .get(&source.card)
-                        .is_none_or(|card| card.owner != protector.owner)
+                if !kept_protector(txn, &d, *source, protector)
                     || !txn
                         .fact_definition(
                             protector.object,
@@ -606,19 +622,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 txn.validate_source_appearance(&d, &qualification.damage_source)?;
                 // Replay proves the already-consumed recipient and damage-time
                 // colors even when either object or its color provider left.
-                if d.recipient != (DamageRecipient::Permanent { object: *source })
-                    || protector.object != *source
-                    || protector.zone != Zone::Battlefield
-                    || !protector.characteristics.has_type(CardKind::Creature)
-                    || protector.controller.0 >= 4
-                    || protector.default_controller.0 >= 4
-                    || protector.marked_damage.is_negative()
-                    || txn
-                        .state
-                        .rules
-                        .cards
-                        .get(&source.card)
-                        .is_none_or(|card| card.owner != protector.owner)
+                if !kept_protector(txn, &d, *source, protector)
                     || !protector
                         .keywords
                         .iter()
