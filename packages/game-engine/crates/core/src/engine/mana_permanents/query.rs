@@ -563,11 +563,13 @@ fn validate_mana_condition_receipt(
         record.player != receipt.player
             || !receipt.cost_events.contains(id)
             || !match &record.fact {
+                // CR 701.21a: a sacrifice row shares its departure's actual.
                 history_query::HistoryFact::Moved {
                     from: Some(Zone::Battlefield),
                     appearance,
                     ..
-                } => {
+                }
+                | history_query::HistoryFact::Sacrificed { appearance } => {
                     (receipt.sacrificed && appearance.object == Some(receipt.source.object))
                         || receipt
                             .chosen_sacrifice

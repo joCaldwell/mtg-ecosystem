@@ -545,13 +545,17 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
         } else {
             Zone::Graveyard { owner: P0 }
         };
+        // CR 701.21a: an exile replacing the destination leaves the
+        // Treasure sacrificed.
         assert!(matches!(
             ledger_facts(&receipt.ledger, P0).as_slice(),
             [HistoryFact::Moved {
                 from: Some(Zone::Battlefield),
                 to: Some(actual),
+                appearance,
                 ..
-            }] if *actual == destination
+            }, HistoryFact::Sacrificed { appearance: sacrificed }]
+                if *actual == destination && appearance == sacrificed
         ));
         let departure = journal
             .actuals

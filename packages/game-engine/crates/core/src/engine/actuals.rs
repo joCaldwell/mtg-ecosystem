@@ -1583,6 +1583,19 @@ fn reduce_history<'a>(
                 },
             );
         }
+        // CR 701.21a: the sacrifice and its departure share one member, as
+        // trigger collection pairs them. The actor is the sacrificing player.
+        if let Some(Facet::ZoneAction(ZoneAction::Sacrifice { player })) =
+            actual.facet(FacetKind::ZoneAction)
+        {
+            let (prior, _) = actual.departure().ok_or("missing sacrifice prior")?;
+            push(
+                *player,
+                HistoryFact::Sacrificed {
+                    appearance: Box::new(prior.into()),
+                },
+            );
+        }
         if let Some(Facet::Created { creator, .. }) = actual.facet(FacetKind::Created) {
             push(*creator, HistoryFact::CreatedToken {});
         }
