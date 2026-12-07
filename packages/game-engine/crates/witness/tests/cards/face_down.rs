@@ -1,6 +1,7 @@
 //! Face-down spells and permanents: morph and megamorph (CR 702.37, 708,
 //! 116.2b). Witnesses are exact Archive current-cut records.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use mtg_contracts::kir::{Scope, StaticRule};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -1500,4 +1501,46 @@ fn an_effect_from_a_face_down_source_is_revealed_only_as_the_source_leaves_face_
         vec![vec![HERMIT_ID.to_owned()]; 4]
     );
     assert_recoverable((&game).into());
+}
+
+/// CR 708.4, 601.3: reader test, not a card witness. No pinned morph,
+/// megamorph or disguise card has a stack static of its own that permits a
+/// cast; the only one with a "this spell" static, Akroma's "can't be
+/// countered", reads the live stack spell. So Thelonite Hermit is given "you
+/// may cast this spell as though it had flash" (`unadmitted_definition`,
+/// never admitted). In seat 0's upkeep the face-up cast reads it and is
+/// offered; the face-down cast reads the face-down spell's values, which
+/// have no abilities, and is not. In the main phase both are offered.
+#[test]
+fn a_face_down_cast_proposal_reads_no_printed_stack_static() {
+    let oracle_id = lower(HERMIT).oracle_id;
+    for step in [TurnStep::Upkeep, TurnStep::PrecombatMain] {
+        let prepared = lands(
+            board()
+                .step(step)
+                .permanent_or_hand("Thelonite Hermit", 0, 0, true),
+            "Forest",
+            5,
+        )
+        .empty_libraries()
+        .prepare();
+        let prepared = unadmitted_definition(&prepared, &oracle_id, |d| {
+            d.static_abilities.push(StaticAbility {
+                functioning_zone: FunctioningZone::Stack,
+                effect: StaticEffect::rule(StaticRule::CastAsThoughFlash {
+                    affects: Scope::Source,
+                    caster: PlayerExpr::static_controller(),
+                }),
+            });
+        });
+        let mut game = Game::new(prepared);
+        let hermit = Driver::object(&game, 0);
+        let decision = Driver::request(&mut game, u64::MAX);
+        assert!(can(&decision, Action::Cast { card: hermit }), "{step:?}");
+        assert_eq!(
+            can(&decision, Action::CastFaceDown { card: hermit }),
+            step == TurnStep::PrecombatMain,
+            "{step:?}"
+        );
+    }
 }
