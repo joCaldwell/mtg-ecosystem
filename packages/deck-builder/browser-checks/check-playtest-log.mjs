@@ -31,7 +31,7 @@ const api = async (method, path = '', body) => {
 };
 let view;
 const act = async (action) => {
-  view = await api('POST', '/actions?reply=lean', { session_id: view.session.id, expected_version: view.session.version, action });
+  view = await api('POST', '/actions', { session_id: view.session.id, expected_version: view.session.version, action });
 };
 const f = () => view.session.frame;
 const typeOf = (id) => { const c = view.session.cards[f().objects[id].oracle_id]; return c.faces?.[0]?.type_line ?? c.type_line ?? ''; };

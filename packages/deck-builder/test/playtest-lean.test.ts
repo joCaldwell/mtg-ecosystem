@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.ts";
 import { expandView, predict } from "../src/playtest/change.ts";
-import { framedView } from "../src/playtest/history.ts";
 import type { LeanPlaytest } from "../src/playtest/lean.ts";
 import { changePlaytest, getPlaytest, readPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
@@ -39,11 +38,9 @@ function table(mode: "commander" | "practice" = "commander") {
   return { db, deck, other, view: startPlaytest(db, OWNER, deck, { mode }) };
 }
 
-for (const asSteps of [true, false]) test(`a lean reply expands to exactly the table a full reply sends, through every kind of change (${asSteps ? "history steps" : "whole frames, as tabs before steps hold"})`, () => {
+test("a lean reply expands to exactly the table a full reply sends, through every kind of change", () => {
   const t = table();
-  // A tab before history steps holds and expands whole frames, with the same code.
-  const shown = (v: PlaytestView) => (asSteps ? v : framedView(v) as unknown as PlaytestView);
-  let view = wire(shown(t.view));
+  let view = wire(t.view);
   const f = () => view.session.frame;
   const distinctSteps: ((v: PlaytestView) => PlaytestAction | { ui: object })[] = [
     () => ({ type: "opponents", count: 2 }),
@@ -88,8 +85,8 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
   for (const { step, verifyFull } of steps) {
     const change = step(view), input = { session_id: view.session.id, expected_version: view.session.version };
     const reply = "ui" in change
-      ? savePlaytestUi(t.db, OWNER, t.deck, { ...input, ui: change.ui }, { steps: asSteps, lean: true })
-      : changePlaytest(t.db, OWNER, t.deck, { ...input, action: change }, { steps: asSteps, lean: true });
+      ? savePlaytestUi(t.db, OWNER, t.deck, { ...input, ui: change.ui }, "lean")
+      : changePlaytest(t.db, OWNER, t.deck, { ...input, action: change }, "lean");
     const label = "ui" in change ? "ui" : change.type;
     assert.ok("playtest_lean" in reply, `${label} answers lean`);
     const sent = JSON.parse(JSON.stringify(reply.playtest_lean)) as LeanPlaytest;
@@ -97,7 +94,7 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
     const expanded = expandView(view, sent);
     if (expanded.session.past.length === 100) pastAtCap++;
     if (verifyFull) {
-      const full = canonical(shown(getPlaytest(t.db, OWNER, t.deck)!));
+      const full = canonical(getPlaytest(t.db, OWNER, t.deck)!);
       assert.equal(canonical(expanded), full, `${label} expands to the saved table`);
       assert.equal(JSON.stringify(view), before, `${label} leaves the held table alone`);
       leanBytes += JSON.stringify(sent).length;
@@ -106,31 +103,28 @@ for (const asSteps of [true, false]) test(`a lean reply expands to exactly the t
     view = wire(expanded);
   }
   assert.ok(pastAtCap >= 5, `history must reach and shift across the 100-frame cap (saw ${pastAtCap} steps at cap)`);
-  assert.ok(leanBytes * (asSteps ? 3 : 20) < fullBytes, `lean replies are a small part of whole tables (${leanBytes} of ${fullBytes})`);
+  assert.ok(leanBytes * 3 < fullBytes, `lean replies are a small part of whole tables (${leanBytes} of ${fullBytes})`);
 });
 
-test("lean reply guards, old-client full reply compatibility, and held reread", () => {
+test("lean reply guards, the in-process full view, and held reread", () => {
   const t = table();
   const held = wire(t.view);
-  const reply = changePlaytest(t.db, OWNER, t.deck, { session_id: held.session.id, expected_version: held.session.version, action: { type: "keep" } }, { steps: true, lean: true });
+  const reply = changePlaytest(t.db, OWNER, t.deck, { session_id: held.session.id, expected_version: held.session.version, action: { type: "keep" } }, "lean");
   assert.ok("playtest_lean" in reply);
   const lean = reply.playtest_lean;
   const later = wire(getPlaytest(t.db, OWNER, t.deck)!);
   assert.throws(() => expandView(later, lean), /another table/);
   assert.throws(() => expandView({ ...held, session: { ...held.session, id: "other" } }, lean), /another table/);
   assert.throws(() => expandView(held, { ...lean, frames: [{ at: 99 }] }), /lacks/);
-  // A client that never asks gets the whole table, as before.
+  // An in-process call that does not ask for a lean reply gets the saved table.
   const full = changePlaytest(t.db, OWNER, t.deck, { session_id: later.session.id, expected_version: later.session.version, action: { type: "draw", count: 1 } });
   assert.equal(full.session.version, later.session.version + 1);
   assert.ok(Array.isArray(full.session.past));
-  // Reread naming the saved table returns playtest_held; any other gets the full table (both step and whole-frame shapes).
+  // Reread naming the saved table returns playtest_held; any other gets the full table.
   const s = full.session;
   assert.deepEqual(readPlaytest(t.db, OWNER, t.deck, `${s.id}:${s.version}`), { playtest_held: { id: s.id, version: s.version } });
   for (const tag of [`${s.id}:${s.version + 1}`, `other:${s.version}`, "nonsense", null, undefined])
-    for (const steps of [true, false]) {
-      const saved = getPlaytest(t.db, OWNER, t.deck)!;
-      assert.equal(JSON.stringify(readPlaytest(t.db, OWNER, t.deck, tag, { steps })), JSON.stringify({ playtest: steps ? saved : framedView(saved) }));
-    }
+    assert.equal(JSON.stringify(readPlaytest(t.db, OWNER, t.deck, tag)), JSON.stringify({ playtest: getPlaytest(t.db, OWNER, t.deck)! }));
 });
 
 test("the browser's prediction is the table the server saves, and never touches the held table", () => {
@@ -175,31 +169,38 @@ test("the browser's prediction is the table the server saves, and never touches 
   assert.equal(JSON.stringify(held), before);
 });
 
-test("over HTTP: history steps, lean and held are opt-in, old-client full reply works, and answers compress", async () => {
+test("over HTTP: a request with no flag gets history steps and lean answers, held rereads, and answers compress", async () => {
   const t = table();
   const app = createApp(t.db, {});
   await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/decks/${t.deck}/playtest`;
   try {
     const headers = { "Content-Type": "application/json" };
-    let view = wire(t.view);
-    const act = async (query: string, action: PlaytestAction) => {
-      const r = await fetch(`${base}/actions${query}`, { method: "POST", headers,
+    const steps = (v: PlaytestView) => [...v.session.past, ...v.session.future].every((x) => !("objects" in x));
+    // A start and a read send the history as steps.
+    let view: PlaytestView = (await (await fetch(base, { method: "POST", headers,
+      body: JSON.stringify({ mode: "commander", replace: true, session_id: t.view.session.id, expected_version: t.view.session.version }) })).json()).playtest;
+    assert.equal(view.session.past.length, 0);
+    /** Two writes in a row, each expanded from the table the last one gave. */
+    const act = async (action: PlaytestAction) => {
+      const r = await fetch(`${base}/actions`, { method: "POST", headers,
         body: JSON.stringify({ session_id: view.session.id, expected_version: view.session.version, action }) });
       assert.equal(r.status, 200);
-      return r.json();
+      const reply = await r.json();
+      assert.ok("playtest_lean" in reply, `${action.type} answers lean`);
+      return (view = wire(expandView(view, reply.playtest_lean)));
     };
-    const old = await act("", { type: "keep" });
-    assert.deepEqual(Object.keys(old), ["playtest", "command"]);
-    // A tab from before history steps gets whole frames.
-    assert.ok(old.playtest.session.past[0].objects && old.playtest.session.past.length === 1);
-    view = old.playtest;
-    const lean = await act("?reply=lean", { type: "draw", count: 1 });
-    assert.ok(lean.playtest_lean);
-    view = wire(expandView(view, lean.playtest_lean));
-    const ui = await fetch(`${base}/ui?reply=lean`, { method: "PATCH", headers,
+    await act({ type: "keep" });
+    await act({ type: "draw", count: 1 });
+    const ui = await fetch(`${base}/ui`, { method: "PATCH", headers,
       body: JSON.stringify({ session_id: view.session.id, expected_version: view.session.version, ui: { selected: [] } }) });
     view = wire(expandView(view, (await ui.json()).playtest_lean));
+    const read = (await (await fetch(base)).json()).playtest as PlaytestView;
+    assert.ok(read.session.past.length === 2 && steps(read));
+    assert.equal(canonical(view), canonical(read));
+    await act({ type: "undo" });
+    assert.ok(view.session.future.length === 1 && steps(view));
+    assert.equal(canonical({ playtest: view }), canonical(await (await fetch(base)).json()));
     const held = await (await fetch(`${base}?held=${view.session.id}:${view.session.version}`)).json();
     assert.deepEqual(held, { playtest_held: { id: view.session.id, version: view.session.version } });
     // fetch accepts br and decodes it; the raw coding shows in the headers.
@@ -214,16 +215,6 @@ test("over HTTP: history steps, lean and held are opt-in, old-client full reply 
     assert.equal(plain.headers.get("content-encoding"), null);
     assert.equal(plain.headers.get("vary"), "Accept-Encoding");
     assert.equal(canonical(await plain.json()), canonical({ playtest: view }));
-    // A tab that takes history steps reads, writes and gets lean answers as steps.
-    const read = await (await fetch(`${base}?history=steps`)).json();
-    view = read.playtest;
-    assert.ok(view.session.past.length === 2 && !("objects" in view.session.past[0]!));
-    const stepped = await act("?history=steps&reply=lean", { type: "undo" });
-    view = wire(expandView(view, stepped.playtest_lean));
-    assert.equal(canonical({ playtest: view }), canonical(await (await fetch(`${base}?history=steps`)).json()));
-    assert.equal(canonical(framedView(view)), canonical((await (await fetch(base)).json()).playtest));
-    const whole = await act("?history=steps", { type: "redo" });
-    assert.equal(canonical(whole.playtest), canonical((await (await fetch(`${base}?history=steps`)).json()).playtest));
   } finally {
     await app.close();
   }

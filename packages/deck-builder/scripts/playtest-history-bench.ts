@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { parseArgs } from "node:util";
 import { openDb } from "../src/db.ts";
-import { changePlaytest, readPlaytest, startPlaytest } from "../src/playtest/service.ts";
+import { changePlaytest, getPlaytest, readPlaytest, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import type { Actor } from "../src/actor.ts";
 
@@ -31,10 +31,10 @@ const act = (action: PlaytestAction) => {
 /** One timed write as the current client sends it, its reply serialized. */
 const timed = (action: PlaytestAction) => {
   const s = view.session, t = performance.now();
-  const reply = changePlaytest(db, ROWAN, DECK, { session_id: s.id, expected_version: s.version, action }, { steps: true, lean: true });
+  const reply = changePlaytest(db, ROWAN, DECK, { session_id: s.id, expected_version: s.version, action }, "lean");
   send(reply);
   const ms = performance.now() - t;
-  view = readPlaytest(db, ROWAN, DECK, null, { steps: true }).playtest as PlaytestView;
+  view = getPlaytest(db, ROWAN, DECK)!;
   return ms;
 };
 const rowBytes = () => (db.prepare("SELECT length(CAST(payload_json AS BLOB)) AS n FROM playtest_sessions WHERE deck_id = ? AND user_id = ?")
@@ -79,17 +79,14 @@ for (let i = 0; i < Math.min(RUNS, 5); i++) {
   times["new game"]!.push(timed({ type: "new-game" }));
   timed({ type: "undo" });
 }
-// What another tab rereads: the current client asks for steps, a tab from
-// before them gets whole frames.
+// What another tab rereads.
 const brotli = (s: string) => brotliCompressSync(s, { params: { [constants.BROTLI_PARAM_QUALITY]: 5, [constants.BROTLI_PARAM_LGWIN]: 22 } }).length;
-const reread = send(readPlaytest(db, ROWAN, DECK, null, { steps: true }));
-const framed = send(readPlaytest(db, ROWAN, DECK));
+const reread = send(readPlaytest(db, ROWAN, DECK));
 console.log(JSON.stringify({
   rows: sizes,
   history: { past: view.session.past.length, future: view.session.future.length },
   ms: Object.fromEntries(Object.entries(times).map(([k, v]) => [k, Number(median(v).toFixed(1))])),
   reread: { json: Buffer.byteLength(reread), brotli: brotli(reread) },
-  reread_whole_frames: { json: Buffer.byteLength(framed), brotli: brotli(framed) },
 }, null, 2));
 db.close();
 rmSync(dir, { recursive: true, force: true });
