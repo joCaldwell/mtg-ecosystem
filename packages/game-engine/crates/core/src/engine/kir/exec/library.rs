@@ -410,7 +410,7 @@ fn entry_hosts(
         return Ok(None);
     }
     let definition = txn.copiable_definition(aura)?;
-    if txn.aura_enchants_player(definition) {
+    if RulesTxn::aura_enchants_player(definition) {
         return Ok(Some(
             txn.live_players()
                 .into_iter()
@@ -498,7 +498,7 @@ fn next_entry_question(
             let chosen = match *host {
                 AttachmentHost::Player { player } => {
                     txn.state.rules.original_seating.contains(&player)
-                        && txn.aura_enchants_player(txn.copiable_definition(*object)?)
+                        && RulesTxn::aura_enchants_player(txn.copiable_definition(*object)?)
                 }
                 AttachmentHost::Object(id) => match txn.state.rules.objects.get(&id.card) {
                     Some(current) => current.id == id && legal.contains(host),
@@ -630,7 +630,7 @@ fn valid_entry_answers(
             if !host
                 .player()
                 .is_some_and(|player| txn.state.rules.original_seating.contains(&player))
-                || !txn.aura_enchants_player(face)
+                || !RulesTxn::aura_enchants_player(face)
             {
                 return Ok(false);
             }

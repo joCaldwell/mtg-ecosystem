@@ -35,7 +35,7 @@ impl RulesTxn {
     /// player. The caller names the moment: a live Aura's copiable values, or
     /// a card's printed face.
     #[inline]
-    pub(super) fn aura_enchants_player(&self, aura: &Definition) -> bool {
+    pub(super) fn aura_enchants_player(aura: &Definition) -> bool {
         aura_enchants_player(aura)
     }
 
@@ -227,7 +227,8 @@ fn validate_aura_entry(
                     && !txn.protected_from(target, &characteristics)?
             }
             AttachmentHost::Player { player } => {
-                txn.aura_enchants_player(txn.copiable_definition(object)?) && txn.is_live(player)
+                RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
+                    && txn.is_live(player)
             }
         }
     {
@@ -319,7 +320,7 @@ fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
             if o.zone != Zone::Battlefield
                 || !txn.is_live(o.controller)
                 || !txn.state.rules.original_seating.contains(&player)
-                || !txn.aura_enchants_player(txn.copiable_definition(o.id)?)
+                || !RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
             {
                 return Err("snapshot player attachment invariant".into());
             }
@@ -549,7 +550,7 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
         let subtypes = &printed.subtypes;
         let legal = match o.attached_to {
             Some(AttachmentHost::Player { player }) => {
-                aura && txn.aura_enchants_player(txn.copiable_definition(o.id)?)
+                aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
                     && txn.is_live(player)
             }
             Some(AttachmentHost::Object(target)) => {
