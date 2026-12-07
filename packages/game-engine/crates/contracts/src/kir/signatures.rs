@@ -1086,10 +1086,19 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                             .as_ref()
                             .is_none_or(|amount| amount.as_fixed().is_some())
                 }
-                Verb::Damage { hits, .. } => hits.iter().all(|hit| hit.amount.as_fixed().is_some()),
-                Verb::GainLife { player, amount }
-                | Verb::LoseLife { player, amount }
-                | Verb::Mill { player, amount, .. } => {
+                // CR 120.3, 608.2h: a hit whose amount reads the member
+                // deals it only to that member and what they control.
+                Verb::Damage { hits, .. } => hits.iter().all(|hit| {
+                    hit.amount.as_fixed().is_some()
+                        || super::check::member_amount(var, &hit.amount)
+                            && hit.to.iter().all(|to| member_recipient(var, to))
+                }),
+                Verb::LoseLife { player, amount } => {
+                    member(player)
+                        && (amount.as_fixed().is_some()
+                            || super::check::member_amount(var, amount))
+                }
+                Verb::GainLife { player, amount } | Verb::Mill { player, amount, .. } => {
                     member(player) && amount.as_fixed().is_some()
                 }
                 _ => false,
@@ -1100,6 +1109,30 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
             .filter(|step| matches!(step, Node::Do(Verb::CreateTokens { .. })))
             .count()
             <= 1
+}
+
+/// A damage recipient that is the member bound as `var`, or the
+/// permanents that member controls.
+fn member_recipient(var: u32, to: &DamageTo) -> bool {
+    let member = PlayerExpr::Is {
+        who: Ref::BoundVar { id: var },
+    };
+    match to {
+        DamageTo::Ref {
+            who: Ref::BoundVar { id },
+        } => *id == var,
+        DamageTo::Objects {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        } => filter
+            .0
+            .iter()
+            .any(|atom| matches!(atom, Atom::ControlledBy { player } if *player == member)),
+        _ => false,
+    }
 }
 
 fn settled_player_quantity(amount: &Amount) -> bool {

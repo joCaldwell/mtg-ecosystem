@@ -121,6 +121,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn saved_member_tasks(
+        &self,
+        task: &Task,
+        members: &[PlayerId],
+    ) -> Result<Vec<Task>, String> {
+        saved_member_tasks(self, task, members)
+    }
+
+    #[inline]
     pub(super) fn chooser(
         &self,
         task: &Task,
@@ -518,6 +527,40 @@ fn player_action_members(
         }
     }
     Ok(Some(members))
+}
+
+/// CR 608.2c, 608.2h: the member tasks of a player action whose members
+/// were fixed when its amounts were read, each with the binding and seat
+/// ordinal [`player_action_members`] gave it. A member who has since left
+/// still names its own seat (CR 800.4a); any other list rejects.
+fn saved_member_tasks(
+    txn: &RulesTxn,
+    task: &Task,
+    members: &[PlayerId],
+) -> Result<Vec<Task>, String> {
+    let Some((var, players)) = txn.player_action_scope(task)? else {
+        return Err("saved members outside a player action".into());
+    };
+    let domain = txn.control_players(task, players)?;
+    let seats: Vec<PlayerId> = txn.apnap_seats().collect();
+    let mut previous = None;
+    let mut tasks = Vec::with_capacity(members.len());
+    for &player in members {
+        let ordinal = seats
+            .iter()
+            .position(|seat| *seat == player)
+            .ok_or("saved member is not a seat")?;
+        if previous.is_some_and(|previous| previous >= ordinal)
+            || !(domain.contains(&player) || !txn.is_live(player))
+        {
+            return Err("saved members differ from their player action".into());
+        }
+        previous = Some(ordinal);
+        let mut member = task.with_player(var, player)?;
+        member.iterations.push(ordinal as u32);
+        tasks.push(member);
+    }
+    Ok(tasks)
 }
 
 fn chooser(

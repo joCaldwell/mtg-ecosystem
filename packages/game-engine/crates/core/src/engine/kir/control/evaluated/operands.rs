@@ -1745,6 +1745,40 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         EvaluatedVerb::Damage => InstructionOutcome::Damage { actual: None },
         _ => InstructionOutcome::Effect { actual: None },
     };
+    // CR 608.2c, 608.2f, 608.2h: an amount that reads the player member
+    // is read for every live member, in APNAP order, before the one
+    // simultaneous life change. A member whose amount is 0 changes nothing.
+    if let Evaluated::PlayerAmount { player, amount } = operands
+        && matches!(
+            signature.verb,
+            EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife
+        )
+        && amount.as_fixed().is_none()
+        && let Some(members) = txn.player_action_members(&task)?
+    {
+        let mut changes = Vec::new();
+        for (_, member) in members {
+            let read = txn.evaluated_amount(&member, amount)?;
+            let Some(each) = RulesTxn::present_operand(quantity, read)? else {
+                continue;
+            };
+            let each = quantity_rule(quantity, each)?;
+            if each == Quantity::zero() {
+                continue;
+            }
+            if let Resolved::Present(players) = txn.evaluated_players(&member, player)? {
+                changes.extend(players.into_iter().map(|player| (player, each.clone())));
+            }
+        }
+        let result = StepResult {
+            amount: Some(Quantity::zero()),
+            ..StepResult::default()
+        };
+        if changes.is_empty() {
+            return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
+        }
+        return commit_life_changes(txn, &task, signature.verb, changes, result, block);
+    }
     let amount = match operands.amount() {
         Some(amount) => txn.evaluated_amount(&task, amount)?,
         // A whole-zone action has no quantity operand.
@@ -1753,13 +1787,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     let Some(amount) = RulesTxn::present_operand(quantity, amount)? else {
         return txn.complete_evaluated(&task, None, [empty_outcome]);
     };
-    // CR 107.1b: read a signed statistic and apply the quantity rule at use.
-    let amount = match quantity.quantity {
-        Some(QuantityDomain::NonNegative | QuantityDomain::Positive) => {
-            amount.max(Quantity::zero())
-        }
-        _ => return Err("invalid evaluated quantity policy".into()),
-    };
+    let amount = quantity_rule(quantity, amount)?;
     let Evaluated::PlayerAmount { player, .. } = operands else {
         return txn.perform_step(task, signature, &operands, amount, block, empty_outcome);
     };
@@ -1804,55 +1832,75 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         }
         Distribution::EachSequential => txn.begin_draw_sequence(task, players, amount, result),
         Distribution::EachSimultaneous => {
-            let proposed = players
+            let changes = players
                 .into_iter()
-                .map(|player| match signature.verb {
-                    EvaluatedVerb::GainLife => ProposedEvent::GainLife {
-                        player,
-                        amount: amount.clone(),
-                    },
-                    _ => ProposedEvent::LoseLife {
-                        player,
-                        amount: amount.clone(),
-                    },
-                })
-                .collect::<Vec<_>>();
-            let group = match proposed.as_slice() {
-                [only] => EventGroup::Occurrence {
-                    proposed: only.clone(),
-                },
-                _ => EventGroup::Simultaneous {
-                    occurrences: proposed,
-                },
-            };
-            let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-            let batch = txn.commit_batch(cause, group)?;
-            let mut result = result;
-            let mut outcomes = Vec::new();
-            for event in batch.occurrences {
-                result.events.push(event.id);
-                match &event.actual {
-                    EventFacts {
-                        life: Some(change), ..
-                    } => {
-                        result.players.push(change.player);
-                        result
-                            .amount
-                            .as_mut()
-                            .expect("life projection")
-                            .add(&change.amount());
-                    }
-                    EventFacts {
-                        prevented: true, ..
-                    } => {}
-                    _ => return Err("unexpected life change receipt".into()),
-                }
-                outcomes.push(InstructionOutcome::Life {
-                    actual: Some(event.actual),
-                });
-            }
-            txn.complete_evaluated(&task, Some(result), outcomes)
+                .map(|player| (player, amount.clone()))
+                .collect();
+            commit_life_changes(txn, &task, signature.verb, changes, result, block)
         }
         _ => Err("unsupported evaluated distribution".into()),
     }
+}
+
+/// CR 107.1b: read a signed statistic and apply the quantity rule at use.
+fn quantity_rule(quantity: &OperandSlot, amount: Quantity) -> Result<Quantity, String> {
+    match quantity.quantity {
+        Some(QuantityDomain::NonNegative | QuantityDomain::Positive) => {
+            Ok(amount.max(Quantity::zero()))
+        }
+        _ => Err("invalid evaluated quantity policy".into()),
+    }
+}
+
+/// CR 119.3, 608.2f: each player's life change, all in one event.
+fn commit_life_changes(
+    txn: &mut RulesTxn,
+    task: &Task,
+    verb: EvaluatedVerb,
+    changes: Vec<(PlayerId, Quantity)>,
+    result: StepResult,
+    block: u32,
+) -> Result<(), String> {
+    let proposed = changes
+        .into_iter()
+        .map(|(player, amount)| match verb {
+            EvaluatedVerb::GainLife => ProposedEvent::GainLife { player, amount },
+            _ => ProposedEvent::LoseLife { player, amount },
+        })
+        .collect::<Vec<_>>();
+    let group = match proposed.as_slice() {
+        [only] => EventGroup::Occurrence {
+            proposed: only.clone(),
+        },
+        _ => EventGroup::Simultaneous {
+            occurrences: proposed,
+        },
+    };
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    let batch = txn.commit_batch(cause, group)?;
+    let mut result = result;
+    let mut outcomes = Vec::new();
+    for event in batch.occurrences {
+        result.events.push(event.id);
+        match &event.actual {
+            EventFacts {
+                life: Some(change), ..
+            } => {
+                result.players.push(change.player);
+                result
+                    .amount
+                    .as_mut()
+                    .expect("life projection")
+                    .add(&change.amount());
+            }
+            EventFacts {
+                prevented: true, ..
+            } => {}
+            _ => return Err("unexpected life change receipt".into()),
+        }
+        outcomes.push(InstructionOutcome::Life {
+            actual: Some(event.actual),
+        });
+    }
+    txn.complete_evaluated(task, Some(result), outcomes)
 }
