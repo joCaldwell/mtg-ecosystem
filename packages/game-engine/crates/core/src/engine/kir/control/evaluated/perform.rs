@@ -490,11 +490,18 @@ pub(super) fn perform_tokens(
                 {
                     TokenCreationSpec::Copy { original }
                 }
-                // A face-down or back-face token original is
-                // unreachable: no admitted effect makes one. If one
-                // is admitted, it must copy per CR 707.8 and 708.2
-                // instead of creating nothing.
-                _ => return txn.complete_evaluated(task, None, [empty]),
+                // CR 400.7, 608.2b: an original that left, or a target
+                // that became illegal, is not copied.
+                Resolved::Present(original) if !txn.is_battlefield_object(original) => {
+                    return txn.complete_evaluated(task, None, [empty]);
+                }
+                Resolved::Absent(_) => return txn.complete_evaluated(task, None, [empty]),
+                // Any face of a present token is copied (CR 707.8a), so a
+                // present original the checker admitted is always a token
+                // its creator controls.
+                Resolved::Present(_) => {
+                    return Err("token copy original is not a token its creator controls".into());
+                }
             }
         }
         token => TokenCreationSpec::Recipe {

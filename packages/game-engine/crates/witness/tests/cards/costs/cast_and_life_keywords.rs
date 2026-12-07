@@ -24,6 +24,7 @@ const BOLT: &str = r7!("4457ed35-7c10-48c8-9776-456485fdf070");
 const COUNTER: &str = r7!("cc187110-1148-4090-bbb8-e205694a39f5");
 const ANGLER: &str = r7!("c6bb4b41-8dae-429a-b928-ae9d39c74711");
 const BEGGAR: &str = r7!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
+const WAKE_THE_REFLECTIONS: &str = r7!("211868ca-662b-4054-bf50-c9e16bb58c49");
 const COMBER: &str = r7!("8845ba0d-c2f4-49e4-b06e-54a06a8297e0");
 const LANTERN: &str = r7!("67a025eb-6e65-435c-becb-b51085175292");
 const INFANTRY: &str = r7!("389bcb9f-4e66-4704-9968-a1c1574ec2c8");
@@ -1111,7 +1112,11 @@ fn cast_synthetic_permanent_copier(game: &mut Game, original: StackId) -> Object
 }
 
 fn copy_permanent_spell_board(name: &str, raw: &str, zone: Zone) -> Board {
-    let mut catalog = fixture_catalog(&[raw, TWINCAST, COUNTER]);
+    copy_permanent_spell_board_with(name, &[raw], zone)
+}
+
+fn copy_permanent_spell_board_with(name: &str, raws: &[&str], zone: Zone) -> Board {
+    let mut catalog = fixture_catalog(&[raws, &[TWINCAST, COUNTER]].concat());
     let copier = catalog
         .definitions
         .iter_mut()
@@ -1290,11 +1295,17 @@ fn a_face_down_spell_copy_retains_its_values_after_the_original_leaves() {
 fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
     // CR 707.10g: the copy of the back-face permanent has both faces and
     // enters with the same face up as the spell it copies.
-    let mut game = game(copy_permanent_spell_board(
-        "Beloved Beggar",
-        BEGGAR,
-        Zone::Graveyard { owner: PlayerId(0) },
-    ));
+    // Wake the Reflections ({W} sorcery, "Populate.") is card 13, paid by
+    // the Plains that is card 14.
+    let mut game = game(
+        copy_permanent_spell_board_with(
+            "Beloved Beggar",
+            &[BEGGAR, WAKE_THE_REFLECTIONS],
+            Zone::Graveyard { owner: PlayerId(0) },
+        )
+        .permanent_or_hand("Wake the Reflections", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false),
+    );
     let card = Driver::object(&game, 0);
     Driver::action(&mut game, Action::CastBackFace { card });
     Driver::pay(&mut game, &[3, 4, 5, 6, 7, 8]);
@@ -1354,6 +1365,42 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
         (permanent.zone, permanent.face()),
         (Zone::Battlefield, CardFace::Back)
     );
+
+    // CR 701.36a, 707.8a: populating the back-up token creates a token with
+    // both faces that enters with its back face up.
+    let original = game.object_id(copy.card).unwrap();
+    Driver::cast(&mut game, CardId(13));
+    Driver::pay(&mut game, &[14]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    let decision = Driver::request(&mut game, 1);
+    assert_eq!(decision.reason, Reason::ResolveObjectChoice, "{decision:?}");
+    answer_candidate(&mut game, &decision, Candidate::Object { object: original });
+    settle(&mut game);
+    let populated = game
+        .state
+        .rules
+        .tokens
+        .keys()
+        .copied()
+        .find(|card| *card != copy.card)
+        .and_then(|card| game.object_id(card))
+        .expect("populate created no token");
+    assert_eq!(game.zone(populated), Some(Zone::Battlefield));
+    assert_eq!((populated.face, populated.incarnation), (CardFace::Back, 0));
+    let token = &game.state.rules.tokens[&populated.card];
+    assert_eq!(token.definition.name, "Beloved Beggar");
+    assert_eq!(
+        token.definition.face(CardFace::Back).unwrap().name,
+        "Generous Soul",
+    );
+    assert_eq!(
+        game.copiable_definition(populated).unwrap().name,
+        "Generous Soul"
+    );
+    checked(&game);
+    assert_recoverable((&game).into());
 }
 
 /// CR 702.40a: storm reads the original cast invocation. A neighboring

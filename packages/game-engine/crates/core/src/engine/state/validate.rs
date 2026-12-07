@@ -107,6 +107,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         let root = txn.definition(object.id.card)?;
         let layout = root.layout;
         let card = txn.copiable_definition(object.id)?;
+        // CR 707.8a: a token copy of a transforming permanent with its back
+        // face up enters with its back face up.
+        let copied_back = object.zone == Zone::Battlefield
+            && root.transforms()
+            && s.rules
+                .tokens
+                .get(&object.id.card)
+                .is_some_and(|token| matches!(token.spec, tokens::TokenTemplate::TokenCopy { .. }));
         // CR 702.146, 712.11-712.14, 715.3: a back face is chosen as
         // the card moves, including a permitted transformed cast.
         if object.hideaway.is_some()
@@ -114,6 +122,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 layout,
                 FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
             ) && root.transformed_cast_cost().is_none()
+                && !copied_back
             || match object.zone {
                 Zone::Stack => card.spell.is_none(),
                 Zone::Battlefield => matches!(

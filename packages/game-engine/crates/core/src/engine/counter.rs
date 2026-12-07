@@ -242,7 +242,12 @@ fn validate_counter_outcome(
                     } = token.spec
                         && stack_id == *target
                     {
-                        let (_, face) = txn.spell_copy_definition(original, original_face_down)?;
+                        let face = txn
+                            .copiable_values(CopiableView::Spell {
+                                original,
+                                face_down: original_face_down,
+                            })?
+                            .face;
                         spell = Some(ObjectId {
                             card,
                             face,
