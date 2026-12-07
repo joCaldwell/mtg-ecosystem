@@ -29,6 +29,11 @@ const MIRROR_SIGIL_SERGEANT: &str = record!("c021c808-dc58-4386-8758-68b858badbd
 /// "At the beginning of your end step, if a creature died this turn, create
 /// a tapped token that's a copy of this creature."
 const COMPY_SWARM: &str = record!("f5bd96dd-0d1f-4923-a014-6c8dcb3b2266");
+/// "Whenever you sacrifice another permanent, you may pay {3}. If you do,
+/// create a token that's a copy of this creature."
+const SORCERERS_BROOM: &str = record!("e73efb04-30ac-4484-b11b-e98f0353b9b6");
+/// "Each player sacrifices two creatures of their choice."
+const BARTER_IN_BLOOD: &str = record!("9167998d-5cac-47d7-99f2-f38122f7b8e7");
 /// Thraben Gargoyle // Stonewing Antagonizer: "{6}: Transform this
 /// creature." The back face is a flying Gargoyle Horror.
 const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
@@ -86,6 +91,8 @@ fn board() -> Board {
         IMPROVISED_ARSENAL,
         MIRROR_SIGIL_SERGEANT,
         COMPY_SWARM,
+        SORCERERS_BROOM,
+        BARTER_IN_BLOOD,
         ACT_OF_AGGRESSION,
         CLOUDSHIFT,
     ]
@@ -720,6 +727,89 @@ fn compy_swarm_makes_a_tapped_copy_only_at_its_end_step_after_a_death() {
     assert_recoverable((&g).into());
 }
 
+/// Seat 0's Sorcerer's Broom (card 0) and Grizzly Bears (card 1), its only
+/// creatures. Barter in Blood (card 2, Swamps 3-6) makes it sacrifice both
+/// at once. The Broom sees the Bears sacrificed by looking back (CR
+/// 603.10a), though it has left too, and seat 0 may pay {3} (Forests 7-9):
+/// paid, the token copies the Broom as it last existed (CR 608.2h);
+/// declined, nothing is created. No other seat controls a creature.
+#[test]
+fn broom_sacrificed_with_another_permanent_copies_itself_as_it_last_existed() {
+    for pay in [true, false] {
+        let mut g = game(|b| {
+            lands(
+                lands(
+                    b.permanent_or_hand("Sorcerer's Broom", 0, 0, false)
+                        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                        .permanent_or_hand("Barter in Blood", 0, 0, true),
+                    "Swamp",
+                    0,
+                    4,
+                ),
+                "Forest",
+                0,
+                3,
+            )
+        });
+        let broom = Driver::object(&g, 0);
+        Driver::cast(&mut g, CardId(2));
+        Driver::pay(&mut g, &[3, 4, 5, 6]);
+        let mut asked = vec![];
+        resolve(&mut g, |g, d| {
+            asked.push(d.reason.clone());
+            match d.reason {
+                Reason::ForcedSacrifice { .. } => Answer::Pick {
+                    picks: vec![vec![0, 1]],
+                },
+                Reason::OptionalEffect => d
+                    .pick_one(&Candidate::Flag {
+                        flag: if pay { Flag::Accept } else { Flag::Decline },
+                    })
+                    .unwrap(),
+                // Forests 7-9, one at a time, then finish.
+                Reason::Mana { .. } => Answer::Pay {
+                    pay: if d.candidates.is_empty() {
+                        PayAnswer::Finish {
+                            undo_on_failure: true,
+                        }
+                    } else {
+                        PayAnswer::Activate { source: 0 }
+                    },
+                },
+                Reason::SpendMana { .. } => Answer::Pay {
+                    pay: PayAnswer::Spend {
+                        unrestricted: [(Color::G, Quantity::from(3))].into(),
+                    },
+                },
+                _ => unexpected(g, d),
+            }
+        });
+        assert!(matches!(asked[0], Reason::ForcedSacrifice { .. }));
+        assert_eq!(asked[1], Reason::OptionalEffect);
+        for card in [0, 1] {
+            assert_eq!(
+                g.current(Driver::object(&g, card)).unwrap().zone,
+                Zone::Graveyard { owner: P0 }
+            );
+        }
+        if !pay {
+            assert_eq!(asked.len(), 2);
+            assert!(tokens(&g).is_empty());
+        } else {
+            let token = the_token(&g);
+            assert_eq!(name(&g, token), "Sorcerer's Broom");
+            assert_eq!(original(&g, token), broom);
+            assert_eq!(g.current(token).unwrap().controller, P0);
+            assert!((7..10).all(|land| g.current(Driver::object(&g, land)).unwrap().tapped));
+            let values = g.characteristics(token).unwrap();
+            assert_eq!(restore(&g).characteristics(token).unwrap(), values);
+        }
+        views_agree(&g);
+        checked(&g);
+        assert_recoverable((&g).into());
+    }
+}
+
 /// Each producer copies an original not proved a token, so it requires
 /// `PermanentCopyTokensV1` beside `PopulateV1`; a build without it refuses
 /// them.
@@ -730,6 +820,7 @@ fn source_copies_require_their_capability() {
         IMPROVISED_ARSENAL,
         MIRROR_SIGIL_SERGEANT,
         COMPY_SWARM,
+        SORCERERS_BROOM,
     ] {
         let definition = lowered(raw);
         assert_eq!(definition.capabilities, definition.requirements());

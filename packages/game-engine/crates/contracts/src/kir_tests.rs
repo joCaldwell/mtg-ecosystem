@@ -4174,9 +4174,9 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
 
 /// CR 111.1, 707.2, 608.2h: an activated or triggered ability that
 /// functions on the battlefield may copy its own source, read as it last
-/// existed once it has left, and needs `PermanentCopyTokensV1`. A spell, a
-/// quoted grant's grantor, a source in another zone and a trigger that
-/// looks back as its source leaves (CR 603.10a) stay refused.
+/// existed once it has left, even as a trigger that looks back (CR
+/// 603.10a), and needs `PermanentCopyTokensV1`. A spell, a quoted grant's
+/// grantor and a source in another zone stay refused.
 #[test]
 fn token_copies_of_the_source_admit_battlefield_abilities_only() {
     let copy = |context, original| {
@@ -4199,6 +4199,7 @@ fn token_copies_of_the_source_admit_battlefield_abilities_only() {
     for env in [
         ability(Context::Activated, battlefield, None),
         ability(Context::Triggered, battlefield, Some(&upkeep)),
+        ability(Context::Triggered, battlefield, Some(&dies)),
     ] {
         let node = copy(env.context, Ref::Source);
         let requirements = check(&node, &env).unwrap();
@@ -4208,15 +4209,6 @@ fn token_copies_of_the_source_admit_battlefield_abilities_only() {
         crate::kir::copy_capabilities(&[], &node, &mut copies);
         assert_eq!(copies, BTreeSet::from([Capability::PermanentCopyTokensV1]));
     }
-    assert_eq!(
-        check(
-            &copy(Context::Triggered, Ref::Source),
-            &ability(Context::Triggered, battlefield, Some(&dies))
-        ),
-        Err(KirError::Unaudited(
-            "token copy of a source read by look-back".into()
-        ))
-    );
     for (env, original, refusal) in [
         (spell(&[]), Ref::Source, "spell source as an object operand"),
         (

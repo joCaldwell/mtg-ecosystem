@@ -67,7 +67,9 @@ impl Walk<'_, '_> {
     /// target, the object an enclosing battlefield choice named, or the
     /// source of an activated or triggered ability that functions on the
     /// battlefield (CR 113.6), read as it last existed once it has left (CR
-    /// 608.2h). Which capability it needs is [`copy_original`]'s answer.
+    /// 608.2h), including a source that left as its leaves-the-battlefield
+    /// trigger looked back (CR 603.10a). Which capability it needs is
+    /// [`copy_original`]'s answer.
     fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
             Ref::BoundVar { id } => self
@@ -83,17 +85,6 @@ impl Walk<'_, '_> {
                     .get(*slot as usize)
                     .and_then(|target| copy_original(OriginalDomain::Target(target)))
             }
-            // CR 603.10a: a trigger on an object leaving the battlefield
-            // looks back, so its source may already be gone as it
-            // triggers; no reviewed card copies its source that way yet.
-            Ref::Source
-                if self
-                    .env
-                    .event
-                    .is_some_and(|event| looks_back(event.pattern())) =>
-            {
-                return unaudited("token copy of a source read by look-back");
-            }
             Ref::Source
                 if matches!(self.env.context, Context::Activated | Context::Triggered)
                     && self.env.source_zone == FunctioningZone::Battlefield =>
@@ -107,18 +98,6 @@ impl Walk<'_, '_> {
             Ok,
         )
     }
-}
-
-/// CR 603.10a: an event matched on the battlefield immediately before its
-/// object left it.
-fn looks_back(pattern: &EventPattern) -> bool {
-    pattern.alternatives().any(|event| match event {
-        EventPattern::Dies { .. }
-        | EventPattern::Sacrifices { .. }
-        | EventPattern::LeavesBattlefield { .. } => true,
-        EventPattern::Grouped { pattern, .. } => looks_back(pattern),
-        _ => false,
-    })
 }
 
 /// Where a token copy's original comes from.
