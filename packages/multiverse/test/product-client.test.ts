@@ -64,14 +64,12 @@ test("product routes preserve canonical paths, public URLs, safeNext and exact p
     const url = new URL(href(route), "http://example.invalid");
     assert.deepEqual(parseRoute(url.pathname, url.search), route);
     assert.equal(isPublicRoute(route), false);
-    // Old /play/preview bookmarks land on Play with their deck.
-    assert.deepEqual(parseRoute("/play/preview", url.search), route);
   }
-  for (const path of ["/play", "/play/preview"]) {
-    for (const id of ["", "0", "-1", "1.5", "1e2", "NaN", "9007199254740992", "4oops"]) {
-      assert.deepEqual(parseRoute(path, `?deck=${id}`), { page: "missing" });
-    }
+  for (const id of ["", "0", "-1", "1.5", "1e2", "NaN", "9007199254740992", "4oops"]) {
+    assert.deepEqual(parseRoute("/play", `?deck=${id}`), { page: "missing" });
   }
+  assert.deepEqual(parseRoute("/play/preview"), { page: "missing" });
+  assert.equal(isApplicationPath("/play/preview"), false);
   assert.deepEqual(parseRoute("/play/not-a-game"), { page: "missing" });
 
   // Existing deck, playtest and public URLs keep their identities

@@ -1,9 +1,6 @@
 // Personal credentials (§10.1, §17). Raw secrets leave this module only on create.
 import type { Database } from "./sqlite.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { DATA_DIR, withTransaction } from "./db.ts";
 import { type Actor, requireSelf, requireUi } from "./actor.ts";
 import { ServiceError } from "./errors.ts";
 
@@ -55,24 +52,4 @@ export function verifyToken(db: Database, secret: string, now = Date.now()): Act
     return { user_id: row.user_id, via: "agent", label: row.label, token_id: row.id };
   }
   return null;
-}
-
-/** Local boot: commit before renaming the existing plaintext shim credential.
- * A saved stdio file also rehydrates credentials after restoring a v10 backup. */
-export function migrateLegacyToken(db: Database, file = join(DATA_DIR, "agent-token")): void {
-  const saved = join(dirname(file), "stdio-token");
-  const source = existsSync(file) ? file : saved;
-  if (!existsSync(source)) return;
-  const secret = readFileSync(source, "utf8").trim();
-  if (!secret) throw new Error("Legacy agent-token file is empty; it was preserved");
-  withTransaction(db, () => {
-    const digest = hash(secret);
-    db.prepare(`INSERT INTO agent_tokens (user_id, label, prefix, token_hash)
-      VALUES (1, 'Migrated local token', ?, ?) ON CONFLICT(token_hash) DO NOTHING`).run(prefixOf(secret), digest);
-    const token = db.prepare("SELECT id FROM agent_tokens WHERE user_id = 1 AND token_hash = ?").get(digest) as { id: number };
-    for (const table of ["proposals", "document_edits"])
-      db.prepare(`UPDATE ${table} SET author_token_id = ? WHERE author_user_id = 1 AND author_via = 'agent' AND author_token_id IS NULL`).run(token.id);
-  });
-  chmodSync(source, 0o600);
-  if (source !== saved) renameSync(source, saved);
 }

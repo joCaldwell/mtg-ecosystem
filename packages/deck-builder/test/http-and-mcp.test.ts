@@ -150,7 +150,8 @@ test("MCP argument validation, audit rollback, prose lint, connection ordering a
     assert.throws(() => callTool({ db: d, actor: AGENT }, "rename_deck", { deck: "focus", name: "Old" }), /explicit ID/);
     now += 31 * 60_000;
     assert.equal(getFocus(d, OWNER), null);
-    assert.throws(() => setFocus(d, AGENT, draft), { status: 403 });
+    assert.throws(() => setFocus(d, AGENT, draft, [], tab("a", 9)), { status: 403 });
+    assert.throws(() => setFocus(d, OWNER, draft, [], undefined as never), /tab ID/);
   } finally { d.close(); }
 });
 

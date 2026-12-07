@@ -625,7 +625,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const reportFocus: Handler = (actor, _p, body) => {
     const before = getFocus(db, actor);
     const accepted = setFocus(db, actor, body.deck_id ?? null, Array.isArray(body.selected) ? body.selected.map(String) : [],
-      body.tab_id === undefined ? undefined : { tab_id: body.tab_id, sequence: body.sequence, claim: body.claim });
+      { tab_id: body.tab_id, sequence: body.sequence, claim: body.claim });
     const focus = getFocus(db, actor);
     // A renewal of the same deck and selection changes nothing anyone shows; only real changes refetch.
     const changed = before?.stale !== focus?.stale || before?.deck_id !== focus?.deck_id || before?.selected.join("\n") !== focus?.selected.join("\n");
@@ -652,7 +652,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     if (pathname.startsWith("/mcp") || /^\/(api|\.well-known)(\/|$)/.test(pathname)) return false;
     const file = resolve(root, pathname === "/" ? "index.html" : pathname.slice(1));
     if (!file.startsWith(root + sep)) return false;
-    const appRoute = opts.isApplicationPath?.(pathname) ?? /^\/(?:decks|play(?:\/preview)?|inbox|memories|profile|activity|settings|design|signin|consent|privacy|terms|deck\/[^/]+(?:\/(?:review|playtest))?|[du]\/[^/]+)?$/.test(pathname);
+    const appRoute = opts.isApplicationPath?.(pathname) ?? /^\/(?:decks|play|inbox|memories|profile|activity|settings|design|signin|consent|privacy|terms|deck\/[^/]+(?:\/(?:review|playtest))?|[du]\/[^/]+)?$/.test(pathname);
     const target = existsSync(file) && statSync(file).isFile() ? file :
       appRoute && !extname(pathname) ? join(root, "index.html") : null;
     if (!target || !existsSync(target)) return false;
