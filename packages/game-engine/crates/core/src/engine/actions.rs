@@ -333,7 +333,13 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
         && let Some(modal) = txn.modal_declaration(top)?
     {
         let source = txn.targeting_characteristics(top)?;
-        return txn.modal_has_selection(modal, top.controller, &source, Some(top.source_id()?));
+        return txn.modal_has_selection(
+            modal,
+            top.controller,
+            &source,
+            Some(top.source_id()?),
+            top.selected_additional_costs.as_deref().unwrap_or_default(),
+        );
     }
     let program = txn.program_for(top)?;
     let source = txn.targeting_source(
@@ -590,7 +596,7 @@ fn validate_activation(
     let source = txn.color_layer(object)?;
     if !match &ability.modal {
         // CR 700.2a: a modal ability needs one selection with legal targets.
-        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object))?,
+        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[])?,
         None => txn.has_target_domain(&ability.program, player, source.as_ref(), Some(object))?,
     } {
         return Err("no eligible ability targets".into());

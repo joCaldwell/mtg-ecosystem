@@ -697,7 +697,7 @@ fn priority_spell_with_grant(
         ));
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None)?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
     {
         return Err(RuleError::illegal(
             "no legal mode selection for this proposal",
@@ -1063,7 +1063,7 @@ fn resolution_spell_announcement(
         return Ok(None);
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None)?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
     {
         return Ok(None);
     }

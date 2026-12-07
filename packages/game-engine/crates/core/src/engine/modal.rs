@@ -23,8 +23,9 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
+        selected: &[String],
     ) -> Result<bool, String> {
-        modal_has_selection(self, modal, player, source, source_object)
+        modal_has_selection(self, modal, player, source, source_object, selected)
     }
 
     /// The printed mode declaration of this stack occurrence's spell or
@@ -126,8 +127,9 @@ fn modal_has_selection(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
+    selected: &[String],
 ) -> Result<bool, String> {
-    let evidence = mode_condition(txn, modal, player, &[])?;
+    let evidence = mode_condition(txn, modal, player, selected)?;
     legal_selections(
         txn,
         modal,

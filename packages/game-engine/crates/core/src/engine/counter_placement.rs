@@ -323,9 +323,7 @@ fn settle_counter_placement(
         .get_mut(&object.card)
         .ok_or("missing counter recipient")?;
     for (row, application) in counters.iter().zip(&placed) {
-        if application.amount > Quantity::zero() {
-            recipient.add_counters(&row.counter, &application.amount, timestamp);
-        }
+        recipient.add_counters(&row.counter, &application.amount, timestamp);
     }
     for application in placed {
         txn.record_quantity(application);

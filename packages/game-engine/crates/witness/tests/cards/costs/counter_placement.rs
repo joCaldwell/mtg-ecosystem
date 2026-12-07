@@ -1,9 +1,11 @@
 //! CR 118.11, 122.6, 601.2b/h, 602.2b, 614.16, 616.1, 701.68.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::super::planeswalker::JACE;
 use super::*;
 use mtg_contracts::kir::{CounterKind, QuantityEvent, StaticRule};
 use mtg_contracts::{QuantityModification, StaticEffect};
 use mtg_core::HistoryFact;
+use serde_json::{Value, json};
 
 const DRUID: &str =
     include_str!("../../../../../tests/fixtures/cards/cb814e16-acf7-41d5-a357-1323dcc369f3.json");
@@ -19,6 +21,8 @@ const STRIKE: &str =
     include_str!("../../../../../tests/fixtures/cards/5ea1d89c-8650-4373-9835-e369587020ef.json");
 const HEX: &str =
     include_str!("../../../../../tests/fixtures/cards/eda16b31-33db-4ad2-901a-80fbe6273733.json");
+const TWINCAST: &str =
+    include_str!("../../../../../tests/fixtures/cards/8f878efc-850f-43d2-a6fe-5ea8d1dd5afb.json");
 const VIZIER: &str =
     include_str!("../../../../../tests/fixtures/cards/79770e65-740a-44c7-bea2-a24e6a722c22.json");
 const BOLT: &str =
@@ -27,6 +31,8 @@ const SEASON: &str =
     include_str!("../../../../../tests/fixtures/cards/01546b7d-a233-4176-8843-d732074dc5b6.json");
 const SNUFFERS: &str =
     include_str!("../../../../../tests/fixtures/cards/cdd227fc-0809-45d6-bed0-e85c0c0b6c94.json");
+const ELDER: &str =
+    include_str!("../../../../../tests/fixtures/cards/3d794629-9014-460a-8d3b-785eadc1cdb5.json");
 
 fn activate(g: &mut Game, source: ObjectId, index: u32) {
     Driver::action(
@@ -88,7 +94,27 @@ fn chosen(g: &mut Game, card: u32, amount: i64) {
 
 fn order(g: &mut Game) {
     let d = expect(g, 0, Reason::OrderCosts);
+    reject_forged_snapshot(g, |state| {
+        let frame = &mut state["frame"];
+        assert!(frame["order"]["order"].is_null());
+        frame["order"]["order"] = json!([0, 0]);
+    });
     answer_candidate(g, &d, d.candidates[0].clone());
+}
+
+fn reject_forged_snapshot(g: &Game, mutate: impl FnOnce(&mut Value)) {
+    let mut snapshot: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let mut state = serde_json::to_value(&snapshot.state).unwrap();
+    mutate(&mut state);
+    snapshot.state = serde_json::from_value(state).unwrap();
+    snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
+    assert!(
+        Game::restore(
+            g.prepared.as_ref().clone(),
+            &mtg_contracts::canonical(&snapshot).unwrap()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -96,6 +122,7 @@ fn druid_pays_at_zero_and_untaps_with_vizier() {
     let mut g = Game::with_trace(
         board(&[(DRUID, None), (VIZIER, None)])
             .permanent_or_hand("Devoted Druid", 0, 0, false)
+            .permanent_or_hand("Vizier of Remedies", 0, 0, false)
             .permanent_or_hand("Vizier of Remedies", 0, 0, false)
             .libraries("Forest", 2)
             .prepare(),
@@ -118,6 +145,7 @@ fn druid_pays_at_zero_and_untaps_with_vizier() {
     assert!(cost.counter_changes.is_empty());
     assert_eq!(cost.quantities[0].original, 1.into());
     assert_eq!(cost.quantities[0].amount, 0.into());
+    assert_eq!(cost.quantities[0].applied.len(), 1);
     settle(&mut g);
     let druid = g.current(druid).unwrap();
     assert_eq!(druid.zone, Zone::Battlefield);
@@ -187,6 +215,16 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
     );
     assert_eq!(life(&g, 0), plus(&before, -1));
     assert_eq!(hand_size(&g, 0), 1);
+    reject_forged_snapshot(&g, |state| {
+        let row = state["history"]["records"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["fact"]["route"] == "cost")
+            .unwrap();
+        assert_eq!(row["fact"]["change"]["holder"]["object"], json!(quill));
+        row["fact"]["change"]["holder"]["object"] = json!(Driver::object(&g, 1));
+    });
     activate(&mut g, quill, 1);
     Driver::pay(&mut g, &[3, 4]);
     settle(&mut g);
@@ -195,24 +233,43 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
 
 #[test]
 fn activated_cost_binds_a_controlled_creature_after_targets_and_mana() {
-    for (name, raw, ability, land, mana) in [
-        ("Hatchet Bully", BULLY, 0, "Mountain", &[4, 5, 6][..]),
-        ("Wandering Mage", MAGE, 2, "Swamp", &[4][..]),
+    for (name, raw, ability, land, mana, target_walker) in [
+        ("Hatchet Bully", BULLY, 0, "Mountain", &[4, 5, 6][..], false),
+        ("Wandering Mage", MAGE, 2, "Swamp", &[4][..], false),
+        ("Wandering Mage", MAGE, 2, "Swamp", &[4][..], true),
     ] {
-        let b = board(&[(raw, None)])
+        let b = board(&[(raw, None), (JACE, None)])
             .permanent_or_hand(name, 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
             .permanent_or_hand("Forest", 0, 0, false);
         let b = (0..mana.len()).fold(b, |b, _| b.permanent_or_hand(land, 0, 0, false));
+        let walker_card = 4 + mana.len() as u32;
+        let bolt_card = walker_card + 1;
+        let bolt_land = bolt_card + 1;
+        let b = b
+            .permanent_or_hand("Jace Beleren", 1, 1, false)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false);
         let mut g = Game::new(b.libraries("Forest", 2).prepare());
         let source = Driver::object(&g, 0);
         let elves = Driver::object(&g, 1);
         let other = Driver::object(&g, 2);
+        let walker = Driver::object(&g, walker_card);
+        let player = PlayerId(1);
         activate(&mut g, source, ability);
         let d = Driver::request(&mut g, u64::MAX);
-        let target = TargetEntity::Player {
-            player: PlayerId(1),
+        if name == "Wandering Mage" {
+            assert!(d.index(&Candidate::Player { player }).is_some());
+            assert!(d.index(&Candidate::Object { object: walker }).is_some());
+            for object in [source, elves, other] {
+                assert!(d.index(&Candidate::Object { object }).is_none());
+            }
+        }
+        let target = if target_walker {
+            TargetEntity::Object { object: walker }
+        } else {
+            TargetEntity::Player { player }
         };
         g.respond(d.player, d.id, d.entity_targets(vec![target]))
             .unwrap();
@@ -226,6 +283,26 @@ fn activated_cost_binds_a_controlled_creature_after_targets_and_mana() {
             placements(&g, elves, &CounterKind::MinusOneMinusOne),
             [(1.into(), Some(PlayerId(0)), "cost".into())]
         );
+        if name == "Wandering Mage" {
+            let mut expected_life = g.state.rules.players[1].life.clone();
+            let mut expected_loyalty = g.current(walker).unwrap().loyalty_counters.clone();
+            if target_walker {
+                expected_loyalty.subtract(&1.into());
+            } else {
+                expected_life.subtract(&1.into());
+            }
+            Driver::cast(&mut g, CardId(bolt_card));
+            let d = Driver::request(&mut g, u64::MAX);
+            g.respond(d.player, d.id, d.entity_targets(vec![target]))
+                .unwrap();
+            Driver::pay(&mut g, &[bolt_land]);
+            settle(&mut g);
+            assert_eq!(g.state.rules.players[1].life, expected_life);
+            assert_eq!(
+                g.current(walker).unwrap().loyalty_counters,
+                expected_loyalty
+            );
+        }
     }
 }
 
@@ -383,6 +460,66 @@ fn if_the_cost_was_paid_reads_the_committed_cast_when_placement_is_zero() {
 }
 
 #[test]
+fn a_copy_reads_the_originals_counter_cost_payment() {
+    let mut g = Game::with_trace(
+        board(&[(HEX, None), (VIZIER, None), (TWINCAST, None)])
+            .permanent_or_hand("Requiting Hex", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Vizier of Remedies", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Twincast", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .libraries("Forest", 2)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    let original_target = Driver::object(&g, 3);
+    let copy_target = Driver::object(&g, 7);
+    let before = life(&g, 0);
+    Driver::cast(&mut g, CardId(0));
+    announce(&mut g, true);
+    Driver::pick_object(&mut g, original_target);
+    Driver::pay(&mut g, &[1]);
+    chosen(&mut g, 2, 1);
+    expect(&mut g, 0, Reason::Priority);
+    let original = g.state.rules.stack.last().unwrap().id;
+
+    Driver::cast(&mut g, CardId(4));
+    let target = Driver::request(&mut g, 1);
+    answer_candidate(&mut g, &target, Candidate::Stack { stack: original });
+    Driver::pay(&mut g, &[5, 6]);
+    for _ in 0..g.live_players().len() {
+        Driver::pass(&mut g);
+    }
+    let retarget = expect(&mut g, 0, Reason::ResolveEntityChoice);
+    answer_candidate(
+        &mut g,
+        &retarget,
+        Candidate::Object {
+            object: copy_target,
+        },
+    );
+    expect(&mut g, 0, Reason::Priority);
+    let copy = g.state.rules.stack.last().unwrap();
+    assert_ne!(copy.id, original);
+    assert!(copy.paid.is_none());
+    settle(&mut g);
+    assert_eq!(life(&g, 0), plus(&before, 4));
+    for card in [3, 7] {
+        assert_eq!(zone(&g, card), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    }
+    assert_eq!(
+        g.trace()
+            .occurrences()
+            .filter(|row| matches!(row.proposed, ProposedEvent::PayCounterCost { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn strike_offers_the_legal_unpaid_mode_when_no_creature_can_pay() {
     let mut g = Game::new(
         board(&[(STRIKE, None)])
@@ -414,23 +551,78 @@ fn restore_rejects_the_paid_mode_with_a_forged_optional_intent() {
     strike_announce(&mut g, 3, &[3]);
     let d = Driver::request(&mut g, u64::MAX);
     assert!(matches!(d.reason, Reason::ChosenObjectCost { .. }));
-    for forged in [serde_json::json!([]), serde_json::json!(["foreign-cost"])] {
-        let mut snapshot: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-        let stack = snapshot.state.rules.stack.last_mut().unwrap();
-        let mut entry = serde_json::to_value(&*stack).unwrap();
-        entry["selected_additional_costs"] = forged;
-        *stack = serde_json::from_value(entry).unwrap();
-        snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
-        assert!(
-            Game::restore(
-                g.prepared.as_ref().clone(),
-                &mtg_contracts::canonical(&snapshot).unwrap()
-            )
-            .is_err()
-        );
+    for forged in [json!([]), json!(["foreign-cost"])] {
+        reject_forged_snapshot(&g, |state| {
+            let stack = state["stack"].as_array_mut().unwrap().last_mut().unwrap();
+            assert!(stack["selected_additional_costs"].is_array());
+            stack["selected_additional_costs"] = forged;
+        });
     }
     chosen(&mut g, 4, 2);
     settle(&mut g);
+}
+
+#[test]
+fn losing_the_last_counter_cost_recipient_reverses_the_cast_and_mana() {
+    let mut g = Game::new(
+        board(&[(STRIKE, None)])
+            .permanent_or_hand("Pyrrhic Strike", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Llanowar Elves", 2, 0, false)
+            .libraries("Forest", 2)
+            .prepare(),
+    );
+    let elves = Driver::object(&g, 6);
+    Driver::cast(&mut g, CardId(0));
+    announce(&mut g, true);
+    strike_announce(&mut g, 3, &[3]);
+    let offer = expect(
+        &mut g,
+        0,
+        Reason::ChosenObjectCost {
+            action: CostChoiceAction::PlaceCounters {
+                counter: CounterKind::MinusOneMinusOne,
+                amount: 2.into(),
+            },
+        },
+    );
+    assert_eq!(offer.candidates, [Candidate::Object { object: elves }]);
+    g.concede(PlayerId(2)).unwrap();
+    expect(&mut g, 0, Reason::Priority);
+    assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+    assert!(g.state.rules.stack.is_empty());
+    assert!(g.state.rules.players[0].mana.is_empty());
+    for card in 1..=3 {
+        assert!(!g.current(Driver::object(&g, card)).unwrap().tapped);
+    }
+    assert_recoverable((&g).into());
+}
+
+#[test]
+fn losing_the_both_mode_target_during_announcement_reverses_the_paid_intent() {
+    let mut g = Game::new(
+        board(&[(STRIKE, None)])
+            .permanent_or_hand("Pyrrhic Strike", 0, 0, true)
+            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 2, 2, false)
+            .libraries("Forest", 2)
+            .prepare(),
+    );
+    Driver::cast(&mut g, CardId(0));
+    announce(&mut g, true);
+    let modes = expect(&mut g, 0, Reason::ChooseModes);
+    assert!(matches!(
+        modes.candidates.as_slice(),
+        [Candidate::Modes { mask: 3, .. }]
+    ));
+    g.concede(PlayerId(2)).unwrap();
+    expect(&mut g, 0, Reason::Priority);
+    assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+    assert_recoverable((&g).into());
 }
 
 #[test]
@@ -545,6 +737,28 @@ fn a_resolving_multi_recipient_placement_can_end_at_zero_for_some_creatures() {
         placements(&g, Driver::object(&g, 7), &CounterKind::MinusOneMinusOne).len(),
         1
     );
+}
+
+#[test]
+fn a_counter_on_entry_replaced_to_zero_leaves_no_counter_stack() {
+    let mut g = Game::new(
+        board(&[(ELDER, None), (VIZIER, None)])
+            .permanent_or_hand("Wickerbough Elder", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Vizier of Remedies", 0, 0, false)
+            .libraries("Forest", 2)
+            .prepare(),
+    );
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    settle(&mut g);
+    let elder = Driver::object(&g, 0);
+    assert_eq!(g.current(elder).unwrap().zone, Zone::Battlefield);
+    assert!(g.current(elder).unwrap().counters.is_empty());
+    assert!(placements(&g, elder, &CounterKind::MinusOneMinusOne).is_empty());
 }
 
 #[test]
