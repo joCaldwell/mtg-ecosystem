@@ -1106,6 +1106,8 @@ fn settle_damage_placements(
                     counter: CounterKind::MinusOneMinusOne,
                     amount: group.amount,
                 };
+                // CR 120.4c, 614.16: damage itself produces the placement.
+                // A replacement can then make effect-only rules eligible.
                 let application =
                     prior.counter_placement_application(object, &counter, false, Some(source));
                 let application = txn.defer_replacement(application)?;

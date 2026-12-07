@@ -586,6 +586,43 @@ fn collect_trigger_witness_staged(
                         observers,
                         &after,
                     )?;
+                    if let EventPattern::CountersPlaced {
+                        placer: Some(placer),
+                        ..
+                    } = pattern
+                        && let Some(change) = matched_witness.shared_counter_change()
+                        && let CounterHolder::Permanent { object: holder, .. } = change.holder
+                    {
+                        let occurrence = before
+                            .as_ref()
+                            .ok_or("missing counter occurrence")?
+                            .occurrence;
+                        let damage = occurrence
+                            .actual
+                            .damage
+                            .as_ref()
+                            .ok_or("missing shared damage placement")?;
+                        // CR 603.2, 608.2h: "that many" on a qualified
+                        // placement is the amount put by the matching players.
+                        // The commit authenticated this join and its whole delta.
+                        let mut amount = Quantity::zero();
+                        for (placement, application) in damage
+                            .placements
+                            .iter()
+                            .zip(occurrence.counter_applications())
+                        {
+                            if application.holder == Some(holder)
+                                && application.counter.as_ref() == Some(&change.counter)
+                                && player_in(placer, Some(placement.placer), you)
+                            {
+                                amount.add(&application.amount);
+                            }
+                        }
+                        if amount <= Quantity::zero() {
+                            return Err("matching counter placement has no amount".into());
+                        }
+                        binding.amounts.insert(EventAmountRole::Occurrence, amount);
+                    }
                     let condition = choices::match_condition(definition)?;
                     let match_condition = condition
                         .as_ref()

@@ -21,6 +21,7 @@ const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const HAPATRA: &str = record!("a8ddea1c-8d80-49c1-a5b4-630d5e51d66e");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const SCRAPPER: &str = record!("508c673c-2b11-4b7d-8f4b-ff3a364eb4fe");
+const NEST: &str = record!("1f21cf59-6390-44b4-ab2e-ef290dfd8c85");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -315,39 +316,45 @@ fn glistener_elf_places_the_tenth_poison_counter_on_each_opponent() {
     );
 }
 
+fn redirect_board(watchers: &[&str]) -> Board {
+    let mut records = vec![FLENSERMITE, RAM_GANG, PARIAH, OX];
+    records.extend_from_slice(watchers);
+    damage_board(&records)
+        .permanent_or_hand("Flensermite", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Yoked Ox", 0, 0, false)
+        .permanent_or_hand("Boggart Ram-Gang", 1, 1, false)
+        .permanent_or_hand("Pariah", 1, 1, true)
+        .permanent_or_hand("Plains", 1, 1, false)
+        .permanent_or_hand("Plains", 1, 1, false)
+        .permanent_or_hand("Plains", 1, 1, false)
+}
+
+fn redirected_hits(game: &mut Game) -> (ObjectId, OccurrenceResult) {
+    let [flenser, ordinary, holder, ram] = [0, 1, 2, 3].map(|id| Driver::object(game, id));
+    main_of(game, P1);
+    cast_at(game, 4, TargetEntity::Object { object: holder }, &[5, 6, 7]);
+    settle(game);
+    main_of(game, P0);
+    let receipt = damage_receipt(
+        game,
+        &[(flenser, P1), (ordinary, P1), (holder, P1)],
+        &[(ram, holder)],
+    );
+    (holder, receipt)
+}
+
 #[test]
 fn redirect_joins_multiple_placers_and_ordinary_marks_on_one_creature() {
     for vizier in [false, true] {
-        let mut scenario = damage_board(&[FLENSERMITE, RAM_GANG, PARIAH, HAPATRA, VIZIER, OX])
-            .permanent_or_hand("Flensermite", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Yoked Ox", 0, 0, false)
-            .permanent_or_hand("Boggart Ram-Gang", 1, 1, false)
-            .permanent_or_hand("Pariah", 1, 1, true)
-            .permanent_or_hand("Plains", 1, 1, false)
-            .permanent_or_hand("Plains", 1, 1, false)
-            .permanent_or_hand("Plains", 1, 1, false)
+        let mut scenario = redirect_board(&[HAPATRA, VIZIER])
             .permanent_or_hand("Hapatra, Vizier of Poisons", 0, 0, false)
             .permanent_or_hand("Hapatra, Vizier of Poisons", 1, 1, false);
         if vizier {
             scenario = scenario.permanent_or_hand("Vizier of Remedies", 0, 0, false);
         }
         let mut game = Game::new(scenario.libraries("Forest", 3).prepare());
-        let [flenser, ordinary, holder, ram] = [0, 1, 2, 3].map(|id| Driver::object(&game, id));
-        main_of(&mut game, P1);
-        cast_at(
-            &mut game,
-            4,
-            TargetEntity::Object { object: holder },
-            &[5, 6, 7],
-        );
-        settle(&mut game);
-        main_of(&mut game, P0);
-        let receipt = damage_receipt(
-            &mut game,
-            &[(flenser, P1), (ordinary, P1), (holder, P1)],
-            &[(ram, holder)],
-        );
+        let (holder, receipt) = redirected_hits(&mut game);
         assert_eq!(game.current(holder).unwrap().marked_damage, 2.into());
         assert_eq!(minus(&game, holder), (if vizier { 2 } else { 4 }).into());
         assert_eq!(game.state.rules.players[1].life, 40.into());
@@ -396,6 +403,60 @@ fn redirect_joins_multiple_placers_and_ordinary_marks_on_one_creature() {
         );
         assert_recoverable((&game).into());
     }
+}
+
+#[test]
+fn nest_of_scarabs_binds_only_its_controllers_damage_counter_share() {
+    let mut game = Game::new(
+        redirect_board(&[NEST])
+            .permanent_or_hand("Nest of Scarabs", 0, 0, false)
+            .permanent_or_hand("Nest of Scarabs", 1, 1, false)
+            .libraries("Forest", 3)
+            .prepare(),
+    );
+    let (holder, receipt) = redirected_hits(&mut game);
+    assert_eq!(minus(&game, holder), 4.into());
+    let placement = receipt
+        .counter_changes
+        .iter()
+        .find(|row| row.counter == MINUS)
+        .unwrap();
+    assert_eq!(placement.placed_by, [P0, P1]);
+    assert_recoverable((&game).into());
+
+    // A smaller positive share fits the saved member's aggregate delta.
+    // The accepted-input replay still proves the exact amount for this seat.
+    let mut forged: Snapshot = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let mut state = serde_json::to_value(&forged.state).unwrap();
+    let rows = state["pending_triggers"].as_array_mut().unwrap();
+    let seat_one = rows
+        .iter_mut()
+        .find(|row| row["controller"] == json!(P1))
+        .unwrap();
+    let amount = &mut seat_one["binding"]["amounts"]["occurrence"];
+    assert_eq!(*amount, json!(Quantity::from(3)));
+    *amount = json!(Quantity::from(1));
+    seat_one["order_reads"]["amount"]["value"] = amount.clone();
+    forged.state = serde_json::from_value(state).unwrap();
+    forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+    let raw = mtg_contracts::canonical(&forged).unwrap();
+    let err = Game::restore(game.prepared.as_ref().clone(), &raw)
+        .err()
+        .unwrap();
+    assert!(err.contains("snapshot is not reachable"), "{err}");
+
+    let [first, second] = [8, 9].map(|id| Driver::object(&game, id));
+    settle(&mut game);
+    let mut insects: Vec<_> = game
+        .trace()
+        .occurrences()
+        .filter_map(|row| match row.proposed {
+            ProposedEvent::CreateTokens { source, count, .. } => Some((source, count)),
+            _ => None,
+        })
+        .collect();
+    insects.sort_unstable();
+    assert_eq!(insects, [(first, 1), (second, 3)]);
 }
 
 fn counter_order(

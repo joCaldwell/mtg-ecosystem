@@ -605,10 +605,7 @@ fn committed_damage_placements(
     damage: &DamageSettlement,
 ) -> Result<BTreeMap<DamageRecipient, DamageCounterTotal>, String> {
     let hits: BTreeMap<_, _> = damage.hits.iter().map(|hit| (hit.id, hit)).collect();
-    let mut applications = occurrence
-        .quantities
-        .iter()
-        .filter(|row| row.counter.is_some());
+    let mut applications = occurrence.counter_applications();
     let mut placed_hits = BTreeSet::new();
     let mut sources = BTreeSet::new();
     let mut placements = BTreeMap::<_, DamageCounterTotal>::new();
