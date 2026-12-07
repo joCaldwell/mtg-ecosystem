@@ -61,6 +61,7 @@ impl PendingTrigger {
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness: &self.witness,
+            binding: &self.binding,
         }
     }
     fn source_id(&self) -> Result<ObjectId, String> {
@@ -426,6 +427,18 @@ impl EventBinding {
 
     pub(super) fn role_amount(&self, role: EventAmountRole) -> Option<&Quantity> {
         self.amounts.get(&role)
+    }
+
+    /// CR 603.10a: the pre-event observer's battlefield appearance, kept
+    /// by the pending or stacked trigger even after the successor moves.
+    pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
+        let facts = self.objects.get(&role)?.facts.as_ref();
+        (matches!(
+            role,
+            EventObjectRole::Died | EventObjectRole::LeftBattlefield
+        ) && facts.zone == Zone::Battlefield
+            && facts.phased_out.is_none())
+        .then_some(facts)
     }
 
     /// CR 608.2h: information refers to the object in its expected zone,

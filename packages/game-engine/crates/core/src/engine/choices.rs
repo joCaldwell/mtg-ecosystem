@@ -50,6 +50,7 @@ pub(super) struct TriggerInstance<'a> {
     pub controller: PlayerId,
     pub source_facts: Option<&'a ObjectBefore>,
     pub witness: &'a TriggerEventWitness,
+    pub binding: &'a triggers::EventBinding,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +280,7 @@ fn trigger_ctx<'a>(
             .source_facts
             .ok_or("missing trigger source facts")?,
         witness: instance.witness,
+        binding: instance.binding,
         stage,
     }))
 }

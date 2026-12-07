@@ -1382,10 +1382,26 @@ pub(super) fn intervening(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         condition::public_set(filter, &you, controller, || reject("counted_set"))
     };
-    // CR 603.4, 608.2h: the trigger reader has the source's current or
-    // last-known battlefield facts. An event object needs its own binding.
+    // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
+    // source. Past tense can read the accounted object's departure facts.
     let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
-        if previous || !crate::references::names_source(what) {
+        if previous {
+            use crate::resolution::{RefEntry, ResolvedRef, object_role};
+            let Some(crate::references::Resolved {
+                entry: RefEntry::Ref(entry),
+            }) = crate::references::object(what)
+            else {
+                return Err(reject("is_filter:event_object"));
+            };
+            if entry.scope.is_none()
+                && let ResolvedRef::EventObject(event) = *entry.r#ref
+                && let Some(role) = object_role(&event.role)
+            {
+                return Ok(kir::Ref::EventObject { role });
+            }
+            return Err(reject("is_filter:event_object"));
+        }
+        if !crate::references::names_source(what) {
             return Err(reject("is_filter"));
         }
         if pattern.functioning_zone() != Some(mtg_contracts::FunctioningZone::Battlefield) {
@@ -1398,6 +1414,15 @@ pub(super) fn intervening(
             && let Some(cond) = leaf(path, clause)?
         {
             return Ok(Some(cond));
+        }
+        // CR 108.2, 111.1: the card-filter lowerer assumes a card. A
+        // departing permanent can also be a token, so it cannot use that
+        // lowerer to test whether it was a card.
+        if let ast::Condition::IsFilter(is) = clause
+            && is.time.is_some()
+            && is.filter.cls == Some(ast::ObjectFilterCls::Card)
+        {
+            return Err(reject("is_filter:departure_card"));
         }
         // CR 603.4, 608.2h: a negative source type test needs the source's
         // facts. Keep the negation inside the object predicate.
