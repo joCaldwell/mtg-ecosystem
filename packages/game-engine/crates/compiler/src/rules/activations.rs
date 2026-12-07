@@ -122,8 +122,8 @@ pub(crate) fn lower_remove_counter_cost(
         ast::Amount::Chosen(chosen) if chosen.maximum.is_some() => {
             return Err(operand("amount", "chosen_counter_removal_maximum"));
         }
-        ast::Amount::Chosen(chosen) if chosen.minimum == 0 => CounterCostAmount::Chosen {
-            minimum: Quantity::zero(),
+        ast::Amount::Chosen(chosen) if chosen.minimum >= 0 => CounterCostAmount::Chosen {
+            minimum: chosen.minimum.into(),
         },
         ast::Amount::Chosen(_) => {
             return Err(operand("amount", "chosen_counter_removal_minimum"));

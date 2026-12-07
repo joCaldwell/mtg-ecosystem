@@ -756,12 +756,14 @@ fn chosen_counter_removal_binds_only_an_activated_cost_amount() {
             amount: crate::CounterCostAmount::Chosen { minimum },
         },
     };
-    let cost = crate::ActivationCost(vec![chosen(0.into())]);
-    assert!(cost.validate_terms(crate::FunctioningZone::Battlefield, false));
-    assert!(!cost.validate_terms(crate::FunctioningZone::Battlefield, true));
-    assert!(!cost.validate_terms(crate::FunctioningZone::Hand, false));
+    let [zero, one] = [0, 1].map(|minimum| crate::ActivationCost(vec![chosen(minimum.into())]));
+    for cost in [&zero, &one] {
+        assert!(cost.validate_terms(crate::FunctioningZone::Battlefield, false));
+        assert!(!cost.validate_terms(crate::FunctioningZone::Battlefield, true));
+        assert!(!cost.validate_terms(crate::FunctioningZone::Hand, false));
+    }
     for terms in [
-        vec![chosen(1.into())],
+        vec![chosen((-1).into())],
         vec![chosen(0.into()), chosen(0.into())],
     ] {
         assert!(
@@ -815,7 +817,7 @@ fn chosen_counter_removal_binds_only_an_activated_cost_amount() {
         assert!(check(&read_wrong_role, &env).is_err());
     }
     let payment = ResolutionCost::RemoveSourceCounters {
-        cost: cost.removed_counters().unwrap().clone(),
+        cost: zero.removed_counters().unwrap().clone(),
     };
     let pass = Box::new(gain(you.clone(), Amount::fixed(1)));
     for node in [
