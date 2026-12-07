@@ -14,18 +14,18 @@ pub(super) fn lower(
             &format!("{}:actor", action.as_str()),
         ));
     }
-    use ast::EffectVariant52Action as Action;
-    // CR 608.2c: "investigate twice" performs the action once per printed
-    // count, each its own performance: a sequence of that many separate
-    // lowerings, so no two share a bound name and each creation has its own
-    // node address (core `TokenOrigin`). Only a printed fixed count of two or
-    // more is read; "X times" and a counted action no whole card prints yet
-    // (proliferate, populate) stay refused by name.
+    // CR 608.2c: a printed fixed count ("investigate twice", "proliferate
+    // twice") performs the action that many times in the printed order, each
+    // its own whole performance: a sequence of that many separate lowerings,
+    // each choice its own sibling binder scope and each creation its own node
+    // address (core `TokenOrigin`). A later performance chooses anew and sees
+    // what the earlier ones did; nothing is checked between them, since
+    // state-based actions wait until the ability has resolved (CR 704.3).
+    // "X times", "that many times" and a computed count stay refused by name.
     let count = match times {
         None => 1,
-        Some(ast::Amount::Fixed(n)) if n.value >= 2 && matches!(action, Action::Investigate) => {
-            usize::try_from(n.value).map_err(|_| step("keyword-action", "investigate:count"))?
-        }
+        Some(ast::Amount::Fixed(n)) if n.value >= 2 => usize::try_from(n.value)
+            .map_err(|_| step("keyword-action", &format!("{}:count", action.as_str())))?,
         Some(ast::Amount::Fixed(_)) => {
             return Err(step(
                 "keyword-action",
