@@ -93,8 +93,7 @@ pub(crate) struct Site<'a> {
     pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
     /// A rejection naming the unread form.
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
-    /// The objects the site binds to printed mentions (resolution, and a
-    /// duration's captured recipient).
+    /// The objects the site binds to printed mentions.
     pub(crate) object: Option<&'a ObjectAt<'a>>,
     pub(crate) at: ReadAt,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
