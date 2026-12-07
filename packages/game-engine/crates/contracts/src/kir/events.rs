@@ -262,6 +262,19 @@ impl EventPattern {
         })
     }
 
+    /// CR 603.10a: a leaves-the-battlefield or sacrifice event, which the
+    /// game checks in the state immediately before it. A "one or more" group
+    /// looks back when its members do.
+    pub fn looks_back(&self) -> bool {
+        self.alternatives().any(|event| match event {
+            Self::Grouped { pattern, .. } => pattern.looks_back(),
+            event => matches!(
+                event,
+                Self::Dies { .. } | Self::Sacrifices { .. } | Self::LeavesBattlefield { .. }
+            ),
+        })
+    }
+
     pub fn casts_source(&self) -> bool {
         match self {
             Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),

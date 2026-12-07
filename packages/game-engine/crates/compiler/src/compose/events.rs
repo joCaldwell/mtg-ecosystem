@@ -1331,14 +1331,14 @@ fn gated(
     if inner.is_some() {
         return Err(gate_reject("nested"));
     }
-    for event in pattern.alternatives() {
-        match event {
-            EventPattern::Dies { .. }
-            | EventPattern::Sacrifices { .. }
-            | EventPattern::LeavesBattlefield { .. } => return Err(gate_reject("look_back")),
-            EventPattern::Cast { .. } => return Err(gate_reject("cast")),
-            _ => {}
-        }
+    if pattern.looks_back() {
+        return Err(gate_reject("look_back"));
+    }
+    if pattern
+        .alternatives()
+        .any(|event| matches!(event, EventPattern::Cast { .. }))
+    {
+        return Err(gate_reject("cast"));
     }
     let source = |what: &ast::ObjectRef| {
         matches!(

@@ -5518,3 +5518,34 @@ fn sacrifice_is_trigger_or_activation_existence_this_turn() {
         ))
     );
 }
+
+/// CR 603.10a: a "one or more" group of deaths looks back like one death,
+/// so a printed "while" on it is refused as on a single death.
+#[test]
+fn a_grouped_death_looks_back() {
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let grouped = |pattern: EventPattern| EventPattern::Grouped {
+        pattern: Box::new(pattern),
+        by: EventGroupBy::Event,
+    };
+    let entry = EventPattern::Enters {
+        object: Pred::creatures(),
+    };
+    assert!(death.looks_back());
+    assert!(grouped(death.clone()).looks_back());
+    assert!(
+        EventPattern::AnyOf {
+            first: Box::new(grouped(entry.clone())),
+            second: Box::new(grouped(death.clone())),
+        }
+        .looks_back()
+    );
+    assert!(!grouped(entry).looks_back());
+    let monarch = Cond::Designated {
+        players: PlayerExpr::you(Context::Triggered),
+        designation: PlayerDesignation::Monarch,
+    };
+    assert!(check_trigger_gate(&grouped(death), &monarch).is_err());
+}
