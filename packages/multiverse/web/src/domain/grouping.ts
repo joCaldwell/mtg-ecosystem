@@ -1,8 +1,8 @@
-// How the deck list is arranged (spec §5). The server hands over every
+// How the deck list is arranged (contract §5). The server hands over every
 // number — slot counts, deltas, the unfiled count — and this module only
 // decides which cards sit under which heading. Two things are summed here,
 // because they follow the grouping and the grouping is chosen on screen: the
-// counts of type groups, and what each group costs (spec §4.4).
+// counts of type groups, and what each group costs (contract §4.4).
 
 import type { DeckCard, DeckListState, ProposalItem } from "../api/client.ts";
 import { CARD_ORDER, TYPE_GROUPS, byName, byPrice, primaryType, quantityOf, type SortBy } from "./cards.ts";

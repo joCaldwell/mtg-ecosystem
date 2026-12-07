@@ -36,10 +36,15 @@ const enabledItems = (list: HTMLElement | null) => Array.from(list?.querySelecto
 
 /** Open state for a table menu and the props for its trigger: a pointer
  * open leaves focus on the trigger, a keyboard open (Enter, Space, arrows)
- * enters the menu. */
+ * enters the menu. `openAt` opens it at a point instead, such as a
+ * right-click on the table, with focus in the menu; render `point` for it
+ * to anchor to. */
 export function useTableMenu() {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [pointAnchor, setPointAnchor] = useState<HTMLSpanElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const enter = useRef<'first' | 'last' | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const trigger = {
@@ -48,6 +53,7 @@ export function useTableMenu() {
     'aria-expanded': open,
     onClick: (e: MouseEvent<HTMLButtonElement>) => {
       enter.current = e.detail === 0 ? 'first' : null;
+      setAt(null);
       setOpen((o) => !o);
     },
     onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -60,11 +66,27 @@ export function useTableMenu() {
         return;
       }
       enter.current = e.key === 'ArrowUp' ? 'last' : 'first';
+      setAt(null);
       setOpen(true);
     },
   };
-  const close = useCallback(() => setOpen(false), []);
-  return { open, setOpen, anchor, trigger, menu: { open, anchor, enter, list, onClose: close } };
+  const close = useCallback(() => { setOpen(false); setAt(null); }, []);
+  /** Opens at a viewport point with focus on the first item; focus
+   * returns to `from` on close. */
+  const openAt = useCallback((x: number, y: number, from: HTMLElement | null = null) => {
+    opener.current = from;
+    enter.current = 'first';
+    setAt({ x, y });
+    setOpen(true);
+  }, []);
+  const point = <span ref={setPointAnchor} aria-hidden="true"
+    style={{ position: 'fixed', inlineSize: 0, blockSize: 0, pointerEvents: 'none', left: at?.x ?? 0, top: at?.y ?? 0 }} />;
+  const menu = {
+    open, enter, list, onClose: close,
+    anchor: at ? pointAnchor : anchor,
+    ...(at ? { align: 'start' as const, restore: () => opener.current, manual: true } : {}),
+  };
+  return { open, setOpen, anchor, trigger, openAt, point, menu };
 }
 
 /** A menu in the top layer by its anchor (native focusgroup, or one legacy
@@ -73,7 +95,7 @@ export function useTableMenu() {
  * change shows, except Enter on a toggle (APG). The `settings` variant sets
  * rows under small-caps headings with each control at the row's end. */
 export function TableMenu({ label, items, open, anchor, enter, list: shared, onClose, align = 'end', placement = 'below',
-  variant, narrow, className, note, restore }: {
+  variant, narrow, className, note, restore, manual }: {
   label: string;
   items: readonly TableMenuItem[];
   open: boolean;
@@ -93,6 +115,9 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   note?: ReactNode;
   /** Where focus returns on close; the anchor by default. */
   restore?: (() => HTMLElement | null) | undefined;
+  /** Dismiss by hand, not natively: a menu a right-click opens would close
+   * on that button's release (Firefox), as the press began outside it. */
+  manual?: boolean | undefined;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const list = shared ?? own;
@@ -156,7 +181,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   });
 
   return (
-    <MenuPopover anchor={anchor} open={open} onClose={finish} align={align} placement={placement}
+    <MenuPopover anchor={anchor} open={open} onClose={finish} align={align} placement={placement} manual={manual}
       variant={variant} narrow={narrow} className={className}>
       {note && <p className={styles.menuNote}>{note}</p>}
       <div ref={list} id={id} {...({ focusgroup: 'menu nomemory' } as Record<string, string>)} role={native ? undefined : 'menu'}
@@ -271,12 +296,13 @@ function placeNear(anchor: DOMRect, size: { width: number; height: number }, vie
  * supports it, measured otherwise. Native light dismiss closes it where the
  * browser knows its source; elsewhere an outside press or Escape does.
  * `onClose` says `outside` when focus has left both panel and anchor. */
-function MenuPopover({ anchor, open, onClose, placement, align, variant, narrow, className, children }: {
+function MenuPopover({ anchor, open, onClose, placement, align, manual, variant, narrow, className, children }: {
   anchor: HTMLElement | null;
   open: boolean;
   onClose: (reason?: 'outside' | 'escape') => void;
   placement: 'below' | 'above';
   align: 'start' | 'end';
+  manual?: boolean | undefined;
   variant?: 'settings' | undefined;
   narrow?: boolean | undefined;
   className?: string | undefined;
@@ -288,7 +314,7 @@ function MenuPopover({ anchor, open, onClose, placement, align, variant, narrow,
   // Native light dismiss treats a button's <label> as outside its source;
   // labelled triggers keep manual dismissal while still in the top layer.
   const labelledAnchor = typeof HTMLButtonElement !== 'undefined' && anchor instanceof HTMLButtonElement && !!anchor.labels?.length;
-  const nativeDismiss = nativePopover && !labelledAnchor && typeof ToggleEvent !== 'undefined' && 'source' in ToggleEvent.prototype;
+  const nativeDismiss = nativePopover && !manual && !labelledAnchor && typeof ToggleEvent !== 'undefined' && 'source' in ToggleEvent.prototype;
   const anchored = nativePopover && typeof CSS !== 'undefined' && CSS.supports('position-area: block-end');
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const closeRef = useRef(onClose);

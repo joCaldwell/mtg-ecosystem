@@ -1,4 +1,4 @@
-// The deck's identity and its vital signs (spec §5.1): name, who may edit it,
+// The deck's identity and its vital signs (contract §5.1): name, who may edit it,
 // and three numbers that each open the tab explaining them. Slot counts are
 // not here; they live on the group headings, where they can be acted on.
 

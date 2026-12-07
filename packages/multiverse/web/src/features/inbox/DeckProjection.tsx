@@ -42,7 +42,7 @@ function lines(state: DeckState): Line[] {
   return out;
 }
 
-/** What the list becomes if everything pending on the deck were accepted (spec §8.1). */
+/** What the list becomes if everything pending on the deck were accepted (contract §8). */
 export function DeckProjection({ state, heading = true }: { state: DeckState; heading?: boolean }) {
   const rows = lines(state);
   const openProposals = state.proposals.length;

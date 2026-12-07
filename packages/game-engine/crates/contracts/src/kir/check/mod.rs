@@ -22,8 +22,11 @@ mod movement;
 mod sacrifice;
 mod tap;
 mod tokens;
-pub(crate) use mana::mana_replacement;
-pub use mana::{mana_ability_tiers, mana_rider};
+pub(crate) use mana::{
+    check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
+    mana_production_supported,
+};
+pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
 
 // ---------------------------------------------------------------------------
 // Checking

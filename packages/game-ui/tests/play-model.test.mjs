@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, bandSeats, effectBoard, groupEffects, markGroups, candidateCount, decodeHandles, encodeHandles, groupCards, guardAdapter, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, bandSeats, effectBoard, groupEffects, markGroups, candidateCount, decodeHandles, encodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -53,6 +53,20 @@ test("a stack split between seats counts each seat's attackers", () => {
   assert.deepEqual(group.ids, ["a", "b", "c"]);
   assert.deepEqual(group.attacks.map(({ attack: a, count }) => [a.seat, count]), [["seat:1", 2], ["seat:3", 1]]);
   assert.deepEqual(groupCards([hawk("d", 0)])[0].attacks, []);
+});
+
+test("a stack with some cards tapped stays one slot, its tapped and untapped parts each a stack", () => {
+  const forest = (id, tapped) => ({ id, face: { name: "Forest" }, stackKey: "forest", tapped });
+  const cards = [forest("a", true), forest("b", false), forest("c", true), forest("d", false), { id: "e", face: { name: "Bear" } }];
+  const [group, bear] = groupCards(cards);
+  assert.deepEqual(group.ids, ["a", "b", "c", "d"]);
+  const [up, down] = tappedParts(group);
+  // Each part's top card is the one its click taps or untaps.
+  assert.deepEqual([up.ids, up.card.id, down.ids, down.card.id], [["b", "d"], "d", ["a", "c"], "c"]);
+  assert.equal(tappedParts(bear), null);
+  assert.equal(tappedParts(groupCards([forest("f", true), forest("g", true)])[0]), null);
+  // The slot is a tapped card wide, with a stack's edges.
+  assert.deepEqual(fitLane(cards), { slots: 2, tapped: 1, tucked: 0, attached: 0, stacked: 1 });
 });
 
 const zone = (id, cards = []) => ({ id, label: id, cards });

@@ -21,7 +21,7 @@ import {
 import { DocumentEditCard } from "../decisions/index.ts";
 import styles from "./ProfilePage.module.css";
 
-/** The soft cap on the profile's length, spec §6. Mirrors PROFILE_WORD_CAP in the server's documents.ts;
+/** The soft cap on the profile's length, contract §6. Mirrors PROFILE_WORD_CAP in the server's documents.ts;
  *  the saved text's own `over_cap` comes from the server, this only draws the bar and judges a draft. */
 const SOFT_CAP = 600;
 
@@ -31,7 +31,7 @@ function wordCount(text: string): number {
   return t ? t.split(/\s+/).length : 0;
 }
 
-/** The player profile (spec §6): the owner's document, read by every agent first. Edited directly here;
+/** The player profile (contract §6): the owner's document, read by every agent first. Edited directly here;
  *  an agent can only propose a change for the owner to decide. */
 export function ProfilePage() {
   const voice = useVoice();

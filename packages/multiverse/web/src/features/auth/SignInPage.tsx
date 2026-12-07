@@ -19,7 +19,9 @@ export function SignInPage() {
       if (code.trim() || !session.invites_required) await api.signup(code.trim());
       // A return path rides beside, never inside, Better Auth's signed oauth_query.
       const query = new URLSearchParams(location.search);
-      const next = safeNext(query.get("next"));
+      // Shown in place of a page that needs a session, sign-in returns to it.
+      const here = location.pathname === "/signin" ? null : `${location.pathname}${location.search}${location.hash}`;
+      const next = safeNext(query.get("next") ?? here);
       query.delete("next");
       const result = await api.signIn(provider, query.toString(), next);
       location.assign(result.url);

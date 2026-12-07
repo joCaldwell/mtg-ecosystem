@@ -1,4 +1,4 @@
-// Decision on proposals (spec §8). The owner decides in units, never in loose
+// Decision on proposals (contract §8). The owner decides in units, never in loose
 // items, and sees the list as it would look if everything pending were accepted.
 
 import type { DeckListState, Proposal, ProposalItem } from "../api/client.ts";
@@ -26,7 +26,7 @@ function kindOf(items: ProposalItem[]): ReviewUnit["kind"] {
 /**
  * The decisions the owner has left, in order: proposals oldest first, units
  * in first-appearance order. Items sharing a group_id within one proposal are
- * one unit (spec §8.1: a group is ruled on as a unit).
+ * one unit (contract §8: a group is ruled on as a unit).
  */
 export function reviewUnits(proposals: Proposal[]): ReviewUnit[] {
   const out: ReviewUnit[] = [];

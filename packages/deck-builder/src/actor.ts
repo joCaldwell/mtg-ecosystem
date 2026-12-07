@@ -12,7 +12,7 @@ export type Actor = {
 };
 export type DeckRole = "owner" | "viewer" | "suggester";
 
-/** The label of the sample deck's synthetic writes (§11.3). It is reserved:
+/** The label of the sample deck's synthetic writes (§11). It is reserved:
  * the MCP endpoint never gives it to a connected client, so it marks
  * demonstration data rather than a model that connected. */
 export const SAMPLE_AGENT_LABEL = "sample-agent";

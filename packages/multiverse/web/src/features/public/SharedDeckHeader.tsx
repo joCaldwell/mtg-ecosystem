@@ -1,6 +1,6 @@
-// A shared deck's header (spec §18.5, D20): the commander's art crop with its
+// A shared deck's header (contract §18.5): the commander's art crop with its
 // artist line, the deck's name and owner, and what a reader can do with it.
-// The art is the stored Scryfall CDN URL (D10); without a stored artist the
+// The art is the stored Scryfall CDN URL; without a stored artist the
 // picture is left out rather than shown uncredited.
 
 import { Fragment, useState, lazy, Suspense } from "react";

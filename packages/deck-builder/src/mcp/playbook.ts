@@ -1,4 +1,4 @@
-// The playbook (spec §10.4): the rules an agent needs to work well with this
+// The playbook (contract §10.4): the rules an agent needs to work well with this
 // app. Rules live here; validation lives in the capability layer. Nothing
 // that matters is enforced only by a sentence below — each rule that can be
 // checked is also checked in code, and says so.

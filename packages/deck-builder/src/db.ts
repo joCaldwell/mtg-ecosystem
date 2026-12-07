@@ -10,8 +10,10 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
+// SQLite stores these CREATE statements, comments included, in sqlite_master;
+// upgraded databases keep the old text, so edit a comment only with a migration.
 const SCHEMA = `
 -- Explicit physical evidence survives deck membership, forks and deletion.
 -- NULL quantities mean unknown, never a count derived from deck appearances.
@@ -64,7 +66,7 @@ CREATE TABLE IF NOT EXISTS cards (
 
 CREATE INDEX IF NOT EXISTS idx_cards_name ON cards(name);
 
--- Exact-resolution table (spec §4.3): full name plus each face name,
+-- Exact-resolution table (contract §4.3): full name plus each face name,
 -- normalized. Never used for fuzzy matching.
 CREATE TABLE IF NOT EXISTS card_names (
   name_norm TEXT NOT NULL,
@@ -156,7 +158,7 @@ CREATE TABLE IF NOT EXISTS deck_cards (
 CREATE INDEX IF NOT EXISTS idx_deck_cards_card ON deck_cards(oracle_id);
 
 -- slot_id is the primary purpose; additional purposes belong to the same
--- deck and survive parking, forks and membership undo (spec §5.4).
+-- deck and survive parking, forks and membership undo (contract §5).
 CREATE TABLE IF NOT EXISTS deck_card_secondary_slots (
   deck_id INTEGER NOT NULL,
   oracle_id TEXT NOT NULL,
@@ -188,7 +190,7 @@ CREATE TABLE IF NOT EXISTS deck_card_tags (
   FOREIGN KEY (deck_id, oracle_id) REFERENCES deck_cards(deck_id, oracle_id) ON DELETE CASCADE
 );
 
--- The brief (spec §6): thesis and constraints freeform, engines structured.
+-- The brief (contract §6): thesis and constraints freeform, engines structured.
 CREATE TABLE IF NOT EXISTS briefs (
   deck_id        INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE,
   thesis         TEXT NOT NULL DEFAULT '',
@@ -212,14 +214,14 @@ CREATE TABLE IF NOT EXISTS engine_pieces (
   PRIMARY KEY (engine_id, oracle_id)
 );
 
--- The player profile (spec §6): one row, the owner's document.
+-- The player profile (contract §6): one row, the owner's document.
 CREATE TABLE IF NOT EXISTS profile (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
   body_md    TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Agent-proposed edits to either document (spec §6). deck_id is NULL for the
+-- Agent-proposed edits to either document (contract §6). deck_id is NULL for the
 -- profile. The owner sees a diff and rules on it.
 CREATE TABLE IF NOT EXISTS document_edits (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -281,10 +283,10 @@ CREATE TABLE IF NOT EXISTS proposal_items (
   resolved_at TEXT
 );
 
--- The rulings log (spec §8.2) is the version history. One row per act: a
+-- The rulings log (contract §8) is the version history. One row per act: a
 -- ruling on one or more proposal items, a direct edit, an import, an undo.
 -- The cards an act touched are in log_cards, so "what has been decided about
--- this card in this deck" (§8.3) is one indexed query whatever the act was.
+-- this card in this deck" (§8) is one indexed query whatever the act was.
 CREATE TABLE IF NOT EXISTS log (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   -- NULL only for rulings on profile edits, which belong to no deck.
@@ -331,7 +333,7 @@ CREATE TABLE IF NOT EXISTS log_cards (
 CREATE INDEX IF NOT EXISTS idx_log_cards_card ON log_cards(deck_id, oracle_id);
 CREATE INDEX IF NOT EXISTS idx_log_cards_log ON log_cards(log_id);
 
--- Memories (spec §7). Rows, not files, so the app can attach one to a card
+-- Memories (contract §7). Rows, not files, so the app can attach one to a card
 -- or a deck and surface it without the agent going looking.
 CREATE TABLE IF NOT EXISTS memories (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -379,7 +381,7 @@ CREATE TABLE IF NOT EXISTS playtest_observations (
   PRIMARY KEY(deck_id, request_id)
 );
 
--- Every agent write, approved or not (spec §11): the audit trail for writes
+-- Every agent write, approved or not (contract §11): the audit trail for writes
 -- that needed no approval.
 CREATE TABLE IF NOT EXISTS activity (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -496,7 +498,7 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
       CREATE INDEX idx_card_prices_currency ON card_prices(currency,store,cents);`);
   } },
   { version: 14, up(db) {
-    // Sharing (spec §18, v3 D8). SQLite refuses UNIQUE on ADD COLUMN
+    // Sharing (contract §18). SQLite refuses UNIQUE on ADD COLUMN
     // (https://www.sqlite.org/lang_altertable.html#alter_table_add_column),
     // so the slug's uniqueness is a unique index; NULLs never collide.
     // Added by presence, like the steps above, so a rerun is harmless.
@@ -508,11 +510,11 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
     // Lineage of a cross-owner fork, snapshotted so it outlives the parent (§18.4).
     for (const column of ["parent_owner_handle", "parent_slug", "parent_name"]) addColumn(db, "decks", column, "TEXT");
     addColumn(db, "log", "hidden", "INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1))");
-    // The art crop's credit (D10). NULL until the next refresh supplies it.
+    // The art crop's credit. NULL until the next refresh supplies it.
     addColumn(db, "cards", "artist", "TEXT");
   } },
   { version: 15, up(db) {
-    // D9/D19: change only the lifecycle value, never user prose or history.
+    // Change only the lifecycle value, never user prose or history.
     // Rebuild with foreign keys disabled by openDb; validate them before COMMIT.
     // https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
     const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='decks'").get() as { sql: string };
@@ -524,7 +526,7 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
     db.exec("DROP TABLE decks; ALTER TABLE decks_v15 RENAME TO decks");
     if (sequence) db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='decks'").run(sequence.seq);
     for (const index of indexes) db.exec(index.sql);
-    // /api/settings probes each table for a non-sample agent write (§11.3);
+    // /api/settings probes each table for a non-sample agent write (§11);
     // the activity feed filters and lists actors per user before paginating.
     db.exec(`CREATE INDEX IF NOT EXISTS idx_activity_user_actor ON activity(user_id, actor_label, id);
       CREATE INDEX IF NOT EXISTS idx_memories_agent ON memories(user_id, author_label) WHERE author_via = 'agent';
@@ -600,7 +602,7 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
   } },
 
   { version: 20, up(db) {
-    // D19: replacing a playtest that no longer reads keeps its exact bytes
+    // Replacing a playtest that no longer reads keeps its exact bytes
     // here. Account export and deletion find the owner through user_id.
     db.exec(`CREATE TABLE IF NOT EXISTS playtest_unreadable (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -613,10 +615,45 @@ const MIGRATIONS: Array<{ version: number; up: (db: Database) => void }> = [
 
   { version: 21, up: playtestHistorySteps },
 
+  { version: 22, up(db) {
+    // Self-hosted game servers (docs/self-hosted-server.md). Only SHA-256
+    // digests of host keys and pairing codes are stored. A game's server is
+    // part of its immutable capture and of the stop handoff target.
+    db.exec(`CREATE TABLE IF NOT EXISTS game_servers (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL, version TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS game_servers_user ON game_servers(user_id);
+    CREATE TABLE IF NOT EXISTS game_server_pairings (
+      code_hash TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      platform TEXT NOT NULL, version TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      requester TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS game_server_pairings_requester ON game_server_pairings(requester);
+    DROP TRIGGER IF EXISTS game_launches_immutable;
+    CREATE TRIGGER game_launches_immutable BEFORE UPDATE ON game_launches
+      WHEN OLD.id IS NOT NEW.id OR OLD.user_id IS NOT NEW.user_id
+        OR OLD.request_id IS NOT NEW.request_id OR OLD.input_hash IS NOT NEW.input_hash
+        OR json_extract(OLD.record_json,'$.deck') IS NOT json_extract(NEW.record_json,'$.deck')
+        OR json_extract(OLD.record_json,'$.identity') IS NOT json_extract(NEW.record_json,'$.identity')
+        OR json_extract(OLD.record_json,'$.server') IS NOT json_extract(NEW.record_json,'$.server')
+      BEGIN SELECT RAISE(ABORT, 'Game capture is immutable'); END;
+    DROP TRIGGER IF EXISTS game_launches_stop_handoff;
+    CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
+      WHEN json_extract(OLD.record_json,'$.consumers_stopped') IS NOT 1
+      BEGIN INSERT INTO game_stop_jobs(id,target_json)
+        VALUES(OLD.id,json_patch(json_object('id',OLD.id,'identity',json_extract(OLD.record_json,'$.identity')),
+          CASE WHEN json_type(OLD.record_json,'$.server') = 'text'
+            THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
+        ON CONFLICT(id) DO NOTHING;
+      END;`);
+  } },
+
 ];
 
 // A playtest's undo history is kept as steps instead of whole frames
-// (src/playtest/history.ts). D19: a table that no longer reads, which the
+// (src/playtest/history.ts). A table that no longer reads, which the
 // build before could not read either, keeps its exact bytes in
 // playtest_unreadable instead of being converted.
 export function playtestHistorySteps(db: Database) {
@@ -814,7 +851,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19" || found === "20") return found;
+  if (found === String(SCHEMA_VERSION) || found === "2" || found === "3" || found === "4" || found === "5" || found === "6" || found === "7" || found === "8" || found === "9" || found === "10" || found === "11" || found === "12" || found === "13" || found === "14" || found === "15" || found === "16" || found === "17" || found === "18" || found === "19" || found === "20" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

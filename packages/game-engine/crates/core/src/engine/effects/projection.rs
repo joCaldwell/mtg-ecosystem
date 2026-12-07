@@ -219,17 +219,10 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
             announced,
             current: txn.object_handle_id(viewer, source).map(O::from).ok(),
         },
-        oracle_id: if matches!(key, EffectKey::IntrinsicProtectionFromColor { .. }) {
-            txn.visible_ability_oracle_id(source)?.into()
-        } else {
-            txn.state
-                .rules
-                .cards
-                .get(&source.card)
-                .ok_or("missing physical effect source")?
-                .oracle_id
-                .clone()
-        },
+        // CR 708.2a, 708.5, 708.9: the stack view's answer for the source,
+        // for every effect key. A face-down source names no card until it is
+        // turned face up or leaves the battlefield.
+        oracle_id: txn.visible_ability_oracle_id(source)?.into(),
         controller,
     })
 }
