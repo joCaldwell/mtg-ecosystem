@@ -207,9 +207,8 @@ impl OperandSlot {
     }
 }
 
-/// CR 701.26, 608.2b, 608.2h: tap and untap consume the same set of live
-/// permanents. The executor reads either a singleton, simultaneous targets
-/// or a battlefield query, with the same availability rules for both verbs.
+/// CR 603.7c, 701.8: a destruction step can read a checked capture as
+/// well as a singleton, simultaneous targets or a battlefield query.
 const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     field: "what",
     accepts: &[
@@ -218,6 +217,7 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
         OperandClass::Target,
         OperandClass::EventObject,
         OperandClass::Measure,
+        OperandClass::StepResult,
     ],
     quantity: None,
     absent: Absent::SkipMember,

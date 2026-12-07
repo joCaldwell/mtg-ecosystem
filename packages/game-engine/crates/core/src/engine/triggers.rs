@@ -475,6 +475,13 @@ impl EventBinding {
         )
     }
 
+    /// CR 603.7c: a delayed permanent action keeps the occurrence's
+    /// incarnation even when it has already left the battlefield.
+    pub(super) fn battlefield_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
+        let facts = &self.objects.get(&role)?.facts;
+        (facts.zone == Zone::Battlefield).then_some(facts.object)
+    }
+
     /// CR 400.7: acting on an event object requires the same incarnation
     /// in its expected zone, even when the card has since returned.
     pub(super) fn live_object(&self, txn: &RulesTxn, role: EventObjectRole) -> Option<ObjectId> {

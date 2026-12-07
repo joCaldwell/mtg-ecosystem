@@ -34,6 +34,7 @@
 //! An original modal cast retains the condition read during announcement.
 //! A chosen counter cost retains the announced count and the paid before-fact.
 //! Source-grouped damage retains the group's common dealer as an event object.
+//! A delayed step retains the enclosing event object's incarnation.
 use super::*;
 use mtg_contracts::kir::{Atom, CounterKind, EventPattern, Pred};
 use mtg_contracts::{canonical, sha256};
@@ -43,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "de06b032953cc9213589eaeb59fc79d2e18b1da9d5f014ee54cd183fa5350198",
+    "928ce6069188be7b9b70857c3c440916c5088b3703e61bc7900fa3c923e2eafc",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "6876e386fc4ac282832f17cee4102c515b8d1ac0b3d7bbc1d083fd71fb6477fa",
+    "5df0d88bc4b053012a0a1db4941df739b5f074c5672722c8d9aacf612946ad1d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2247,6 +2248,7 @@ fn registered_death_watch() -> Game {
         node: Node::Delayed {
             event: DelayedEvent::target_dies_this_turn(0),
             capture_from: None,
+            capture_event_object: None,
             program: Box::new(
                 SpellProgram::instructions(SpellTiming::Instant).with_instructions([
                     Instruction::act(
@@ -2288,6 +2290,117 @@ fn registered_death_watch() -> Game {
     );
     assert_restorable(&game);
     game
+}
+
+/// CR 603.7c: a delayed step's saved capture contains the bound incarnation.
+fn registered_event_capture() -> Game {
+    use mtg_contracts::kir::{DelayedEvent, EventObjectRole, EventPattern, Node, SetExpr};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let source = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    source.source_labels = None;
+    source.triggered.push(TriggeredAbility {
+        chapter: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition: TriggerCondition::on(EventPattern::DealsDamage {
+            source: Pred::source(),
+            combat: true,
+            recipient: None,
+            permanent_recipient: Some(Pred::creatures()),
+        }),
+        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::Kernel {
+                source_block: 0,
+                node: Node::Delayed {
+                    event: DelayedEvent::step(
+                        mtg_contracts::BeginningStep::EndOfCombat,
+                        PlayerExpr::EachPlayer,
+                        false,
+                    ),
+                    capture_from: None,
+                    capture_event_object: Some(EventObjectRole::Damaged),
+                    program: Box::new(
+                        SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+                            Instruction::act(
+                                Verb::Destroy {
+                                    what: SetExpr::Captured {},
+                                    regeneration_forbidden: false,
+                                },
+                                0,
+                            ),
+                        ]),
+                    ),
+                },
+            },
+        ]),
+        modal: None,
+    });
+    source.capabilities = source.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-delayed-event-object")
+            .step(TurnStep::BeginningCombat)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    let attacker = Driver::object(&game, 0);
+    let blocker = Driver::object(&game, 1);
+    for _ in 0..64 {
+        let decision = Driver::request(&mut game, u64::MAX);
+        if !game.state.rules.resolution_triggers.is_empty() {
+            let wire: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+            let row = wire["state"]["resolution_triggers"]
+                .as_object()
+                .unwrap()
+                .values()
+                .next()
+                .unwrap();
+            assert_eq!(row["capture"], serde_json::json!({"event_object": blocker}));
+            assert_restorable(&game);
+            return game;
+        }
+        let answer = match decision.reason {
+            Reason::Priority => decision.select(Candidate::Action {
+                action: Action::Pass,
+            }),
+            Reason::Attackers => decision.attack(vec![(attacker, PlayerId(1))]),
+            Reason::Blockers => decision.block(vec![(blocker, attacker)]),
+            reason => panic!("unexpected decision {reason:?}"),
+        };
+        game.respond(decision.player, decision.id, answer).unwrap();
+    }
+    panic!("delayed capture not registered");
+}
+
+#[test]
+fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() {
+    for (game, expected) in [
+        (
+            registered_death_watch(),
+            "delayed watch is missing its target capture",
+        ),
+        (
+            registered_move_capture(),
+            "resolution trigger has no capture producer",
+        ),
+    ] {
+        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
+        let mut rows = serde_json::to_value(&forged.state.rules.resolution_triggers).unwrap();
+        let event_object = Driver::object(&game, 1);
+        rows.as_object_mut().unwrap().values_mut().next().unwrap()["capture"] =
+            serde_json::json!({"event_object": event_object});
+        forged.state.rules.resolution_triggers = serde_json::from_value(rows).unwrap();
+        forged.state_sha256 = digest(&forged.state).unwrap();
+        let error = Game::restore(game.prepared.as_ref().clone(), &canonical(&forged).unwrap())
+            .err()
+            .expect("event capture restored without its selector");
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 /// CR 400.7j, 603.7c: the capture and its committed instruction receipt.
@@ -2334,6 +2447,7 @@ fn registered_exile_capture() -> Game {
                 false,
             ),
             capture_from: Some(0),
+            capture_event_object: None,
             program: Box::new(delayed),
         },
     });
@@ -3052,6 +3166,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_move_capture(),
             registered_exile_capture(),
             registered_death_watch(),
+            registered_event_capture(),
             installed_move_replacement_shape(false),
             restricted_mana_pool(),
             suspended_copy_targets(false),

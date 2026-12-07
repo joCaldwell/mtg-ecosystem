@@ -3938,6 +3938,7 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
                 kir::Node::Delayed {
                     event,
                     capture_from,
+                    capture_event_object: None,
                     program,
                 },
             source_block,
@@ -4115,6 +4116,7 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
                     kir::Node::Delayed {
                         event,
                         capture_from,
+                        capture_event_object: None,
                         program: body,
                     },
                 ..
@@ -4634,6 +4636,7 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
             1,
             &SpellProgram::instructions(SpellTiming::Instant),
             None,
+            crate::operands::EventRoles::default(),
         ),
         Err(failure) if failure.unsupported && failure.path == "effects.steps" && failure.reason == "verb:create-delayed-trigger:departure_capture"
     ));

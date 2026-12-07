@@ -218,6 +218,7 @@ impl kir::Node {
         kir::Node::Delayed {
             event,
             capture_from: None,
+            capture_event_object: None,
             program: Box::new(body),
         }
     }

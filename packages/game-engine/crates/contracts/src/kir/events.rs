@@ -461,7 +461,7 @@ impl EventPattern {
     /// battlefield appearance. A damage dealer can also be a spell unless
     /// the event observes combat or identifies the observer's attached
     /// permanent. A characteristic filter alone does not prove a zone.
-    pub(super) fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
+    pub fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
         use EventObjectRole as Role;
         self.supplies_object(role)
             && self.alternatives().all(|event| match (event, role) {

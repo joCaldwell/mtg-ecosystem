@@ -493,6 +493,9 @@ pub enum Node {
         /// each token its creation made (CR 111.1, 400.7, 603.7c).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capture_from: Option<u32>,
+        /// CR 603.7c: the enclosing trigger's battlefield object in this role.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_event_object: Option<EventObjectRole>,
         program: Box<SpellProgram>,
     },
     /// CR 603.12: create a separate trigger upon performing an action.
