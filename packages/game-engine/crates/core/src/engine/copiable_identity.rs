@@ -142,25 +142,12 @@ impl RulesTxn {
     /// that token saved as it was made: a recipe token or a copy of a
     /// face-down original names none, so nothing unknown when a copy was
     /// made is learned later. Display only (CR 203.1).
+    #[inline]
     pub(crate) fn copied_oracle_id(
         &self,
         values: &CopiableValues<'_>,
     ) -> Result<Option<String>, String> {
-        let Some(card) = values.card else {
-            return Ok(None);
-        };
-        Ok(match self.state.rules.tokens.get(&card) {
-            Some(token) => token.spec.copied_oracle_id().map(str::to_owned),
-            None => Some(
-                self.state
-                    .rules
-                    .cards
-                    .get(&card)
-                    .ok_or("copied card has no physical identity")?
-                    .oracle_id
-                    .clone(),
-            ),
-        })
+        copied_oracle_id(self, values)
     }
 
     /// The definition captured facts were taken from: the face-down
@@ -194,6 +181,24 @@ impl RulesTxn {
     ) -> Result<&Definition, String> {
         face_definition(self, card, face)
     }
+}
+
+fn copied_oracle_id(txn: &RulesTxn, values: &CopiableValues<'_>) -> Result<Option<String>, String> {
+    let Some(card) = values.card else {
+        return Ok(None);
+    };
+    Ok(match txn.state.rules.tokens.get(&card) {
+        Some(token) => token.spec.copied_oracle_id().map(str::to_owned),
+        None => Some(
+            txn.state
+                .rules
+                .cards
+                .get(&card)
+                .ok_or("copied card has no physical identity")?
+                .oracle_id
+                .clone(),
+        ),
+    })
 }
 
 #[inline]
