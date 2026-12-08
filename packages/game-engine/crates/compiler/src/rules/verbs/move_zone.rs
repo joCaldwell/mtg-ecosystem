@@ -126,6 +126,27 @@ pub(super) fn lower(
                 },
             }));
         }
+        // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
+        // creature became, under the trigger's controller or, as printed,
+        // under that card's owner.
+        let tapped_entry = *tapped == Some(true);
+        let probe = Destination::Battlefield {
+            controller: PlayerExpr::you(cx.context),
+            tapped: tapped_entry,
+        };
+        if let Some(object) = referent::successor(cx, what, &probe)? {
+            let controller = match controller {
+                Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf { object },
+                None | Some(ast::EffectMoveZoneController::You) => PlayerExpr::you(cx.context),
+            };
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::One { object },
+                to: Destination::Battlefield {
+                    controller,
+                    tapped: tapped_entry,
+                },
+            }));
+        }
         if *controller == Some(ast::EffectMoveZoneController::Owner) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
