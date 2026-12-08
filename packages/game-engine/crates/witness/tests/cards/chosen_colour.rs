@@ -9,6 +9,10 @@
 //! CAP-54 cell 2: Shifting Sky's static "are the chosen color" reads the
 //! color its source chose as it entered (CR 607.2d, 614.12) and applies in
 //! layer 5 in timestamp order with resolved setters (CR 613.7, 613.7a).
+//!
+//! CAP-54 cell 3: "the color or colors of your choice" names one to five
+//! colors as the effect is applied (CR 105.4, 608.2d); the object becomes
+//! exactly those colors.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Change, ColorsValue, StaticEffect, Tiers, ValueKind, definition_tiers};
 use mtg_core::testkit::*;
@@ -33,6 +37,15 @@ const ALCHORS_TOMB: &str = record!("61473d8e-45f1-4753-918d-04918a466031");
 const SHIFTING_SKY: &str = record!("4634fd4e-5b38-4cfb-ab73-bf3b14b3bdee");
 /// "Destroy target artifact or enchantment."
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+/// "{T}: Target creature becomes the color or colors of your choice until
+/// end of turn."
+const SCUTTLEMUTT: &str = record!("564c785b-c2fb-4857-a5bf-a14ae2cf6c93");
+/// "Target creature becomes the color or colors of your choice until end of
+/// turn. Draw a card."
+const QUICKCHANGE: &str = record!("77f34281-6f93-4043-a13d-8d83014e7620");
+/// "Target permanent becomes the color or colors of your choice. (This
+/// effect lasts indefinitely.)"
+const PRISMATIC_LACE: &str = record!("d4a3c9a5-3c91-4135-a19d-98eb5bcf5e00");
 /// "Destroy target nonartifact, nonblack creature. It can't be regenerated."
 const TERROR: &str = record!("b81f041d-98db-4408-9472-c483e4a502bc");
 
@@ -547,4 +560,149 @@ fn source_chosen(json: &str) -> String {
         r#"{"value":"source_chosen"}"#,
         &json[end..]
     )
+}
+
+// Cell 3 board card ids, in board order.
+const MUTT: u32 = 0;
+const MANY_YARGLE: u32 = 1;
+const MANY_LENS: u32 = 2;
+const QUICKCHANGE_CARD: u32 = 3;
+const LACE: u32 = 4;
+const MANY_ISLANDS: [u32; 2] = [5, 6];
+
+/// Seat 0's precombat main: Scuttlemutt, seat 1's Yargle and Multani,
+/// Distorting Lens, Quickchange and Prismatic Lace in hand, two Islands.
+fn many_game() -> Game {
+    let catalog = catalog_of(&[
+        (SCUTTLEMUTT, Tiers::EXECUTES),
+        (QUICKCHANGE, Tiers::EXECUTES),
+        (PRISMATIC_LACE, Tiers::EXECUTES),
+        (YARGLE_AND_MULTANI, Tiers::ALL),
+        (DISTORTING_LENS, Tiers::EXECUTES),
+    ]);
+    let board = Board::new(catalog, "cap54-chosen-colours")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Scuttlemutt", 0, 0, false)
+        .permanent_or_hand("Yargle and Multani", 1, 1, false)
+        .permanent_or_hand("Distorting Lens", 0, 0, false)
+        .permanent_or_hand("Quickchange", 0, 0, true)
+        .permanent_or_hand("Prismatic Lace", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false);
+    let mut g = Game::with_trace(
+        board.libraries("Island", 8).seed([54; 32]).prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::request(&mut g, u64::MAX);
+    g
+}
+
+/// CR 105.4, 608.2d: "the color or colors of your choice" asks for one to
+/// five of the five colors as the effect is applied; zero is refused, and
+/// the target becomes exactly the chosen colors, which every seat sees. A
+/// spell, an ability and a noncreature (artifact) recipient; the "until end
+/// of turn" ones end at cleanup (CR 514.2), Prismatic Lace's lasts (CR
+/// 611.2a).
+#[test]
+fn the_color_or_colors_of_your_choice() {
+    struct Row {
+        start: fn(&mut Game),
+        target: u32,
+        chosen: &'static [Color],
+        before: &'static [Color],
+        after_turn: &'static [Color],
+    }
+    let rows = [
+        Row {
+            start: |g| {
+                Driver::cast(g, CardId(QUICKCHANGE_CARD));
+                let d = Driver::request(g, u64::MAX);
+                let target = object(g, MANY_YARGLE);
+                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+                Driver::pay(g, &MANY_ISLANDS);
+            },
+            target: MANY_YARGLE,
+            chosen: &[Color::U, Color::R],
+            before: &[Color::B, Color::G],
+            after_turn: &[Color::B, Color::G],
+        },
+        Row {
+            start: |g| {
+                let source = object(g, MUTT);
+                Driver::action(
+                    g,
+                    Action::ActivateAbility {
+                        object: source,
+                        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                    },
+                );
+                let d = Driver::request(g, u64::MAX);
+                let target = object(g, MANY_YARGLE);
+                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+            },
+            target: MANY_YARGLE,
+            chosen: &FIVE,
+            before: &[Color::B, Color::G],
+            after_turn: &[Color::B, Color::G],
+        },
+        Row {
+            start: |g| {
+                Driver::cast(g, CardId(LACE));
+                let d = Driver::request(g, u64::MAX);
+                let target = object(g, MANY_LENS);
+                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+                Driver::pay(g, &MANY_ISLANDS[..1]);
+            },
+            target: MANY_LENS,
+            chosen: &[Color::W, Color::G],
+            before: &[],
+            after_turn: &[Color::W, Color::G],
+        },
+    ];
+    for row in rows {
+        let mut g = many_game();
+        (row.start)(&mut g);
+        let d = colour_ask(&mut g, u64::MAX);
+        assert!(matches!(&d.shape, Shape::Pick { slots, .. }
+            if matches!(slots.as_slice(), [slot] if (slot.min, slot.max) == (1, 5))));
+        assert_eq!(colors(&g, row.target), row.before);
+        let pick = |colors: &[Color]| Answer::Pick {
+            picks: vec![
+                colors
+                    .iter()
+                    .map(|c| FIVE.iter().position(|f| f == c).unwrap() as u32)
+                    .collect(),
+            ],
+        };
+        assert!(g.respond(d.player, d.id, pick(&[])).is_err());
+        checked(&g);
+        g.respond(d.player, d.id, pick(row.chosen)).unwrap();
+        settle(&mut g);
+        assert_eq!(colors(&g, row.target), row.chosen);
+        let name = if row.target == MANY_LENS {
+            "Distorting Lens"
+        } else {
+            "Yargle and Multani"
+        };
+        for seat in [P0, P1] {
+            let QueryResult::Complete(QueryValue::Observation(observation)) =
+                g.observe(seat, Budget::new(u64::MAX))
+            else {
+                panic!("expected permitted observation");
+            };
+            let seen = observation.view.objects.iter().find(|o| {
+                o.names
+                    .as_ref()
+                    .is_some_and(|names| names.iter().any(|n| n == name))
+            });
+            assert_eq!(
+                seen.and_then(|o| o.characteristics.as_ref())
+                    .map(|c| c.colors.as_slice()),
+                Some(row.chosen),
+                "seat {seat:?}"
+            );
+        }
+        next_turn(&mut g);
+        assert_eq!(colors(&g, row.target), row.after_turn);
+    }
 }
