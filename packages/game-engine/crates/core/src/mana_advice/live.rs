@@ -617,6 +617,7 @@ fn static_interference(
             | StaticRule::Block { .. }
             | StaticRule::AttackRestriction { .. }
             | StaticRule::AttackCost { .. }
+            | StaticRule::DeclarationLimit { .. }
             | StaticRule::PreventDamage { .. }
             | StaticRule::RedirectDamage { .. }
             | StaticRule::ModifyDamage { .. }
