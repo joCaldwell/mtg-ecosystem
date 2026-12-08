@@ -15,6 +15,10 @@ const GUARD: &str = record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017");
 const UNSUBSTANTIATE: &str = record!("c387f46f-ad91-4964-8dc6-acefe537fe3c");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const PRIMAL_COMMAND: &str = record!("350f5c0a-563f-41c5-8f7b-10f409bb4d3b");
+const SWAT: &str = record!("ae120613-97d6-4393-b39d-c3e6c076f5d6");
+const MALFUNCTION: &str = record!("2c49d24a-98a4-43c2-bb59-1ef13d4214c2");
+const EXCLUSION_MAGE: &str = record!("fd28fe55-36cd-4242-8dd4-edb58fbb9895");
+const PYROMANCER: &str = record!("29b3cb3e-aeb1-43eb-8095-9f7881aa34bd");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const Q: u64 = 1;
@@ -432,4 +436,127 @@ fn redirect_switches_the_target_branch_of_unsubstantiate() {
         Zone::Hand { owner: P0 }
     );
     assert_recoverable((&g).into());
+}
+
+/// Deflecting Swat chooses new targets and Untimely Malfunction changes the
+/// single target of an ability (CR 115.7a, d). Exclusion Mage's trigger and
+/// Prodigal Pyromancer's activation are the first player's. A new target is
+/// legal for the ability's controller (CR 115.7d), so the first player's own
+/// Grizzly Bears is never offered for "a creature an opponent controls", and
+/// with no other legal target "change the target" changes nothing. Tomakul
+/// Honor Guard's ward triggers against the ability's controller, not the
+/// retargeting spell's (CR 702.21a).
+#[test]
+fn a_spell_changes_the_targets_of_an_ability() {
+    // (row, retargeting card, the ability is Exclusion Mage's trigger,
+    // Honor Guard is on the battlefield)
+    for (name, card, trigger, guard) in [
+        ("Swat, trigger", 7, true, true),
+        ("Swat, activated", 7, false, true),
+        ("Malfunction, activated", 8, false, true),
+        ("Malfunction, trigger, no alternative", 8, true, false),
+    ] {
+        let mut b = board(&[SWAT, MALFUNCTION, EXCLUSION_MAGE, PYROMANCER, GUARD])
+            .permanent_or_hand("Exclusion Mage", 0, 0, true)
+            .permanent_or_hand("Prodigal Pyromancer", 0, 0, false);
+        for _ in 0..3 {
+            b = b.permanent_or_hand("Island", 0, 0, false);
+        }
+        b = b
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Deflecting Swat", 1, 1, true)
+            .permanent_or_hand("Untimely Malfunction", 1, 1, true);
+        for _ in 0..3 {
+            b = b.permanent_or_hand("Mountain", 1, 1, false);
+        }
+        if guard {
+            b = b.permanent_or_hand("Tomakul Honor Guard", 1, 1, false);
+        }
+        let mut g = game(b);
+        let bears = object(&g, 5);
+        if trigger {
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, &[2, 3, 4]);
+            let d = resolving(&mut g);
+            assert!(matches!(d.reason, Reason::Targets { .. }), "{name}: {d:?}");
+            answer(&mut g, &d, &[std::slice::from_ref(&bears)]);
+        } else {
+            let pyromancer = Driver::object(&g, 1);
+            Driver::action(
+                &mut g,
+                Action::ActivateAbility {
+                    object: pyromancer,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                },
+            );
+            let d = Driver::request(&mut g, Q);
+            answer(&mut g, &d, &[std::slice::from_ref(&bears)]);
+        }
+        let ability = top(&g).id;
+        assert!(!top(&g).kind.is_spell(), "{name}");
+        priority(&mut g, P1);
+        Driver::cast(&mut g, CardId(card));
+        if card == 8 {
+            let d = Driver::request(&mut g, Q);
+            let mode = d
+                .candidates
+                .iter()
+                .find(|c| matches!(c, Candidate::Modes { mask: 2, .. }))
+                .unwrap()
+                .clone();
+            answer(&mut g, &d, &[&[mode]]);
+        }
+        let d = Driver::request(&mut g, Q);
+        answer(&mut g, &d, &[&[stack(ability)]]);
+        Driver::pay(&mut g, if card == 7 { &[9, 10, 11] } else { &[9, 10] });
+        let d = resolving(&mut g);
+        if !guard {
+            assert_eq!(d.reason, Reason::Priority, "{name}");
+            assert_eq!(top(&g).id, ability, "{name}");
+            assert_eq!(top(&g).targets, vec![Driver::object(&g, 5)], "{name}");
+            assert_eq!(resolving(&mut g).reason, Reason::Priority);
+            assert_eq!(
+                g.state.rules.objects[&CardId(5)].zone,
+                Zone::Hand { owner: P1 },
+                "{name}"
+            );
+            assert_recoverable((&g).into());
+            continue;
+        }
+        assert_eq!((d.player, &d.reason), (P1, &Reason::ResolveEntityChoice));
+        assert_eq!(d.index(&object(&g, 6)).is_some(), !trigger, "{name}");
+        let guard = object(&g, 12);
+        answer(&mut g, &d, &[&[guard]]);
+        assert_eq!(Driver::request(&mut g, Q).reason, Reason::Priority);
+        recover(&g);
+        let [entry, ward] = &g.state.rules.stack[..] else {
+            panic!("{name}: the ability and its ward trigger");
+        };
+        assert_eq!(entry.id, ability, "{name}");
+        let guard = Driver::object(&g, 12);
+        let targeted = if trigger {
+            entry.targets == [guard]
+        } else {
+            entry.entity_targets == [TargetEntity::Object { object: guard }]
+        };
+        assert!(targeted, "{name}: {entry:?}");
+        assert_eq!(ward.controller, P1, "{name}");
+        let d = resolving(&mut g);
+        assert_eq!((d.player, &d.reason), (P0, &Reason::OptionalEffect));
+        let decline = d
+            .pick_one(&Candidate::Flag {
+                flag: Flag::Decline,
+            })
+            .unwrap();
+        g.respond(d.player, d.id, decline).unwrap();
+        assert_eq!(
+            Driver::request(&mut g, Q).reason,
+            Reason::Priority,
+            "{name}"
+        );
+        assert!(g.state.rules.stack.is_empty(), "{name}");
+        assert_eq!(g.state.rules.objects[&CardId(12)].zone, Zone::Battlefield);
+        assert_recoverable((&g).into());
+    }
 }

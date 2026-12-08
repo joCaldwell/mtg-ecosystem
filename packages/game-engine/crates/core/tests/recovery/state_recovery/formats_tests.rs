@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "b25e9a1288d3608c9e6503d415c118ef439252f49fd8164c1cf3cdbd41cad776",
+    "07167a1b2692ac0dbe1857f6561dadcadb94e6ca8019ef2529834435cad01e52",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "fbbf60d21627c7182e7c6e1ec41fbc7169a7fba6b5f3d532c88672b56254196e",
+    "38c8ee8cc38ebb8744b636cb8f1924036c08bdf78e1092db7ef0a311ddfb5c7d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2764,7 +2764,7 @@ fn retarget_shapes() -> [String; 2] {
         target_count: Some(1),
     };
     program.instructions = vec![Instruction::act(
-        Verb::RetargetSpell {
+        Verb::RetargetStackObject {
             what: Ref::Target { slot: 0 },
             mode: RetargetMode::ChangeAll,
         },

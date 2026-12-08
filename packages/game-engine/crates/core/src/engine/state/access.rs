@@ -250,42 +250,64 @@ fn program_for<'a>(
     {
         return Ok(ability.program());
     }
-    let definition = txn.stack_definition(stack)?;
-    match &stack.kind {
-        StackKind::Spell => Ok(spell_program(
-            definition,
+    if stack.kind.is_spell() {
+        return Ok(spell_program(
+            txn.stack_definition(stack)?,
             stack.mode_mask,
             stack.selected_additional_costs.as_deref(),
-        )?),
-        StackKind::Triggered { ability, .. } => match *ability {
+        )?);
+    }
+    ability_program(
+        txn,
+        &stack.kind,
+        stack.source_id()?.card,
+        stack.program_face(),
+        stack.mode_mask,
+    )
+}
+
+/// CR 113.7a: an ability on the stack is read from the face of `source` it
+/// was activated or triggered from. A target-update receipt names the same
+/// kind and face, so restore reads the program the live entry read.
+pub(in crate::engine) fn ability_program<'a>(
+    txn: &'a RulesTxn,
+    kind: &'a StackKind,
+    source: CardId,
+    face: CardFace,
+    mask: Option<u8>,
+) -> Result<&'a SpellProgram, RuleError> {
+    match kind {
+        StackKind::Spell => Err("a spell is not an ability".to_string().into()),
+        StackKind::Triggered { ability, .. } => match ability {
             EffectiveTriggerAbility::Followup { creator } => {
-                Ok(txn.resolution_trigger_program(creator)?)
+                Ok(txn.resolution_trigger_program(*creator)?)
             }
             EffectiveTriggerAbility::Intrinsic { index } => {
-                let ability = definition
+                let ability = txn
+                    .face_definition(source, face)?
                     .triggered
-                    .get(index as usize)
+                    .get(*index as usize)
                     .ok_or_else(|| "missing triggered program".to_string())?;
-                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+                selected(&ability.program, ability.modal.as_ref(), mask)
             }
             // CR 113.7a: read from the grantor face the identity names.
             EffectiveTriggerAbility::Granted { grant, face } => {
                 let ability = ability_layers::granted_triggered(
-                    txn.face_definition(grant.grantor.card, face)?,
-                    grant,
+                    txn.face_definition(grant.grantor.card, *face)?,
+                    *grant,
                 )?;
-                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+                selected(&ability.program, ability.modal.as_ref(), mask)
             }
             // CR 611.2a: the ability the live spell-grant effect saved.
             EffectiveTriggerAbility::Effect { effect } => {
-                let ability = ability_layers::effect_granted_triggered(txn, effect)?;
-                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+                let ability = ability_layers::effect_granted_triggered(txn, *effect)?;
+                selected(&ability.program, ability.modal.as_ref(), mask)
             }
             EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
         },
         StackKind::Activated { .. } => {
-            let ability = txn.entry_activated(stack)?;
-            selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+            let ability = txn.kind_activated(kind, source, face)?;
+            selected(&ability.program, ability.modal.as_ref(), mask)
         }
     }
 }

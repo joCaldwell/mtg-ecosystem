@@ -6,7 +6,7 @@
 use super::*;
 
 mod access;
-pub(in crate::engine) use access::spell_program;
+pub(in crate::engine) use access::{ability_program, spell_program};
 mod error;
 mod model;
 mod objects;
