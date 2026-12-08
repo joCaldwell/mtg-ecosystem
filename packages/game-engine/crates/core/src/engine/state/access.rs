@@ -270,6 +270,11 @@ fn program_for<'a>(
                 )?;
                 selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
             }
+            // CR 611.2a: the ability the live spell-grant effect saved.
+            EffectiveTriggerAbility::Effect { effect } => {
+                let ability = ability_layers::effect_granted_triggered(txn, effect)?;
+                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+            }
             EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
         },
         StackKind::Activated { .. } => {

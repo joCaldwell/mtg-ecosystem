@@ -436,6 +436,13 @@ fn project_effect<
                 duration,
             }
         }
+        ResolvedEffectKind::SpellAbility { caster, from, .. } => VisibleEffect::SpellAbility {
+            handle,
+            origin,
+            caster: *caster,
+            from: *from,
+            duration,
+        },
         ResolvedEffectKind::DamageCantBePrevented { kind } => {
             VisibleEffect::DamageCantBePrevented {
                 handle,

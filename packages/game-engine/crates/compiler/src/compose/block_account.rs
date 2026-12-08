@@ -208,6 +208,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         let attached_attack = attached_player::whole_operands(typed);
         let mut whole = attached_attack.clone();
         whole.extend(omit.map(str::to_owned));
+        whole.extend(crate::rules::cast_keyword_operands(typed));
         if linked_exile.is_some_and(|(_, leave)| leave == block) {
             whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
         }
@@ -978,6 +979,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::ForEach(_)
                 | E::GainAbilities(_)
                 | E::GainControl(_)
+                | E::GrantCastKeyword(_)
                 | E::GrantPlayPermission(_)
                 | E::GetCounters(_)
                 | E::LookAt(_)
