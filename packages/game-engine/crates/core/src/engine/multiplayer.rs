@@ -646,7 +646,8 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
             && (txn.validate_cast_permission(txn.top()?.controller).is_err()
                 || txn.cast_prohibited(
                     txn.top()?.controller,
-                    &txn.stack_definition(txn.top()?)?.characteristics,
+                    // CR 611.3a: the spell's values on the stack.
+                    &*txn.color_layer(txn.top()?.source_id()?)?,
                 )?);
         if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
             txn.reverse_departure_cast(cast)?;

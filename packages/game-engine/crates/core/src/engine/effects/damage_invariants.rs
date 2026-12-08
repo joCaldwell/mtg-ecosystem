@@ -253,7 +253,7 @@ fn validate_characteristic_identity(
             matches!(
                 change,
                 Change::Subtypes {
-                    op: SubtypeOp::Set,
+                    op: ChangeOp::Set,
                     family: SubtypeFamily::Creature,
                     ..
                 }
@@ -266,7 +266,7 @@ fn validate_characteristic_identity(
         match change {
             Change::SetCardTypes { kinds } => Some((kinds.as_slice(), &[])),
             Change::Subtypes {
-                op: SubtypeOp::Set,
+                op: ChangeOp::Set,
                 subtypes,
                 ..
             } => Some((&[], subtypes.as_slice())),
@@ -288,7 +288,7 @@ fn validate_characteristic_identity(
             base.subtypes.contains(s)
                 || vocabulary().any(|change| match change {
                     Change::Subtypes {
-                        op: SubtypeOp::Add,
+                        op: ChangeOp::Add,
                         subtypes,
                         ..
                     } => subtypes.contains(s),
@@ -319,11 +319,14 @@ fn validate_characteristic_identity(
                 })
                 || (base.colors != c.colors
                     && !vocabulary().any(|change| match change {
-                        Change::SetColors { colors: mtg_contracts::kir::ColorsValue::SourceChosen {} } => {
+                        // CR 105.3: added colours join whatever the object
+                        // already had, so any result can follow an add.
+                        Change::Colors { op: mtg_contracts::kir::ChangeOp::Add, .. } => true,
+                        Change::Colors { colors: mtg_contracts::kir::ColorsValue::SourceChosen {}, .. } => {
                             // CR 105.1: an entry choice names one color.
                             matches!(c.colors.as_slice(), [color] if *color != mtg_contracts::Color::C)
                         }
-                        Change::SetColors { colors } => colors.listed() == Some(c.colors.as_slice()),
+                        Change::Colors { colors, .. } => colors.listed() == Some(c.colors.as_slice()),
                         _ => false,
                     })
                     && !txn.historical_chosen_colors(&c.colors)))
@@ -549,7 +552,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         | Change::RemoveKeywords { .. }
                         | Change::ForbidKeywords { .. }
                         | Change::Subtypes {
-                            op: SubtypeOp::Set,
+                            op: ChangeOp::Set,
                             family: SubtypeFamily::Land,
                             ..
                         }
