@@ -90,14 +90,15 @@ function nameFor(db: Database, group: GroupRow, viewer: number): string {
 /** Decks a playgroup reads: Playgroups and Public, not withheld (§19.6). */
 const GROUP_DECKS = `d.visibility IN ('playgroups','public') AND d.slug IS NOT NULL AND NOT ${withheldSql("d", "u")}`;
 
-/** Handle plus the commander art of their newest deck the group can read. */
-function people(db: Database, ids: number[]): Map<number, Person> {
+/** Handle plus the commander art of their newest deck the group can read;
+ * no art for someone `hidden` from the viewer by a block. */
+function people(db: Database, ids: number[], hidden: Set<number>): Map<number, Person> {
   const handle = db.prepare("SELECT handle FROM users WHERE id = ?");
   const newest = db.prepare(`SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM decks d JOIN users u ON u.id = d.user_id
     JOIN deck_cards dc ON dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 JOIN cards c ON c.oracle_id = dc.oracle_id
     WHERE d.user_id = ? AND ${GROUP_DECKS} ORDER BY d.id DESC, c.name LIMIT 1`);
   return new Map(ids.map(id => {
-    const card = newest.get(id) as Parameters<typeof creditedArt>[0] | undefined;
+    const card = hidden.has(id) ? undefined : newest.get(id) as Parameters<typeof creditedArt>[0] | undefined;
     return [id, { handle: (handle.get(id) as { handle: string } | undefined)?.handle ?? "deleted_account", avatar: card ? creditedArt(card) : null }];
   }));
 }
@@ -161,7 +162,11 @@ export function removeMember(db: Database, actor: Actor, groupId: number, handle
   if (!user || !isMember(db, group.id, user.id)) throw new ServiceError("They aren't in this playgroup", 404);
   if (user.id === actor.user_id) throw new ServiceError("Leave the playgroup instead");
   const members = memberIds(db, group.id);
-  withTransaction(db, () => depart(db, group.id, user.id));
+  withTransaction(db, () => {
+    depart(db, group.id, user.id);
+    // Links no longer admit them; only the owner's handle invite does (§18.8).
+    db.prepare("INSERT OR IGNORE INTO playgroup_removed(playgroup_id, user_id) VALUES (?, ?)").run(group.id, user.id);
+  });
   return { members };
 }
 
@@ -217,8 +222,9 @@ function joinState(db: Database, link: LinkRow, group: GroupRow, viewer: number 
   if (viewer !== null && isMember(db, group.id, viewer)) return "member";
   const members = memberIds(db, group.id);
   const hidden = !!db.prepare("SELECT 1 FROM moderation_targets WHERE kind = 'playgroup' AND ref = ? AND hidden_at IS NOT NULL").get(group.id);
-  if (link.revoked_at || group.links_off || hidden || Date.parse(`${link.expires_at.replace(" ", "T")}Z`) <= Date.now()) return "expired";
-  if (viewer !== null && members.some(m => isBlocked(db, m, viewer))) return "expired";
+  const creatorBanned = (db.prepare("SELECT standing FROM users WHERE id = ?").get(link.created_by) as { standing: string }).standing === "banned";
+  if (link.revoked_at || group.links_off || hidden || creatorBanned || Date.parse(`${link.expires_at.replace(" ", "T")}Z`) <= Date.now()) return "expired";
+  if (viewer !== null && (members.some(m => isBlocked(db, m, viewer)) || removed(db, group.id, viewer))) return "expired";
   if (link.uses >= link.max_uses) return "used";
   if (members.length >= MAX_MEMBERS) return "full";
   if (viewer !== null && members.some(m => isBlocked(db, viewer, m))) return "blocked";
@@ -252,6 +258,16 @@ export function previewLink(db: Database, viewer: Actor | null, code: string) {
 function admit(db: Database, actor: Actor, groupId: number) {
   db.prepare("INSERT INTO playgroup_members(playgroup_id, user_id) VALUES (?, ?)").run(groupId, actor.user_id);
   db.prepare("DELETE FROM playgroup_invites WHERE playgroup_id = ? AND user_id = ?").run(groupId, actor.user_id);
+  db.prepare("DELETE FROM playgroup_removed WHERE playgroup_id = ? AND user_id = ?").run(groupId, actor.user_id);
+}
+const removed = (db: Database, groupId: number, userId: number) =>
+  !!db.prepare("SELECT 1 FROM playgroup_removed WHERE playgroup_id = ? AND user_id = ?").get(groupId, userId);
+/** A handle invite still stands: no block either way with a member, the inviter not banned, and someone the owner removed invited back by the owner. */
+function inviteStands(db: Database, groupId: number, userId: number, invitedBy: number): boolean {
+  const group = db.prepare("SELECT user_id FROM playgroups WHERE id = ?").get(groupId) as { user_id: number };
+  const inviter = db.prepare("SELECT standing FROM users WHERE id = ?").get(invitedBy) as { standing: string };
+  return inviter.standing !== "banned" && !memberIds(db, groupId).some(m => blockedEitherWay(db, m, userId))
+    && (invitedBy === group.user_id || !removed(db, groupId, userId));
 }
 const REFUSALS: Record<Exclude<JoinState, "ok" | "member">, string> = {
   expired: "This invite link no longer works. Ask a member for a new one.",
@@ -288,7 +304,7 @@ export function inviteByHandle(db: Database, actor: Actor, groupId: number, hand
   const members = memberIds(db, group.id);
   if (members.length >= MAX_MEMBERS) throw new ServiceError(`This playgroup is full: it has ${MAX_MEMBERS} members.`);
   spendAction(db, actor, "invite");
-  const refused = person.standing === "banned" || members.some(m => blockedEitherWay(db, m, person.id));
+  const refused = person.standing === "banned" || !inviteStands(db, group.id, person.id, actor.user_id);
   if (!refused) db.prepare("INSERT OR IGNORE INTO playgroup_invites(playgroup_id, user_id, invited_by) VALUES (?, ?, ?)").run(group.id, person.id, actor.user_id);
   return { invited: true, notify: refused ? null : person.id };
 }
@@ -298,13 +314,13 @@ export function inviteByHandle(db: Database, actor: Actor, groupId: number, hand
 export function answerInvite(db: Database, actor: Actor, inviteId: number, join: boolean) {
   requireUi(actor, "answer an invite");
   return withTransaction(db, () => {
-    const invite = db.prepare("SELECT * FROM playgroup_invites WHERE id = ? AND user_id = ?").get(Number(inviteId), actor.user_id) as { id: number; playgroup_id: number } | undefined;
+    const invite = db.prepare("SELECT * FROM playgroup_invites WHERE id = ? AND user_id = ?").get(Number(inviteId), actor.user_id) as { id: number; playgroup_id: number; invited_by: number } | undefined;
     if (!invite) throw new ServiceError("That invite is no longer waiting", 404);
     db.prepare("DELETE FROM playgroup_invites WHERE id = ?").run(invite.id);
     if (!join) return { playgroup_id: null, members: [] as number[] };
     const members = memberIds(db, invite.playgroup_id);
     if (members.length >= MAX_MEMBERS) throw new ServiceError(`This playgroup is full: it has ${MAX_MEMBERS} members.`, 409);
-    if (members.some(m => blockedEitherWay(db, m, actor.user_id))) throw new ServiceError("This invite no longer works.", 409);
+    if (!inviteStands(db, invite.playgroup_id, actor.user_id, invite.invited_by)) throw new ServiceError("This invite no longer works.", 409);
     admit(db, actor, invite.playgroup_id);
     return { playgroup_id: invite.playgroup_id, members };
   });
@@ -414,8 +430,8 @@ export function playgroupPage(db: Database, actor: Actor, groupId: number, onlin
   requireUi(actor, "read a playgroup");
   const group = requireMember(db, actor, groupId);
   const members = memberIds(db, group.id);
-  const who = people(db, members);
   const hidden = hiddenPeople(db, actor.user_id, members);
+  const who = people(db, members, hidden);
   const marks = members.map(() => "?").join(",");
   const decks = (db.prepare(`SELECT d.id, d.user_id, d.color_identity FROM decks d JOIN users u ON u.id = d.user_id
     WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} ORDER BY COALESCE((SELECT MAX(ts) FROM log l WHERE l.deck_id = d.id), d.created_at) DESC`).all(...members) as { id: number; user_id: number; color_identity: string }[])
@@ -451,8 +467,10 @@ export function myPlaygroups(db: Database, actor: Actor) {
 }
 
 function invitesFor(db: Database, actor: Actor) {
-  const rows = db.prepare(`SELECT i.id, i.created_at, g.*, i.id AS invite_id, u.handle AS invited_by FROM playgroup_invites i JOIN playgroups g ON g.id = i.playgroup_id
-    JOIN users u ON u.id = i.invited_by WHERE i.user_id = ? ORDER BY i.id DESC`).all(actor.user_id) as (GroupRow & { invite_id: number; invited_by: string })[];
+  // An invite a later block, ban or removal undoes is not shown (§19.2).
+  const rows = (db.prepare(`SELECT i.id, i.created_at, g.*, i.id AS invite_id, i.invited_by AS inviter, u.handle AS invited_by FROM playgroup_invites i JOIN playgroups g ON g.id = i.playgroup_id
+    JOIN users u ON u.id = i.invited_by WHERE i.user_id = ? ORDER BY i.id DESC`).all(actor.user_id) as (GroupRow & { invite_id: number; inviter: number; invited_by: string })[])
+    .filter(r => inviteStands(db, r.id, actor.user_id, r.inviter));
   const count = db.prepare("SELECT COUNT(*) n FROM playgroup_members WHERE playgroup_id = ?");
   return rows.map(r => ({ id: r.invite_id, playgroup: nameFor(db, r, actor.user_id), banner: art(db, r.banner_oracle_id), invited_by: r.invited_by,
     members: (count.get(r.id) as { n: number }).n, created_at: r.created_at }));

@@ -96,6 +96,11 @@ CREATE TABLE playgroup_members (
   PRIMARY KEY (playgroup_id, user_id)
 ) WITHOUT ROWID;
 CREATE INDEX idx_playgroup_members_user ON playgroup_members(user_id);
+CREATE TABLE playgroup_removed (
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (playgroup_id, user_id)
+) WITHOUT ROWID;
 CREATE TABLE playgroup_links (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,

@@ -4,7 +4,7 @@ import type { Actor } from "../src/actor.ts";
 import { createDeck, requireViewableDeck } from "../src/deck/service.ts";
 import { setVisibility } from "../src/sharing.ts";
 import { blockUser } from "../src/safety.ts";
-import { createLink, createPlaygroup, joinByLink, playgroupPage, previewLink, requireSuggester } from "../src/playgroups.ts";
+import { createLink, createPlaygroup, joinByLink, playgroupPage, previewLink, removeMember, requireSuggester } from "../src/playgroups.ts";
 import { testDb } from "./helpers.ts";
 
 const person = (db: ReturnType<typeof testDb>, handle: string): Actor => ({
@@ -33,6 +33,8 @@ test("an invite link admits until it expires or is used up, and never seats a bl
     assert.equal(state(null, code), "used");
     const fresh = createLink(db, host, id, {}).link.code;
     assert.equal(state(null, code), "expired", "a member's new link replaces their old one");
+    removeMember(db, host, id, "dee");
+    assert.equal(state(dee, fresh), "expired", "someone removed can't walk back in on a link");
     db.prepare("UPDATE playgroup_links SET expires_at = datetime('now', '-1 minute') WHERE code = ?").run(fresh);
     assert.equal(state(null, fresh), "expired");
   } finally { db.close(); }
