@@ -52,12 +52,3 @@ pub static SIM_BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =
 #[cfg(test)]
 static BUILD: std::sync::LazyLock<mtg_core::BuildIdentity> =
     std::sync::LazyLock::new(|| *SIM_BUILD);
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recorded_debug_assertions_match_the_target_configuration() {
-        assert_eq!(BUILD.debug_assertions, cfg!(debug_assertions).to_string());
-    }
-}

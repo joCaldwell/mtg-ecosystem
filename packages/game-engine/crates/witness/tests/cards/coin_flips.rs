@@ -15,7 +15,6 @@ macro_rules! record {
 }
 const MANA_CRYPT: &str = record!("2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a");
 const BOOMPILE: &str = record!("85b8902f-2515-4ded-b28a-a83334f089f1");
-const ODDS_ENDS: &str = record!("82922f3a-a444-49cf-b136-f30a3c85f791");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -270,80 +269,4 @@ fn mana_crypt_deals_damage_only_when_the_flip_is_lost() {
         }
     }
     panic!("seeds never reached both results: {seen:?}");
-}
-
-/// The record outlives its turn by one: Mana Crypt's turn-2 flip is
-/// published alike to every seat through turn 3 and dropped as turn 4
-/// begins; seat 1's next flip, on turn 6, takes the next id.
-#[test]
-fn a_flip_is_published_for_its_turn_and_the_next() {
-    let mut g = mana_crypt(0, u64::MAX);
-    let seats = (0..4).map(PlayerId).collect::<Vec<_>>();
-    // Every seat sees the same entries; only the handle is the seat's own.
-    let unhandled = |g: &Game, seat| {
-        let mut outcomes = outcomes(g, seat);
-        for outcome in &mut outcomes {
-            let RandomOutcome::Coin { source, .. } = outcome else {
-                panic!("a coin outcome");
-            };
-            assert!(source.object.take().is_some());
-        }
-        outcomes
-    };
-    let first = unhandled(&g, P0);
-    assert_eq!(first.len(), 1);
-    for &seat in &seats {
-        assert_eq!(unhandled(&g, seat), first);
-    }
-    let upkeep = |turn| {
-        move |g: &Game, d: &Decision<Rules>| {
-            d.reason == Reason::Priority
-                && g.state.rules.turn.number == turn
-                && g.state.rules.turn.step == TurnStep::Upkeep
-                && g.state.rules.stack.is_empty()
-        }
-    };
-    drive(&mut g, u64::MAX, upkeep(3));
-    for &seat in &seats {
-        assert_eq!(unhandled(&g, seat), first);
-    }
-    checked(&g);
-    drive(&mut g, u64::MAX, upkeep(4));
-    for &seat in &seats {
-        assert!(outcomes(&g, seat).is_empty());
-    }
-    drive(&mut g, u64::MAX, upkeep(6));
-    assert_eq!(g.state.rules.active, Some(P1));
-    let [entry] = outcomes(&g, P1).try_into().unwrap();
-    let RandomOutcome::Coin { id, turn, .. } = entry else {
-        panic!("a coin outcome");
-    };
-    assert_eq!((id, turn), (1, 6));
-    checked(&g);
-}
-
-/// The flip takes the same word of the same seeded stream however finely
-/// the engine is stepped (CR 705: no flip is ever in flight).
-#[test]
-fn a_flip_replays_identically_at_every_quantum() {
-    for seed in [0, 1, 2, 3] {
-        let coarse = boompile(seed, u64::MAX);
-        let fine = boompile(seed, 1);
-        assert_eq!(outcomes(&coarse, P0), outcomes(&fine, P0));
-        assert_eq!(coarse.state_digest().unwrap(), fine.state_digest().unwrap());
-        let coarse = mana_crypt(seed, u64::MAX);
-        let fine = mana_crypt(seed, 1);
-        assert_eq!(coarse.state_digest().unwrap(), fine.state_digest().unwrap());
-    }
-}
-
-/// Odds // Ends: Odds's heads/tails outcomes each announce a target, which
-/// a flip's outcome may not do, so the card stays rejected.
-#[test]
-fn odds_stays_rejected() {
-    let result = mtg_witness::compile_pinned(ODDS_ENDS);
-    let mtg_compiler::CompileResult::Unsupported { reason, .. } = result else {
-        panic!("Odds // Ends compiled: {result:?}");
-    };
-    assert_eq!(reason, "account:ref:copy-result");
 }

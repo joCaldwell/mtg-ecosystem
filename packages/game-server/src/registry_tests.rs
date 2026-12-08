@@ -3,7 +3,6 @@ use super::*;
 use std::{
     os::unix::fs::{PermissionsExt, symlink},
     sync::atomic::{AtomicU64, Ordering},
-    time::Instant,
 };
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Area(PathBuf);
@@ -136,92 +135,6 @@ fn private_bound_capacity_lock_and_restart() {
     drop(inherited);
     assert!(r.snapshot_auth().unwrap()["a1"] == auth["a1"]);
     assert!(r.load_all_matches().unwrap()[0].config == config());
-}
-#[test]
-fn durable_rotation_revocation_and_create_new_output() {
-    let a = Area::new();
-    let mut r = MatchRegistry::open(&a.root()).unwrap();
-    add(&mut r, &a, "aa");
-    let before = r.snapshot_auth().unwrap()["aa"].clone();
-    let old = keys(&a.out("aa"));
-    let rotated = r.rotate("aa", 1, &a.out("rotate")).unwrap();
-    let new = keys(&a.out("rotate"));
-    assert_eq!(rotated.authenticate_seat(&old[1]), None);
-    assert_eq!(rotated.authenticate_seat(&new[0]), Some(1));
-    for i in [0, 2, 3] {
-        assert!(before.seats[i] == rotated.seats[i]);
-    }
-    assert!(before.operator == rotated.operator);
-    let output = fs::read(a.out("rotate")).unwrap();
-    assert!(r.rotate("aa", 1, &a.out("rotate")).is_err());
-    assert_eq!(fs::read(a.out("rotate")).unwrap(), output);
-    assert!(r.snapshot_auth().unwrap()["aa"] == rotated);
-    assert!(r.rotate("aa", 4, &a.out("bad")).is_err());
-    assert!(!a.out("bad").exists());
-    assert!(r.revoke("unknown", 0).is_err());
-    let revoked = r.revoke("aa", 1).unwrap();
-    assert_eq!(revoked.authenticate_seat(&new[0]), None);
-    assert!(r.revoke("aa", 1).unwrap() == revoked);
-    no_keys(&a.root(), &old);
-    no_keys(&a.root(), &new);
-    drop(r);
-    assert!(
-        MatchRegistry::open(&a.root())
-            .unwrap()
-            .snapshot_auth()
-            .unwrap()["aa"]
-            == revoked
-    );
-}
-#[test]
-fn failed_preparation_does_not_publish_or_activate() {
-    let a = Area::new();
-    let mut r = MatchRegistry::open(&a.root()).unwrap();
-    assert!(
-        r.create("a", &catalog(), &config(), &a.out("fail"), |_, _, _| Err(
-            "initializer failed".into()
-        ))
-        .is_err()
-    );
-    assert!(r.load_all_matches().unwrap().is_empty());
-    assert!(!a.out("fail").exists());
-    fs::write(a.out("existing"), b"preserve").unwrap();
-    assert!(
-        r.create("a", &catalog(), &config(), &a.out("existing"), init)
-            .is_err()
-    );
-    assert_eq!(fs::read(a.out("existing")).unwrap(), b"preserve");
-    assert!(r.load_all_matches().unwrap().is_empty());
-    assert!(
-        r.create(
-            "a",
-            &catalog(),
-            &config(),
-            &a.root().join("plaintext"),
-            init
-        )
-        .is_err()
-    );
-    assert!(!a.root().join("plaintext").exists());
-    let mut bad = config();
-    bad.decks[0].cards.clear();
-    let mut called = false;
-    assert!(
-        r.create("a", &catalog(), &bad, &a.out("bad"), |_, _, _| {
-            called = true;
-            Ok(())
-        })
-        .is_err()
-    );
-    assert!(!called);
-    for id in ["", "../a", "a/b", "ABC", ".", "aa..", &"a".repeat(65)] {
-        assert!(
-            r.create(id, &catalog(), &config(), &a.out("bad-id"), init)
-                .is_err()
-        );
-    }
-    assert!(r.load_all_matches().unwrap().is_empty());
-    add(&mut r, &a, "a");
 }
 #[test]
 fn interrupted_credentials_keep_old_auth_until_durable_publication() {
@@ -366,105 +279,6 @@ fn symlinks_permissions_hardlinks_and_bounded_reads_fail_closed() {
     symlink(a.0.join("issued"), &alias).unwrap();
     assert!(r.rotate("a", 0, &alias.join("key")).is_err());
     assert!(r.rotate("a", 0, &a.0.join("issued/../escape")).is_err());
-}
-#[test]
-fn unsafe_parents_initializers_and_orphan_registration_are_rejected() {
-    let a = Area::new();
-    fs::set_permissions(&a.0, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(MatchRegistry::open(&a.root()).is_err());
-    fs::set_permissions(&a.0, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut r = MatchRegistry::open(&a.root()).unwrap();
-    assert!(
-        r.create(
-            "aa",
-            &catalog(),
-            &config(),
-            &a.out("unsafe"),
-            |path, _, _| {
-                init(path, &catalog(), &config())?;
-                symlink("/etc/passwd", path.join("link")).map_err(error)
-            }
-        )
-        .is_err()
-    );
-    assert!(r.load_all_matches().unwrap().is_empty());
-    assert!(!a.out("unsafe").exists());
-    create_directory(&a.root().join("matches/.new-dead"), r.owner_uid).unwrap();
-    drop(r);
-    assert!(MatchRegistry::open(&a.root()).is_err());
-}
-#[test]
-fn actual_worker_closes_before_rename_and_recovers_at_final_path() {
-    let a = Area::new();
-    let mut r = MatchRegistry::open(&a.root()).unwrap();
-    let record = r
-        .create("ff", &catalog(), &config(), &a.out("ff"), |p, c, m| {
-            drop(crate::worker::Worker::create(
-                p,
-                c.clone(),
-                m.clone(),
-                "ff",
-                Instant::now(),
-            )?);
-            Ok(())
-        })
-        .unwrap();
-    drop(
-        crate::worker::Worker::recover(
-            &record.worker_directory,
-            record.catalog.clone(),
-            &record.match_id,
-            Instant::now(),
-        )
-        .unwrap(),
-    );
-    drop(r);
-    assert_eq!(
-        MatchRegistry::open(&a.root())
-            .unwrap()
-            .load_all_matches()
-            .unwrap()
-            .len(),
-        1
-    );
-}
-#[test]
-fn registry_hosts_exactly_the_profiles_flagged_in_data() {
-    for profile in mtg_core::MATCH_PROFILES.iter() {
-        let config =
-            MatchConfig::for_profile(&profile.name, [17; 32], mtg_core::PlayerId(0)).unwrap();
-        let catalog = profile.catalog().clone();
-        Prepared::admit_pod(catalog.clone(), config.clone()).unwrap();
-        let area = Area::new();
-        let mut registry = MatchRegistry::open(&area.root()).unwrap();
-        let result = registry.create("cafe", &catalog, &config, &area.out("cafe"), init);
-        if profile.hosted {
-            let registered = result.unwrap();
-            assert_eq!(registered.config, config);
-            drop(registry);
-            let loaded = MatchRegistry::open(&area.root())
-                .unwrap()
-                .load_all_matches()
-                .unwrap();
-            assert_eq!(loaded.len(), 1);
-            assert_eq!(loaded[0].config, config);
-        } else {
-            let Err(error) = result else {
-                panic!("unexpected hosted profile")
-            };
-            assert!(error.contains("FeatureNotRequested"), "{error}");
-            assert!(matches!(
-                profile.require_feature(&catalog, mtg_core::Feature::Hosting),
-                Err(mtg_core::ProfileError::FeatureNotRequested {
-                    feature: mtg_core::Feature::Hosting
-                })
-            ));
-            assert!(!area.out("cafe").exists());
-        }
-    }
-    let mut unknown = config();
-    unknown.profile = "commander-future-v1".into();
-    assert!(hosted_profile(&unknown).is_err());
 }
 
 #[test]

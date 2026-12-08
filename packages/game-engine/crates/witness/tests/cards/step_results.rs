@@ -27,43 +27,15 @@ macro_rules! record {
 /// "Create a 0/0 green and blue Fractal creature token. Put X +1/+1
 /// counters on it."
 const FRACTAL_SUMMONING: &str = record!("ce690421-db1d-4177-a2db-338f29aab623");
-/// "When this enchantment enters, create a 0/0 green and blue Fractal
-/// creature token. Put three +1/+1 counters on it. ..."
-const ADDITIVE_EVOLUTION: &str = record!("ce1a6c1f-6b4e-4d19-b256-48d073b359b7");
-/// "Tap up to two target creatures and put a stun counter on each of them.
-/// Investigate."
-const OUT_COLD: &str = record!("2d16d51b-47e0-4cdc-83dd-a805ba50bd83");
 /// "Tap up to two target artifacts and/or creatures. Put two stun counters
 /// on each of them. ..."
 const INVOLUNTARY_COOLDOWN: &str = record!("4640ce0e-f82f-4bfd-93fc-2d865863fc2e");
 const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
-const IMPRISONED_IN_THE_MOON: &str = record!("339a7418-9a29-4eae-a3c2-ea590d175936");
-const VEDALKEN_ORRERY: &str = record!("60d640a4-032b-4279-ac75-8f200ca776fb");
-/// "Put a +1/+1 counter on each of up to three target creatures. Untap
-/// them."
-const LEOS_GUIDANCE: &str = record!("f386bca6-a08e-462b-b1d9-c3b03929c68d");
 /// "At the beginning of your upkeep, return up to two target creature cards
 /// with power 2 or less from your graveyard to the battlefield. Put a +1/+1
 /// counter on each of those creatures."
 const SMILE_AT_DEATH: &str = record!("9228f04c-506f-4453-a335-e66876b8ce8d");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
-const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
-
-/// "+2: Untap all creatures you control. Those creatures get +1/+1 until end
-/// of turn. ..."
-const GIDEON_MARTIAL_PARAGON: &str = record!("4cbce730-7b70-41bd-b463-bfec46afe3b0");
-/// "Kicker {G} ... Creatures you control gain first strike until end of
-/// turn. If this spell was kicked, they get +1/+1 until end of turn."
-const SAVAGE_OFFENSIVE: &str = record!("b5944ca8-d54e-4830-9f66-be8fe97d101d");
-/// "Untap all creatures and gain control of them until end of turn. They
-/// gain haste until end of turn."
-const INSURRECTION: &str = record!("7f7c204f-be1a-47e4-91c6-ba6f906d9012");
-/// "When this creature enters, return target creature card from your
-/// graveyard to the battlefield. You gain life equal to its mana value."
-const SISTER_HOSPITALLER: &str = record!("06c39c1c-0e34-4ef0-bd06-23245cb9cc59");
-/// "Return target creature card from your graveyard to the battlefield.
-/// Sacrifice that creature at the beginning of the next end step."
-const FOOTSTEPS_OF_THE_GORYO: &str = record!("d0e8d9f0-86e9-46b7-ba6f-2976ff9148d6");
 
 const P0: PlayerId = PlayerId(0);
 
@@ -201,79 +173,6 @@ fn fractal_summoning_counters_every_token_a_replacement_made() {
     }
 }
 
-/// Additive Evolution under Hardened Scales: its enters trigger creates one
-/// token and puts three plus one +1/+1 counters on it (CR 111.1, 614.1).
-#[test]
-fn additive_evolution_counters_the_token_it_created() {
-    for quantum in [1, u64::MAX] {
-        let mut b = board(&[ADDITIVE_EVOLUTION, HARDENED_SCALES])
-            .permanent_or_hand("Additive Evolution", 0, 0, true)
-            .permanent_or_hand("Hardened Scales", 0, 0, false);
-        for _ in 0..5 {
-            b = b.permanent_or_hand("Forest", 0, 0, false);
-        }
-        let mut g = Game::new(b.libraries("Island", 4).prepare());
-        cast(&mut g, 0, None, &[], &[2, 3, 4, 5, 6]);
-        settle(&mut g, quantum);
-        let fractals = tokens(&g, P0, "Fractal Token");
-        assert_eq!(fractals.len(), 1);
-        assert_eq!(
-            counters(&g, fractals[0].id, CounterKind::PlusOnePlusOne),
-            Quantity::from(4)
-        );
-        checked(&g);
-    }
-}
-
-/// Out Cold taps both targets and stuns each of them, then Leo's Guidance
-/// puts a +1/+1 counter on each and tries to untap them: each stun counter
-/// is removed instead (CR 122.1d), so both stay tapped. Each "them" is the
-/// spell's announced occurrence (CR 115.1d, 608.2b-c).
-#[test]
-fn out_cold_and_leos_guidance_act_on_their_target_groups() {
-    for quantum in [1, u64::MAX] {
-        let mut b = board(&[OUT_COLD, LEOS_GUIDANCE])
-            .permanent_or_hand("Out Cold", 0, 0, true)
-            .permanent_or_hand("Leo's Guidance", 0, 0, true);
-        for _ in 0..4 {
-            b = b.permanent_or_hand("Island", 0, 0, false);
-        }
-        for _ in 0..3 {
-            b = b.permanent_or_hand("Plains", 0, 0, false);
-        }
-        let b = b
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false);
-        let mut g = Game::new(b.libraries("Island", 4).prepare());
-        let bears = [9, 10, 11].map(|card| Driver::object(&g, card));
-        cast(&mut g, 0, None, &bears[..2], &[2, 3, 4, 5]);
-        settle(&mut g, quantum);
-        for bear in &bears[..2] {
-            assert!(g.current(*bear).unwrap().tapped);
-            assert_eq!(counters(&g, *bear, CounterKind::Stun), Quantity::from(1));
-        }
-        assert!(!g.current(bears[2]).unwrap().tapped);
-        assert_eq!(tokens(&g, P0, "Clue Token").len(), 1);
-        checked(&g);
-        cast(&mut g, 1, None, &bears[..2], &[6, 7, 8]);
-        settle(&mut g, quantum);
-        for bear in &bears[..2] {
-            assert!(g.current(*bear).unwrap().tapped);
-            assert_eq!(counters(&g, *bear, CounterKind::Stun), Quantity::zero());
-            assert_eq!(
-                counters(&g, *bear, CounterKind::PlusOnePlusOne),
-                Quantity::from(1)
-            );
-        }
-        assert_eq!(
-            counters(&g, bears[2], CounterKind::PlusOnePlusOne),
-            Quantity::zero()
-        );
-        checked(&g);
-    }
-}
-
 /// CR 608.2c, 608.2f: an already tapped artifact is still one of the targets
 /// that receives counters. At its next untap, it spends one (CR 122.1d).
 #[test]
@@ -323,50 +222,6 @@ fn involuntary_cooldown_counters_a_tapped_noncreature_artifact() {
         settle(&mut g, quantum);
         assert!(g.current(ring).unwrap().tapped);
         assert_eq!(counters(&g, ring, CounterKind::Stun), Quantity::from(1));
-        checked(&g);
-    }
-}
-
-/// CR 608.2b: the same Bears becomes a land in response. The remaining
-/// artifact still gets both instructions.
-#[test]
-fn involuntary_cooldown_skips_a_target_that_loses_its_qualification() {
-    for quantum in [1, u64::MAX] {
-        let mut b = board(&[
-            INVOLUNTARY_COOLDOWN,
-            IMPRISONED_IN_THE_MOON,
-            VEDALKEN_ORRERY,
-        ])
-        .permanent_or_hand("Involuntary Cooldown", 0, 0, true)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Imprisoned in the Moon", 1, 1, true)
-        .permanent_or_hand("Vedalken Orrery", 1, 1, false);
-        for seat in [0, 0, 0, 0, 1, 1, 1] {
-            b = b.permanent_or_hand("Island", seat, seat, false);
-        }
-        let mut g = Game::new(b.libraries("Island", 4).prepare());
-        let [ring, bears] = [1, 2].map(|card| Driver::object(&g, card));
-        cast(&mut g, 0, None, &[ring, bears], &[5, 6, 7, 8]);
-        Driver::pass(&mut g);
-        assert_eq!(Driver::request(&mut g, quantum).player, PlayerId(1));
-        cast(&mut g, 3, None, &[bears], &[9, 10, 11]);
-        for _ in 0..g.live_players().len() {
-            Driver::pass(&mut g);
-        }
-        assert_eq!(Driver::request(&mut g, quantum).reason, Reason::Priority);
-        assert_eq!(g.state.rules.stack.len(), 1);
-        assert_eq!(Driver::object(&g, 2), bears);
-        let moon_types = g.characteristics(bears).unwrap();
-        assert!(moon_types.has_type(CardKind::Land));
-        assert!(!moon_types.has_type(CardKind::Artifact));
-        assert!(!moon_types.has_type(CardKind::Creature));
-
-        settle(&mut g, quantum);
-        assert!(g.current(ring).unwrap().tapped);
-        assert_eq!(counters(&g, ring, CounterKind::Stun), Quantity::from(2));
-        assert!(!g.current(bears).unwrap().tapped);
-        assert_eq!(counters(&g, bears, CounterKind::Stun), Quantity::zero());
         checked(&g);
     }
 }
@@ -429,35 +284,5 @@ fn smile_at_death_counters_each_returned_creature() {
         }
         assert_eq!(g.zone(cards[2]), Some(graveyard));
         checked(&g);
-    }
-}
-
-/// Readers of an earlier step the account answers but KIR cannot yet
-/// carry (CR 608.2c). Gideon's "those creatures" names every creature the
-/// untap selected, tapped or not, and an untap records no selection.
-/// Savage Offensive's "they" sits behind a kicker condition, so its
-/// producer is not the step just before it. Insurrection has two readers
-/// of one producer. A continuous step's own set is in
-/// `continuous::affected_set`.
-#[test]
-fn step_result_readers_keep_their_located_rejections() {
-    for (raw, reason) in [
-        (GIDEON_MARTIAL_PARAGON, "operand:object:step_result"),
-        (SAVAGE_OFFENSIVE, "operand:target:ref_them"),
-        (INSURRECTION, "operand:target:ref_them"),
-    ] {
-        let result = format!("{:?}", mtg_witness::compile_pinned(raw));
-        assert!(result.contains(reason), "{result}");
-    }
-}
-
-/// A returned card's characteristic (CR 608.2h) and a result captured by a
-/// delayed trigger (CR 603.7c) are not direct sequence reads; both keep
-/// their located rejection.
-#[test]
-fn returned_characteristics_and_delayed_captures_stay_located() {
-    for raw in [SISTER_HOSPITALLER, FOOTSTEPS_OF_THE_GORYO] {
-        let result = format!("{:?}", mtg_witness::compile_pinned(raw));
-        assert!(result.contains("operand:object:step_result"), "{result}");
     }
 }

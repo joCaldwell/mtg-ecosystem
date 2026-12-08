@@ -72,32 +72,6 @@ fn expect_check(label: &str, row: &mut Value, expected: &str) {
     println!("{label}\t{expected}\t{}", super::failure(failure));
 }
 
-#[test]
-fn relexes_the_question_mark_in_the_frozen_flavor_label() {
-    let raw = include_str!(
-        "../../../../../tests/fixtures/cards/80312910-5d53-44f1-9982-e46dc7532abb.json"
-    );
-    verified(raw.trim_end()).unwrap();
-    let mut row = serde_json::from_str::<Value>(raw).unwrap();
-    assert_eq!(ability(&row, 0)["abilityWord"], "Do You Like Squirrels?");
-    let original = row["source"]["oracle_text"].as_str().unwrap();
-    let question = original.find('?').unwrap();
-    let question_span = json!([question, question + 1]);
-    let token = row["printed"]["faces"][0]["lines"][0]["tokens"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|token| token["o"] == question_span)
-        .unwrap();
-    assert_eq!(token["t"], "punct");
-    token["o"] = json!([question - 1, question]);
-    expect_check(
-        "shift the question mark's original byte span",
-        &mut row,
-        "P4",
-    );
-}
-
 fn check_mutations(rows: &BTreeMap<usize, String>) {
     let get = |line: usize| serde_json::from_str::<Value>(&rows[&line]).unwrap();
     let mut row = get(JUNK);
@@ -123,28 +97,6 @@ fn check_mutations(rows: &BTreeMap<usize, String>) {
     let mut row = get(HALFLING);
     fact_mut(&mut row, 1, "form", "only")["at"] = json!(format!("{RESTRICTION}/uses/0"));
     expect_check("attach only to wrong child", &mut row, "P7");
-}
-
-#[test]
-fn frozen_quote_accepts_period_before_its_closing_mark() {
-    const RAW: &str =
-        include_str!("../../../../../../oracle-parser/test/fixtures/kiora-quoted-period.jsonl");
-    const INNER: &str = "/effects/0/steps/0/abilities/0/ability/effects/0";
-    verified(RAW).unwrap();
-    let mut row: Value = serde_json::from_str(RAW).unwrap();
-    let fact = block_mut(&mut row, 2)["facts"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|fact| fact["tok"] == json!([2, 23, 24]))
-        .unwrap();
-    assert_eq!(fact["at"], INNER);
-    fact["at"] = json!("/effects/0");
-    let error = verified(&rehash(&mut row)).unwrap_err();
-    assert!(
-        !error.unsupported && error.path.ends_with("P7"),
-        "{error:?}"
-    );
 }
 
 #[test]

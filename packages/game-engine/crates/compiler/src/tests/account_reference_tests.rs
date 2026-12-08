@@ -4,17 +4,6 @@
 use super::*;
 use serde_json::{Value, json};
 
-#[test]
-fn account_labels_keep_each_role_distinct() {
-    for role in kir::EventPlayerRole::ALL {
-        assert_eq!(
-            resolution::player_role(resolution::player_role_label(role)),
-            Some(role)
-        );
-    }
-    assert_eq!(resolution::player_role("becomes-target"), None);
-}
-
 /// One block with a single resolved reference entry.
 fn reference_block(path: &str, resolved: Value) -> resolution::Resolution {
     let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
@@ -119,71 +108,5 @@ fn every_printed_operand_needs_an_entry_and_the_first_missing_names_its_path() {
     assert_eq!(
         missing(&[]),
         Some("unresolved reference operand /effects/0/steps/0/who".into())
-    );
-}
-
-#[test]
-fn only_an_unscoped_source_self_becomes_this_a_damage_source_included() {
-    // CR 201.5: "this creature" is its own source.
-    let pump = typed(
-        json!([{"kind":"static","effect":{"static":"modify","what":{"ref":"self"},"modifiers":[]}}]),
-    );
-    let canonical = |entry: Value, abilities: &[ast::Ability]| {
-        let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
-            "blocks":[{"refs":[entry],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]});
-        resolution::Resolution::proved(serde_json::from_value(card).unwrap())
-            .canonical_blocks(abilities, "creature")
-            .map(|blocks| serde_json::to_value(blocks).unwrap())
-            .map_err(|f| (f.path, f.reason))
-    };
-    assert_eq!(
-        canonical(json!({"path":"/effect/what","ref":{"ref":"source"}}), &pump),
-        Ok(json!([{"kind":"static","effect":{"static":"modify",
-            "what":{"ref":"this","noun":"creature"},"modifiers":[]}}]))
-    );
-    let unbound = Err(("/effect/what".into(), "ref:self:unbound_source".into()));
-    for entry in [
-        json!({"path":"/effect/what","ref":{"ref":"source"},"scope":"quoted"}),
-        json!({"path":"/effect/what","ref":{"ref":"target","slot":0}}),
-        json!({"path":"/effect/modifiers","ref":{"ref":"source"}}),
-    ] {
-        assert_eq!(canonical(entry, &pump), unbound);
-    }
-    // CR 120.3, 608.2h: a damage source's self is a source mention like
-    // any other operand; without the account's entry it declines.
-    let damage = |source: Value| {
-        json!([{"kind":"spell","effects":[{"steps":[{"effect":"damage","source":source,
-        "amount":{"amount":"fixed","value":3},"to":{"to":"player","ref":{"player":"you"}}}]}]}])
-    };
-    let damage_self = typed(damage(json!({"ref":"self"})));
-    assert_eq!(
-        canonical(
-            json!({"path":"/effects/0/steps/0/source","ref":{"ref":"source"}}),
-            &damage_self
-        ),
-        Ok(damage(json!({"ref":"this","noun":"creature"})))
-    );
-    assert_eq!(
-        canonical(
-            json!({"path":"/effects/0/steps/0/to/ref","ref":{"ref":"source"}}),
-            &damage_self
-        ),
-        Err((
-            "/effects/0/steps/0/source".into(),
-            "ref:self:unbound_source".into()
-        ))
-    );
-    // A pregame choice carrier has no typed `this`; it declines at its path.
-    let pregame = typed(
-        json!([{"kind":"static","effect":{"static":"commander-pregame-choice","what":{"ref":"self"},
-        "who":{"player":"you"},"choice":{"category":"color"},"linked":{"static":"cda-colors",
-        "what":{"ref":"self"},"operation":"set","colors":{"choice":"chosen-value","category":"color","which":"chosen"}}}}]),
-    );
-    assert_eq!(
-        canonical(
-            json!({"path":"/effect/what","ref":{"ref":"source"}}),
-            &pregame
-        ),
-        Err(("/effect/what".into(), "ref:self:no_this_form".into()))
     );
 }

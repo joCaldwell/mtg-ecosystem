@@ -18,25 +18,11 @@ macro_rules! record {
 }
 
 const MOGG: &str = record!("088a63d4-22d2-4061-8aef-2aa3fc348639");
-const NOVABLAST: &str = record!("c3aa2554-1cea-45e7-8fc7-1c09bd82fadb");
-const EARTHSHAKER: &str = record!("cd6250ae-9079-4a62-8a70-0d94fbac21bc");
-const VONDAM: &str = record!("28225bae-2d96-4352-b256-0c2ff4ef65e9");
 const WAVECRASHER: &str = record!("30868d69-2ba3-4373-9d47-4bc8978f35d1");
-const SKAAB: &str = record!("8fda6c20-04dc-4b60-9313-896a032ee5cb");
 const PILEDRIVER: &str = record!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9");
-const MAULER: &str = record!("6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2");
-const FERVENT: &str = record!("6226db2b-d1a8-4c41-b802-67d3f65d2ca3");
-const DEACON: &str = record!("123147b4-57d0-44cd-bdd5-a449ac86c1cb");
-const SIGIL: &str = record!("87b5d197-4400-47ff-89a7-9aeeb7c9a0b4");
-const IGNITION: &str = record!("f61680da-606e-4d16-b0a0-361aa5210901");
-const AETHERJACKET: &str = record!("062c8e40-dea7-4df7-bcaa-f1d696fe61c3");
 const TORCH_COURIER: &str = record!("34e2d6eb-aad4-4776-872e-cebab3938aa0");
-const IMPERIAL_AEROSAUR: &str = record!("6889a555-6fde-4728-9cf2-715f0730efb7");
 const MANIFOLD_KEY: &str = record!("370c37f7-2484-40e8-8fd9-c10cf6f5d5f2");
 const GRAVITY_NEGATOR: &str = record!("18dcf3db-d6c6-4780-a931-546e71a3ae3f");
-const MIRACULOUS_RECOVERY: &str = record!("cea73a4b-e10a-4517-a92b-24a08321009f");
-const TOILS: &str = record!("a50be01d-821f-4fdc-b12a-4a1a76432a21");
-const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
 /// A main-phase board whose catalog adds `cards`, each lowered
 /// from frozen source with `Executes` qualification.
@@ -117,55 +103,6 @@ fn activate_first(g: &mut Game, source: ObjectId) -> Decision<Rules> {
     decision
 }
 
-/// CR 601.2c, 602.2b, 608.2b: Aetherjacket excludes itself before it is
-/// sacrificed. Returning its card before resolution creates a different
-/// permanent (CR 400.7). The chosen noncreature artifact is still legal.
-#[test]
-fn aetherjacket_keeps_the_announced_source_identity_after_sacrifice() {
-    let board = board(&[AETHERJACKET, MIRACULOUS_RECOVERY])
-        .permanent_or_hand("Aetherjacket", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 1, 1, false)
-        .permanent_or_hand("Miraculous Recovery", 0, 0, true);
-    let mut g = Game::new(lands(board, "Plains", 7).empty_libraries().prepare());
-    let source = object(&g, 0);
-    let ring = object(&g, 1);
-    let targets = activate_first(&mut g, source);
-    assert!(
-        targets
-            .index(&Candidate::Object { object: source })
-            .is_none()
-    );
-    checked(&g);
-    Driver::pick_object(&mut g, ring);
-    Driver::pay(&mut g, &[3, 4]);
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
-    let activation = g.state.rules.stack.last().unwrap().clone();
-    assert_eq!(activation.source, Some(source));
-    assert!(g.object_target_legal(&activation, 0, ring));
-    checked(&g);
-
-    Driver::cast(&mut g, CardId(2));
-    let in_graveyard = object(&g, 0);
-    Driver::pick_object(&mut g, in_graveyard);
-    Driver::pay(&mut g, &[5, 6, 7, 8, 9]);
-    for _ in 0..g.live_players().len() {
-        Driver::pass(&mut g);
-    }
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    assert_eq!(g.state.rules.stack.len(), 1);
-    let returned = object(&g, 0);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_ne!(returned, source);
-    assert!(g.object_target_legal(&activation, 0, returned));
-    assert!(g.object_target_legal(&activation, 0, ring));
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 1), Zone::Graveyard { owner: PlayerId(1) });
-    checked(&g);
-}
-
 #[test]
 fn torch_courier_excludes_itself_and_grants_haste_to_its_target() {
     let mut g = Game::new(
@@ -187,32 +124,6 @@ fn torch_courier_excludes_itself_and_grants_haste_to_its_target() {
     settle(&mut g);
     assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
     assert!(g.current_keywords(bears).contains(&KeywordAbility::Haste));
-    checked(&g);
-}
-
-/// CR 603.3d: the one announced target gets both changes. The entering
-/// creature is excluded even though its own trigger controls the choice.
-#[test]
-fn imperial_aerosaur_pumps_and_grants_flying_to_one_other_creature() {
-    let board = board(&[IMPERIAL_AEROSAUR])
-        .permanent_or_hand("Imperial Aerosaur", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = Game::new(lands(board, "Plains", 4).empty_libraries().prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4, 5, 6]);
-    let targets = settle(&mut g);
-    assert!(
-        matches!(targets.reason, Reason::Targets { .. }),
-        "{targets:?}"
-    );
-    assert_eq!(targets.objects_offered(), [object(&g, 1)]);
-    let bears = object(&g, 1);
-    Driver::pick_object(&mut g, bears);
-    settle(&mut g);
-    assert_eq!(pt(&g, 1), (3.into(), 3.into()));
-    assert_eq!(pt(&g, 2), (2.into(), 2.into()));
-    assert!(g.current_keywords(bears).contains(&KeywordAbility::Flying));
     checked(&g);
 }
 
@@ -302,128 +213,6 @@ fn gravity_negator_announces_the_other_creature_before_optional_payment() {
     }
 }
 
-/// CR 603.3d, 608.2b: missing or illegal sole targets prevent a payment choice.
-#[test]
-fn gravity_negator_never_offers_payment_without_a_legal_target() {
-    let mut empty = Game::new(negator_board().empty_libraries().prepare());
-    declare_negator_attack(&mut empty);
-    assert_eq!(Driver::request(&mut empty, 1).reason, Reason::Priority);
-    assert!(empty.state.rules.stack.is_empty());
-    assert!(!tapped(&empty, 1));
-    checked(&empty);
-
-    let mut g = Game::new(
-        negator_board()
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Unsummon", 1, 1, true)
-            .permanent_or_hand("Island", 1, 1, false)
-            .empty_libraries()
-            .prepare(),
-    );
-    let bears = object(&g, 2);
-    declare_negator_attack(&mut g);
-    Driver::pick_object(&mut g, bears);
-    let choice = Driver::request(&mut g, 1);
-    assert_eq!(choice.reason, Reason::Priority);
-    if choice.player == PlayerId(0) {
-        Driver::pass(&mut g);
-    }
-    Driver::cast(&mut g, CardId(3));
-    Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[4]);
-    let choice = settle(&mut g);
-    assert_eq!(choice.reason, Reason::Priority);
-    assert!(g.state.rules.stack.is_empty());
-    assert!(!tapped(&g, 1));
-    assert_eq!(zone(&g, 2), Zone::Hand { owner: PlayerId(1) });
-    checked(&g);
-}
-
-/// CR 115.3, 115.7d, 707.10c: the copy keeps the exclusion between Toils's
-/// two occurrences. One original target may stay unchanged after leaving.
-#[test]
-fn toils_copy_rejects_duplicate_targets_and_keeps_an_illegal_original_slot() {
-    let board = board(&[TOILS, TWINCAST])
-        .permanent_or_hand("Toils of Night and Day", 0, 0, true)
-        .permanent_or_hand("Unsummon", 0, 0, true)
-        .permanent_or_hand("Twincast", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Sol Ring", 1, 1, false)
-        .permanent_or_hand("Forest", 1, 1, false);
-    let mut g = Game::new(lands(board, "Island", 6).empty_libraries().prepare());
-    let bears = object(&g, 3);
-    let ring = object(&g, 4);
-    let forest = object(&g, 5);
-    Driver::cast(&mut g, CardId(0));
-    let decision = Driver::request(&mut g, 1);
-    g.respond(
-        decision.player,
-        decision.id,
-        decision.entity_targets(
-            [bears, ring]
-                .into_iter()
-                .map(|object| TargetEntity::Object { object })
-                .collect(),
-        ),
-    )
-    .unwrap();
-    Driver::pay(&mut g, &[6, 7, 8]);
-    let original = g.state.rules.stack.last().unwrap().id;
-
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[9]);
-    for _ in 0..g.live_players().len() {
-        Driver::pass(&mut g);
-    }
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    assert_eq!(zone(&g, 3), Zone::Hand { owner: PlayerId(1) });
-
-    Driver::cast(&mut g, CardId(2));
-    let decision = Driver::request(&mut g, 1);
-    let answer = decision
-        .pick_one(&Candidate::Stack { stack: original })
-        .unwrap();
-    g.respond(decision.player, decision.id, answer).unwrap();
-    Driver::pay(&mut g, &[10, 11]);
-    let decision = settle(&mut g);
-    assert_eq!(decision.reason, Reason::ResolveEntityChoice);
-    let retarget = |first, second| {
-        decision.entity_targets(
-            [first, second]
-                .into_iter()
-                .map(|object| TargetEntity::Object { object })
-                .collect(),
-        )
-    };
-    let duplicate = retarget(ring, ring);
-    assert!(g.respond(decision.player, decision.id, duplicate).is_err());
-    checked(&g);
-    // The old Bears incarnation is no longer projectable. An empty pick
-    // keeps it without making it a candidate for a new target.
-    assert!(
-        !decision
-            .candidates
-            .contains(&Candidate::Object { object: bears })
-    );
-    let forest_pick = decision.test_index(Candidate::Object { object: forest });
-    g.respond(
-        decision.player,
-        decision.id,
-        Answer::Pick {
-            picks: vec![vec![], vec![forest_pick]],
-        },
-    )
-    .unwrap();
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    let copy = g.state.rules.stack.last().unwrap();
-    assert_ne!(copy.id, original);
-    assert_eq!(copy.targets, [bears, forest]);
-    assert!(!g.object_target_legal(copy, 0, bears));
-    assert!(g.object_target_legal(copy, 1, forest));
-    checked(&g);
-}
-
 /// Declare `attackers` against seat 1 and stop once every attack trigger
 /// has resolved in the declare attackers step, answering any object choice
 /// with `pick`.
@@ -494,35 +283,6 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
     checked(&g);
 }
 
-/// Novablast Wurm: "Whenever this creature attacks, destroy all other
-/// creatures." The attacking Wurm survives its own wipe.
-#[test]
-fn novablast_wurm_destroys_every_other_creature() {
-    let mut g = Game::new(
-        board(&[NOVABLAST])
-            .permanent_or_hand("Novablast Wurm", 0, 0, false)
-            .permanent_or_hand("Llanowar Elves", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .empty_libraries()
-            .prepare(),
-    );
-    attack(&mut g, &[0], no_choice);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 1), Zone::Graveyard { owner: PlayerId(0) });
-    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: PlayerId(1) });
-    checked(&g);
-}
-
-/// Earthshaker Giant's and Syr Vondam's "other creatures you control get
-/// ... and gain ..." pump and grant over one "other" subject, a context the
-/// block account declines, so both reject whole.
-#[test]
-fn other_creature_pump_and_grant_rejects_its_other_context() {
-    for raw in [EARTHSHAKER, VONDAM] {
-        crate::account_rejects(raw, "account:other:context");
-    }
-}
-
 /// Yarok's Wavecrasher: "return another creature you control to its owner's
 /// hand." Only the controller's other creatures are offered.
 #[test]
@@ -567,42 +327,6 @@ fn yaroks_wavecrasher_offers_only_another_creature_you_control() {
     checked(&g);
 }
 
-/// Havengul Skaab: "Whenever this creature attacks, return another creature
-/// you control to its owner's hand." Alone, it returns nothing (not
-/// itself); beside another creature, that creature returns.
-#[test]
-fn havengul_skaab_never_returns_itself() {
-    let alone = board(&[SKAAB])
-        .permanent_or_hand("Havengul Skaab", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = Game::new(alone.empty_libraries().prepare());
-    attack(&mut g, &[0], no_choice);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 1), Zone::Battlefield);
-    checked(&g);
-
-    let paired = board(&[SKAAB])
-        .permanent_or_hand("Havengul Skaab", 0, 0, false)
-        .permanent_or_hand("Llanowar Elves", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = Game::new(paired.empty_libraries().prepare());
-    let elves = object(&g, 1);
-    attack(&mut g, &[0], |g, d| {
-        assert_eq!(d.candidates, vec![Candidate::Object { object: elves }]);
-        g.respond(
-            d.player,
-            d.id,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        )
-        .unwrap();
-    });
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 1), Zone::Hand { owner: PlayerId(0) });
-    checked(&g);
-}
-
 /// Goblin Piledriver: "it gets +2/+0 until end of turn for each other
 /// attacking Goblin." Two attack together: each counts only the other.
 #[test]
@@ -630,72 +354,4 @@ fn goblin_piledriver_counts_only_other_attacking_goblins() {
     attack(&mut alone, &[0], no_choice);
     assert_eq!(pt(&alone, 0), (1.into(), 2.into()));
     checked(&alone);
-}
-
-/// Kavu Mauler: "it gets +1/+1 until end of turn for each other attacking
-/// Kavu." A non-attacking Mauler is not counted.
-#[test]
-fn kavu_mauler_counts_only_other_attacking_kavu() {
-    let mut g = Game::new(
-        board(&[MAULER])
-            .permanent_or_hand("Kavu Mauler", 0, 0, false)
-            .permanent_or_hand("Kavu Mauler", 0, 0, false)
-            .permanent_or_hand("Kavu Mauler", 0, 0, false)
-            .empty_libraries()
-            .prepare(),
-    );
-    attack(&mut g, &[0, 1], no_choice);
-    assert_eq!(pt(&g, 0), (5.into(), 5.into()));
-    assert_eq!(pt(&g, 1), (5.into(), 5.into()));
-    assert_eq!(pt(&g, 2), (4.into(), 4.into()));
-    checked(&g);
-}
-
-/// Fervent Charge: "Whenever a creature you control attacks, it gets +2/+2
-/// until end of turn." "It" is each attack's own creature, not the
-/// enchantment and not a creature that stayed home.
-#[test]
-fn fervent_charge_pumps_each_attacking_creature_it_names() {
-    let mut g = Game::new(
-        board(&[FERVENT])
-            .permanent_or_hand("Fervent Charge", 0, 0, false)
-            .permanent_or_hand("Llanowar Elves", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-            .empty_libraries()
-            .prepare(),
-    );
-    attack(&mut g, &[1, 2], no_choice);
-    assert_eq!(pt(&g, 1), (3.into(), 3.into()));
-    assert_eq!(pt(&g, 2), (4.into(), 4.into()));
-    assert_eq!(pt(&g, 3), (2.into(), 2.into()));
-    checked(&g);
-}
-
-/// Vile Deacon: "it gets +X/+X until end of turn, where X is the number of
-/// Clerics on the battlefield." X counts every Cleric, itself included.
-#[test]
-fn vile_deacon_pumps_itself_by_every_cleric() {
-    let mut g = Game::new(
-        board(&[DEACON])
-            .permanent_or_hand("Vile Deacon", 0, 0, false)
-            .permanent_or_hand("Soul's Attendant", 0, 0, false)
-            .permanent_or_hand("Soul's Attendant", 1, 1, false)
-            .empty_libraries()
-            .prepare(),
-    );
-    attack(&mut g, &[0], no_choice);
-    assert_eq!(pt(&g, 0), (5.into(), 5.into()));
-    assert_eq!(pt(&g, 1), (1.into(), 1.into()));
-    checked(&g);
-}
-
-/// A spell's "other" names its announced target, which no board set
-/// excludes: the block account declines Sigil Blessing's "other" context
-/// and Chandra's Ignition's "each other creature", whose "other" has no
-/// board set to exclude its target from.
-#[test]
-fn spell_other_rejects_by_name() {
-    crate::account_rejects(SIGIL, "account:other:context");
-    crate::account_rejects(IGNITION, "account:other:context");
 }

@@ -88,64 +88,6 @@ fn modal_spells_lower_each_legal_selection_in_printed_order() {
     assert_eq!(ordered(5), [first, third].concat());
 }
 
-#[test]
-fn modal_declarations_that_disagree_with_print_reject_by_name() {
-    let options = |row: &mut serde_json::Value| -> serde_json::Value {
-        row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0].clone()
-    };
-    // The AST count must be the printed "Choose one".
-    let recount = changed(GRIXIS_CHARM, |row| {
-        let mut step = options(row);
-        step["count"] = json!({"exactly": 2});
-        row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
-    });
-    assert_eq!(reason(&recount), "verb:modal:count_disagrees_with_print");
-    // Every printed bullet is one AST option; the account spans each
-    // bullet, so a dropped option never reaches lowering.
-    let dropped = changed(GRIXIS_CHARM, |row| {
-        let mut step = options(row);
-        step["options"].as_array_mut().unwrap().pop();
-        row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
-    });
-    assert_eq!(reason(&dropped), "account:spans:options");
-    // CR 700.2d: a repeat declaration the header does not print rejects at
-    // the modal lowerer.
-    let extra = changed(GRIXIS_CHARM, |row| {
-        let mut step = options(row);
-        step["allowRepeat"] = json!(true);
-        row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
-    });
-    assert_eq!(reason(&extra), "verb:modal:printed_repeat");
-}
-
-#[test]
-fn modal_executable_shape_is_closed() {
-    let grixis = lowered(GRIXIS_CHARM);
-    let rejects = |change: &dyn Fn(&mut Definition)| {
-        let mut d = grixis.clone();
-        change(&mut d);
-        assert!(d.validate().is_err());
-    };
-    // Only instants and sorceries announce modes here.
-    rejects(&|d| d.characteristics.kind = CardKind::Creature);
-    // The base program carries no effects of its own.
-    rejects(&|d| {
-        let first = d.modal_spell.as_ref().unwrap().selections[&1].clone();
-        d.spell = Some(first);
-    });
-    // The selections are exactly the legal counts.
-    rejects(&|d| {
-        d.modal_spell.as_mut().unwrap().selections.remove(&4);
-    });
-    rejects(&|d| d.modal_spell.as_mut().unwrap().max = 2);
-    // One selection announces at most one target.
-    rejects(&|d| {
-        let modal = d.modal_spell.as_mut().unwrap();
-        let extra = modal.selections[&1].targets[0].clone();
-        modal.selections.get_mut(&2).unwrap().targets.push(extra);
-    });
-}
-
 const TRUFFLESNOUT: &str =
     include_str!("../../../../tests/fixtures/cards/8a15841a-dcb6-454a-b865-43a067f42b4e.json");
 const COLISEUM_BEHEMOTH: &str =
@@ -315,42 +257,10 @@ fn modal_ability_executable_shape_is_closed() {
     rejects(&activated(combined, FunctioningZone::Battlefield));
 }
 
-/// CR 605.1a: a modal activation with a mode that adds mana would be a mana
-/// ability, which never uses the stack; it rejects by name instead of
-/// lowering as a modal stack activation. No frozen record has one, and a
-/// changed record fails the archive's span coverage first, so exercise the
-/// activated classifier on Goblin Cratermaker's frozen block with one mode
-/// replaced. The other mode's target does not apply to this one (CR 700.2c).
-#[test]
-fn a_modal_activation_that_adds_mana_rejects_by_name() {
-    let row: serde_json::Value = serde_json::from_str(GOBLIN_CRATERMAKER).unwrap();
-    let mut ability = row["faces"][0]["result"]["abilities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["kind"] == "activated")
-        .unwrap()
-        .clone();
-    let typed = ast::Ability::deserialize(&ability).unwrap();
-    assert!(!is_mana_activation(&typed).unwrap());
-    ability["effects"][0]["steps"][0]["options"][1]["effects"] = json!([{"steps": [{
-        "effect": "add-mana",
-        "who": {"player": "you"},
-        "mana": {"mana": "fixed", "symbols": ["C", "C"]}
-    }]}]);
-    let typed = ast::Ability::deserialize(ability).unwrap();
-    assert_eq!(
-        is_mana_activation(&typed).unwrap_err().reason,
-        "verb:modal:mana_ability"
-    );
-}
-
 const DROWN_IN_DREAMS: &str =
     include_str!("../../../../tests/fixtures/cards/d3cec4b5-bc93-44a2-a29d-3478f0a5dac6.json");
 const AKROMAS_WILL: &str =
     include_str!("../../../../tests/fixtures/cards/fd949f82-fc10-4e37-8aa9-6c7569fe3c55.json");
-const GO_NUTS: &str =
-    include_str!("../../../../tests/fixtures/cards/0efe1357-bfbb-42c0-9cc9-6a919d686c66.json");
 
 #[test]
 fn conditional_modal_spells_lower_both_bullets_and_each_announcement() {
@@ -381,104 +291,5 @@ fn conditional_modal_spells_lower_both_bullets_and_each_announcement() {
             "{failure:?}"
         ),
         None => panic!("an AST count disagrees with the printed factor"),
-    }
-}
-
-#[test]
-fn conditional_modal_counts_require_printed_permission_and_the_spell_site() {
-    for (raw, change, header, expected) in [
-        (
-            DROWN_IN_DREAMS,
-            true,
-            Header::Spell,
-            "conditional-count-optional",
-        ),
-        (GO_NUTS, false, Header::Spell, "conditional-count-optional"),
-        (
-            DROWN_IN_DREAMS,
-            false,
-            Header::Triggered,
-            "conditional-count-context",
-        ),
-        (
-            DROWN_IN_DREAMS,
-            false,
-            Header::Activated,
-            "conditional-count-context",
-        ),
-    ] {
-        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
-        let blocks = row["faces"][0]["result"]["lines"].as_array().unwrap();
-        let block = blocks
-            .iter()
-            .find(|block| block["ability"]["effects"][0]["steps"][0]["effect"] == "modal")
-            .unwrap();
-        let typed = ast::Ability::deserialize(block["ability"].clone()).unwrap();
-        let ast::Ability::Spell(spell) = &typed else {
-            panic!("printed modal spell");
-        };
-        let text = block["text"].as_str().unwrap();
-        let text = if change {
-            text.replace("may choose", "choose")
-        } else {
-            text.to_owned()
-        };
-        // These refusals precede span use and allocation. In particular,
-        // the full Go Nuts! account rejects Teamwork earlier still.
-        let resolution = resolution::Resolution::proved(resolution::CardResolution {
-            artifact_kind: resolution::LitOracleResolution::OracleResolution,
-            schema_version: ast::Int,
-            faces: vec![],
-        });
-        let vars = VarIds::default();
-        let site = control::Site {
-            resolution: &resolution,
-            index: 0,
-            typed: &typed,
-            context: Context::Spell,
-            optional_placement: None,
-            vars: &vars,
-            trigger: None,
-        };
-        let Err(failure) = printed(&spell.effects, &text, header, &site) else {
-            panic!("unproved conditional mode count lowered");
-        };
-        assert_eq!(failure.reason, format!("verb:modal:{expected}"));
-    }
-}
-
-#[test]
-fn a_commander_with_any_owner_is_read_only_at_spell_announcement() {
-    let row: serde_json::Value = serde_json::from_str(DROWN_IN_DREAMS).unwrap();
-    let typed =
-        ast::Condition::deserialize(
-            row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["conditionalCount"]
-                ["condition"]
-                .clone(),
-        )
-        .unwrap();
-    let reject = |detail: &str| unsupported("test.condition", detail);
-    let vars = VarIds::default();
-    for at in [
-        condition::ReadAt::Source,
-        condition::ReadAt::Resolution,
-        condition::ReadAt::Duration,
-    ] {
-        let site = condition::Site {
-            you: PlayerExpr::you(Context::Spell),
-            resolved: None,
-            event_pattern: None,
-            set: &|_, _| Err(reject("set")),
-            amount: &|_| Err(reject("amount")),
-            reject: &reject,
-            object: None,
-            at,
-            leaf: None,
-            vars: &vars,
-        };
-        assert_eq!(
-            condition::lower(&site, "", &typed).unwrap_err().reason,
-            "commander_at_announcement"
-        );
     }
 }

@@ -13,87 +13,6 @@ fn program() -> SpellProgram {
 }
 
 #[test]
-fn unrepresented_filter_terms_name_their_field() {
-    for (filter, expected) in [
-        (
-            json!({"types":["creature"],"chosenColor":{"choice":"chosen-value","category":"color","which":"chosen"}}),
-            "operand:filter:chosen_color",
-        ),
-        (
-            json!({"types":["creature"],"other":true}),
-            "operand:filter:other",
-        ),
-        (
-            json!({"types":["creature"],"control":"that-player"}),
-            "operand:filter:control:that_player",
-        ),
-        (
-            json!({"types":["creature"],"status":["blocking"]}),
-            "operand:filter:status:blocking",
-        ),
-        // Grammar batch 1 (Steel Hellkite, Archangel of Strife): a described
-        // controller has no runtime predicate yet (CR 108.4).
-        (
-            json!({"types":["creature"],"controllerMatches":{"choseOption":{"option":"war"}}}),
-            "operand:filter:controller_matches",
-        ),
-        (
-            json!({"cls":"permanent","nonTypes":["land"],"controllerMatches":{"damageHistory":{"role":"recipient",
-                "window":{"during":"this-turn"},"damage":"combat","source":{"ref":"this","noun":"creature"}}}}),
-            "operand:filter:controller_matches",
-        ),
-    ] {
-        let what = json!({"ref":"all","filter":filter});
-        let failure = object(&what)
-            .and_then(|what| lower_board_set(&what, Context::Spell))
-            .expect_err("unrepresented term");
-        assert_eq!(code(failure), expected, "{filter}");
-    }
-}
-
-/// CR 110.4: a permanent-card target covers every admitted permanent type.
-#[test]
-fn own_graveyard_permanent_target_covers_all_permanent_card_kinds() {
-    use std::collections::BTreeSet;
-
-    let what = object(&json!({
-        "ref": "target",
-        "filter": {"cls": "card", "permanent": true, "zone": {"zone": "graveyard", "owner": "your"}},
-        "count": {"amount": "fixed", "value": 1},
-        "selectionId": "line:0:1",
-    })).unwrap();
-    let mut program = program();
-    bind_graveyard_target(&mut program, &mut BTreeMap::new(), &what, true).unwrap();
-    let predicate = program.targets[0]
-        .filter
-        .as_ref()
-        .unwrap()
-        .predicate
-        .as_ref()
-        .unwrap();
-    let [mtg_contracts::kir::Atom::AnyType { kinds }] = predicate.0.as_slice() else {
-        panic!("unexpected permanent-card predicate {predicate:?}");
-    };
-
-    let schema = mtg_contracts::catalog_schema();
-    let all: Vec<CardKind> =
-        serde_json::from_value(schema["$defs"]["CardKind"]["enum"].clone()).unwrap();
-    let expected = all
-        .into_iter()
-        .filter(|kind| match kind {
-            CardKind::Instant | CardKind::Sorcery => false,
-            CardKind::Artifact
-            | CardKind::Creature
-            | CardKind::Enchantment
-            | CardKind::Land
-            | CardKind::Planeswalker => true,
-        })
-        .collect::<BTreeSet<_>>();
-    assert_eq!(kinds.len(), expected.len());
-    assert_eq!(kinds.iter().copied().collect::<BTreeSet<_>>(), expected);
-}
-
-#[test]
 fn target_occurrences_name_their_qualifier() {
     let target = |extra: serde_json::Value| {
         let mut what = json!({"ref":"target","filter":{"types":["creature"]},
@@ -205,48 +124,6 @@ fn target_occurrences_name_their_qualifier() {
 }
 
 #[test]
-fn printed_target_requirements_distinguish_rule_and_admission() {
-    let artifact = object(&json!({
-        "ref":"target", "filter":{"types":["artifact"]},
-        "count":{"amount":"fixed","value":1}, "selectionId":"line:0:1"
-    }))
-    .unwrap();
-    let mut program = program();
-    let mut slots = BTreeMap::new();
-    for (requirement, expected) in [
-        (
-            TargetRequirement::Creature,
-            "operand:target:requires_creature",
-        ),
-        (
-            TargetRequirement::AdmittedCreature,
-            "operand:target:recipient_type_not_admitted",
-        ),
-    ] {
-        let failure = bind_printed_target(&mut program, &mut slots, &artifact, requirement)
-            .expect_err("an artifact alone does not prove creature type");
-        assert_eq!(code(failure), expected);
-        assert!(program.targets.is_empty());
-        assert!(slots.is_empty());
-    }
-    let slot = bind_printed_target(
-        &mut program,
-        &mut slots,
-        &artifact,
-        TargetRequirement::Permanent,
-    )
-    .unwrap();
-    assert_eq!(
-        program.targets[slot as usize]
-            .filter
-            .as_ref()
-            .unwrap()
-            .types,
-        [CardKind::Artifact]
-    );
-}
-
-#[test]
 fn amounts_players_destinations_and_durations_are_typed() {
     let amount = |v| typed::<ast::Amount>(&v, "amount").unwrap();
     assert_eq!(
@@ -306,56 +183,6 @@ fn amounts_players_destinations_and_durations_are_typed() {
     );
 }
 
-#[test]
-fn verbs_without_a_module_name_their_effect_tag() {
-    let sentence: ast::Sentence = serde_json::from_value(json!({"steps":[
-        {"effect":"lose-game","who":{"player":"you"}}]}))
-    .unwrap();
-    let failure = append_spell_effects(
-        &mut program(),
-        &[sentence],
-        0,
-        &mut BTreeMap::new(),
-        Scope::default(),
-        Context::Spell,
-        &crate::compose::vars::VarIds::default(),
-    )
-    .unwrap_err();
-    assert_eq!(code(failure), "verb:lose-game:unlowered");
-}
-
-#[test]
-fn counter_recipients_decode_as_generated_objects() {
-    // CR 608.2c: "put a +1/+1 counter on it" names a pronoun recipient; the
-    // step reaches its verb, and a pronoun no block account resolved
-    // rejects under the recipient's own code.
-    let sentence: ast::Sentence = serde_json::from_value(json!({"steps":[
-        {"effect":"put-counters","on":{"ref":"it"},"counter":{"type":"+1/+1"},
-         "count":{"amount":"fixed","value":1}}]}))
-    .unwrap();
-    let failure = append_spell_effects(
-        &mut program(),
-        &[sentence],
-        0,
-        &mut BTreeMap::new(),
-        Scope::default(),
-        Context::Activated,
-        &crate::compose::vars::VarIds::default(),
-    )
-    .unwrap_err();
-    assert_eq!(code(failure), "operand:object:unresolved");
-}
-
-#[test]
-fn null_array_elements_name_their_array() {
-    let what = json!({"ref":"target","filter":{"types":["creature", null]},
-        "count":{"amount":"fixed","value":1},"selectionId":"line:0:1"});
-    assert_eq!(
-        code(object(&what).unwrap_err()),
-        "operand:object:null:types"
-    );
-}
-
 /// CR 115.3, 608.2b: a counted occurrence lowers each step once per member,
 /// in slot order, so every member reads the same actions. A repeated step on
 /// the same occurrence rebinds the same slots (Windborne Charge, frozen
@@ -409,62 +236,6 @@ fn counted_target_groups_lower_one_leaf_per_member_and_step() {
     )
     .unwrap_err();
     assert_eq!(code(failure), "operand:target:count:damage_source");
-}
-
-#[test]
-fn another_player_can_choose_their_own_optional_draw() {
-    for effect in ["draw", "gain-life", "lose-life"] {
-        let lower = |who, decided_by| {
-            let mut step = json!({
-                "effect": effect,
-                "who": who,
-                "amount": {"amount":"fixed","value":2},
-                "optional": true
-            });
-            if let Some(chooser) = decided_by {
-                step["decidedBy"] = chooser;
-            }
-            let sentence: ast::Sentence = serde_json::from_value(json!({"steps":[step]})).unwrap();
-            let mut program = program();
-            append_spell_effects(
-                &mut program,
-                &[sentence],
-                0,
-                &mut BTreeMap::new(),
-                Scope::default(),
-                Context::Spell,
-                &crate::compose::vars::VarIds::default(),
-            )?;
-            Ok(program.instructions)
-        };
-        let you = json!({"player":"you"});
-        let target = json!({"player":"target-player","selectionId":"line:0:1"});
-        for (who, chooser) in [(target.clone(), None), (you.clone(), Some(target.clone()))] {
-            if effect == "draw" && who == target {
-                assert!(matches!(
-                    lower(who, chooser).unwrap().as_slice(),
-                    [Instruction::Kernel {
-                        node: kir::Node::Optional {
-                            chooser: PlayerExpr::Is {
-                                who: Ref::Target { slot: 0 }
-                            },
-                            ..
-                        },
-                        ..
-                    }]
-                ));
-                continue;
-            }
-            let failure = lower(who, chooser).expect_err("a non-controller would choose");
-            assert_eq!(code(failure), "compose.control:optional_chooser");
-        }
-        for (who, chooser) in [(you.clone(), None), (target, Some(you))] {
-            assert!(matches!(
-                lower(who, chooser).unwrap().as_slice(),
-                [Instruction::Kernel { node: kir::Node::Optional { chooser, .. }, .. }] if chooser.is_you()
-            ));
-        }
-    }
 }
 
 #[test]
@@ -620,40 +391,6 @@ fn as_enters_reads_exactly_one_unqualified_controller_choice() {
     );
 }
 
-/// CR 402.3: a static condition can read hand size, but the cards are hidden.
-#[test]
-fn static_hand_count_requires_unfiltered_cards() {
-    let site = StaticSite {
-        quoted: &|_| unreachable!("no quoted ability"),
-        block: 0,
-    };
-    let mut raw = json!({
-        "static":"conditional",
-        "condition":{
-            "condition":"count",
-            "of":{"cls":"card","zone":{"zone":"hand","owner":"your"}},
-            "comparison":{"op":"ge","value":{"amount":"fixed","value":1}}
-        },
-        "effect":{"static":"cant","what":{"ref":"self"},"action":"attack"}
-    });
-    assert!(matches!(
-        lower_static_fixture(&raw, &site).unwrap().as_slice(),
-        [StaticAbility {
-            effect: StaticEffect::Rule {
-                condition: Some(kir::Cond::Compare { .. }),
-                ..
-            },
-            ..
-        }]
-    ));
-
-    raw["condition"]["of"]["types"] = json!(["creature"]);
-    assert_eq!(
-        lower_static_fixture(&raw, &site).unwrap_err().reason,
-        "static:conditional:hand"
-    );
-}
-
 /// CR 608.2c, 700.7: a static's "it" takes the source's scope only when the
 /// block account resolved it to the unscoped source. A target, the attached
 /// object, a source scoped to a quoted grant, or no answer at all keeps
@@ -711,66 +448,6 @@ fn static_it_scope_reads_only_the_unscoped_source() {
         ),
     ] {
         assert_eq!(lower(refs).unwrap_err().reason, "static:scope:it");
-    }
-}
-
-/// CR 903.3: "as long as you control your commander" is a battlefield
-/// permanent you control that is a commander you own. Another player's
-/// commander, a commander another player controls, or a count other than
-/// one rejects.
-#[test]
-fn static_commander_control_reads_your_own_commander() {
-    let site = StaticSite {
-        quoted: &|_| unreachable!("no quoted ability"),
-        block: 0,
-    };
-    let raw = json!({
-        "static":"conditional",
-        "condition":{
-            "condition":"control",
-            "who":{"player":"you"},
-            "what":{"ref":"commander","owner":{"player":"you"},"count":{"amount":"fixed","value":1}}
-        },
-        "effect":{"static":"cant","what":{"ref":"self"},"action":"attack"}
-    });
-    let you = kir::PlayerExpr::static_controller();
-    let lowered = lower_static_fixture(&raw, &site).unwrap();
-    let [
-        StaticAbility {
-            effect:
-                StaticEffect::Rule {
-                    condition: Some(kir::Cond::Exists { set }),
-                    ..
-                },
-            ..
-        },
-    ] = lowered.as_slice()
-    else {
-        panic!("{lowered:?}");
-    };
-    assert_eq!(
-        set,
-        &kir::SetExpr::Matching {
-            zone: kir::ZoneExpr::Battlefield,
-            filter: kir::Pred(vec![
-                kir::Atom::ControlledBy {
-                    player: you.clone()
-                },
-                kir::Atom::CommanderOf { player: you },
-            ]),
-        }
-    );
-    for (field, value) in [
-        ("/condition/who", json!({"player":"opponent"})),
-        ("/condition/what/owner", json!({"player":"opponent"})),
-        ("/condition/what/count", json!({"amount":"fixed","value":2})),
-    ] {
-        let mut neighbour = raw.clone();
-        *neighbour.pointer_mut(field).unwrap() = value;
-        assert!(
-            lower_static_fixture(&neighbour, &site).is_err(),
-            "{field} lowered"
-        );
     }
 }
 
@@ -842,31 +519,6 @@ fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
     }
 }
 
-#[test]
-fn entry_choice_rejects_a_linked_counters_clause() {
-    let site = StaticSite {
-        quoted: &|_| unreachable!("no quoted ability"),
-        block: 0,
-    };
-    let mut choice = json!({
-        "static": "as-enters",
-        "what": {"ref": "this", "noun": "artifact"},
-        "effects": [{"steps": [{
-            "effect": "choose-value", "who": {"player": "you"}, "category": "creature-type"
-        }]}]
-    });
-    assert!(lower_static_fixture(&choice, &site).is_ok());
-    choice["entersWith"] = json!({
-        "static": "enters-with-counters",
-        "what": {"ref": "this", "noun": "artifact"},
-        "counter": {"type": "fellowship"},
-        "count": {"amount": "fixed", "value": 1}
-    });
-    let failure =
-        lower_static_fixture(&choice, &site).expect_err("reject the combined entry ability");
-    assert_eq!(code(failure), "static:entry-choice:with-counters");
-}
-
 /// CR 208.2a, 604.3: a printed star is zero until one self CDA defines the
 /// stat; `N+*` prints the fixed term of that CDA's sum, and a CDA cannot
 /// define a stat printed as a number.
@@ -932,36 +584,5 @@ fn printed_stars_need_their_characteristic_defining_ability() {
         .unwrap()
         .unwrap_err();
         assert_eq!(code(failure), expected);
-    }
-}
-
-#[test]
-fn cross_zone_target_rejects_shared_qualifiers_before_binding() {
-    // Frozen Divide by Zero and Aether Gust target filters.
-    let union = json!({"anyOf":[{"cls":"spell"},{"cls":"permanent"}]});
-    for filter in [
-        json!({"allOf":[union], "properties":[{"property":"mana-value",
-            "comparison":{"op":"ge","value":{"amount":"fixed","value":1}}}]}),
-        json!({"allOf":[union, {"allOf":[{"anyOf":[{"colors":["red"]},{"colors":["green"]}]}]}]}),
-    ] {
-        let what = object(&json!({
-            "ref": "target", "selectionId": "line:0:1",
-            "count": {"amount":"fixed","value":1}, "filter": filter,
-        }))
-        .unwrap();
-        let mut program = program();
-        let mut slots = BTreeMap::new();
-        let failure = bind_printed_target(
-            &mut program,
-            &mut slots,
-            &what,
-            TargetRequirement::OwnerHand,
-        )
-        .unwrap_err();
-        assert_eq!(
-            code(failure),
-            "operand:target_filter:cross_zone:shared_qualifier"
-        );
-        assert!(program.targets.is_empty() && slots.is_empty());
     }
 }

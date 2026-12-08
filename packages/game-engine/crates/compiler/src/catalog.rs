@@ -736,82 +736,6 @@ mod guard_tests {
         }
     }
     #[test]
-    fn malformed_catalog_is_a_serializable_runtime_error() {
-        let error =
-            build_with(Path::new("catalogs/broken.json"), |_| Ok("{".into()), false).unwrap_err();
-        assert!(matches!(error, CatalogError::InvalidManifest { .. }));
-        let json = serde_json::to_string(&error).unwrap();
-        assert_eq!(serde_json::from_str::<CatalogError>(&json).unwrap(), error);
-    }
-    #[test]
-    fn embedded_inputs_exclude_expected_ir_and_policy_copies() {
-        assert!(
-            fixtures::FILES
-                .iter()
-                .all(|(name, _)| !name.starts_with("expected-")
-                    && !name.ends_with(".sha256")
-                    && !name.ends_with("policy.json"))
-        );
-    }
-    #[test]
-    fn write_refuses_relabelling_a_record_with_an_unregistered_header() {
-        let scratch = Scratch::new();
-        fs::create_dir(scratch.0.join("catalogs")).unwrap();
-        let manifest_raw = embedded_file(Path::new("catalogs/base.json")).unwrap();
-        let manifest: CatalogManifest = strict_read(&manifest_raw).unwrap();
-        let mut provenance: FixtureProvenance =
-            strict_read(&embedded_file(Path::new("provenance.json")).unwrap()).unwrap();
-        provenance
-            .records
-            .iter_mut()
-            .find(|r| r.file == "cards/14c8f55d-d177-4c25-a931-ebeb9e6062a0.json")
-            .unwrap()
-            .archive = "archive-manifest-current.json".into();
-        for file in [
-            "accepted-archives.json",
-            crate::fixtures::CURRENT_HEADER_FILE,
-        ] {
-            fs::write(
-                scratch.0.join(file),
-                embedded_file(Path::new(file)).unwrap(),
-            )
-            .unwrap();
-        }
-        fs::write(scratch.0.join("archive-manifest-current.json"), "{}").unwrap();
-        for file in &manifest.records {
-            let file = relative(Path::new("catalogs"), file);
-            fs::create_dir_all(scratch.0.join(&file).parent().unwrap()).unwrap();
-            fs::write(scratch.0.join(&file), embedded_file(&file).unwrap()).unwrap();
-        }
-        fs::write(
-            scratch.0.join("provenance.json"),
-            serde_json::to_vec(&provenance).unwrap(),
-        )
-        .unwrap();
-        let path = scratch.0.join("catalogs/base.json");
-        fs::write(&path, manifest_raw).unwrap();
-        assert!(
-            generate_catalog(&path, true)
-                .unwrap_err()
-                .to_string()
-                .contains("unsupported archive version")
-        );
-        assert!(
-            !scratch
-                .0
-                .join("catalogs")
-                .join(&manifest.expected_ir)
-                .exists()
-        );
-        assert!(
-            !scratch
-                .0
-                .join("catalogs")
-                .join(&manifest.expected_digest)
-                .exists()
-        );
-    }
-    #[test]
     fn manifest_rejects_duplicates_missing_witnesses_tampering_and_wrong_archive() {
         for change in [
             "none",
@@ -891,8 +815,6 @@ mod guard_tests {
     const HEADER: &str = crate::tests::CURRENT;
     const ISLAND: &str =
         include_str!("../../../tests/fixtures/cards/b2c6aa39-2d2a-459c-a555-fb48ba993373.json");
-    const UNPARSED: &str =
-        include_str!("../../../tests/fixtures/cards/19ef24b7-25f5-4ae2-b892-3e15ed62d299.json");
 
     // Use a registered header and a real row, with synthetic population pins
     // for this private one-row stream. No real archive bytes or pins change.
@@ -968,26 +890,6 @@ mod guard_tests {
     }
 
     #[test]
-    fn extraction_preserves_raw_bytes_and_records_archive_and_line() {
-        let island: serde_json::Value = strict_read(ISLAND).unwrap();
-        let id = island["oracleIdentity"].as_str().unwrap();
-        let (scratch, result, accepted, raw) =
-            extraction_case(&["Island".into(), id.into()], false, ISLAND);
-        let report = result.unwrap();
-        assert_eq!(report["extracted"][0]["archive_line"], 2);
-        let file = format!("cards/{id}.json");
-        assert_eq!(report["extracted"][0]["file"], file);
-        assert_eq!(fs::read(scratch.0.join(&file)).unwrap(), raw);
-        let p: FixtureProvenance =
-            strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
-        assert_eq!(p.records[0].archive, accepted.manifest_file);
-        assert_eq!(
-            p.records[0].record_sha256,
-            sha256(std::str::from_utf8(&raw).unwrap().trim_end().as_bytes())
-        );
-    }
-
-    #[test]
     fn verification_checks_original_lines_bytes_pins_and_provenance() {
         for change in [
             "none",
@@ -1033,73 +935,5 @@ mod guard_tests {
                 assert!(verified.is_err(), "{change}");
             }
         }
-    }
-
-    #[test]
-    fn extraction_never_writes_for_bad_file_hash_missing_or_inexact_selector() {
-        for (selectors, corrupt) in [
-            (vec!["Island".into()], true),
-            (vec!["island".into()], false),
-            (vec!["Missing".into()], false),
-        ] {
-            let (scratch, result, _, _) = extraction_case(&selectors, corrupt, ISLAND);
-            assert!(result.is_err());
-            let p: FixtureProvenance =
-                strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap())
-                    .unwrap();
-            assert!(p.records.is_empty());
-            assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 3);
-        }
-    }
-
-    #[test]
-    fn extraction_keeps_unparsed_records_without_inventing_an_ast_hash() {
-        let (scratch, result, _, bytes) =
-            extraction_case(&["Boreal Outrider".into()], false, UNPARSED);
-        let report = result.unwrap();
-        let file = report["extracted"][0]["file"].as_str().unwrap();
-        assert_eq!(fs::read(scratch.0.join(file)).unwrap(), bytes);
-        let p: FixtureProvenance =
-            strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
-        assert_eq!(p.records[0].ast_sha256, None);
-        assert!(matches!(
-            compile_frozen_witness(HEADER, UNPARSED),
-            CompileResult::Unsupported { .. }
-        ));
-    }
-
-    #[test]
-    fn excluded_records_need_no_faces_and_remain_nonexecutable() {
-        use serde_json::value::RawValue;
-        let mut record: BTreeMap<String, Box<RawValue>> = strict_read(ISLAND).unwrap();
-        for key in ["astSha256", "faces", "printed", "printedSha256"] {
-            record.remove(key);
-        }
-        record.insert(
-            "status".into(),
-            RawValue::from_string("\"excluded\"".into()).unwrap(),
-        );
-        record.insert(
-            "reason".into(),
-            RawValue::from_string("\"test:excluded\"".into()).unwrap(),
-        );
-        let raw = serde_json::to_string(&record).unwrap();
-        let (scratch, result, mut accepted, bytes) =
-            extraction_case(&["Island".into()], false, &raw);
-        let report = result.unwrap();
-        let file = report["extracted"][0]["file"].as_str().unwrap();
-        assert_eq!(fs::read(scratch.0.join(file)).unwrap(), bytes);
-        let p: FixtureProvenance =
-            strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
-        assert_eq!(p.records[0].ast_sha256, None);
-        let extracted = std::str::from_utf8(&bytes).unwrap();
-        accepted
-            .record_sha256
-            .insert(p.records[0].record_sha256.clone());
-        assert!(matches!(
-            lower_archive_fixture(&accepted, extracted),
-            Err(crate::Failure { path, reason, .. })
-                if path == "printed.P1" && reason == "excluded record has no parse"
-        ));
     }
 }

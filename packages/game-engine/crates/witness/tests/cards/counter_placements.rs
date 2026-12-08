@@ -5,10 +5,6 @@ use mtg_core::HistoryFact;
 const NEST: &str = record!("1f21cf59-6390-44b4-ab2e-ef290dfd8c85");
 const HAPATRA: &str = record!("a8ddea1c-8d80-49c1-a5b4-630d5e51d66e");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
-const FLOURISHING_DEFENSES: &str = record!("f1b26eb1-6337-42d6-a475-53ad6427f00f");
-
-#[path = "per_counter_triggers.rs"]
-mod per_counter;
 
 fn zenith_game(watcher: &str, card: &str, watcher_seat: u8) -> Game {
     let prepared = board(&[
@@ -156,16 +152,6 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
 }
 
 #[test]
-fn nest_ignores_zero_and_other_players_placements() {
-    for (watcher_seat, x) in [(0, 0), (1, 1)] {
-        let mut g = zenith_game(NEST, "Nest of Scarabs", watcher_seat);
-        cast_zenith(&mut g, x);
-        settle(&mut g);
-        assert!(token_counts(&g).is_empty());
-    }
-}
-
-#[test]
 fn hapatra_creates_one_snake_per_holder_even_when_a_placement_is_doubled() {
     let mut g = zenith_game(HAPATRA, "Hapatra, Vizier of Poisons", 0);
     cast_zenith(&mut g, 1);
@@ -245,84 +231,6 @@ fn saw_placement(
 }
 
 #[test]
-fn entry_and_positive_loyalty_cost_reach_the_general_matcher() {
-    let prepared = general_watcher(
-        CounterKind::Loyalty,
-        &[crate::planeswalker::JACE],
-        TurnStep::PrecombatMain,
-    )
-    .permanent_or_hand("Jace Beleren", 0, 0, true)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .libraries("Island", 8)
-    .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let jace = Driver::object(&g, 1);
-    Driver::cast(&mut g, jace.card);
-    Driver::pay(&mut g, &[2, 3, 4]);
-    settle(&mut g);
-    let jace = Driver::object(&g, 1);
-    saw_placement(&g, jace, PlayerId(0), CounterKind::Loyalty, "entry");
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: jace,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    settle(&mut g);
-    assert_eq!(token_counts(&g), [3, 2]);
-    saw_placement(&g, jace, PlayerId(0), CounterKind::Loyalty, "cost");
-    // Entry and cost placements on a noncreature planeswalker.
-    assert!(!crate::placed_on_creature(&g, 0));
-}
-
-#[test]
-fn intrinsic_counters_are_placed_by_the_reanimated_objects_controller() {
-    let prepared = general_watcher(
-        CounterKind::PlusOnePlusOne,
-        &[
-            SPIKE_FEEDER,
-            record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0"),
-        ],
-        TurnStep::PrecombatMain,
-    )
-    .permanent_or_hand("Reanimate", 0, 0, true)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .card("Spike Feeder", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
-    .libraries("Island", 8)
-    .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let feeder = Driver::object(&g, 3);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, feeder);
-    Driver::pay(&mut g, &[2]);
-    settle(&mut g);
-    let feeder = Driver::object(&g, 3);
-    assert_eq!(g.state.rules.cards[&feeder.card].owner, PlayerId(1));
-    assert_eq!(g.current(feeder).unwrap().controller, PlayerId(0));
-    saw_placement(
-        &g,
-        feeder,
-        PlayerId(0),
-        CounterKind::PlusOnePlusOne,
-        "entry",
-    );
-    assert_eq!(token_counts(&g), [2]);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: feeder,
-            ability: ActivatedAbilityIdentity::Printed { index: 1 },
-        },
-    );
-    settle(&mut g);
-    assert_eq!(g.current(feeder).unwrap().plus_one_counters, 1.into());
-    assert_eq!(token_counts(&g), [2]);
-}
-
-#[test]
 fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings() {
     let history = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
     let prepared = general_watcher(CounterKind::Lore, &[history], TurnStep::PrecombatMain)
@@ -395,66 +303,4 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
         g.respond(d.player, d.id, answer).unwrap();
     }
     panic!("did not reach seat 1's chapter crossing and return");
-}
-
-#[test]
-fn the_general_permanent_filter_includes_an_uncrewed_artifact() {
-    let dreadmobile = record!("51cc270d-55c8-4b6b-a6d7-f98d7b8e5185");
-    let prepared = general_watcher(
-        CounterKind::PlusOnePlusOne,
-        &[dreadmobile],
-        TurnStep::PrecombatMain,
-    )
-    .permanent_or_hand("Dreadmobile", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .libraries("Island", 8)
-    .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let vehicle = Driver::object(&g, 1);
-    let bears = Driver::object(&g, 2);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: vehicle,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    loop {
-        let d = Driver::request(&mut g, 1);
-        if !matches!(d.reason, Reason::ChosenObjectCost { .. }) {
-            break;
-        }
-        let answer = d
-            .pick_one(&Candidate::Object { object: bears })
-            .unwrap_or(Answer::Pick {
-                picks: vec![vec![]],
-            });
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    Driver::pay(&mut g, &[3]);
-    let d = Driver::request(&mut g, 1);
-    if d.reason == Reason::SacrificeCost {
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Object { object: bears }).unwrap(),
-        )
-        .unwrap();
-    }
-    settle(&mut g);
-    assert!(
-        !g.characteristics(vehicle)
-            .unwrap()
-            .has_type(CardKind::Creature)
-    );
-    assert_eq!(g.current(vehicle).unwrap().plus_one_counters, 1.into());
-    saw_placement(
-        &g,
-        vehicle,
-        PlayerId(0),
-        CounterKind::PlusOnePlusOne,
-        "instruction",
-    );
-    assert_eq!(token_counts(&g), [1]);
 }

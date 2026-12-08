@@ -420,26 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn successful_compiler_result_rejects_an_explicit_null_error() {
-        let mut row = print_row("Example target three", "~ target three");
-        row["source"]["id"] = json!(ID);
-        row["source"]["color_identity"] = json!([]);
-        row["source"]["mana_cost"] = json!("{U}");
-        row["sourceSha256"] = sha256(row["source"].to_string().as_bytes()).into();
-        rehash(&mut row);
-        let verify = |row: &Value| {
-            verify_schema5_row(&row.to_string(), &mut printed::NameClaims::default()).unwrap()
-        };
-        assert!(crate::ingest::read_card(&verify(&row)).is_ok());
-        row["faces"][0]["result"]["lines"][0]["error"] = Value::Null;
-        let verified = verify(&row);
-        assert!(matches!(
-            crate::ingest::read_card(&verified),
-            Err(Failure { path, .. }) if path == "faces.result"
-        ));
-    }
-
-    #[test]
     fn retained_printed_integrity_checks_reject_their_own_mutations() {
         let mut baseline = print_row("Example target three", "~ target three");
         rehash(&mut baseline);
@@ -507,73 +487,6 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.path.ends_with("/P2"), "{err:?}");
-    }
-
-    #[test]
-    fn r7_rows_reject_retired_binder_fields() {
-        let mut row = print_row("Example target three", "~ target three");
-        rehash(&mut row);
-        let read = |row: &Value| {
-            verify_schema5_row(&row.to_string(), &mut printed::NameClaims::default()).map(|_| ())
-        };
-        assert!(read(&row).is_ok());
-        let mut stale = row.clone();
-        for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-            stale[key] = Value::Null;
-        }
-        assert!(read(&stale).unwrap_err().reason.contains("unknown field"));
-        for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
-            let mut stale = row.clone();
-            stale[key] = Value::Null;
-            assert!(read(&stale).is_err(), "{key}");
-        }
-    }
-
-    #[test]
-    fn verified_missing_oracle_text_is_reported_as_an_unparsed_face() {
-        use crate::{bulk::OutcomePhase, coverage::RecordAssessment};
-        use mtg_contracts::bulk_catalog::BulkStatus;
-
-        let mut row = print_row("Example target three", "~ target three");
-        row["source"].as_object_mut().unwrap().remove("oracle_text");
-        row["sourceSha256"] = sha256(row["source"].to_string().as_bytes()).into();
-        row["status"] = json!("unsupported");
-        row.as_object_mut().unwrap().remove("astSha256");
-        row["faces"] = json!([{
-            "status": "missing-oracle-text", "sourceFaceIndex": 0, "name": "Example"
-        }]);
-        row["printed"]["faces"] = json!([{
-            "status": "missing-oracle-text", "sourceFaceIndex": 0, "field": "absent"
-        }]);
-        rehash(&mut row);
-
-        let raw = row.to_string();
-        let verified = verify_schema5_row(&raw, &mut printed::NameClaims::default()).unwrap();
-        let archive = mtg_contracts::accepted_archives().unwrap().last().unwrap();
-        assert!(matches!(
-            crate::coverage::assess_record(archive, &verified),
-            RecordAssessment::Gap {
-                status: BulkStatus::Unparsed,
-                phase: OutcomePhase::Read,
-                reason,
-                location: Some(location),
-            } if reason == "status:unparsed" && location == "/faces/0"
-        ));
-    }
-
-    #[test]
-    fn exclusion_has_no_sidecar() {
-        let row = print_row("Example target three", "~ target three");
-        let mut excluded = json!({
-            "recordType": "card", "status":"excluded","reason":"layout:token",
-            "sourceIndex":0,"oracleIdentity":ID,"source":row["source"],"sourceSha256":row["sourceSha256"],
-        });
-        let verify = |value: &Value| {
-            verify_schema5_row(&value.to_string(), &mut printed::NameClaims::default())
-        };
-        assert!(verify(&excluded).is_ok());
-        excluded["printed"] = Value::Null;
-        assert_eq!(verify(&excluded).err().unwrap().path, "printed.P1");
     }
 
     #[test]

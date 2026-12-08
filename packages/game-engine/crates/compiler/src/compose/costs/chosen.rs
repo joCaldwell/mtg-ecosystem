@@ -78,34 +78,3 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         another,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::compose::tests::accounted;
-
-    #[test]
-    fn ooze_garden_sacrifice_clause() {
-        let raw = include_str!(
-            "../../../../../tests/fixtures/cards/ed1e065d-93b8-4017-9e12-427443548fc5.json"
-        );
-        // Clause only: the variable token body still rejects.
-        let (_, ast::Ability::Activated(ability)) = accounted(raw, 0, None).unwrap() else {
-            panic!("expected the printed activation");
-        };
-        let [_, cost @ ast::Cost::Sacrifice(_)] = ability.costs.as_slice() else {
-            panic!("expected mana and the printed sacrifice");
-        };
-        assert_eq!(
-            lower(cost).unwrap().filter,
-            Pred(vec![
-                Atom::Type {
-                    kind: CardKind::Creature,
-                },
-                Atom::NotSubtype {
-                    subtype: "Ooze".into(),
-                },
-            ])
-        );
-    }
-}

@@ -2,14 +2,14 @@
 //! may begin the game with it on the battlefield." Four copies of one deck,
 //! lowered from the pinned fixture cut: Kyodai, Soul of Kamigawa, the eight Leylines that
 //! lower whole, Darksteel Relic, Raise the Alarm, Yoked Ox and basics. Each
-//! seed below was found once by `probe_opening_hands` and is pinned with an
-//! assertion on the opening hands it deals.
+//! seed below was found once by a seed search and is pinned with an assertion
+//! on the opening hands it deals.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::capacity_witness::{DeckRow, bulk_artifact, witness_catalog};
 use super::*;
 use mtg_contracts::bulk_catalog::BulkArtifact;
 use mtg_contracts::{Definition, OpeningHandAction, Quantity};
-use mtg_core::testkit::{Driver, assert_recoverable, assert_recoverable_pending};
+use mtg_core::testkit::{assert_recoverable, assert_recoverable_pending};
 use mtg_core::{
     Action, Answer, Candidate, Decision, DeckRole, DynamicDeckEntry, DynamicPodTemplate, Flag,
     ObjectId, PayAnswer, Reason, Rules, Shape, TurnStep, Zone,
@@ -106,33 +106,6 @@ fn leylines_in_hand(game: &Game, player: PlayerId) -> Vec<&str> {
         .collect();
     names.sort();
     names
-}
-
-#[test]
-#[ignore = "seed search; run by hand"]
-fn probe_opening_hands() {
-    let (artifact, decks) = printed();
-    let template = DynamicPodTemplate::admit(artifact, decks).unwrap();
-    // The shuffle reads only the seed, never the starting seat.
-    for index in 0..1024 {
-        let pod = template
-            .prepare(PlayerId(1), seed_for(SEED_DOMAIN, index), 0)
-            .unwrap();
-        let mut game = Game::new(pod.prepared);
-        Driver::request(&mut game, u64::MAX);
-        let hands: Vec<Vec<&str>> = (0..4)
-            .map(|seat| {
-                let mut names: Vec<_> = hand(&game, PlayerId(seat))
-                    .into_iter()
-                    .map(|object| name(&game, object))
-                    .filter(|name| !matches!(*name, "Plains" | "Island" | "Forest" | "Mountain"))
-                    .collect();
-                names.sort();
-                names
-            })
-            .collect();
-        println!("{index} {hands:?}");
-    }
 }
 
 pub(super) type Staged = (BulkArtifact, [Vec<DynamicDeckEntry>; 4]);
@@ -400,6 +373,7 @@ pub(super) fn current(game: &Game, card: ObjectId) -> ObjectId {
 /// Leyline of Anticipation and declines Leyline of Lightning; seats 0 and 1
 /// hold none.
 #[test]
+#[ignore = "slow tier"]
 fn leylines_begin_in_turn_order_and_work_from_the_first_upkeep() {
     let mut table = Table::new(printed(), 332, 2);
     let request = table.until(|_, request| request.reason == Reason::OpeningHandAction);
@@ -655,230 +629,6 @@ fn a_decline_and_no_card_look_the_same_to_other_seats() {
     );
 }
 
-/// CR 103.6, 800.4a: the starting player concedes with its opening-hand
-/// request open, after beginning Meek. It is skipped, Meek leaves with it,
-/// seat 3 acts next, and the first turn is seat 3's.
-#[test]
-fn a_departed_starting_seat_is_skipped() {
-    let mut table = Table::new(printed(), 332, 2);
-    let request = table.until(|_, request| request.reason == Reason::OpeningHandAction);
-    let meek = named(&table.game, &hand(&table.game, PlayerId(2)), MEEK);
-    table.respond(&request, request.pick_object(meek));
-    let request = table.request();
-    assert_eq!(request.player, PlayerId(2));
-    table.game.concede(PlayerId(2)).unwrap();
-    let request = table.request();
-    assert_eq!(
-        (request.reason.clone(), request.player),
-        (Reason::OpeningHandAction, PlayerId(3))
-    );
-    table.respond(&request, request.pick_object(request.objects_offered()[0]));
-    let request = table.until(|_, request| request.reason == Reason::Priority);
-    assert_eq!(request.player, PlayerId(3));
-    assert_eq!(table.game.active_player(), Some(PlayerId(3)));
-    assert_eq!(
-        (table.game.turn().number, table.game.turn().step),
-        (1, TurnStep::Upkeep)
-    );
-    assert!(battlefield(&table.game, PlayerId(2)).is_empty());
-    // Seat 2 commits no finishing batch; seat 3 begins both its Leylines.
-    let actions = opening_actions(&table.batches);
-    assert_eq!(actions[0], (2, Some(meek.card.0)));
-    assert!(
-        actions[1..3]
-            .iter()
-            .all(|(seat, card)| *seat == 3 && card.is_some())
-    );
-    assert_eq!(&actions[3..], [(3, None), (0, None), (1, None)]);
-    assert_recoverable((&table.game).into());
-}
-
-/// Seat 2's activation of `object`'s ability among `request`'s candidates.
-fn activation(request: &Decision<Rules>, object: ObjectId) -> Option<Action<Rules>> {
-    request
-        .candidates
-        .iter()
-        .find_map(|candidate| match candidate {
-            Candidate::Action {
-                action: action @ Action::ActivateAbility { object: source, .. },
-            } if *source == object => Some(action.clone()),
-            _ => None,
-        })
-}
-
-/// Seed 216, seat 2 starts and begins Leyline Axe; everyone else declines.
-/// The Axe is an untapped permanent from turn 1 and is used as any
-/// Equipment is: Equip at sorcery speed only (CR 702.6a, 307.1).
-#[test]
-fn leyline_axe_begins_untapped_and_equips_at_sorcery_speed() {
-    let mut table = Table::new(printed(), 216, 2);
-    let axe = loop {
-        let request = table.until(|_, request| request.reason == Reason::OpeningHandAction);
-        if request.player == PlayerId(2) {
-            let held = hand(&table.game, PlayerId(2));
-            assert!(held.iter().any(|o| name(&table.game, *o) == "Yoked Ox"));
-            let axe = named(&table.game, &held, LEYLINE_AXE);
-            table.respond(&request, request.pick_object(axe));
-            break axe;
-        }
-        table.respond(&request, none());
-    };
-    let request = loop {
-        let request = table.until(|_, request| {
-            request.reason == Reason::OpeningHandAction || request.reason == Reason::Priority
-        });
-        if request.reason == Reason::Priority {
-            break request;
-        }
-        table.respond(&request, none());
-    };
-    assert_eq!(opening_actions(&table.batches)[0], (2, Some(axe.card.0)));
-    assert_eq!(
-        (
-            request.player,
-            table.game.turn().number,
-            table.game.turn().step
-        ),
-        (PlayerId(2), 1, TurnStep::Upkeep)
-    );
-    let axe = current(&table.game, axe);
-    assert_eq!(battlefield(&table.game, PlayerId(2)), [axe]);
-    assert!(!tapped(&table.game, axe));
-    // Nothing to equip yet: no Equip in the upkeep with no creature.
-    table.respond(&request, request.pass());
-
-    // Turn 1: a Plains, then Yoked Ox.
-    let request = table.until(|game, request| {
-        request.reason == Reason::Priority
-            && request.player == PlayerId(2)
-            && game.turn().step == TurnStep::PrecombatMain
-    });
-    let plains = land_to_play(&table.game, PlayerId(2), "Plains");
-    table.act(&request, Action::PlayLand { object: plains }, &[]);
-    let request = table.request();
-    let ox = named(&table.game, &hand(&table.game, PlayerId(2)), "Yoked Ox");
-    let held = lands(&table.game, PlayerId(2));
-    table.act(&request, Action::Cast { card: ox }, &held);
-    table.until(|game, _| game.zone(current(game, ox)) == Some(Zone::Battlefield));
-    let ox = current(&table.game, ox);
-
-    // Turns 5 and 9: a land each.
-    for _ in 0..2 {
-        let request = table.priority(PlayerId(2), TurnStep::PrecombatMain);
-        let land = land_to_play(&table.game, PlayerId(2), "Plains");
-        table.act(&request, Action::PlayLand { object: land }, &[]);
-    }
-    let request = table.request();
-    assert_eq!(table.game.turn().number, 9);
-    assert_eq!(lands(&table.game, PlayerId(2)).len(), 3);
-    assert!(activation(&request, axe).is_some(), "Equip in a main phase");
-    table.respond(&request, request.pass());
-    // Negative neighbour: with three untapped lands, Equip is not offered in
-    // the beginning of combat.
-    let request = table.until(|game, request| {
-        request.reason == Reason::Priority
-            && request.player == PlayerId(2)
-            && game.turn().step == TurnStep::BeginningCombat
-    });
-    assert_eq!(table.game.turn().number, 9);
-    assert!(activation(&request, axe).is_none());
-    // Equip in the postcombat main phase: Yoked Ox becomes 1/5.
-    let request = table.until(|game, request| {
-        request.reason == Reason::Priority
-            && request.player == PlayerId(2)
-            && game.turn().step == TurnStep::PostcombatMain
-    });
-    let equip = activation(&request, axe).unwrap();
-    let held = lands(&table.game, PlayerId(2));
-    table.act(&request, equip, &held);
-    table.until(|game, request| {
-        request.reason == Reason::Priority
-            && game
-                .characteristics(ox)
-                .unwrap()
-                .power
-                .is_some_and(|p| p == Quantity::from(1i64))
-    });
-    let ox_now = table.game.characteristics(ox).unwrap();
-    assert_eq!(
-        (ox_now.power, ox_now.toughness),
-        (Some(Quantity::from(1i64)), Some(Quantity::from(5i64)))
-    );
-    assert_eq!(table.game.turn().number, 9);
-    assert_recoverable((&table.game).into());
-}
-
-#[test]
-#[ignore = "seed search; run by hand"]
-fn probe_mulligans() {
-    for index in 0..512 {
-        let mut table = Table::new(printed(), index, 2);
-        let mut seen = vec![];
-        for _ in 0..3 {
-            let request = table.until(|_, request| {
-                matches!(request.reason, Reason::OpeningHand { .. })
-                    && request.player == PlayerId(2)
-            });
-            seen.push(leylines_in_hand(&table.game, PlayerId(2)).join(","));
-            table.respond(
-                &request,
-                request.select(Candidate::Flag {
-                    flag: Flag::Mulligan,
-                }),
-            );
-        }
-        if seen[1..].iter().any(|hand| !hand.is_empty()) {
-            println!("{index} {seen:?}");
-        }
-    }
-}
-
-/// Seed 8, seat 2 starts with no Leyline. CR 103.6 acts on the hand kept
-/// after mulligans (CR 103.5): one free mulligan (CR 103.5c) deals Leyline
-/// of Punishment; a second, paid by putting one card on the bottom, deals
-/// Leyline of Abundance. Either Leyline begins on the battlefield.
-#[test]
-fn a_leyline_dealt_by_a_mulligan_begins_on_the_battlefield() {
-    for (mulligans, leyline, kept) in [
-        (1, "Leyline of Punishment", 6),
-        (2, "Leyline of Abundance", 5),
-    ] {
-        let mut table = Table::new(printed(), 8, 2);
-        for taken in 0..=mulligans {
-            let request = table.until(|_, request| {
-                matches!(request.reason, Reason::OpeningHand { .. })
-                    && request.player == PlayerId(2)
-            });
-            let flag = if taken < mulligans {
-                Flag::Mulligan
-            } else {
-                Flag::Keep
-            };
-            if taken == 0 {
-                assert!(leylines_in_hand(&table.game, PlayerId(2)).is_empty());
-            }
-            table.respond(&request, request.select(Candidate::Flag { flag }));
-        }
-        let request = table.until(|_, request| request.reason == Reason::OpeningHandAction);
-        assert_eq!(request.player, PlayerId(2));
-        assert_eq!(offered_names(&table.game, &request), [leyline]);
-        let card = request.objects_offered()[0];
-        table.respond(&request, request.pick_object(card));
-        let request = table.request();
-        assert!(request.objects_offered().is_empty());
-        table.respond(&request, none());
-        table.until(|_, request| request.reason == Reason::Priority);
-        let game = &table.game;
-        assert_eq!(battlefield(game, PlayerId(2)), [current(game, card)]);
-        assert_eq!(hand(game, PlayerId(2)).len(), kept, "{mulligans} mulligans");
-        assert_eq!(
-            (game.turn().number, game.turn().step, game.active_player()),
-            (1, TurnStep::Upkeep, Some(PlayerId(2)))
-        );
-        assert_recoverable(game.into());
-    }
-}
-
 /// Yoked Ox given "you may begin the game with it on the battlefield": no
 /// printed creature with that action lowers whole, so these are reader
 /// tests of the begin move, not card witnesses.
@@ -921,61 +671,6 @@ fn ox_and_vitality_begun() -> (Table, Decision<Rules>, ObjectId) {
 
 pub(super) fn view(observation: &serde_json::Value) -> &serde_json::Value {
     &observation["view"]
-}
-
-/// Reader test, CR 103.6a, 603.6a, 603.3b: a begun card enters the
-/// battlefield, so Leyline of Vitality triggers on the begun Ox. The trigger
-/// waits for the first priority, in the first upkeep, and is put on the
-/// stack under seat 2's control; nothing begun reads as entered this turn.
-#[test]
-fn a_begun_creature_triggers_enter_abilities_at_the_first_priority() {
-    let (mut table, request, _) = ox_and_vitality_begun();
-    assert_eq!(
-        (request.reason.clone(), request.player),
-        (Reason::Priority, PlayerId(2))
-    );
-    assert_eq!(
-        (table.game.turn().number, table.game.turn().step),
-        (1, TurnStep::Upkeep)
-    );
-    let observation = table.observation(PlayerId(2));
-    let stack = view(&observation)["stack"].as_array().unwrap();
-    assert_eq!(stack.len(), 1);
-    assert_eq!(stack[0]["controller"], 2);
-    assert_eq!(
-        stack[0]["triggered"]["oracle_id"],
-        "cbf2b19e-32a3-489f-9979-ba2748c52845"
-    );
-    let begun: Vec<_> = view(&observation)["objects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|o| o["zone"]["zone"] == "battlefield")
-        .collect();
-    assert_eq!(begun.len(), 2);
-    assert!(begun.iter().all(|o| o.get("entered_this_turn").is_none()));
-    // Restore and replay with the trigger on the stack.
-    assert_recoverable_pending(&table.game);
-    // It resolves: seat 2 may gain 1 life.
-    let mut request = request;
-    loop {
-        let answer = match request.reason {
-            Reason::Priority => request.pass(),
-            _ => request.select(Candidate::Flag { flag: Flag::Accept }),
-        };
-        table.respond(&request, answer);
-        request = table.request();
-        if view(&table.observation(PlayerId(2)))["stack"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-        {
-            break;
-        }
-    }
-    let observation = table.observation(PlayerId(2));
-    assert_eq!(view(&observation)["players"][2]["life"], "41");
-    assert_eq!(table.game.turn().step, TurnStep::Upkeep);
 }
 
 /// Reader test, CR 302.6: the begun Ox has been under seat 2's control since

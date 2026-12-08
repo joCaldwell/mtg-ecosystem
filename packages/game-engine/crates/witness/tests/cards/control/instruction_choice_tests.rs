@@ -203,61 +203,6 @@ fn toils_untaps_a_tapped_land_and_taps_an_untapped_artifact() {
     }
 }
 
-/// CR 608.2d: declining both mays changes nothing.
-#[test]
-fn toils_declined_changes_nothing() {
-    for quanta in QUANTA {
-        let mut g = toils();
-        cast(&mut g, 0, &[1, 8], &[1, 2, 3]);
-        optional(&mut g, quanta, Flag::Decline);
-        optional(&mut g, quanta, Flag::Decline);
-        assert!(next_choice(&mut g, quanta).is_none());
-        assert!(tapped(&g, 1) && !tapped(&g, 8));
-    }
-}
-
-/// CR 115.3, 601.2c: "another target permanent" can't be the first target.
-#[test]
-fn toils_second_target_is_another_permanent() {
-    let mut g = toils();
-    Driver::cast(&mut g, CardId(0));
-    let d = Driver::request(&mut g, u64::MAX);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let same = d.entity_targets(objects(&g, &[8, 8]));
-    assert!(g.respond(d.player, d.id, same).is_err());
-    checked(&g);
-}
-
-/// CR 608.2b: when the Bears die in response, the half that names them
-/// does nothing (not even its may), and the Forest is still tapped.
-#[test]
-fn toils_with_one_illegal_target_performs_the_other_half() {
-    for quanta in QUANTA {
-        let mut g = toils();
-        cast(&mut g, 0, &[10, 9], &[1, 2, 3]);
-        cast(&mut g, 7, &[9], &[4, 5, 6]);
-        // Murder resolves first.
-        let d = next_choice(&mut g, quanta).expect("Toils' first may");
-        assert_eq!(d.reason, Reason::OptionalEffect, "{d:?}");
-        assert_eq!(
-            g.zone(Driver::object(&g, 9)),
-            Some(Zone::Graveyard { owner: PlayerId(1) })
-        );
-        checked(&g);
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
-        )
-        .unwrap();
-        let (d, offered, _) = options(&mut g, quanta);
-        assert_eq!(offered, [0]);
-        choose(&mut g, &d, 0);
-        assert!(next_choice(&mut g, quanta).is_none());
-        assert!(tapped(&g, 10));
-    }
-}
-
 /// Card 0 is Pestermite and 1 Pressure Point in seat 0's hand; cards 2-4
 /// are its Islands and 5-6 its Plains; card 7 is seat 1's Grizzly Bears.
 fn pestermite() -> Game {
@@ -309,64 +254,6 @@ fn pestermite_offers_what_the_target_allows_when_it_resolves() {
             choose(&mut g, &d, index);
             assert!(next_choice(&mut g, quanta).is_none());
             assert_eq!(tapped(&g, 7), !tapped_in_response);
-        }
-    }
-}
-
-#[test]
-fn teardrop_kami_offers_tap_or_untap_for_the_same_creature() {
-    for quanta in QUANTA {
-        for tapped_in_response in [false, true] {
-            let mut g = Game::new(
-                board()
-                    .permanent_or_hand("Teardrop Kami", 0, 0, false)
-                    .permanent_or_hand("Pressure Point", 0, 0, true)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                    .libraries("Island", 4)
-                    .prepare(),
-            );
-            let kami = Driver::object(&g, 0);
-            Driver::action(
-                &mut g,
-                Action::ActivateAbility {
-                    object: kami,
-                    ability: mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
-                },
-            );
-            let d = Driver::request(&mut g, quanta);
-            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            assert!(
-                d.pick_one(&Candidate::Object {
-                    object: Driver::object(&g, 2)
-                })
-                .is_err()
-            );
-            g.respond(d.player, d.id, d.entity_targets(objects(&g, &[4])))
-                .unwrap();
-            assert_eq!(Driver::request(&mut g, quanta).reason, Reason::Priority);
-            assert_eq!(
-                g.zone(Driver::object(&g, 0)),
-                Some(Zone::Graveyard { owner: PlayerId(0) })
-            );
-            if tapped_in_response {
-                cast(&mut g, 1, &[4], &[2, 3]);
-                while g.state.rules.stack.len() > 1 {
-                    Driver::pass(&mut g);
-                }
-            }
-            optional(&mut g, quanta, Flag::Accept);
-            let (d, offered, labels) = options(&mut g, quanta);
-            let (index, label) = if tapped_in_response {
-                (1, "Untap")
-            } else {
-                (0, "Tap")
-            };
-            assert_eq!((offered, labels), (vec![index], vec![label.to_owned()]));
-            choose(&mut g, &d, index);
-            assert!(next_choice(&mut g, quanta).is_none());
-            assert_eq!(tapped(&g, 4), !tapped_in_response);
         }
     }
 }

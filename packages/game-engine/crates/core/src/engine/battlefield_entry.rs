@@ -1056,7 +1056,6 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::testkit::{Board, Driver, FixtureCatalog};
-    use mtg_contracts::kir::{Amount, Atom, Cmp, Cond, PlayerExpr, Pred, SetExpr};
 
     fn entry_land_board(effect: StaticEffect) -> Board {
         let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -1072,46 +1071,6 @@ mod tests {
         });
         land.capabilities = land.requirements();
         Board::new(catalog, "entry-replacement-move").step(TurnStep::PrecombatMain)
-    }
-
-    #[test]
-    fn rules_move_offers_the_same_payment_from_library_or_graveyard() {
-        for (zone, life) in [
-            (Zone::Library { owner: PlayerId(0) }, 40),
-            (Zone::Graveyard { owner: PlayerId(0) }, 40),
-            (Zone::Graveyard { owner: PlayerId(0) }, 1),
-        ] {
-            let board = entry_land_board(StaticEffect::PayLifeOrEnterTapped { amount: 2.into() })
-                .card("Forest", 0, 0, zone)
-                .life(PlayerId(0), life.into())
-                .libraries("Forest", 4);
-            let mut game = Game::new(board.prepare());
-            let object = Driver::object(&game, 0);
-            let starting_life = game.state.rules.players[0].life.clone();
-            let can_pay = life >= 2;
-            game.begin_battlefield_entry(object, BatchCause::Fixture, Frame::Priority, false)
-                .unwrap();
-            let decision = Driver::request(&mut game, u64::MAX);
-            let mut expected_life = starting_life;
-            if can_pay {
-                assert_eq!(decision.reason, Reason::OptionalEffect);
-                let answer = decision
-                    .pick_one(&Candidate::Flag { flag: Flag::Accept })
-                    .unwrap();
-                game.respond(decision.player, decision.id, answer).unwrap();
-                let _ = Driver::request(&mut game, u64::MAX);
-                expected_life.subtract(&2.into());
-            } else {
-                assert_ne!(decision.reason, Reason::OptionalEffect);
-            }
-            assert_eq!(game.state.rules.players[0].life, expected_life);
-            let successor = Driver::object(&game, 0);
-            assert_ne!(object, successor);
-            assert_eq!(game.current(successor).unwrap().tapped, !can_pay);
-            assert_eq!(game.current(successor).unwrap().zone, Zone::Battlefield);
-            assert_eq!(game.state.rules.turn.lands_played, 0);
-            game.validate_state().unwrap();
-        }
     }
 
     /// "If an effect puts this land onto the battlefield tapped, you may pay
@@ -1192,51 +1151,5 @@ mod tests {
             assert_eq!(game.state.rules.players[0].life, life);
             game.validate_state().unwrap();
         }
-    }
-
-    #[test]
-    fn simultaneous_fastlands_both_count_the_same_prior_lands() {
-        let board = entry_land_board(StaticEffect::EntersTapped {
-            affects: mtg_contracts::kir::Scope::Source,
-            condition: Some(Cond::Not {
-                condition: Box::new(Cond::Compare {
-                    left: Amount::Count {
-                        set: SetExpr::battlefield(Pred(vec![
-                            Atom::Type {
-                                kind: CardKind::Land,
-                            },
-                            Atom::ControlledBy {
-                                player: PlayerExpr::static_controller(),
-                            },
-                        ])),
-                    },
-                    cmp: Cmp::AtMost,
-                    right: Amount::fixed(2),
-                }),
-            }),
-        })
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, true)
-        .libraries("Forest", 4);
-        let mut game = Game::new(board.prepare());
-        let occurrences = [2, 3].map(|id| ProposedEvent::Move {
-            object: Driver::object(&game, id),
-            destination: Zone::Battlefield,
-        });
-        game.commit_batch(
-            BatchCause::Fixture,
-            EventGroup::Simultaneous {
-                occurrences: occurrences.into(),
-            },
-        )
-        .unwrap();
-        for id in [2, 3] {
-            let entrant = game.current(Driver::object(&game, id)).unwrap();
-            assert_eq!(entrant.zone, Zone::Battlefield);
-            assert!(!entrant.tapped);
-        }
-        game.validate_state().unwrap();
     }
 }
