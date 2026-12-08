@@ -1861,7 +1861,8 @@ fn nyleas_presence_makes_the_enchanted_land_every_basic_land_type() {
 /// as the five basic land types, for lands you control and for an
 /// enchanted land (the compiler's own test refuses every other form).
 /// Their continuous static keeps them out of the search tier, as Urborg.
-/// Leyline of the Guildpact stays refused at its opening-hand line.
+/// Leyline of the Guildpact lowers whole, with its opening-hand action
+/// (CR 103.6a).
 #[test]
 fn every_basic_land_type_lowers_as_the_five_basic_land_types() {
     use mtg_contracts::kir::{ExecutionTier, SubtypeFamily, SubtypeOp};
@@ -1870,7 +1871,12 @@ fn every_basic_land_type_lowers_as_the_five_basic_land_types() {
         family: SubtypeFamily::Land,
         subtypes: BASIC_TYPES.map(String::from).to_vec(),
     }];
-    for raw in [PRISMATIC_OMEN, DRYAD_OF_THE_ILYSIAN_GROVE, NYLEAS_PRESENCE] {
+    for raw in [
+        PRISMATIC_OMEN,
+        DRYAD_OF_THE_ILYSIAN_GROVE,
+        NYLEAS_PRESENCE,
+        LEYLINE_OF_THE_GUILDPACT,
+    ] {
         let d = lowered(raw);
         let found = d.static_abilities.iter().any(
             |a| matches!(&a.effect, StaticEffect::Continuous { changes, .. } if changes == &added),
@@ -1879,9 +1885,8 @@ fn every_basic_land_type_lowers_as_the_five_basic_land_types() {
         let tiers = definition_tiers(&d).unwrap();
         assert!(!tiers.admits(ExecutionTier::Search), "{}", d.name);
     }
-    assert!(matches!(
-        mtg_witness::compile_pinned(LEYLINE_OF_THE_GUILDPACT),
-        mtg_compiler::CompileResult::Unsupported { reason, .. }
-            if reason == "account:vocabulary:static=opening-hand-action"
-    ));
+    assert_eq!(
+        lowered(LEYLINE_OF_THE_GUILDPACT).opening_hand_action,
+        Some(mtg_contracts::OpeningHandAction::BeginOnBattlefield)
+    );
 }
