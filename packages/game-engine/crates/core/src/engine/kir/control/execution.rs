@@ -603,11 +603,6 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.install_kernel(child);
             return Ok(());
         }
-        let value = match input.one()? {
-            Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
-            Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
-            _ => return Err("expected a chosen value".into()),
-        };
         let Node::Choose {
             var,
             domain: ChoiceDomain::Value { kind },
@@ -615,6 +610,17 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         } = node
         else {
             return Err("missing value choice node".into());
+        };
+        let value = if let ValueDomain::Colors { .. } = kind {
+            ChosenValue::Colors {
+                colors: input.colors()?,
+            }
+        } else {
+            match input.one()? {
+                Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
+                Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
+                _ => return Err("expected a chosen value".into()),
+            }
         };
         if !value.within(&kind) {
             return Err("chosen value outside its domain".into());

@@ -157,14 +157,18 @@ mod tests {
                 1,
                 "Red layer fixture",
                 Change::SetColors {
-                    colors: vec![Color::R],
+                    colors: mtg_contracts::kir::ColorsValue::Listed {
+                        colors: vec![Color::R],
+                    },
                 },
             ),
             (
                 2,
                 "Blue layer fixture",
                 Change::SetColors {
-                    colors: vec![Color::U],
+                    colors: mtg_contracts::kir::ColorsValue::Listed {
+                        colors: vec![Color::U],
+                    },
                 },
             ),
             (

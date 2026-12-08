@@ -6844,3 +6844,50 @@ fn a_triggered_counter_removal_admits_only_its_source() {
         );
     }
 }
+
+// CAP-54 cell 1 (CR 105.4, 608.2d): "becomes the color of your choice" asks
+// for one colour as the effect is made and saves it in the one setter.
+const TIDAL_VISIONARY: &str =
+    include_str!("../../../../tests/fixtures/cards/8fc72080-8d4d-427d-ae30-065bc8ee9a28.json");
+const DISTORTING_LENS: &str =
+    include_str!("../../../../tests/fixtures/cards/9c9579c5-7edf-41ca-8595-713ca9245576.json");
+
+#[test]
+fn a_colour_of_your_choice_is_one_choice_read_by_its_setter() {
+    use kir::{Change, ChoiceDomain, ColorsValue, Node, SetExpr, Until, ValueDomain, Verb};
+    for raw in [TIDAL_VISIONARY, DISTORTING_LENS] {
+        let definition = composed(raw);
+        let Node::Choose {
+            var,
+            chooser,
+            domain:
+                ChoiceDomain::Value {
+                    kind:
+                        ValueDomain::Colors {
+                            minimum: 1,
+                            maximum: 1,
+                        },
+                },
+            body,
+        } = only_node(&definition.activated[0].program)
+        else {
+            panic!("{:?}", definition.activated[0].program);
+        };
+        assert!(chooser.decider().is_some_and(PlayerExpr::is_you));
+        let Node::Do(Verb::Continuous {
+            what: SetExpr::One { .. },
+            changes,
+            until: Until::EndOfTurn,
+        }) = body.as_ref()
+        else {
+            panic!("{body:?}");
+        };
+        assert_eq!(
+            changes.as_slice(),
+            [Change::SetColors {
+                colors: ColorsValue::Chosen { var: *var }
+            }]
+        );
+        executes_only(&definition);
+    }
+}

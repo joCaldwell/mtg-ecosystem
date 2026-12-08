@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{ChoiceDomain, ColorsValue, ValueDomain};
 
 impl RulesTxn {
     #[inline]
@@ -17,16 +18,19 @@ impl RulesTxn {
 
     /// CR 608.2h, 611.2c-d: each saved change is its KIR change with every
     /// amount read once. A fixed or X amount is re-derived exactly; a count
-    /// keeps its sign, and replay authenticates its value.
+    /// keeps its sign, and replay authenticates its value. A colour list
+    /// saved from a decided colour choice above the step (`root` at `path`)
+    /// fits that choice's bounds (CR 105.4, 608.2d).
     #[inline]
     pub(super) fn valid_resolved_changes(
         &self,
         effect: &ResolvedEffect,
         changes: &[Change],
+        scope: (&Node, &[u32]),
         saved: &[ResolvedChange],
         announced_x: Option<&Quantity>,
     ) -> bool {
-        valid_resolved_changes(self, effect, changes, saved, announced_x)
+        valid_resolved_changes(self, effect, changes, scope, saved, announced_x)
     }
 
     /// Structural validation for a captured set. Replay authenticates the
@@ -229,7 +233,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         // A step performed once, read as at top level.
                         let direct = once
                             && *until == e.duration.until
-                            && txn.valid_resolved_changes(e, changes, saved, announced_x.as_ref())
+                            && txn.valid_resolved_changes(
+                                e,
+                                changes,
+                                (root, path),
+                                saved,
+                                announced_x.as_ref(),
+                            )
                             && txn.valid_continuous_capture(e, what, targets)
                             && (!changes
                                 .iter()
@@ -256,7 +266,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 }
                             )
                             && *until == e.duration.until
-                            && txn.valid_resolved_changes(e, changes, saved, None)
+                            && txn.valid_resolved_changes(e, changes, (root, path), saved, None)
                             && txn.valid_continuous_capture(e, what, targets);
                         // CR 608.2c: one member of a per-player control change
                         // ("each player gains control of all creatures they
@@ -638,9 +648,27 @@ fn valid_resolved_changes(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
     changes: &[Change],
+    scope: (&Node, &[u32]),
     saved: &[ResolvedChange],
     announced_x: Option<&Quantity>,
 ) -> bool {
+    // CR 105.4, 608.2d: the bounds of the decided colour choice above the
+    // step that binds `var`.
+    let color_bounds = |var: u32| {
+        let (root, path) = scope;
+        (0..path.len()).find_map(|depth| match root.at(&path[..depth])? {
+            Node::Choose {
+                var: bound,
+                chooser: mtg_contracts::kir::ChoiceBy::Decision { .. },
+                domain:
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::Colors { minimum, maximum },
+                    },
+                ..
+            } if *bound == var => Some((*minimum, *maximum)),
+            _ => None,
+        })
+    };
     // The value `amount` reads with `x` as the announced X, when it
     // reads nothing else.
     fn derived(amount: &Amount, x: Option<&Quantity>) -> Option<Quantity> {
@@ -711,6 +739,14 @@ fn valid_resolved_changes(
                             _ => false,
                         }
                 }
+                (
+                    Change::SetColors {
+                        colors: ColorsValue::Chosen { var },
+                    },
+                    ResolvedChange::SetColors { colors },
+                ) => color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                    mtg_contracts::kir::colors_within(colors, minimum, maximum)
+                }),
                 (change, saved) => {
                     RulesTxn::fixed_resolved_change(change).is_ok_and(|c| c.as_ref() == Some(saved))
                 }

@@ -2129,9 +2129,9 @@ impl crate::StaticAbility {
                                             if kinds.contains(&CardKind::Land))
                                     }))
                         }
-                        Change::SetColors { colors } => {
-                            colors.iter().all(|color| *color != Color::C)
-                        }
+                        Change::SetColors { colors } => colors
+                            .listed()
+                            .is_some_and(|colors| colors.iter().all(|color| *color != Color::C)),
                         Change::Subtypes {
                             op: SubtypeOp::Add,
                             family: SubtypeFamily::Creature,

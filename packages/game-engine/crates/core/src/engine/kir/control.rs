@@ -118,7 +118,7 @@ fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
                     let Some(Binding::Value(value)) = task.bindings.get(var) else {
                         return Err("missing chosen value".into());
                     };
-                    *atom = value.atom();
+                    *atom = value.atom().ok_or("chosen colors read as a type")?;
                 }
                 Atom::AnyOf { alternatives } => {
                     for alternative in alternatives {
