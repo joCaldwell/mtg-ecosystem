@@ -478,3 +478,145 @@ fn a_combat_rule_reads_each_creature_as_it_is_declared() {
         }
     }
 }
+
+const SILENT_ARBITER: &str = record!("1cdf30de-d88c-421a-80df-4917bbd2f09e");
+const CRAWLSPACE: &str = record!("2296370c-fe34-4df6-92a5-260f1634bede");
+const GHOSTLY_PRISON: &str = record!("e828b189-0e8f-43b8-b909-4c23e742e028");
+
+/// One declaration tried on the offered decision, by board id: attacks as
+/// (attacker, seat), blocks as (blocker, attacker); whether it stands.
+enum Tried {
+    Attacks(&'static [(u32, u8)], bool),
+    Blocks(&'static [u32], &'static [(u32, u32)], bool),
+}
+
+/// CR 508.1c-d, 509.1b, 509.1c, 802.3a, 802.4b: a declaration limit counts
+/// the whole declaration, a limit on "you" counts only creatures attacking
+/// that player, and the requirements obeyed must be the most obeyable, with the declaration's
+/// paid attacks counted as free. Each row answers the offered decision; a
+/// refused answer leaves the game unchanged.
+#[test]
+fn a_declaration_limit_counts_the_whole_declaration() {
+    use Tried::{Attacks, Blocks};
+    // Juggernaut (1) attacks free only seat 3; the Bears (2), required by
+    // Heckling Fiends, only seat 1, paying Ghostly Prison's {2}.
+    const PAID: &[(&str, u8, Zone)] = &[
+        ("Heckling Fiends", 0, B),
+        ("Juggernaut", 0, B),
+        ("Grizzly Bears", 0, B),
+        ("Mountain", 0, B),
+        ("Mountain", 0, B),
+        ("Mountain", 0, B),
+        ("Mountain", 0, B),
+        ("Mountain", 0, B),
+        ("Ghostly Prison", 1, B),
+        ("Blazing Archon", 2, B),
+        ("Reverence", 3, B),
+        ("Silent Arbiter", 1, B),
+    ];
+    let bears = [("Grizzly Bears", 0, B); 3];
+    let arbiter_bears: &[_] = &[("Silent Arbiter", 1, B), bears[0], bears[1]];
+    let jugger: &[_] = &[
+        ("Silent Arbiter", 1, B),
+        ("Juggernaut", 0, B),
+        ("Juggernaut", 0, B),
+    ];
+    let crawl: &[_] = &[("Crawlspace", 1, B), bears[0], bears[1], bears[2]];
+    let arbiter_blocks: &[_] = &[
+        ("Silent Arbiter", 1, B),
+        bears[0],
+        ("Grizzly Bears", 1, B),
+        ("Grizzly Bears", 1, B),
+    ];
+    let rows: [(&[(&str, u8, Zone)], Vec<Tried>); 8] = [
+        // Rule 1: a second attacker is refused.
+        (
+            arbiter_bears,
+            vec![Attacks(&[(1, 1), (2, 1)], false), Attacks(&[(1, 1)], true)],
+        ),
+        // Rule 2: of two creatures that must attack, one attacks.
+        (
+            jugger,
+            vec![
+                Attacks(&[], false),
+                Attacks(&[(1, 1), (2, 1)], false),
+                Attacks(&[(1, 1)], true),
+            ],
+        ),
+        // Rule 1: "attack you" counts only Crawlspace's controller.
+        (
+            crawl,
+            vec![
+                Attacks(&[(1, 1), (2, 1), (3, 1)], false),
+                Attacks(&[(1, 1), (2, 1), (3, 2)], true),
+            ],
+        ),
+        // Rule 3: a second blocker is refused.
+        (
+            arbiter_blocks,
+            vec![Blocks(&[1], &[(2, 1), (3, 1)], false), Blocks(&[1], &[(2, 1)], true)],
+        ),
+        // CR 508.1d with no limit: a paid attack never excuses a free one.
+        (&PAID[..11], vec![Attacks(&[(1, 3)], true)]),
+        (&PAID[..11], vec![Attacks(&[(1, 3), (2, 1)], true)]),
+        (&PAID[..11], vec![Attacks(&[(2, 1)], false)]),
+        // Under a limit of one, the paid attack obeys as many.
+        (PAID, vec![Attacks(&[(2, 1)], true)]),
+    ];
+    for (cards, tried) in rows {
+        let mut g = game(
+            &[
+                SILENT_ARBITER,
+                CRAWLSPACE,
+                GHOSTLY_PRISON,
+                JUGGERNAUT,
+                REVERENCE,
+                BLAZING_ARCHON,
+                HECKLING_FIENDS,
+            ],
+            cards,
+        );
+        if cards[0].0 == "Heckling Fiends" {
+            let bears = Driver::object(&g, 2);
+            activate(&mut g, 0, vec![TargetEntity::Object { object: bears }]);
+        }
+        let mut d = until(&mut g, &Reason::Attackers);
+        let mut attacked = false;
+        for tried in tried {
+            let (answer, stands) = match tried {
+                Attacks(attacks, stands) => (
+                    d.attack(
+                        attacks
+                            .iter()
+                            .map(|(id, seat)| (Driver::object(&g, *id), PlayerId(*seat)))
+                            .collect(),
+                    ),
+                    stands,
+                ),
+                Blocks(attackers, blocks, stands) => {
+                    if !attacked {
+                        let attacks = attackers
+                            .iter()
+                            .map(|id| (Driver::object(&g, *id), PlayerId(1)))
+                            .collect();
+                        g.respond(d.player, d.id, d.attack(attacks)).unwrap();
+                        d = until(&mut g, &Reason::Blockers);
+                        attacked = true;
+                    }
+                    let blocks = blocks
+                        .iter()
+                        .map(|(b, a)| (Driver::object(&g, *b), Driver::object(&g, *a)))
+                        .collect();
+                    (d.block(blocks), stands)
+                }
+            };
+            let before = g.snapshot().unwrap();
+            let result = g.respond(d.player, d.id, answer);
+            assert_eq!(result.is_ok(), stands, "{cards:?}: {result:?}");
+            if !stands {
+                assert_eq!(g.snapshot().unwrap(), before);
+            }
+        }
+        checked(&g);
+    }
+}
