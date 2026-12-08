@@ -106,6 +106,13 @@ pub(super) fn lower(
         return Err(step("return-to-hand", "destination"));
     }
     let what = what.as_ref();
+    // CR 607.2a, 400.3: the cards linked to the source.
+    if crate::compose::linked_exile::read(what) {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::LinkedExile {},
+            to: Destination::OwnerHand,
+        }));
+    }
     // CR 109.5, 115.1d, 400.3, 608.2c-d: choose the permanent when returning it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
     if let ast::ObjectRef::Filter(selection) = what

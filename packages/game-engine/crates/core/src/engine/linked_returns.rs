@@ -10,8 +10,10 @@ pub struct ExileLink {
     source: ObjectId,
     exiled: ObjectId,
     movement: OccurrenceId,
+    /// Made by the exile instruction of a linked ability (CR 607.2a), not
+    /// an until-leaves exile (CR 610.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    waits_for_trigger: bool,
+    linked_ability: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,14 +45,19 @@ impl RulesTxn {
         source: ObjectId,
         exiled: ObjectId,
         movement: OccurrenceId,
-        waits_for_trigger: bool,
+        linked_ability: bool,
     ) {
-        link_exile_return(self, source, exiled, movement, waits_for_trigger)
+        link_exile_return(self, source, exiled, movement, linked_ability)
     }
 
     #[inline]
     pub(super) fn collect_linked_returns(&mut self) {
         collect_linked_returns(self)
+    }
+
+    #[inline]
+    pub(super) fn prune_linked_reads(&mut self) {
+        prune_linked_reads(self)
     }
 
     #[inline]
@@ -117,7 +124,7 @@ fn link_exile_return(
     source: ObjectId,
     exiled: ObjectId,
     movement: OccurrenceId,
-    waits_for_trigger: bool,
+    linked_ability: bool,
 ) {
     if !txn.linked_card_present(exiled) {
         return;
@@ -126,13 +133,50 @@ fn link_exile_return(
         source,
         exiled,
         movement,
-        waits_for_trigger,
+        linked_ability,
     };
-    if waits_for_trigger || txn.link_source_on_battlefield(source) {
+    if linked_ability || txn.link_source_on_battlefield(source) {
         txn.rules_mut().linked_exile.push(link);
     } else {
         // The target could itself be the source.
         txn.rules_mut().linked_returns.push(vec![link]);
+    }
+}
+/// CR 607.2a, 400.7, 113.7a: only the linked abilities of the source's own
+/// incarnation read its links: on the battlefield, or already on the stack
+/// (resolving included) or triggered and waiting to be put there. A link
+/// nothing can read again is dropped. Readers check the incarnation
+/// themselves, so this is hygiene, never correctness.
+fn linked_source_readable(txn: &RulesTxn, source: ObjectId) -> bool {
+    let rules = &txn.state.rules;
+    let names = |object: Option<ObjectId>| {
+        object.is_some_and(|o| o.card == source.card && o.incarnation == source.incarnation)
+    };
+    txn.link_source_on_battlefield(source)
+        || rules
+            .stack
+            .iter()
+            .chain(rules.detached.values())
+            .any(|entry| names(entry.source))
+        || rules.pending_triggers.iter().any(|t| names(t.source))
+        || rules
+            .resolution_triggers
+            .values()
+            .any(|watcher| names(Some(watcher.source())))
+}
+/// A link made while its source's ability resolved after the source left is
+/// read by nothing once that entry leaves the stack.
+fn prune_linked_reads(txn: &mut RulesTxn) {
+    let rules = &txn.state.rules;
+    let stale = |link: &ExileLink| link.linked_ability && !linked_source_readable(txn, link.source);
+    if rules.linked_exile.iter().any(stale) {
+        let retained = rules
+            .linked_exile
+            .iter()
+            .filter(|l| !stale(l))
+            .cloned()
+            .collect();
+        txn.rules_mut().linked_exile = retained;
     }
 }
 fn collect_linked_returns(txn: &mut RulesTxn) {
@@ -143,7 +187,11 @@ fn collect_linked_returns(txn: &mut RulesTxn) {
     let mut returning = Vec::new();
     for link in &txn.state.rules.linked_exile {
         if txn.linked_card_present(link.exiled) {
-            if link.waits_for_trigger || txn.link_source_on_battlefield(link.source) {
+            if link.linked_ability {
+                if linked_source_readable(txn, link.source) {
+                    retained.push(link.clone());
+                }
+            } else if txn.link_source_on_battlefield(link.source) {
                 retained.push(link.clone());
             } else {
                 returning.push(link.clone());
@@ -188,7 +236,7 @@ fn mana_sacrifice_released_links(
         .rules
         .linked_exile
         .iter()
-        .filter(|link| link.belongs_to(member) && !link.waits_for_trigger)
+        .filter(|link| link.belongs_to(member) && !link.linked_ability)
         .filter(|link| !txn.state.rules.linked_exile.contains(link))
         .cloned()
         .collect::<Vec<_>>();
@@ -220,13 +268,13 @@ fn valid_mana_sacrifice_links(
             .flatten(),
     );
     let pending = pending
-        .filter(|link| link.belongs_to(member) && !link.waits_for_trigger)
+        .filter(|link| link.belongs_to(member) && !link.linked_ability)
         .collect::<Vec<_>>();
     let mut exiled = BTreeSet::new();
     pending.iter().all(|link| links.contains(link))
         && links.iter().all(|link| {
             link.belongs_to(member)
-                && !link.waits_for_trigger
+                && !link.linked_ability
                 && link.exiled.incarnation > 0
                 && link.exiled != member
                 && link.movement.batch < event.occurrence.batch
@@ -240,15 +288,49 @@ impl ExileLink {
     fn belongs_to(&self, object: ObjectId) -> bool {
         self.source.card == object.card && self.source.incarnation == object.incarnation
     }
+
+    /// CR 607.2a, 400.7: a linked ability of this incarnation reads it.
+    fn read_by(&self, source: ObjectId) -> bool {
+        self.linked_ability && self.belongs_to(source)
+    }
+}
+
+impl RulesTxn {
+    /// CR 607.2a, 607.3: the cards now in exile that the linked exile
+    /// instruction of `source` put there. The incarnation is checked here
+    /// (CR 400.7), so an object reads none of an earlier object's cards
+    /// whether or not the store was pruned.
+    pub(in crate::engine) fn linked_cards(&self, source: ObjectId) -> Vec<ObjectId> {
+        self.state
+            .rules
+            .linked_exile
+            .iter()
+            .filter(|link| link.read_by(source) && self.linked_card_present(link.exiled))
+            .map(|link| link.exiled)
+            .collect()
+    }
+
+    /// CR 607.2a, 400.7: the permanent whose linked ability can read this
+    /// exiled card now, if any. A link to a departed source is unreadable.
+    pub(in crate::engine) fn readable_link_source(&self, exiled: ObjectId) -> Option<ObjectId> {
+        self.state
+            .rules
+            .linked_exile
+            .iter()
+            .find(|link| {
+                link.linked_ability
+                    && link.exiled == exiled
+                    && link_source_on_battlefield(self, link.source)
+                    && self.linked_card_present(exiled)
+            })
+            .map(|link| link.source)
+    }
 }
 
 fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
     let mut returning = Vec::new();
     txn.rules_mut().linked_exile.retain(|link| {
-        if link.waits_for_trigger
-            && link.source.card == source.card
-            && link.source.incarnation == source.incarnation
-        {
+        if link.read_by(source) {
             returning.push(link.clone());
             false
         } else {
@@ -383,9 +465,9 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
                     || !txn.state.rules.cards.contains_key(&link.exiled.card)
                     || link.exiled.incarnation == 0
                     || link.movement.batch >= txn.state.rules.next_batch_id
-                    || (!link.waits_for_trigger
+                    || (!link.linked_ability
                         && txn.link_source_on_battlefield(link.source) == waiting)
-                    || (link.waits_for_trigger
+                    || (link.linked_ability
                         && waiting
                         && txn.link_source_on_battlefield(link.source))
                     || (!waiting && !txn.linked_card_present(link.exiled))

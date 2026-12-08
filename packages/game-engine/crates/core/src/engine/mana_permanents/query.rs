@@ -137,9 +137,10 @@ impl RulesTxn {
     pub(in crate::engine) fn active_mana_production<'a>(
         &self,
         player: PlayerId,
+        source: Option<ObjectId>,
         production: &'a ManaProduction,
     ) -> Result<&'a ManaProduction, String> {
-        active_mana_production(self, player, production)
+        active_mana_production(self, player, source, production)
     }
 
     #[inline]
@@ -743,6 +744,7 @@ fn is_permanent_mana(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
 fn active_mana_production<'a>(
     txn: &RulesTxn,
     player: PlayerId,
+    source: Option<ObjectId>,
     production: &'a ManaProduction,
 ) -> Result<&'a ManaProduction, String> {
     use mtg_contracts::{
@@ -758,14 +760,17 @@ fn active_mana_production<'a>(
         return Ok(production);
     };
     let replace = match condition {
-        // An activation condition read with no dependence on the source.
+        // An activation condition read with the producing permanent as its
+        // source (CR 605.3a, 614.15).
         Test::Controlled { condition } => {
-            check_cond(CondSite::Activation { source: false }, condition)
-                .map_err(|e| e.to_string())?;
-            let ctx = CondCtx::Activation {
-                player,
-                source: None,
-            };
+            check_cond(
+                CondSite::Activation {
+                    source: source.is_some(),
+                },
+                condition,
+            )
+            .map_err(|e| e.to_string())?;
+            let ctx = CondCtx::Activation { player, source };
             txn.evaluate_condition(&ctx, condition)?
         }
         Test::LandPlayedThisTurn => {
@@ -783,62 +788,66 @@ fn mana_colors(
     production: &ManaProduction,
     source: Option<ObjectId>,
 ) -> Result<Vec<Color>, String> {
-    Ok(match txn.active_mana_production(player, production)? {
-        ManaProduction::Fixed { symbols } => symbols.clone(),
-        ManaProduction::SourceChosenColor
-        | ManaProduction::Choose {
-            source_chosen: true,
-            ..
-        } => {
-            return Err("unbound mana production".into());
-        }
-        ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
-        ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
-        production @ ManaProduction::Repeated { symbols, count } => {
-            // CR 106.7: a chosen cost does not limit the hypothetical type.
-            if production.counter_removal_color().is_some()
-                || txn.immediate_mana_count(player, source, count)? > Quantity::zero()
-            {
-                symbols.clone()
-            } else {
-                vec![]
+    Ok(
+        match txn.active_mana_production(player, source, production)? {
+            ManaProduction::Fixed { symbols } => symbols.clone(),
+            ManaProduction::SourceChosenColor
+            | ManaProduction::Choose {
+                source_chosen: true,
+                ..
+            } => {
+                return Err("unbound mana production".into());
             }
-        }
-        ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
-        ManaProduction::AnyColor | ManaProduction::ChooseDevotion {} => {
-            vec![Color::W, Color::U, Color::B, Color::R, Color::G]
-        }
-        ManaProduction::Choose { colors, .. } => colors.clone(),
-        ManaProduction::LandsCouldProduce {
-            controller,
-            colors_only,
-        } => txn
-            .lands_could_produce(player, *controller, *colors_only)?
-            .into_iter()
-            .collect(),
-        // CR 702.124c, 903.4: both designations contribute their
-        // original color identities, independently of zone or control.
-        ManaProduction::CommanderColor => {
-            let mut commanders = txn
-                .state
-                .rules
-                .commanders
-                .records
-                .values()
-                .filter(|history| history.owner == player)
-                .peekable();
-            match commanders.next() {
-                None => Vec::new(),
-                Some(history) if commanders.peek().is_none() => history.color_identity.clone(),
-                Some(history) => std::iter::once(history)
-                    .chain(commanders)
-                    .flat_map(|owner| owner.color_identity.iter().copied())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
+            ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+            ManaProduction::EventProducedType {} => {
+                return Err("unbound event mana production".into());
             }
-        }
-    })
+            production @ ManaProduction::Repeated { symbols, count } => {
+                // CR 106.7: a chosen cost does not limit the hypothetical type.
+                if production.counter_removal_color().is_some()
+                    || txn.immediate_mana_count(player, source, count)? > Quantity::zero()
+                {
+                    symbols.clone()
+                } else {
+                    vec![]
+                }
+            }
+            ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
+            ManaProduction::AnyColor | ManaProduction::ChooseDevotion {} => {
+                vec![Color::W, Color::U, Color::B, Color::R, Color::G]
+            }
+            ManaProduction::Choose { colors, .. } => colors.clone(),
+            ManaProduction::LandsCouldProduce {
+                controller,
+                colors_only,
+            } => txn
+                .lands_could_produce(player, *controller, *colors_only)?
+                .into_iter()
+                .collect(),
+            // CR 702.124c, 903.4: both designations contribute their
+            // original color identities, independently of zone or control.
+            ManaProduction::CommanderColor => {
+                let mut commanders = txn
+                    .state
+                    .rules
+                    .commanders
+                    .records
+                    .values()
+                    .filter(|history| history.owner == player)
+                    .peekable();
+                match commanders.next() {
+                    None => Vec::new(),
+                    Some(history) if commanders.peek().is_none() => history.color_identity.clone(),
+                    Some(history) => std::iter::once(history)
+                        .chain(commanders)
+                        .flat_map(|owner| owner.color_identity.iter().copied())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                }
+            }
+        },
+    )
 }
 
 fn lands_could_produce(

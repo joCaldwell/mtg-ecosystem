@@ -26,6 +26,10 @@ const BANISHING_LIGHT: &str = r7!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const THORN: &str = r7!("a7894a81-8c0a-4015-8bc1-2698cf5306d1");
 const SENTINELS: &str = r7!("d29d3b44-06dd-45dd-bbb2-506a6fce6a8d");
+const LABYRINTH: &str = r7!("d565cd3d-68d4-4039-9e45-7e69e31d0ffb");
+const SANCTUM: &str = r7!("643ddf81-bbd3-4398-b5a7-1169c6e2b081");
+const CRUSHER: &str = r7!("597bce51-af89-4d13-9a97-667b4f4f4694");
+const GHOSTLY_FLICKER: &str = r7!("ad0070db-6454-41cb-861f-8f5b8fc2a3b8");
 
 pub(super) fn until_reason(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
     for _ in 0..24 {
@@ -276,6 +280,150 @@ fn linked_exile_returns_at_departure_and_skips_when_source_already_left() {
             }
             assert_recoverable((&g).into());
         }
+    }
+}
+
+/// CR 406.6, 607.2a, 607.3, 400.7: an ability reads only the cards its own
+/// object's linked ability exiled. A new incarnation, or another copy of the
+/// card, reads none of them, and a link made after its source left is dropped.
+#[test]
+fn linked_abilities_read_only_their_own_object_exiles() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Row {
+        Decline,
+        ImprintMana,
+        ImprintReturn,
+        FlickerFirst,
+    }
+    for row in [
+        Row::Decline,
+        Row::ImprintMana,
+        Row::ImprintReturn,
+        Row::FlickerFirst,
+    ] {
+        let mut g = Game::new(prepare(
+            board_with(
+                compiled(&[LABYRINTH, CRUSHER, GHOSTLY_FLICKER], false),
+                TurnStep::PrecombatMain,
+            )
+            .permanent_or_hand("Ugin's Labyrinth", 0, 0, true)
+            .permanent_or_hand("Ulamog's Crusher", 0, 0, true)
+            .permanent_or_hand("Ugin's Labyrinth", 0, 0, false)
+            .permanent_or_hand("Ghostly Flicker", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false),
+        ));
+        let [played, crusher, other] = [0, 1, 2].map(|id| Driver::object(&g, id));
+        Driver::action(&mut g, Action::PlayLand { object: played });
+        if row == Row::FlickerFirst {
+            Driver::cast(&mut g, CardId(3));
+            let d = Driver::request(&mut g, u64::MAX);
+            let [played, island] = [0, 4].map(|id| Driver::object(&g, id));
+            let picks =
+                [played, island].map(|object| d.index(&Candidate::Object { object }).unwrap());
+            let answer = Answer::Pick {
+                picks: vec![picks.to_vec()],
+            };
+            g.respond(d.player, d.id, answer).unwrap();
+            Driver::pay(&mut g, &[4, 5, 6]);
+        }
+        // The newest imprint trigger (the flickered land's) asks first.
+        let mut imprints = vec![false, row != Row::Decline];
+        if row != Row::FlickerFirst {
+            imprints.remove(0);
+        }
+        for imprint in imprints {
+            let d = until_reason(&mut g, Reason::ResolveCardChoice);
+            let picks = if imprint {
+                vec![d.index(&Candidate::Object { object: crusher }).unwrap()]
+            } else {
+                vec![]
+            };
+            g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
+                .unwrap();
+        }
+        settle(&mut g);
+        let labyrinth = Driver::object(&g, 0);
+        let hand = Zone::Hand { owner: PlayerId(0) };
+        let kept = if row == Row::Decline {
+            hand
+        } else {
+            Zone::Exile
+        };
+        assert_eq!(g.zone(Driver::object(&g, 1)), Some(kept));
+        assert_eq!(
+            g.state.rules.linked_exile.len(),
+            usize::from(matches!(row, Row::ImprintMana | Row::ImprintReturn))
+        );
+        if row == Row::ImprintReturn {
+            Driver::action(
+                &mut g,
+                Action::ActivateAbility {
+                    object: labyrinth,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                },
+            );
+            settle(&mut g);
+            assert_eq!(g.zone(Driver::object(&g, 1)), Some(hand));
+            assert!(g.state.rules.linked_exile.is_empty());
+            continue;
+        }
+        // A second Labyrinth reads none of the first's cards (CR 607.3).
+        let first = if row == Row::ImprintMana { 2 } else { 1 };
+        for (source, total) in [(labyrinth, first), (other, first + 1)] {
+            let d = Driver::request(&mut g, u64::MAX);
+            let answer = d.activate_mana(source);
+            g.respond(d.player, d.id, answer).unwrap();
+            Driver::request(&mut g, u64::MAX);
+            assert_eq!(g.mana(PlayerId(0), Color::C), Some(Quantity::from(total)));
+        }
+        checked(&g);
+    }
+    // The Sanctum exiles one permanent a turn; its sacrifice returns them all.
+    for exiles in [0, 2] {
+        let mut g = Game::new(prepare(
+            (0..6).fold(
+                board_with(compiled(&[SANCTUM], false), TurnStep::PrecombatMain)
+                    .permanent_or_hand("Synod Sanctum", 0, 0, false)
+                    .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                    .permanent_or_hand("Grizzly Bears", 0, 0, false),
+                |board, _| board.permanent_or_hand("Island", 0, 0, false),
+            ),
+        ));
+        let sanctum = Driver::object(&g, 0);
+        let activate = |g: &mut Game, index, targets| {
+            let ability = ActivatedAbilityIdentity::Printed { index };
+            Driver::action(
+                g,
+                Action::ActivateAbility {
+                    object: sanctum,
+                    ability,
+                },
+            );
+            mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+            settle(g);
+        };
+        for id in 1..=exiles {
+            if id == 2 {
+                let turn = g.turn().number;
+                drive(&mut g, &[], |g| {
+                    g.turn().number == turn + 4 && g.turn().step == TurnStep::PrecombatMain
+                });
+            }
+            let object = Driver::object(&g, id);
+            activate(&mut g, 0, vec![TargetEntity::Object { object }]);
+            assert_eq!(g.zone(Driver::object(&g, id)), Some(Zone::Exile));
+        }
+        activate(&mut g, 1, vec![]);
+        for id in 1..=2 {
+            let bear = Driver::object(&g, id);
+            assert_eq!(g.zone(bear), Some(Zone::Battlefield));
+            assert_eq!(g.current(bear).unwrap().controller, PlayerId(0));
+            assert_eq!(bear.incarnation, if id <= exiles { 2 } else { 0 });
+        }
+        assert!(g.state.rules.linked_exile.is_empty());
+        checked(&g);
     }
 }
 

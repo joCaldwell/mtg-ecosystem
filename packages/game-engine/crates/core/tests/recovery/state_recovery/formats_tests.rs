@@ -3773,7 +3773,7 @@ fn linked_return_shapes() -> [String; 2] {
         "source": source,
         "exiled": exiled,
         "movement": OccurrenceId { batch: 1, path: vec![] },
-        "waits_for_trigger": true,
+        "linked_ability": true,
     });
     sample["state"]["linked_exile"] = serde_json::json!([link]);
     let retained = serde_json::to_string(&sample).unwrap();

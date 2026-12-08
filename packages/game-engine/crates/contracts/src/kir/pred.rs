@@ -321,6 +321,10 @@ pub enum SetExpr {
     /// CR 400.7, 603.7c: the incarnations captured when this ability was
     /// created, restricted to members still in the producer's expected zone.
     Captured {},
+    /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
+    /// exile instruction of this object put there, read by the invocation's
+    /// source incarnation; every such card, and none of an earlier object.
+    LinkedExile {},
     /// CR 400.7j: live successors that reached this public destination,
     /// and that match `filter` as the verb is performed (CR 608.2h).
     LiveResult {

@@ -51,6 +51,20 @@ pub(super) fn lower(
         if order.is_some() || who.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        // CR 607.2a, 110.2a: the cards linked to the source enter under
+        // your control.
+        if crate::compose::linked_exile::read(what) {
+            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
+                return Err(step("move-zone", "battlefield_entry_modifier"));
+            }
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::LinkedExile {},
+                to: Destination::Battlefield {
+                    controller: PlayerExpr::you(cx.context),
+                    tapped: *tapped == Some(true),
+                },
+            }));
+        }
         // CR 701.20a, 110.2a: an inspected card enters under your control.
         if let Some(set) = referent::inspected(what) {
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
