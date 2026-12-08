@@ -35,6 +35,7 @@
 }
 
 .message { flex: 1 1 0; min-width: var(--toast-message-min); }
+.credit { display: block; color: var(--faint); font-size: var(--text-xs); }
 
 .actions {
   display: inline-flex;

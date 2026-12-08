@@ -1,10 +1,19 @@
+/* One column of sections, each under a hairline rule; no boxes. */
 .cards {
   --text-sm: var(--text-md);
   --text-xs: var(--text-md);
   display: grid;
-  gap: var(--s-7);
+  max-width: var(--settings-column-w);
   min-width: 0;
 }
 
-.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--settings-card-min)), 1fr)); align-items: start; gap: var(--s-7); }
-.cards > *, .pair > * { min-width: 0; }
+.cards > * {
+  min-width: 0;
+  padding-block: var(--s-8);
+  border-top: 1px solid var(--line);
+}
+
+.cards > :first-child {
+  padding-top: 0;
+  border-top: 0;
+}

@@ -277,7 +277,7 @@
   --stats-identity-min: 208px;
   /* One "Planeswalker  0.3" pair in the averages' type counts. */
   --stats-type-min: 152px;
-  --settings-card-min: 440px;
+  --settings-column-w: 720px;
   /* Memories' filter row: the scope select's stable width, and the search's
      width before the row wraps. */
   --memories-scope-w: 280px;
@@ -415,8 +415,6 @@
   --art-editor-bottom-inset: 20px;
   --art-editor-tint: 12%;
   --art-banner-space: 0px;
-  --art-showcase-space: 176px;
-  --art-showcase-phone-space: 112px;
   --art-backdrop-space: 160px;
   --art-backdrop-phone-space: 112px;
   /* Sidebar thumbnails sit in the icon column; quieter until current or hovered. */

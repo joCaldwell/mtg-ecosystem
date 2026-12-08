@@ -6,3 +6,20 @@
   color: var(--cut);
   font-size: var(--text-sm);
 }
+
+.withAction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-5);
+  padding-block: var(--s-3);
+}
+
+.message {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.action {
+  flex: none;
+}

@@ -7,6 +7,9 @@ export function setGameRequestDispatch(send: typeof fetch) {
 
 // One HTTP boundary, shared by the small reader client and the editor.
 function browserError(status: number, error: string): string {
+  // The server's own "Not found: GET /api/…" means the route is missing here,
+  // not that a named thing is gone; say so in words.
+  if (status === 404 && /^Not found: [A-Z]+ \//.test(error)) return "This is not available here.";
   if (status !== 409) return error;
   if (/^Deck revision changed: expected \d+, current \d+\. Read the deck again\.$/.test(error))
     return "The deck changed. Open the current deck and try again.";
@@ -35,13 +38,17 @@ export async function request<T>(method: string, path: string, body?: unknown, s
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
+    }).catch((e: unknown) => {
+      // A network failure reads as words; a cancelled request stays an abort.
+      if (e instanceof DOMException && e.name === "AbortError") throw e;
+      throw new ApiError(0, "Could not reach the server. Check the connection.");
     });
     const json = res.headers.get("content-type")?.split(";")[0].trim() === "application/json";
     if (!res.ok) {
       const data = json ? await res.json().catch(() => null) : null;
       const message = typeof data?.error === "string" ? browserError(res.status, data.error) : undefined;
       if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("api-error", { detail: { status: res.status, retryAfter: Number(res.headers.get("Retry-After") ?? 60), message } }));
-      throw new ApiError(res.status, message ?? `HTTP ${res.status}`);
+      throw new ApiError(res.status, message ?? (res.status >= 500 ? "The server could not answer." : "The request did not go through."));
     }
     if (!json) throw new ApiError(res.status, "The server returned an unexpected response. Please retry.");
     const data = await res.json();

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, type Settings } from "../../api/client.ts";
-import { Box, Button, ErrorNote, Field, Row, Stack, Table, Text, TextField } from "../../ui/index.ts";
+import { Button, ErrorNote, Field, Row, Stack, Table, Text, TextField } from "../../ui/index.ts";
 import styles from "./BudgetsCard.module.css";
 
 // The server's own bounds (setBudgets in memory.ts); stated here so a bad value is caught before the request.
@@ -43,7 +43,7 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
   }
 
   return (
-    <Box>
+    <section>
       <form method="post" onSubmit={save} aria-labelledby={headingId}><Stack gap={5}>
         <Text as="h2" id={headingId} size="lg" weight="bold">
           Memory budgets
@@ -100,6 +100,6 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
           </Table>
         </details>
       </Stack></form>
-    </Box>
+    </section>
   );
 }

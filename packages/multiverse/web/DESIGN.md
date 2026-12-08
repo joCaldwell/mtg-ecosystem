@@ -40,7 +40,7 @@ Kind: Architecture.
 | Exports | Role |
 | --- | --- |
 | `Button`, `ButtonLink`, `IconButton`, `Toolbar`, `ToolbarSeparator`, `Icon`, `Chevron`, `Kbd` | Actions |
-| `Chip`, `Badge`, `Pill`, `Dot` | Tags |
+| `Chip`, `Badge`, `Pill`, `Dot`, `Byline` | Tags; a name with an agent mark |
 | `Tabs`, `Segmented`, `Menu`, `ContextMenu` | Menus |
 | `TextField`, `TextArea`, `Select`, `Checkbox`, `MultiSelect`, `Field`, `Stepper` | Inputs |
 | `Meter`, `Box`, `Eyebrow`, `Section`, `Stack`, `Row`, `Spacer`, `Text` | Layout |

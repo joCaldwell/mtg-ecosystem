@@ -70,7 +70,7 @@
   font: 600 .75rem var(--game-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.other button { border: 0; background: var(--game-accent, #6aa3ff); color: var(--game-ink, #000); }
+.other button { border: 0; background: var(--game-accent, #f2efe6); color: var(--game-ink, #000); }
 .toggles { display: flex; gap: .375rem; margin-block-start: .375rem; padding-block-start: .375rem; border-block-start: 1px solid rgb(255 255 255 / .08); }
 .toggle {
   display: inline-flex;

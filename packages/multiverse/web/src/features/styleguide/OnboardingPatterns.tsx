@@ -19,13 +19,12 @@ export function OnboardingPatterns() {
         ]} />
       </Section>
       <Explainer title="Proposals" label="How proposals work">Accept or reject proposed changes with an optional reason. Help appears only for unfamiliar concepts and names the question it answers.</Explainer>
-      {/* Open from the start, with room below so the panel covers nothing else. */}
-      <div className={styles.openExplainer}>
-        <Explainer defaultOpen title="Slots and tags" label="How slot targets work">Slots can have targets, counted on the group headings. Tags are your own words, such as owned or ordered. This example starts open.</Explainer>
-      </div>
-      <Stack gap={3}><Button onClick={() => setDialog("drawer")} aria-haspopup="dialog">Open navigation drawer</Button><Button onClick={() => setDialog("sheet")} aria-haspopup="dialog">Open details sheet</Button></Stack>
-      <MultiSelect label="Example purposes" options={[{value:"one",label:"Primary support"},{value:"two",label:"Additional support"}]} value={values} onChange={async next => { await new Promise(resolve => setTimeout(resolve, 600)); setValues(next); }} />
-      <MultiSelect label="Empty example" options={[]} value={[]} onChange={() => {}} />
+      {/* Controls keep their own width, as they do in the app. */}
+      <Stack gap={3} className={styles.controls}>
+        <div className={styles.row}><Button onClick={() => setDialog("drawer")} aria-haspopup="dialog">Open navigation drawer</Button><Button onClick={() => setDialog("sheet")} aria-haspopup="dialog">Open details sheet</Button></div>
+        <MultiSelect label="Example purposes" options={[{value:"one",label:"Primary support"},{value:"two",label:"Additional support"}]} value={values} onChange={async next => { await new Promise(resolve => setTimeout(resolve, 600)); setValues(next); }} />
+        <MultiSelect label="Empty example" options={[]} value={[]} onChange={() => {}} />
+      </Stack>
       <h3>Archived title · plain text</h3>
       <Text as="p" tone="faint">Faint text stays readable on all app surfaces. Reduced motion turns off transitions and the pulse animation.</Text>
     </Stack>

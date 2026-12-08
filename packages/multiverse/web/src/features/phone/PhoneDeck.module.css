@@ -105,7 +105,9 @@
   text-decoration: none;
 }
 .readDeck:hover, .reviewInbox:hover { background: var(--button-bg-hover); box-shadow: var(--edge-hover), var(--edge-highlight); }
-.readDeck { width: 100%; }
+/* A small glass pill at the left: the commander's face stays clear of it. */
+.readDeck { justify-self: start; background: var(--glass); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge); }
+.readDeck:hover { background: var(--glass-hover); box-shadow: var(--glass-edge); }
 .proposals { scroll-margin-top: calc(var(--phone-bar-h) + var(--deck-scroll-heading-h)); }
 .reviewInbox { color: var(--agent); font-size: var(--text-sm); white-space: nowrap; }
 .reviewInbox:hover { border-color: var(--agent); }

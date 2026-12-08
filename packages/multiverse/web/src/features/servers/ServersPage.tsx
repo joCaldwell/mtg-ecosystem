@@ -56,7 +56,7 @@ export function ServersPage() {
   return <Page width="md" header={<PageHeader title="Servers" actions={
     <ButtonLink href={href({ page: "server-connect" })}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
     <div className={styles.list}>
-      {servers.error && !list ? <ErrorNote>{servers.error}</ErrorNote> : servers.loading && !list ? <Loading /> : !list?.length
+      {servers.error && !list ? <ErrorNote action={<Button size="sm" onClick={servers.reload}>Try again</Button>}>Servers could not be loaded. {servers.error}</ErrorNote> : servers.loading && !list ? <Loading /> : !list?.length
         ? <EmptyState icon="globe" title="No servers yet" action={<ButtonLink variant="primary" href={href({ page: "server-connect" })}>Add server</ButtonLink>} />
         : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
           onStart={() => navigate({ page: "play", server: server.id })}

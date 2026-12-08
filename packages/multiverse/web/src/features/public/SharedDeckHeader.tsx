@@ -11,7 +11,7 @@ import { useSession } from "../../app/Session.tsx";
 import { bracketLabel } from "../../domain/power.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { CardRef, ColorIdentity, DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, Chip, Icon, useToast } from "../../ui/index.ts";
+import { Button, ButtonLink, Chip, Icon, Toolbar, useToast } from "../../ui/index.ts";
 const CompareSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.CompareSharedDialog })));
 const ExportSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.ExportSharedDialog })));
 const ForkSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.ForkSharedDialog })));
@@ -30,7 +30,7 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
   // Local mode has no sign-in to offer.
   const offerSignIn = !signedIn && session.mode !== "local";
   const phone = useIsPhone();
-  const size = phone ? "touch" : "md";
+  const size = phone ? "touch" : "sm";
   const commanders = shared.cards.filter((c) => c.role === "commander" && !c.maybe);
   const link = `${location.origin}${href({ page: "shared", slug: deck.slug })}`;
 
@@ -44,7 +44,7 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
   }
 
   return (
-    <DeckArt cards={commanders} identity={deck.color_identity} variant="showcase" priority="high">
+    <DeckArt cards={commanders} identity={deck.color_identity} variant="editor" priority="high">
       <div className={styles.text}>
         <h1 className={styles.title}>{deck.name}</h1>
         <div className={styles.meta}>
@@ -79,18 +79,14 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
             : "No commander yet"}
           {power.target && <span className={styles.bracket}> · target {bracketLabel(power.target.mapping)}{power.target.mapping.name ? ` ${power.target.mapping.name}` : ""}</span>}
         </p>
-        <div className={styles.actions}>
-          <Button size={size} variant="glass" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>
-          <Button size={size} variant="glass" onClick={() => setOpen("export")}>Export</Button>
-          {signedIn ? (
-            <>
-              <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Fork</Button>
-              <Button size={size} variant="glass" onClick={() => setOpen("compare")}>Compare with one of my decks</Button>
-            </>
-          ) : offerSignIn && (
-            <ButtonLink size={size} variant="glass" href={signInHref(href({ page: "shared", slug: deck.slug }))}>Sign in to fork or compare</ButtonLink>
-          )}
-        </div>
+        {/* One glass bar over the art, as on the owner's deck; short labels fit a phone. */}
+        <Toolbar label="Deck actions" className={styles.actions}>
+          {signedIn ? <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Fork</Button>
+            : offerSignIn && <ButtonLink size={size} variant="primary" href={signInHref(href({ page: "shared", slug: deck.slug }))}>Sign in to fork</ButtonLink>}
+          {signedIn && <Button size={size} variant="ghost" onClick={() => setOpen("compare")}>Compare</Button>}
+          <Button size={size} variant="ghost" onClick={() => setOpen("export")}>Export</Button>
+          <Button size={size} variant="ghost" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>
+        </Toolbar>
       </div>
       <Suspense fallback={null}>
       {open === "export" && <ExportSharedDialog shared={shared} onClose={() => setOpen(null)} />}

@@ -143,7 +143,7 @@
   border-radius: .625rem;
   transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
-.lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
+.lane[data-stack] { flex: none; background: rgb(242 239 230 / .05); }
 /* A lane past its smallest cards overlaps them, keeping each card's left edge
    and title. Every slot takes the shift and the lane's start pads it back, so
    a wrapped line's first card stays inside the lane and the cards stay centred. */
@@ -187,7 +187,7 @@
   position: absolute;
   border: 1px solid var(--game-accent);
   border-radius: .125rem;
-  background: rgb(106 163 255 / .12);
+  background: rgb(242 239 230 / .12);
   pointer-events: none;
   z-index: 8;
 }
@@ -539,7 +539,7 @@
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
 
 /* A lit effect: its source and the cards it applies to stand out, the rest dims. */
-.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(106 163 255 / .3), 0 0 1.125rem rgb(106 163 255 / .45); }
+.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
 .layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
 .table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
 

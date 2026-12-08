@@ -61,7 +61,7 @@
 .slot[data-set-aside] > .card { translate: 0 1.125rem; }
 .slot[data-set-aside] .face { filter: saturate(.55) brightness(.72); }
 .card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
-.card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
 .card[data-selected]:focus-visible { outline-color: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
@@ -70,8 +70,8 @@
 .card[data-candidate='picked'] { outline: 3px solid var(--game-good); box-shadow: 0 0 0 6px rgb(74 222 128 / .45), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
 .card[data-candidate='picked']::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgb(74 222 128 / .28); pointer-events: none; }
-.card[data-current]:not([data-candidate]) { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
-.card[data-counting] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(106 163 255 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-current]:not([data-candidate]) { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-counting] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 
 /* Stacked identical permanents show the cards beneath as two offset edges,
    whatever the count (the ×N badge carries it); the slot makes room for the

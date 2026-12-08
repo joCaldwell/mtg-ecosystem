@@ -82,12 +82,12 @@
   color: inherit;
   font: inherit; font-variant-numeric: tabular-nums;
 }
-.entry input:focus-visible { outline: 2px solid var(--game-accent, #6aa3ff); outline-offset: 0; }
+.entry input:focus-visible { outline: 2px solid var(--game-accent, #f2efe6); outline-offset: 0; }
 .entry button {
   padding: .3125rem .625rem;
   border: 0;
   border-radius: .3125rem;
-  background: var(--game-accent, #6aa3ff);
+  background: var(--game-accent, #f2efe6);
   color: var(--game-ink, #000);
   font: 600 .75rem var(--game-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums;
   cursor: pointer;

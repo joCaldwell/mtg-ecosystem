@@ -13,13 +13,13 @@
   --game-soft: #d4d4d4;
   --game-muted: #b0b0b0;
   --game-disabled: #808080;
-  --game-accent: #6aa3ff;
+  --game-accent: #f2efe6;
   --game-good: #4ade80;
   --game-bad: #f87171;
   /* Something the table did differently for the viewer: a stop forced, full control. */
   --game-warn: #f2b04a;
-  --game-selection: rgb(106 163 255 / .08);
-  --game-selection-line: rgb(106 163 255 / .4);
+  --game-selection: rgb(242 239 230 / .08);
+  --game-selection-line: rgb(242 239 230 / .4);
   --game-ink: #000;
   --game-mat-top: #191c17;
   --game-mat-base: #121611;
@@ -51,9 +51,10 @@
   --game-panel-tile: rgb(255 255 255 / .06);
   --game-panel-head: #1f1f1f;
   /* Seat colours: each player's seat, the creatures attacking it and the mat
-     under their board; 0 is the viewer. One lightness and a muted chroma, so
-     no seat outshines another, and no green, which the felt already is. */
-  --game-seat-0: oklch(.77 .1 255);
+     under their board; 0 is the viewer, in the product's ivory. The others
+     share one lightness and a muted chroma, so no seat outshines another, with
+     no green (the felt's) and no blue (nothing on the table is blue). */
+  --game-seat-0: #f2efe6;
   --game-seat-1: oklch(.77 .095 78);
   --game-seat-2: oklch(.74 .12 300);
   --game-seat-3: oklch(.77 .095 190);

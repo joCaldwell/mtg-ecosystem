@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { api, type Settings } from "../../api/client.ts";
 import { ago, parseServerTime } from "../../domain/time.ts";
-import { Box, Button, Icon, ConfirmDialog, ErrorNote, Field, KeyValue, Row, Select, Stack, Text, TextField } from "../../ui/index.ts";
+import { Button, Icon, ConfirmDialog, ErrorNote, Field, KeyValue, Row, Select, Stack, Text, TextField } from "../../ui/index.ts";
 import styles from "./AgentConnectionCard.module.css";
 import { clientConfigs, type ClientId, type Part } from "./clients.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -40,7 +40,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     finally { setBusy(false); }
   }
 
-  return <Box><Stack gap={5}>
+  return <section><Stack gap={5}>
     <Text as="h2" size="lg" weight="bold">Connect an agent</Text>
     <KeyValue items={[
       ["Endpoint", <Row key="url" gap={4}><Text className={styles.value}>{agent.url}</Text><CopyButton text={agent.url} label="endpoint" /></Row>],
@@ -96,7 +96,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
   {revoking != null && <ConfirmDialog title="Revoke this token?" tone="danger" confirmLabel="Revoke token" cancelLabel="Keep token" onClose={() => setRevoking(null)} onConfirm={revoke}>
     <Text>Its client loses access now; other tokens keep working.</Text>
   </ConfirmDialog>}
-  </Box>;
+  </section>;
 }
 
 function renderPart(part: Part, i: number) {

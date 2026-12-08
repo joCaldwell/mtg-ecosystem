@@ -107,7 +107,7 @@
   background: #f4efe2;
   color: #111;
   font: 750 1.125rem/1 var(--game-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums;
-  box-shadow: 0 0 0 2px var(--game-accent, #6aa3ff), 0 2px 8px rgb(0 0 0 / .6);
+  box-shadow: 0 0 0 2px var(--game-accent, #f2efe6), 0 2px 8px rgb(0 0 0 / .6);
 }
 /* Attached cards by name; pointing at one shows it in the frame. */
 .attached {
@@ -134,5 +134,5 @@
   white-space: nowrap;
   cursor: default;
 }
-.chip[data-active] { border-color: var(--game-accent, #6aa3ff); background: rgb(106 163 255 / .18); color: var(--game-text, #f5f5f5); }
+.chip[data-active] { border-color: var(--game-accent, #f2efe6); background: rgb(242 239 230 / .18); color: var(--game-text, #f5f5f5); }
 .effects { padding: .25rem .625rem .375rem; border-block-start: 1px solid rgb(255 255 255 / .1); }

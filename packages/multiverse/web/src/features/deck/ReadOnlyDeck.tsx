@@ -19,8 +19,6 @@ import { DeckListProvider, useDeckList } from "./DeckListStore.tsx";
 import { DeckUiProvider, useDeckUi } from "./DeckUi.tsx";
 import { DeckList } from "./list/DeckList.tsx";
 import { BriefText } from "./panel/BriefText.tsx";
-import { StatsPanel } from "./panel/StatsPanel.tsx";
-import { ChecksPanel } from "./panel/ChecksPanel.tsx";
 import { EngineCard } from "./panel/EngineCard.tsx";
 import { DeckViewProvider } from "./DeckViewContext.ts";
 import type { DeckViewModel } from "./useDeckView.ts";
@@ -29,6 +27,9 @@ import styles from "./ReadOnlyDeck.module.css";
 
 const CardSheet = lazy(() => import("../../mtg/CardSheet.tsx").then(m => ({ default: m.CardSheet })));
 const TokenSheet = lazy(() => import("./panel/TokenSheet.tsx").then(m => ({ default: m.TokenSheet })));
+// Below the fold in the aside, and outside the public page's first-load budget.
+const StatsPanel = lazy(() => import("./panel/StatsPanel.tsx").then(m => ({ default: m.StatsPanel })));
+const ChecksPanel = lazy(() => import("./panel/ChecksPanel.tsx").then(m => ({ default: m.ChecksPanel })));
 
 export interface ReadOnlyDeckProps {
   model: ReadOnlyDeckModel;
@@ -168,11 +169,11 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
 
               <section className={styles.section}>
                 <Eyebrow as="h2">Checks</Eyebrow>
-                <ChecksPanel headingLevel={3} checks={model.checks} />
+                <Suspense fallback={null}><ChecksPanel headingLevel={3} checks={model.checks} /></Suspense>
               </section>
               <section className={styles.section}>
                 <Eyebrow as="h2">Stats</Eyebrow>
-                <StatsPanel headingLevel={3} />
+                <Suspense fallback={null}><StatsPanel headingLevel={3} /></Suspense>
               </section>
 
               {model.decisions && (

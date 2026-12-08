@@ -844,7 +844,6 @@ export function StyleguidePage() {
       header={<PageHeader title="Design" />}
     >
       <div className={styles.groups}>
-        <OnboardingPatterns />
         <ArtExamples />
         <Colours />
         <TypeScale />
@@ -855,6 +854,7 @@ export function StyleguidePage() {
         <Feedback />
         <Overlays />
         <Layout />
+        <OnboardingPatterns />
         <Section title="Card components">
           <MtgExamples />
         </Section>
