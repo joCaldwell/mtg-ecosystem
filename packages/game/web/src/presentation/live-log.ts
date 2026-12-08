@@ -15,7 +15,7 @@ type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
 
 /** A committed view and the stream cursor it was published at. */
-export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly resume?: true }
+export interface LogStep { readonly cursor: string; readonly observation: Observation }
 
 /** Words, a card as the line's view showed it, or a card the view names by
  * Oracle identity alone (a card revealed from another player's hand). */
@@ -46,6 +46,8 @@ export interface LiveLog {
   readonly rolled: number;
   /** Spells still being cast, by object handle: the zone each came from. */
   readonly casting: Readonly<Record<string, ZoneName | null>>;
+  /** Each turn's owner, as the views showed it. */
+  readonly owners: Readonly<Record<number, number>>;
   readonly entries: readonly LogEntry[];
 }
 
@@ -56,14 +58,13 @@ const MAX_NAMES = 5;
 
 /** Adds every committed view after the log's cursor. A view at or before it
  * (a page already read) adds nothing; another match or seat starts a new log.
- * A resume after the log's cursor follows a gap this page never saw: it
- * becomes the new baseline, adding only a "Reconnected" line, never moves
- * guessed across the gap. */
+ * A resume's view diffs like any other: the host keeps only each seat's
+ * latest view, so any step can span several moves. */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, entries: [] };
-  for (const { cursor, observation, resume } of steps) {
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, owners: {}, entries: [] };
+  for (const { cursor, observation } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
-    next = resume && next.view ? rebase(next, cursor, observation.view) : advance(next, cursor, observation.view);
+    next = advance(next, cursor, observation.view);
   }
   return next;
 }
@@ -130,18 +131,6 @@ const castingIn = (view: View): LiveLog['casting'] =>
   Object.fromEntries(view.stack.flatMap((entry) => entry.spell && !entry.cast_complete ? [[entry.spell, null]] : []));
 const newestRoll = (view: View) => Math.max(-1, ...(view.random_outcomes ?? []).map((outcome) => outcome.id));
 
-/** A resumed view after a gap: the next diff starts from it. The opening's
- * tally is cumulative, so its progress still reads; table moves do not. */
-function rebase(log: LiveLog, cursor: string, view: View): LiveLog {
-  const before = log.view!;
-  if (JSON.stringify(before) === JSON.stringify(view)) return { ...log, cursor };
-  const lines = new Lines(turnOf(view), turnOf(view));
-  if (before.setup || view.setup) opening(lines, before, view);
-  lines.add(view.viewer, ['Reconnected']);
-  const entries = [...log.entries, ...lines.build(cursor)].slice(-MAX_ENTRIES);
-  return { scope: log.scope, cursor, view, since: log.since, rolled: newestRoll(view), casting: castingIn(view), entries };
-}
-
 function advance(log: LiveLog, cursor: string, view: View): LiveLog {
   const before = log.view;
   const lines = new Lines(turnOf(view), before && !before.setup ? before.turn.number : turnOf(view));
@@ -161,7 +150,8 @@ function advance(log: LiveLog, cursor: string, view: View): LiveLog {
   }
   const added = lines.build(cursor);
   const entries = added.length ? [...log.entries, ...added].slice(-MAX_ENTRIES) : log.entries;
-  return { scope: log.scope, cursor, view, since, rolled, casting, entries };
+  const owners = view.setup || log.owners[view.turn.number] === view.turn_owner ? log.owners : { ...log.owners, [view.turn.number]: view.turn_owner };
+  return { scope: log.scope, cursor, view, since, rolled, casting, owners, entries };
 }
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
@@ -511,7 +501,9 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     else groups.push({ turn: entry.turn, entries: [entry] });
   }
   let totals = ZERO;
-  const turns = groups.map(({ turn, entries: lines }): PlayLogTurn => {
+  const owners = log?.owners ?? {};
+  const owner = (turn: number) => owners[turn];
+  const rows = groups.map(({ turn, entries: lines }): PlayLogTurn => {
     const counts = lines.reduce((c, e) => addCounts(c, e.counts), ZERO);
     totals = addCounts(totals, counts);
     const yours = lines.filter((e) => e.player === view.viewer);
@@ -520,7 +512,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     const summary = kept !== undefined ? (m ? `Kept ${kept} · ${m}` : `Kept ${kept}`) : m || lineText(lines.at(-1)!.parts.map(part));
     return {
       key: `${turn}-${lines[0]!.key}`,
-      label: turn ? `Turn ${turn}` : 'Opening',
+      label: !turn ? 'Opening' : view.players.length < 2 || owner(turn) === undefined ? `Turn ${turn}` : owner(turn) === view.viewer ? 'You' : `Seat ${owner(turn)! + 1}`,
       ...(turn ? {} : { summary }),
       counts,
       played: lines.flatMap((e) => (e.played ? [{ card: card(e.played), seat: seat(e.player) }] : [])),
@@ -545,7 +537,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   });
   const since = log?.since ?? null;
   return {
-    turns,
+    turns: view.players.length < 2 ? rows : rounds(groups.map((g) => g.turn), rows, owners, view),
     seats: view.players.filter((p) => p.player !== view.viewer).map((p) => [`Seat ${p.player + 1}`, tones.get(p.player) ?? 0] as const),
     follow: entries.at(-1)?.key ?? null,
     empty: since !== null ? `Since turn ${since}` : 'Nothing yet',
@@ -553,4 +545,45 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       ? { label: `Since T${since}`, 'aria-label': `Game totals since turn ${since}`, counts: totals }
       : { label: 'Game', 'aria-label': 'Game totals', counts: totals },
   };
+}
+
+/** Turns as rounds, each one pass around the table from the first player in
+ * the engine's seating order (CR 101.4, 500.1); the opening stays its own row.
+ * Turn numbers stay the engine's. A turn whose owner no view showed is placed
+ * by its number. */
+function rounds(turns: readonly number[], rows: readonly PlayLogTurn[], owners: Readonly<Record<number, number>>, view: View): PlayLogTurn[] {
+  const n = view.players.length, order = view.live_turn_order;
+  const start = order.indexOf(owners[1] ?? order[0]!);
+  const place = (turn: number) => {
+    const i = owners[turn] === undefined || start < 0 ? -1 : order.indexOf(owners[turn]!);
+    return i < 0 ? null : (i - start + order.length) % order.length;
+  };
+  const byNumber = (turn: number) => Math.floor((turn - 1) / n) + 1;
+  const out: PlayLogTurn[] = [];
+  let members: PlayLogTurn[] = [], round = 0, prev: number | null = null;
+  const close = () => {
+    if (!members.length) return;
+    const inner = members;
+    out.push({
+      key: `round-${inner[0]!.key}`, label: `Round ${round}`, counts: inner.reduce((c, t) => addCounts(c, t.counts), ZERO),
+      played: inner.flatMap((t) => t.played), runs: () => [], turns: inner,
+    });
+    members = [];
+  };
+  turns.forEach((turn, i) => {
+    const row = rows[i]!;
+    if (!turn) { close(); out.push(row); return; }
+    let next = round;
+    if (prev === null) next = byNumber(turn);
+    else if (turn !== prev) {
+      const a = place(prev), b = place(turn), gap = turn - prev;
+      // An extra turn stays in its round; a pass back to an earlier seat starts the next.
+      next = a !== null && b !== null && gap > 0 && gap < order.length ? round + ((gap === 1 ? b < a : b <= a) ? 1 : 0) : Math.max(round, byNumber(turn));
+    }
+    if (next !== round) { close(); round = next; }
+    members.push(row);
+    prev = turn;
+  });
+  close();
+  return out;
 }
