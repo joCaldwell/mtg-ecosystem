@@ -293,16 +293,9 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
         TurnStep::Untap => {
             // CR 502.3-4: simultaneous untap, with no priority in this step.
             let occurrences = txn
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|object| {
-                    object.present_on_battlefield()
-                        && object.tapped
-                        && Some(object.controller) == txn.state.rules.active
-                })
-                .map(|object| ProposedEvent::Untap { object: object.id })
+                .untap_step_set()?
+                .into_iter()
+                .map(|object| ProposedEvent::Untap { object })
                 .collect::<Vec<_>>();
             if !occurrences.is_empty() {
                 txn.commit_batch(

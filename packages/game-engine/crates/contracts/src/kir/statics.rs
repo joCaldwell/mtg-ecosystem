@@ -229,6 +229,23 @@ pub enum StaticRule {
     PlayerRestriction(PlayerRestriction),
     /// CR 113.10, 601.2i: matching spells have a cast-trigger ability.
     SpellAbility(SpellAbilityGrant),
+    /// CR 502.3: a rule the untap step reads as the active player
+    /// determines which of their permanents untap. Only the untap step reads
+    /// it; an untap by an effect or a cost does not.
+    UntapStep {
+        step: UntapStepRule,
+    },
+}
+
+/// CR 502.3: "effects can keep one or more of a player's permanents from
+/// untapping". Read once as the step builds its set, from current control
+/// and characteristics.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "untap", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UntapStepRule {
+    /// The affected permanents don't untap during their controller's untap
+    /// step. "Your untap step" on the source is that same step.
+    Skip { affects: Scope },
 }
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
@@ -867,7 +884,10 @@ impl StaticRule {
             | Self::Block { affects, .. }
             | Self::AttackRestriction { affects, .. }
             | Self::AttackCost { affects, .. }
-            | Self::ActivationProhibition(ActivationProhibition { affects, .. }) => vec![affects],
+            | Self::ActivationProhibition(ActivationProhibition { affects, .. })
+            | Self::UntapStep {
+                step: UntapStepRule::Skip { affects },
+            } => vec![affects],
             Self::Replacement { effect } => match effect {
                 ReplacementRule::Move { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
@@ -2547,6 +2567,24 @@ impl crate::StaticAbility {
                     }
                     StaticRule::SpellAbility(grant) => {
                         on_battlefield && condition.is_none() && grant.admitted()
+                    }
+                    // CR 502.3: read at the step, outside the layers, so a
+                    // power or keyword term reads the current value; any
+                    // permanent can be kept tapped.
+                    StaticRule::UntapStep {
+                        step: UntapStepRule::Skip { affects },
+                    } => {
+                        on_battlefield
+                            && matches!(
+                                affects,
+                                Scope::Source
+                                    | Scope::Matching {
+                                        zone: ZoneExpr::Battlefield,
+                                        ..
+                                    }
+                            )
+                            && host_bound(affects, definition)
+                            && affects.filter().is_none_or(|p| declaration_pred_valid(&p))
                     }
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).
