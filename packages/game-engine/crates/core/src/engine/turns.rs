@@ -81,6 +81,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn add_phases(
+        &mut self,
+        during: Option<mtg_contracts::kir::AddedPhase>,
+        phases: &[mtg_contracts::kir::AddedPhase],
+    ) {
+        add_phases(self, during, phases)
+    }
+
+    #[inline]
     pub(crate) fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String> {
         next_turn_state(self)
     }
@@ -102,6 +111,30 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn enter_turn_step(&mut self) -> Result<(), String> {
         enter_turn_step(self)
+    }
+}
+
+/// CR 500.8: the phases come directly after the current phase, before any
+/// added to it earlier. With `during`, only in a phase of that kind.
+fn add_phases(
+    txn: &mut RulesTxn,
+    during: Option<mtg_contracts::kir::AddedPhase>,
+    phases: &[mtg_contracts::kir::AddedPhase],
+) {
+    use mtg_contracts::kir::AddedPhase;
+    let phase = |added: AddedPhase| match added {
+        // CR 505.1a: an added main phase is a postcombat main phase.
+        AddedPhase::Main => Phase::PostcombatMain,
+        AddedPhase::Combat => Phase::Combat,
+    };
+    let current = txn.state.rules.turn.step.phase();
+    let in_kind = during.is_none_or(|kind| match kind {
+        AddedPhase::Main => matches!(current, Phase::PrecombatMain | Phase::PostcombatMain),
+        AddedPhase::Combat => current == Phase::Combat,
+    });
+    if in_kind {
+        let to_come = &mut txn.rules_mut().turn.schedule.to_come;
+        to_come.splice(0..0, phases.iter().copied().map(phase));
     }
 }
 
@@ -228,27 +261,45 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(())
 }
 fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
-    let mut next = txn.state.rules.turn.clone();
-    next.step = if txn.state.rules.turn.step == TurnStep::DeclareAttackers
-        && (!txn.state.rules.combat_declared)
-    {
+    let rules = &txn.state.rules;
+    let current = rules.turn.step;
+    let mut next = rules.turn.clone();
+    next.step = if current == TurnStep::DeclareAttackers && !rules.combat_declared {
         TurnStep::EndCombat
-    } else if txn.state.rules.turn.step == TurnStep::DeclareBlockers
-        && !txn.first_strikers()?.is_empty()
-    {
+    } else if current == TurnStep::DeclareBlockers && !txn.first_strikers()?.is_empty() {
         TurnStep::FirstStrikeDamage
-    } else if txn.state.rules.turn.step == TurnStep::Cleanup && txn.state.rules.cleanup_repeat {
+    } else if current == TurnStep::Cleanup && rules.cleanup_repeat {
         TurnStep::Cleanup
+    } else if current.next_step().phase() == current.phase() {
+        current.next_step()
     } else {
-        next.step.next_step()
+        // CR 500.8: an added phase follows the phase it was added after,
+        // most recent first. The turn then resumes after its last printed
+        // phase, which only a printed phase's end moves.
+        let schedule = &mut next.schedule;
+        let added = !schedule.to_come.is_empty();
+        let phase = if added {
+            schedule.to_come.remove(0)
+        } else {
+            schedule
+                .begun
+                .iter()
+                .rev()
+                .find(|entry| !entry.added)
+                .ok_or("turn without a printed phase")?
+                .phase
+                .printed_successor()
+        };
+        schedule.begun.push(TurnPhase { phase, added });
+        phase.first_step()
     };
-    let mut owner = txn.state.rules.turn_owner;
-    if txn.state.rules.turn.step == TurnStep::Cleanup && !txn.state.rules.cleanup_repeat {
-        next.number = next
+    let mut owner = rules.turn_owner;
+    if next.step == TurnStep::Untap {
+        let number = next
             .number
             .checked_add(1)
             .ok_or("turn number resource limit")?;
-        next.lands_played = 0;
+        next = TurnState::new(number, TurnStep::Untap);
         owner = txn.next_live(owner).ok_or("no next turn owner")?;
     }
     Ok((next, owner))
@@ -418,6 +469,7 @@ mod tests {
         game.concede(PlayerId(0)).unwrap();
         let _ = game.advance(Budget::new(1));
         game.state.rules.turn.step = TurnStep::Cleanup;
+        game.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
         game.state.rules.frame = Frame::Transition;
         let (next, owner) = game.next_turn_state().unwrap();
         let batch = game

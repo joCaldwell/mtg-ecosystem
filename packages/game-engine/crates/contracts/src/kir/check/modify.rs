@@ -44,7 +44,7 @@ impl Walk<'_, '_> {
         }
         // CR 500.5a, 511.2: an effect "until end of combat" ends as its
         // combat phase ends. It is made only where the program runs inside
-        // a combat phase, so the turn it names is the one combat it ends in.
+        // a combat phase, so it ends as that combat phase ends.
         if *until == Until::EndOfCombat && !self.env.in_combat {
             return unaudited("end of combat outside a combat phase");
         }

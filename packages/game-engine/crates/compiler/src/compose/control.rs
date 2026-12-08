@@ -2497,6 +2497,7 @@ fn may_move(node: &Node) -> bool {
             // CR 704.3: damage is acted on by state-based actions, which
             // are not checked while a spell or ability resolves.
             V::RetargetStackObject { .. }
+            | V::AddPhases { .. }
             | V::SetDesignation { .. }
             | V::GainLife { .. }
             | V::LoseLife { .. }
