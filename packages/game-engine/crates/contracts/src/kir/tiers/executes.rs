@@ -867,19 +867,10 @@ fn validate_target_bindings(
                     !classes.contains(&Spell)
                         || pred.0.is_empty()
                         || pred.0.iter().any(|atom| match atom {
-                            kir::Atom::Type { .. } | kir::Atom::NotType { .. } => false,
-                            kir::Atom::AnyType { kinds } => {
-                                kinds.len() < 2
-                                    || kinds
-                                        .iter()
-                                        .enumerate()
-                                        .any(|(i, kind)| kinds[..i].contains(kind))
-                            }
-                            kir::Atom::ManaValue { value, .. } => {
-                                value.as_fixed().is_none_or(Quantity::is_negative)
-                            }
                             kir::Atom::ControlledBy { player } => !player.is_you(),
-                            _ => true,
+                            atom => {
+                                !kir::cast_spell_filter_admitted(&kir::Pred(vec![atom.clone()]))
+                            }
                         })
                 })
             {

@@ -1,8 +1,5 @@
 use super::*;
-use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction,
-    restriction_filter_matches,
-};
+use mtg_contracts::kir::{ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction};
 
 impl RulesTxn {
     /// CR 613.7m: the APNAP rank a static source's timestamp was given.
@@ -1192,11 +1189,9 @@ fn player_activation_ban(
             None => true,
             Some(filter) => {
                 txn.current(object)?.present_on_battlefield()
-                    && restriction_filter_matches(
-                        filter,
-                        &*txn.color_layer_with_sources(object, sources)?,
-                    )
-                    .ok_or("unread activation prohibition filter")?
+                    && filter
+                        .matches_characteristics(&*txn.color_layer_with_sources(object, sources)?)
+                        .ok_or("unread activation prohibition filter")?
             }
         };
         if applies {
@@ -1307,7 +1302,9 @@ fn cast_prohibited(
 ) -> Result<bool, String> {
     for action in player_restrictions(txn, player, None)? {
         if let PlayerAction::Cast { spells } = action
-            && restriction_filter_matches(&spells, spell).ok_or("unread cast prohibition filter")?
+            && spells
+                .matches_characteristics(spell)
+                .ok_or("unread cast prohibition filter")?
         {
             return Ok(true);
         }

@@ -1455,15 +1455,39 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
 /// reads only frozen characteristics and fixed stack mana value comparisons;
 /// "multicolored" is two or more of those frozen colours (CR 105.2b).
 pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_printed_filter(filter, Some(0))
+    lower_printed_filter(filter, Some((0, CAST_SITE)))
 }
+
+/// CR 115.1, 202.3e, 608.2b: a spell target's filter is the cast filter's
+/// characteristics and fixed stack mana value, read as the target is chosen
+/// and again on resolution. A controller is not read yet.
+pub(crate) fn lower_stack_spell_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let mut spell = filter.clone();
+    spell.single_target = None;
+    if let Some(control) = spell.control.take() {
+        return Err(unsupported(
+            STACK_TARGET_SITE.0,
+            format!("stack-target:control:{}", variant(&control)),
+        ));
+    }
+    lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))
+}
+
+/// The located rejection for a spell filter field a site does not read.
+type SpellSite = (&'static str, &'static str);
+const CAST_SITE: SpellSite = ("abilities.trigger", "trigger:cast:what");
+const STACK_TARGET_SITE: SpellSite = (
+    "verb",
+    "stack-target:object classes or spell characteristics",
+);
 
 fn lower_printed_filter(
     filter: &ast::ObjectFilter,
-    spell_depth: Option<usize>,
+    spell: Option<(usize, SpellSite)>,
 ) -> Result<Pred, Failure> {
-    if let Some(depth) = spell_depth {
-        let error = || unsupported("abilities.trigger", "trigger:cast:what");
+    let spell_depth = spell.map(|(depth, _)| depth);
+    if let Some((depth, (family, reason))) = spell {
+        let error = || unsupported(family, reason);
         if depth > 8
             || (depth == 0 && filter.cls != Some(ast::ObjectFilterCls::Spell))
             || filter
@@ -1519,8 +1543,9 @@ fn lower_printed_filter(
         pred.0
             .sort_by_key(|atom| !matches!(atom, Atom::Subtype { .. }));
     }
-    let nested =
-        |child: &ast::ObjectFilter| lower_printed_filter(child, spell_depth.map(|depth| depth + 1));
+    let nested = |child: &ast::ObjectFilter| {
+        lower_printed_filter(child, spell.map(|(depth, site)| (depth + 1, site)))
+    };
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
