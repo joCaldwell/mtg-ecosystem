@@ -4,7 +4,7 @@ import { href } from "../../app/routes.ts";
 import { reviewUnits } from "../../domain/review.ts";
 import { changesSince, staleNote, staleTouches } from "../../domain/staleChanges.ts";
 import { InlineText } from "../../mtg/index.ts";
-import { ButtonLink, ErrorNote, Kbd, Loading, Section, Stack, Text } from "../../ui/index.ts";
+import { ButtonLink, ErrorPanel, Kbd, Loading, Section, Stack, Text } from "../../ui/index.ts";
 import { ProposalEyebrow } from "../decisions/index.ts";
 import { ChangeUnit } from "./ChangeUnit.tsx";
 import { DeckProjection } from "./DeckProjection.tsx";
@@ -34,7 +34,7 @@ export function ProposalSummary({ proposal }: { proposal: Proposal }) {
       {proposal.stale && (state || deck.error) && <Text tone={!state || staleTouches(state.log, proposal.base_revision, proposal.items.map((i) => i.oracle_id)) ? "warn" : "muted"}>
         {staleNote(state ? changesSince(state.log, proposal.base_revision) : null)}
       </Text>}
-      {deck.error && <ErrorNote>{deck.error}</ErrorNote>}
+      {deck.error && <ErrorPanel title="Couldn't load this deck" onRetry={deck.reload}>{deck.error}</ErrorPanel>}
       {!state && !deck.error && <Loading />}
 
       <Section title="Changes in this proposal">

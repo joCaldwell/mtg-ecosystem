@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { api } from "../../../api/client.ts";
-import { Button, ErrorNote, Row, Stack, Text, TextField } from "../../../ui/index.ts";
+import { Button, ErrorLine, Row, Stack, Text, TextField } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { TagRow } from "./TagRow.tsx";
 import { restoreFocusAfterRemoval } from "./ConfirmStrip.tsx";
@@ -40,7 +40,7 @@ export function TagsSection() {
 
   return (
     <Stack gap={4}>
-      {error ? <ErrorNote>{error}</ErrorNote> : null}
+      {error ? <ErrorLine>{error}</ErrorLine> : null}
       {tags.length ? (
         <ul className={styles.list}>
           {tags.map((tag) => (

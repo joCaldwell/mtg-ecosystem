@@ -1,6 +1,6 @@
 import { api } from "../../../api/client.ts";
 import { navigate } from "../../../app/routes.ts";
-import { ConfirmDialog, ErrorNote, Text } from "../../../ui/index.ts";
+import { ConfirmDialog, ErrorLine, Text } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
 
@@ -33,7 +33,7 @@ export function DeleteDeckDialog({ onClose }: { onClose: () => void }) {
     >
       The deck, its brief and its history are removed for good; forks stay.
       <Text role="status" tone="muted" as="span" className="visually-hidden">{busy ? "Deleting the deck." : ""}</Text>
-      {error ? <ErrorNote>{error}</ErrorNote> : null}
+      {error ? <ErrorLine>{error}</ErrorLine> : null}
     </ConfirmDialog>
   );
 }

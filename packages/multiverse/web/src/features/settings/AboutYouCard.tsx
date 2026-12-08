@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { api } from "../../api/client.ts";
+import { api, errorWords } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { ago } from "../../domain/time.ts";
 import { RichText } from "../../mtg/index.ts";
-import { Button, ErrorNote, Loading, Meter, Row, Stack, Text, TextArea } from "../../ui/index.ts";
+import { Button, ErrorLine, ErrorPanel, Loading, Meter, Row, Stack, Text, TextArea } from "../../ui/index.ts";
 import { DocumentEditCard } from "../decisions/index.ts";
 import styles from "./AboutYouCard.module.css";
 
@@ -50,7 +50,7 @@ export function AboutYouCard() {
       setDraft(null);
       profile.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't save About you. ${errorWords(e)}`);
     } finally {
       setBusy(false);
     }
@@ -66,7 +66,7 @@ export function AboutYouCard() {
       <Text as="h2" size="lg" weight="bold" id="about-you-title">About you</Text>
       {saved && !editing && <Button onClick={startEditing}>{empty ? "Write" : "Edit"}</Button>}
     </Row>
-    {profile.error && !saved && <ErrorNote>{profile.error}</ErrorNote>}
+    {profile.error && !saved && <ErrorPanel title="Couldn't load About you" onRetry={profile.reload}>{profile.error}</ErrorPanel>}
     {profile.loading && <Loading />}
     {saved && <>
       {editing ? <>
@@ -79,7 +79,7 @@ export function AboutYouCard() {
         <Text tone={over ? "warn" : "faint"} size="sm" className={styles.count}>{words} of about {SOFT_CAP} words</Text>
       </Row>}
       {over && <Text tone="warn" size="sm">Agents load all of this every session; a shorter text leaves them more room for the deck.</Text>}
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorLine action={{ label: "Try again", onAction: () => void save() }}>{error}</ErrorLine>}
       {editing && <Row gap={4} justify="end">
         <Button variant="ghost" onClick={() => setDraft(null)} disabled={busy}>Cancel</Button>
         <Button variant="primary" onClick={save} disabled={busy || draft === saved.body_md}>{busy ? "Saving…" : "Save"}</Button>

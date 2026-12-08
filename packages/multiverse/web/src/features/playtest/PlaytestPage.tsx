@@ -3,7 +3,7 @@ import { GameSurface, TableMat } from "@multiverse/game-ui";
 import { useReportFocus } from "../../app/useReportFocus.ts";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
-import { Button, EmptyState, Loading, Page } from "../../ui/index.ts";
+import { Button, ErrorPanel, Icon, Loading, Page } from "../../ui/index.ts";
 import { BarShell, Identity } from "./PlaytestBar.tsx";
 import { PlaytestTable } from "./PlaytestTable.tsx";
 import { usePlaytest } from "./usePlaytest.ts";
@@ -28,8 +28,7 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
   if (!deck.data)
     return (
       <Page>
-        <EmptyState icon="warning" title="This deck could not be loaded"
-          action={<Button variant="primary" onClick={deck.reload}>Try again</Button>} />
+        <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={deck.reload}>{deck.error}</ErrorPanel>
       </Page>
     );
   const state = deck.data.state;
@@ -43,11 +42,10 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
           commanders={state.cards.filter((c) => c.role === "commander" && !c.maybe)} />} />
         <TableMat className={styles.emptyMat}>
           {controller.error && controller.pending === 0 && (
-            <EmptyState icon="warning" title="This table could not be opened"
-              action={<>
-                <Button variant="primary" onClick={() => { dealt.current = false; void controller.reload(); }}>Try again</Button>
-                <Button variant="ghost" onClick={() => void controller.start("commander", true)}>New game</Button>
-              </>} />
+            <ErrorPanel title="Couldn't open this table" action={<>
+              <Button size="sm" variant="ghost" onClick={() => void controller.start("commander", true)}>New game</Button>
+              <Button size="sm" icon={<Icon name="retry" />} onClick={() => { dealt.current = false; void controller.reload(); }}>Try again</Button>
+            </>}>{controller.error}</ErrorPanel>
           )}
         </TableMat>
       </GameSurface>

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { api, type Settings } from "../../api/client.ts";
-import { Button, ErrorNote, Field, Row, Stack, Table, Text, TextField } from "../../ui/index.ts";
+import { api, errorWords, type Settings } from "../../api/client.ts";
+import { Button, ErrorLine, Field, Row, Stack, Table, Text, TextField } from "../../ui/index.ts";
 import styles from "./BudgetsCard.module.css";
 
 // The server's own bounds (setBudgets in memory.ts); stated here so a bad value is caught before the request.
@@ -36,7 +36,7 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
       setSaved(true);
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't save the budgets. ${errorWords(e)}`);
     } finally {
       setBusy(false);
     }
@@ -77,7 +77,6 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
             />
           </Field>
         </div>
-        {error && <ErrorNote>{error}</ErrorNote>}
         <Row gap={4}>
           <Button type="submit" variant="primary" disabled={busy || !dirty}>
             {busy ? "Saving…" : "Save"}
@@ -88,6 +87,7 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
             </Text>
           )}
         </Row>
+        {error && <ErrorLine>{error}</ErrorLine>}
         <details className={styles.usage}>
           <summary>Memory usage by deck</summary>
           <Table aria-label="Memory usage">

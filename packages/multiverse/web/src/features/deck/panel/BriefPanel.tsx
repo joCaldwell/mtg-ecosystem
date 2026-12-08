@@ -5,7 +5,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { api, type DocumentEdit, type Engine } from "../../../api/client.ts";
 import { useInbox } from "../../../app/Inbox.tsx";
-import { Button, ConfirmDialog, ErrorNote, Eyebrow, Text } from "../../../ui/index.ts";
+import { Button, ConfirmDialog, ErrorLine, Eyebrow, Text } from "../../../ui/index.ts";
 import { DocumentEditCard } from "../../decisions/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "../dialogs/useAttempt.ts";
@@ -130,7 +130,7 @@ export function BriefPanel() {
           onConfirm={async () => { if (await removal.mutate(() => api.removeEngine(deckId, removing.id))) setRemoving(null); }}
         >
           The engine is taken off the brief. The cards stay in the deck.
-          {removal.error && <ErrorNote>{removal.error}</ErrorNote>}
+          {removal.error && <ErrorLine>{removal.error}</ErrorLine>}
         </ConfirmDialog>
       )}
     </>

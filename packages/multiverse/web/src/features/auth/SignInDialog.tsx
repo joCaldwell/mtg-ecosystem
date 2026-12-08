@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { api } from "../../api/client.ts";
+import { api, errorWords } from "../../api/client.ts";
 import { safeNext } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
-import { Button, Dialog, ErrorNote, Field, Stack, Text, TextField } from "../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Stack, Text, TextField } from "../../ui/index.ts";
 import styles from "./SignInDialog.module.css";
 
 const PROVIDER_NAMES: Record<string, string> = { discord: "Discord", google: "Google" };
@@ -26,7 +26,7 @@ export function SignInDialog({ title, onClose }: { title: string; onClose: () =>
       const next = oauth.has("sig") ? "/" : safeNext(`${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
       const result = await api.signIn(provider, oauth.toString(), next);
       location.assign(result.url);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); setBusy(false); }
+    } catch (e) { setError(`Couldn't start signing in. ${errorWords(e)}`); setBusy(false); }
   }
   return <Dialog title={title} onClose={onClose} busy={busy} art={session.backdrop ?? undefined}>
     <form method="post" aria-label={title} onSubmit={event => {
@@ -41,8 +41,8 @@ export function SignInDialog({ title, onClose }: { title: string; onClose: () =>
       </Field>}
       <div className={styles.providers}>{session.providers.map((p, i) => <Button key={p} type="submit" name="provider" value={p}
         variant={i === 0 ? "primary" : "default"} disabled={busy} data-autofocus={i === 0 && !askCode ? true : undefined}>Continue with {PROVIDER_NAMES[p] ?? p}</Button>)}</div>
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {providerError && <ErrorNote>{providerError === "registration_failed" ? "Registration did not complete. Check your code and try again." : "Sign-in did not complete or expired. Try again."}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
+      {providerError && !error && <ErrorLine>{providerError === "registration_failed" ? "Your account wasn't created. Check the code and continue again." : "Signing in didn't finish. Continue again."}</ErrorLine>}
       <Text size="sm" tone="muted" className={styles.legal}>New here? Either button creates your account. By continuing, you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy policy</a>.</Text>
     </Stack></form>
   </Dialog>;

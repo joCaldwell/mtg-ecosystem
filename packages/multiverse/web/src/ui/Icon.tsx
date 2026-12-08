@@ -44,6 +44,9 @@ const PATHS = {
   tag: "M2 2h5.6L14 8.4 8.4 14 2 7.6z M5 5h.01",
   // A limit or gap the reader should know about; drawn beside amber words, never alone.
   warning: "M8 2L14.5 13.5h-13z M8 6.5v3 M8 11.6h.01",
+  // Something failed: drawn red beside plain words (ErrorLine, ErrorPanel, an error toast).
+  alert: "M8 14.2a6.2 6.2 0 100-12.4 6.2 6.2 0 000 12.4z M8 4.8v3.6 M8 11h.01",
+  retry: "M13 8a5 5 0 11-1.5-3.6 M13 2.5v3h-3",
 } as const;
 
 export type IconName = keyof typeof PATHS;

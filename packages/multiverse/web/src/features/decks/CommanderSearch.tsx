@@ -3,7 +3,7 @@ import type { CardData } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
 import { canLeadDeck } from "../../domain/commander.ts";
 import { CardResult, ColorIdentity } from "../../mtg/index.ts";
-import { ErrorNote, Icon, Text } from "../../ui/index.ts";
+import { ErrorLine, Icon, Text } from "../../ui/index.ts";
 import styles from "./CommanderSearch.module.css";
 
 /** Finds a card that can lead a deck, by name or Scryfall syntax. Arrows move
@@ -55,7 +55,7 @@ export function CommanderSearch({ onPick, autoFocus = false, disabled = false, l
       // A press on a result must not pull focus out of the field.
       onMouseDown={e => e.preventDefault()}>
       {search.loading && !open ? <Text role="status" tone="muted" as="div" className={styles.none}>Searching…</Text>
-        : search.error ? <ErrorNote>{search.error}</ErrorNote>
+        : search.error ? <ErrorLine className={styles.none}>Couldn't search commanders. {search.error}</ErrorLine>
         : !open ? <Text role="status" tone="muted" as="div" className={styles.none}>No commander matches.</Text>
         : rows.map((card, i) => <CardResult key={card.oracle_id} id={`${listId}-${i}`} card={card} compact
           highlighted={i === highlighted} onHighlight={() => setIndex(i)} onPick={() => { if (!disabled) onPick(card); }}

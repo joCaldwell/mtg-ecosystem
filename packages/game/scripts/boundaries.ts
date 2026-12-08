@@ -23,6 +23,7 @@ export function boundaryViolations(file: string, source: string): string[] {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function checkImport(specifier: string, typeOnly: boolean) {
     if (layer === 'hosted' && typeOnly && specifier === '../../../shared/contracts.ts') return;
+    if (layer === 'hosted' && specifier === '../../../shared/open-game.ts') return;
     if (typeOnly && ['app', 'fixtures', 'presentation', 'session'].includes(layer) && specifier === '../../../generated/presentation.d.ts') return;
     if ((layer === 'app' || file === 'session/qualification.ts') && specifier === '../../../generated/sdk-identity.ts') return;
     if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(specifier)) return;

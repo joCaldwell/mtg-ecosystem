@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type PriceSource, type Settings } from "../../api/client.ts";
-import { Button, ErrorNote, Field, Row, Select, Stack, Text } from "../../ui/index.ts";
+import { api, errorWords, type PriceSource, type Settings } from "../../api/client.ts";
+import { Button, ErrorLine, Field, Row, Select, Stack, Text } from "../../ui/index.ts";
 
 /** Personal prices, below both front doors; agents can only read (§4.4). */
 export function PriceSourceCard({ source, onSaved }: { source: Settings["price_source"]; onSaved: () => void }) {
@@ -12,7 +12,7 @@ export function PriceSourceCard({ source, onSaved }: { source: Settings["price_s
   async function save() {
     setBusy(true); setError(null);
     try { await api.updateSettings({ price_source: value }); onSaved(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    catch (e) { setError(`Couldn't save the price source. ${errorWords(e)}`); }
     finally { setBusy(false); }
   }
   return <section><Stack gap={5}>
@@ -22,7 +22,7 @@ export function PriceSourceCard({ source, onSaved }: { source: Settings["price_s
       <Field label="Currency"><Select options={[{ value: "USD", label: "USD — US dollars" }, { value: "EUR", label: "EUR — euros" }]} value={value.currency} onChange={currency => setValue({ currency: currency as PriceSource["currency"], store: "lowest" })} /></Field>
       <Field label="Store"><Select options={[{ value: "lowest", label: `Lowest in ${value.currency} (${value.currency === "USD" ? "TCGplayer" : "Cardmarket"})` }, value.currency === "USD" ? { value: "tcgplayer", label: "TCGplayer" } : { value: "cardmarket", label: "Cardmarket" }]} value={value.store} onChange={store => setValue({ ...value, store: store as PriceSource["store"] })} /></Field>
     </Row>
-    {error && <ErrorNote>{error}</ErrorNote>}
     <Row><Button variant="primary" disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : "Save price source"}</Button></Row>
+    {error && <ErrorLine>{error}</ErrorLine>}
   </Stack></section>;
 }

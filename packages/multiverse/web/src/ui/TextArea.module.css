@@ -33,12 +33,6 @@
 
 @media (forced-colors: none) {
   .area:focus-visible { outline: none; }
-
-  .area:user-invalid:focus-visible {
-    outline: 2px solid var(--cut);
-    outline-offset: -1px;
-    box-shadow: none;
-  }
 }
 
 .area:disabled {
@@ -48,5 +42,3 @@
 @media (forced-colors: active) {
   .area:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
-
-.area:user-invalid { border-color: var(--cut); }

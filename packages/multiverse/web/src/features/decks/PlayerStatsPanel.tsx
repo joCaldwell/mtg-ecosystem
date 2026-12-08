@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { api, type PlayerStats } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { CardRef, ColorIdentity, ManaSymbol, COLOR_NAMES } from "../../mtg/index.ts";
-import { Box, Chip, EmptyState, ErrorNote, Meter, Text } from "../../ui/index.ts";
+import { Box, Chip, EmptyState, ErrorPanel, Meter, Text } from "../../ui/index.ts";
 import styles from "./PlayerStatsPanel.module.css";
 
 const WUBRG = ["W", "U", "B", "R", "G"] as const;
@@ -41,7 +41,7 @@ function Colors({ stats }: { stats: PlayerStats }) {
 export function PlayerStatsPanel() {
   const query = useQuery(() => api.getStats(), [], "stats");
   const stats = query.data;
-  if (query.error && !stats) return <ErrorNote>{query.error}</ErrorNote>;
+  if (query.error && !stats) return <ErrorPanel title="Couldn't load your stats" onRetry={query.reload}>{query.error}</ErrorPanel>;
   if (!stats) return null;
   if (stats.deck_count === 0) return <section className={styles.stats} aria-labelledby="paper-stats-heading">
     <h2 id="paper-stats-heading" className={styles.heading}>Across your paper decks</h2>

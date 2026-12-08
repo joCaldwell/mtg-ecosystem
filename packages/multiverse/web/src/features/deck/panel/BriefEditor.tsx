@@ -1,7 +1,7 @@
 // Loaded only when the owner asks to edit. Public readers need only prose.
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Envelope } from "../../../api/client.ts";
-import { Button, ErrorNote, Eyebrow, Text, TextArea } from "../../../ui/index.ts";
+import { Button, ErrorLine, Eyebrow, Text, TextArea } from "../../../ui/index.ts";
 import { useAttempt } from "../dialogs/useAttempt.ts";
 import styles from "./BriefField.module.css";
 
@@ -41,7 +41,7 @@ export function BriefEditor({ title, value, purpose, onSave, onClose }: {
       </div>
     </div>
     <TextArea ref={area} autosize rows={3} readOnly={busy} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={keyDown} placeholder={purpose} aria-label={title} aria-describedby={error ? `${describedBy} ${errorId}` : describedBy} />
-    {error && <ErrorNote id={errorId}>{error}</ErrorNote>}
+    {error && <ErrorLine id={errorId}>{error}</ErrorLine>}
     <Text id={describedBy} tone="faint" size="xs" as="p">Markdown, and [[Card Name]] for a card. Ctrl+Enter saves, Esc cancels.</Text>
   </>;
 }

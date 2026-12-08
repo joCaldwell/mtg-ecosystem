@@ -15,7 +15,7 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
       ref={ref}
       type={type}
       aria-invalid={invalid || undefined}
-      className={cx(styles.field, invalid && styles.invalid, className)}
+      className={cx(styles.field, className)}
       {...rest}
     />
   );

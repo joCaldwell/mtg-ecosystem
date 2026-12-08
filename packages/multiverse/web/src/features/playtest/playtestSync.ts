@@ -1,4 +1,4 @@
-import type { LeanPlaytest, Mode, PlaytestAction, PlaytestReply, PlaytestUiPatch, PlaytestView } from "../../api/client.ts";
+import { errorWords, type LeanPlaytest, type Mode, type PlaytestAction, type PlaytestReply, type PlaytestUiPatch, type PlaytestView } from "../../api/client.ts";
 import { isStale, mergeUi, prunedUi, tableUi, UI_FIELDS, type TableUi, type UiField } from "./uiSync.ts";
 
 type Draft = TableUi["draft"];
@@ -186,7 +186,7 @@ export class PlaytestSync {
     }
     this.changes = this.changes.filter((c) => !gone.includes(c));
     this.show();
-    if (gone.some((c) => c.shown)) this.set({ rollback: { error: error instanceof Error ? error.message : String(error) } });
+    if (gone.some((c) => c.shown)) this.set({ rollback: { error: errorWords(error) } });
   }
   private resetEdits() {
     this.edited = zero();
@@ -222,7 +222,7 @@ export class PlaytestSync {
         this.set(this.uncertain ? { status: "failed" } : { status: "saved", error: null, failure: null });
         return true;
       } catch (e) {
-        this.set({ error: e instanceof Error ? e.message : String(e), status: "failed", failure: this.uncertain ? "action" : "ui" });
+        this.set({ error: errorWords(e), status: "failed", failure: this.uncertain ? "action" : "ui" });
         return false;
       } finally {
         this.set({ pending: this.state.pending - 1 });
@@ -328,7 +328,7 @@ export class PlaytestSync {
       else this.set({ status: "saved" });
     } catch (e) {
       if (!this.open || generation !== this.generation) return;
-      this.set({ error: e instanceof Error ? e.message : String(e), status: "failed" });
+      this.set({ error: errorWords(e), status: "failed" });
     } finally {
       if (this.open && generation === this.generation) this.set({ loading: false });
     }

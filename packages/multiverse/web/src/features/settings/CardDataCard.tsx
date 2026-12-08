@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { api, type Settings } from "../../api/client.ts";
+import { api, errorWords, type Settings } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
-import { Button, ErrorNote, Row, Spacer, Stack, Text } from "../../ui/index.ts";
+import { Button, ErrorLine, Row, Spacer, Stack, Text } from "../../ui/index.ts";
 
 /** The card database and its prices, ingested from Scryfall's bulk files (contract §4.1, §4.4). */
 export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { cards: Settings["cards"]; jobs: Settings["jobs"]; onChanged: () => void; canRefresh?: boolean }) {
@@ -20,7 +20,7 @@ export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { ca
       );
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't start the refresh. ${errorWords(e)}`);
     } finally {
       setBusy(false);
     }
@@ -66,7 +66,7 @@ export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { ca
             {result}
           </Text>
         )}
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine action={{ label: "Try again", onAction: () => void refresh() }}>{error}</ErrorLine>}
       </Stack>
     </section>
   );
