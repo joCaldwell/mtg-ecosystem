@@ -158,7 +158,7 @@ impl RulesTxn {
         source: ObjectId,
         caster: PlayerId,
     ) -> Result<bool, String> {
-        Ok(self.static_cost_changes(source, caster, 0)?.1)
+        cost_reduced_by_targets(self, source, caster)
     }
 
     /// CR 601.2c, 601.2f: whether a static reduction to this cast counts
@@ -172,8 +172,7 @@ impl RulesTxn {
         card: &ObjectHandle,
         face: CardFace,
     ) -> Result<bool, String> {
-        let object = self.resolve_handle(viewer, card)?;
-        self.cost_reduced_by_targets(ObjectId { face, ..object }, viewer)
+        cast_cost_reduced_by_targets(self, viewer, card, face)
     }
 
     /// CR 601.2c, 601.2f, 115.3: the total the top spell would lock at if
@@ -242,6 +241,25 @@ impl RulesTxn {
     pub(crate) fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String> {
         validate_cost_lock(self, entry)
     }
+}
+
+#[inline]
+fn cost_reduced_by_targets(
+    txn: &RulesTxn,
+    source: ObjectId,
+    caster: PlayerId,
+) -> Result<bool, String> {
+    Ok(txn.static_cost_changes(source, caster, 0)?.1)
+}
+#[inline]
+fn cast_cost_reduced_by_targets(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    card: &ObjectHandle,
+    face: CardFace,
+) -> Result<bool, String> {
+    let object = txn.resolve_handle(viewer, card)?;
+    txn.cost_reduced_by_targets(ObjectId { face, ..object }, viewer)
 }
 
 fn cost_lock_charge(txn: &RulesTxn) -> usize {
