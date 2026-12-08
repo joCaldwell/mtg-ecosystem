@@ -534,12 +534,21 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         target:
                                             SetExpr::One {
                                                 object: Ref::Target { .. } | Ref::AttachedTo,
-                                            }
-                                            | SetExpr::Targets { .. },
+                                            },
                                     },
                                     S::Target { target },
                                 ) => {
                                     e.target_handles.len() == 4
+                                        && txn.state.rules.cards.contains_key(&target.card)
+                                }
+                                (
+                                    S::Target {
+                                        target: SetExpr::Targets { slots },
+                                    },
+                                    S::Target { target },
+                                ) => {
+                                    variable_occurrence(txn, e, slots)
+                                        && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
                                 // CR 611.2c: the ability's own source.
@@ -804,6 +813,23 @@ fn valid_set_effect_targets(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[
             .all(|object| txn.state.rules.cards.contains_key(&object.card))
 }
 
+/// CR 601.2c: `Targets{[0]}` read at the effect's own kernel instruction of
+/// a program with a variable target count, whose sole slot holds every
+/// announced member.
+fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -> bool {
+    slots == [0]
+        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
+            programs.iter().any(|program| {
+                program.variable_target_count().is_some()
+                    && matches!(
+                        program.instructions.get(effect.origin.cursor as usize),
+                        Some(Instruction::Kernel { source_block, .. })
+                            if *source_block == effect.origin.source_block
+                    )
+            })
+        })
+}
+
 fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
     let rules = &txn.state.rules;
     rules
@@ -863,18 +889,7 @@ fn valid_continuous_capture(
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).
             SetExpr::Targets { slots } => {
-                (targets.len() <= slots.len()
-                    || slots == &[0]
-                        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
-                            programs.iter().any(|program| {
-                                program.variable_target_count().is_some()
-                                    && matches!(
-                                        program.instructions.get(effect.origin.cursor as usize),
-                                        Some(Instruction::Kernel { source_block, .. })
-                                            if *source_block == effect.origin.source_block
-                                    )
-                            })
-                        }))
+                (targets.len() <= slots.len() || variable_occurrence(txn, effect, slots))
                     && targets
                         .iter()
                         .enumerate()
