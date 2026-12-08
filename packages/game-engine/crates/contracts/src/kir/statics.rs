@@ -63,6 +63,13 @@ pub enum StaticEffect {
     ChooseOnEntry {
         choice: EntryChoiceSpec,
     },
+    /// CR 707.5, 614.1c: as this permanent enters, its controller has it
+    /// enter as a copy of a permanent matching `choices` on the battlefield
+    /// as it was before the entry; with `optional`, they may decline.
+    EnterAsCopy {
+        choices: Pred,
+        optional: bool,
+    },
     /// CR 614.1d, 614.12: the entrant matching this scope enters tapped.
     /// A self-entry condition reads the common prior battlefield.
     EntersTapped {
@@ -1049,6 +1056,7 @@ impl StaticEffect {
                 condition: None, ..
             } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
+            Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersWithCounters { .. }
             | Self::EntersWithAnnouncedXCounters { .. }
             | Self::EntersWithCostCounters { .. } => Capability::EntryCountersV1,
@@ -1269,6 +1277,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
+        | SetExpr::LinkedExile {}
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => false,
@@ -2045,6 +2054,12 @@ impl crate::StaticAbility {
             }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
+            StaticEffect::EnterAsCopy { choices, .. }
+                if on_battlefield && declaration_pred_valid(choices) =>
+            {
+                Ok(())
+            }
+            StaticEffect::EnterAsCopy { .. } => invalid("enter-as-copy"),
             StaticEffect::EntersTapped { affects, condition } => match affects {
                 Scope::Source if on_battlefield => match condition {
                     None => Ok(()),

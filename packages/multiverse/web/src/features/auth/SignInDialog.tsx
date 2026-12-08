@@ -23,8 +23,9 @@ export function SignInDialog({ title, onClose }: { title: string; onClose: () =>
     age_required: "New accounts need the 13 or older box ticked. Tick it and continue again.",
     account_banned: "This account can't sign in here.",
   };
+  // A code means a new account, so its buttons wait for the box.
+  const needsAge = !!code.trim() && !adult;
   async function signIn(provider: string) {
-    if (code.trim() && !adult) return setError("Tick the box to confirm you're 13 or older.");
     setBusy(true); setError(null);
     try {
       if (asksAge && adult) await api.signup(code.trim(), true);
@@ -42,7 +43,7 @@ export function SignInDialog({ title, onClose }: { title: string; onClose: () =>
       event.preventDefault();
       const submitter = (event.nativeEvent as SubmitEvent).submitter;
       const provider = submitter instanceof HTMLButtonElement ? submitter.value : session.providers[0];
-      if (provider && !busy) void signIn(provider);
+      if (provider && !busy && !needsAge) void signIn(provider);
     }}><Stack gap={5}>
       {askCode && <Field label={session.invites_required ? "Invite code" : "Owner claim code"}>
         <TextField name="invite_code" type="password" autoComplete="one-time-code" autoCapitalize="none" autoCorrect="off" spellCheck={false}
@@ -51,7 +52,7 @@ export function SignInDialog({ title, onClose }: { title: string; onClose: () =>
       {asksAge && <Checkbox checked={adult} onChange={setAdult} disabled={busy}
         label={session.invites_required ? "I'm 13 or older" : "I'm 13 or older (new accounts)"} />}
       <div className={styles.providers}>{session.providers.map((p, i) => <Button key={p} type="submit" name="provider" value={p}
-        variant={i === 0 ? "primary" : "default"} disabled={busy} data-autofocus={i === 0 && !askCode ? true : undefined}>Continue with {PROVIDER_NAMES[p] ?? p}</Button>)}</div>
+        variant={i === 0 ? "primary" : "default"} disabled={busy || needsAge} data-autofocus={i === 0 && !askCode ? true : undefined}>Continue with {PROVIDER_NAMES[p] ?? p}</Button>)}</div>
       {error && <ErrorLine>{error}</ErrorLine>}
       {providerError && !error && <ErrorLine>{PROVIDER_ERRORS[providerError] ?? "Signing in didn't finish. Continue again."}</ErrorLine>}
       <Text size="sm" tone="muted" className={styles.legal}>New here? Either button creates your account. By continuing, you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy policy</a>.</Text>

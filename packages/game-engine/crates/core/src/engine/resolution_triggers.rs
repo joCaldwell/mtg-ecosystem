@@ -29,10 +29,10 @@ enum CreatorProgram {
     Activated {
         index: u32,
     },
-    /// CR 113.7a: a granted ability's program is on its grantor's face.
+    /// CR 113.7a: a granted ability's program is on its grantor's values.
     Granted {
         grant: ability_layers::GrantKey,
-        face: CardFace,
+        key: copiable_identity::ValuesKey,
     },
     Triggered {
         index: u32,
@@ -85,9 +85,8 @@ struct Firing {
 #[serde(deny_unknown_fields)]
 pub struct ResolutionTrigger {
     source: ObjectId,
-    /// CR 113.7a, 712.18: the face whose program created this trigger.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    source_face: CardFace,
+    /// CR 113.7a, 712.18: the values whose program created this trigger.
+    source_key: copiable_identity::ValuesKey,
     /// CR 701.27f: the source's transform count when this trigger was
     /// created.
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
@@ -106,6 +105,12 @@ pub struct ResolutionTrigger {
     retired: bool,
 }
 
+impl ResolutionTrigger {
+    pub(super) fn source(&self) -> ObjectId {
+        self.source
+    }
+}
+
 impl CreatorProgram {
     fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
         match entry.kind {
@@ -121,9 +126,9 @@ impl CreatorProgram {
                 ActivatedAbilityIdentity::Printed { index } => Self::Activated { index },
                 ActivatedAbilityIdentity::Granted { grant } => Self::Granted {
                     grant,
-                    face: entry
+                    key: entry
                         .kind
-                        .grantor_face()
+                        .grantor_key()
                         .ok_or("granted ability without its grantor")?,
                 },
             }),
@@ -172,20 +177,12 @@ impl CreatorProgram {
 }
 
 impl ResolutionTrigger {
-    /// CR 113.7a: the kept values key of the face whose program created
-    /// this trigger.
-    fn source_key(&self) -> copiable_identity::ValuesKey {
-        copiable_identity::ValuesKey::kept(self.source.card, self.source_face)
-    }
-
-    /// The kept values key of the creating program: the grantor's face for
-    /// a granted ability (CR 113.7a), otherwise the source's.
+    /// The kept values key of the creating program: the grantor's values
+    /// for a granted ability (CR 113.7a), otherwise the source's.
     fn creator_key(&self) -> copiable_identity::ValuesKey {
         match self.creator_program {
-            CreatorProgram::Granted { grant, face } => {
-                copiable_identity::ValuesKey::kept(grant.grantor.card, face)
-            }
-            _ => self.source_key(),
+            CreatorProgram::Granted { key, .. } => key,
+            _ => self.source_key,
         }
     }
 
@@ -311,10 +308,13 @@ impl RulesTxn {
         resolution_trigger_producer(self, row, index)
     }
 
-    /// CR 113.7a: the face whose program created this trigger.
+    /// CR 113.7a: the values whose program created this trigger.
     #[inline]
-    pub(super) fn resolution_trigger_face(&self, creator: StackId) -> Result<CardFace, String> {
-        resolution_trigger_face(self, creator)
+    pub(super) fn resolution_trigger_key(
+        &self,
+        creator: StackId,
+    ) -> Result<copiable_identity::ValuesKey, String> {
+        resolution_trigger_key(self, creator)
     }
 
     /// CR 701.27f: the creating source's transform count at creation.
@@ -529,14 +529,17 @@ fn resolution_trigger_node<'a>(
         .map(|(trigger, _)| trigger)
         .ok_or_else(|| "missing final resolution trigger".into())
 }
-fn resolution_trigger_face(txn: &RulesTxn, creator: StackId) -> Result<CardFace, String> {
+fn resolution_trigger_key(
+    txn: &RulesTxn,
+    creator: StackId,
+) -> Result<copiable_identity::ValuesKey, String> {
     Ok(txn
         .state
         .rules
         .resolution_triggers
         .get(&creator)
         .ok_or("missing resolution trigger creator")?
-        .source_face)
+        .creator_key())
 }
 fn resolution_trigger_transforms(txn: &RulesTxn, creator: StackId) -> Result<u32, String> {
     Ok(txn
@@ -573,7 +576,7 @@ fn register_resolution_trigger(
     let source_facts = txn.source_facts(entry)?;
     let row = ResolutionTrigger {
         source: entry.source_id()?,
-        source_face: entry.program_face(),
+        source_key: entry.program_key()?,
         source_transforms: txn.current(entry.source_id()?).map_or(0, |o| o.transforms),
         controller: entry.controller,
         creator_program: CreatorProgram::of(txn, entry)?,
@@ -625,7 +628,7 @@ fn register_permanent_completion(
     // controller supply the delayed ability's source and controller.
     let row = ResolutionTrigger {
         source: source_facts.object,
-        source_face: source_facts.object.face,
+        source_key: copiable_identity::ValuesKey::of_spell(source_facts.object),
         source_transforms: 0,
         controller,
         creator_program: CreatorProgram::PermanentCompletion,
@@ -669,7 +672,7 @@ fn reveal_opening_hand_card(
     let source_facts = txn.object_before(object)?;
     let row = ResolutionTrigger {
         source: object,
-        source_face: object.face,
+        source_key: txn.values_key(object)?,
         source_transforms: source_facts.transforms,
         controller: player,
         creator_program: CreatorProgram::OpeningHand,
@@ -1505,7 +1508,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     && row.retired != (expired || !txn.is_live(row.controller)))
                 || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
                 // CR 712.18: only a transforming card changes face or count.
-                || ((row.source_face != row.source.face || row.source_transforms > 0)
+                || (row.source_transforms > 0
                     && !txn.physical_definition(row.source.card)?.transforms())
                 || rules.objects.get(&row.source.card).is_some_and(|object| {
                     object.id == row.source && object.transforms < row.source_transforms
@@ -1779,7 +1782,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     Ref::EventObject {
                         role: EventObjectRole::ZoneChangeSuccessor,
                     } if let CreatorProgram::Triggered { index } = row.creator_program => {
-                        let definition = txn.face_definition(row.source_key())?;
+                        let definition = txn.face_definition(row.source_key)?;
                         let origin = definition
                             .triggered
                             .get(index as usize)

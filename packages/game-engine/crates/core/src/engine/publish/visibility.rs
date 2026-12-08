@@ -270,6 +270,7 @@ struct ObjectCore {
     restrictions: Vec<CreatureRestriction>,
     activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
+    copied_oracle_id: Option<String>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
     names: Vec<String>,
@@ -970,9 +971,7 @@ fn visible_pending_trigger(
         .transpose()?;
     let label = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
-        _ => trigger.source.and_then(|source| {
-            txn.trigger_source_label(source, trigger.source_face, trigger.ability)
-        }),
+        _ => txn.trigger_source_label(trigger.source_key, trigger.ability),
     };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
@@ -1385,6 +1384,7 @@ fn project_visible_object<H: Clone + Ord>(
             } else {
                 String::new()
             },
+            copied_oracle_id: None,
             handle: handle(object.id)?,
             owner: physical.owner,
             controller: object.controller,
@@ -1447,6 +1447,7 @@ fn project_visible_object<H: Clone + Ord>(
         restrictions,
         activation_ban,
         token,
+        copied_oracle_id,
         mana_ability_used,
         characteristics,
         names,
@@ -1471,11 +1472,20 @@ fn project_visible_object<H: Clone + Ord>(
         Some((*grant, handle.clone()))
     });
     let identified = txn.object_identity_visible(viewer, object);
+    // CR 607.2a, 406.3: a face-up exiled card names the permanent it is
+    // linked to; a face-down or unidentified row leaks nothing.
+    let exiled_by = if object.zone == Zone::Exile && !object.face_down && identified {
+        txn.readable_link_source(object.id)
+            .map(&handle)
+            .transpose()?
+    } else {
+        None
+    };
     Ok(VisibleObject {
         entry_selection: object.entry_selection,
         faces: faces.filter(|_| identified),
         face_down: object.face_down,
-        exiled_by: None,
+        exiled_by,
         phased_out: object.phased_out.is_some(),
         entered_this_turn: object.battlefield_entry_turn == Some(txn.state.rules.turn.number),
         attached_to,
@@ -1497,12 +1507,10 @@ fn project_visible_object<H: Clone + Ord>(
             .collect(),
         restrictions,
         activation_ban,
+        token,
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
-        token: token.map(|token| VisibleToken {
-            copied_oracle_id: token.copied_oracle_id.filter(|_| identified),
-            ..token
-        }),
+        copied_oracle_id: copied_oracle_id.filter(|_| identified),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -1542,7 +1550,8 @@ fn project_visible_object<H: Clone + Ord>(
     })
 }
 fn visible_faces(txn: &RulesTxn, object: &Object) -> Result<Option<VisibleFaces>, String> {
-    // CAP-73 1b: a copy on the battlefield or stack shows its values' faces.
+    // CR 707.8: an entry copy has one face, which `names` and
+    // `copied_oracle_id` identify; the physical card's faces stay its own.
     let definition = txn.physical_definition(object.id.card)?;
     Ok(definition.back_face.as_ref().map(|back| VisibleFaces {
         layout: definition.layout,
@@ -1585,10 +1594,18 @@ fn object_core(
             name: token.definition.name.clone(),
             keywords: token.definition.keywords.clone(),
             mana_template,
-            copied_oracle_id: token.spec.copied_oracle_id().map(str::to_owned),
         })
     } else {
         None
+    };
+    // CR 707.2, 707.3: the printed card a copy's values came from: a token
+    // or spell copy's saved card, or what an entry copy reads.
+    let copied_oracle_id = match txn.state.rules.tokens.get(&object.id.card) {
+        Some(copy) => copy.spec.copied_oracle_id().map(str::to_owned),
+        None if object.copy.is_some() => {
+            txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id))?)?
+        }
+        None => None,
     };
     Ok(ObjectCore {
         names: txn
@@ -1623,6 +1640,7 @@ fn object_core(
         // none elsewhere.
         activation_ban: txn.activation_ban_with_sources(object.id, static_sources)?,
         token,
+        copied_oracle_id,
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()

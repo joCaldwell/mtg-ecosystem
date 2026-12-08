@@ -119,6 +119,10 @@ pub struct Object {
     /// other than resolving onto the battlefield turns it face up (CR 708.9).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 707.2, 707.5: the copiable values this permanent entered as a
+    /// copy of, fixed for as long as it stays on the battlefield.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopiedValues>,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
@@ -139,10 +143,9 @@ pub struct Object {
 impl StackInstance {
     /// CR 113.7a: the face whose program this spell or ability runs.
     pub fn program_face(&self) -> CardFace {
-        if self.kind.is_spell() {
-            self.source.map_or(CardFace::Front, |source| source.face)
-        } else {
-            self.source_face
+        match self.source_key {
+            Some(key) if !self.kind.is_spell() => key.face(),
+            _ => self.source.map_or(CardFace::Front, |source| source.face),
         }
     }
 }
@@ -389,10 +392,11 @@ pub struct StackInstance {
     pub announced_stack_targets: Vec<Vec<publish::HandleId<b's'>>>,
     #[serde(default, skip_serializing_if = "StackKind::is_spell")]
     pub kind: StackKind,
-    /// CR 113.7a, 712.18: the face whose activated or triggered ability
-    /// this is, fixed when it was activated or triggered.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub source_face: CardFace,
+    /// CR 113.7a, 712.18: the values whose activated or triggered ability
+    /// this is, fixed when it was activated or triggered; `None` for a
+    /// spell, which runs its own card's program, and a sourceless ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_key: Option<copiable_identity::ValuesKey>,
     /// CR 701.27f: the source's transform count when this ability was put
     /// onto the stack.
     #[serde(default, skip_serializing_if = "is_zero_count")]
@@ -457,15 +461,6 @@ impl StackInstance {
             .ok_or_else(|| "this invocation has no object source".into())
     }
 
-    /// CR 113.7a: the kept values key of the source face whose program
-    /// this spell or ability runs.
-    pub(crate) fn program_key(&self) -> Result<copiable_identity::ValuesKey, String> {
-        Ok(copiable_identity::ValuesKey::kept(
-            self.source_id()?.card,
-            self.program_face(),
-        ))
-    }
-
     /// A triggered ability's intervening-condition bindings (CR 603.4).
     pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
         let StackKind::Triggered {
@@ -480,7 +475,7 @@ impl StackInstance {
         Some(TriggerInstance {
             ability: *ability,
             source: self.source,
-            face: self.program_face(),
+            key: self.source_key,
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness,
@@ -525,6 +520,7 @@ mod tests {
             transforms: 0,
             adventure_player: None,
             face_down: false,
+            copy: None,
             marked_damage: Quantity::zero(),
             deathtouch_damage: false,
             exile_on_leave: false,
@@ -568,6 +564,7 @@ mod tests {
             entry_selection: None,
             transforms: o.transforms,
             face_down: o.face_down,
+            copy: o.copy,
             keyword_timestamp: o.keyword_timestamp,
             keyword_rank: o.keyword_rank,
             battlefield_entry_turn: o.battlefield_entry_turn,

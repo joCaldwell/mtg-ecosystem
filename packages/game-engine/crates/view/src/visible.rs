@@ -273,6 +273,8 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub faces: Option<VisibleFaces>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 607.2a: the permanent whose linked ability exiled this face-up
+    /// card. Face-down and unidentified rows never carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_by: Option<H>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -333,6 +335,15 @@ pub struct VisibleObject<H = ObjectHandle> {
     /// face-down spell (CR 708.2) and an object whose identity this viewer is
     /// not shown.
     pub oracle_id: String,
+    /// CR 707.2, 707.3: for a copy, token or not, the Oracle ID of the
+    /// printed card whose copiable values it has, so the table can draw that
+    /// card (with `faces` for a two-faced token, CR 707.8a, or the face
+    /// `names` names). Display only (CR 203.1). Absent for an object that is
+    /// no copy, a token made from a recipe, a copy of a face-down object and
+    /// any later copy of that copy (CR 708.2), and an object whose identity
+    /// this viewer is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_oracle_id: Option<String>,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
@@ -340,6 +351,12 @@ pub struct VisibleObject<H = ObjectHandle> {
 }
 
 impl<H> VisibleObject<H> {
+    /// The printed card whose values this object has: `copied_oracle_id`
+    /// for a copy, else `oracle_id`.
+    pub fn values_oracle_id(&self) -> &str {
+        self.copied_oracle_id.as_deref().unwrap_or(&self.oracle_id)
+    }
+
     pub fn map_handles<T>(self, mut convert: impl FnMut(H) -> T) -> VisibleObject<T> {
         VisibleObject {
             faces: self.faces,
@@ -371,6 +388,7 @@ impl<H> VisibleObject<H> {
             attack_ready: self.attack_ready,
             handle: convert(self.handle),
             oracle_id: self.oracle_id,
+            copied_oracle_id: self.copied_oracle_id,
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
@@ -946,14 +964,6 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "mtg_contracts::PredefinedToken")]
     pub mana_template: Option<mtg_contracts::PredefinedToken>,
-    /// CR 707.2, 707.3: for a copy, the Oracle ID of the printed card whose
-    /// copiable values it has, fixed as the copy was made, so the table can
-    /// draw that card with the object's `faces` (CR 707.8a). Display only
-    /// (CR 203.1). Absent for a token made from a recipe, for a copy of a
-    /// face-down object and any later copy of that copy (CR 708.2), and for
-    /// an object whose identity this viewer is not shown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copied_oracle_id: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]

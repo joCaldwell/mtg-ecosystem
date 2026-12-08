@@ -105,7 +105,7 @@ function BrowseDecks() {
     <div className={styles.toolbar} role="group" aria-label="Deck filters">
       <TextField ref={find} className={styles.search} type="search" aria-label="Find a deck" value={text}
         onChange={e => setText(e.target.value)} placeholder="Deck, card or player" />
-      <div className={styles.filter}><MultiSelect compact label="Colours" placeholder="Any colours" options={COLORS} value={filters.colors}
+      <div className={`${styles.filter} ${styles.colours}`}><MultiSelect compact label="Colours" placeholder="Any colours" options={COLORS} value={filters.colors}
         onChange={next => {
           // Colourless is an identity of its own, not a colour beside others.
           const added = next.find(c => !filters.colors.includes(c));

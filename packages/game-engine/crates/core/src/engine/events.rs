@@ -179,6 +179,9 @@ pub struct ObjectBefore {
     /// CR 708.2: the object was face down (`Object::face_down`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 707.2, 603.10a: `Object::copy` as last known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopiedValues>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -261,6 +264,7 @@ impl ObjectBefore {
             entry_selection,
             transforms,
             face_down,
+            copy,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -309,6 +313,7 @@ impl ObjectBefore {
             transforms,
             adventure_player,
             face_down,
+            copy,
             marked_damage,
             deathtouch_damage,
             exile_on_leave,

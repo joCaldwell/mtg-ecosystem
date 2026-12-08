@@ -119,6 +119,13 @@ pub(super) fn lower(
             return Err(reject());
         }
         ManaReplacementCondition::LandPlayedThisTurn
+    } else if linked_exile::read_exists(condition) {
+        // CR 607.2a: "if a card is exiled with this land".
+        ManaReplacementCondition::Controlled {
+            condition: kir::Cond::Exists {
+                set: kir::SetExpr::LinkedExile {},
+            },
+        }
     } else {
         let condition =
             activation_restrictions::condition(path, condition, player).map_err(|_| reject())?;

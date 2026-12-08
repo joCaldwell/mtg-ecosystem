@@ -375,7 +375,9 @@ pub enum Capability {
     FaceDownCastV1,
     /// CR 103.6: an action taken from the opening hand before the first turn.
     OpeningHandActionV1,
-    EnterAsCopyOfPermanentEnteredThisTurnV1,
+    /// CR 707.5, 614.1c: a permanent may enter as a copy of one on the
+    /// battlefield.
+    EnterAsCopyV1,
     CastArtifactV1,
     PermanentManaV1,
 

@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "8976600a6c86cecc0f6ed10250205caadd4cf486849453c71caebacbad178cf7",
+    "d05716459a65bd273bf2fa5f0895b738a31eda8a9202b1d62ee65d96cdb893ff",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "42bede432584506a9faa0cc62d375471b33d421f5eedf152d207e03f81165825",
+    "73d02e6225c8c453a88529451a9ce70e4889c59b9a473431a08aa6b14a77671d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3386,6 +3386,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: true,
+                original_copy: None,
                 copied_oracle_id: None,
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
@@ -3396,6 +3397,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: false,
+                original_copy: None,
                 copied_oracle_id: Some(printed.clone()),
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
@@ -3773,7 +3775,7 @@ fn linked_return_shapes() -> [String; 2] {
         "source": source,
         "exiled": exiled,
         "movement": OccurrenceId { batch: 1, path: vec![] },
-        "waits_for_trigger": true,
+        "linked_ability": true,
     });
     sample["state"]["linked_exile"] = serde_json::json!([link]);
     let retained = serde_json::to_string(&sample).unwrap();

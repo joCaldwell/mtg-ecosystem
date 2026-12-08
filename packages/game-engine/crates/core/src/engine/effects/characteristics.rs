@@ -884,7 +884,7 @@ fn create_resolved_effect(
         origin: EffectOrigin {
             activated_ability: txn.entry(frame.stack_id)?.kind.activated(),
             granted: txn.entry(frame.stack_id)?.kind.granted_origin(),
-            source_face: txn.entry(frame.stack_id)?.program_face(),
+            source_key: txn.entry(frame.stack_id)?.program_key()?,
             stack_id: frame.stack_id,
             source: txn.entry(frame.stack_id)?.source_id()?,
             controller: txn.entry(frame.stack_id)?.controller,
