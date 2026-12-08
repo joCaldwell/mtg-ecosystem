@@ -94,7 +94,59 @@ pub struct ManaCost {
     pub generic: Quantity,
     pub colored: Vec<Color>,
 }
-impl ManaCost {}
+impl ManaCost {
+    /// The most colored symbols a multiplied cost change may repeat to; a
+    /// larger product is an engine resource limit, not a cost.
+    pub const MAX_REPEATED_COLORED: usize = 4096;
+
+    /// CR 601.2f, 602.2b: a cost change "for each" of a count repeats every
+    /// symbol it names that many times, colored symbols included.
+    pub fn times(&self, count: &Quantity) -> Result<Self, &'static str> {
+        if count.is_negative() {
+            return Err("negative cost multiplier");
+        }
+        let mut generic = self.generic.clone();
+        generic.multiply(count);
+        if self.colored.is_empty() {
+            return Ok(Self {
+                generic,
+                colored: vec![],
+            });
+        }
+        let repeats = count
+            .to_usize()
+            .filter(|n| {
+                n.checked_mul(self.colored.len())
+                    .is_some_and(|total| total <= Self::MAX_REPEATED_COLORED)
+            })
+            .ok_or("multiplied cost resource limit")?;
+        Ok(Self {
+            generic,
+            colored: self.colored.repeat(repeats),
+        })
+    }
+
+    /// Whether this is `unit` repeated some nonnegative number of times
+    /// ([`Self::times`]); a unit with no mana divides only itself.
+    pub fn is_multiple_of(&self, unit: &Self) -> bool {
+        if self.generic.is_negative() {
+            return false;
+        }
+        if unit.colored.is_empty() {
+            return self.colored.is_empty()
+                && if unit.generic > Quantity::zero() {
+                    self.generic.is_multiple_of(&unit.generic)
+                } else {
+                    self.generic == unit.generic
+                };
+        }
+        if self.colored.len() % unit.colored.len() != 0 {
+            return false;
+        }
+        let n = (self.colored.len() / unit.colored.len()) as i64;
+        unit.times(&Quantity::from(n)).is_ok_and(|m| m == *self)
+    }
+}
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,

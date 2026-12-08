@@ -368,6 +368,41 @@ fn loreseekers_stone_increases_by_its_controllers_hand_size() {
     assert_eq!(hand(&g, 0), 5);
 }
 
+/// CR 601.2f, 602.2b: a multiplied change repeats every symbol it names.
+/// Loreseeker's Stone changed to {B} more for each card in its controller's
+/// hand locks {3}{B}{B} with two cards there; the lock survives a snapshot
+/// round trip and journal recovery, and five Swamps pay it.
+#[test]
+fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
+    let mut stone = lowered(LORESEEKERS_STONE);
+    stone.activated[0].cost_changes[0].change = SpellCostChange::Increase {
+        mana: mana(0, &[Color::B]),
+    };
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(stone);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog.validate().unwrap();
+    let mut g = game(
+        Board::new(catalog, "r5-activation-cost-witness")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Loreseeker's Stone", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false),
+    );
+    assert_eq!(activate(&mut g, 0, 0), mana(3, &[Color::B, Color::B]));
+    assert_recoverable((&g).into());
+    Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
+    resolve(&mut g);
+    assert_eq!(hand(&g, 0), 5);
+}
+
 /// Diary of Dreams: "Whenever you cast an instant or sorcery spell, put a
 /// page counter on this artifact. {5}, {T}: Draw a card. This ability costs
 /// {1} less to activate for each page counter on this artifact." One cast

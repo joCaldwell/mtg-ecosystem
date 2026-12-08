@@ -383,6 +383,78 @@ impl Strategy<'_> {
     ) -> Option<(&'a Definition, &'a SpellProgram)> {
         self.entry_program(v, v.stack.last()?)
     }
+    /// CR 601.2c, 601.2f: a spell's total can count its targets. When the
+    /// chosen targets leave the total the spell would lock at unfunded, try
+    /// the other counts each counted slot allows (fewer first, then more),
+    /// pricing each with the engine, and keep the first a plan funds.
+    pub(super) fn payable_target_count(
+        &self,
+        v: &PermittedView,
+        game: &mtg_core::Game,
+        picks: &mut [Vec<u32>],
+        counted: &[(usize, usize, usize, Vec<u32>)],
+        rules: &[JointRule],
+    ) {
+        if counted.is_empty() {
+            return;
+        }
+        let quote = |adding: usize| {
+            let adding = u32::try_from(adding).ok()?;
+            game.quote_announced_targets_cost(v.viewer, adding).ok()
+        };
+        let total = |picks: &[Vec<u32>]| picks.iter().map(Vec::len).sum::<usize>();
+        let funded = |cost: &ManaCost| {
+            mana_policy::plan_quotes(
+                self.catalog,
+                v,
+                None,
+                &[],
+                &[mana_policy::FundingQuote {
+                    cost,
+                    reserved: &[],
+                }],
+                true,
+            )
+            .is_some()
+        };
+        let chosen = total(picks);
+        let Some(cost) = quote(chosen) else { return };
+        // A total no count changes was priced as the cast was offered.
+        let fixed = [0, chosen + 1]
+            .into_iter()
+            .all(|n| quote(n).as_ref() == Some(&cost));
+        if fixed || funded(&cost) {
+            return;
+        }
+        for (ordinal, min, max, rest) in counted {
+            let kept = picks[*ordinal].clone();
+            // CR 115.3: a further target must not repeat one a joined slot names.
+            let rest: Vec<u32> = rest
+                .iter()
+                .copied()
+                .filter(|i| {
+                    !rules.iter().any(|rule| {
+                        matches!(rule, JointRule::Distinct { slots }
+                            if slots.contains(&(*ordinal as u32))
+                                && slots.iter().any(|s| *s as usize != *ordinal
+                                    && picks.get(*s as usize).is_some_and(|p| p.contains(i))))
+                    })
+                })
+                .collect();
+            let most = (*max).min(kept.len() + rest.len());
+            let counts = (*min..kept.len())
+                .rev()
+                .chain(kept.len() + 1..=most)
+                .take(64);
+            for count in counts {
+                picks[*ordinal] = kept.iter().chain(&rest).take(count).copied().collect();
+                if quote(total(picks)).is_some_and(|cost| funded(&cost)) {
+                    return;
+                }
+            }
+            picks[*ordinal] = kept;
+        }
+    }
     fn targetable(&self, v: &PermittedView, o: &VisibleObject) -> bool {
         !o.keywords.contains(&KeywordAbility::Shroud)
             && (o.controller == v.viewer || !o.keywords.contains(&KeywordAbility::Hexproof))
@@ -1574,11 +1646,23 @@ impl Strategy<'_> {
             return None;
         }
         let quote = game.map(|game| (game, &o.handle, face));
+        // CR 601.2c, 601.2f: when a reduction counts the targets still to be
+        // announced, this quote is only the highest the total can lock at;
+        // it never withholds the cast. Target choice prices the real total.
+        let bounded = quote.is_some_and(|(game, card, face)| {
+            game.cast_cost_reduced_by_targets(v.viewer, card, face)
+                .unwrap_or(false)
+        });
         let x = if let Some(p) = &d.spell
             && !alternative_graveyard_mana
             && d.x_mana_cost
         {
-            Some(self.choose_x(v, d, p, quote)?)
+            match self.choose_x(v, d, p, quote) {
+                Some(x) => Some(x),
+                // CR 107.3: zero is the least X; the lock prices the rest.
+                None if bounded => Some(Quantity::zero()),
+                None => return None,
+            }
         } else {
             None
         };
@@ -1638,7 +1722,7 @@ impl Strategy<'_> {
                 .as_ref()
                 .is_none_or(|p| p.additional_costs.is_empty());
         let mut selected_cost = None;
-        let (mut cost, choices, mut plan) = match ordinary_cost.and_then(|cost| {
+        let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
             let (choices, plan) = self.casting_mana_plan(
                 v,
                 d,
@@ -1649,6 +1733,10 @@ impl Strategy<'_> {
             Some((cost, choices, plan))
         }) {
             Some(plan) => plan,
+            // The payment step plans from the total that locks.
+            None if bounded && let Some(cost) = ordinary_cost => {
+                (cost, vec![], std::collections::VecDeque::new())
+            }
             // CR 118.9: try the printed alternative if the ordinary cast
             // has no legal, funded plan.
             None => {
@@ -1739,8 +1827,14 @@ impl Strategy<'_> {
             else {
                 continue;
             };
-            let Some((choices, plan)) =
-                self.casting_mana_plan(view, definition, Some(card), cost.clone(), None)
+            let Some((choices, plan)) = self
+                .casting_mana_plan(view, definition, Some(card), cost.clone(), None)
+                .or_else(|| {
+                    // CR 601.2c, 601.2f: a bound, not the locked total.
+                    game.cast_cost_reduced_by_targets(view.viewer, card, *face)
+                        .unwrap_or(false)
+                        .then(|| (vec![], std::collections::VecDeque::new()))
+                })
             else {
                 continue;
             };

@@ -1906,9 +1906,14 @@ fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Fa
     {
         return Err(gap("cost-modification:qualifier"));
     }
-    let (change, multiplier) =
-        bound_cost_change(&x.change, x.bindings.as_deref(), x.multiplier.as_deref())?;
     let affects = scope(&scope_data.spells, true)?;
+    let (change, multiplier) = match (x.bindings.as_deref(), x.multiplier.as_deref()) {
+        (None, Some(ast::Amount::TargetCount(count))) => (
+            cost_change(&x.change)?,
+            Some(spell_targets(count, &affects)?),
+        ),
+        (bindings, multiplier) => bound_cost_change(&x.change, bindings, multiplier)?,
+    };
     let zone = if affects == Scope::Source {
         FunctioningZone::Stack
     } else {
@@ -1930,6 +1935,27 @@ fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Fa
         },
         x.condition.as_deref().map(condition).transpose()?,
     ))
+}
+
+/// CR 601.2c, 601.2f, 115.3: "for each target [beyond the first]" of the
+/// spell being cast. "This spell" names it when the rule changes the
+/// source's own cost; a filtered count ("for each creature it targets")
+/// counts objects, not target instances, and rejects.
+fn spell_targets(count: &ast::AmountTargetCount, affects: &Scope) -> Result<Amount, Failure> {
+    let reject = || gap("cost-modification:target-count");
+    if count.matching.is_some() {
+        return Err(reject());
+    }
+    let beyond = u32::try_from(count.beyond.unwrap_or(0)).map_err(|_| reject())?;
+    match count.of.as_ref() {
+        ast::AmountTargetCountOf::ObjectRef(object)
+            if *affects == Scope::Source
+                && matches!(object.as_ref(), ast::ObjectRef::This(this) if this.noun == "spell") =>
+        {
+            Ok(Amount::SpellTargets { beyond })
+        }
+        _ => Err(reject()),
+    }
 }
 
 /// CR 601.2f, 602.2b: "This ability costs [symbols] more/less to activate
@@ -3513,6 +3539,42 @@ fn one(count: &ast::Amount) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CR 601.2c, 601.2f, 115.3: strive's "for each target beyond the first"
+    /// of this spell lowers to the announced instance count less one; a
+    /// count of only the targets that match a filter, a negative `beyond`
+    /// or another spell's targets is not that amount and rejects.
+    #[test]
+    fn a_cost_multiplier_counts_only_this_spells_announced_targets() {
+        let count = |extra: serde_json::Value| {
+            let mut raw = serde_json::json!({
+                "amount": "target-count", "of": {"ref": "this", "noun": "spell"}, "beyond": 1,
+            });
+            raw.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let ast::Amount::TargetCount(count) = serde_json::from_value(raw).unwrap() else {
+                panic!("target count");
+            };
+            count
+        };
+        assert_eq!(
+            spell_targets(&count(serde_json::json!({})), &Scope::Source).unwrap(),
+            Amount::SpellTargets { beyond: 1 }
+        );
+        for extra in [
+            serde_json::json!({"matching": {"types": ["creature"]}}),
+            serde_json::json!({"beyond": -1}),
+            serde_json::json!({"of": {"ref": "this", "noun": "permanent"}}),
+        ] {
+            assert!(spell_targets(&count(extra), &Scope::Source).is_err());
+        }
+        let others = Scope::Matching {
+            filter: Pred::default(),
+            member: None,
+        };
+        assert!(spell_targets(&count(serde_json::json!({})), &others).is_err());
+    }
 
     fn prohibit(raw: serde_json::Value) -> Result<StaticAbility, Failure> {
         game_prohibition(&serde_json::from_value(raw).unwrap())

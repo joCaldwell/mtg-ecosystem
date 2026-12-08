@@ -1215,6 +1215,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Variant(_)
             | A::VoteCount(_)
             | A::X(_)
+            | A::TargetCount(_)
     )
 }
 

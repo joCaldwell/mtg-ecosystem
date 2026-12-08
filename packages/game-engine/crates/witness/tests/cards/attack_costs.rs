@@ -597,8 +597,8 @@ fn sphere_of_safety_counts_enchantments_and_adds_to_other_taxes() {
 }
 
 /// Negative neighbours: Norn's Annex's Phyrexian {W/P} cost is rejected,
-/// not lowered as {W}; KIR refuses an attack cost with colorless symbols,
-/// another defender, or a multiplier on colored mana.
+/// not lowered as {W}; KIR refuses an attack cost with colorless symbols or
+/// another defender.
 #[test]
 fn unsupported_attack_costs_reject() {
     assert!(!matches!(
@@ -606,7 +606,7 @@ fn unsupported_attack_costs_reject() {
         mtg_compiler::CompileResult::Lowered { .. }
     ));
     let base = lowered(PROPAGANDA);
-    let mutations: [fn(&mut StaticRule); 3] = [
+    let mutations: [fn(&mut StaticRule); 2] = [
         |rule| {
             if let StaticRule::AttackCost { mana, .. } = rule {
                 mana.colored = vec![Color::C];
@@ -619,15 +619,6 @@ fn unsupported_attack_costs_reject() {
                 );
             }
         },
-        |rule| {
-            if let StaticRule::AttackCost {
-                mana, multiplier, ..
-            } = rule
-            {
-                mana.colored = vec![Color::W];
-                *multiplier = Some(mtg_contracts::kir::Amount::Fixed { value: 2.into() });
-            }
-        },
     ];
     for mutate in mutations {
         let mut definition = base.clone();
@@ -638,6 +629,57 @@ fn unsupported_attack_costs_reject() {
         }
         assert!(definition_tiers(&definition).is_err());
     }
+}
+
+/// CR 508.1d, 601.2f: a multiplied attack cost repeats its coloured
+/// symbols. Propaganda changed to {W} for each attacker, times two, quotes
+/// {W}{W}{W}{W} for two attackers, and four Plains pay it.
+#[test]
+fn a_multiplied_attack_cost_repeats_its_coloured_symbols() {
+    let mut definition = lowered(PROPAGANDA);
+    for ability in &mut definition.static_abilities {
+        if let StaticEffect::Rule {
+            rule: StaticRule::AttackCost {
+                mana, multiplier, ..
+            },
+            ..
+        } = &mut ability.effect
+        {
+            *mana = ManaCost {
+                generic: 0.into(),
+                colored: vec![Color::W],
+            };
+            *multiplier = Some(mtg_contracts::kir::Amount::Fixed { value: 2.into() });
+        }
+    }
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    let mut g = Game::new(
+        board_with(vec![definition])
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Propaganda", 1, 1, false)
+            .libraries("Plains", 4)
+            .prepare(),
+    );
+    let bears = [Driver::object(&g, 0), Driver::object(&g, 1)];
+    let d = attackers(&mut g);
+    let both = d.attack(bears.iter().map(|b| (*b, P1)).collect());
+    let four = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::W; 4],
+    };
+    assert_eq!(g.quote_attack_cost(P0, &both).unwrap(), four);
+    declare(&mut g, &d, both);
+    let d = Driver::request(&mut g, 1);
+    assert!(matches!(&d.shape, Shape::Pay { cost, .. } if *cost == four));
+    checked(&g);
+    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    assert_eq!(attacking(&g), bears.to_vec());
+    checked(&g);
 }
 
 /// Juggernaut, "attacks each combat if able" (pinned Oracle text).

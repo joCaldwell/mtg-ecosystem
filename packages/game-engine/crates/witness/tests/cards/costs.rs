@@ -42,6 +42,7 @@ mod modal_and_text_costs;
 mod monocolored_hybrid;
 mod resolution_prices;
 mod sacrifice_predicates;
+mod target_counts;
 mod typed_restrictions;
 mod vehicles;
 

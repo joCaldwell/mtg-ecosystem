@@ -284,7 +284,7 @@ fn add_attack_cost(
             let n = txn
                 .cost_amount(source, amount)?
                 .ok_or("invalid attack cost multiplier")?;
-            each.generic.multiply(&n);
+            each = each.times(&n)?;
         }
         total.generic.add(&each.generic);
         total.colored.extend(each.colored);
