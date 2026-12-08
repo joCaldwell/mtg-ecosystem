@@ -1144,9 +1144,11 @@ impl Strategy<'_> {
                     .map(|s| s.allowed.iter().take(1).copied().collect())
                     .collect(),
             },
-            (Reason::LegendRule { .. }, Shape::Pick { slots, .. }) => Answer::Pick {
-                picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
-            },
+            (Reason::LegendRule { .. } | Reason::UntapStep { .. }, Shape::Pick { slots, .. }) => {
+                Answer::Pick {
+                    picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
+                }
+            }
             // CR 303.4f: enchant the first offered host.
             (Reason::EntryAttachment | Reason::ResolveObjectChoice, Shape::Pick { slots, .. }) => {
                 Answer::Pick {

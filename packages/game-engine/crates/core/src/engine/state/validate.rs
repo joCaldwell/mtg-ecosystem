@@ -715,5 +715,6 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     txn.validate_legend_state()?;
+    txn.validate_untap_step_state()?;
     Ok(txn.validate_combat_state()?)
 }

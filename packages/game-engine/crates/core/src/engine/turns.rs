@@ -291,20 +291,7 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     }
     match txn.state.rules.turn.step {
         TurnStep::Untap => {
-            // CR 502.3-4: simultaneous untap, with no priority in this step.
-            let occurrences = txn
-                .untap_step_set()?
-                .into_iter()
-                .map(|object| ProposedEvent::Untap { object })
-                .collect::<Vec<_>>();
-            if !occurrences.is_empty() {
-                txn.commit_batch(
-                    BatchCause::UntapStep,
-                    EventGroup::Simultaneous { occurrences },
-                )?;
-            }
-            txn.rules_mut().frame = Frame::Transition;
-            return Ok(());
+            return txn.begin_untap_step();
         }
         TurnStep::Draw => {
             if let Some(player) = txn.state.rules.active {

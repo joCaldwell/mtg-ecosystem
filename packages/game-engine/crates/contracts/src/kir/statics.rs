@@ -2710,9 +2710,7 @@ impl crate::StaticAbility {
                     StaticRule::UntapStep {
                         step:
                             UntapStepRule::Limit {
-                                players,
-                                filter,
-                                ..
+                                players, filter, ..
                             },
                     } => {
                         on_battlefield
