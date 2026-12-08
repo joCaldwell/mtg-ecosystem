@@ -63,6 +63,16 @@ impl PendingInput {
         };
         Ok(*object)
     }
+    /// CR 105.4: the colors picked, in the order picked.
+    pub(in crate::engine) fn colors(&self) -> Result<Vec<mtg_contracts::Color>, String> {
+        self.rows()?
+            .into_iter()
+            .map(|c| match c {
+                Candidate::Color { color } => Ok(*color),
+                _ => Err("expected a color".into()),
+            })
+            .collect()
+    }
     pub(in crate::engine) fn players(&self) -> Result<Vec<PlayerId>, String> {
         self.rows()?
             .into_iter()

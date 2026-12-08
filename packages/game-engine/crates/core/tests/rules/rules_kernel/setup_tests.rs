@@ -28,6 +28,19 @@ fn take_round(g: &mut Game, take: bool) {
         );
     }
 }
+/// CR 103.6: every live player is asked once; none acts here.
+fn finish_opening_actions(g: &mut Game) {
+    loop {
+        let r = Driver::request(g, u64::MAX);
+        if r.reason != Reason::OpeningHandAction {
+            return;
+        }
+        let none = Answer::Pick {
+            picks: vec![vec![]],
+        };
+        answer(g, r, none);
+    }
+}
 fn hand(g: &Game, p: PlayerId) -> Vec<ObjectId> {
     g.state
         .rules
@@ -222,6 +235,7 @@ fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
             }
         }
     }
+    finish_opening_actions(&mut g);
     let r = Driver::request(&mut g, u64::MAX);
     assert!(matches!(
         r,
@@ -240,6 +254,7 @@ fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
 fn first_player_draws_and_seed_order_are_trusted_only() {
     let mut g = Game::new(prepared());
     take_round(&mut g, false);
+    finish_opening_actions(&mut g);
     let r = Driver::request(&mut g, u64::MAX);
     assert!(matches!(
         r,
@@ -529,4 +544,50 @@ fn large_match_groups_and_multiple_fresh_commanders_remain_atomic() {
         })
         .unwrap();
     assert!(matches!(&batch.group,EventGroup::Simultaneous{occurrences} if occurrences.len()==2));
+}
+/// CR 103.8: no turn has begun during setup. The opening draws, a free and a
+/// paid mulligan (CR 103.5c) and its bottoming write no history row, so Finish's clear of setup history
+/// removes only rows that opening-hand actions write.
+#[test]
+fn draws_and_mulligans_write_no_history() {
+    let mut g = Game::new(prepared());
+    let request = |g: &mut Game| loop {
+        match g.advance(Budget::new(1)) {
+            Advance::AwaitingDecision(r) => break r,
+            Advance::Suspended { .. } => {}
+            x => panic!("{x:?}"),
+        }
+        assert!(g.state.rules.history.records.is_empty());
+    };
+    let mut bottomed = 0;
+    let r = loop {
+        let r = request(&mut g);
+        let selected = match &r.reason {
+            Reason::OpeningHandAction => Answer::Pick {
+                picks: vec![vec![]],
+            },
+            Reason::OpeningHand {
+                mulligans_taken, ..
+            } => g.next_test_decision().select(Candidate::Flag {
+                flag: if *mulligans_taken < 2 {
+                    Flag::Mulligan
+                } else {
+                    Flag::Keep
+                },
+            }),
+            Reason::BottomOpening => {
+                bottomed += 1;
+                let count = r.required_count();
+                let objects = r.objects_offered().iter().take(count).copied().collect();
+                g.next_test_decision().order_objects(objects)
+            }
+            // Finish ran inside the last advance.
+            Reason::Priority => break r,
+            _ => panic!("{r:?}"),
+        };
+        answer(&mut g, r, selected);
+    };
+    assert_eq!(bottomed, 4);
+    assert_eq!(r.player, PlayerId(2));
+    assert!(g.state.rules.match_state.as_ref().unwrap().setup.is_none());
 }

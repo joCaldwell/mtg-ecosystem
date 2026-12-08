@@ -94,7 +94,8 @@ export function foundationsPolicy(observation: Observation, viewer: number): Ans
   if (request.player !== viewer) throw new ConsumerFailure('foreign_observation');
   const shape = request.shape;
   if (shape.shape !== 'pick') throw new ConsumerFailure('unexpected_request');
-  if (['attackers', 'blockers', 'discard'].includes(request.reason.reason)) {
+  // CR 103.6: an opening-hand action is optional; this policy declines it.
+  if (['attackers', 'blockers', 'discard', 'opening_hand_action'].includes(request.reason.reason)) {
     return {answer:'pick', picks:shape.slots.map(slot => slot.allowed.slice(0,slot.min))};
   }
   const index = request.candidates.findIndex(candidate =>

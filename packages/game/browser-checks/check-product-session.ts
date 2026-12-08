@@ -420,6 +420,10 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
     const openingContext = { revision, token: current().decision!.token };
     await page.getByRole("radio", { name: "Keep", exact: true }).check();
     await settle(() => page!.getByRole("button", { name: "Confirm choice", exact: true }).click(), {answer:'pick',picks:[[current().decision!.candidates.findIndex(c=>c.candidate==='flag' && c.flag==='keep')]]}, openingContext);
+    // CR 103.6: every live seat is asked for opening-hand actions; seat 0 confirms none.
+    await until(() => current().decision?.reason.reason === "opening_hand_action", "opening_action_window");
+    const actionContext = { revision, token: current().decision!.token };
+    await settle(() => page!.getByRole("button", { name: "Confirm choice", exact: true }).click(), {answer:'pick',picks:[[]]}, actionContext);
     for (let i = 0; i < 12; i++) {
       await until(() => current().decision?.reason.reason === "priority", "priority_window");
       if (current().view.turn.step === "precombat_main") break;

@@ -452,6 +452,21 @@ impl Strategy<'_> {
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
+            // CR 105.4: one colour, ranked as a linked colour choice is.
+            (
+                Reason::ChooseValue {
+                    kind: mtg_contracts::kir::ValueKind::Colors,
+                },
+                Shape::Pick { slots, .. },
+            ) => {
+                let slot = slots.first().ok_or("missing color slot")?;
+                if (slot.min, slot.max) != (1, 1) {
+                    return Err("color pick of more than one".into());
+                }
+                let pick = entry_choice::pick(self.catalog, v, d, slot, own_deck())
+                    .ok_or("no color offered")?;
+                d.pick_one(d.candidate(pick)?)?
+            }
             // A card type, instruction option (CR 608.2d) or vote (CR
             // 701.38a) the policy cannot yet weigh against the effect: the
             // first offered, so play stays deterministic.
@@ -1087,6 +1102,14 @@ impl Strategy<'_> {
                     picks: vec![vec![*n]],
                 }
             }
+            // CR 103.6: take every opening-hand action, first offered card
+            // first.
+            (Reason::OpeningHandAction, Shape::Pick { slots, .. }) => Answer::Pick {
+                picks: slots
+                    .iter()
+                    .map(|s| s.allowed.iter().take(1).copied().collect())
+                    .collect(),
+            },
             (Reason::LegendRule { .. }, Shape::Pick { slots, .. }) => Answer::Pick {
                 picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
             },

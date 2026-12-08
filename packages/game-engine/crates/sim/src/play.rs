@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 #[cfg(test)]
 pub(crate) mod capacity_witness;
 #[cfg(test)]
+mod opening_hand_witness;
+#[cfg(test)]
 mod replay_reuse_tests;
 pub const DECISION_LIMIT: usize = 100_000;
 pub const TURN_LIMIT: u64 = 1_000;

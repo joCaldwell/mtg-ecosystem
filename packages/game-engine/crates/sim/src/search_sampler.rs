@@ -296,9 +296,19 @@ mod tests {
                         Reason::Priority => Candidate::Action {
                             action: Action::Pass,
                         },
+                        // CR 103.6: take no opening-hand action.
+                        Reason::OpeningHandAction => Candidate::Action {
+                            action: Action::Pass,
+                        },
                         other => panic!("unexpected preparation choice {other:?}"),
                     };
-                    let response = decision.pick_one(&candidate).unwrap();
+                    let response = if decision.reason == Reason::OpeningHandAction {
+                        Answer::Pick {
+                            picks: vec![vec![]],
+                        }
+                    } else {
+                        decision.pick_one(&candidate).unwrap()
+                    };
                     let QueryResult::Complete(QueryValue::Validated(receipt)) = game
                         .check_player_response(
                             player,

@@ -1704,6 +1704,12 @@ mod tests {
                         .clone();
                     (offered.pick_one(first).unwrap(), Some(oracle_id))
                 }
+                mtg_core::Reason::OpeningHandAction => (
+                    mtg_core::Answer::Pick {
+                        picks: vec![vec![]],
+                    },
+                    None,
+                ),
                 ref reason => panic!("unexpected hosted decision: {reason:?}"),
             };
             let input = request(

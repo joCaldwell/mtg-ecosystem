@@ -96,6 +96,8 @@ export function commanderDevelopmentPolicy(
         return players[0]?[players[0].i]:[];
       })};
     }
+    // CR 103.6: an opening-hand action is optional; this policy declines it.
+    case 'opening_hand_action':
     case 'discard':
     case 'blockers': return shape.shape==='pick' ? {answer:'pick',picks:shape.slots.map(s=>s.allowed.slice(0,s.min))} : fail();
     default: return fail();

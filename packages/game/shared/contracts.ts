@@ -136,10 +136,10 @@ export interface NativeGameAdapter {
 export interface GameServerAdapters {
   /** The adapter for a connected server, undefined while it is away. */
   adapter(server: string): NativeGameAdapter | undefined;
-  /** Browser qualification for that server's exact identity. */
-  browser_session_qualified(identity: GameIdentity): boolean;
+  /** Browser qualification for that connected server's exact build. */
+  browser_session_qualified(server: string): boolean;
   /** Connected, and whether this site can launch games on its build. */
-  status(server: string): { status: GameServerStatus; engine_build_id: string | null };
+  status(server: string): { status: GameServerStatus; engine_build_id: string | null; needed_version: string | null };
   /** Ends the server's connection; it stops its seats and reconnects at once.
    * False while the server is away. */
   restart(server: string): boolean;
@@ -156,6 +156,8 @@ export interface GameServerView {
   status: GameServerStatus;
   /** The engine build the connected server reports. */
   engine_build_id: string | null;
+  /** When an update is required, the version the site offers (`release.json`). */
+  needed_version: string | null;
   /** The owner's games on this server that have not ended. */
   games: GameRecord[];
 }

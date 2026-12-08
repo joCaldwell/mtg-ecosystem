@@ -429,7 +429,20 @@ fn facts(
                         libraries.insert(*player);
                         objects.extend(bottom);
                     }
-                    SetupAction::Declare { .. } | SetupAction::Finish => {}
+                    SetupAction::OpeningAction { object, .. } => {
+                        objects.extend(object);
+                    }
+                    // CR 103.6a, 302.6: finishing readies the starting
+                    // player's permanents.
+                    SetupAction::Finish => objects.extend(
+                        txn.state
+                            .rules
+                            .objects
+                            .values()
+                            .filter(|o| o.zone == Zone::Battlefield)
+                            .map(|o| o.id),
+                    ),
+                    SetupAction::Declare { .. } => {}
                 }
             }
             ProposedEvent::CreateEffect { effect } => {

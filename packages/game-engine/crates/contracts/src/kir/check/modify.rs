@@ -206,10 +206,12 @@ impl Walk<'_, '_> {
                     creature_subtypes(listed)
                 }
                 Change::AllCreatureTypes => true,
-                Change::SetColors { colors } => colors
-                    .iter()
-                    .enumerate()
-                    .all(|(i, c)| *c != Color::C && !colors[..i].contains(c)),
+                // CR 105.4: distinct colors, never colorless; a chosen set
+                // is checked as it is named (`ChosenValue::within`).
+                Change::SetColors { colors } => match colors {
+                    ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
+                    ColorsValue::Chosen { .. } => true,
+                },
                 Change::AddKeywords { keywords } => {
                     grants = true;
                     crate::supported_temporary_keywords(keywords)

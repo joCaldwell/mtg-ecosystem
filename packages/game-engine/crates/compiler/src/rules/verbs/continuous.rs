@@ -345,7 +345,9 @@ pub(super) fn lower_become(
     };
     if let Some(colors) = colors {
         changes.push(Change::SetColors {
-            colors: colors.iter().map(color).collect(),
+            colors: kir::ColorsValue::Listed {
+                colors: colors.iter().map(color).collect(),
+            },
         });
     }
     push_base(
@@ -381,6 +383,10 @@ pub(super) fn modify(
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
+    // CR 608.2d: a color chosen as the effect is applied is bound by a
+    // decided choice around the effect, held while it is lowered.
+    let vars = cx.vars;
+    let mut chosen = None;
     // Each modifier kind is stated once; the changes keep layer order.
     let (mut types, mut colors, mut base, mut keywords) = (None, None, None, None);
     for modifier in modifiers {
@@ -409,13 +415,27 @@ pub(super) fn modify(
                 else {
                     return Err(step("modify-characteristics", "color_operation"));
                 };
-                let ast::ResolvingCharacteristicModifierColorsColors::Array(listed) = &**listed
-                else {
-                    return Err(step("modify-characteristics", "color_choice"));
+                use ast::ResolvingCharacteristicModifierColorsColors as Colors;
+                use ast::ResolvingCharacteristicModifierColorsColorsFreshChoiceQuantity as Quantity;
+                let value = match &**listed {
+                    Colors::Array(listed) => kir::ColorsValue::Listed {
+                        colors: listed.iter().map(color).collect(),
+                    },
+                    // CR 105.4, 608.2d: "the color of your choice", named
+                    // as the effect is applied; one color serves every
+                    // recipient.
+                    Colors::FreshChoice(choice)
+                        if choice.quantity == Quantity::One
+                            && matches!(*choice.who, ast::PlayerRef::You(_)) =>
+                    {
+                        let bound = vars.bind();
+                        let var = bound.id();
+                        chosen = Some((bound, 1, 1));
+                        kir::ColorsValue::Chosen { var }
+                    }
+                    _ => return Err(step("modify-characteristics", "color_choice")),
                 };
-                colors = Some(Change::SetColors {
-                    colors: listed.iter().map(color).collect(),
-                });
+                colors = Some(Change::SetColors { colors: value });
             }
             M::Variant(m) if base.is_none() => {
                 let ast::ResolvingCharacteristicModifierVariant::Modifier(m) = &**m;
@@ -458,7 +478,22 @@ pub(super) fn modify(
     changes.extend(colors);
     changes.extend(keywords);
     changes.extend(base);
-    setter(cx, what, changes, duration)
+    let instruction = setter(cx, what, changes, duration)?;
+    let Some((bound, minimum, maximum)) = chosen else {
+        return Ok(instruction);
+    };
+    let Instruction::Kernel { node, source_block } = instruction;
+    Ok(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var: bound.id(),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            domain: kir::ChoiceDomain::Value {
+                kind: kir::ValueDomain::Colors { minimum, maximum },
+            },
+            body: Box::new(node),
+        },
+        source_block,
+    })
 }
 
 fn grants_all_types(change: &ast::TypeChange) -> bool {

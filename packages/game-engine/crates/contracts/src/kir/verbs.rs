@@ -354,8 +354,9 @@ pub enum Change {
     /// recipients have. It belongs to the object that has it: that object
     /// pays its costs and "you" is whoever activates it (CR 109.5).
     GrantAbility { ability: GrantedAbility },
-    /// Layer 5.
-    SetColors { colors: Vec<Color> },
+    /// Layer 5 (CR 105.3, 613.1e): the recipient's colors become exactly
+    /// `colors`, replacing every color it had.
+    SetColors { colors: ColorsValue },
     /// Layer 4.
     AddTypes { kinds: Vec<CardKind> },
     /// Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping
@@ -380,6 +381,28 @@ pub enum Change {
     AllCreatureTypes,
     /// Layer 2.
     Controller { player: PlayerExpr },
+}
+
+/// CR 105.3, 105.4: the colors a [`Change::SetColors`] sets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ColorsValue {
+    /// The printed colors.
+    Listed { colors: Vec<Color> },
+    /// CR 608.2d, 608.2h: the colors an enclosing decided
+    /// [`Node::Choose`] over [`ValueDomain::Colors`] bound to `var`, chosen
+    /// as the effect is applied and saved with it for as long as it lasts.
+    Chosen { var: u32 },
+}
+
+impl ColorsValue {
+    /// The printed colors; `None` for a value read while resolving.
+    pub fn listed(&self) -> Option<&[Color]> {
+        match self {
+            Self::Listed { colors } => Some(colors),
+            Self::Chosen { .. } => None,
+        }
+    }
 }
 
 impl Change {

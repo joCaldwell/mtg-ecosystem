@@ -268,7 +268,7 @@ impl Walk<'_, '_> {
 
     /// CR 400.3, 110.2a: the destinations reviewed for each announced
     /// object domain. A card from a graveyard enters under its mover's
-    /// control; a foreign card does so only for a plain creature filter.
+    /// control.
     fn audit_target_move(&self, slot: u32, to: &Destination) -> Result<Tiers, KirError> {
         let domain = self.domain(slot)?;
         if *domain == TargetDomain::StackOrBattlefield {
@@ -338,19 +338,11 @@ impl Walk<'_, '_> {
                 | Destination::Exile,
                 _,
             ) if graveyard => Ok(Tiers::EXECUTES),
-            (
-                Destination::Battlefield { controller, .. },
-                TargetDomain::OwnGraveyardCreatureCard | TargetDomain::OwnGraveyardCard,
-            ) if *controller == you => Ok(Tiers::EXECUTES),
-            (Destination::Battlefield { controller, .. }, TargetDomain::GraveyardCard { .. })
-                if *controller == you
-                    && self.env.targets[slot as usize]
-                        .filter
-                        .as_ref()
-                        .is_some_and(|filter| {
-                            filter.types == [CardKind::Creature] && filter.predicate.is_none()
-                        }) =>
-            {
+            // CR 110.2a, 400.3, 404.1: a card from any graveyard enters
+            // under the control of the player the effect names; no rule
+            // reads its card type, so the printed target filter alone
+            // narrows it (audited with the announcement).
+            (Destination::Battlefield { controller, .. }, _) if graveyard && *controller == you => {
                 Ok(Tiers::EXECUTES)
             }
             (
