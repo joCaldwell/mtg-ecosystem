@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { effectBoard, panelNames, PlayEffects, PlayLog, PlayTable, TableAction, TableActionChip, TableActionNote, TableActions, TableMenu, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayMove, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource } from '../../decisions/payment.ts';
-import { addYield, autoPass, autoPassStep, dropRule, expireYields, priorityMoment, putRule, sameKey, stepName, toggleStop, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPass, autoPassStep, declareNothing, DECLARE_LABELS, dropRule, expireYields, priorityMoment, putRule, sameKey, stepName, toggleStop, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
@@ -169,10 +169,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const passIndex = current && asked ? offeredPass(asked) : null;
   const sent = useRef(new Set<string>());
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
-  const auto = passIndex !== null && passKey === requestKey ? judged : null;
+  // An empty combat declaration the client makes for the player (nothing
+  // can attack or block, no combat stop, or a turn-long yield).
+  const declareWhy = request && request.player === view.viewer && moment
+    ? declareNothing(request, stops, yields.filter((y) => yieldHolds(y, moment, ruleList)), latched.current.has(requestKey)) : null;
+  // What the client answers is judged on the latest decision, so the row
+  // never shows it, even before its draft is current or while the answer is
+  // in flight; it is sent once per token, once the draft is current.
+  const auto = judged?.pass ? judged : null;
   const inFlight = command.phase === 'persisting' || command.phase === 'sending' || command.phase === 'unresolved';
-  const step = auto?.pass ? autoPassStep(passKey, sent.current, { ready: command.phase === 'ready', settled: inFlight ? null : command.disposition }) : null;
-  const passing = !!auto?.pass && step !== 'player';
+  const step = auto || declareWhy ? autoPassStep(requestKey, sent.current,
+    { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
+  const skipping = !!declareWhy && step !== 'player';
+  const passing = (!!auto && step !== 'player') || skipping;
   // The safety valve ended the yields: the bar says why while that decision is open.
   const [broken, setBroken] = useState<string | null>(null);
   const valve = judged?.why.kind === 'valve';
@@ -218,7 +227,17 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     }));
     send([[passIndex]]);
   };
-  useEffect(() => { if (step === 'send' && auto?.pass) passFor(auto.why); });
+  useEffect(() => { if (step === 'send' && auto) passFor(auto.why); });
+  useEffect(() => {
+    if (step !== 'send' || !declareWhy || !asked || !moment || passKey !== requestKey || sent.current.has(passKey)) return;
+    sent.current.add(passKey);
+    const attack = asked.reason.reason === 'attackers';
+    const entry: PassEntry = { id: `declare:${moment.turn}:${asked.reason.reason}`, turn: moment.turn, image: null, times: 1,
+      name: attack ? 'No attacks' : 'No blocks', sub: declareWhy === 'none' ? (attack ? 'Nothing can attack' : 'Nothing can block') : DECLARE_LABELS[declareWhy],
+      ...(declareWhy === 'stops' ? { stop: { side: 'own', step: 'declare_attackers' } as const } : {}) };
+    setPassLog((was) => ({ ...was, entries: [...was.entries.filter((e) => e.id !== entry.id), entry] }));
+    send(emptyTableDraft(asked));
+  });
   const shownYields = moment ? yields.filter((y) => yieldHolds(y, moment, ruleList)) : yields;
   // The running count starts again with each new yield.
   if (!shownYields.length && passLog.running) setPassLog({ ...passLog, running: 0 });
@@ -544,6 +563,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       : { kind: 'status', busy: true, text: waitingTitle(view) })
     : !draft || !binding ? { kind: 'status', busy: true, text: 'Checking your choice', title: 'Checking the saved choice and table identity before showing controls.' }
     : run ? { kind: 'status', busy: true, text: 'Auto-paying' }
+    : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
     : passing ? { kind: 'status', busy: true, text: 'Passing' }
     : passIndex !== null ? { kind: 'pass', id: identity, label: passLabel(topCard?.face.name), disabled: !current, onPass: () => send([[passIndex]]), offers }
     : { kind: 'status', busy: !current, text: reasonTitle(asked), move: identity };
@@ -571,6 +591,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     })}
     {notes}
   </TableActions> : notes && <TableActions className={styles.row} label="Table status">{notes}</TableActions>;
+  // In play the band is always there, at one height, so nothing in it moves the cards.
+  const band = model.handReveal === 'full' ? prompt || null : <div className={styles.band}>{prompt}</div>;
 
   // Pairs are drawn only while their decision is current.
   const shown = useMemo(() => current && pairing && asked ? withPairs(model, pairing, asked, state.picks) : model, [current, model, pairing, asked, state.picks]);
@@ -595,7 +617,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return ringed && waits.stack ? { ...waits, stack: { ...waits.stack, cards: waits.stack.cards.map((card) => card.id === ringed ? { ...card, current: true } : card) } } : waits;
   }, [shown, acting, ringed]);
   // The viewer's move: any decision of theirs the client does not answer.
-  const yourMove = !!request && request.player === view.viewer && !(judged?.pass && !(requestKey === passKey && step === 'player'));
+  const yourMove = !!request && request.player === view.viewer && !passing;
   useMoveTitle(yourMove);
   useMoveTone(yourMove, moveSound);
   const target = valve && broken === requestKey && top ? top.targetsMe : null;
@@ -632,7 +654,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { onEffectsAutoChange?.(on); if (on && anyEffects) setEffectsOpen(true); }}
       menu={menu} menuNote={menuNote} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={prompt}
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
         focus={focus} onFocusChange={setFocus} coinNotice={coinNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} />
     </div>
