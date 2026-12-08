@@ -897,6 +897,7 @@ fn validate_activated_entry(
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard
                         | TargetDomain::OwnGraveyardCreatureCard
+                        | TargetDomain::StackOrBattlefield
                 )
             }))
         || (!entry.player_targets.is_empty()
@@ -907,7 +908,12 @@ fn validate_activated_entry(
             && program
                 .targets
                 .first()
-                .is_none_or(|t| !matches!(t.domain, TargetDomain::Stack { .. })))
+                .is_none_or(|t| {
+                    !matches!(
+                        t.domain,
+                        TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                    )
+                }))
         || entry.total_cost != expected
         || entry.cast_from
             != match activated.functioning_zone {
