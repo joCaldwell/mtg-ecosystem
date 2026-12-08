@@ -108,6 +108,11 @@ pub enum SetupPhase {
     Bottom {
         players: Vec<PlayerId>,
     },
+    /// CR 103.6: after the mulligans, the starting player and then each
+    /// other player in turn order may take opening-hand actions.
+    OpeningActions {
+        players: Vec<PlayerId>,
+    },
     Finish,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +223,11 @@ pub enum SetupAction {
         player: PlayerId,
         objects: Vec<ObjectId>,
     },
+    /// CR 103.6: take `object`'s opening-hand action, or none to finish.
+    OpeningAction {
+        player: PlayerId,
+        object: Option<ObjectId>,
+    },
     Finish,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +249,10 @@ pub enum SetupOutcome {
         player: PlayerId,
         take: bool,
         mulligans_taken: u8,
+    },
+    /// CR 103.6: the player is done taking opening-hand actions.
+    OpeningActionsDone {
+        player: PlayerId,
     },
     Complete {
         starting_player: PlayerId,
@@ -341,14 +355,30 @@ fn setup_automatic(txn: &RulesTxn) -> bool {
             .iter()
             .any(|p| txn.is_live(*p) && !setup.players[p.0 as usize].kept),
         SetupPhase::Bottom { players } => !players.iter().any(|p| txn.is_live(*p)),
+        SetupPhase::OpeningActions { players } => players.is_empty(),
         _ => true,
     }
+}
+/// CR 103.6: the cards in `player`'s hand whose opening-hand action they may
+/// still take.
+fn opening_action_cards(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
+    if !txn.is_live(player) {
+        return vec![];
+    }
+    txn.action_hand(player)
+        .into_iter()
+        .filter(|object| {
+            txn.definition(object.card)
+                .is_ok_and(|definition| definition.opening_hand_action.is_some())
+        })
+        .collect()
 }
 fn visible_setup(txn: &RulesTxn) -> Option<VisibleSetup> {
     let s = txn.state.rules.match_state.as_ref()?.setup.as_ref()?;
     let phase = match s.phase {
         SetupPhase::Declare { .. } => VisibleSetupPhase::Declare,
         SetupPhase::Bottom { .. } => VisibleSetupPhase::Bottom,
+        SetupPhase::OpeningActions { .. } => VisibleSetupPhase::OpeningActions,
         _ => return None,
     };
     Some(VisibleSetup {
@@ -411,6 +441,17 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     txn.order(player, Reason::BottomOpening, cards, count)
                 })
         }
+        // CR 103.6: one card at a time, in any order, until the player
+        // picks none. Every live player is asked, with no cards when they
+        // hold none, so no other seat learns who holds one.
+        SetupPhase::OpeningActions { players } => players.first().map(|player| {
+            let candidates: Vec<_> = opening_action_cards(txn, *player)
+                .into_iter()
+                .map(|object| Candidate::Object { object })
+                .collect();
+            let max = candidates.len().min(1) as u32;
+            txn.pick(*player, Reason::OpeningHandAction, candidates, 0, max)
+        }),
         _ => None,
     })
 }
@@ -482,7 +523,9 @@ fn normalize_setup(txn: &mut RulesTxn) -> Result<(), String> {
                 if players.is_empty() {
                     s.takers.retain(|p| live.contains(p));
                     s.phase = if s.takers.is_empty() {
-                        SetupPhase::Finish
+                        SetupPhase::OpeningActions {
+                            players: txn.setup_order(),
+                        }
                     } else {
                         SetupPhase::Return {
                             players: s.takers.clone(),
@@ -514,6 +557,12 @@ fn normalize_setup(txn: &mut RulesTxn) -> Result<(), String> {
                     };
                 }
             }
+            SetupPhase::OpeningActions { players } => {
+                players.retain(|p| live.contains(p));
+                if players.is_empty() {
+                    s.phase = SetupPhase::Finish;
+                }
+            }
             SetupPhase::Finish => {}
         }
         txn.rules_mut()
@@ -535,6 +584,21 @@ fn setup_step(txn: &mut RulesTxn) -> Result<(), String> {
         },
         SetupPhase::Draw { players, .. } => SetupAction::Draw { player: players[0] },
         SetupPhase::Return { players } => SetupAction::Return { player: players[0] },
+        SetupPhase::OpeningActions { .. } => {
+            let input = txn
+                .rules_mut()
+                .pending
+                .take()
+                .ok_or("missing opening input")?;
+            let objects = input.objects()?;
+            if objects.len() > 1 {
+                return Err("opening-hand action takes one card".into());
+            }
+            SetupAction::OpeningAction {
+                player: input.player,
+                object: objects.first().copied(),
+            }
+        }
         SetupPhase::Declare { .. } | SetupPhase::Bottom { .. } => {
             let input = txn
                 .rules_mut()
@@ -763,11 +827,64 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
                 bottom: objects.iter().map(|o| o.card).collect(),
             }
         }
+        (SetupAction::OpeningAction { player, object }, SetupPhase::OpeningActions { players })
+            if players.first() == Some(player) =>
+        {
+            let Some(object) = object else {
+                players.remove(0);
+                return finish_opening_action(
+                    txn,
+                    s,
+                    SetupOutcome::OpeningActionsDone { player: *player },
+                );
+            };
+            if !opening_action_cards(txn, *player).contains(object) {
+                return Err("invalid opening-hand action".into());
+            }
+            let action = txn
+                .definition(object.card)
+                .map_err(|e| e.to_string())?
+                .opening_hand_action
+                .clone();
+            match action {
+                // CR 103.6a: the owner begins the game with it on the
+                // battlefield, under their control.
+                Some(OpeningHandAction::BeginOnBattlefield) => {
+                    let EventFacts {
+                        movement: Some(movement),
+                        ..
+                    } = txn.apply_occurrence(&ProposedEvent::Move {
+                        object: *object,
+                        destination: Zone::Battlefield,
+                    })?
+                    else {
+                        return Err("opening-hand action result".into());
+                    };
+                    SetupOutcome::Moved {
+                        player: *player,
+                        moves: vec![movement],
+                        bottom: vec![],
+                    }
+                }
+                None => return Err("invalid opening-hand action".into()),
+            }
+        }
         (SetupAction::Finish, SetupPhase::Finish) => {
             let player = *txn
                 .setup_order()
                 .first()
                 .ok_or("no surviving opening player")?;
+            // CR 103.6a, 302.6: a permanent begun on the battlefield has been
+            // under its controller's control since before the first turn
+            // began, and no turn has begun yet (CR 103.8), so nothing setup
+            // did happened "this turn": its entry turn is 0, before turn 1.
+            txn.rules_mut().history.records.clear();
+            for o in txn.rules_mut().objects.values_mut() {
+                if o.zone == Zone::Battlefield {
+                    o.battlefield_entry_turn = Some(0);
+                    o.attack_ready |= o.controller == player;
+                }
+            }
             txn.rules_mut().active = Some(player);
             txn.rules_mut().turn_owner = player;
             txn.rules_mut().priority = player;
@@ -790,6 +907,18 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
         .ok_or("missing match state")?
         .setup = Some(s);
     Ok(result)
+}
+fn finish_opening_action(
+    txn: &mut RulesTxn,
+    s: OpeningSetup,
+    outcome: SetupOutcome,
+) -> Result<SetupOutcome, String> {
+    txn.rules_mut()
+        .match_state
+        .as_mut()
+        .ok_or("missing match state")?
+        .setup = Some(s);
+    Ok(outcome)
 }
 fn revalidate_setup_departure(txn: &mut RulesTxn) -> Result<(), String> {
     txn.normalize_setup()
@@ -865,7 +994,8 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                     }
                     SetupPhase::Declare { players }
                     | SetupPhase::Return { players }
-                    | SetupPhase::Bottom { players } => vec![players],
+                    | SetupPhase::Bottom { players }
+                    | SetupPhase::OpeningActions { players } => vec![players],
                     SetupPhase::Finish => vec![],
                 };
                 for queue in queues

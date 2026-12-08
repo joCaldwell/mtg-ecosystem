@@ -304,6 +304,12 @@ fn real_state_wire_hash_and_owned_search_export_stay_complete_after_sharing() {
         };
         let response = match &request {
             Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
+            Decision {
                 reason: Reason::OpeningHand { .. },
                 ..
             } => request.select(Candidate::Flag { flag: Flag::Keep }),
@@ -578,6 +584,15 @@ fn reflexive_history_real_legal_firstwrites_keep_parent_siblings_and_partition_o
         match root.advance(Budget::new(1)) {
             Advance::Suspended { .. } => (),
             Advance::AwaitingDecision(request) => match request {
+                Decision {
+                    reason: Reason::OpeningHandAction,
+                    ..
+                } => {
+                    let none = Answer::Pick {
+                        picks: vec![vec![]],
+                    };
+                    root.respond(request.player, request.id, none).unwrap();
+                }
                 Decision {
                     reason: Reason::OpeningHand { .. },
                     ..

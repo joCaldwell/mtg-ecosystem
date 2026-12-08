@@ -1061,6 +1061,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
         effect,
         S::AdditionalLandPlays(_)
             | S::AsEnters(_)
+            | S::BeginOnBattlefield(_)
             | S::Cant(_)
             | S::CastSpellAbilities(_)
             | S::CdaPt(_)

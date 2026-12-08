@@ -280,6 +280,9 @@ pub enum Reason<S: Space> {
         bottom_if_mulligan: u8,
     },
     BottomOpening,
+    /// CR 103.6: pick a card in your kept opening hand to take its opening-hand
+    /// action with, or none to finish.
+    OpeningHandAction,
     Sacrifice,
     SacrificeCost,
     ChosenObjectCost {
@@ -401,6 +404,7 @@ impl<S: Space> Reason<S> {
             Self::Replacement { .. } => 44,
             Self::OrderCosts => 45,
             Self::CounterRemovalCost { .. } => 46,
+            Self::OpeningHandAction => 47,
         }
     }
 }

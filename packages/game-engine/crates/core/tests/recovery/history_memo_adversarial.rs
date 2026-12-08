@@ -55,6 +55,12 @@ fn pass_draw(game: &mut Game, budget: u64) {
         .expect("offered decision");
     let response = match &request {
         Decision {
+            reason: Reason::OpeningHandAction,
+            ..
+        } => Answer::Pick {
+            picks: vec![vec![]],
+        },
+        Decision {
             reason: Reason::OpeningHand { .. },
             ..
         } => request.select(Candidate::Flag { flag: Flag::Keep }),

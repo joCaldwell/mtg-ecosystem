@@ -448,6 +448,18 @@ fn keep_all(g: &mut Game) {
                 .select(Candidate::Flag { flag: Flag::Keep }),
         );
     }
+    finish_opening_actions(g);
+}
+/// CR 103.6: every live player is asked once; none acts here.
+fn finish_opening_actions(g: &mut Game) {
+    while request(g).1.reason == Reason::OpeningHandAction {
+        input_match(
+            g,
+            Answer::Pick {
+                picks: vec![vec![]],
+            },
+        );
+    }
 }
 fn hand_count(g: &Game, player: PlayerId) -> u32 {
     observation(g, player)
@@ -612,6 +624,7 @@ fn declarations_finish_before_any_redraw_and_kept_players_never_rejoin() {
             .select(Candidate::Flag { flag: Flag::Keep });
         input_match(&mut g, selected_answer)
     };
+    finish_opening_actions(&mut g);
     assert!(matches!(
         request(&g).1,
         Decision {
@@ -794,6 +807,7 @@ fn maximum_eight_mulligans_forces_empty_keep_and_starting_player_still_draws() {
         };
     }
     assert_eq!(hand_count(&g, PlayerId(0)), 0);
+    finish_opening_actions(&mut g);
     assert!(matches!(
         request(&g).1,
         Decision {
@@ -1083,6 +1097,7 @@ fn partial_simultaneous_redraw_and_accepted_bottom_departures_never_short_draw_s
         settle_match(&mut g, 1),
         Advance::AwaitingDecision(_)
     ));
+    finish_opening_actions(&mut g);
     assert!(matches!(
         request(&g).1,
         Decision {
@@ -1332,6 +1347,12 @@ fn dual_commander_returns() -> (Prepared, Game) {
                 let candidates = found.objects_offered();
                 r.pick_objects(candidates[..count].to_vec())
             }
+            Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
             _ => panic!("unexpected dual-commander request"),
         };
         input_match(&mut g, response);
@@ -1816,6 +1837,12 @@ fn naturally_cast_pumped_ready_defender_cannot_attack_and_later_blocks_normally(
                 let candidates = found.objects_offered();
                 r.pick_objects(candidates[..count].to_vec())
             }
+            Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
             _ => panic!("unexpected Defender witness choice"),
         };
         input_match(&mut g, response);

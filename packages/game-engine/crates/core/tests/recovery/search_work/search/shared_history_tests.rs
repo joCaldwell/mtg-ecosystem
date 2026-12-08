@@ -29,6 +29,12 @@ fn root() -> Game {
         }
         let response = match &r {
             Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
+            Decision {
                 player,
                 reason:
                     Reason::OpeningHand {
