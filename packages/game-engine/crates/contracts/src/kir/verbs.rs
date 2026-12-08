@@ -913,8 +913,9 @@ impl InstallableRule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verb {
-    /// CR 707.10: put copies of the named spell on the stack without casting.
-    CopySpell {
+    /// CR 707.10: put copies of the named spell or ability on the stack
+    /// without casting or activating them.
+    CopyStackObject {
         what: Ref,
         copier: PlayerExpr,
         count: Amount,

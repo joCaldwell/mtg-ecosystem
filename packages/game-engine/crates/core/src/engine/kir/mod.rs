@@ -151,7 +151,7 @@ fn execute_kernel(
     node: Node,
     source_block: u32,
 ) -> Result<(), String> {
-    if matches!(node, Node::Do(Verb::CopySpell { .. })) {
+    if matches!(node, Node::Do(Verb::CopyStackObject { .. })) {
         return txn.begin_spell_copies(frame);
     }
     if matches!(node, Node::Do(Verb::RetargetSpell { .. })) {

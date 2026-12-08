@@ -905,7 +905,11 @@ fn validate_target_bindings(
                 || target_count.is_some_and(|count| count != 1 || classes.as_slice() != [Spell])
                 || classes.windows(2).any(|pair| pair[0] >= pair[1])
                 || predicate.as_ref().is_some_and(|pred| {
-                    !classes.contains(&Spell)
+                    // CR 109.5: an ability is read only for who controls it.
+                    (!classes.contains(&Spell)
+                        && pred.0.iter().any(|atom| {
+                            !matches!(atom, kir::Atom::ControlledBy { player } if player.is_you())
+                        }))
                         || pred.0.is_empty()
                         || pred.0.iter().any(|atom| match atom {
                             kir::Atom::ControlledBy { player } => !player.is_you(),
