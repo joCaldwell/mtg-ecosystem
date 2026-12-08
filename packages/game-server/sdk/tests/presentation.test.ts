@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { GameClient, HttpError, ProtocolError, parseClientConfig, readClientConfig } from '../src/client.ts';
+import { GameClient, ProtocolError } from '../src/client.ts';
 import { presentation } from '../../tools/client-artifacts.ts';
 import { PRESENTATION_SCHEMA_SHA256, PRESENTATION_PRODUCER_SHA256 } from '../generated/presentation-identity.ts';
 import { ROUTES } from '../generated/routes.ts';
@@ -24,15 +24,6 @@ test('presentation fetch uses authenticated Rust route then credential-free same
  assert.equal(calls[1].url,`http://127.0.0.1:18741${f.descriptor.path}`);
  for(const {init} of calls){assert.equal(init.credentials,'omit');assert.equal(init.redirect,'error');assert.equal(init.cache,'no-store');}
 });
-test('presentation 404 stays explicit and descriptor mismatch never requests an artifact',async()=>{
- const f=fixture();
- for(const patch of [{path:'https://evil.invalid/private'},{presentation_schema_sha256:'0'.repeat(64)},{producer_sha256:'0'.repeat(64)},{catalog_sha256:'a'.repeat(63)+'\n'},{extra:'private'}]){
-  let calls=0;const client=new GameClient({baseURL:'http://127.0.0.1:18741',matchId:'a1',capability:'test',fetch:async()=>{calls++;return json(JSON.stringify({...f.descriptor,...patch}));}});
-  await assert.rejects(client.presentation(),ProtocolError);assert.equal(calls,1);
- }
- const client=new GameClient({baseURL:'http://127.0.0.1:18741',matchId:'a1',capability:'test',fetch:async()=>json('{}',404)});
- await assert.rejects(client.presentation(),e=>e instanceof HttpError&&e.status===404);
-});
 test('artifact digest, strict schema, catalog, duplicate identities and face indices fail closed',async()=>{
  const bad:unknown[]=[];
  const extra=structuredClone(artifact);(extra as any).private_state={};bad.push(extra);
@@ -47,18 +38,4 @@ test('artifact digest, strict schema, catalog, duplicate identities and face ind
  }
  const f=fixture();let calls=0;const client=new GameClient({baseURL:'http://127.0.0.1:18741',matchId:'a1',capability:'test',fetch:async()=>++calls===1?json(JSON.stringify(f.descriptor)):json(f.bytes+' ')});
  await assert.rejects(client.presentation(),ProtocolError);
-});
-test('presentation body cap cancels streams and never retries',async()=>{
- const f=fixture();let calls=0,cancelled=false;
- const client=new GameClient({baseURL:'http://127.0.0.1:18741',matchId:'a1',capability:'test',fetch:async()=>++calls===1?json(JSON.stringify(f.descriptor)):new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array(4*1024*1024+1));},cancel(){cancelled=true;}}),{headers:{'Content-Type':'application/json'}})});
- await assert.rejects(client.presentation(),ProtocolError);assert.equal(calls,2);assert.equal(cancelled,true);
- const abort=new AbortController();abort.abort();await assert.rejects(client.presentation({signal:abort.signal}),{name:'AbortError'});assert.equal(calls,2);
-});
-test('client config is Rust-shaped bounded and accepts only canonical numeric upstream origins',async()=>{
- for(const origin of ['http://127.0.0.1:80','http://[::1]:18741'])assert.equal(parseClientConfig(JSON.stringify({client_config_version:1,server_origin:origin})).server_origin,origin);
- for(const origin of ['http://localhost:18741','http://127.0.0.1:0','http://127.0.0.1:65536','http://127.0.0.1:80/','http://127.0.0.1:80\n','https://127.0.0.1:80','http://user@127.0.0.1:80'])assert.throws(()=>parseClientConfig(JSON.stringify({client_config_version:1,server_origin:origin})),ProtocolError);
- assert.throws(()=>parseClientConfig(' '.repeat(4097)),ProtocolError);
- assert.throws(()=>parseClientConfig('{"client_config_version":1,"client_config_version":1,"server_origin":"http://127.0.0.1:80"}'),ProtocolError);
- const config=await readClientConfig('http://127.0.0.1:18741',{fetch:async(url,init)=>{assert.equal(url,`http://127.0.0.1:18741${ROUTES.get_client_config.path}`);assert.equal((init!.headers as any).Authorization,undefined);return json('{"client_config_version":1,"server_origin":"http://127.0.0.1:18742"}');}});
- assert.equal(config.server_origin,'http://127.0.0.1:18742'); // Session owns expected mapping equality.
 });

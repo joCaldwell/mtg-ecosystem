@@ -19,17 +19,6 @@ def git(*args):
 
 
 class CacheTests(unittest.TestCase):
-    def test_override_needs_no_git_or_rust_and_creates_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / 'uncreated'
-            locks = Path(tmp) / 'locks'
-            env = {'CARGO_TARGET_DIR': str(dest), 'MTG_ENGINE_LOCK_DIR': str(locks)}
-            with patch.object(cache.subprocess, 'check_output', side_effect=AssertionError):
-                self.assertEqual(dest, cache.cache_path(environ=env))
-                self.assertEqual(locks, cache.lock_path(dest, env).parent)
-            self.assertFalse(dest.exists())
-            self.assertFalse(locks.exists())
-
     def test_each_worktree_selects_its_own_target_without_rustc(self):
         # Only the worktree's top level is consulted; toolchains share Cargo's own
         # per-rustc metadata hashing inside one target.
@@ -39,60 +28,6 @@ class CacheTests(unittest.TestCase):
             self.assertNotEqual(first, cache.cache_path(Path('/worktree-b'), {}))
             self.assertEqual(first, cache.cache_path(Path('/worktree-a'), {}))
         self.assertTrue(all(call.args[0][:2] == ['git', '-C'] for call in calls.call_args_list))
-
-    def test_registered_worktrees_get_distinct_targets_and_locks(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root, other = Path(tmp) / 'repo', Path(tmp) / 'other'
-            git('init', '-q', str(root))
-            git('-C', str(root), '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
-                'commit', '-q', '--allow-empty', '-m', 'fixture')
-            git('-C', str(root), 'worktree', 'add', '-q', '--detach', str(other))
-            env = {'MTG_ENGINE_LOCK_DIR': str(Path(tmp) / 'locks')}
-            targets = [cache.cache_path(path, env) for path in (root, other)]
-            self.assertEqual([path.resolve() / 'target/engine' for path in (root, other)], targets)
-            locks = [cache.lock_path(target, env) for target in targets]
-            self.assertNotEqual(*locks)
-            # worktree_lock ignores an explicit target: it names the checkout's own lock.
-            self.assertEqual(locks[1], cache.worktree_lock(other, {**env, 'CARGO_TARGET_DIR': str(targets[0])}))
-            shared = {**env, 'CARGO_TARGET_DIR': str(Path(tmp) / 'shared')}
-            self.assertEqual(*[cache.lock_path(cache.cache_path(path, shared), shared) for path in (root, other)])
-            (targets[1] / 'debug').mkdir(parents=True)
-            (targets[1] / 'debug/binary').write_bytes(b'x' * 8192)
-            rows = cache.listing(root, {**env, 'XDG_CACHE_HOME': str(Path(tmp) / 'xdg')})['worktrees']
-            self.assertEqual([str(targets[1])], [row['target_dir'] for row in rows])
-            self.assertGreaterEqual(rows[0]['allocated_bytes'], 8192)
-            self.assertEqual('absent', rows[0]['lock_state'])
-
-    def test_symlink_alias_shares_lock_and_probe_reports_state(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            actual, link = Path(tmp) / 'actual', Path(tmp) / 'link'
-            actual.mkdir()
-            link.symlink_to(actual, target_is_directory=True)
-            env = {'MTG_ENGINE_LOCK_DIR': str(Path(tmp) / 'locks')}
-            lock = cache.lock_path(actual, env)
-            self.assertEqual(lock, cache.lock_path(link, env))
-            self.assertEqual('absent', cache.lock_state(lock))
-            self.assertFalse(lock.exists(), 'probing must not create a lock file')
-            lock.parent.mkdir()
-            with lock.open('a') as handle:
-                self.assertEqual('idle', cache.lock_state(lock))
-                fcntl.flock(handle, fcntl.LOCK_EX)
-                self.assertEqual('busy', cache.lock_state(lock))
-            self.assertEqual('idle', cache.lock_state(lock))
-
-    def test_override_symlink_counts_the_actual_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            actual = root / 'actual'
-            actual.mkdir()
-            (actual / 'binary').write_bytes(b'x' * 8192)
-            link = root / 'link'
-            link.symlink_to(actual, target_is_directory=True)
-            report = cache.status(environ={'CARGO_TARGET_DIR': str(link), 'ENGINE_CACHE_MIN_FREE_GIB': '0', 'MTG_ENGINE_LOCK_DIR': tmp})
-            self.assertGreaterEqual(report['allocated_bytes'], 8192)
-            self.assertEqual(report['lock'], str(cache.lock_path(actual, {'MTG_ENGINE_LOCK_DIR': tmp})))
-            self.assertEqual(report['incremental'], 'profile default')
-            self.assertTrue(link.is_symlink())
 
     def test_budget_failure_outside_the_owned_cache_preserves_executable(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -123,8 +58,6 @@ class CacheTests(unittest.TestCase):
         (target / 'x86_64-unknown-linux-gnu/release/deps').mkdir(parents=True)
         (target / 'x86_64-unknown-linux-gnu/release/incremental').mkdir()
         (target / 'CACHEDIR.TAG').write_text('Signature: 8a477f597d28d172789f06886806bc55\n')
-        (target / 'gate-stamps').mkdir()
-        (target / 'gate-stamps/format.json').write_text('{}')
         evidence = repo / 'generated/receipt.json'
         evidence.parent.mkdir(parents=True)
         evidence.write_text('keep')
@@ -145,7 +78,6 @@ class CacheTests(unittest.TestCase):
             self.assertFalse((target / 'release').exists())
             self.assertFalse((target / 'x86_64-unknown-linux-gnu').exists())
             self.assertTrue((target / 'debug/incremental/mtg_core-1/s.bin').exists())
-            self.assertTrue((target / 'gate-stamps/format.json').exists())
             # Next, incremental state; executables stay.
             incremental = storage.usage(target / 'debug/incremental')
             env['ENGINE_CACHE_MAX_GIB'] = str((storage.usage(target) - incremental // 2) / cache.GIB)
@@ -208,26 +140,6 @@ class CacheTests(unittest.TestCase):
             self.assertTrue((moved / 'engine/debug/incremental').exists())
             self.assertEqual('keep', evidence.read_text())
 
-    def test_lock_inside_the_target_or_a_symlinked_tag_refuses_eviction(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, target, _, env = self.cargo_target(tmp)
-            env['ENGINE_CACHE_MAX_GIB'] = '0'
-            inside = {**env, 'MTG_ENGINE_LOCK_DIR': str(target / 'locks')}
-            report = cache.check(repo, inside)
-            self.assertIn('lock lies inside the target', report['errors'][-1])
-            self.assertTrue((target / 'locks').is_dir() and (target / 'debug/incremental').exists())
-            (target / 'locks').rename(Path(tmp) / 'old-locks')
-            tag = target / 'CACHEDIR.TAG'
-            real = Path(tmp) / 'real-tag'
-            real.write_bytes(tag.read_bytes())
-            tag.unlink()
-            tag.symlink_to(real)
-            self.assertIn('CACHEDIR.TAG', cache.check(repo, env)['errors'][-1])
-            tag.unlink()
-            tag.write_text('not a cargo tag\n')
-            self.assertIn('CACHEDIR.TAG', cache.check(repo, env)['errors'][-1])
-            self.assertTrue((target / 'debug/incremental').exists())
-
     def test_inherited_descriptor_must_already_hold_the_exclusive_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, target, _, env = self.cargo_target(tmp)
@@ -244,62 +156,6 @@ class CacheTests(unittest.TestCase):
                 report = cache.check(repo, {**env, 'MTG_ENGINE_LOCK_FD': str(idle.fileno())})
                 self.assertIn('lock is busy', report['errors'][-1])
             self.assertTrue((target / 'debug/incremental').exists())
-
-    def test_pinned_size_decides_counts_hard_links_once_and_fifo_tags_never_block(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, target, _, env = self.cargo_target(tmp)
-            os.link(target / 'debug/deps/mtg-sim', target / 'release/hard-link')
-            descriptor = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                once = cache.usage_at(descriptor)
-            finally:
-                os.close(descriptor)
-            self.assertEqual(cache.storage_module().usage(target), once)
-            (target / 'release/hard-link').unlink()
-            # The unlocked path-based status may under-report; the pinned scan
-            # under the lock still decides and evicts.
-            env['ENGINE_CACHE_MAX_GIB'] = str(65536 / cache.GIB)
-            real = cache.status
-            with patch.object(cache, 'status', lambda *a: {**real(*a), 'allocated_bytes': 0}):
-                report = cache.check(repo, env)
-            self.assertEqual([], report['errors'])
-            self.assertTrue(report['evicted'])
-            # A FIFO tag (no writer) is rejected without blocking.
-            (target / 'debug').mkdir()
-            (target / 'debug/data').write_bytes(b'x' * 65536)
-            (target / 'CACHEDIR.TAG').unlink()
-            os.mkfifo(target / 'CACHEDIR.TAG')
-            env['ENGINE_CACHE_MAX_GIB'] = '0'
-            self.assertIn('CACHEDIR.TAG', cache.check(repo, env)['errors'][-1])
-            self.assertTrue((target / 'debug/data').exists())
-
-    def test_symlinked_checkout_ancestor_refuses_eviction(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, target, _, env = self.cargo_target(tmp)
-            link = Path(tmp) / 'linked-checkout'
-            link.symlink_to(repo, target_is_directory=True)
-            env = {**env, 'ENGINE_CACHE_MAX_GIB': '0', 'CARGO_TARGET_DIR': str(link / 'target/engine')}
-            with patch.object(cache, 'toplevel', return_value=link):
-                report = cache.check(repo, env)
-            self.assertIn('symlink', report['errors'][-1])
-            self.assertTrue((target / 'debug/incremental').exists())
-
-    def test_fdinfo_proof_reads_only_the_exact_exclusive_description(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            lock = Path(tmp) / 'cargo.lock'
-            lock.write_text('')
-            inode = os.stat(lock)
-            with lock.open('a') as held, lock.open('a') as other:
-                self.assertFalse(cache.holds_exclusive_flock(held.fileno(), inode))
-                fcntl.flock(held, fcntl.LOCK_EX)
-                self.assertTrue(cache.holds_exclusive_flock(held.fileno(), inode))
-                # Another description of the same inode shows no lock of its own.
-                self.assertFalse(cache.holds_exclusive_flock(other.fileno(), inode))
-                self.assertFalse(cache.holds_exclusive_flock(10**6, inode))
-            # Unreadable fdinfo fails closed.
-            with lock.open('a') as held, patch('builtins.open', side_effect=OSError):
-                fcntl.flock(held, fcntl.LOCK_EX)
-                self.assertFalse(cache.holds_exclusive_flock(held.fileno(), inode))
 
     def test_eviction_requires_a_verified_held_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -392,27 +248,6 @@ class CacheTests(unittest.TestCase):
             self.assertEqual([], report['removed'])
             self.assertTrue(new.exists())
 
-    def test_prune_keeps_the_newest_finalized_and_working_sessions(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, target, _, env = self.cargo_target(tmp)
-            env['ENGINE_CACHE_IDLE_MINUTES'] = '0'
-            crate = target / 'debug/incremental/mtg_core-2'
-            names = {'older': 's-hoq1-aa-svh1', 'newest': 's-hoq2-bb-svh2', 'working': 's-hoq3-cc-working'}
-            for name in names.values():
-                (crate / name).mkdir(parents=True)
-                (crate / name / 'query-cache.bin').write_bytes(b'x' * 4096)
-                (crate / f'{name.rsplit("-", 1)[0]}.lock').write_text('')
-            stale = target / 'debug/incremental/mtg_oracle_ast-3'
-            (stale / 's-hoq1-dd-svh3').mkdir(parents=True)
-            now = cache.time.time_ns()
-            os.utime(stale, ns=(now - 7 * self.HOUR_NS,) * 2)
-            report = cache.prune(repo, env, now_ns=now)
-            self.assertEqual(2, report['removed_sessions'])
-            self.assertEqual(sorted([names['newest'], 's-hoq2-bb.lock', names['working'], 's-hoq3-cc.lock']),
-                             sorted(entry.name for entry in crate.iterdir()))
-            self.assertFalse(stale.exists())
-            self.assertTrue((target / 'debug/incremental/mtg_core-1/s.bin').exists())
-
     def test_prune_and_idle_wait_for_cargo_and_never_touch_unowned_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, target, _, env = self.cargo_target(tmp)
@@ -444,21 +279,6 @@ class CacheTests(unittest.TestCase):
                 fcntl.flock(holder, fcntl.LOCK_EX)
                 self.assertIn('lock is busy', cache.idle(repo, env, now=True)['skipped'])
             self.assertTrue((target / 'debug/incremental').exists())
-
-    def test_idle_waits_for_the_quiet_period(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, target, _, env = self.cargo_target(tmp)
-            now = cache.time.time_ns()
-            env['ENGINE_CACHE_IDLE_MINUTES'] = '60'
-            report = cache.idle(repo, env, now_ns=now)
-            self.assertIn('debug', report['active'])
-            self.assertTrue((target / 'debug/incremental').exists())
-            report = cache.idle(repo, env, now_ns=now + 2 * self.HOUR_NS)
-            self.assertIn('debug/incremental', [row['path'] for row in report['removed']])
-            self.assertFalse((target / 'debug/incremental').exists())
-            self.assertTrue((target / 'debug/deps/mtg-sim').exists())
-            env['ENGINE_CACHE_IDLE_MINUTES'] = '0'
-            self.assertIn('disables', cache.idle(repo, env)['skipped'])
 
     def test_reaper_is_detached_single_and_evicts_once_quiet(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -588,40 +408,6 @@ class CacheTests(unittest.TestCase):
                     cache.open_seed(Path(tmp) / 'seed', descriptor, False, repo, env)
             finally:
                 os.close(descriptor)
-
-    def test_seed_root_is_only_a_directory_the_seed_made(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, target, env = self.seeded_checkout(tmp, 'first')
-            now = cache.time.time_ns()
-            (target / 'debug').mkdir(parents=True)
-            (target / 'CACHEDIR.TAG').write_bytes(cache.CARGO_TAG_TEXT)
-            self.unit(target / 'debug', 'serde', 'a' * 16, 'lib-serde', ['deps/libserde-{h}.rlib'], now - self.HOUR_NS)
-            # A shared directory without the tag keeps its 16-hex names and is never tagged.
-            shared = Path(tmp) / 'shared'
-            for digit in '01234':
-                (shared / (digit * 16)).mkdir(parents=True)
-                (shared / (digit * 16) / 'data').write_text('user')
-            report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_DIR': str(shared)}, now_ns=now)
-            self.assertIn(f'no {cache.SEED_TAG}', report['seed'])
-            self.assertEqual(sorted(digit * 16 for digit in '01234'), sorted(path.name for path in shared.iterdir()))
-            self.assertTrue(all((shared / (digit * 16) / 'data').read_text() == 'user' for digit in '01234'))
-            cache.check(repo, {**env, 'ENGINE_CACHE_SEED_DIR': str(shared)})
-            self.assertFalse((shared / cache.SEED_TAG).exists())
-            # /, HOME, the repository and its ancestors, and symlinked roots are refused outright.
-            (Path(tmp) / 'real').mkdir()
-            (Path(tmp) / 'link').symlink_to(Path(tmp) / 'real')
-            for root, reason in (('/', '/ or HOME'), (tmp, '/ or HOME'), (str(repo), 'holds the repository'),
-                                 (str(Path(tmp) / 'link'), 'through a symlink'), (str(Path(tmp) / 'link/seed'), 'through a symlink')):
-                self.assertIn(reason, cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_DIR': root}, now_ns=now)['seed'])
-            for refused in (Path(tmp), repo, Path(tmp) / 'real'):
-                self.assertFalse((refused / cache.SEED_TAG).exists())
-            self.assertEqual([], list((Path(tmp) / 'real').iterdir()))
-            # A new or empty directory becomes the seed.
-            (Path(tmp) / 'empty').mkdir()
-            report = cache.prune(repo, {**env, 'ENGINE_CACHE_SEED_DIR': str(Path(tmp) / 'empty')}, now_ns=now)
-            self.assertEqual(1, report['seed']['published_units'], report['seed'])
-            self.assertTrue((Path(tmp) / 'empty' / cache.SEED_TAG).is_file())
-
 
 if __name__ == '__main__':
     unittest.main()

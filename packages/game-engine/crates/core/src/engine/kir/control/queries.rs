@@ -753,7 +753,7 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         let (Node::Choose { domain, .. }, _) = txn.node_at(task)? else {
             return Err("missing value choice node".into());
         };
-        let (kind, candidates) = match domain {
+        let (kind, candidates, minimum, maximum) = match domain {
             ChoiceDomain::Value {
                 kind: ValueDomain::CreatureType,
             } => (
@@ -761,6 +761,8 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 CreatureType::all()
                     .map(|kind| Candidate::CreatureType { kind })
                     .collect(),
+                1,
+                1,
             ),
             ChoiceDomain::Value {
                 kind: ValueDomain::CardType { among },
@@ -770,6 +772,20 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                     .iter()
                     .map(|&kind| Candidate::CardType { kind })
                     .collect(),
+                1,
+                1,
+            ),
+            // CR 105.4: the five colors; colorless is not a color.
+            &ChoiceDomain::Value {
+                kind: ValueDomain::Colors { minimum, maximum },
+            } => (
+                ValueKind::Colors,
+                [Color::W, Color::U, Color::B, Color::R, Color::G]
+                    .into_iter()
+                    .map(|color| Candidate::Color { color })
+                    .collect(),
+                minimum,
+                maximum,
             ),
             // CR 608.2d: only the options possible now are offered.
             ChoiceDomain::Instructions { options } => (
@@ -778,6 +794,8 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                     .into_iter()
                     .map(|index| Candidate::Instruction { index })
                     .collect(),
+                1,
+                1,
             ),
             ChoiceDomain::Objects { .. }
             | ChoiceDomain::Players { .. }
@@ -792,8 +810,8 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             player,
             Reason::ChooseValue { kind },
             candidates,
-            1,
-            1,
+            minimum,
+            maximum,
         )));
     }
     // CR 701.38a: the voter names one of the vote's words; the ballots

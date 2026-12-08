@@ -201,7 +201,9 @@ fn validate_trigger_source(
     handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
     let intrinsic = match ability {
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+        EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Effect { .. } => {
             Some(txn.effective_trigger(source, face, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } => None,
@@ -260,7 +262,9 @@ fn validate_trigger_source(
 /// CR 113.7a, 113.10a: exactly a granted trigger records its grantor: the
 /// incarnation its grant names, from a face that incarnation can have
 /// (CR 712.18), as it was on the battlefield when the trigger triggered,
-/// with each viewer's handle. The face is the identity's alone.
+/// with each viewer's handle. The face is the identity's alone. A trigger
+/// a resolved effect grants records none: it names a live spell-grant
+/// effect, which keeps its installer's facts (CR 611.2a, 514.2).
 fn validate_trigger_grantor(
     txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
@@ -272,6 +276,9 @@ fn validate_trigger_grantor(
                 && record.facts.zone == Zone::Battlefield
                 && record.handles.len() == 4
                 && (face == grant.grantor.face || txn.definition(grant.grantor.card)?.transforms())
+        }
+        (EffectiveTriggerAbility::Effect { effect }, None) => {
+            ability_layers::effect_granted_triggered(txn, effect).is_ok()
         }
         (EffectiveTriggerAbility::Granted { .. }, None) | (_, Some(_)) => false,
         (_, None) => true,
@@ -1969,6 +1976,9 @@ fn effective_trigger(
         EffectiveTriggerAbility::Granted { grant, face } => {
             ability_layers::granted_triggered(txn.face_definition(grant.grantor.card, face)?, grant)
                 .map(std::borrow::Cow::Borrowed)
+        }
+        EffectiveTriggerAbility::Effect { effect } => {
+            ability_layers::effect_granted_triggered(txn, effect).map(std::borrow::Cow::Borrowed)
         }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
             Err("trigger has no intrinsic definition".into())

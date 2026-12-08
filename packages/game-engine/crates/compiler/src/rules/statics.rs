@@ -2599,7 +2599,9 @@ fn modify(
                     return Err(gap("modifier:color-operation"));
                 }
                 Change::SetColors {
-                    colors: colors.iter().map(color).collect(),
+                    colors: kir::ColorsValue::Listed {
+                        colors: colors.iter().map(color).collect(),
+                    },
                 }
             }
             M::Types(m) if every_creature_type(&m.change) => {

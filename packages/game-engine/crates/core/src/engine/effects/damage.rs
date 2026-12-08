@@ -728,7 +728,8 @@ fn apply_effect_event(
                     kernel!(InstallRule { rule, until } @ source_block),
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
-                    | ResolvedEffectKind::ActivationProhibition { .. }),
+                    | ResolvedEffectKind::ActivationProhibition { .. }
+                    | ResolvedEffectKind::SpellAbility { .. }),
                 ) => {
                     rule.admits_until(until)
                         && *source_block == effect.origin.source_block
@@ -792,6 +793,7 @@ fn apply_effect_event(
                 }
                 | ResolvedEffectKind::AdditionalLandPlays { .. }
                 | ResolvedEffectKind::PlayerRestriction { .. }
+                | ResolvedEffectKind::SpellAbility { .. }
                 | ResolvedEffectKind::DamageCantBePrevented { .. } => {
                     effect.target_handles.is_empty()
                 }

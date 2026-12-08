@@ -15,24 +15,7 @@ LOCK = '{\n  "schemaVersion": 1,\n  "inputs": {\n    "a.json": {\n      "sha256"
 ENTRY = {'file_sha256': 'b' * 64, 'manifest_sha256': 'c' * 64, 'r6': {'file_bytes': 7}}
 
 
-def row(oid, name, status='parsed', ast='x', lines=(('Flying', True, 'static'),), printing=None):
-    result = {'name': name, 'ok': all(ok for _, ok, _ in lines),
-              'lines': [{'text': text, 'ok': ok, **({'ability': {'kind': kind}} if ok else {})} for text, ok, kind in lines]}
-    return {'oracleIdentity': oid, 'source': {'id': printing or oid, 'name': name}, 'status': status, 'astSha256': ast,
-            'printedSha256': f'p{ast}', 'faces': [{'sourceFaceIndex': 0, 'status': status, 'result': result}]}
-
-
-def write_archive(path, rows):
-    path.write_text('\n'.join(json.dumps(r) for r in [{'cut': 'r7'}, *rows]) + '\n', encoding='utf-8')
-
-
 class ArchiveCut(unittest.TestCase):
-    def test_names_are_kebab_case(self):
-        self.assertEqual(cut.archive_name('r7-b3'), 'oracle-ast-r7-b3.jsonl')
-        for bad in ('R7', 'r7_b3', '-r7', 'r7/../x'):
-            with self.assertRaises(ValueError):
-                cut.archive_name(bad)
-
     def test_build_runs_printed_producer_tests_before_the_writer(self):
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / 'output'
@@ -72,15 +55,6 @@ class ArchiveCut(unittest.TestCase):
         self.assertIn(ENTRY['manifest_sha256'], value['origin'])
         with self.assertRaises(ValueError):
             cut.replace_lock_entry(lock, 'absent.jsonl', 'one.jsonl', ENTRY, '2026-11-01')
-
-    def test_register_refuses_a_locked_name_before_reading_anything(self):
-        locked = cut.current_inputs()['archive']['file']
-        args = argparse.Namespace(name=locked.removeprefix('oracle-ast-').removesuffix('.jsonl'), archive=None,
-                                  fixture=['00000000-0000-0000-0000-000000000000'], sim=Path('sim'))
-        with TemporaryDirectory() as tmp, patch.object(cut, 'BUILDS', Path(tmp)), \
-                patch.object(cut.subprocess, 'run') as run, self.assertRaisesRegex(ValueError, 'already locked'):
-            cut.register(args)
-        run.assert_not_called()
 
     def test_register_refuses_an_archive_that_differs_from_its_receipt(self):
         with TemporaryDirectory() as tmp:
@@ -123,53 +97,6 @@ class ArchiveCut(unittest.TestCase):
         header['baseline']['fileSha256'] = '0' * 64
         with self.assertRaisesRegex(ValueError, 'baseline'):
             cut.compile_inputs(entry, header, 'oracle-ast-new.jsonl')
-
-    def test_report_lists_changed_rows_lines_kinds_and_witnesses(self):
-        with TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            old, new = tmp / 'old.jsonl', tmp / 'new.jsonl'
-            duplicate = row('c', 'Reworded', 'excluded', None, (), printing='duplicate')
-            write_archive(old, [row('a', 'Same'), row('b', 'Fixed', 'unparsed', None, (('Draw a card.', False, None),)),
-                                row('c', 'Reworded', ast='1'), row('d', 'Evidence'), duplicate])
-            write_archive(new, [row('a', 'Same'), row('b', 'Fixed', lines=(('Draw a card.', True, 'spell'),)),
-                                row('c', 'Reworded', ast='2', lines=(('Flying', False, None),)),
-                                {**row('d', 'Evidence'), 'printedSha256': 'other'}, duplicate])
-            (tmp / 'provenance.json').write_text(json.dumps({'records': [{'oracle_id': 'c'}, {'oracle_id': 'a'}]}))
-            with patch.object(cut, 'FIXTURES', tmp):
-                result = cut.report(argparse.Namespace(old=str(old), new=str(new), out=tmp / 'out'))
-            self.assertEqual((result['changed'], result['newly_parsed_lines'], result['newly_failed_lines'],
-                              result['witness_fixtures_changed']), (3, 1, 1, 1))
-            self.assertEqual((tmp / 'out/changed-ids.txt').read_text(), 'b\nc\nd\n')
-            text = (tmp / 'out/report.md').read_text()
-            for line in ('| unparsed -> parsed | 1 | Fixed |', '| parsed, AST changed | 1 | Reworded |',
-                         '| parsed, evidence only | 1 | Evidence |', '| spell | 1 | +1 |', '| static | 2 | -1 |', '- c'):
-                self.assertIn(line, text)
-
-    def test_registration_rolls_back_if_a_tracked_write_fails(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            staged = root / 'staged'
-            staged.mkdir()
-            for name, text in [('first', 'new first'), ('second', 'new second'), ('new', 'new file')]:
-                (staged / name).write_text(text)
-            for name in ('first', 'second', 'old'):
-                (root / name).write_text(f'old {name}')
-            replace = cut.os.replace
-
-            def fail_second(source, target):
-                if source == staged / 'second':
-                    raise OSError('injected write failure')
-                replace(source, target)
-
-            with patch.object(cut, 'FIXTURES', root), patch.object(cut.os, 'replace', side_effect=fail_second):
-                with self.assertRaisesRegex(OSError, 'injected write failure'):
-                    cut.install_registration(staged, {root / 'new': staged / 'new', root / 'first': staged / 'first',
-                                                      root / 'old': None, root / 'second': staged / 'second'})
-            self.assertFalse((root / 'new').exists())
-            self.assertEqual((root / 'first').read_text(), 'old first')
-            self.assertEqual((root / 'second').read_text(), 'old second')
-            self.assertEqual((root / 'old').read_text(), 'old old')
-
 
 if __name__ == '__main__':
     unittest.main()

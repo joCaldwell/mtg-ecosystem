@@ -251,7 +251,9 @@ fn bind_choice(pred: &mut Pred, kind: Option<CreatureType>) {
         match atom {
             Atom::SourceChosenCreatureType {} => {
                 *atom = match kind {
-                    Some(kind) => crate::kir::ChosenValue::CreatureType { kind }.atom(),
+                    Some(kind) => Atom::Subtype {
+                        subtype: kind.name().to_owned(),
+                    },
                     None => Atom::AnyOf {
                         alternatives: vec![],
                     },

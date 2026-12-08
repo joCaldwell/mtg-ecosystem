@@ -1850,13 +1850,23 @@ pub enum EffectiveTriggerAbility {
         #[serde(default, skip_serializing_if = "CardFace::is_front")]
         face: CardFace,
     },
+    /// CR 113.10, 611.2a: a cast trigger a resolved effect grants to the
+    /// spell (`ResolvedEffectKind::SpellAbility`). Its ability is the one
+    /// the effect saved; the effect lasts until cleanup, so it outlives the
+    /// trigger it grants (CR 514.2).
+    Effect {
+        effect: EffectId,
+    },
 }
 impl EffectiveTriggerAbility {
     /// The grant a granted trigger names (CR 113.10a).
     pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
         match self {
             Self::Granted { grant, .. } => Some(grant),
-            Self::Intrinsic { .. } | Self::Followup { .. } | Self::Rule { .. } => None,
+            Self::Intrinsic { .. }
+            | Self::Followup { .. }
+            | Self::Rule { .. }
+            | Self::Effect { .. } => None,
         }
     }
 }

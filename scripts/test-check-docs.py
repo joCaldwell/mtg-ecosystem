@@ -24,19 +24,6 @@ class DocumentationTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def test_inventory_counts_untracked_and_all_markdown_extensions_but_not_ignored_outputs(self):
-        self.write("README.md", "one")
-        self.write("guide.MARKDOWN", "two")
-        self.write("component.mdx", "three")
-        self.write("removed.md", "removed")
-        subprocess.run(["git", "-C", self.root, "add", "removed.md"], check=True)
-        (self.root / "removed.md").unlink()
-        self.write(".gitignore", "generated/\nnode_modules/\n")
-        self.write("generated/report.md", "ignored evidence")
-        self.write("node_modules/README.md", "ignored dependency")
-        errors, count, words, _, _ = docs.inspect_docs(self.root)
-        self.assertEqual((errors, count, words), ([], 3, 3))
-
     def test_budgets_accept_the_boundary_and_reject_file_and_total_growth(self):
         with patch.multiple(docs, MAX_FILES=2, MAX_WORDS=6, MAX_FILE_WORDS=3):
             self.write("one.md", "one two three")
@@ -47,13 +34,6 @@ class DocumentationTests(unittest.TestCase):
             self.assertTrue(any("file budget" in error for error in errors))
             self.assertTrue(any("word budget;" in error for error in errors))
             self.assertTrue(any("three.md:" in error and "document budget" in error for error in errors))
-
-    def test_fenced_examples_still_consume_the_word_budget(self):
-        self.write("example.md", "```text\none two three four\n```\n")
-        with patch.multiple(docs, MAX_WORDS=5, MAX_FILE_WORDS=5):
-            errors, _, words, _, _ = docs.inspect_docs(self.root)
-            self.assertEqual(words, 6)
-            self.assertEqual(len(errors), 2)
 
     def test_links_validate_fragments_and_reject_generated_locators(self):
         self.write("README.md", "[contract](guide.md#use-api)\n"

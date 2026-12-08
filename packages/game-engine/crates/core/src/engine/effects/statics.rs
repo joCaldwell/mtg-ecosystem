@@ -541,13 +541,13 @@ fn static_atom(
         // CR 205.3: a source-linked type choice is read through the one
         // membership mapping a resolution choice uses.
         Atom::SourceChosenCreatureType {} => match source.entry_selection {
-            Some(EntrySelection::CreatureType { kind }) => txn.static_atom(
-                &mtg_contracts::kir::ChosenValue::CreatureType { kind }.atom(),
-                source,
-                target,
-                characteristics,
-                controller,
-            ),
+            Some(EntrySelection::CreatureType { kind }) => {
+                mtg_contracts::kir::ChosenValue::CreatureType { kind }
+                    .atom()
+                    .is_some_and(|atom| {
+                        txn.static_atom(&atom, source, target, characteristics, controller)
+                    })
+            }
             _ => false,
         },
         // A resolution choice is bound before any filter is read; a

@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "64ce8308270e13598992a4d813a1676e035b66f6eb29906927ac45333229d988",
+    "cce69bef5f99cb3ad0b9e68bc1564ef99ddf356c02aa8f18394f09b1fd55a515",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "d54811a5828ea2c1049e5225866e14ad074edc582e9439617e042d3fd7d0ff20",
+    "1297cbaefcfa7aef82a9ff2a8114367d7d14b4632929f100939dd9c19b2408e8",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2018,6 +2018,12 @@ fn kernel_choice_shapes() -> impl Iterator<Item = String> {
             json!({"stage": "run"}),
             json!({"0": {"value": ChosenValue::CardType {
                 kind: CardTypeName::Artifact,
+            }}}),
+        ),
+        (
+            json!({"stage": "run"}),
+            json!({"0": {"value": ChosenValue::Colors {
+                colors: vec![mtg_contracts::Color::U],
             }}}),
         ),
         (

@@ -19,6 +19,7 @@ type Change = Arm<'continuous'>['changes'][number];
 type CardKind = Extract<Atom, { atom: 'type' }>['kind'];
 type Keyword = Extract<Atom, { atom: 'keyword' }>['keyword'];
 type Color = Extract<Atom, { atom: 'color' }>['color'];
+type HistoryZone = NonNullable<Arm<'spell_ability'>['from']>;
 
 /** What the renderer may name: the table's players and the objects this
  * viewer is permitted to see. */
@@ -83,6 +84,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'additional_land_plays': return mark('plus', 'good');
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
     case 'play_permission': return mark('play', 'accent');
+    case 'spell_ability': return mark('plus', 'good');
     case 'player_restriction':
       if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
@@ -184,6 +186,13 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     }
     case 'damage_cant_be_prevented':
       return { text: capital(`${damageKind(effect.kind)}damage can’t be prevented`), affects: 'everyone', table: true };
+    // The wire names no keyword: the ability shows on each spell's trigger.
+    case 'spell_ability': {
+      const who = effect.caster;
+      const spells = who === names.viewer ? 'Spells you cast' : `Spells ${names.player(who)} casts`;
+      return { text: `${spells}${castZone(effect.from, who, names)} gain an ability from ${source}`, players: [who],
+        affects: names.player(who) };
+    }
     case 'play_permission': {
       const text = playPermission(effect, names);
       return { text: text ?? fallback('Permission', source), cards: effect.targets.flatMap((t) => t.current ? [t.current] : []),
@@ -505,6 +514,20 @@ function color(c: Color): string { return COLORS[c]; }
 
 function playerList(players: readonly number[], names: EffectNames): string {
   return players.map((player) => names.player(player)).join(', ');
+}
+
+/** Where the spells are cast from, after "Spells … cast(s)"; nothing for
+ * any zone. */
+function castZone(from: HistoryZone | null | undefined, caster: number, names: EffectNames): string {
+  switch (from) {
+    case undefined: case null: case 'any': return '';
+    case 'own_hand': return ` from ${own(caster, names)} hand`;
+    case 'hand': return ' from a hand';
+    case 'graveyard': return ' from a graveyard';
+    case 'exile': return ' from exile';
+    case 'battlefield': return ' from the battlefield';
+    case 'command': return ' from the command zone';
+  }
 }
 
 /** "you control" / "Seat 2 controls", mid-sentence. */

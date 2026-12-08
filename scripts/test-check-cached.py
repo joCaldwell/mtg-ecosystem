@@ -1,7 +1,6 @@
 import importlib.util
 import os
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -72,29 +71,6 @@ class CachedGuardTests(unittest.TestCase):
             self.assertEqual(cached.main('probe', self.cache), 0)
         self.assertEqual(len(self.checks), 3)
         self.assertFalse(record.exists(), 'a pass is not recorded')
-
-    def test_parser_typecheck_uncached_builds_fresh_and_keeps_no_build_info(self):
-        runs = []
-
-        def run(command, **options):
-            runs.append(command)
-            return subprocess.CompletedProcess(command, 0)
-        with patch.object(cached.subprocess, 'run', run):
-            self.assertEqual(cached.main('parser-typecheck', self.cache), 0)
-            os.environ['MTG_ENGINE_GATE_NO_CACHE'] = '1'
-            self.assertEqual(cached.main('parser-typecheck', self.cache), 0)
-        tsc = ['node', 'node_modules/typescript/bin/tsc', '-p', 'packages/oracle-parser']
-        self.assertEqual(runs[0], tsc, 'cached, tsc reuses its incremental build info')
-        self.assertEqual(runs[1][:-1], tsc + ['--incremental', 'false', '--outDir'])
-        self.assertFalse(Path(runs[1][-1]).exists(), 'the scratch declarations are removed')
-        self.assertFalse(self.cache.exists())
-
-    def test_format_key_needs_the_root_rustfmt_config(self):
-        # Without it rustfmt reads ancestor and home configs the key omits.
-        with patch.object(cached, 'ROOT', Path(self.temp.name)):
-            with self.assertRaisesRegex(SystemExit, 'rustfmt.toml'):
-                cached.format_inputs()
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -206,10 +206,12 @@ impl Walk<'_, '_> {
                     creature_subtypes(listed)
                 }
                 Change::AllCreatureTypes => true,
-                Change::SetColors { colors } => colors
-                    .iter()
-                    .enumerate()
-                    .all(|(i, c)| *c != Color::C && !colors[..i].contains(c)),
+                // CR 105.4: distinct colors, never colorless; a chosen set
+                // is checked as it is named (`ChosenValue::within`).
+                Change::SetColors { colors } => match colors {
+                    ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
+                    ColorsValue::Chosen { .. } => true,
+                },
                 Change::AddKeywords { keywords } => {
                     grants = true;
                     crate::supported_temporary_keywords(keywords)
@@ -509,6 +511,9 @@ impl Walk<'_, '_> {
     /// names no source or recipient (CR 615.12). An activation ban names one
     /// announced permanent and forbids all its activated abilities (detain,
     /// CR 701.35a); no resolving producer forbids only nonmana abilities.
+    /// An installed spell grant names one caster, read as it is installed,
+    /// and neither a spell filter nor an ordinal: the turn's casts before it
+    /// was installed are not its to count.
     pub(super) fn audit_installed_rule(
         &self,
         rule: &InstallableRule,
@@ -536,6 +541,15 @@ impl Walk<'_, '_> {
             InstallableRule::DamageCantBePrevented { .. } => {
                 unaudited("qualified unpreventable damage")
             }
+            InstallableRule::SpellAbility(grant)
+                if matches!(grant.caster, PlayerExpr::Is { .. })
+                    && grant.grant_admitted()
+                    && grant.spells.is_empty()
+                    && grant.nth.is_none() =>
+            {
+                Ok(())
+            }
+            InstallableRule::SpellAbility(_) => unaudited("installed spell grant scope"),
         }
     }
 

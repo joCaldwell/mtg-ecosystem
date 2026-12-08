@@ -175,19 +175,22 @@ fn color_layer_with_sources<'txn>(
     let colors = statics
         .into_iter()
         .filter_map(|(time, source, change, _)| match change {
-            Change::SetColors { colors } => Some(((time, Some(txn.source_rank(source))), colors)),
+            // A static's colors are printed (`kir::check`).
+            Change::SetColors { colors } => colors
+                .listed()
+                .map(|colors| ((time, Some(txn.source_rank(source))), colors)),
             _ => None,
         });
     let resolved = txn
         .resolved_changes(object)
         .filter_map(|(time, change)| match change {
-            ResolvedChange::SetColors { colors } => Some(((time, None), colors)),
+            ResolvedChange::SetColors { colors } => Some(((time, None), colors.as_slice())),
             _ => None,
         });
     // CR 613.8a: static color scopes cannot read colors, and a
     // resolved setter always affects its captured objects.
     if let Some(colors) = latest_setter(colors.chain(resolved))? {
-        facts.to_mut().colors.clone_from(colors);
+        facts.to_mut().colors = colors.to_vec();
     }
     Ok(facts)
 }
@@ -645,6 +648,7 @@ fn create_resolved_effect(
         }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::PlayerRestriction { .. }
+        | ResolvedEffectKind::SpellAbility { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. } => vec![],
     };
     let effect = ResolvedEffect {

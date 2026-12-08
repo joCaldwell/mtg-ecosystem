@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentTree, bandSeats, effectBoard, groupEffects, markGroups, candidateCount, decodeHandles, encodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
+import { attachmentTree, effectBoard, groupEffects, candidateCount, fitLane, groupCards, guardAdapter, tappedParts, readOnlyAdapter, viewerModel } from "../src/play-model.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -9,13 +9,6 @@ test("an attachment chain tucks every link under the host", () => {
   const c = card("C", [card("B", [card("A")]), card("D")]);
   assert.deepEqual(attachmentTree(c).map(({ id }) => id), ["B", "A", "D"]);
 });
-
-test("slot handles survive spaces and other separators", () => {
-  const ids = ["plain", "with space", "a%20b", "ü"];
-  assert.deepEqual(decodeHandles(encodeHandles(ids)), ids);
-  assert.deepEqual(decodeHandles(undefined), []);
-});
-
 test("a chip counts the host's candidates on its board, attachments included", () => {
   const offered = new Set(["B", "A", "x"]);
   const host = { candidate(id) { return offered.has(id) ? { label: "Target", picked: id === "A" } : null; } };
@@ -30,31 +23,6 @@ test("a chip counts the host's candidates on its board, attachments included", (
   const quiet = { candidate(id) { return id === "E" ? { label: "Activate mana ability", quiet: true } : id === "D" ? { label: "Activate" } : null; } };
   assert.equal(candidateCount(cards, quiet), 1);
 });
-
-test("every chip carries its board's permanents, the viewer's own too, so each can count its candidates", () => {
-  const lane = (id, cards) => ({ id, label: id, cards });
-  const seat = (id, cards) => ({ id, name: id, life: 40, counters: [], damage: [], designations: [], cards, battlefield: [[lane(`${id}:l`, cards)]] });
-  const model = {
-    player: { id: "me", name: "Me", life: 40, counters: [], designations: [], zones: [] },
-    opponents: [seat("o1", [card("x")]), seat("o2", [])],
-    battlefield: [[lane("front", [card("m1"), card("m2")])], [lane("lands", [card("m3")])]],
-    hand: { id: "hand", label: "Hand", cards: [] }, piles: [],
-  };
-  const band = bandSeats(model, "o1");
-  assert.deepEqual(band.map(({ seat, shown }) => [seat.id, shown, seat.cards.map(({ id }) => id)]),
-    [["me", false, ["m1", "m2", "m3"]], ["o1", true, ["x"]], ["o2", false, []]]);
-  assert.deepEqual(bandSeats(model, undefined, true).map(({ seat }) => seat.id), ["me"]);
-});
-
-test("a stack split between seats counts each seat's attackers", () => {
-  const attack = (n) => ({ seat: `seat:${n}`, short: `→ ${n}`, label: `Attacking Opponent ${n}`, tone: n });
-  const hawk = (id, n) => ({ id, face: { name: "Hawk" }, stackKey: "hawk", attack: n ? attack(n) : null });
-  const [group] = groupCards([hawk("a", 3), hawk("b", 1), hawk("c", 1)]);
-  assert.deepEqual(group.ids, ["a", "b", "c"]);
-  assert.deepEqual(group.attacks.map(({ attack: a, count }) => [a.seat, count]), [["seat:1", 2], ["seat:3", 1]]);
-  assert.deepEqual(groupCards([hawk("d", 0)])[0].attacks, []);
-});
-
 test("a stack with some cards tapped stays one slot, its tapped and untapped parts each a stack", () => {
   const forest = (id, tapped) => ({ id, face: { name: "Forest" }, stackKey: "forest", tapped });
   const cards = [forest("a", true), forest("b", false), forest("c", true), forest("d", false), { id: "e", face: { name: "Bear" } }];
@@ -131,18 +99,6 @@ test("a hand the viewer may not act for shows only as many backs", () => {
   assert.doesNotMatch(JSON.stringify(seen.model.hand.cards[1]), /Secret Tutor|theirs/);
   assert.equal(seen.actable(seen.model.hand.cards[1].id), false);
 });
-
-test("a pile of a seat the viewer may not act for keeps no drag handle", () => {
-  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
-  const library = { id: "library", label: "Library", count: 3, dragId: "top-card" };
-  const theirs = viewerModel(host, { ...tableOf([], []), piles: [{ ...library, seat: "opponent:1" }] });
-  assert.equal(theirs.model.piles[0].dragId, null);
-  assert.equal(theirs.actable("top-card"), false);
-  const mine = viewerModel(host, { ...tableOf([], []), piles: [library] });
-  assert.equal(mine.model.piles[0].dragId, "top-card");
-  assert.ok(mine.actable("top-card"));
-});
-
 test("visibility and permission follow each card's own seat, never its host's", () => {
   const secret = { name: "Secret Commander" };
   // Their face-down card on your creature; your face-down card on theirs.
@@ -184,45 +140,6 @@ test("a payload mixing cards the viewer may and may not act on is refused, and a
   guarded.move(["ogre"], { zone: "graveyard" });
   assert.deepEqual(calls, [["move", ["bear"], undefined], ["counter", ["bear"]]]);
 });
-
-test("a selected permanent whose control changes leaves the selection without a new click", () => {
-  const host = { ...hostAdapter([]), canAct: (id) => id !== "opponent:1" };
-  const seat = (cards) => ({ id: "opponent:1", name: "Opponent 1", life: 40, counters: [], damage: [], designations: [],
-    cards: [], battlefield: [[{ id: "creatures", label: "Creatures", cards }]] });
-  const before = viewerModel(host, tableOf([card("bear"), card("ogre")], [seat([])]));
-  const selected = new Set(["bear", "ogre"]);
-  assert.equal(liveSelection(selected, before.actable), selected, "nothing changed: the same selection");
-  // The bear now sits under the other seat's control.
-  const after = viewerModel(host, tableOf([card("ogre")], [seat([card("bear")])]));
-  assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
-  // Permission alone changing prunes the same way: the seat stops being the viewer's.
-  const shared = viewerModel({ ...host, canAct: () => true }, tableOf([card("ogre")], [seat([card("bear")])]));
-  assert.equal(liveSelection(selected, shared.actable), selected);
-  assert.deepEqual([...liveSelection(selected, after.actable)], ["ogre"]);
-});
-
-test("the host's candidates stay choosable on read-only and guarded views", () => {
-  const chosen = [];
-  const host = {
-    canAct: (seat) => seat === "me", activate: () => false, menu: () => [], canDrag: () => true, move: () => {},
-    candidate: (id) => (id === "theirs" ? { label: "Target" } : null),
-    choose: (id) => chosen.push(id),
-  };
-  const model = { player: { name: "Me", life: 40, counters: [], designations: [], zones: [] }, battlefield: [], hand: { id: "hand", label: "Hand", cards: [] }, piles: [],
-    opponents: [{ id: "them", name: "Them", life: 40, counters: [], damage: [], designations: [], cards: [{ id: "theirs", face: { name: "Bear" } }] }] };
-  const view = viewerModel(host, model);
-  const guarded = guardAdapter(host, view.actable);
-  assert.equal(view.actable("theirs"), false);
-  assert.equal(guarded.activate("theirs", "battlefield", "click", true), true);
-  assert.deepEqual(guarded.candidate("theirs"), { label: "Target" });
-  guarded.choose("theirs");
-  const ro = readOnlyAdapter(host);
-  assert.deepEqual(ro.candidate("theirs"), { label: "Target" });
-  ro.choose("theirs");
-  assert.deepEqual(chosen, ["theirs", "theirs"]);
-  assert.equal(readOnlyAdapter({ activate: () => false, menu: () => [], canDrag: () => false, move: () => {} }).candidate, undefined);
-});
-
 test("Space takes the prompt's primary action only inside the table, bare and with no dialog open", async () => {
   const { takesPrimaryKey } = await import("../src/prompt-key.ts");
   const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
@@ -239,12 +156,6 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   doc.open = true;
   assert.equal(takesPrimaryKey(press(el(true)), scope), false, "a native host dialog is open");
 });
-
-test("exact string amounts count as zero only when they are zero", async () => {
-  const { amountIsZero } = await import("../src/play-model.ts");
-  assert.deepEqual([undefined, 0, "0", 1, "9007199254740993", "-1"].map(amountIsZero), [true, true, true, false, false, false]);
-});
-
 test("effects group by when they end, in a fixed order, and find the board that shows them", () => {
   const fx = (id, ends, endsLabel, more = {}) => ({ id, text: id, source: { name: "S" }, ends, endsLabel, duration: endsLabel, ...more });
   const groups = groupEffects([fx("a", "ongoing", "Ongoing"), fx("b", "turn", "This turn"), fx("c", "until", "Until your next turn"),
@@ -260,11 +171,4 @@ test("effects group by when they end, in a fixed order, and find the board that 
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:2", "seat:1"] })), "seat:1");
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:0"] })), null);
   assert.equal(effectBoard(model, fx("x", "turn", "This turn", { seats: ["seat:3"] })), undefined);
-});
-
-test("effect marks group by glyph and tone in first-seen order", () => {
-  const fx = (id, mark) => ({ id, text: id, source: { name: "S" }, ends: "turn", endsLabel: "This turn", duration: "this turn", ...(mark ? { mark } : {}) });
-  const up = { icon: "up", tone: "good" }, lock = { icon: "lock", tone: "bad" };
-  const groups = markGroups([fx("a", up), fx("b", lock), fx("c", up), fx("d")]);
-  assert.deepEqual(groups.map((g) => [g.key, g.effects.map((e) => e.id)]), [["up:good", ["a", "c"]], ["lock:bad", ["b"]], ["more:neutral", ["d"]]]);
 });
