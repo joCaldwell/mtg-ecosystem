@@ -166,9 +166,17 @@ impl Atom {
         }
     }
 
-    /// Evaluates the characteristic-only atoms shared by object queries and mana payment.
+    /// Evaluates the characteristic-only atoms shared by object queries,
+    /// mana payment, a spell target and a cast ban: types, supertypes,
+    /// subtypes, colours and their alternatives. `None` for any other atom;
+    /// [`Self::is_characteristic`] names the same arms.
     pub fn matches_characteristics(&self, c: &crate::Characteristics) -> Option<bool> {
         Some(match self {
+            Self::AnyOf { alternatives } if !alternatives.is_empty() => {
+                alternatives.iter().try_fold(false, |any, alternative| {
+                    Some(alternative.matches_characteristics(c)? || any)
+                })?
+            }
             Self::Type { kind } => c.has_type(*kind),
             Self::NotType { kind } => !c.has_type(*kind),
             Self::AnyType { kinds } => kinds.iter().any(|kind| c.has_type(*kind)),
@@ -182,6 +190,28 @@ impl Atom {
             Self::NotColor { color } => !c.colors.contains(color),
             _ => return None,
         })
+    }
+
+    /// Whether [`Self::matches_characteristics`] reads this atom: the same
+    /// arms, kept beside it.
+    pub fn is_characteristic(&self) -> bool {
+        match self {
+            Self::Type { .. }
+            | Self::NotType { .. }
+            | Self::AnyType { .. }
+            | Self::Subtype { .. }
+            | Self::NotSubtype { .. }
+            | Self::Color { .. }
+            | Self::NotColor { .. }
+            | Self::Legendary
+            | Self::NotLegendary
+            | Self::Basic
+            | Self::NotBasic => true,
+            Self::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -197,6 +227,19 @@ impl Pred {
     /// True when the predicate has no atoms and admits every object.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// [`Atom::matches_characteristics`] for every atom; `None` when one
+    /// atom is not a characteristic.
+    pub fn matches_characteristics(&self, c: &crate::Characteristics) -> Option<bool> {
+        self.0.iter().try_fold(true, |all, atom| {
+            Some(atom.matches_characteristics(c)? && all)
+        })
+    }
+
+    /// Whether [`Self::matches_characteristics`] reads every atom.
+    pub fn characteristics_only(&self) -> bool {
+        self.0.iter().all(Atom::is_characteristic)
     }
 }
 
