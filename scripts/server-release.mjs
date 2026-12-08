@@ -18,7 +18,7 @@
 // it to release, waits for Railway, and verifies /api/health + protocol hash.
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -255,8 +255,13 @@ async function syncBuildSource(commit) {
     await runAsync('git', ['-C', repo, 'worktree', 'add', '--quiet', '--detach', source, commit]);
   } else {
     await runAsync('git', ['-C', source, 'checkout', '--quiet', '--force', '--detach', commit]);
-    // Clean only untracked non-ignored files so node_modules and SDK outputs persist.
-    await runAsync('git', ['-C', source, 'clean', '-fdq']);
+    // Clean untracked and stale ignored files, preserving cached node_modules and SDK outputs.
+    await runAsync('git', ['-C', source, 'clean', '-fdxq',
+      '-e', 'packages/game-server/sdk/node_modules',
+      '-e', 'packages/game-server/sdk/generated',
+      '-e', 'packages/game-server/sdk/dist',
+      '-e', 'packages/game/node_modules',
+    ]);
   }
   return source;
 }
@@ -305,12 +310,13 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
       textAsync('sh', ['scripts/engine-env.sh', 'rustc', '--version'], { cwd: source }),
       textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...ENGINE_INPUT_PATHS]),
     ]);
-    const engineKey = sha256(`${rustcVersion}\nrelease-opt1-lto-off-v1\n${rustTree}`).slice(0, 24);
+    const engineKey = sha256(`${rustcVersion}\nrelease-lto-off-v1\n${rustTree}`).slice(0, 24);
     const cacheDir = join(BUILD_ROOT, 'bin-cache', engineKey);
     const cachedBin = join(cacheDir, 'mtg-server');
     if (existsSync(cachedBin)) {
       engineCacheHit = true;
       cpSync(cachedBin, join(root, 'bin/mtg-server'));
+      try { const now = new Date(); utimesSync(cacheDir, now, now); } catch { /* best effort LRU */ }
     } else {
       const target = join(BUILD_ROOT, 'target');
       const env = {
@@ -318,7 +324,6 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
         CARGO_HOME: join(BUILD_ROOT, 'cargo'),
         CARGO_TARGET_DIR: target,
         CARGO_INCREMENTAL: '1',
-        CARGO_PROFILE_RELEASE_OPT_LEVEL: '1',
         CARGO_PROFILE_RELEASE_LTO: 'off',
       };
       for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
@@ -558,7 +563,12 @@ async function ship() {
     });
   };
 
-  await timed('stage1_prepare_and_build', () => Promise.all([prepareTree(), prepareBuild()]));
+  await timed('stage1_prepare_and_build', async () => {
+    // allSettled ensures buildIn's withBuildLock releases its lock even if prepareTree fails.
+    const settled = await Promise.allSettled([prepareTree(), prepareBuild()]);
+    const failure = settled.find(item => item.status === 'rejected');
+    if (failure) throw failure.reason;
+  });
   Object.assign(timings, buildTimings);
 
   const tag = `server-${short}`;
@@ -599,8 +609,8 @@ async function ship() {
 
   let createdDraft = false, publishDraft = false, snapshotStored = null;
 
-  const runSnapshot = async () => {
-    if (alreadyOnRelease) return;
+  const runSnapshot = async (force = false) => {
+    if (!force && alreadyOnRelease) return;
     say('pre-promotion snapshot (parallel)');
     const script = readFileSync(join(tree, 'packages/deck-builder/scripts/pre-promotion-snapshot.mjs'), 'utf8');
     const taken = await containerAsync(`setpriv --reuid=node --regid=node --init-groups node --input-type=module <<'JS'\n${script}\nJS`);
@@ -713,13 +723,19 @@ async function ship() {
       }
 
       let needRelease = false;
-      if (spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', approval, 'origin/release']).status === 0) {
-        releaseCommit = text('git', ['-C', repo, 'rev-parse', 'origin/release']);
+      const relHead = text('git', ['-C', repo, 'rev-parse', 'origin/release']);
+      const relRelease = JSON.parse(text('git', ['-C', repo, 'show', `${relHead}:${RELEASE_JSON}`]));
+      if (relRelease?.build === commit && relRelease?.sha256 === release.sha256) {
+        // origin/release already deploys this exact build; never promote newer unrelated main commits.
+        releaseCommit = relHead;
+      } else if (spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', approval, 'origin/release']).status === 0) {
+        releaseCommit = relHead;
         if (text('git', ['-C', repo, 'rev-parse', `${releaseCommit}^{tree}`]) !== approvalTree) {
           throw new Error(`origin/release already holds ${approval.slice(0, 12)} but has since moved on`);
         }
       } else {
-        releaseCommit = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', 'origin/release', '-p', approval, '-m', `Release ${approval.slice(0, 12)}: self-hosted server ${tag}`]);
+        if (!snapshotStored) await timed('snapshot', () => runSnapshot(true));
+        releaseCommit = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', relHead, '-p', approval, '-m', `Release ${approval.slice(0, 12)}: self-hosted server ${tag}`]);
         needRelease = true;
       }
 
@@ -739,7 +755,7 @@ async function ship() {
     say(`approval ${approval.slice(0, 12)} on main, release ${releaseCommit.slice(0, 12)}`);
   });
 
-  // Stage 4: follow the Railway deployment (3s poll; 45s fallback to trimmed railway up).
+  // Stage 4: follow the Railway deployment (3s poll; 90s fallback to trimmed railway up).
   let deployment, uploaded = false;
   await timed('stage4_railway_deploy', async () => {
     const upload = async reason => {
@@ -753,17 +769,23 @@ async function ship() {
         await loggedRun(join(logs, 'railway-up.log'), 'railway', ['up', '--detach', '--no-gitignore', ...RAILWAY, '--message', `Release ${releaseCommit} (railway up: ${reason})`], { cwd: stage });
       } finally { rmSync(stage, { recursive: true, force: true }); }
     };
+    const terminal = new Set(['FAILED', 'CRASHED', 'REMOVED']);
     for (let started = Date.now(); ;) {
       const list = JSON.parse(await textAsync('railway', ['deployment', 'list', ...RAILWAY, '--json']));
-      deployment = list.find(value => (!uploaded && value.meta?.commitHash === releaseCommit) || value.meta?.cliMessage?.includes(releaseCommit));
-      if (deployment?.status === 'SUCCESS') break;
-      if (deployment?.status === 'SKIPPED' || (!deployment && Date.now() - started > 45_000)) {
-        await upload(deployment ? `Railway skipped deployment ${deployment.id}` : 'Railway started no deployment within 45s');
+      const matches = list.filter(value => value.meta?.commitHash === releaseCommit || value.meta?.cliMessage?.includes(releaseCommit));
+      const succeeded = matches.find(value => value.status === 'SUCCESS');
+      if (succeeded) { deployment = succeeded; break; }
+      const active = matches.find(value => !terminal.has(value.status) && value.status !== 'SKIPPED');
+      const skipped = matches.find(value => value.status === 'SKIPPED');
+      if (!active && !uploaded && (skipped || (!matches.length && Date.now() - started > 90_000))) {
+        await upload(skipped ? `Railway skipped deployment ${skipped.id}` : 'Railway started no deployment within 90s');
         started = Date.now();
-      } else if (['FAILED', 'CRASHED', 'REMOVED'].includes(deployment?.status)) {
-        throw new Error(`Railway deployment ${deployment.id} of ${releaseCommit} is ${deployment.status}`);
-      } else if (Date.now() - started > 15 * 60_000) {
-        throw new Error(`Railway deployment ${deployment?.id ?? 'unknown'} is still ${deployment?.status ?? 'pending'} after 15 minutes`);
+      } else if (!active && matches.length > 0 && matches.every(value => terminal.has(value.status))) {
+        const latest = matches[0];
+        throw new Error(`Railway deployment ${latest.id} of ${releaseCommit} is ${latest.status}`);
+      } else if (Date.now() - started > 20 * 60_000) {
+        const latest = active ?? matches[0];
+        throw new Error(`Railway deployment ${latest?.id ?? 'unknown'} is still ${latest?.status ?? 'pending'} after 20 minutes`);
       }
       await delay(3_000);
     }
@@ -774,12 +796,15 @@ async function ship() {
   // (falling back to a single SSH grep only for pre-meta commits).
   let healthBody, protocolVerifiedVia;
   await timed('stage5_prod_check', async () => {
-    for (let attempt = 0; attempt < 15; attempt++) {
+    for (let attempt = 0; attempt < 30; attempt++) {
       if (attempt) await delay(2_000);
-      const [healthRes, pageRes] = await Promise.all([
-        fetch(`${SITE}/api/health`).then(async r => ({ status: r.status, body: await r.text() })),
-        fetch(`${SITE}/`).then(async r => ({ status: r.status, body: await r.text() })),
-      ]);
+      let healthRes, pageRes;
+      try {
+        [healthRes, pageRes] = await Promise.all([
+          fetch(`${SITE}/api/health`).then(async r => ({ status: r.status, body: await r.text() })),
+          fetch(`${SITE}/`).then(async r => ({ status: r.status, body: await r.text() })),
+        ]);
+      } catch { continue; }
       if (healthRes.status !== 200) continue;
       let parsed;
       try { parsed = JSON.parse(healthRes.body); } catch { continue; }
@@ -790,7 +815,8 @@ async function ship() {
         return;
       }
       if (pageRes.status === 200 && !pageRes.body.includes('name="multiverse-protocol"')) {
-        const count = Number(await containerAsync(`grep -rlF ${protocol} /app/packages/multiverse/web/dist/assets | wc -l`));
+        let count = 0;
+        try { count = Number(await containerAsync(`grep -rlF ${protocol} /app/packages/multiverse/web/dist/assets | wc -l`)); } catch { continue; }
         if (count > 0) { protocolVerifiedVia = 'ssh-fallback'; return; }
       }
     }

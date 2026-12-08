@@ -78,9 +78,8 @@ Node (`inputs.lock.json`), esbuild-bundled server/seat workers and `build.json`
 payload digest over non-engine files). Releases come from merged main. `build`
 uses a persistent clean worktree at `/var/tmp/multiverse-server-build/source`
 with empty `RUSTFLAGS`, incremental release Cargo (`CARGO_INCREMENTAL=1`,
-`CARGO_PROFILE_RELEASE_OPT_LEVEL=1`, `CARGO_PROFILE_RELEASE_LTO=off`), an engine
-binary cache, hard-linked lockfile-keyed `node_modules` and cached SDK/Node
-runtimes.
+`CARGO_PROFILE_RELEASE_LTO=off`), an engine binary cache, hard-linked
+lockfile-keyed `node_modules` and cached SDK/Node runtimes.
 
 Every release ships with the site deploy that approves it, so the site's table
 client and the offered server speak one protocol (`protocolSchemaHash`). One
@@ -104,7 +103,7 @@ the first failure:
    `protocolSchemaHash`, commits only `qualification.ts` and
    `server/release.json` directly onto `origin/main`, merges that exact tree
    onto `origin/release`, and pushes both atomically (never force-push);
-4. polls Railway every 3 s until `SUCCESS`, falling back after 45 s or
+4. polls Railway every 3 s until `SUCCESS`, falling back after 90 s or
    `SKIPPED` to `railway up --no-gitignore` on Docker-relevant files (`FAILED`,
    `CRASHED`, `REMOVED` fail);
 5. verifies `/api/health` and `<meta name="multiverse-protocol">` (SSH fallback
