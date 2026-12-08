@@ -10,3 +10,10 @@ export function admissionMessage(admission: GameAdmission): string {
     case "supported": return admission.launch_ready ? "This deck is ready." : "This deck is compatible. Live games are unavailable.";
   }
 }
+
+/** The server's reason when a 4xx answer refused the request before any game
+ * existed; null when the response was lost or failed and the outcome is unknown. */
+export function refusalMessage(failure: unknown): string | null {
+  const status = (failure as { status?: unknown } | null)?.status;
+  return failure instanceof Error && typeof status === "number" && status >= 400 && status < 500 ? failure.message : null;
+}

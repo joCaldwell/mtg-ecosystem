@@ -8,13 +8,17 @@ export interface IconButtonProps
   label: string;
   /** `touch` is one touch target tall (--tap), for phone and touch layouts. */
   size?: "sm" | "md" | "touch";
-  /** `danger`: a grey bordered button that turns red on hover or focus, for a
-   *  destructive row action (delete, remove) that should not dominate the row. */
-  tone?: "plain" | "danger";
+  /** `round` is raised (fill, ring edge, highlight): the compact accept or
+   *  reject where a labelled Button does not fit. */
+  shape?: "round";
+  /** Meaning, never an outline. Round: the icon is always in colour and the
+   *  fill tints on hover. Otherwise grey until hover or focus, for a row action
+   *  (delete, remove) that should not dominate the row. */
+  tone?: "add" | "cut";
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, size = "md", tone = "plain", type = "button", className, children, ...rest },
+  { label, size = "md", shape, tone, type = "button", className, children, ...rest },
   ref,
 ) {
   return (
@@ -23,7 +27,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       type={type}
       aria-label={label}
       title={label}
-      className={cx(styles.iconButton, size === "sm" && styles.sm, size === "touch" && styles.touch, tone === "danger" && styles.danger, className)}
+      className={cx(styles.iconButton, size === "sm" && styles.sm, size === "touch" && styles.touch, className)}
+      data-shape={shape} data-tone={tone}
       {...rest}
     >
       {children}

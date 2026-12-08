@@ -5,17 +5,22 @@
   max-height: calc(100dvh - var(--s-8) * 2 - var(--s-6));
   margin: calc(var(--s-8) * 2) auto auto;
   padding: 0;
+  overflow: hidden;
   color: var(--text);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-xl);
+  border: 1px solid transparent;
+  border-radius: var(--r-dialog);
   outline: 0;
-  background: var(--overlay);
-  box-shadow: var(--shadow-pop);
+  background: var(--dialog-bg);
+  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-2);
 }
 
 .dialog[open] {
   display: flex;
-  flex-direction: column;
+  animation: dialog-in var(--enter) var(--ease-out);
+}
+
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(var(--enter-rise)); }
 }
 
 .dialog:modal { overscroll-behavior: contain; }
@@ -23,6 +28,19 @@
   background: var(--scrim);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+.sm {
+  max-width: var(--confirm-w);
+}
+
+.sm .title {
+  font-size: var(--text-title-confirm);
+}
+
+.sm .body {
+  padding-top: var(--s-3);
+  color: var(--text-soft);
 }
 
 .md {
@@ -37,35 +55,94 @@
   max-width: var(--measure-wide);
 }
 
+/* The art column widens the dialog, so the form keeps its own width. */
+.withArt.md {
+  max-width: calc(var(--panel-w) + var(--s-8) * 4 + var(--dialog-art-w));
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Credited art beside the form, fading into the panel. */
+.art {
+  position: relative;
+  flex: none;
+  width: var(--dialog-art-w);
+  min-height: var(--dialog-art-min-h);
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--dialog-art-position);
+}
+
+.art img:not([data-loaded]) { opacity: 0; }
+.art img[data-loaded] { animation: art-in var(--enter-art) var(--ease-out); }
+.art[data-failed] { display: none; }
+
+@keyframes art-in {
+  from { opacity: 0.2; transform: scale(var(--enter-art-scale)); }
+}
+
+.art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--dialog-art-fade);
+}
+
+.credit {
+  position: absolute;
+  left: var(--s-5);
+  bottom: var(--s-5);
+  z-index: 1;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--s-4);
-  padding: var(--s-5) var(--s-5) var(--s-5) var(--s-6);
-  border-bottom: 1px solid var(--line);
+  padding: var(--s-7) var(--s-6) 0 calc(var(--s-7) + var(--s-1));
 }
 
 .title {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-lg);
-  font-weight: 650;
+  font-size: var(--text-title);
+  font-weight: var(--weight-title);
+  letter-spacing: var(--tracking-title);
+  line-height: var(--leading-title);
 }
 
 .body {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: var(--s-6);
+  padding: calc(var(--s-6) + var(--s-1)) calc(var(--s-7) + var(--s-1)) var(--s-7);
   line-height: var(--leading-prose);
 }
 
+.withArt .body { flex: 1; }
+
 .footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--s-4);
-  padding: var(--s-5) var(--s-6);
-  border-top: 1px solid var(--line);
+  padding: 0 calc(var(--s-7) + var(--s-1)) var(--s-7);
 }
 
 /* The touch form: anchored to the bottom edge, full width, its own scroll.
@@ -75,12 +152,27 @@
   margin: auto 0 0;
   max-width: none;
   max-height: var(--sheet-max-h);
-  border-bottom: 0;
-  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  border-radius: var(--r-dialog) var(--r-dialog) 0 0;
 }
 
 .sheet .head {
+  align-items: center;
   min-height: var(--tap);
+  padding-top: var(--s-5);
+}
+
+/* Narrow screens and the sheet stack the art above the form as a short band. */
+.sheet.withArt {
+  flex-direction: column;
+}
+
+.sheet .art {
+  width: auto;
+  min-height: var(--dialog-art-band);
+}
+
+.sheet .art::after {
+  background: var(--dialog-art-fade-band);
 }
 
 /* A centred dialog on a narrow screen keeps a margin and never overflows. */
@@ -90,8 +182,20 @@
     margin-top: var(--s-6);
     max-height: calc(100dvh - var(--s-6) * 2);
   }
+  .withArt {
+    flex-direction: column;
+  }
+  .withArt .art {
+    width: auto;
+    min-height: var(--dialog-art-band);
+  }
+  .withArt .art::after {
+    background: var(--dialog-art-fade-band);
+  }
 }
 
 .drawer { margin: 0 auto 0 0; width: min(var(--drawer-w), 100vw); height: 100dvh; max-height: 100dvh; border-radius: 0; }
-.drawer .head { min-height: var(--tap); }
+.drawer[open] { animation: none; }
+.drawer .head { align-items: center; min-height: var(--tap); padding: var(--s-4) var(--s-4) var(--s-4) var(--s-6); }
+.drawer .title { font-size: var(--text-lg); }
 .drawer .body { display: flex; flex: 1; min-height: 0; padding: 0; }

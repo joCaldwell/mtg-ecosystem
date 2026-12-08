@@ -98,7 +98,7 @@ export function ProposalBanner({ units, review, confirmingAll, setConfirmingAll,
       tone="agent"
       actions={
         <>
-          <Button size="sm" variant="agent" kbd="↵" className={styles.tap} onClick={ui.startReview}>Review in the list</Button>
+          <Button size="sm" tone="agent" kbd="↵" className={styles.tap} onClick={ui.startReview}>Review in the list</Button>
         </>
       }
     >

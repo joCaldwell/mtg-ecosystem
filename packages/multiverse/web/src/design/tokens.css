@@ -6,7 +6,8 @@
      add    (green)  — a card coming in; a rule that passes; an accept
      cut    (red)    — a card going out; a rule that fails; a reject
      warn   (amber)  — off target, missing, draft
-     sel    (blue)   — the owner's own selection and keyboard focus          */
+     sel    (ivory)  — the primary action, the owner's selection and focus
+   Nothing interactive is blue; --mana-u is a mana colour only.              */
 
 :root {
   /* True-black canvas; opaque near-black panels keep popovers legible.
@@ -25,7 +26,9 @@
   --overlay: var(--surface);
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.11);
-  --control-line: #757575; /* >=3:1 on surface/raised control backgrounds. */
+  /* Text fields' edge: quiet like the deck search, with the surface fill and
+     the placeholder marking the field (Josh found 3:1 borders popped). */
+  --control-line: rgba(255, 255, 255, 0.18);
   --line-hover: rgba(255, 255, 255, 0.18);
   --scrollbar: #757575; /* 4.6:1 against the black scrollbar track. */
   /* Quiet diagonal texture for cards outside the deck's 100. */
@@ -66,30 +69,52 @@
   --disabled-line: var(--line-strong);
 
   /* Meaning. Restrained transparent tints and hairlines on black.
-     Semantic foreground minima across the same nested/hover envelope:
-       agent 4.61, add 5.92, cut 4.77, warn 5.94, sel 4.96
+     Semantic foreground minima across the same nested/hover envelope
+     (the ivory --sel-bg included at 4%):
+       agent 4.61, add 5.92, cut 4.77, warn 5.94, sel 10.91
      (All >= 4.5:1; borders communicate alongside words/icons.) */
   --agent: #a78bfa;
   --agent-bg: rgba(167, 139, 250, 0.06);
   --agent-line: rgba(167, 139, 250, 0.32);
   --add: #57c785;
   --add-bg: rgba(87, 199, 133, 0.06);
-  --add-line: rgba(87, 199, 133, 0.32);
   --cut: #f27d78;
   --cut-bg: rgba(242, 125, 120, 0.06);
   --cut-line: rgba(242, 125, 120, 0.32);
   --warn: #e2a84b;
   --warn-bg: rgba(226, 168, 75, 0.06);
   --warn-line: rgba(226, 168, 75, 0.32);
-  --sel: #6aa3ff;
-  --sel-bg: rgba(106, 163, 255, 0.06);
-  --sel-line: rgba(106, 163, 255, 0.32);
+  /* Ivory. A selection is a quiet 4% tint (above it, nested agent and cut
+     text would drop below 4.5:1); focus is the solid ivory. */
+  --sel: #f2efe6;
+  --sel-bg: rgba(242, 239, 230, 0.04);
+  /* A focused input's soft ring outside its ivory border. */
+  --focus-halo: rgba(242, 239, 230, 0.14);
 
-  /* One primary action colour; selection/focus share its existing blue.
-     Black ink: 8.30:1 at rest, 9.64:1 on hover. */
+  /* The one primary action: ivory, black ink 18.26:1 at rest, 20.63:1 on hover. */
   --action: var(--sel);
-  --action-hover: color-mix(in srgb, var(--action) 85%, white);
+  --action-hover: #fffdf6;
   --action-ink: var(--bg);
+  /* Meaning never outlines a control. A solid meaning fill (an accept in a
+     dialog, a destructive confirm) takes black ink and a top highlight:
+     add 9.91:1 (hover 11.10), cut 7.98 (9.24), agent 7.72 (9.12). */
+  --add-hover: color-mix(in srgb, var(--add) 85%, white);
+  --cut-hover: color-mix(in srgb, var(--cut) 85%, white);
+  --agent-hover: color-mix(in srgb, var(--agent) 85%, white);
+  --fill-ink: var(--bg);
+  --fill-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  /* A round icon button's hover tint; the icon stays >= 4.74:1 over it. */
+  --add-hover-bg: rgba(87, 199, 133, 0.18);
+  --cut-hover-bg: rgba(242, 125, 120, 0.16);
+  /* "On" for chips, filter pills, Segmented and pressed toggles. */
+  --on: var(--action);
+  --on-ink: var(--action-ink);
+  /* A secondary button: a faint white fill (text 14.39:1 at worst on
+     --raised), brighter on hover (12.75:1). */
+  --button-bg: rgba(255, 255, 255, 0.04);
+  --button-bg-hover: rgba(255, 255, 255, 0.08);
+  /* The selected tab: a soft filled pill (text 12.75:1 over --raised). */
+  --tab-on-bg: rgba(255, 255, 255, 0.08);
 
   /* Deck lifecycle is a state, not one of the meanings above, so its sidebar
      labels and roster pills are grey and the word carries it (DESIGN.md). */
@@ -134,6 +159,13 @@
   /* A shared deck's name under its art: the one display-sized title. */
   --text-display: 1.75rem;
   --leading-display: 1.2;
+  /* A dialog's title, and a confirmation's smaller question. */
+  --text-title: 1.5rem;
+  --text-title-confirm: 1.25rem;
+  --weight-title: 750;
+  --tracking-title: -0.03em;
+  --leading-title: 1.15;
+  --weight-button: 600;
   /* The sign-in page's product name, the one place the wordmark leads. */
   --text-wordmark: 1.5rem;
   --leading: 1.45;
@@ -149,14 +181,22 @@
   --s-7: 24px;
   --s-8: 32px;
 
-  /* Radius */
+  /* Radius. Buttons --r-lg, inputs --r-xl. A toast is a pill on one line
+     (its height is twice --r-toast) and a rounded box when it wraps. */
   --r-sm: 4px;
   --r-md: 6px;
   --r-lg: 8px;
   --r-xl: 10px;
+  --r-dialog: 18px;
+  --r-toast: 22px;
   --r-pill: 999px;
 
-  /* Control and row heights */
+  /* Control and row heights. Buttons, and the text fields beside them, are
+     taller than other controls. */
+  --h-button: 34px;
+  --h-button-sm: 28px;
+  /* A round icon-only accept or reject. */
+  --h-round: 32px;
   --h-sm: 24px;
   --h-md: 26px;
   --h-lg: 30px;
@@ -294,10 +334,19 @@
     color-mix(in srgb, var(--bg) 74%, transparent) 100%);
   /* Credits are intentionally barely visible at rest (owner direction). */
   --art-gallery-credit-opacity: 0.22;
-  --art-control-blur: 8px;
-  --art-control-bg: color-mix(in srgb, var(--bg) 64%, transparent);
-  --art-control-hover: color-mix(in srgb, var(--bg) 74%, transparent);
-  --art-control-pressed: color-mix(in srgb, var(--bg) 82%, transparent);
+  /* Glass: every control that sits on card art. Over pure-white art with no
+     blur, --text measures 6.0:1 on --glass, 4.95:1 with --glass-item-hover
+     on top, and 5.9:1 on --glass-hover. Where backdrop-filter is missing or
+     transparency is reduced, the fill turns near-opaque (--glass-solid). */
+  --glass: rgba(10, 10, 10, 0.66);
+  --glass-hover: rgba(30, 30, 30, 0.74);
+  --glass-solid: rgba(10, 10, 10, 0.92);
+  --glass-filter: blur(12px) saturate(1.4);
+  --glass-edge: 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 4px 16px rgba(0, 0, 0, 0.35);
+  --glass-item-hover: rgba(255, 255, 255, 0.08);
+  --glass-rule: rgba(255, 255, 255, 0.16);
+  /* The gallery's feature caption scrim (not a control). */
+  --art-caption-scrim: color-mix(in srgb, var(--bg) 74%, transparent);
   --art-gallery-line: color-mix(in srgb, var(--text) 55%, transparent);
   --deck-waiting-bg: var(--agent);
   --deck-waiting-ink: var(--bg);
@@ -395,16 +444,55 @@
      portalled into that dialog (ui/Popover.tsx), so it stacks within the
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
-  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.55);
+  /* Raised surfaces (dialogs, popovers, toasts, deck tiles, secondary
+     buttons) take their edge from a ring and an inset top highlight, not a
+     border: a drop shadow is invisible on true black. They keep a 1px
+     transparent border, which forced-colours mode paints. The ring alone
+     is 1.27:1 on black; a raised surface's lighter fill carries the rest.
+     Elevation is for surfaces over art or over other surfaces. */
+  --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
+  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);
+  --elevation-2: 0 4px 12px rgba(0, 0, 0, 0.6), 0 30px 90px rgba(0, 0, 0, 0.85);
+  /* Dialogs and toasts sit a step above --surface's text table:
+     text 17.94, soft 13.20, muted 9.02, faint 8.04 on --dialog-bg;
+     text 16.75, muted 8.42 on --toast-bg. */
+  --dialog-bg: #0c0c0c;
+  --confirm-w: 380px;
+  --toast-bg: #151515;
+  /* A dialog about one deck or card: its credited art in a column beside the
+     form, a short band above it on narrow screens. The column fades into the
+     panel; a black floor under the credit keeps --muted at 7.64:1 even over
+     pure white art. */
+  --dialog-art-w: 210px;
+  --dialog-art-min-h: 320px;
+  --dialog-art-band: 140px;
+  --dialog-art-position: 38% 30%;
+  --dialog-art-fade: linear-gradient(90deg, transparent 60%, var(--dialog-bg)),
+    linear-gradient(0deg, color-mix(in srgb, var(--bg) 88%, transparent) 0,
+      color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 45%);
+  --dialog-art-fade-band: linear-gradient(0deg, var(--dialog-bg) 0, color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 70%);
+  /* A toast's round art thumb or neutral mark. */
+  --toast-mark: 28px;
+  --toast-mark-ring: 0 0 0 2px var(--bg), 0 0 0 3px rgba(255, 255, 255, 0.22);
+  --toast-mark-neutral: radial-gradient(circle, var(--muted) 0 18%, var(--raised) 20%);
   --z-sticky: 5;
   --z-pop: 30;
   --z-dialog: 50;
   --z-hover: 60;
   --z-toast: 80;
 
-  /* Motion. Both drop to 0 under reduced motion (base.css). */
+  /* Motion. Reduced motion drops durations to 0 and every animation (base.css). */
   --fast: 120ms;
   --base: 200ms;
+  /* Dialogs open with a fade and rise; their art settles from a slight zoom. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --enter: 320ms;
+  --enter-rise: 14px;
+  --enter-art: 700ms;
+  --enter-art-scale: 1.12;
+  --press: translateY(1px);
   /* A review decision that just became current flashes its rows once.
      Reduced motion drops the animation; the static cursor outline remains. */
   --flash: 1200ms;
@@ -427,4 +515,12 @@
   --playtest-back: #2a2016;
   --playtest-back-stripe: #241b12;
   --playtest-back-edge: #120d08;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root { --glass: var(--glass-solid); --glass-hover: var(--glass-solid); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: var(--glass-solid); --glass-hover: var(--glass-solid); --glass-filter: none; }
 }

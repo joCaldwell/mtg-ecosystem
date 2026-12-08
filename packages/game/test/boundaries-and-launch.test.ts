@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { admissionMessage } from "@multiverse/game/admission";
+import { admissionMessage, refusalMessage } from "@multiverse/game/admission";
 import type { GameAdmission } from "../shared/contracts.ts";
 import { isQualifiedProductSession } from "../web/src/session/qualification.ts";
 
@@ -21,7 +21,7 @@ test("deck source has no game/SDK/generated imports; game server uses public dec
   }
 });
 
-test("SDK verification alone cannot admit launch; admission messages distinguish states", () => {
+test("SDK verification alone cannot admit launch; admission and refusal messages distinguish states", () => {
   const current = JSON.parse(readFileSync(join(repo, "packages/game/sdk-qualification.json"), "utf8"));
   assert.equal(isQualifiedProductSession(current), false);
   const historical = JSON.parse(readFileSync(join(repo, "packages/game/fixtures/native21-hosted-qualification.json"), "utf8"));
@@ -39,4 +39,7 @@ test("SDK verification alone cannot admit launch; admission messages distinguish
     [{ state: "supported", identity: { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "engine", server_build_id: "host" }, deck_sha256: "c".repeat(64), launch_ready: false }, /Live games are unavailable/],
   ];
   for (const [admission, expected] of cases) assert.match(admissionMessage(admission), expected);
+  // A definite 4xx shows the server's reason; a lost response stays unknown (null).
+  const refused = Object.assign(new Error("Resume your existing game before starting another"), { status: 409 });
+  assert.deepEqual([refused, Object.assign(new Error("HTTP 502"), { status: 502 }), new TypeError("Failed to fetch")].map(refusalMessage), [refused.message, null, null]);
 });

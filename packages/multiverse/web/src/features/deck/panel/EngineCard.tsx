@@ -25,7 +25,7 @@ export function EngineCard({ engine, editRef, onEdit, onRemove }: { engine: Pick
           <Button ref={editRef} size="sm" reach disabled={state.deck.category === "archived"} onClick={onEdit} aria-label={`Edit the engine ${engine.name}`}>
             Edit
           </Button>
-          <IconButton tone="danger" disabled={state.deck.category === "archived"} onClick={onRemove} label={`Remove ${engine.name}`} size="sm">
+          <IconButton tone="cut" disabled={state.deck.category === "archived"} onClick={onRemove} label={`Remove ${engine.name}`} size="sm">
             <Icon name="trash" />
           </IconButton>
         </span>}

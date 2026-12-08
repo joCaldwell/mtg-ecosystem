@@ -3,7 +3,7 @@ import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useRef, useState } from "react";
 import styles from "./GameLaunch.module.css";
 
-import { admissionMessage } from "./admission.ts";
+import { admissionMessage, refusalMessage } from "./admission.ts";
 
 /** Keyed by deck/revision/server; obsolete responses cannot authorize a new
  * selection. Retry keeps the same key after an uncertain launch, never mints
@@ -35,7 +35,13 @@ export function GameLaunch({ deckId, revision, server, host, onLaunching }: { de
         setGame(result.game);
         if (result.admission.state === "supported" && result.admission.launch_ready && result.game.state === "active") host.navigateGame(result.game.id);
       }
-    } catch { if (mounted.current) { setError(launch ? "The launch outcome is unknown. Retry uses the same game request." : "Could not check compatibility. Try again."); if (!launch) setAdmission({ state: "unavailable", reason: "native_unavailable" }); } }
+    } catch (failure) {
+      if (!mounted.current) return;
+      const refusal = refusalMessage(failure);
+      if (refusal !== null) setLaunching(false);
+      setError(refusal ?? (launch ? "The launch outcome is unknown. Retry uses the same game request." : "Could not check compatibility. Try again."));
+      if (!launch) setAdmission({ state: "unavailable", reason: "native_unavailable" });
+    }
     finally { if (mounted.current) setBusy(false); }
   }
   const ready = admission.state === "supported" && admission.launch_ready && !game;

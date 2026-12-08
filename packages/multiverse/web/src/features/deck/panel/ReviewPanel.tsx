@@ -105,7 +105,7 @@ export function ReviewPanel({ view, review }: { view: DeckViewModel; review: Rev
       {ui.reviewing && <div className={styles.tail} aria-hidden="true" />}
       {!ui.reviewing && (
         <div className={styles.start}>
-          <Button variant="agent" onClick={ui.startReview} kbd="↵">
+          <Button tone="agent" onClick={ui.startReview} kbd="↵">
             Review in the list
           </Button>
           <Explainer title="Proposals" label="How proposals work">
