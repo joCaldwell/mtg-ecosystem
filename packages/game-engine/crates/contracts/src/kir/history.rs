@@ -295,7 +295,7 @@ impl HistoryQuery {
                 if *self == Self::mana_spent(color))
     }
 
-    /// CR 601.2h, 603.4: mana of one type, or all mana, paid on a cast
+    /// CR 601.2h, 608.2h: mana of one type, or all mana, paid on a cast
     /// trigger's event spell.
     pub(super) fn event_mana_test(&self) -> bool {
         matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color } }

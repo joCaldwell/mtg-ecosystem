@@ -861,7 +861,7 @@ fn entry_paid_cost(
     )))
 }
 
-/// The committed cast a trigger's event witnessed. CR 603.4: a cast
+/// The committed cast a trigger's event witnessed. CR 603.4, 608.2h: a cast
 /// trigger follows its spell's cast even after the spell left the stack.
 /// CR 400.7d: the source's entry witnessed this cast becoming a permanent;
 /// a copied spell has a stack predecessor but was never cast (CR 707.10).

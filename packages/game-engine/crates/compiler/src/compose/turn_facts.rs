@@ -861,7 +861,7 @@ pub(super) fn entry_mana(
     cast_mana(mana).filter(|check| check.cmp == Cmp::AtLeast && check.value == Quantity::from(1))
 }
 
-/// CR 601.2h, 603.4, 608.2c: a cast trigger's resolving "if ... mana was
+/// CR 601.2h, 608.2c, 608.2h: a cast trigger's resolving "if ... mana was
 /// spent to cast that spell" reads its event spell's committed payment.
 pub(super) fn event_mana(refs: &[RefEntry], path: &str, clause: &ast::Condition) -> Option<Check> {
     let ast::Condition::ManaSpentToCast(mana) = clause else {
