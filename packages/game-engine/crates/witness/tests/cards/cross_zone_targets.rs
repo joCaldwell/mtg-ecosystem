@@ -431,7 +431,12 @@ fn a_spell_keeps_a_colour_change() {
     assert_eq!(resolve_top(&mut g, 1).reason, Reason::Priority);
     assert_eq!(colors(&g, 0), [Color::R]);
     let seen = observe(&g, P1);
-    let spell = seen.view.objects.iter().find(|o| o.zone == Zone::Stack).unwrap();
+    let spell = seen
+        .view
+        .objects
+        .iter()
+        .find(|o| o.zone == Zone::Stack)
+        .unwrap();
     assert_eq!(spell.characteristics.as_ref().unwrap().colors, [Color::R]);
     assert_eq!(resolve_top(&mut g, 1).reason, Reason::Priority);
     assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: P0 }));

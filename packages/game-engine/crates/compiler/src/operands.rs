@@ -2734,15 +2734,25 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
             .any(names_battle)
 }
 
-/// CR 109.2–b: the spell arm is bare. A permanent predicate must belong to
-/// the permanent arm; a shared qualifier cannot silently narrow only that arm.
+/// CR 109.2–b: a spell, read through the stack target's spell filter
+/// (CR 115.1, 608.2b), or a bare spell arm beside a permanent arm. A
+/// permanent predicate must belong to the permanent arm; a shared qualifier
+/// cannot silently narrow only that arm.
 fn spell_or_permanent_target(
     printed: &ast::ObjectFilter,
 ) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
     use ast::ObjectFilterCls::Spell;
 
-    if printed.cls == Some(Spell) && present_fields(printed) == ["cls"] {
-        return Ok(Some((TargetDomain::stack_spells(), None)));
+    if printed.cls == Some(Spell) && printed.single_target.is_none() {
+        let atoms = lower_stack_spell_filter(printed)?.0;
+        return Ok(Some((
+            TargetDomain::Stack {
+                classes: vec![StackTargetClass::Spell],
+                predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
+                target_count: None,
+            },
+            None,
+        )));
     }
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);

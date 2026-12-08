@@ -299,8 +299,14 @@ impl Walk<'_, '_> {
         else {
             return Ok(false);
         };
-        let domain = self.domain(*slot)?;
-        Ok(*domain == TargetDomain::stack_spells() || *domain == TargetDomain::StackOrBattlefield)
+        Ok(match self.domain(*slot)? {
+            TargetDomain::Stack {
+                classes,
+                target_count: None,
+                ..
+            } => classes.as_slice() == [crate::StackTargetClass::Spell],
+            domain => *domain == TargetDomain::StackOrBattlefield,
+        })
     }
 
     /// CR 611.2c, 613.1f, 514.2: admitted keywords, for as long as
