@@ -342,7 +342,9 @@ fn fold_colors<'a>(
         .iter()
         .rev()
         .find(|(_, op, _)| *op == ChangeOp::Set)
-        .map_or(0, |(last, ..)| all.partition_point(|(place, ..)| place < last));
+        .map_or(0, |(last, ..)| {
+            all.partition_point(|(place, ..)| place < last)
+        });
     let all = &all[from..];
     if all.windows(2).any(|pair| {
         let ((left, lop, lset), (right, rop, rset)) = (&pair[0], &pair[1]);
