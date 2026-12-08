@@ -10,8 +10,6 @@
 .sort { margin-inline-start: auto; }
 .count { margin-block-end: calc(-1 * var(--s-3)); }
 
-.roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--deck-card-min)), 1fr)); gap: var(--s-6); padding: 0; margin: 0; list-style: none; }
-.figures { display: inline-flex; flex-wrap: wrap; gap: var(--s-3); color: var(--text-soft); font-variant-numeric: tabular-nums; }
 .more { justify-self: center; }
 
 @media (max-width: 719px) {

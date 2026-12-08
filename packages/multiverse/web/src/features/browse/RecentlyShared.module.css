@@ -1,0 +1,5 @@
+/* Home's "Recently shared" section, spaced and headed like Home's "Your decks". */
+.shared { padding-block: var(--s-5) var(--s-7); }
+.heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-3); margin-block-end: var(--s-3); }
+.heading h2 { margin: 0; font-size: var(--text-lg); }
+@media (max-width: 719px) { .heading a { min-block-size: var(--tap); } }
