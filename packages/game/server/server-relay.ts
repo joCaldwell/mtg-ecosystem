@@ -21,7 +21,8 @@ interface Connection {
   refilled: number;
 }
 export interface ServerRelayOptions {
-  browser_session_qualified(identity: GameIdentity): boolean;
+  /** Whether this site launches games on a server's exact build. */
+  build_qualified(identity: GameIdentity, payload_sha256: string | null): boolean;
   /** The published download a server needs when this site launches no game
    * on its identity; null until one is published. */
   release?: ServerRelease | null;
@@ -34,6 +35,8 @@ const failure = () => new Error("Self-hosted server unavailable");
 
 export function createServerRelay(ports: ApplicationPorts, options: ServerRelayOptions) {
   const limits = { ...RELAY_LIMITS, ...options.limits };
+  // The site launches games only on a qualified lifecycle and build.
+  const qualified = (hello: Hello) => hello.lifecycle_qualified && options.build_qualified(hello.identity, hello.payload_sha256);
   const now = options.now ?? Date.now;
   const connections = new Set<Connection>();
   const online = new Map<string, Connection>();
@@ -122,9 +125,10 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         connection.hello = hello; connection.adapter = adapter(connection, hello);
         online.set(connection.server, connection);
         if (previous) { previous.peer.close(CLOSE.replaced, "replaced"); drop(previous); }
-        // The Servers page reads Update required from this same identity.
-        if (!hello.lifecycle_qualified || !options.browser_session_qualified(hello.identity))
-          connection.peer.send(JSON.stringify({ type: "update", release: options.release ?? null }));
+        // The Servers page reads Update required from this same build; a
+        // server forgets any offer it saved when told none is required.
+        const required = !qualified(hello);
+        connection.peer.send(JSON.stringify({ type: "update", required, release: required ? options.release ?? null : null }));
         options.online?.(connection.server);
       }, () => connection.peer.close(1011, "unavailable"));
     }
@@ -157,12 +161,11 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
     },
     adapters: {
       adapter: server => online.get(server)?.adapter,
-      browser_session_qualified: identity => options.browser_session_qualified(identity),
+      browser_session_qualified: server => { const hello = online.get(server)?.hello; return !!hello && qualified(hello); },
       status: server => {
         const hello = online.get(server)?.hello;
         if (!hello) return { status: "offline", engine_build_id: null, needed_version: null };
-        // The site launches games only on a qualified lifecycle and build.
-        const ready = hello.lifecycle_qualified && options.browser_session_qualified(hello.identity);
+        const ready = qualified(hello);
         return { status: ready ? "online" : "update_required", engine_build_id: hello.identity.engine_build_id, needed_version: ready ? null : options.release?.build.slice(0, 12) ?? null };
       },
       restart: server => {

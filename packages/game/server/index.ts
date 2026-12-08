@@ -10,7 +10,7 @@ export { nativeAdmissionFromEnvironment } from "./native-admission.ts";
 export interface GameApplicationOptions extends Omit<GameCoordinatorOptions, "servers"> {
   /** Accept the owners' self-hosted servers over the relay. Each connected
    * server's identity is browser-qualified only when this says so. */
-  self_hosted?: Pick<ServerRelayOptions, "browser_session_qualified" | "limits" | "release">;
+  self_hosted?: Pick<ServerRelayOptions, "build_qualified" | "limits" | "release">;
 }
 /** The tracked `multiverse-server` download, null before the first is published. */
 export function currentServerRelease(): ServerRelease | null {

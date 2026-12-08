@@ -16,7 +16,7 @@ import { createNativeLifecycle } from "./native-lifecycle.ts";
 import { privateDirectory, readPrivate, writePrivate } from "./native-private.ts";
 import { runBridge } from "./self-hosted-bridge.ts";
 import { loopbackOrigin, parseRelease, type ServerRelease } from "./relay-protocol.ts";
-import { installRelease, serverRunning, type PackagedBuild } from "./self-hosted-update.ts";
+import { InstallBroken, installableOffer, installRelease, lockInstall, markRunning, serverRunning, verifyInstall } from "./self-hosted-update.ts";
 
 const PROFILE = "commander-foundations-v1";
 // The logical loopback origin seats are bound to. It never changes for a
@@ -27,7 +27,9 @@ const PAIRING_PATH = "/api/servers/pairing", RELAY_PATH = "/api/servers/relay";
 // scripts/server-release.mjs bundles this file as app/self-hosted-main.mjs
 // beside bin/mtg-server, bin/node and build.json.
 const packagedRoot = import.meta.url.endsWith(".mjs") ? fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/, "") : undefined;
-const packaged = packagedRoot ? JSON.parse(readFileSync(join(packagedRoot, "build.json"), "utf8")) as PackagedBuild & { identity: GameIdentity } : undefined;
+// Every file is hashed against build.json; the payload digest the site
+// qualifies is computed from those files, never taken from configuration.
+const packaged = packagedRoot ? (() => { try { return verifyInstall(packagedRoot); } catch (error) { fail(`${error instanceof Error ? error.message : error}. Download Multiverse Server again.`); } })() : undefined;
 // The exact build: the download's commit, or "source" from a checkout.
 const serverVersion = packaged ? packaged.build.slice(0, 12) : "source";
 
@@ -47,18 +49,31 @@ const data = resolve(values.data ?? join(process.env.XDG_DATA_HOME || join(homed
 privateDirectory(data);
 const pidFile = join(data, "server.pid"), updatePath = join(data, "update.json");
 if (command === "update") {
-  if (!packagedRoot) fail("This server runs from the repository: update it with git and rebuild.");
-  if (serverRunning(pidFile)) fail("Stop the running Multiverse Server first, then run update again.");
+  if (!packagedRoot || !packaged) fail("This server runs from the repository: update it with git and rebuild.");
+  // Install-level: no server may run from this install, whatever its --data.
+  let unlock: () => void;
+  try { unlock = lockInstall(packagedRoot); } catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+  process.once("exit", unlock);
   const release = existsSync(updatePath) ? parseRelease(JSON.parse(readPrivate(updatePath))) : null;
   if (!release) fail("No update is waiting. The server says Update required when the site needs one.");
-  if (release.build === packaged!.build) { rmSync(updatePath, { force: true }); fail("This is already the build the site asked for."); }
-  try { await installRelease(packagedRoot, data, release, AbortSignal.timeout(15 * 60_000), line => console.log(line)); }
-  catch (error) { fail(`Update failed; this build is unchanged. ${error instanceof Error ? error.message : ""}`); }
+  if (release.release <= packaged.release) { rmSync(updatePath, { force: true }); fail("The waiting update is not newer than this build; nothing to install."); }
+  let note: string | null;
+  try { note = await installRelease(packagedRoot, packaged, release, AbortSignal.timeout(15 * 60_000), line => console.log(line)); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    fail(error instanceof InstallBroken ? `Update failed partway. ${message}` : `Update failed; this build is unchanged. ${message}`);
+  }
   rmSync(updatePath, { force: true });
   console.log(`✓ Updated to ${release.build.slice(0, 12)}. Start it again: ${join(packagedRoot, "multiverse-server")}`);
+  if (note) console.log(`  ${note}`);
   process.exit(0);
 }
 if (serverRunning(pidFile)) fail(`Multiverse Server is already running from ${data}.`);
+if (packagedRoot) {
+  const unmark = markRunning(packagedRoot);
+  if (!unmark) fail("This install is being updated. Start it again when the update finishes.");
+  process.once("exit", unmark);
+}
 writePrivate(pidFile, String(process.pid));
 process.once("exit", () => { try { if (readFileSync(pidFile, "utf8") === String(process.pid)) rmSync(pidFile); } catch { /* already gone */ } });
 const configPath = join(data, "config.json");
@@ -135,19 +150,24 @@ const adapter = createNativeLifecycle({ executable, identity, directory: join(da
   ...(packagedRoot ? { botWorker: join(packagedRoot, "app", "native-bot-worker.mjs") } : {}),
   diagnostic: event => { if (event.source === "adapter" && !quietCauses.has(event.cause)) console.log(`Game ${event.game_id.slice(0, 8)}: ${event.stage} ${event.cause.replaceAll("_", " ")}`); } });
 let told = "";
-function update(release: ServerRelease | null) {
-  const offer = JSON.stringify(release);
-  if (offer === told) return;
-  told = offer;
+function update(required: boolean, release: ServerRelease | null) {
+  // Only an offer the site makes now is installable: one it no longer makes,
+  // or one not newer than this build, is forgotten.
+  const newer = installableOffer(required, release, packaged);
+  if (newer) writePrivate(updatePath, JSON.stringify(newer)); else rmSync(updatePath, { force: true });
+  const said = JSON.stringify([required, release]);
+  if (said === told) return;
+  told = said;
+  if (!required) return;
   console.log(`Update required: ${site.host} starts no games on this build.`);
   if (!packagedRoot) return console.log("  Pull the repository and rebuild the engine.");
   if (!release) return console.log("  No download is published for the build it needs yet.");
-  writePrivate(updatePath, offer);
+  if (!newer) return console.log(`  It offers ${release.build.slice(0, 12)}, which is not newer than this build; keeping this one.`);
   console.log(`  Stop this server, then run: ${join(packagedRoot, "multiverse-server")} update`);
 }
 const relay = new URL(RELAY_PATH, site); relay.protocol = site.protocol === "https:" ? "wss:" : "ws:";
 const outcome = await runBridge({
-  relay, key, adapter, human_origin: humanOrigin, server_version: serverVersion, platform, log: line => console.log(line),
+  relay, key, adapter, human_origin: humanOrigin, server_version: serverVersion, platform, log: line => console.log(line), payload_sha256: packaged?.payload_sha256 ?? null,
   revoked: async () => (await pairingState()) === null, update,
 }, stop.signal);
 if (outcome === "revoked") {

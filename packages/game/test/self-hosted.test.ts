@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { OWNER } from "../../deck-builder/test/actors.ts";
 import { currentServerRelease, gameApplication } from "../server/index.ts";
 import { runBridge } from "../server/self-hosted-bridge.ts";
 import { parseHello, parseRelease, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
-import { installRelease } from "../server/self-hosted-update.ts";
+import { installableOffer, installRelease, lockInstall, markRunning, payloadDigest, readArchive, verifyInstall, verifyPackage, type PackagedBuild } from "../server/self-hosted-update.ts";
 import type { GameIdentity, GameRecord, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
@@ -52,7 +52,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   process.env.DECKBUILDER_PUBLIC_ORIGIN = "http://127.0.0.1:8787";
   const app = createApp(db, { mode: "hosted", resolveUiActor: () => OWNER, application: gameApplication({
     browser_session_qualified: false, supervision_interval_ms: 40, operation_timeout_ms: 2_000,
-    self_hosted: { browser_session_qualified: () => site.qualified ?? true, release: site.release ?? null, limits },
+    self_hosted: { build_qualified: () => site.qualified ?? true, release: site.release ?? null, limits },
   }) });
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const address = app.server.address(); assert.ok(address && typeof address !== "string");
@@ -60,10 +60,10 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   app.startApplication();
   const relay = new URL("/api/servers/relay", base); relay.protocol = "ws:";
   const bridges = new Set<AbortController>();
-  const logs: string[] = [], updates: (ServerRelease | null)[] = [];
+  const logs: string[] = [], updates: [boolean, ServerRelease | null][] = [];
   function connect(bridgeKey = key, adapter = local) {
     const stop = new AbortController(); bridges.add(stop);
-    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), update: release => updates.push(release),
+    const done = runBridge({ relay, key: bridgeKey, adapter, human_origin: HUMAN, server_version: "0.1.0", platform: "Linux x64", log: line => logs.push(line), payload_sha256: null, update: (required, release) => updates.push([required, release]),
       revoked: async () => (await fetch(base + "/api/servers/pairing", { headers: { Authorization: `Bearer ${bridgeKey}` } })).status === 401 }, stop.signal);
     return { stop: () => { stop.abort(); return done; }, done };
   }
@@ -146,9 +146,9 @@ test("the relay refuses keys in URLs, browser origins and unknown keys; hello is
     assert.equal(await upgrade({ Authorization: `Bearer ${f.key}`, Origin: f.base }), 403);
     assert.equal(await upgrade({}, `/api/servers/relay?key=${f.key}`), 404);
     assert.equal(await upgrade({ Authorization: `Bearer ${f.key}` }), 101);
-    const hello = { type: "hello", version: 1, server_version: "0.1.0", platform: "Linux x64", identity, human_origin: HUMAN, lifecycle_qualified: true };
-    assert.ok(parseHello(hello));
-    for (const bad of [{ human_origin: "http://example.com:1" }, { human_origin: "http://localhost:8791" }, { version: 2 }, { identity: { ...identity, catalog_sha256: "x" } }, { lifecycle_qualified: "yes" }])
+    const hello = { type: "hello", version: 1, server_version: "0.1.0", platform: "Linux x64", identity, human_origin: HUMAN, lifecycle_qualified: true, payload_sha256: "e".repeat(64) };
+    assert.ok(parseHello(hello)); assert.ok(parseHello({ ...hello, payload_sha256: null }));
+    for (const bad of [{ human_origin: "http://example.com:1" }, { human_origin: "http://localhost:8791" }, { version: 2 }, { identity: { ...identity, catalog_sha256: "x" } }, { lifecycle_qualified: "yes" }, { payload_sha256: "E".repeat(64) }, { payload_sha256: undefined }])
       assert.equal(parseHello({ ...hello, ...bad }), null);
     const game = { id: "a".repeat(32), identity } as GameRecord;
     assert.equal(validRemoteSeat("{}", game, HUMAN), false);
@@ -312,22 +312,28 @@ test("a paused game whose server record is gone ends on the next sweep, even wit
   } finally { await f.close(); }
 });
 
-const RELEASE: ServerRelease = { build: "a".repeat(40), url: `https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-${"a".repeat(12)}/multiverse-server-linux-x64.tar.gz`, sha256: "c".repeat(64), bytes: 1000 };
+const RELEASE: ServerRelease = { build: "a".repeat(40), release: 2_000, url: `https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-${"a".repeat(12)}/multiverse-server-linux-x64.tar.gz`, sha256: "c".repeat(64), bytes: 1000 };
 
-test("a server on a build the site does not approve is told which download to install", async () => {
+test("after hello the site says whether this build needs the download, and the server keeps only a newer offer", async () => {
   for (const qualified of [false, true]) {
     const f = await fixture({}, { qualified, release: RELEASE });
     try {
       const bridge = f.connect();
       await f.online(f.server.id);
-      if (qualified) { await new Promise(r => setTimeout(r, 100)); assert.deepEqual(f.updates, []); }
-      else { await until(() => f.updates.length === 1, "update"); assert.deepEqual(f.updates, [RELEASE]); }
+      await until(() => f.updates.length === 1, "update");
+      assert.deepEqual(f.updates, [qualified ? [false, null] : [true, RELEASE]]);
       // The Servers page reads the same offer.
       const [row] = (await f.api("/api/games/servers").then(r => r.json()) as GameServersView).servers;
       assert.deepEqual([row!.status, row!.needed_version], qualified ? ["online", null] : ["update_required", "aaaaaaaaaaaa"]);
       await bridge.stop();
     } finally { await f.close(); }
   }
+  const running = { release: 1_000 } as PackagedBuild;
+  assert.deepEqual(installableOffer(true, RELEASE, running), RELEASE);
+  // No longer required (the site approved this build), none published, not
+  // newer (a rollback), or run from a checkout: nothing stays installable.
+  for (const [required, release, current] of [[false, RELEASE, running], [true, null, running], [true, RELEASE, { release: 2_000 }], [true, RELEASE, { release: 3_000 }], [true, RELEASE, undefined]] as const)
+    assert.equal(installableOffer(required, release, current as PackagedBuild | undefined), null);
 });
 
 test("a release offer names this repository's download for exactly its build", () => {
@@ -335,32 +341,84 @@ test("a release offer names this repository's download for exactly its build", (
   assert.doesNotThrow(currentServerRelease, "server/release.json is null or a release");
   assert.deepEqual(parseRelease({ ...RELEASE, extra: 1 }), RELEASE);
   for (const bad of [null, "x", { ...RELEASE, build: "A".repeat(40) }, { ...RELEASE, sha256: "c".repeat(63) }, { ...RELEASE, bytes: 0 }, { ...RELEASE, bytes: 1.5 },
-    { ...RELEASE, bytes: 2 ** 30 }, { ...RELEASE, url: RELEASE.url.replace("server-aaaaaaaaaaaa", "server-bbbbbbbbbbbb") },
+    { ...RELEASE, bytes: 2 ** 30 }, { ...RELEASE, release: 0 }, { ...RELEASE, release: undefined }, { ...RELEASE, url: RELEASE.url.replace("server-aaaaaaaaaaaa", "server-bbbbbbbbbbbb") },
     { ...RELEASE, url: RELEASE.url.replace("joCaldwell", "someone") }, { ...RELEASE, url: RELEASE.url.replace("https:", "http:") }])
     assert.equal(parseRelease(bad), null, JSON.stringify(bad));
 });
 
-test("an update installs only the download whose checksum the site gave, and keeps the install otherwise", async () => {
+const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+/** A download like scripts/server-release.mjs builds: ustar, with build.json
+ * listing every file. `tamper` edits the tree after build.json is written. */
+function pack(dir: string, name: string, build: string, release: number, marker: string, tamper?: (root: string) => void, tarArgs: string[] = []) {
+  const root = join(dir, name, "multiverse-server");
+  mkdirSync(join(root, "bin"), { recursive: true });
+  writeFileSync(join(root, "marker"), marker); writeFileSync(join(root, "bin/mtg-server"), `engine ${marker}`);
+  const files = ["bin/mtg-server", "marker"].map(path => ({ path, sha256: sha(readFileSync(join(root, path))) }));
+  writeFileSync(join(root, "build.json"), JSON.stringify({ build, release, identity, payload_sha256: payloadDigest(files), node: "26.11.1", files }));
+  tamper?.(root);
+  execFileSync("tar", ["--format=ustar", ...tarArgs, "-czf", join(dir, `${name}.tgz`), "-C", join(dir, name), "multiverse-server"]);
+  return readFileSync(join(dir, `${name}.tgz`));
+}
+
+test("an update installs only a newer download whose checksum the site gave and whose files match build.json", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mv-update-"));
   const build = "d".repeat(40);
-  mkdirSync(join(dir, "pack/multiverse-server"), { recursive: true });
-  writeFileSync(join(dir, "pack/multiverse-server/build.json"), JSON.stringify({ build }));
-  writeFileSync(join(dir, "pack/multiverse-server/marker"), "new");
-  execFileSync("tar", ["-czf", join(dir, "update.tgz"), "-C", join(dir, "pack"), "multiverse-server"]);
-  const bytes = readFileSync(join(dir, "update.tgz"));
-  const http = createServer((_req, res) => res.end(bytes));
+  const archives = new Map<string, Buffer>([
+    ["good", pack(dir, "good", build, 2_000, "new")],
+    ["link", pack(dir, "link", build, 2_000, "new", root => symlinkSync("/etc/passwd", join(root, "extra")))],
+    ["extra", pack(dir, "extra", build, 2_000, "new", root => writeFileSync(join(root, "extra"), "x"))],
+    ["edited", pack(dir, "edited", build, 2_000, "new", root => writeFileSync(join(root, "marker"), "evil"))],
+    ["dotdot", pack(dir, "dotdot", build, 2_000, "new", undefined, ["-P", "--transform", "s,^multiverse-server/marker,multiverse-server/../marker,"])],
+    ["gnu", pack(dir, "gnu", build, 2_000, "new", undefined, ["--format=gnu"])],
+  ]);
+  const http = createServer((req, res) => res.end(archives.get(req.url!.slice(1, -7))));
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   const address = http.address(); assert.ok(address && typeof address !== "string");
-  const root = join(dir, "multiverse-server"), data = join(dir, "data");
-  mkdirSync(root); mkdirSync(data); writeFileSync(join(root, "marker"), "old");
-  const release = { build, url: `http://127.0.0.1:${address.port}/x.tar.gz`, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
+  const offer = (name: string) => ({ build, release: 2_000, url: `http://127.0.0.1:${address.port}/${name}.tar.gz`, sha256: sha(archives.get(name)!), bytes: archives.get(name)!.length });
+  const old = pack(dir, "installed", "c".repeat(40), 1_000, "old");
+  const root = join(dir, "multiverse-server");
+  execFileSync("tar", ["-xzf", join(dir, "installed.tgz"), "-C", dir]);
+  assert.ok(old.length > 0);
+  const current = verifyInstall(root);
   try {
-    for (const wrong of [{ sha256: "0".repeat(64) }, { bytes: bytes.length - 1 }, { build: "e".repeat(40) }]) {
-      await assert.rejects(installRelease(root, data, { ...release, ...wrong }, AbortSignal.timeout(5_000), () => {}));
+    const good = offer("good");
+    for (const [wrong, why] of [[{ sha256: "0".repeat(64) }, /does not match/], [{ bytes: good.bytes - 1 }, /larger/], [{ build: "e".repeat(40) }, /different build/],
+      [{ release: 1_000 }, /not newer/], [offer("link"), /link or special/], [offer("extra"), /does not list/], [offer("edited"), /marker does not match/],
+      [offer("dotdot"), /unexpected path/], [offer("gnu"), /corrupt tar header|link or special/]] as const) {
+      await assert.rejects(installRelease(root, current, { ...good, ...wrong }, AbortSignal.timeout(5_000), () => {}), why);
       assert.equal(readFileSync(join(root, "marker"), "utf8"), "old");
     }
-    await installRelease(root, data, release, AbortSignal.timeout(5_000), () => {});
+    assert.equal(await installRelease(root, current, good, AbortSignal.timeout(5_000), () => {}), null);
     assert.equal(readFileSync(join(root, "marker"), "utf8"), "new");
-    assert.ok(!existsSync(join(data, "update.tar.gz")) && !existsSync(join(dir, ".multiverse-server-previous")) && !existsSync(join(dir, ".multiverse-server-dddddddddddd")));
+    assert.equal(verifyInstall(root).release, 2_000);
+    assert.ok(!existsSync(join(dir, ".multiverse-server-previous")) && !existsSync(join(dir, ".multiverse-server-dddddddddddd")));
+    // publish reads the same build.json from the archive's bytes.
+    assert.equal(verifyPackage(readArchive(archives.get("good")!)).build, build);
   } finally { http.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("updates and servers exclude each other per install, whatever their data directory", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mv-lock-"));
+  const root = join(dir, "multiverse-server");
+  mkdirSync(root);
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+  try {
+    const state = join(dir, ".multiverse-server-state");
+    // A server from this install (another --data) blocks an update.
+    const unmark = markRunning(root); assert.ok(unmark); unmark();
+    mkdirSync(join(state, "running"), { recursive: true }); writeFileSync(join(state, "running", String(other.pid)), String(other.pid));
+    assert.throws(() => lockInstall(root), /Stop the Multiverse Server/);
+    rmSync(join(state, "running", String(other.pid)));
+    // A dead server's mark is ignored; the lock then excludes a second update
+    // and a server start until it is released.
+    writeFileSync(join(state, "running", "999999999"), "999999999");
+    const unlock = lockInstall(root);
+    assert.ok(!existsSync(join(state, "running", "999999999")));
+    writeFileSync(join(state, "update.lock"), String(other.pid));
+    assert.throws(() => lockInstall(root), /Another update/);
+    assert.equal(markRunning(root), null);
+    writeFileSync(join(state, "update.lock"), String(process.pid)); unlock();
+    assert.ok(!existsSync(join(state, "update.lock")));
+    assert.ok(markRunning(root));
+  } finally { other.kill(); rmSync(dir, { recursive: true, force: true }); }
 });

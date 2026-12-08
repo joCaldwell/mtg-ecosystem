@@ -13,11 +13,14 @@ export interface BridgeOptions {
   human_origin: string;
   server_version: string;
   platform: string;
+  /** payloadDigest of the download this runs from; null from a checkout. */
+  payload_sha256: string | null;
   log(line: string): void;
   /** The site refused the key; returns true when it was removed for good. */
   revoked(): Promise<boolean>;
-  /** The site launches no game on this build; `release` is the one it needs. */
-  update?(release: ServerRelease | null): void;
+  /** After each hello: whether the site needs another build, and the
+   * download it offers then. */
+  update?(required: boolean, release: ServerRelease | null): void;
 }
 const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "completed", "shutdown", "owner_deleted"]);
 const gameId = (value: unknown) => typeof value === "object" && value !== null && typeof (value as GameStopTarget).id === "string" && /^[a-f0-9]{32}$/.test((value as GameStopTarget).id);
@@ -67,7 +70,8 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
     socket.addEventListener("open", () => {
       opened = true; connected(); quiet();
       send({ type: "hello", version: RELAY_VERSION, server_version: options.server_version, platform: options.platform,
-        identity: options.adapter.identity, human_origin: options.human_origin, lifecycle_qualified: options.adapter.lifecycle_qualified });
+        identity: options.adapter.identity, human_origin: options.human_origin, lifecycle_qualified: options.adapter.lifecycle_qualified,
+        payload_sha256: options.payload_sha256 });
       options.log("Connected.");
     });
     socket.addEventListener("message", event => {
@@ -76,7 +80,10 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
       try { message = JSON.parse(String(event.data)); } catch { return socket.close(CLOSE.protocol, "json"); }
       if (message.type === "ping") return send({ type: "pong" });
       if (message.type === "cancel" && typeof message.id === "number") return inflight.get(message.id)?.abort();
-      if (message.type === "update") return options.update?.(parseRelease((message as { release?: unknown }).release));
+      if (message.type === "update") {
+        const { required, release } = message as { required?: unknown; release?: unknown };
+        return options.update?.(required === true, required === true ? parseRelease(release) : null);
+      }
       if (message.type !== "request" || typeof message.id !== "number" || !OPERATIONS.includes(message.op as RelayOperation) || typeof message.args !== "object" || message.args === null) return socket.close(CLOSE.protocol, "request");
       const id = message.id, controller = new AbortController();
       inflight.set(id, controller);
