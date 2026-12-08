@@ -19,7 +19,7 @@ export function chooseHandle(db: Database, actor: Actor, handle: string) {
   const problem = handleProblem(handle);
   if (problem) throw new ServiceError(problem);
   try { db.prepare("UPDATE users SET handle=?,needs_handle=0 WHERE id=?").run(handle, actor.user_id); }
-  catch (e) { if (isUniqueViolation(e)) throw new ServiceError("That handle is already taken", 409); throw e; }
+  catch (e) { if (isUniqueViolation(e)) throw new ServiceError("That handle is already taken.", 409); throw e; }
   return accountInfo(db, actor);
 }
 export function createInvite(db: Database, actor: Actor) {

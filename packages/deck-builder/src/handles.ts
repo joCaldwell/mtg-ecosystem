@@ -47,8 +47,8 @@ export function containsSlur(text: string): boolean {
 
 /** Why a chosen handle is refused, in plain words; null when it is fine. */
 export function handleProblem(handle: string): string | null {
-  if (!/^[a-z0-9_-]{3,24}$/.test(handle)) return "Use 3–24 lowercase letters, digits, underscores or hyphens";
-  if (reservedHandle(handle)) return "That handle is reserved. Choose another";
-  if (containsSlur(handle)) return "That handle isn't allowed here. Choose another";
+  if (!/^[a-z0-9_-]{3,24}$/.test(handle)) return "Use 3–24 lowercase letters, digits, underscores or hyphens.";
+  if (reservedHandle(handle)) return "That handle is reserved. Choose another.";
+  if (containsSlur(handle)) return "That handle isn't allowed here. Choose another.";
   return null;
 }
