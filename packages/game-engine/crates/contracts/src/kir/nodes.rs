@@ -860,12 +860,9 @@ impl Node {
                 _ => return None,
             },
             Verb::RestrictCombat {
-                affects:
-                    CombatProhibitionScope::Target {
-                        target: Ref::Target { slot },
-                    },
+                affects: CombatProhibitionScope::Target { target },
                 ..
-            } => *slot,
+            } => one(target)?,
             Verb::InstallRule {
                 rule:
                     InstallableRule::Activation(ActivationProhibition {

@@ -190,6 +190,7 @@ fn variable_batch(
             | ast::Effect::Become(_)
             | ast::Effect::ModifyCharacteristics(_)
             | ast::Effect::GainControl(_)
+            | ast::Effect::Cant(_)
     );
     if !(simultaneous || lasting) {
         return Ok(None);
@@ -261,8 +262,14 @@ fn over_occurrence(leaf: Instruction) -> Option<Instruction> {
         },
         _ => return None,
     };
-    let Verb::Continuous { what, .. } = verb else {
-        return None;
+    // CR 611.2c: a combat restriction restricts each member alone.
+    let what = match verb {
+        Verb::Continuous { what, .. }
+        | Verb::RestrictCombat {
+            affects: kir::CombatProhibitionScope::Target { target: what },
+            ..
+        } => what,
+        _ => return None,
     };
     if *what != SetExpr::target(0) {
         return None;

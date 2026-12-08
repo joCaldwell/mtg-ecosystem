@@ -20,7 +20,7 @@ export function TabletScroll() {
 /** Below 1100 px: the menu bar and its navigation drawer. */
 export function TabletBar({ route }: { route: Route }) {
   const { waiting } = useInbox();
-  const names: Record<Route["page"], string> = { home: "Home", play: "New game", "live-game": "Play", decks: "My decks", browse: "Browse", deck: "Deck details", playtest: "Playtest", inbox: "Inbox", memories: "Memories", activity: "Activity", settings: "Settings", moderation: "Reports", design: "Design reference", privacy: "Privacy", terms: "Terms", shared: "Shared deck", user: "Profile", "server-connect": "Connect a server", servers: "Servers", missing: "Page not found" };
+  const names: Record<Route["page"], string> = { home: "Home", play: "New game", "live-game": "Play", decks: "My decks", browse: "Browse", deck: "Deck details", playtest: "Playtest", inbox: "Inbox", memories: "Memories", activity: "Activity", settings: "Settings", moderation: "Reports", design: "Design reference", privacy: "Privacy", terms: "Terms", shared: "Shared deck", user: "Profile", "server-connect": "Connect a server", servers: "Servers", playgroups: "Playgroups", playgroup: "Playgroup", join: "Join a playgroup", missing: "Page not found" };
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [route]);
   // Unmounted when the window widens past the panel breakpoint, so the
