@@ -37,6 +37,11 @@ const GOBLIN_PILEDRIVER: &str = record!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9");
 /// "Counter target blue spell."
 const GAINSAY: &str = record!("5115eb6b-efae-4561-912a-f7909cc75775");
 const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+/// "{1}{U}: Target spell or permanent becomes the color of your choice until
+/// end of turn."
+const BLIND_SEER: &str = record!("f905b72d-734a-44e8-b118-c8de889994a9");
+/// "{1}: Target spell or permanent becomes white until end of turn."
+const EIGHT_AND_A_HALF_TAILS: &str = record!("01c8d29f-4924-4d55-80bc-0c0c06bcb733");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
@@ -515,5 +520,94 @@ fn a_spell_keeps_a_colour_change() {
         assert!(g.state.rules.stack.is_empty());
         assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: P0 }));
         assert_eq!(g.zone(piledriver), Some(Zone::Battlefield));
+    }
+}
+
+/// CR 602.2b, 601.2c: an activated ability targets a spell or a permanent
+/// as a spell does.
+#[test]
+fn an_activated_ability_targets_a_spell_or_permanent() {
+    let setup = board(&[BLIND_SEER, EIGHT_AND_A_HALF_TAILS, CRIMSON_ACOLYTE])
+        .permanent_or_hand("Blind Seer", 0, 0, false)
+        .permanent_or_hand("Eight-and-a-Half-Tails", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .permanent_or_hand("Crimson Acolyte", 1, 1, false);
+    let setup = lands(setup, 0, &["Island", "Forest", "Forest", "Plains"]);
+    let open = game(setup);
+    let colors = |g: &Game, card: u32| g.characteristics(Driver::object(g, card)).unwrap().colors;
+
+    // (row, source card, ability, target a spell, payment, chosen colour, colour)
+    for (name, source, index, spell, payment, chosen, color) in [
+        (
+            "Blind Seer, spell",
+            0,
+            0,
+            true,
+            &[4, 7][..],
+            Some(Color::B),
+            Color::B,
+        ),
+        (
+            "Blind Seer, permanent",
+            0,
+            0,
+            false,
+            &[4, 7][..],
+            Some(Color::B),
+            Color::B,
+        ),
+        (
+            "Eight-and-a-Half-Tails, spell",
+            1,
+            1,
+            true,
+            &[7][..],
+            None,
+            Color::W,
+        ),
+        (
+            "Eight-and-a-Half-Tails, permanent",
+            1,
+            1,
+            false,
+            &[7][..],
+            None,
+            Color::W,
+        ),
+    ] {
+        let mut g = open.fork();
+        let (target, candidate) = if spell {
+            Driver::cast(&mut g, CardId(2));
+            Driver::pay(&mut g, &[5, 6]);
+            (2, Candidate::Stack { stack: top(&g) })
+        } else {
+            let object = Driver::object(&g, 3);
+            (3, Candidate::Object { object })
+        };
+        let object = Driver::object(&g, source);
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Printed { index },
+            },
+        );
+        let request = Driver::request(&mut g, 1);
+        assert!(matches!(request.reason, Reason::Targets { .. }), "{name}");
+        pick(&mut g, &request, candidate);
+        Driver::pay(&mut g, payment);
+        let request = resolve_top(&mut g, 1);
+        if let Some(color) = chosen {
+            pick(&mut g, &request, Candidate::Color { color });
+        }
+        assert_eq!(
+            Driver::request(&mut g, 1).reason,
+            Reason::Priority,
+            "{name}"
+        );
+        assert_eq!(colors(&g, target), [color], "{name}");
+        if spell && chosen.is_some() {
+            assert_recoverable((&g).into());
+        }
     }
 }

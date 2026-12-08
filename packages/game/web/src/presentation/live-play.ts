@@ -293,6 +293,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(' · ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
+    entry.cant_be_countered ? "Can't be countered" : null,
     targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
     entry.cast_complete ? null : 'Being cast',
   ].filter((fact): fact is string => fact !== null);
