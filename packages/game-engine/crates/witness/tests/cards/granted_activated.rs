@@ -37,6 +37,25 @@ const ARCHERY_TRAINING: &str =
 /// "All Forests are 1/1 creatures that are still lands."
 const LIVING_LANDS: &str =
     include_str!("../../../../tests/fixtures/cards/8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d.json");
+/// "Whenever an Equipment you control enters, you may draw a card. /
+/// Metalcraft — Equipment you control have equip {0} as long as you
+/// control three or more artifacts."
+const PURESTEEL_PALADIN: &str =
+    include_str!("../../../../tests/fixtures/cards/74a62c7b-4753-4af2-b7a1-9a4ae8988801.json");
+/// "Vehicles you control have crew 2. / At the beginning of combat on your
+/// turn, target artifact creature you control gains lifelink and vigilance
+/// until end of turn."
+const KOTORI: &str =
+    include_str!("../../../../tests/fixtures/cards/0659a5b0-9807-4e4c-8af3-b6e233051ad6.json");
+/// "Equipped creature has flying and ward {4}. / Equip {1}"
+const WINGED_BOOTS: &str =
+    include_str!("../../../../tests/fixtures/cards/a178a789-1f5f-46ca-a90b-574bd236a671.json");
+/// "Flying"
+const ORNITHOPTER: &str =
+    include_str!("../../../../tests/fixtures/cards/a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba.json");
+/// "Crew 2" Vehicle.
+const SKYBOX_FERRY: &str =
+    include_str!("../../../../tests/fixtures/cards/09726c3d-f700-4bf4-a9e7-326fe41b0a4a.json");
 /// "Destroy target artifact or enchantment."
 const DISENCHANT: &str =
     include_str!("../../../../tests/fixtures/cards/a7e97fa9-4b72-4548-b854-5be5f18a6f1a.json");
@@ -61,6 +80,11 @@ fn catalog() -> Catalog {
             ARCHERY_TRAINING,
             LIVING_LANDS,
             DISENCHANT,
+            PURESTEEL_PALADIN,
+            KOTORI,
+            WINGED_BOOTS,
+            ORNITHOPTER,
+            SKYBOX_FERRY,
         ]
         .map(lowered),
     );
@@ -407,4 +431,75 @@ fn archery_training_shot(disenchant: bool) {
 #[test]
 fn archery_training_counts_the_departed_auras_last_known_arrows() {
     archery_training_shot(true);
+}
+
+/// CR 113.10, 602.2a, 113.7a: a keyword with a cost that a static grants
+/// is the activated ability its rule defines (equip CR 702.6a, crew
+/// 702.122a), read as the activation is announced. Puresteel Paladin's
+/// Winged Boots have equip {0} only while seat 0 controls three artifacts;
+/// the equip on the stack still attaches after Disenchant drops the count
+/// to two. Kotori's Ferry has crew 2: tapping Grizzly Bears pays it, and
+/// the crew on the stack still animates the Ferry after Kotori dies.
+#[test]
+fn granted_equip_and_crew_resolve_once_announced() {
+    let mut g = game(&[
+        ("Puresteel Paladin", 0, false),
+        ("Winged Boots", 0, false),
+        ("Ornithopter", 0, false),
+        ("Sol Ring", 0, false),
+        ("Disenchant", 0, true),
+        ("Plains", 0, false),
+        ("Plains", 0, false),
+    ]);
+    let (boots, thopter, ring) = (
+        Driver::object(&g, 1),
+        Driver::object(&g, 2),
+        Driver::object(&g, 3),
+    );
+    let equip = activate(boots, grant_of(&g, 0));
+    assert_eq!(offered(&mut g), vec![equip.clone()]);
+    Driver::action(&mut g, equip.clone());
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![thopter])).unwrap();
+    Driver::cast(&mut g, CardId(4));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![ring])).unwrap();
+    Driver::pay(&mut g, &[5, 6]);
+    assert_eq!(g.state.rules.stack.len(), 2);
+    checked(&g);
+    settle_on(&mut g, None);
+    assert!(g.current(ring).is_err());
+    assert_eq!(g.current(boots).unwrap().attached_to, Some(AttachmentHost::Object(thopter)));
+    assert!(offered(&mut g).is_empty());
+
+    let mut g = game(&[
+        ("Kotori, Pilot Prodigy", 0, false),
+        ("Skybox Ferry", 0, false),
+        ("Grizzly Bears", 0, false),
+        ("Murder", 0, true),
+        ("Swamp", 0, false),
+        ("Swamp", 0, false),
+        ("Swamp", 0, false),
+    ]);
+    let (kotori, ferry, bears) = (
+        Driver::object(&g, 0),
+        Driver::object(&g, 1),
+        Driver::object(&g, 2),
+    );
+    let crew = activate(ferry, grant_of(&g, 0));
+    assert_eq!(offered(&mut g), vec![crew.clone()]);
+    Driver::action(&mut g, crew);
+    Driver::pick_object(&mut g, bears);
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, Answer::Pick { picks: vec![vec![]] })
+        .unwrap();
+    assert!(g.current(bears).unwrap().tapped);
+    Driver::cast(&mut g, CardId(3));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![kotori])).unwrap();
+    Driver::pay(&mut g, &[4, 5, 6]);
+    settle_on(&mut g, None);
+    assert!(g.current(kotori).is_err());
+    let c = g.characteristics(ferry).unwrap();
+    assert!(c.has_type(CardKind::Artifact) && c.has_type(CardKind::Creature));
 }
