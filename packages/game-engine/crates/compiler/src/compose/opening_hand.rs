@@ -32,6 +32,47 @@ pub(super) fn begin(
     Ok(OpeningHandAction::BeginOnBattlefield)
 }
 
+/// CR 103.6b: "You may reveal this card from your opening hand. If you do,
+/// [delayed trigger]." The one "if you do" sentence creates the delayed
+/// trigger the revealer controls; its "first" turn is the game's first.
+pub(super) fn reveal(
+    reveal: &ast::StaticEffectReveal,
+    block: u32,
+    definition: &Definition,
+) -> Result<OpeningHandAction, Failure> {
+    let ast::StaticEffectReveal {
+        r#static: ast::LitOpeningHandAction::OpeningHandAction,
+        what: _,
+        who,
+        effects,
+    } = reveal;
+    if !matches!(**who, ast::PlayerRef::You(_)) {
+        return Err(refuse("who"));
+    }
+    if definition.opening_hand_action.is_some() {
+        return Err(refuse("second-action"));
+    }
+    let [sentence] = effects.as_slice() else {
+        return Err(refuse("reveal-effects"));
+    };
+    let Some(step @ ast::Effect::CreateDelayedTrigger(effect)) =
+        resolution_triggers::sole_step(sentence)
+    else {
+        return Err(refuse("reveal-effects"));
+    };
+    if step
+        .first_unread_field(&["trigger", "effects", "occurrence", "nextOnly", "targets"])
+        .is_some()
+    {
+        return Err(refuse("reveal-effects"));
+    }
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program
+        .instructions
+        .push(resolution_triggers::opening_hand(effect, block)?);
+    Ok(OpeningHandAction::Reveal { program })
+}
+
 /// CR 614.12: an entry that asks its controller a choice cannot be answered
 /// before the first turn. Checked once every block lowered.
 pub(super) fn entry_admitted(definition: &Definition) -> Result<(), Failure> {

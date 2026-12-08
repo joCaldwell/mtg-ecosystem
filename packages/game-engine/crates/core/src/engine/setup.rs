@@ -250,6 +250,11 @@ pub enum SetupOutcome {
         take: bool,
         mulligans_taken: u8,
     },
+    /// CR 103.6b: the player revealed this card from their opening hand.
+    Revealed {
+        player: PlayerId,
+        object: ObjectId,
+    },
     /// CR 103.6: the player is done taking opening-hand actions.
     OpeningActionsDone {
         player: PlayerId,
@@ -360,7 +365,7 @@ fn setup_automatic(txn: &RulesTxn) -> bool {
     }
 }
 /// CR 103.6: the cards in `player`'s hand whose opening-hand action they may
-/// still take.
+/// still take. A revealed card stays in hand, revealed once (CR 103.6b).
 fn opening_action_cards(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
     if !txn.is_live(player) {
         return vec![];
@@ -370,6 +375,7 @@ fn opening_action_cards(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
         .filter(|object| {
             txn.definition(object.card)
                 .is_ok_and(|definition| definition.opening_hand_action.is_some())
+                && !txn.opening_hand_revealed(*object)
         })
         .collect()
 }
@@ -866,6 +872,15 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
                         bottom: vec![],
                     }
                 }
+                // CR 103.6b: the card stays in hand, revealed, and its
+                // delayed trigger waits for the first turn.
+                Some(OpeningHandAction::Reveal { .. }) => {
+                    txn.reveal_opening_hand_card(*player, *object)?;
+                    SetupOutcome::Revealed {
+                        player: *player,
+                        object: *object,
+                    }
+                }
                 None => return Err("invalid opening-hand action".into()),
             }
         }
@@ -887,6 +902,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             }
             txn.rules_mut().active = Some(player);
             txn.rules_mut().turn_owner = player;
+            txn.stamp_opening_hand_turn_owner(player);
             txn.rules_mut().priority = player;
             txn.rules_mut().turn.step = TurnStep::Untap;
             txn.rules_mut().frame = Frame::EnterStep;

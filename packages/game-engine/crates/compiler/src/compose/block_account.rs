@@ -1080,6 +1080,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::PlayPermission(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)
+            | S::Reveal(_)
             | S::RedirectDamage(_)
             | S::Prohibit(_)
             | S::Replacement(_)
@@ -1344,8 +1345,11 @@ enum Relation {
     Unrelated,
 }
 
-fn relation(field: &str, word: &str) -> Relation {
+/// `opening_hand`: the block is an opening-hand reveal, whose delayed
+/// trigger may name the game's first turn (CR 103.6b).
+fn relation(field: &str, word: &str, opening_hand: bool) -> Relation {
     match (field, word) {
+        ("turn", "first") if opening_hand => Relation::Unrelated,
         ("control" | "controller" | "own", "you")
         | ("during" | "owner" | "turn" | "whose", "your") => Relation::Controller,
         ("owner", "its-owner") => Relation::ZoneOwner,
@@ -1553,6 +1557,8 @@ struct Walker<'a> {
     introduced: Vec<String>,
     /// A cost moved the source.
     source_moved: bool,
+    /// The block is an opening-hand reveal (CR 103.6b).
+    opening_hand: bool,
     mentioned: bool,
     /// The trigger's subject is the source itself (CR 603.2).
     source_event: bool,
@@ -2000,6 +2006,8 @@ fn refs(
         hidden: vec![],
         introduced: vec![],
         source_moved: false,
+        opening_hand: matches!(typed, ast::Ability::Static(block)
+            if matches!(*block.effect, ast::StaticEffect::Reveal(_))),
         mentioned: false,
         source_event: false,
         refined: vec![],
@@ -2662,7 +2670,7 @@ impl<'a> Walker<'a> {
         }) {
             return Ok(());
         }
-        match relation(field, word) {
+        match relation(field, word, self.opening_hand) {
             Relation::Controller => {
                 let you = controller(you);
                 self.refer(path.to_owned(), you);
@@ -3727,8 +3735,10 @@ impl<'a> Walker<'a> {
                         you
                     };
                     self.word(at.as_str(), key.as_str(), value, you)?;
-                    if matches!(relation(key, value), Relation::MovedOwner)
-                        && field != Some(key.as_str())
+                    if matches!(
+                        relation(key, value, self.opening_hand),
+                        Relation::MovedOwner
+                    ) && field != Some(key.as_str())
                         && tree.word(index, key) == Some(value)
                     {
                         owners.push(key.as_str());

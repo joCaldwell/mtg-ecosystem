@@ -59,6 +59,16 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   assert.equal(panel.turns[0]!.summary, 'Kept 6 · 2 mulligans');
   assert.equal(panel.totals.label, 'Game');
 });
+
+test('a card revealed from an opening hand is logged for its owner by Oracle identity', () => {
+  const setup = (known: [number, string][]) => view({
+    known_searched_hand: known,
+    setup: { round: 0, phase: 'opening_actions', players: [{ player: 0, kept: true, mulligans_taken: 0 }, { player: 1, kept: true, mulligans_taken: 0 }] } as unknown as NonNullable<View['setup']>,
+  });
+  const log = read(setup([]), setup([[1, 'bear']]), setup([[1, 'bear'], [1, 'relic'], [0, 'bear']]), view({ turn: 1, step: 'upkeep', known_searched_hand: [[1, 'bear'], [1, 'relic'], [0, 'bear']] }));
+  assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Revealed [Bear]', 'Seat 2: Revealed [Relic]', 'You: Revealed [Bear]']);
+});
+
 test('your draws name their cards; another player\'s draws are a count, never a card', () => {
   const a = view({ step: 'upkeep', players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 3, library_count: 50 })] });
   const b = view({ objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1, library_count: 79 }), seat(1, { hand_count: 3, library_count: 50 })] });

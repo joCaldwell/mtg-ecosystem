@@ -2192,6 +2192,9 @@ impl FaceDownCast {
 pub enum OpeningHandAction {
     /// CR 103.6a: the owner puts the card onto the battlefield.
     BeginOnBattlefield,
+    /// CR 103.6b, 701.20a: the owner reveals the card from their hand, and
+    /// `program` creates the printed delayed trigger, which they control.
+    Reveal { program: SpellProgram },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -2690,8 +2693,11 @@ impl Definition {
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
         }
-        if self.opening_hand_action.is_some() {
+        if let Some(action) = &self.opening_hand_action {
             set.insert(Capability::OpeningHandActionV1);
+            if let OpeningHandAction::Reveal { program } = action {
+                add_program_requirements(&mut set, program);
+            }
         }
         if let Some(back) = &self.back_face {
             set.insert(match self.layout {

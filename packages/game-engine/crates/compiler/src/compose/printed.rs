@@ -363,6 +363,12 @@ impl Carriers {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 103.6b: "You may reveal this card from your opening hand.
+            // If you do, ..." prints the action's choice and its "if you do".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Reveal(_)) = node {
+                clauses.push((format!("{path}/static"), PrintedClause::May));
+                clauses.push((format!("{path}/effects"), PrintedClause::Condition));
+            }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
             // window on each prohibition of the group. It is printed once,
