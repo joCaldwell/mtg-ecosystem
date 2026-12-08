@@ -29,8 +29,8 @@
 use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
-    Change, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, Layer, Scope,
-    SpellAbilityGrant, StaticRule, SubtypeFamily, SubtypeOp,
+    Change, ChangeOp, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
+    Layer, Scope, SpellAbilityGrant, StaticRule, SubtypeFamily,
 };
 
 /// One battlefield static ability of one incarnation.
@@ -321,7 +321,7 @@ fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
         matches!(
             c,
             Change::Subtypes {
-                op: SubtypeOp::Set,
+                op: ChangeOp::Set,
                 family: SubtypeFamily::Land,
                 ..
             }

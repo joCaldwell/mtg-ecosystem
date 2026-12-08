@@ -93,8 +93,9 @@ fn fixed_resolved_change(change: &Change) -> Result<Option<ResolvedChange>, Stri
         Change::RemoveAllAbilities { except_own_grants } => ResolvedChange::RemoveAllAbilities {
             except_own_grants: *except_own_grants,
         },
-        Change::SetColors { colors } => match colors.listed() {
-            Some(colors) => ResolvedChange::SetColors {
+        Change::Colors { op, colors } => match colors.listed() {
+            Some(colors) => ResolvedChange::Colors {
+                op: *op,
                 colors: colors.to_vec(),
             },
             // CR 608.2d: read only by `nested_continuous_kind`.

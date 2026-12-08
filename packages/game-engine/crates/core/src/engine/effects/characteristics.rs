@@ -216,7 +216,7 @@ fn color_layer_with_sources<'txn>(
     let statics = txn.static_changes_by_source(object, Layer::Color, sources)?;
     let mut colors = vec![];
     for (time, source, change, _) in statics {
-        let Change::SetColors { colors: value } = change else {
+        let Change::Colors { op, colors: value } = change else {
             continue;
         };
         let set = match value {
@@ -232,20 +232,58 @@ fn color_layer_with_sources<'txn>(
                 return Err("chosen colors in a static".into());
             }
         };
-        colors.push(((time, Some(txn.source_rank(source))), set));
+        colors.push(((time, Some(txn.source_rank(source))), *op, set));
     }
     let resolved = txn
         .resolved_changes(object)
         .filter_map(|(time, change)| match change {
-            ResolvedChange::SetColors { colors } => Some(((time, None), colors.as_slice())),
+            ResolvedChange::Colors { op, colors } => Some(((time, None), *op, colors.as_slice())),
             _ => None,
         });
     // CR 613.8a: static color scopes cannot read colors, and a
-    // resolved setter always affects its captured objects.
-    if let Some(colors) = latest_setter(colors.into_iter().chain(resolved))? {
-        facts.to_mut().colors = colors.to_vec();
+    // resolved change always affects its captured objects.
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved))? {
+        facts.to_mut().colors = colors;
     }
     Ok(facts)
+}
+
+/// CR 105.3, 613.7: layer-5 changes in timestamp order (resolved effects
+/// after statics with the same timestamp, CR 613.7n; statics of different
+/// controllers in APNAP order, CR 613.7m). A set replaces the colors, an add
+/// joins them. A same-place pair that doesn't commute (two different sets, or
+/// a set and an add) needs an order the rules leave to a choice.
+fn fold_colors<'a>(
+    base: &[mtg_contracts::Color],
+    changes: impl Iterator<Item = (Stamp, ChangeOp, &'a [mtg_contracts::Color])>,
+) -> Result<Option<Vec<mtg_contracts::Color>>, String> {
+    let mut all: Vec<_> = changes
+        .map(|((time, rank), op, set)| ((time, rank.unwrap_or(u8::MAX)), op, set))
+        .collect();
+    if all.is_empty() {
+        return Ok(None);
+    }
+    all.sort_by_key(|(place, ..)| *place);
+    if all.windows(2).any(|pair| {
+        let ((left, lop, lset), (right, rop, rset)) = (&pair[0], &pair[1]);
+        left == right
+            && !(*lop == ChangeOp::Add && *rop == ChangeOp::Add)
+            && (lop, lset) != (rop, rset)
+    }) {
+        return Err("simultaneous continuous setters require timestamp order".into());
+    }
+    let mut colors = base.to_vec();
+    for (_, op, set) in all {
+        match op {
+            ChangeOp::Set => colors = set.to_vec(),
+            ChangeOp::Add => {
+                colors.extend_from_slice(set);
+                colors.sort();
+                colors.dedup();
+            }
+        }
+    }
+    Ok(Some(colors))
 }
 
 fn characteristic_power_toughness(

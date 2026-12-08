@@ -14,7 +14,9 @@
 //! colors as the effect is applied (CR 105.4, 608.2d); the object becomes
 //! exactly those colors.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, ColorsValue, StaticEffect, Tiers, ValueKind, definition_tiers};
+use mtg_contracts::kir::{
+    Change, ChangeOp, ColorsValue, StaticEffect, Tiers, ValueKind, definition_tiers,
+};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -520,7 +522,7 @@ fn a_source_chosen_colour_needs_its_entry_choice_and_a_static() {
     let sets_chosen = |d: &mtg_contracts::Definition| {
         d.static_abilities.iter().any(|a| {
             matches!(&a.effect, StaticEffect::Continuous { changes, .. }
-                if changes == &[Change::SetColors { colors: ColorsValue::SourceChosen {} }])
+                if changes == &[Change::Colors { op: ChangeOp::Set, colors: ColorsValue::SourceChosen {} }])
         })
     };
     assert!(sets_chosen(&sky));

@@ -2663,9 +2663,6 @@ fn modify(
             }
             M::Colors(m) => {
                 plain!(m);
-                if m.operation != ast::TypeChangeChosenSubtypeOperation::Set {
-                    return Err(gap("modifier:color-operation"));
-                }
                 let colors = match &*m.colors {
                     ast::StaticModifierColorsColors::Array(colors) => kir::ColorsValue::Listed {
                         colors: colors.iter().map(color).collect(),
@@ -2681,7 +2678,10 @@ fn modify(
                         return Err(gap("modifier:chosen-color:which"));
                     }
                 };
-                Change::SetColors { colors }
+                Change::Colors {
+                    op: super::verbs::change_op(m.operation),
+                    colors,
+                }
             }
             M::Types(m) if every_creature_type(&m.change) => {
                 plain!(m);
@@ -2728,7 +2728,7 @@ fn modify(
                     // CR 205.1b, 305.6: "in addition to its other [land]
                     // types" adds subtypes of one family.
                     changes.push(Change::Subtypes {
-                        op: kir::SubtypeOp::Add,
+                        op: kir::ChangeOp::Add,
                         family: match item.family {
                             ast::SubtypeFamily::Creature => kir::SubtypeFamily::Creature,
                             ast::SubtypeFamily::Land => kir::SubtypeFamily::Land,
@@ -2907,12 +2907,12 @@ fn type_replacement(change: &ast::TypeChange) -> Result<Option<Vec<Change>>, Fai
         };
         out.push(match (item.family, item.operation) {
             (ast::SubtypeFamily::Creature, Op::Set) => Change::Subtypes {
-                op: kir::SubtypeOp::Set,
+                op: kir::ChangeOp::Set,
                 family: kir::SubtypeFamily::Creature,
                 subtypes: names.clone(),
             },
             (ast::SubtypeFamily::Land, Op::Set) => Change::Subtypes {
-                op: kir::SubtypeOp::Set,
+                op: kir::ChangeOp::Set,
                 family: kir::SubtypeFamily::Land,
                 subtypes: names.clone(),
             },

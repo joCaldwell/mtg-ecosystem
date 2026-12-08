@@ -534,7 +534,7 @@ fn static_interference(
                     },
                     Change::RemoveAllAbilities { .. }
                     | Change::Subtypes { .. }
-                    | Change::SetColors { .. }
+                    | Change::Colors { .. }
                     | Change::AddTypes { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
@@ -636,7 +636,7 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::Subtypes { .. }
         | ResolvedChange::AddTypes { .. }
         | ResolvedChange::AllCreatureTypes
-        | ResolvedChange::SetColors { .. }
+        | ResolvedChange::Colors { .. }
         | ResolvedChange::Controller { .. } => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
         ResolvedChange::AddKeywords { .. } => true,

@@ -772,11 +772,12 @@ fn valid_resolved_changes(
                         }
                 }
                 (
-                    Change::SetColors {
+                    Change::Colors {
+                        op,
                         colors: ColorsValue::Chosen { var },
                     },
-                    ResolvedChange::SetColors { colors },
-                ) => color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                    ResolvedChange::Colors { op: saved, colors },
+                ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
                 (change, saved) => {

@@ -1457,7 +1457,7 @@ fn type_replacement(change: &Change) -> bool {
         Change::SetCardTypes { .. }
             | Change::RemoveCardTypes { .. }
             | Change::Subtypes {
-                op: SubtypeOp::Set,
+                op: ChangeOp::Set,
                 ..
             }
     )
@@ -1640,7 +1640,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                         c,
                         Change::RemoveAllAbilities { .. }
                             | Change::Subtypes {
-                                op: SubtypeOp::Set,
+                                op: ChangeOp::Set,
                                 family: SubtypeFamily::Land,
                                 ..
                             }
@@ -1654,7 +1654,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                         || (matches!(
                             c,
                             Change::Subtypes {
-                                op: SubtypeOp::Set,
+                                op: ChangeOp::Set,
                                 family: SubtypeFamily::Land,
                                 ..
                             }
@@ -1932,7 +1932,7 @@ impl crate::StaticAbility {
                             matches!(
                                 change,
                                 Change::Subtypes {
-                                    op: SubtypeOp::Add,
+                                    op: ChangeOp::Add,
                                     family: SubtypeFamily::Creature,
                                     ..
                                 }
@@ -1987,9 +1987,9 @@ impl crate::StaticAbility {
                                 change,
                                 Change::AddTypes { .. }
                                     | Change::AllCreatureTypes
-                                    | Change::SetColors { .. }
+                                    | Change::Colors { .. }
                                     | Change::Subtypes {
-                                        op: SubtypeOp::Add,
+                                        op: ChangeOp::Add,
                                         ..
                                     }
                             )
@@ -2121,7 +2121,7 @@ impl crate::StaticAbility {
                                 && changes.len() == 1
                         }
                         Change::Subtypes {
-                            op: SubtypeOp::Set,
+                            op: ChangeOp::Set,
                             family: SubtypeFamily::Creature,
                             subtypes,
                         } => {
@@ -2135,7 +2135,7 @@ impl crate::StaticAbility {
                                     }))
                         }
                         Change::Subtypes {
-                            op: SubtypeOp::Set,
+                            op: ChangeOp::Set,
                             family: SubtypeFamily::Land,
                             subtypes,
                         } => {
@@ -2147,7 +2147,7 @@ impl crate::StaticAbility {
                                             if kinds.contains(&CardKind::Land))
                                     }))
                         }
-                        Change::SetColors { colors } => match colors {
+                        Change::Colors { colors, .. } => match colors {
                             ColorsValue::Listed { colors } => {
                                 colors.iter().all(|color| *color != Color::C)
                             }
@@ -2157,7 +2157,7 @@ impl crate::StaticAbility {
                             ColorsValue::Chosen { .. } => false,
                         },
                         Change::Subtypes {
-                            op: SubtypeOp::Add,
+                            op: ChangeOp::Add,
                             family: SubtypeFamily::Creature,
                             subtypes,
                         } => {
@@ -2174,7 +2174,7 @@ impl crate::StaticAbility {
                         // land types" on lands; a basic land type brings its
                         // intrinsic mana ability.
                         Change::Subtypes {
-                            op: SubtypeOp::Add,
+                            op: ChangeOp::Add,
                             family: SubtypeFamily::Land,
                             subtypes,
                         } => {
