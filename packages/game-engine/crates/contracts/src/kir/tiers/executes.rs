@@ -65,7 +65,7 @@ fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => (Route::Object, ANY),
         TargetDomain::Stack { .. } => (Route::Stack, ANY),
-        TargetDomain::StackOrBattlefield => (Route::StackOrBattlefield, SPELL | TRIGGERED),
+        TargetDomain::StackOrBattlefield => (Route::StackOrBattlefield, ANY),
         TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
         TargetDomain::PlayerGraveyardCards { .. } => return None,
     })
@@ -338,11 +338,7 @@ fn validate_program(
     // trigger is put on the stack; those trigger-time reads (core
     // `api/decision/build.rs`, `divided_counters.rs`) have no admitted
     // consumer yet.
-    if matches!(
-        p.variable_target_count(),
-        Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
-    ) && !announced_x
-    {
+    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
     validate_target_bindings(p, Some(context), modal)?;
@@ -357,25 +353,22 @@ fn validate_program(
         single_cost_object,
         chosen_counter_removal,
     };
-    // CR 608.2c, n: the resolving spell's own shuffle completes the
-    // invocation when its source leaves the stack.
+    // CR 608.2c, n: the resolving spell's own shuffle or exile completes
+    // the invocation when its source leaves the stack.
     if p.instructions
         .iter()
         .enumerate()
         .any(|(index, instruction)| {
-            matches!(
-                instruction.verb(),
-                Some(kir::Verb::Move {
-                    what: kir::SetExpr::One {
-                        object: kir::Ref::Source
-                    },
-                    to: kir::Destination::OwnerLibraryShuffled,
-                })
-            ) && (index + 1 != p.instructions.len()
-                || p.resolution != SpellResolution::Instructions)
+            context == Context::Spell
+                && instruction
+                    .verb()
+                    .and_then(kir::Verb::spell_departure)
+                    .is_some()
+                && (index + 1 != p.instructions.len()
+                    || p.resolution != SpellResolution::Instructions)
         })
     {
-        return cell("program", "resolving_spell_shuffle_must_be_final");
+        return cell("program", "resolving_spell_departure_must_be_final");
     }
     let followups: Vec<_> = p
         .instructions
@@ -471,7 +464,8 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::Total { .. }
         | Amount::Distinct { .. }
         | Amount::UpkeepsInControl { .. }
-        | Amount::Votes { .. } => return false,
+        | Amount::Votes { .. }
+        | Amount::SignedStatOf { .. } => return false,
         Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
         Amount::Difference {
@@ -520,7 +514,10 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
             who
         }
         Verb::RestrictCombat {
-            affects: CombatProhibitionScope::Target { target },
+            affects:
+                CombatProhibitionScope::Target {
+                    target: SetExpr::One { object: target },
+                },
             ..
         }
         | Verb::InstallRule {
@@ -573,14 +570,13 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
 }
 
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
-    if matches!(
-        p.variable_target_count(),
-        Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
-    ) || p.targets.iter().any(|t| {
-        t.chooser != Chooser::Controller
-            || t.stage != EvaluationStage::Announcement
-            || t.mana_value_at_most_announced_x()
-    }) {
+    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X))
+        || p.targets.iter().any(|t| {
+            t.chooser != Chooser::Controller
+                || t.stage != EvaluationStage::Announcement
+                || t.mana_value_at_most_announced_x()
+        })
+    {
         return cell("target", "resolution_trigger_announcement");
     }
     validate_target_bindings(p, None, false)
@@ -699,8 +695,7 @@ fn validate_target_bindings(
             spec.domain,
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
-        )) || p.has_optional_targets()
-            || !targeted.next().is_some_and(|node| node.batches_targets(1))
+        )) || !targeted.next().is_some_and(|node| node.batches_targets(1))
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
@@ -902,10 +897,14 @@ fn validate_target_bindings(
         {
             use crate::StackTargetClass::Spell;
             if classes.is_empty()
-                || target_count.is_some_and(|count| count != 1 || classes.as_slice() != [Spell])
+                || target_count.is_some_and(|count| count != 1)
                 || classes.windows(2).any(|pair| pair[0] >= pair[1])
                 || predicate.as_ref().is_some_and(|pred| {
-                    !classes.contains(&Spell)
+                    // CR 109.5: an ability is read only for who controls it.
+                    (!classes.contains(&Spell)
+                        && pred.0.iter().any(|atom| {
+                            !matches!(atom, kir::Atom::ControlledBy { player } if player.is_you())
+                        }))
                         || pred.0.is_empty()
                         || pred.0.iter().any(|atom| match atom {
                             kir::Atom::ControlledBy { player } => !player.is_you(),
@@ -1079,7 +1078,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
-        }] if !changes.iter().any(|c| matches!(c, kir::Change::SetColors { .. } | kir::Change::AddKeywords { .. }))))
+        }] if !changes.iter().any(|c| matches!(c, kir::Change::Colors { .. } | kir::Change::AddKeywords { .. }))))
     {
         return cell("activated", "crew_shape");
     }
@@ -2524,6 +2523,7 @@ mod tests {
     }
     fn ability(cost: ActivationCost, program: SpellProgram) -> ActivatedAbility {
         ActivatedAbility {
+            keyword: None,
             x_mana_cost: false,
             hybrid_mana: vec![],
             modal: None,
@@ -2967,7 +2967,7 @@ mod tests {
             vec![Instruction::act(destroy(0), 0)],
             vec![creatures[0].clone()],
         );
-        variable.variable_target_count = Some(kir::VariableTargetCount::ExactlyX);
+        variable.variable_target_count = Some(kir::VariableTargetCount::X);
         assert!(
             admit_spell(&variable, false)
                 .unwrap_err()

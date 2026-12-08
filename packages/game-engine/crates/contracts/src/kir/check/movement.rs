@@ -53,7 +53,8 @@ fn zone_names(zone: &ZoneExpr, named: Ref) -> bool {
         | ZoneExpr::Battlefield
         | ZoneExpr::Graveyards
         | ZoneExpr::Exile
-        | ZoneExpr::Stack => false,
+        | ZoneExpr::Stack
+        | ZoneExpr::NotBattlefield => false,
     }
 }
 
@@ -127,6 +128,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
     match amount {
         Amount::Var { of }
         | Amount::StatOf { object: of, .. }
+        | Amount::SignedStatOf { object: of, .. }
         | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
         Amount::Count { set }

@@ -18,13 +18,15 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
-import { type Actor, requireAdmin, requireDeckOwner } from "./actor.ts";
+import { type Actor, PermissionError, requireAdmin, requireDeckOwner } from "./actor.ts";
+import { commentInbox, deckComments, deleteComment, markCommentsSeen, postComment, setCommentsOff } from "./comments.ts";
 import { readRequestBody } from "./http-body.ts";
 import { databaseGate } from "./auth-database.ts";
 import { consentHtml, consentScript } from "./consent.ts";
 import { createHostedAuth, type HostedAuth } from "./auth.ts";
 import { accountInfo, chooseHandle, createInvite, adminInfo, exportAccount, deleteAccount, connectedClients, disconnectClient } from "./accounts.ts";
 import { createRateLimiter, LIMITS, RateLimitError } from "./ratelimit.ts";
+import { ActionLimitError, blockUser, listBlocked, moderate, moderationQueue, relations, report, requireWritable, spendAction, unblockUser } from "./safety.ts";
 import { clientIp, ipBucket, securityHeaders } from "./mode.ts";
 import { allowedRequest, getMode, localActor, publicOrigin, type Mode } from "./mode.ts";
 import { createToken, listTokens, revokeToken } from "./tokens.ts";
@@ -46,6 +48,7 @@ import {
   listProposals,
   pendingItemIds,
   rejectItems,
+  suggestChanges,
 } from "./deck/proposals.ts";
 import {
   createDeck,
@@ -84,7 +87,10 @@ import type { Jobs } from "./jobs.ts";
 import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { listPublicDecks, recordView, type PublicDeckSort } from "./discover.ts";
-import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
+import { setPublishDecisions, setVisibility } from "./sharing.ts";
+import { createArtPrintings, publicProfile, updateProfile } from "./profiles.ts";
+import { answerInvite, createLink, createPlaygroup, createPost, deletePost, inviteByHandle, joinByLink, leavePlaygroup, linkExists, markMentionsSeen,
+  myPlaygroups, playgroupInbox, playgroupPage, previewLink, removeMember, updatePlaygroup } from "./playgroups.ts";
 import { linkPreview, withPreview } from "./preview.ts";
 import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
 import { playerStats } from "./stats.ts";
@@ -109,9 +115,11 @@ export interface AppOptions {
   isApplicationPath?: (pathname: string) => boolean;
   /** Testable upstream fetch and cache bound for own-origin card images. */
   cardImages?: CardImageOptions;
+  /** Testable Scryfall fetch for a profile banner's printings. */
+  scryfallFetch?: (input: string, init: RequestInit) => Promise<Response>;
 }
 
-type Handler = (actor: Actor, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
+type Handler = (actor: Actor, params: string[], body: any, url: URL, req: IncomingMessage) => unknown | Promise<unknown>;
 /** A route anyone may call, signed in or not (contract §18.6); the capability takes the nullable viewer. */
 type PublicHandler = (viewer: Actor | null, params: string[], body: any, url: URL, req: IncomingMessage) => unknown | Promise<unknown>;
 
@@ -160,6 +168,15 @@ function validateNumbers(body: Record<string, any>) {
 // accepts the coding (RFC 9110 §12.5.3).
 const PLAYTEST_PATH = /^\/api\/decks\/\d+\/playtest(?:\/|$)/;
 const PLAYTEST_WRITE = /^\/api\/decks\/\d+\/playtest\/(?:actions|ui)$/;
+/** What a suspended account may still write (§19.6): leave, cut off its
+ * agents and servers, block people, leave a playgroup, mark mentions and
+ * comments read, delete comments, report focus, make a deck private and turn its comments off. */
+const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
+function stillWritable(method: string, path: string, body: Record<string, unknown>): boolean {
+  if (SUSPENDED_WRITES.test(`${method} ${path}`)) return true;
+  if (method === "PATCH" && /^\/api\/public\/decks\/[0-9A-Za-z]+\/comments$/.test(path)) return body.off === true;
+  return method === "PATCH" && /^\/api\/decks\/\d+\/sharing$/.test(path) && body.visibility === "private" && Object.keys(body).every(k => k === "visibility" || k === "expected_revision");
+}
 function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
   if (body.length < 1024) return null;
   const accepted = new Set(String(req.headers["accept-encoding"] ?? "").split(",").flatMap((part) => {
@@ -179,6 +196,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const auth = mode === "hosted" ? opts.auth ?? (process.env.BETTER_AUTH_SECRET ? createHostedAuth(db) : undefined) : undefined;
   const rateLimit = createRateLimiter();
   const cardImages = createCardImages(opts.cardImages);
+  const artPrintings = createArtPrintings(opts.scryfallFetch);
   const resolveActor = opts.resolveUiActor ?? ((req:IncomingMessage, requestMode:Mode) => resolveUiActor(req,requestMode,auth));
   const routes: Array<{ method: string; pattern: RegExp; handler: PublicHandler; mutates: boolean; anonymous: boolean }> = [];
   const route = (method: string, pattern: RegExp, handler: Handler) =>
@@ -205,6 +223,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     route("DELETE", /^\/api\/account\/oauth$/, (actor,_p,body) => disconnectClient(db,actor,String(body.client_id ?? "")));
     route("GET", /^\/api\/account$/, actor => accountInfo(db, actor));
     route("PATCH", /^\/api\/account\/handle$/, (actor,_p,body) => chooseHandle(db,actor,String(body.handle ?? "")));
+    // The banner must be a printing the lookup below offered; saving reads only its cache.
+    route("PATCH", /^\/api\/account\/profile$/, (actor,_p,body) => updateProfile(db,actor,body,id => artPrintings.cached(id)));
     route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor));
     route("DELETE", /^\/api\/account$/, (actor,_p,body) => {
       deleteAccount(db,actor,String(body.handle ?? ""));
@@ -220,7 +240,77 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (!opts.jobs) throw new ServiceError("Background jobs are not configured",503);
       opts.jobs.enqueue(body.job); return { ok:true };
     });
+    // ---------- community safety (contract §19); UI only, no MCP tool ----------
+    route("GET", /^\/api\/blocks$/, actor => ({ blocked: listBlocked(db, actor) }));
+    route("POST", /^\/api\/blocks$/, (actor,_p,body) => blockUser(db, actor, String(body.handle ?? "")));
+    route("DELETE", /^\/api\/blocks\/([a-z0-9_-]+)$/, (actor,[handle]) => unblockUser(db, actor, handle));
+    route("GET", /^\/api\/relations$/, (actor,_p,_b,url) => relations(db, actor, { slug: url.searchParams.get("slug"), handle: url.searchParams.get("handle") }));
+    route("POST", /^\/api\/reports$/, (actor,_p,body) => report(db, actor, body));
+    route("GET", /^\/api\/admin\/reports$/, actor => moderationQueue(db, actor));
+    route("POST", /^\/api\/admin\/reports\/(\d+)$/, (actor,[id],body) => moderate(db, actor, num(id), body.action, String(body.reason ?? "")));
   }
+  // Hourly caps on making and sharing decks (§19.5); local mode has one person.
+  const spend = (actor: Actor, kind: "deck" | "publish") => { if (mode === "hosted") spendAction(db, actor, kind); };
+
+  // ---------- playgroups (contract §18.8, §19); UI only, no MCP tool ----------
+  // The other members' open pages refetch; the actor's own is told by the dispatcher.
+  const tell = (ids: Array<number | null>) => { for (const id of ids) if (id !== null) notify(id, { kind: "playgroups", resources: ["playgroups", "inbox"] }); };
+  // A guessed invite code costs the guesser's budget, like signup invite codes.
+  const guessed = (code: unknown, req: IncomingMessage) => { if (mode === "hosted" && !linkExists(db, code)) rateLimit("claim", clientIp(req)); };
+  route("GET", /^\/api\/playgroups$/, actor => myPlaygroups(db, actor));
+  route("POST", /^\/api\/playgroups$/, (actor, _p, body) => createPlaygroup(db, actor, body));
+  route("GET", /^\/api\/playgroups\/(\d+)$/, (actor, [id]) => playgroupPage(db, actor, num(id), userId => listeners.has(userId)));
+  route("PATCH", /^\/api\/playgroups\/(\d+)$/, (actor, [id], body) => (tell(updatePlaygroup(db, actor, num(id), body).members), { ok: true }));
+  route("POST", /^\/api\/playgroups\/(\d+)\/leave$/, (actor, [id]) => (tell(leavePlaygroup(db, actor, num(id)).members), { ok: true }));
+  route("DELETE", /^\/api\/playgroups\/(\d+)\/members\/([a-z0-9_-]+)$/i, (actor, [id, handle]) => (tell(removeMember(db, actor, num(id), handle).members), { ok: true }));
+  route("POST", /^\/api\/playgroups\/(\d+)\/links$/, (actor, [id], body) => createLink(db, actor, num(id), body));
+  route("POST", /^\/api\/playgroups\/(\d+)\/invites$/, (actor, [id], body) => {
+    const { notify: invitee } = inviteByHandle(db, actor, num(id), String(body.handle ?? ""));
+    tell([invitee]);
+    return { invited: true };
+  });
+  route("POST", /^\/api\/playgroups\/invites\/(\d+)$/, (actor, [id], body) => {
+    const { playgroup_id, members } = answerInvite(db, actor, num(id), body.join === true);
+    tell(members);
+    return { playgroup_id };
+  });
+  route("POST", /^\/api\/playgroups\/join$/, (actor, _p, body, _u, req) => {
+    guessed(body.code, req);
+    const { playgroup_id, members } = joinByLink(db, actor, String(body.code ?? ""));
+    tell(members);
+    return { playgroup_id };
+  });
+  route("POST", /^\/api\/playgroups\/(\d+)\/posts$/, (actor, [id], body) => {
+    const { id: post, members } = createPost(db, actor, num(id), body.body);
+    tell(members.filter(m => m !== actor.user_id));
+    return { id: post };
+  });
+  route("DELETE", /^\/api\/playgroups\/posts\/(\d+)$/, (actor, [id]) => (tell(deletePost(db, actor, num(id)).members.filter(m => m !== actor.user_id)), { ok: true }));
+  route("POST", /^\/api\/playgroups\/mentions\/seen$/, (actor, _p, body) => markMentionsSeen(db, actor, body));
+  // ---------- deck comments and suggestions (contract §19.1, §19.3); UI only, no MCP tool ----------
+  // Told: the deck's owner and people mentioned (their Inbox), and fellow members whose feed shows it.
+  const told = (inboxes: number[], feeds: number[]) => {
+    for (const id of new Set([...inboxes, ...feeds])) notify(id, { kind: "comments", resources: ["comments", "inbox", "playgroups"] });
+  };
+  publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)\/comments$/, (viewer, [slug]) => {
+    if (viewer?.via === "agent") throw new PermissionError("Comments are read in the app");
+    return deckComments(db, viewer, slug);
+  });
+  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/comments$/, (actor, [slug], body) => {
+    const { id, notify: inboxes, feed } = postComment(db, actor, slug, body.body);
+    told(inboxes, feed);
+    return { id };
+  });
+  route("PATCH", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/comments$/, (actor, [slug], body) => setCommentsOff(db, actor, slug, body.off));
+  route("DELETE", /^\/api\/comments\/(\d+)$/, (actor, [id]) => deleteComment(db, actor, num(id)));
+  route("POST", /^\/api\/comments\/seen$/, (actor, _p, body) => markCommentsSeen(db, actor, body));
+  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/suggestions$/, (actor, [slug], body) => {
+    const { id, owner, deck_id } = suggestChanges(db, actor, slug, body);
+    if (id != null) notify(owner, { kind: "proposal", deck_id, resources: ["deck", "decks", "inbox"] });
+    return { proposal_id: id };
+  });
+  // The join page (§18.6): signed out too.
+  publicRoute(/^\/api\/public\/playgroup-links\/([0-9A-Za-z]+)$/, (viewer, [code], _b, _u, req) => (guessed(code, req), previewLink(db, viewer, code)));
 
   // ---------- decks ----------
   route("GET", /^\/api\/health$/, (actor) => ({
@@ -230,6 +320,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   }));
   route("GET", /^\/api\/decks$/, (actor) => listDecks(db, actor));
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
+    spend(actor, "deck");
     const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category });
     if (body.category !== undefined) setDeckCategory(db, actor, id, body.category);
     // A deck started from its commander: one act, so a failed add leaves no deck.
@@ -248,7 +339,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     deleteDeck(db, actor, num(id));
     return { ok: true };
   });
-  route("POST", /^\/api\/decks\/(\d+)\/fork$/, (actor, [id], body) => ({
+  route("POST", /^\/api\/decks\/(\d+)\/fork$/, (actor, [id], body) => (spend(actor, "deck"), {
     state: state(actor, forkDeck(db, actor, num(id), String(body.name ?? ""))),
   }));
   route("GET", /^\/api\/decks\/(\d+)\/compare$/, (actor, [id], _b, url) => {
@@ -258,6 +349,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   // ---------- sharing (contract §18) ----------
   route("PATCH", /^\/api\/decks\/(\d+)\/sharing$/, (actor, [id], body) => withTransaction(db, () => {
+    if (body.visibility === "public" || body.visibility === "unlisted") spend(actor, "publish");
     if (body.visibility !== undefined) setVisibility(db, actor, num(id), body.visibility);
     if (body.publish_decisions !== undefined) setPublishDecisions(db, actor, num(id), body.publish_decisions);
     return { state: state(actor, num(id)) };
@@ -287,7 +379,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)\/export$/, (viewer, [slug], _b, url) =>
     exportPublicDeck(db, viewer, slug, { categories: url.searchParams.get("categories") !== "off", includeMaybe: url.searchParams.get("include_maybe") === "on" }));
   publicRoute(/^\/api\/public\/users\/([a-z0-9_-]+)$/i, (viewer, [handle]) => ({ profile: publicProfile(db, viewer, handle) }));
-  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/fork$/, (actor, [slug], body) => ({
+  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/fork$/, (actor, [slug], body) => (spend(actor, "deck"), {
     state: state(actor, forkDeck(db, actor, { slug }, String(body.name ?? ""))),
   }));
 
@@ -384,6 +476,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     proposals: listProposals(db, actor, { status: "open" }).filter(p => requireDeck(db, actor, p.deck_id).category !== "archived"),
     document_edits: listDocumentEdits(db, actor, { status: "pending" }).filter(e => e.deck_id == null || requireDeck(db, actor, e.deck_id).category !== "archived"),
     unreviewed: unreviewedCount(db, actor),
+    playgroups: actor.via === "ui" ? playgroupInbox(db, actor) : { member_of: 0, invites: [], mentions: [] },
+    comments: actor.via === "ui" ? commentInbox(db, actor) : [],
   });
   route("GET", /^\/api\/inbox$/, inbox);
   route("GET", /^\/api\/proposal-history$/, (actor) => ({
@@ -749,7 +843,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         const body = await readJson(req); await withDatabase(()=>{
           const code=String(body.code ?? "");
           if(auth.claimsEnabled && code && !db.prepare("SELECT 1 FROM invites WHERE code=? AND used_by IS NULL").get(code))rateLimit("claim",clientIp(req));
-          auth.signup(req,res,code);
+          auth.signup(req,res,code,body.age_confirmed===true);
         }); return json(200,{ok:true});
       }
       if (mode === "hosted" && auth && (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/.well-known/"))) {
@@ -787,6 +881,17 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!actor) return json(401, { error: "Sign in is required" });
         return await cardImages.serve(req, res, url, String(actor.user_id));
       }
+      // A banner's printings come from Scryfall (profiles.ts); the wait stays
+      // outside the SQL reservation. Signed-in people in the app only.
+      const printings = url.pathname.match(/^\/api\/cards\/([0-9a-f-]{36})\/printings$/);
+      if (mode === "hosted" && printings && req.method === "GET") {
+        const actor = await resolveActor(req, mode);
+        logging.actor(actor);
+        if (!actor) return json(401, { error: "Sign in is required" });
+        rateLimit("ui", String(actor.user_id));
+        if (actor.via !== "ui") return json(403, { error: "A banner is chosen in the app" });
+        return json(200, { printings: await artPrintings.lookup(printings[1]!) });
+      }
       // Coordinator owns short reentrant SQL reservations. Native I/O must
       // never run under the HTTP handler's database reservation.
       if (application?.matches(url)) {
@@ -795,6 +900,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!actor) return json(401, { error: "Sign in is required" });
         if (mode === "hosted") {
           rateLimit("ui", String(actor.user_id));
+          if (!["GET", "HEAD"].includes(req.method ?? "")) await withDatabase(() => requireWritable(db, actor));
           if (!["GET", "HEAD"].includes(req.method ?? "") && req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
         }
         res.setHeader("Cache-Control", "no-store");
@@ -871,6 +977,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!m) continue;
         const body = req.method === "GET" ? {} : await readJson(req);
         validateNumbers(body);
+        if (mode === "hosted" && r.mutates && actor && !stillWritable(req.method!, url.pathname, body)) requireWritable(db, actor);
         // Wrong pairing codes cost the caller's guess budget, like invite codes.
         if (mode === "hosted" && /^\/api\/servers\/connect(?:\/preview)?$/.test(url.pathname) && !pairingPending(db, body.code)) rateLimit("claim", clientIp(req));
         const isCommand = r.mutates && /^\/api\/(?:decks(?:\/|$)|memories(?:\/|$)|profile(?:\/|$)|document-edits(?:\/|$)|demo$|public\/decks\/.+\/fork$)/.test(url.pathname);
@@ -907,6 +1014,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         res.setHeader("Retry-After",String(e.retryAfter));
         if (e.kind === "ui") res.setHeader("X-Multiverse-UI-Limit","1");
       }
+      if (e instanceof ActionLimitError) res.setHeader("Retry-After",String(e.retryAfter));
       if (e instanceof AppError) return json(e.status, { error: e.message });
       json(500, { error: "Something went wrong on our side. Try again in a moment." });
     }

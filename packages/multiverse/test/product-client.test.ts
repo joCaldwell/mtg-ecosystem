@@ -40,6 +40,11 @@ test("product routes preserve canonical paths, public URLs, safeNext and exact p
   assert.equal(href({ page: "shared", slug: "saved-slug" }), "/d/saved-slug");
   assert.equal(href({ page: "user", handle: "owner" }), "/u/owner");
   assert.equal(isPublicRoute({ page: "shared", slug: "saved-slug" }), true);
+  // An invite link is public and served by the app; a malformed code is nothing.
+  assert.deepEqual(parseRoute("/join/abcDEF123456"), { page: "join", code: "abcDEF123456" });
+  assert.equal(isPublicRoute({ page: "join", code: "abcDEF123456" }), true);
+  assert.equal(isApplicationPath("/join/abcDEF123456") && isApplicationPath("/playgroups/4"), true);
+  assert.equal(isApplicationPath("/join/short"), false);
 
   assert.equal(safeNext("/play?deck=23"), "/play?deck=23");
   assert.equal(safeNext("//outside.invalid/play"), "/");
@@ -81,9 +86,11 @@ test("deck state ordering prevents version rollback while allowing equal-version
       { id: 2, group_id: 10, deck_id: 1, status: "pending" },
       { id: 3, group_id: 11, deck_id: 2, status: "pending" },
     ],
+    playgroups: { member_of: 1, invites: [{ id: 1 }], mentions: [] },
+    comments: [{ comment_id: 1 }],
   } as unknown as Inbox;
   const summary = { id: 1, pending_items: 2, pending_document_edits: 2 };
-  assert.equal(waitingCount(inbox), 3);
+  assert.equal(waitingCount(inbox), 5, "a playgroup invite and an unread comment wait too");
   assert.deepEqual(deckWaitingState(summary, waitingByDeck(inbox)), { count: 2, pending: true });
   assert.deepEqual(deckWaitingState(summary, null), { count: null, pending: true });
   assert.deepEqual(deckWaitingState(summary, new Map()), { count: 0, pending: false });

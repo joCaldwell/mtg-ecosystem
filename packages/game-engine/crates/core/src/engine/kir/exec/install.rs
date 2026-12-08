@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 use mtg_contracts::kir::{
-    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellAbilityGrant, Until,
+    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellRule, Until,
 };
 
 impl RulesTxn {
@@ -87,28 +87,25 @@ fn installed_rule_kind(
         InstallableRule::Activation(_) => return Err("unaudited activation ban scope".into()),
         // CR 608.2h, 611.2a, 800.4a: the caster is the one player the
         // expression denotes now, while still in the game.
-        InstallableRule::SpellAbility(SpellAbilityGrant {
-            caster,
-            spells,
-            from,
-            nth: None,
-            ability,
-        }) if spells.is_empty() => {
+        InstallableRule::SpellRule(rule @ SpellRule { caster, .. }) if rule.admitted() => {
             let denoted = match control::denoted_players_in_frame(txn, frame, task, caster)? {
                 mtg_contracts::kir::Resolved::Present(players) => players,
                 mtg_contracts::kir::Resolved::Absent(_) => vec![],
             };
             match denoted.as_slice() {
-                [caster] if txn.is_live(*caster) => Some(ResolvedEffectKind::SpellAbility {
+                [caster] if txn.is_live(*caster) => Some(ResolvedEffectKind::SpellRule {
                     caster: *caster,
-                    from: *from,
-                    ability: Box::new(ability.clone()),
+                    spells: rule.spells.clone(),
+                    from: rule.from,
+                    next: rule.next,
+                    gives: Box::new(rule.gives.clone()),
+                    spent_by: None,
                 }),
                 [_] | [] => None,
                 _ => return Err("installed spell grant names several casters".into()),
             }
         }
-        InstallableRule::SpellAbility(_) => return Err("unaudited installed spell grant".into()),
+        InstallableRule::SpellRule(_) => return Err("unaudited installed spell rule".into()),
     })
 }
 

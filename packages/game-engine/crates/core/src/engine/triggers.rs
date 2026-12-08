@@ -69,6 +69,14 @@ impl PendingTrigger {
             .ok_or_else(|| "this trigger has no object source".into())
     }
 
+    /// CR 113.7a: the kept values key of the face whose ability triggered.
+    pub(in crate::engine) fn source_key(&self) -> Result<copiable_identity::ValuesKey, String> {
+        Ok(copiable_identity::ValuesKey::kept(
+            self.source_id()?.card,
+            self.source_face,
+        ))
+    }
+
     /// CR 733.1: whether this trigger came from one of these members'
     /// occurrences; a reversed cost reverses every member of each.
     pub(super) fn caused_by_any(&self, events: &[EventId]) -> bool {
@@ -117,6 +125,8 @@ pub enum TriggerOccurrenceId {
     Batch(OccurrenceId),
     Cast(CastOccurrenceId),
     Target(TargetOccurrenceId),
+    /// CR 603.2c, 707.10: one spell copy put onto the stack.
+    Copy(CopyOccurrenceId),
     /// CR 603.7a: one unit of a cast's mana; each carries its own delayed
     /// trigger, so the spent units are counted apart.
     ManaSpent(ManaSpentOccurrenceId),
@@ -131,6 +141,11 @@ pub struct ManaSpentOccurrenceId {
 #[serde(deny_unknown_fields)]
 pub struct CastOccurrenceId {
     pub cast: StackId,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyOccurrenceId {
+    pub copy: StackId,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -242,6 +257,19 @@ testkit_fields! {
         /// the spell with them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub(crate) comparison_types: Vec<CreatureTypeSet>,
+    }
+}
+
+testkit_fields! {
+    /// CR 707.10: a spell copy as it was put onto the stack. A copy isn't
+    /// cast; it copies the original's choices, including the value of X.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct CopyOccurrence {
+        pub x: Option<Quantity>,
+        pub stack_id: StackId,
+        pub copier: PlayerId,
+        pub spell: ObjectBefore,
     }
 }
 
@@ -894,6 +922,10 @@ pub enum TriggerEventWitness {
     SpellCast {
         cast: Box<CastOccurrence>,
     },
+    /// CR 603.2c, 707.10: one spell copy put onto the stack by `copier`.
+    SpellCopied {
+        copy: Box<CopyOccurrence>,
+    },
     ZoneChange {
         member: EventId,
         change: MoveOutcome,
@@ -1137,6 +1169,7 @@ impl TriggerEventWitness {
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
             | Self::SpellCast { .. }
+            | Self::SpellCopied { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
             | Self::ResolutionPerformed { .. } => None,
@@ -1218,6 +1251,7 @@ impl TriggerEventWitness {
                 Role::ZoneChangeSuccessor,
             ) => entrant,
             (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
+            (Self::SpellCopied { copy }, Role::CastSpell) => &copy.spell,
             (Self::ManaProduced { production, .. }, Role::ManaProducer) => {
                 production.producer_at_tap.as_deref()?
             }
@@ -1288,6 +1322,7 @@ impl TriggerEventWitness {
             Self::PermanentDamaged { recipient, .. } => Some(recipient),
             Self::Sacrificed { object, .. } => Some(object),
             Self::SpellCast { cast } => Some(&cast.spell),
+            Self::SpellCopied { copy } => Some(&copy.spell),
             Self::DamageDealt {
                 damage,
                 match_source,
@@ -1323,6 +1358,7 @@ impl TriggerEventWitness {
             (_, Role::ControllerOfEventObject) => frozen_controller,
             (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
             (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),
+            (Self::SpellCopied { copy }, Role::Caster) => Some(copy.copier),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
@@ -1401,6 +1437,7 @@ impl TriggerEventWitness {
             }
             Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
+            Self::SpellCopied { copy } => Some(copy.copier),
             _ => None,
         }
     }
@@ -1502,6 +1539,18 @@ pub(super) fn holds<F: ObjectFacts>(
     })
 }
 
+/// CR 601.2a: the zone `cast` was cast from against a cast pattern's
+/// `from`/`not_from`, "your" zones read for the ability's controller `you`.
+pub(in crate::engine) fn cast_zone_holds(
+    from: Option<mtg_contracts::kir::HistoryZone>,
+    not_from: Option<mtg_contracts::kir::HistoryZone>,
+    cast: &CastOccurrence,
+    you: PlayerId,
+) -> bool {
+    let at = |zone| history_query::zone_matches(zone, Some(cast.cast_from), you);
+    from.is_none_or(at) && not_from.is_none_or(|zone| !at(zone))
+}
+
 /// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
 /// mana value of the committed cast, including announced X.
 fn cast_spell_holds(
@@ -1531,6 +1580,33 @@ pub(in crate::engine) fn cast_facts_hold(
         .history
         .cast(stack_id)
         .map(|cast| &cast.mana_value);
+    spell_facts_hold(spell, facts, mana_value, you, live, identity)
+}
+
+/// CR 603.2c, 707.10: the copy matches on its stack characteristics as it
+/// was put onto the stack, its mana value counting the copied X (CR 202.3e).
+fn copy_spell_holds(
+    spell: &Pred,
+    copy: &CopyOccurrence,
+    you: PlayerId,
+    live: bool,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
+    let mut mana_value = copy.spell.characteristics.printed_mana_value();
+    if let Some(x) = &copy.x {
+        mana_value.add(x);
+    }
+    spell_facts_hold(spell, &copy.spell, Some(&mana_value), you, live, identity)
+}
+
+fn spell_facts_hold(
+    spell: &Pred,
+    facts: &ObjectBefore,
+    mana_value: Option<&Quantity>,
+    you: PlayerId,
+    live: bool,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
     let frozen = Frozen {
         facts,
         token: false,
@@ -1789,22 +1865,26 @@ impl TriggerEventWitness {
 
 impl StackKind {
     /// CR 202.3e: the triggering spell's mana value on the stack, its
-    /// announced X included, as recorded when it became cast. That record
-    /// is also its last known value once the spell has left the stack.
+    /// announced X included, as recorded when it became cast or, for a
+    /// copy, its copied X (CR 707.10). That record is also its last known
+    /// value once the spell has left the stack.
     pub(super) fn cast_mana_value(&self) -> Result<Quantity, String> {
-        match self {
+        let (spell, x) = match self {
             Self::Triggered {
                 witness: TriggerEventWitness::SpellCast { cast },
                 ..
-            } => {
-                let mut value = cast.spell.characteristics.printed_mana_value();
-                if let Some(x) = &cast.x {
-                    value.add(x);
-                }
-                Ok(value)
-            }
-            _ => Err("cast mana value outside a spell-cast trigger".into()),
+            } => (&cast.spell, &cast.x),
+            Self::Triggered {
+                witness: TriggerEventWitness::SpellCopied { copy },
+                ..
+            } => (&copy.spell, &copy.x),
+            _ => return Err("cast mana value outside a spell-cast trigger".into()),
+        };
+        let mut value = spell.characteristics.printed_mana_value();
+        if let Some(x) = x {
+            value.add(x);
         }
+        Ok(value)
     }
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
@@ -1851,7 +1931,7 @@ pub enum EffectiveTriggerAbility {
         face: CardFace,
     },
     /// CR 113.10, 611.2a: a cast trigger a resolved effect grants to the
-    /// spell (`ResolvedEffectKind::SpellAbility`). Its ability is the one
+    /// spell (`ResolvedEffectKind::SpellRule`). Its ability is the one
     /// the effect saved; the effect lasts until cleanup, so it outlives the
     /// trigger it grants (CR 514.2).
     Effect {
@@ -1867,6 +1947,16 @@ impl EffectiveTriggerAbility {
             | Self::Followup { .. }
             | Self::Rule { .. }
             | Self::Effect { .. } => None,
+        }
+    }
+
+    /// CR 113.7a: a granted trigger's kept grantor values key.
+    pub(in crate::engine) fn grantor_key(self) -> Option<copiable_identity::ValuesKey> {
+        match self {
+            Self::Granted { grant, face } => {
+                Some(copiable_identity::ValuesKey::kept(grant.grantor.card, face))
+            }
+            _ => None,
         }
     }
 }

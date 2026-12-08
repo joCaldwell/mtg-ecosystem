@@ -61,12 +61,15 @@ test('every effect arm is said from its structure', () => {
   assert.equal(ground.text, 'Creatures without flying can’t attack');
   assert.deepEqual(ground.cards, []);
 
-  const pump = say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', power: '2', toughness: '-1' }, { change: 'add_keywords', keywords: ['flying', 'trample'] }] }));
+  const pump = say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', deltas: [{ power: '2', toughness: '-1' }] }, { change: 'add_keywords', keywords: ['flying', 'trample'] }] }));
   assert.equal(pump.text, '+2/−1, gains flying and trample');
   assert.equal(pump.affects, 'Alpha');
-  const anthem = say(effect('continuous', { targets: [target('a'), target('b'), target(null)], changes: [{ change: 'power_toughness', power: '1', toughness: '1' }] }));
+  const anthem = say(effect('continuous', { targets: [target('a'), target('b'), target(null)], changes: [{ change: 'power_toughness', deltas: [{ power: '1', toughness: '1' }, { power: '1', toughness: '1' }, { power: '1', toughness: '1' }] }] }));
   assert.equal(anthem.affects, '2 permanents');
   assert.deepEqual(anthem.cards, ['card-a', 'card-b']);
+  // CR 701.10b: each member's own delta, in target order.
+  const doubled = say(effect('continuous', { targets: [target('a'), target('b')], changes: [{ change: 'power_toughness', deltas: [{ power: '3', toughness: '3' }, { power: '2', toughness: '3' }] }] }));
+  assert.equal(doubled.text, 'Alpha +3/+3, Bravo +2/+3');
 
   const fog = say(effect('prevent_damage', { kind: 'combat' }));
   assert.equal(fog.text, 'Prevent all combat damage');
@@ -120,11 +123,16 @@ test('every effect arm is said from its structure', () => {
     'You may cast instant or sorcery spells from your graveyard');
   assert.equal(say(effect('play_permission', { targets: [], action: 'play', filter: [{ atom: 'type', kind: 'land' }] })).text,
     'You may play land cards from exile');
-  const cascade = say(effect('spell_ability', { caster: 0, from: 'own_hand' }));
+  const gift = { gift: 'trigger', ability: {} } as unknown as Arm<'spell_rule'>['gives'];
+  const cascade = say(effect('spell_rule', { caster: 0, from: 'own_hand', next: false, gives: gift }));
   assert.equal(cascade.text, `Spells you cast from your hand gain an ability from Source Card`);
   assert.deepEqual(cascade.seats, ['seat:0']);
-  const theirs = say(effect('spell_ability', { caster: 1 }, thisTurn, 1));
+  const theirs = say(effect('spell_rule', { caster: 1, next: false, gives: gift }, thisTurn, 1));
   assert.equal(theirs.text, `Spells Seat 2 casts gain an ability from Source Card`);
+  const next = say(effect('spell_rule', { caster: 0, spells: [{ atom: 'not_type', kind: 'creature' }], next: true, gives: gift }));
+  assert.equal(next.text, `The next noncreature spell you cast gains an ability from Source Card`);
+  const kept = say(effect('spell_rule', { caster: 0, spells: [{ atom: 'type', kind: 'creature' }], next: true, gives: { gift: 'cant_be_countered' } }));
+  assert.equal(kept.text, `The next creature spell you cast can't be countered`);
 });
 
 test('every duration is said, with the current turn as "this"', () => {
@@ -175,7 +183,7 @@ test('conditions say only exact shapes and otherwise fall back', () => {
 
 test('changes say each layer, or null when one cannot be said exactly', () => {
   const c = (change: Change, all?: Change[]) => changeText(change, names, all);
-  assert.equal(c({ change: 'power_toughness', power: '0', toughness: '-3' }), '+0/−3');
+  assert.equal(c({ change: 'power_toughness', deltas: [{ power: '0', toughness: '-3' }] }), '+0/−3');
   assert.equal(c({ change: 'set_power_toughness', power: '0', toughness: '1' }), 'base power and toughness 0/1');
   assert.equal(c({ change: 'set_power_toughness', power: '4' }), 'base power 4');
   assert.equal(c({ change: 'set_power_toughness', toughness: '4' }), 'base toughness 4');
@@ -186,11 +194,12 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   assert.equal(c({ change: 'remove_all_abilities', except_own_grants: false }), 'loses all abilities');
   const grant: Change = { change: 'add_keywords', keywords: ['flying'] }, strip: Change = { change: 'remove_all_abilities', except_own_grants: true };
   assert.equal(c(strip, [strip, grant]), 'loses all other abilities');
-  assert.equal(c({ change: 'set_colors', colors: ['U'] }), 'becomes blue');
-  assert.equal(c({ change: 'set_colors', colors: ['W', 'B'] }), 'becomes white and black');
-  assert.equal(c({ change: 'set_colors', colors: [] }), 'becomes colorless');
-  assert.equal(c({ change: 'set_colors', colors: ['C'] }), 'becomes colorless');
-  assert.equal(c({ change: 'set_colors', colors: ['C', 'G'] }), null);
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['U'] }), 'becomes blue');
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['W', 'B'] }), 'becomes white and black');
+  assert.equal(c({ change: 'colors', op: 'set', colors: [] }), 'becomes colorless');
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['C'] }), 'becomes colorless');
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['C', 'G'] }), null);
+  assert.equal(c({ change: 'colors', op: 'add', colors: ['U'] }), 'is also blue');
   assert.equal(c({ change: 'add_types', kinds: ['artifact', 'creature'] }), 'is also an artifact and a creature');
   assert.equal(c({ change: 'add_types', kinds: [] }), null);
   assert.equal(c({ change: 'subtypes', op: 'add', family: 'creature', subtypes: ['Elf', 'Warrior'] }), 'is also an Elf Warrior');
@@ -204,12 +213,13 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   const many = (change: Change) => changeText(change, names, [change], true);
   assert.equal(many({ change: 'add_keywords', keywords: ['flying'] }), 'gain flying');
   assert.equal(many({ change: 'remove_all_abilities', except_own_grants: false }), 'lose all abilities');
-  assert.equal(many({ change: 'set_colors', colors: ['U'] }), 'become blue');
-  assert.equal(many({ change: 'set_colors', colors: [] }), 'become colorless');
+  assert.equal(many({ change: 'colors', op: 'set', colors: ['U'] }), 'become blue');
+  assert.equal(many({ change: 'colors', op: 'set', colors: [] }), 'become colorless');
+  assert.equal(many({ change: 'colors', op: 'add', colors: ['U', 'R'] }), 'are also blue and red');
   assert.equal(many({ change: 'add_types', kinds: ['artifact', 'creature'] }), 'are also artifacts and creatures');
   assert.equal(many({ change: 'subtypes', op: 'add', family: 'creature', subtypes: ['Elf'] }), 'each is also an Elf');
   assert.equal(many({ change: 'all_creature_types' }), 'have all creature types');
-  assert.equal(many({ change: 'power_toughness', power: '1', toughness: '1' }), '+1/+1');
+  assert.equal(many({ change: 'power_toughness', deltas: [{ power: '1', toughness: '1' }] }), '+1/+1');
 });
 
 test('combat requirements read singular and plural', () => {
@@ -248,7 +258,7 @@ test('unrenderable shapes read as a generic phrase naming the source', () => {
   assert.equal(say(effect('move_replacement', { target: target('a'), from: { zone: 'graveyards' }, to: { zone: 'anywhere' }, instead: { to: 'exile' } })).text,
     'Replacement from Source Card');
   assert.equal(say(effect('continuous', { targets: [target('a')], changes: [] })).text, 'Effect from Source Card');
-  assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', power: '1', toughness: '1' }, { change: 'set_colors', colors: ['C', 'R'] }] })).text,
+  assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', deltas: [{ power: '1', toughness: '1' }] }, { change: 'colors', op: 'set', colors: ['C', 'R'] }] })).text,
     'Effect from Source Card');
   assert.equal(say(effect('prevent_damage', { kind: 'all', by_filter: [{ atom: 'is', object: { ref: 'source' } }] })).text, 'Prevention from Source Card');
   assert.equal(say(effect('prevent_damage', { kind: 'all', by_object: target(null) })).text, 'Prevention from Source Card');
@@ -362,15 +372,15 @@ test('the Effects panel is open only while there are effects, unless closed', ()
 test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields, moves or permits', () => {
   const mark = (e: VisibleEffect) => { const m = effectMark(e); return `${m.icon}/${m.tone}`; };
   const changes = (...list: Change[]) => mark(effect('continuous', { targets: [target('a')], changes: list }));
-  assert.equal(changes({ change: 'power_toughness', power: '2', toughness: '2' }, { change: 'add_keywords', keywords: ['flying'] }), 'up/good');
-  assert.equal(changes({ change: 'power_toughness', power: '-1', toughness: '0' }), 'down/bad');
+  assert.equal(changes({ change: 'power_toughness', deltas: [{ power: '2', toughness: '2' }] }, { change: 'add_keywords', keywords: ['flying'] }), 'up/good');
+  assert.equal(changes({ change: 'power_toughness', deltas: [{ power: '-1', toughness: '0' }] }), 'down/bad');
   assert.equal(changes({ change: 'remove_all_abilities', except_own_grants: false }), 'down/bad');
   assert.equal(changes({ change: 'controller', player: 1 }), 'link/accent');
   // Mixed or directionless changes are a neutral change mark.
-  assert.equal(changes({ change: 'power_toughness', power: '2', toughness: '-1' }), 'shift/neutral');
-  assert.equal(changes({ change: 'power_toughness', power: 'X', toughness: '1' }), 'shift/neutral');
-  assert.equal(changes({ change: 'power_toughness', power: '1', toughness: '1' }, { change: 'remove_all_abilities', except_own_grants: false }), 'shift/neutral');
-  assert.equal(changes({ change: 'set_colors', colors: ['C'] }), 'shift/neutral');
+  assert.equal(changes({ change: 'power_toughness', deltas: [{ power: '2', toughness: '-1' }] }), 'shift/neutral');
+  assert.equal(changes({ change: 'power_toughness', deltas: [{ power: 'X', toughness: '1' }] }), 'shift/neutral');
+  assert.equal(changes({ change: 'power_toughness', deltas: [{ power: '1', toughness: '1' }] }, { change: 'remove_all_abilities', except_own_grants: false }), 'shift/neutral');
+  assert.equal(changes({ change: 'colors', op: 'set', colors: ['C'] }), 'shift/neutral');
   assert.equal(changes(), 'shift/neutral');
 
   assert.equal(mark(effect('regeneration_shield', { target: target('a') })), 'shield/accent');
@@ -380,7 +390,7 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   assert.equal(mark(effect('additional_land_plays', { count: '1' })), 'plus/good');
   assert.equal(mark(effect('damage_cant_be_prevented', { kind: 'all' })), 'bolt/bad');
   assert.equal(mark(effect('play_permission', { targets: [target('c')], action: 'play' })), 'play/accent');
-  assert.equal(mark(effect('spell_ability', { caster: 0 })), 'plus/good');
+  assert.equal(mark(effect('spell_rule', { caster: 0, next: true, gives: { gift: 'trigger', ability: {} } as unknown as Arm<'spell_rule'>['gives'] })), 'plus/good');
   const restricted = (action: Arm<'player_restriction'>['action']) => mark(effect('player_restriction', { players: [1], action }));
   assert.deepEqual(['gain_life', 'win_game', 'lose_life', 'lose_game'].map((a) => restricted(a as Arm<'player_restriction'>['action'])),
     ['nolife/bad', 'close/bad', 'shield/good', 'shield/good']);

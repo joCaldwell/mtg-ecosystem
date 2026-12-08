@@ -57,7 +57,7 @@ impl Walk<'_, '_> {
             return match changes {
                 [
                     Change::Subtypes {
-                        op: SubtypeOp::Add,
+                        op: ChangeOp::Add,
                         family: SubtypeFamily::Creature,
                         subtypes,
                     },
@@ -208,7 +208,7 @@ impl Walk<'_, '_> {
                 Change::AllCreatureTypes => true,
                 // CR 105.4: distinct colors, never colorless; a chosen set
                 // is checked as it is named (`ChosenValue::within`).
-                Change::SetColors { colors } => match colors {
+                Change::Colors { colors, .. } => match colors {
                     ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
                     ColorsValue::Chosen { .. } => true,
                     // A source's entry choice is read only by a static.
@@ -281,7 +281,7 @@ impl Walk<'_, '_> {
             if matches!(until, Until::AsLongAs { .. })
                 || !changes
                     .iter()
-                    .all(|change| matches!(change, Change::SetColors { .. }))
+                    .all(|change| matches!(change, Change::Colors { .. }))
             {
                 return unaudited("characteristic setter on a spell");
             }
@@ -489,7 +489,7 @@ impl Walk<'_, '_> {
 
     pub(super) fn audit_combat_prohibition(
         &self,
-        affects: &CombatProhibitionScope<Ref>,
+        affects: &CombatProhibitionScope<SetExpr>,
         restriction: CombatRequirement,
         until: &Until,
     ) -> Result<(), KirError> {
@@ -505,7 +505,10 @@ impl Walk<'_, '_> {
             // once it becomes one (detain, CR 701.35a).
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Target { slot },
+                    target:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
             ) if self.permanent_target(*slot)? => Ok(()),
@@ -514,22 +517,39 @@ impl Walk<'_, '_> {
             // creature or the ability's own source.
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Target { slot },
+                    target:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
                 },
                 R::AttackEachCombat,
             ) if self.unqualified_creature_target(*slot)? => Ok(()),
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Target { slot },
+                    target:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
                 },
                 R::AttackAsThoughNoDefender,
             ) if self.creature_target(*slot)? => Ok(()),
             // CR 611.2c, 301.5f, 303.4m: the ability's own source or the
             // permanent it is attached to, while it remains a battlefield
             // creature at resolution.
+            // CR 601.2c, 608.2b: every legal member of a variable
+            // occurrence of battlefield permanents, each restricted alone.
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Source | Ref::AttachedTo,
+                    target: SetExpr::Targets { slots },
+                },
+                R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
+            ) if slots == &[0] && self.permanent_target(0)? => Ok(()),
+            (
+                CombatProhibitionScope::Target {
+                    target:
+                        SetExpr::One {
+                            object: Ref::Source | Ref::AttachedTo,
+                        },
                 },
                 R::CantAttack
                 | R::CantBlock
@@ -582,15 +602,12 @@ impl Walk<'_, '_> {
             InstallableRule::DamageCantBePrevented { .. } => {
                 unaudited("qualified unpreventable damage")
             }
-            InstallableRule::SpellAbility(grant)
-                if matches!(grant.caster, PlayerExpr::Is { .. })
-                    && grant.grant_admitted()
-                    && grant.spells.is_empty()
-                    && grant.nth.is_none() =>
+            InstallableRule::SpellRule(rule)
+                if matches!(rule.caster, PlayerExpr::Is { .. }) && rule.admitted() =>
             {
                 Ok(())
             }
-            InstallableRule::SpellAbility(_) => unaudited("installed spell grant scope"),
+            InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
         }
     }
 
@@ -658,6 +675,21 @@ impl Walk<'_, '_> {
                 _ => unaudited("pump set"),
             };
         }
+        // CR 107.1b, 611.2c, 701.10b-c: "double its power": each delta is
+        // fixed or the member's own stat on that axis, sign kept, read for
+        // every member as the effect begins.
+        let own = [(power, Stat::Power), (toughness, Stat::Toughness)];
+        if own
+            .iter()
+            .any(|(delta, axis)| delta.is_recipient_signed_stat(*axis))
+        {
+            if !own.iter().all(|(delta, axis)| {
+                delta.as_fixed().is_some() || delta.is_recipient_signed_stat(*axis)
+            }) {
+                return unaudited("mixed recipient stat pump");
+            }
+            return self.counted_pump_recipient(what);
+        }
         // Each delta is fixed, or the magnitude of a value read as the
         // effect begins: the announced X or one resolution count.
         let read = [power, toughness]
@@ -704,6 +736,13 @@ impl Walk<'_, '_> {
             } if self.target_has_facts(*slot) => {}
             _ => self.audit_verb_amount(x)?,
         }
+        self.counted_pump_recipient(what)
+    }
+
+    /// CR 608.2h, 611.2c: the recipients of a P/T change that reads a
+    /// value as it begins: the exact source of an ability, its host, an
+    /// event's creature, one announced permanent or a board-wide set.
+    fn counted_pump_recipient(&self, what: &SetExpr) -> Result<Tiers, KirError> {
         match what {
             SetExpr::One {
                 object: Ref::Source,
@@ -718,7 +757,13 @@ impl Walk<'_, '_> {
             } => Ok(Tiers::EXECUTES),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } if permanent_target(*slot)? => Ok(Tiers::EXECUTES),
+            } if matches!(
+                self.domain(*slot)?,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            ) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,

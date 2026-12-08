@@ -73,8 +73,15 @@ impl std::fmt::Debug for dyn ResolutionScope + '_ {
 /// Where a condition is read, with what that site binds.
 #[derive(Clone, Copy, Debug)]
 pub enum CondSite<'a> {
-    /// CR 604.1, 611.3a: a static ability's condition.
+    /// CR 604.1, 611.3a: a continuous effect's condition, read inside
+    /// layer application.
     Static,
+    /// CR 604.1, 611.3a: a static rule's condition, read as the rule is
+    /// applied: the current, fully layered game and turn history, with the
+    /// static's controller as "you". `source` is true for a battlefield
+    /// static, whose source is that permanent; a spell's own static or a
+    /// graveyard static reads no source.
+    Rule { source: bool },
     /// CR 603.4: a triggered ability's intervening "if", read when the
     /// event occurs and again as the ability resolves.
     Trigger { pattern: &'a EventPattern },
@@ -192,11 +199,11 @@ impl Checker<'_> {
             // attachment to the source, read only by a static's own
             // battlefield Exists. The rest of the set is the static set.
             Cond::Exists { set } => match (self.site, attached_to_source(set)) {
-                (CondSite::Static, Some(rest)) => self.set(&rest),
+                (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
                 _ => self.set(set),
             },
             Cond::Among { player, players } if *player == PlayerExpr::active() => match self.site {
-                CondSite::Static => {
+                CondSite::Static | CondSite::Rule { .. } => {
                     require(super::statics::player_is_bound(players), "active_player")
                 }
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
@@ -226,7 +233,7 @@ impl Checker<'_> {
             // Kidnapper's "as long as they're the monarch") reads an event
             // player the effect does not bind yet (CAP-5 PR 3).
             Cond::Designated { players, .. } => match self.site {
-                CondSite::Static => {
+                CondSite::Static | CondSite::Rule { .. } => {
                     require(super::statics::player_is_bound(players), "designation")
                 }
                 CondSite::Trigger { .. } => self.designation_players(players, negated),
@@ -359,7 +366,8 @@ impl Checker<'_> {
             },
             CondSite::Trigger { .. }
             | CondSite::Activation { .. }
-            | CondSite::SpellAnnouncement => match amount {
+            | CondSite::SpellAnnouncement
+            | CondSite::Rule { .. } => match amount {
                 Amount::Count { set } => self.set(set),
                 // CR 119.1: a player's life total.
                 Amount::LifeOf { player } => self.player(player),
@@ -426,6 +434,25 @@ impl Checker<'_> {
                     }
                     return Ok(true);
                 }
+                // CR 122.1: counters of one kind on a battlefield static's
+                // own permanent. A count of all kinds is rejected first.
+                Amount::CountersOn {
+                    object: Ref::Source,
+                    counter: Some(counter),
+                } if matches!(self.site, CondSite::Rule { source: true }) => {
+                    require(*counter != super::CounterKind::Loyalty, "counter_kind")
+                }
+                // CR 700.5: the static's controller's devotion.
+                Amount::Devotion { player, colors }
+                    if matches!(self.site, CondSite::Rule { .. }) =>
+                {
+                    require(
+                        player.is_you()
+                            && !colors.is_empty()
+                            && colors.iter().all(|c| *c != super::Color::C),
+                        "devotion",
+                    )
+                }
                 Amount::History { query } => self.history(query),
                 _ => Err(unread("amount")),
             },
@@ -460,11 +487,19 @@ impl Checker<'_> {
             },
             CondSite::Trigger { .. }
             | CondSite::Activation { .. }
-            | CondSite::SpellAnnouncement => match set {
+            | CondSite::SpellAnnouncement
+            | CondSite::Rule { .. } => match set {
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 } => self.board(filter),
+                // CR 404.2: every graveyard is public.
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards,
+                    filter,
+                } if matches!(self.site, CondSite::Rule { .. }) => {
+                    require(card_pred(filter), "graveyard_filter")
+                }
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyard { of },
                     filter,
@@ -531,7 +566,10 @@ impl Checker<'_> {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
                 Ok(true)
             }
-            (CondSite::Activation { source: true }, Ref::Source) => {
+            (
+                CondSite::Activation { source: true } | CondSite::Rule { source: true },
+                Ref::Source,
+            ) => {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
                 Ok(false)
             }
@@ -548,7 +586,7 @@ impl Checker<'_> {
     /// CR 602.5: the activation measures.
     fn measured(&self, measure: &Measure, cmp: Cmp, value: &Quantity) -> Result<(), KirError> {
         let source = match self.site {
-            CondSite::Activation { source } => source,
+            CondSite::Activation { source } | CondSite::Rule { source } => source,
             CondSite::SpellAnnouncement => false,
             _ => return Err(unread("measure")),
         };
@@ -580,11 +618,13 @@ impl Checker<'_> {
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         match self.site {
             CondSite::Static => require(query.command_zone_casts(), "history"),
+            // CR 903.8: casts from the command zone, or a turn window.
+            CondSite::Rule { .. } if query.command_zone_casts() => Ok(()),
             CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration { .. } => {
                 Err(unread("history"))
             }
             CondSite::Trigger { .. } => self.turn_history(query, super::HistoryReader::Trigger),
-            CondSite::Activation { .. } | CondSite::SpellAnnouncement => {
+            CondSite::Activation { .. } | CondSite::SpellAnnouncement | CondSite::Rule { .. } => {
                 require(
                     !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}),
                     "history",

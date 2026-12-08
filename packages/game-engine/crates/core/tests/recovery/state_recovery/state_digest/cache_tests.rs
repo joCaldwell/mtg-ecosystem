@@ -36,8 +36,10 @@ fn base_view() -> PermittedView {
         },
         targets: vec![target],
         changes: vec![ResolvedChange::PowerToughness {
-            power: 1.into(),
-            toughness: 1.into(),
+            deltas: vec![VisiblePtDelta {
+                power: 1.into(),
+                toughness: 1.into(),
+            }],
         }],
         duration: VisibleDuration::EndOfTurn { turn: 1 },
     });

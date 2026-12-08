@@ -78,6 +78,10 @@ pub struct ManaActivation {
     /// The announced alternative of each printed hybrid symbol, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hybrid: Vec<HybridPayment>,
+    /// CR 601.2f, 602.2b, 605.1a: the statics' changes to a priced ability,
+    /// locked as the activation begins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cost_lock: Option<costs::CostLock>,
     pub(super) resume: FrameLink,
     receipts: Vec<ManaActivationReceipt>,
     paid: Option<Box<ManaActivationReceipt>>,
@@ -86,16 +90,16 @@ pub struct ManaActivation {
 }
 impl ManaActivation {
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
-    /// color.
-    fn payment_cost(&self) -> Option<ManaCost> {
-        if self.ability.hybrid_mana.is_empty() {
-            return self.ability.costs.mana().cloned();
+    /// color, after the locked changes; none for an ability without mana.
+    fn payment_cost(&self) -> Result<Option<ManaCost>, String> {
+        if self.ability.hybrid_mana.is_empty() && self.ability.costs.mana().is_none() {
+            return Ok(None);
         }
         let mut cost = self.ability.costs.fixed_mana();
         for payment in &self.hybrid {
             payment.add_to(&mut cost);
         }
-        Some(cost)
+        costs::locked_activation_total(cost, self.cost_lock.as_ref()).map(Some)
     }
 
     /// The announcement names one allowed alternative per printed symbol,
@@ -187,6 +191,12 @@ pub struct ManaAbilityUse {
     pub kind: ManaAbilityKind,
     pub index: u32,
     pub turn: u64,
+}
+impl ManaAbilityUse {
+    /// CR 113.7a: the kept values key of the face whose ability was used.
+    pub(crate) fn key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.face)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

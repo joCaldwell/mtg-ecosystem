@@ -9,6 +9,7 @@ import { mapBracket, parseTarget } from "./deck/power.ts";
 import type { DeckCategory } from "./deck/service.ts";
 import { ServiceError } from "./errors.ts";
 import { priceResolver } from "./prices.ts";
+import { withheldSql } from "./safety.ts";
 import type { Database } from "./sqlite.ts";
 
 /** Most viewed, and every view count shown, covers this many UTC days. */
@@ -68,7 +69,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   const colors = query.colors?.toUpperCase() ?? null;
   if (colors !== null && !/^(C|W?U?B?R?G?)$/.test(colors)) throw new ServiceError("colors must be WUBRG letters in that order, or C");
   const prices = priceResolver(db, viewer);
-  const where = ["d.visibility = 'public'", "d.slug IS NOT NULL", "u.deleted_at IS NULL", "u.id > 0"];
+  const where = ["d.visibility = 'public'", "d.slug IS NOT NULL", "u.deleted_at IS NULL", "u.id > 0", `NOT ${withheldSql("d", "u")}`];
   const params: Record<string, string | number> = { since: windowStart(now) };
   if (text) {
     // SQLite's lower() folds ASCII only, so both sides fold the same way: "Æther" finds Æther Vial.
@@ -116,6 +117,10 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     }),
     total: tiles.length,
     currency: prices.currency,
+    /** The `commander` filter's card, so a page can name it with no deck listed. */
+    commander: query.commander
+      ? (db.prepare("SELECT oracle_id, name FROM cards WHERE oracle_id = ?").get(query.commander) as { oracle_id: string; name: string } | undefined) ?? null
+      : null,
     next_page: page * limit < tiles.length ? page + 1 : null,
   };
 }
@@ -139,12 +144,13 @@ function daySalt(db: Database, day: string): Buffer {
 }
 
 /** Counts one read of a shared deck's page (§19.7): once per viewer per UTC
- * day, never the owner's own or a bot's. `address` is the client's IP bucket
+ * day, never the owner's own, a bot's or a Playgroups deck's. `address` is the client's IP bucket
  * (mode.ts clientIp); only its salted hash is stored. The user agent is not
  * part of the key: changing it must not make a new viewer. */
-export function recordView(db: Database, deck: { id: number; user_id: number }, viewer: Actor | null,
+export function recordView(db: Database, deck: { id: number; user_id: number; visibility: string }, viewer: Actor | null,
   client: { address: string; userAgent: string | undefined }, now = new Date()): void {
-  if (viewer?.user_id === deck.user_id || isBot(client.userAgent)) return;
+  // A Playgroups deck is read among friends, not counted (§18.8).
+  if (viewer?.user_id === deck.user_id || deck.visibility === "playgroups" || isBot(client.userAgent)) return;
   const day = utcDay(now);
   const who = viewer ? `user:${viewer.user_id}` : `anon:${client.address}`;
   const hash = createHmac("sha256", daySalt(db, day)).update(who).digest("base64url");

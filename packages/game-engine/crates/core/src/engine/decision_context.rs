@@ -131,7 +131,7 @@ fn trigger_source_label(
                 .find(|e| e.id == effect)?
                 .origin;
             return txn
-                .face_definition(origin.source.card, origin.source_face)
+                .face_definition(origin.source_key())
                 .ok()?
                 .source_labels
                 .as_ref()?
@@ -147,7 +147,10 @@ fn trigger_source_label(
                 .first()?
                 .source_block();
             return txn
-                .face_definition(source.card, txn.resolution_trigger_face(creator).ok()?)
+                .face_definition(copiable_identity::ValuesKey::kept(
+                    source.card,
+                    txn.resolution_trigger_face(creator).ok()?,
+                ))
                 .ok()?
                 .source_labels
                 .as_ref()?
@@ -157,7 +160,7 @@ fn trigger_source_label(
         }
     };
     let labels = txn
-        .face_definition(source.card, face)
+        .face_definition(copiable_identity::ValuesKey::kept(source.card, face))
         .ok()?
         .source_labels
         .as_ref()?;
@@ -276,7 +279,9 @@ fn granted_line(
     face: Option<CardFace>,
 ) -> Option<String> {
     let definition = match face {
-        Some(face) => txn.face_definition(grant.grantor.card, face).ok()?,
+        Some(face) => txn
+            .face_definition(copiable_identity::ValuesKey::kept(grant.grantor.card, face))
+            .ok()?,
         None => txn.copiable_definition(grant.grantor).ok()?,
     };
     let labels = definition.source_labels.as_ref()?;
@@ -353,7 +358,7 @@ fn stack_description(
     let source = entry.source?;
     let face = match entry.kind.is_spell() {
         true => None,
-        false => Some(txn.face_definition(source.card, entry.source_face).ok()?),
+        false => Some(txn.face_definition(entry.program_key().ok()?).ok()?),
     };
     txn.described_face_source(viewer, source, face, kind, ability)
 }
@@ -394,7 +399,9 @@ fn object_candidate_text(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle
     };
     let definition = identified_candidate_object(txn, viewer, id).and_then(|object| {
         if object.face_down || object.hideaway.is_some() {
-            txn.face_definition(id.card, object.face()).ok()
+            txn.physical_definition(id.card)
+                .ok()
+                .and_then(|card| card.face(object.face()))
         } else {
             txn.copiable_definition(id).ok()
         }
@@ -498,12 +505,12 @@ fn trigger_candidate_source(
     let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
         EffectiveTriggerAbility::Rule { .. } => return None,
-        EffectiveTriggerAbility::Granted { grant, face } => {
+        EffectiveTriggerAbility::Granted { grant, .. } => {
             let record = trigger.grantor.as_deref()?;
             if !public_permanent(&record.facts) {
                 identified_candidate_object(txn, viewer, grant.grantor)?;
             }
-            let definition = txn.face_definition(record.facts.object.card, face).ok()?;
+            let definition = txn.face_definition(trigger.ability.grantor_key()?).ok()?;
             let object = record.handles.get(usize::from(viewer.0))?.into();
             (definition.oracle_id.clone(), object, None)
         }
@@ -516,7 +523,7 @@ fn trigger_candidate_source(
                 EffectiveTriggerAbility::Intrinsic { index } => Some(index),
                 _ => None,
             };
-            let d = txn.face_definition(source.card, trigger.source_face).ok()?;
+            let d = txn.face_definition(trigger.source_key().ok()?).ok()?;
             let oracle_id = if d.oracle_id.starts_with("token:") {
                 txn.visible_ability_oracle_id(source).ok()?.into()
             } else {
@@ -652,7 +659,7 @@ fn candidate_label(
                 let definition = txn
                     .resolve_handle(viewer, object)
                     .ok()
-                    .and_then(|id| txn.face_definition(id.card, CardFace::Back).ok());
+                    .and_then(|id| txn.card_definition(id.card).ok()?.face(CardFace::Back));
                 if cast {
                     source = definition.and_then(|d| {
                         Some(DecisionSource {
@@ -916,7 +923,7 @@ fn frame_context(
         }
         let instruction = if let Some(object) = candidate {
             let name = if task.publicly_reveals(object) {
-                txn.definition(object.card).ok()?.name.clone()
+                txn.card_definition(object.card).ok()?.name.clone()
             } else {
                 txn.handle_for(viewer, object).ok()?.0
             };
@@ -1077,7 +1084,9 @@ fn effect_decision_context(
         }
     };
     // CR 113.7a: label the effect from the face whose program created it.
-    let definition = txn.face_definition(object.card, face).ok()?;
+    let definition = txn
+        .face_definition(copiable_identity::ValuesKey::kept(object.card, face))
+        .ok()?;
     let labels = definition.source_labels.as_ref()?;
     let text = labels.blocks.get(source_block as usize)?.clone();
     Some(DecisionContext {

@@ -68,10 +68,11 @@ fn graveyard_target_legal(
     txn.player_graveyard_card(object, player)
         && match domain {
             TargetDomain::OwnGraveyardCard => true,
-            // CR 109.2a: a creature card in that graveyard.
+            // CR 109.2a: a creature card in that graveyard, as its layer 4
+            // reads (CR 611.3a).
             TargetDomain::OwnGraveyardCreatureCard => txn
-                .definition(object.id.card)
-                .is_ok_and(|d| d.characteristics.has_type(CardKind::Creature)),
+                .structural_characteristics(object.id)
+                .is_ok_and(|c| c.has_type(CardKind::Creature)),
             _ => false,
         }
 }
@@ -86,8 +87,8 @@ fn graveyard_target_legal_for(
         && spec.filter.as_ref().is_none_or(|filter| {
             (filter.types.is_empty()
                 || txn
-                    .copiable_characteristics(object)
-                    .is_ok_and(|printed| filter.types.iter().any(|kind| printed.has_type(*kind))))
+                    .structural_characteristics(object.id)
+                    .is_ok_and(|facts| filter.types.iter().any(|kind| facts.has_type(*kind))))
                 && filter.predicate.as_ref().is_none_or(|predicate| {
                     let facts = txn.object_facts(object);
                     predicate.0.iter().all(|atom| {
@@ -107,7 +108,7 @@ fn graveyard_target_legal_for(
         })
 }
 fn graveyard_mana_value(txn: &RulesTxn, object: ObjectId) -> Option<Quantity> {
-    txn.definition(object.card)
+    txn.card_definition(object.card)
         .ok()
         .map(|d| d.card_characteristics().printed_mana_value())
 }

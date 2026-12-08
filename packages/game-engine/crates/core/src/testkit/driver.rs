@@ -52,6 +52,7 @@ impl Driver {
     /// test needs to keep as the damage source.
     pub fn add_damage_activation(definition: &mut Definition, amount: Quantity) {
         definition.activated.push(ActivatedAbility {
+            keyword: None,
             functioning_zone: FunctioningZone::Battlefield,
             x_mana_cost: false,
             hybrid_mana: vec![],

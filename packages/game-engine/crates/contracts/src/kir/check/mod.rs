@@ -489,7 +489,8 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
         || program.timing != SpellTiming::Instant
         || program.functioning_zone != FunctioningZone::Stack
         || !program.optional_additional_costs.is_empty()
-        || program.has_optional_targets()
+        // A variable occurrence's optional slot is its minimum (CR 115.6).
+        || (program.has_optional_targets() && program.variable_target_count().is_none())
         || !program.additional_costs.is_empty()
     {
         return unaudited("resolution trigger program shell");
@@ -881,6 +882,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
+            // Read only through `Amount::is_recipient_signed_stat`.
+            Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
             Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
@@ -1247,6 +1250,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             | ZoneExpr::Graveyards
             | ZoneExpr::Exile
             | ZoneExpr::Stack => Ok(()),
+            // CR 109.2a: only a static continuous scope names it (`Scope::zone`).
+            ZoneExpr::NotBattlefield => unaudited("a set outside the battlefield"),
         }
     }
 
@@ -1416,6 +1421,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Fixed { .. } => Ok(()),
             // CR 601.2f: read only as a spell cost change's multiplier.
             Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
+            // CR 107.1b: admitted only by `resolving_change`.
+            Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
             // CR 701.38b: the tally of one of the vote's two words.
             Amount::Votes { var, word } => {
@@ -1995,6 +2002,19 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 Ok(())
             }
+            // CR 601.2h, 608.2h: the payment of a cast trigger's event spell,
+            // read at resolution even after that spell left the stack.
+            Cond::Compare { .. }
+                if self.env.context == Context::Triggered
+                    && self.env.event.is_some_and(|event| {
+                        matches!(event.pattern(), EventPattern::Cast { .. })
+                            && !event.pattern().casts_source()
+                    })
+                    && HistoryQuery::compared(condition)
+                        .is_some_and(|(query, _, _)| query.event_mana_test()) =>
+            {
+                Ok(())
+            }
             Cond::Compare { left, right, .. } => {
                 self.amount(left)?;
                 self.amount(right)
@@ -2088,7 +2108,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::CopySpell {
+            Verb::CopyStackObject {
                 what,
                 copier,
                 count,
@@ -2098,7 +2118,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.control_player(copier, true)?;
                 self.amount(count)
             }
-            Verb::RetargetSpell { what, .. } => self.stack_operand(what),
+            Verb::RetargetStackObject { what, .. } => self.stack_operand(what),
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
             Verb::Discard {
@@ -2186,13 +2206,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 )
                 .map(drop)
             }
-            // CR 701.24c: this is the resolving spell itself, rather than a
-            // reference to one of the ordinary object domains.
+            // CR 608.2n, 701.24c: this is the resolving spell itself, rather
+            // than a reference to one of the ordinary object domains.
             Verb::Move {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: Destination::OwnerLibraryShuffled,
+                to: Destination::OwnerLibraryShuffled | Destination::Exile,
             } if self.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
@@ -2372,12 +2392,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
-                InstallableRule::SpellAbility(grant) => self.player(&grant.caster),
+                InstallableRule::SpellRule(rule) => self.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
-                CombatProhibitionScope::Target { target } => self
-                    .expect(target, &[RefKind::Object], "restricted creature")
+                CombatProhibitionScope::Target {
+                    target: SetExpr::One { object },
+                } => self
+                    .expect(object, &[RefKind::Object], "restricted creature")
                     .map(drop),
+                CombatProhibitionScope::Target {
+                    target: set @ SetExpr::Targets { .. },
+                } => self.set(set),
+                CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
                 CombatProhibitionScope::Creatures {}
                 | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
             },
@@ -2419,8 +2445,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
-                self.amount(power)?;
-                self.amount(toughness)
+                for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
+                    if !delta.is_recipient_signed_stat(axis) {
+                        self.amount(delta)?;
+                    }
+                }
+                Ok(())
             }
             Change::SetPowerToughness { power, toughness } => {
                 if power.is_none() && toughness.is_none() {
@@ -2437,13 +2467,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::Listed { .. },
+                ..
             }
             | Change::AllCreatureTypes => Ok(()),
             // CR 608.2d: colors an enclosing decided choice named.
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::Chosen { var },
+                ..
             } => {
                 self.bound_reads.insert(*var);
                 if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
@@ -2453,8 +2485,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             // CR 607.2d: a source's entry choice is read only by its
             // static (`kir::statics`).
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::SourceChosen {},
+                ..
             } => scope("source-chosen colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
@@ -2689,6 +2722,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                     {
                         return unaudited("cross-zone target in nested control");
                     }
+                    // CR 608.2n: the resolving spell leaves the stack only
+                    // as its final top-level instruction.
+                    if in_control
+                        && self.env.context == Context::Spell
+                        && matches!(
+                            verb,
+                            Verb::Move {
+                                what: SetExpr::One {
+                                    object: Ref::Source
+                                },
+                                ..
+                            }
+                        )
+                    {
+                        return unaudited("resolving spell movement needs a top-level instruction");
+                    }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
                         Self::audit_control_verb(
@@ -2759,7 +2808,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // that player has left, the draw cannot be performed.
                 let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
                     if player == chooser);
-                let own_copy = matches!(child.verb(), Some(Verb::CopySpell { copier, .. })
+                let own_copy = matches!(child.verb(), Some(Verb::CopyStackObject { copier, .. })
                     if copier == chooser);
                 if self.target_controller_chooser(chooser) {
                     // CR 608.2h, 800.4a, 800.4g: the last-known controller
@@ -3805,7 +3854,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            Verb::CopySpell { .. } => Ok(()),
+            Verb::CopyStackObject { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
         }
@@ -3912,23 +3961,25 @@ impl<'a, 'e> Walk<'a, 'e> {
             return self.check_signature(signature, operands);
         }
         match verb {
-            Verb::CopySpell { what, count, .. } => {
-                let spell = matches!(self.stack_operand_domain(what)?,
-                    Some(TargetDomain::Stack { classes, .. })
-                        if classes.as_slice() == [crate::StackTargetClass::Spell]);
-                if !spell {
-                    return unaudited("spell copy requires a bound spell occurrence");
+            Verb::CopyStackObject { what, count, .. } => {
+                // CR 707.10: a spell or an ability on the stack.
+                if !matches!(
+                    self.stack_operand_domain(what)?,
+                    Some(TargetDomain::Stack { .. })
+                ) {
+                    return unaudited("stack object copy requires a bound stack object");
                 }
                 self.audit_copy_count(count)
             }
-            Verb::RetargetSpell { what, mode } => {
-                if self.env.context == Context::Spell
-                    && matches!(what, Ref::Target { .. })
+            // CR 115.7: a spell's or ability's effect changes the targets of
+            // a spell or ability on the stack; "with a single target" names
+            // ChangeAll.
+            Verb::RetargetStackObject { what, mode } => {
+                if matches!(what, Ref::Target { .. })
                     && matches!(
                         self.stack_operand_domain(what)?,
-                        Some(TargetDomain::Stack { classes, target_count, .. })
-                            if classes.as_slice() == [crate::StackTargetClass::Spell]
-                                && target_count == match mode {
+                        Some(TargetDomain::Stack { target_count, .. })
+                            if target_count == match mode {
                                     RetargetMode::ChooseNew => None,
                                     RetargetMode::ChangeAll => Some(1),
                                 }
@@ -3936,7 +3987,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     Ok(())
                 } else {
-                    unaudited("retarget:operand:spell_only")
+                    unaudited("retarget:operand")
                 }
             }
             Verb::ReturnFromLinkedExile
@@ -4467,7 +4518,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
                 InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                InstallableRule::SpellAbility(_) => Capability::RuleStaticsV1,
+                InstallableRule::SpellRule(_) => Capability::RuleStaticsV1,
             });
         }
         Verb::InstallReplacement {
@@ -4546,14 +4597,14 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::Attach { .. } => {
             out.insert(Capability::AttachmentsV1);
         }
-        Verb::RetargetSpell { .. } => {
-            out.insert(Capability::RetargetSpellV1);
+        Verb::RetargetStackObject { .. } => {
+            out.insert(Capability::RetargetStackObjectV1);
         }
         Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
-        | Verb::CopySpell { .. }
+        | Verb::CopyStackObject { .. }
         | Verb::Shuffle { .. } => {}
     }
 }
@@ -4666,7 +4717,7 @@ fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
 fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
     matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
         change,
-        Change::SetColors { colors: ColorsValue::Chosen { var: read } } if *read == var
+        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. } if *read == var
     )))
 }
 

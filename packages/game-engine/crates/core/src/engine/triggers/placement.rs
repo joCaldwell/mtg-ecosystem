@@ -654,6 +654,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     id: stack_id,
                     source: trigger.source,
                     controller: trigger.controller,
+                    copy_of: None,
                     targets: vec![],
                     announced_targets: vec![vec![]; 4],
                     paid: (!targeted).then_some(zero.clone()),

@@ -1065,7 +1065,7 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
             && entry.cast_from == object.zone
             && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
             && matches!(&entry.kind, StackKind::Activated { ability: ActivatedAbilityIdentity::Printed { index }, .. }
-                    if txn.definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(hand_discard_activation)))
+                    if txn.card_definition(object.id.card).is_ok_and(|d| d.activated.get(*index as usize).is_some_and(hand_discard_activation)))
     }) {
         return true;
     }
@@ -1210,12 +1210,13 @@ fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, S
     let effective = if txn.current(object).is_ok() {
         txn.copiable_definition(object)?
     } else {
-        txn.definition(object.card)?
+        // CAP-73 1b: reads the kept key the caller's saved ability holds.
+        txn.physical_definition(object.card)?
     };
     if !effective.oracle_id.starts_with("token:") {
         return Ok(&effective.oracle_id);
     }
-    let original = txn.definition(object.card)?;
+    let original = txn.physical_definition(object.card)?;
     Ok(if original.oracle_id.starts_with("token:") {
         ""
     } else {
@@ -1541,7 +1542,8 @@ fn project_visible_object<H: Clone + Ord>(
     })
 }
 fn visible_faces(txn: &RulesTxn, object: &Object) -> Result<Option<VisibleFaces>, String> {
-    let definition = txn.definition(object.id.card)?;
+    // CAP-73 1b: a copy on the battlefield or stack shows its values' faces.
+    let definition = txn.physical_definition(object.id.card)?;
     Ok(definition.back_face.as_ref().map(|back| VisibleFaces {
         layout: definition.layout,
         front_name: definition.name.clone(),
@@ -1789,7 +1791,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
             && !txn.is_face_down(instance.source_id()?)
             && (instance.x.is_some()
                 || txn
-                    .definition(instance.source_id()?.card)?
+                    .physical_definition(instance.source_id()?.card)?
                     .back_face
                     .is_some()))
         .then(|| txn.stack_mana_value(instance))
@@ -1809,6 +1811,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
             && txn
                 .stack_definition(instance)
                 .is_ok_and(|d| d.flashback.is_some()),
+        cant_be_countered: txn.spell_cannot_be_countered(instance)?,
         targets,
     })
 }

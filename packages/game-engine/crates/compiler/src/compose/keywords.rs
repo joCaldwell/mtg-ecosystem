@@ -120,6 +120,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
                         generic: 1.into(),
                         colored: vec![],
                     },
+                    floor: false,
                 },
                 multiplier: Some(multiplier),
             },
@@ -744,15 +745,15 @@ fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
 
 /// CR 702.122a: crew uses the stack and adds artifact and creature types
 /// until cleanup. CR 301.7b supplies printed stats independently in layer 7.
+/// "This permanent becomes an artifact creature" holds of any holder; that
+/// a printed crew is a Vehicle's is the printed composer's check.
 pub(super) fn crew(
-    card: &Card<'_>,
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     let amount = amount(keyword)
         .filter(|n| *n > 0 && text == format!("Crew {n}"))
-        .filter(|_| card.kind == CardKind::Artifact && card.subtypes == ["Vehicle"])
         .ok_or_else(|| unsupported("keyword", "keyword:crew:parameters"))?;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(Instruction::Kernel {
@@ -769,6 +770,7 @@ pub(super) fn crew(
         }),
     });
     Ok(ActivatedAbility {
+        keyword: None,
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -809,6 +811,7 @@ pub(super) fn equip(
         }),
     });
     Ok(ActivatedAbility {
+        keyword: Some(ActivationKeyword::Equip),
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -823,12 +826,12 @@ pub(super) fn equip(
 /// CR 702.107a: pay mana and tap this permanent to put a +1/+1
 /// counter on it. The activation has sorcery timing.
 pub(super) fn outlast(
-    card: &Card<'_>,
+    holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    if matches!(card.kind, CardKind::Instant | CardKind::Sorcery) {
+    if !holder.permanent {
         return Err(unsupported("keyword", "keyword:outlast:source"));
     }
     let mana = keyword_mana(keyword, "Outlast", text)?;
@@ -844,6 +847,7 @@ pub(super) fn outlast(
         block,
     ));
     Ok(ActivatedAbility {
+        keyword: None,
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -947,6 +951,16 @@ pub(super) fn token_equipment(
 
 // CR 702.6c: the quality constrains the activation's target alone.
 fn equip_filter(keyword: &ast::KeywordInstance, text: &str) -> Result<PermanentFilter, Failure> {
+    let (spelling, filter) = equip_spelling(keyword)?;
+    if text != spelling {
+        return Err(unsupported("keyword", "keyword:equip:qualification"));
+    }
+    Ok(filter)
+}
+
+/// An equip keyword's printed spelling, "Equip [quality] [cost]", and the
+/// filter its quality puts on the target (CR 702.6a, 702.6c).
+fn equip_spelling(keyword: &ast::KeywordInstance) -> Result<(String, PermanentFilter), Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let [ast::Cost::Mana(mana)] = costs else {
         return Err(unsupported("keyword", "keyword:equip:cost"));
@@ -987,13 +1001,13 @@ fn equip_filter(keyword: &ast::KeywordInstance, text: &str) -> Result<PermanentF
         }
         Some(_) => return Err(reject()),
     };
-    if text != format!("{phrase} {}", printed_mana(symbols)) {
-        return Err(reject());
-    }
-    Ok(PermanentFilter {
-        predicate: atom.map(|atom| kir::Pred(vec![atom])),
-        ..PermanentFilter::any().with_types([CardKind::Creature])
-    })
+    Ok((
+        format!("{phrase} {}", printed_mana(symbols)),
+        PermanentFilter {
+            predicate: atom.map(|atom| kir::Pred(vec![atom])),
+            ..PermanentFilter::any().with_types([CardKind::Creature])
+        },
+    ))
 }
 
 /// The printed mana symbols of a keyword cost, as written.
@@ -1055,6 +1069,7 @@ pub(super) fn cycling(
         block,
     ));
     Ok(ActivatedAbility {
+        keyword: Some(ActivationKeyword::Cycling),
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -1133,6 +1148,7 @@ pub(super) fn typecycling(
         Instruction::act(Verb::Shuffle { player }, block),
     ];
     Ok(ActivatedAbility {
+        keyword: Some(ActivationKeyword::Cycling),
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -2196,18 +2212,17 @@ pub(super) fn triggered_instances_printed(
     for (block, ability) in abilities.iter().enumerate() {
         let keywords: Vec<&ast::KeywordInstance> = match ability {
             ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
-            // CR 113.10: a keyword a static grants to spells as they are cast.
-            ast::Ability::Static(ability) => crate::rules::spell_grant_keywords(&ability.effect),
-            // CR 113.10, 611.2a: a keyword a resolving instruction grants to
-            // spells as they are cast; its one form prints a bare keyword.
+            // CR 113.10: a keyword a static grants to permanents, or to
+            // spells as they are cast.
+            ast::Ability::Static(ability) => crate::rules::static_grant_keywords(&ability.effect),
+            // CR 113.10, 611.2a, 611.2f: a keyword a resolving instruction
+            // grants to spells as they are cast, or to the next spell cast.
             ast::Ability::Triggered(ability) => {
-                for body in &ability.effects {
-                    for step in &body.steps {
-                        if let ast::Effect::GrantCastKeyword(grant) = step {
-                            parsed.push((block, crate::rules::cast_keyword_name(grant).to_owned()));
-                        }
-                    }
-                }
+                instruction_grant_keywords(block, &ability.effects, &mut parsed);
+                continue;
+            }
+            ast::Ability::Activated(ability) => {
+                instruction_grant_keywords(block, &ability.effects, &mut parsed);
                 continue;
             }
             _ => continue,
@@ -2232,17 +2247,46 @@ pub(super) fn triggered_instances_printed(
     Ok(())
 }
 
+/// The cast keywords a resolving instruction of block `block` grants to
+/// spells as they are cast, or to the next spell cast.
+fn instruction_grant_keywords(
+    block: usize,
+    effects: &[ast::Sentence],
+    parsed: &mut Vec<(usize, String)>,
+) {
+    for step in effects.iter().flat_map(|body| &body.steps) {
+        match step {
+            ast::Effect::GrantCastKeyword(grant) => {
+                parsed.push((block, crate::rules::cast_keyword_name(grant).to_owned()));
+            }
+            ast::Effect::ModifySpellsCast(e) => {
+                for modifier in &e.modifiers {
+                    let ast::EffectModifySpellsCastModifiersItem::Abilities(m) = modifier else {
+                        continue;
+                    };
+                    for grant in &m.abilities {
+                        if let ast::GainedAbility::Keyword(g) = grant {
+                            parsed.push((block, g.keyword.keyword.as_str().to_owned()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// CR 702.21a: "Ward [cost]" means "Whenever this permanent becomes the
 /// target of a spell or ability an opponent controls, counter that spell or
 /// ability unless that player pays [cost]." One fixed mana cost or "Pay N
 /// life" lowers; any other cost rejects under `keyword:ward:cost`.
 pub(super) fn ward(
-    card: &Card<'_>,
+    holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
     use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
-    if matches!(card.kind, CardKind::Instant | CardKind::Sorcery) {
+    if !holder.permanent {
         return Err(unsupported("keyword", "keyword:ward:source"));
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
@@ -2376,6 +2420,95 @@ pub(super) fn ward_printed(
     Ok(())
 }
 
+/// What a keyword's lowering asks of the permanent that has the ability
+/// (CR 113.10): the printed card's own kinds, or what a static's scope
+/// says of every recipient. A recipient on the battlefield is a permanent,
+/// so "this permanent" holds of it (CR 110.1); "this creature" holds only
+/// when the scope also names creatures alone. A scope over spells or cards
+/// off the battlefield names no permanent.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Holder {
+    pub creature: bool,
+    pub permanent: bool,
+}
+
+impl Holder {
+    pub(super) fn of(card: &Card<'_>) -> Self {
+        Self {
+            creature: card.has_type(CardKind::Creature),
+            permanent: !matches!(card.kind, CardKind::Instant | CardKind::Sorcery),
+        }
+    }
+
+    /// The recipients of a static whose source is `card`.
+    pub(super) fn recipients(scope: &kir::Scope, card: &Card<'_>) -> Self {
+        match scope {
+            kir::Scope::Source => Self::of(card),
+            kir::Scope::Matching { zone, .. } => {
+                let permanent = zone.is_battlefield();
+                Self {
+                    creature: permanent && scope.filter().is_some_and(|f| f.only_creatures()),
+                    permanent,
+                }
+            }
+        }
+    }
+}
+
+/// CR 113.10, 702.1: the triggered or activated ability a keyword of a
+/// permanent is, and the keyword's spelling, for a static that grants it:
+/// the same lowering a printed instance uses (ward CR 702.21a, equip
+/// 702.6a, outlast 702.107a, crew 702.122a). `None` when the keyword is no
+/// such ability.
+pub(super) fn granted(
+    holder: Holder,
+    keyword: &ast::KeywordInstance,
+    block: u32,
+) -> Result<Option<(kir::GrantedAbility, String)>, Failure> {
+    use kir::GrantedAbility::{Activated, Triggered};
+    let lowered = match keyword.keyword.as_str() {
+        "ward" => {
+            let (_, spelling) = ward_cost(keyword)?;
+            (
+                Triggered(ward(holder, keyword, block)?),
+                format!("Ward{spelling}"),
+            )
+        }
+        "crew" => {
+            let spelling = format!("Crew {}", amount(keyword).unwrap_or_default());
+            (Activated(crew(keyword, block, &spelling)?), spelling)
+        }
+        "equip" => {
+            let (spelling, _) = equip_spelling(keyword)?;
+            (Activated(equip(keyword, block, &spelling)?), spelling)
+        }
+        "outlast" => {
+            let spelling = format!("Outlast {}", single_mana(keyword).unwrap_or_default());
+            (
+                Activated(outlast(holder, keyword, block, &spelling)?),
+                spelling,
+            )
+        }
+        _ if is_triggered(keyword) => {
+            let spelling = match amount(keyword) {
+                Some(n) => format!("{} {n}", keyword.keyword),
+                None => keyword.keyword.clone(),
+            };
+            (Triggered(triggered(holder, keyword, block)?), spelling)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(lowered))
+}
+
+/// A keyword's single mana cost as printed, when it has exactly one.
+fn single_mana(keyword: &ast::KeywordInstance) -> Option<String> {
+    match keyword.cost.as_deref()? {
+        [ast::Cost::Mana(mana)] if mana.multiplier.is_none() => Some(printed_mana(&mana.symbols)),
+        _ => None,
+    }
+}
+
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
     TriggeredAbility {
         chapter: None,
@@ -2448,7 +2581,7 @@ fn storm_copies() -> kir::Node {
         kir::HistoryCast::default(),
     )
     .amount();
-    kir::Node::Do(kir::Verb::CopySpell {
+    kir::Node::Do(kir::Verb::CopyStackObject {
         what: kir::Ref::EventStackObject,
         copier: PlayerExpr::you(Context::Triggered),
         count: kir::Amount::Difference {
@@ -2509,6 +2642,8 @@ pub(crate) fn cast_keyword_trigger(
             spell: Pred::source(),
             targets_source: false,
             target: Pred::default(),
+            from: None,
+            not_from: None,
         },
         program,
     ))
@@ -2519,14 +2654,16 @@ pub(crate) fn cast_keyword_trigger(
 /// forms to permanent cards. Pinned rules text:
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn triggered(
-    card: &Card<'_>,
+    holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
     let source = || unsupported("keyword", format!("keyword:{}:source", keyword.keyword));
-    let creature = card.has_type(CardKind::Creature);
-    let permanent = !matches!(card.kind, CardKind::Instant | CardKind::Sorcery);
+    let Holder {
+        creature,
+        permanent,
+    } = holder;
     let n = amount(keyword).unwrap_or(1);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let this = SetExpr::One {
@@ -2577,6 +2714,8 @@ pub(super) fn triggered(
                 spell: Pred::default(),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             }
         }
         // CR 702.108a: "Whenever you cast a noncreature spell, this
@@ -2590,6 +2729,8 @@ pub(super) fn triggered(
                 }]),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             }
         }
         // CR 702.45a: "Whenever this creature blocks or becomes blocked, it

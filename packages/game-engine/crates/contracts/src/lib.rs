@@ -460,7 +460,7 @@ pub enum Capability {
     StackSpellTargetV1,
     StackAbilityTargetV1,
     CounterStackObjectV1,
-    RetargetSpellV1,
+    RetargetStackObjectV1,
     RegenerationShieldV1,
     ResolvedMoveReplacementV1,
     /// CR 705: a resolving coin flip settled by the match's seeded sampler.
@@ -1779,6 +1779,19 @@ pub struct ActivatedAbility {
     /// in printed order, locked into the total as the activation begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<ActivationCostChange>,
+    /// The keyword ability this is, for effects that name it ("equip
+    /// abilities", "cycling abilities"); none for any other ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<ActivationKeyword>,
+}
+
+/// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
+/// activated abilities. Typecycling abilities are cycling abilities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationKeyword {
+    Equip,
+    Cycling,
 }
 /// CR 601.2f, 602.2b (2026-09-25): one printed change to an ability's own
 /// activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
@@ -2475,7 +2488,7 @@ impl Definition {
     /// CR 113.10, 611.2a: the triggered abilities this face grants: in
     /// quotes or as a spell's cast keyword from its statics, in static and
     /// change order, then the spells' cast triggers its resolving
-    /// instructions install (`InstallableRule::SpellAbility`).
+    /// instructions install (`InstallableRule::SpellRule`).
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
         let mut granted: Vec<&TriggeredAbility> = self
             .static_abilities
@@ -2511,12 +2524,16 @@ impl Definition {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 node.each_node(&mut |node| {
                     if let kir::Node::Do(kir::Verb::InstallRule {
-                        rule: kir::InstallableRule::SpellAbility(grant),
+                        rule:
+                            kir::InstallableRule::SpellRule(kir::SpellRule {
+                                gives: kir::SpellRuleGift::Trigger { ability },
+                                ..
+                            }),
                         ..
                     }) = node
                     {
-                        granted.push(&grant.ability);
-                        programs.extend(grant.ability.programs());
+                        granted.push(ability);
+                        programs.extend(ability.programs());
                     }
                 });
             }
@@ -3129,7 +3146,8 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
 // One primitive mapping for targeted and set grants, including schema closure.
 
 fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgram) {
-    if program.has_optional_targets() {
+    // A variable occurrence's optional slot is its minimum, read below.
+    if program.has_optional_targets() && program.variable_target_count().is_none() {
         set.insert(Capability::OptionalObjectTargetV1);
     }
     if program.target_group().is_some() {
@@ -3140,12 +3158,13 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         });
     }
     if let Some(count) = program.variable_target_count() {
-        set.insert(match count {
-            kir::VariableTargetCount::ExactlyX => Capability::CountedTargetGroupV1,
-            kir::VariableTargetCount::Any | kir::VariableTargetCount::UpToX => {
+        set.insert(
+            if count == kir::VariableTargetCount::X && program.minimum_target_count() > 0 {
+                Capability::CountedTargetGroupV1
+            } else {
                 Capability::OptionalTargetGroupV1
-            }
-        });
+            },
+        );
     }
     for target in &program.targets {
         if target

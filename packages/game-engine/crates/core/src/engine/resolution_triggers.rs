@@ -172,6 +172,23 @@ impl CreatorProgram {
 }
 
 impl ResolutionTrigger {
+    /// CR 113.7a: the kept values key of the face whose program created
+    /// this trigger.
+    fn source_key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.source_face)
+    }
+
+    /// The kept values key of the creating program: the grantor's face for
+    /// a granted ability (CR 113.7a), otherwise the source's.
+    fn creator_key(&self) -> copiable_identity::ValuesKey {
+        match self.creator_program {
+            CreatorProgram::Granted { grant, face } => {
+                copiable_identity::ValuesKey::kept(grant.grantor.card, face)
+            }
+            _ => self.source_key(),
+        }
+    }
+
     fn watch_expired(&self, turn: u64) -> bool {
         matches!(self.capture, Some(Capture::Watched { .. })) && self.turn < turn
     }
@@ -484,10 +501,7 @@ fn creator_definition<'a>(
     txn: &'a RulesTxn,
     row: &ResolutionTrigger,
 ) -> Result<&'a Definition, String> {
-    match row.creator_program {
-        CreatorProgram::Granted { grant, face } => txn.face_definition(grant.grantor.card, face),
-        _ => txn.face_definition(row.source.card, row.source_face),
-    }
+    txn.face_definition(row.creator_key())
 }
 fn resolution_trigger_producer<'a>(
     txn: &'a RulesTxn,
@@ -971,7 +985,11 @@ fn validate_exile_capture(
     if let Some(id) = exiled.first() {
         if id.incarnation == 0
             || !id.face.is_front()
-            || txn.face_definition(id.card, id.face).is_err()
+            || txn
+                .physical_definition(id.card)
+                .ok()
+                .and_then(|card| card.face(id.face))
+                .is_none()
             || txn
                 .state
                 .rules
@@ -1366,7 +1384,10 @@ fn validate_resolution_trigger_invocation(
 }
 
 fn valid_capture_incarnation(txn: &RulesTxn, object: ObjectId) -> bool {
-    txn.face_definition(object.card, object.face).is_ok()
+    txn.physical_definition(object.card)
+        .ok()
+        .and_then(|card| card.face(object.face))
+        .is_some()
         && txn
             .state
             .rules
@@ -1485,7 +1506,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
                 // CR 712.18: only a transforming card changes face or count.
                 || ((row.source_face != row.source.face || row.source_transforms > 0)
-                    && !txn.definition(row.source.card)?.transforms())
+                    && !txn.physical_definition(row.source.card)?.transforms())
                 || rules.objects.get(&row.source.card).is_some_and(|object| {
                     object.id == row.source && object.transforms < row.source_transforms
                 })
@@ -1622,8 +1643,10 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                         || capture_target.incarnation.checked_add(1)
                             != Some(movement.successor.incarnation)
                         || txn
-                            .face_definition(capture_target.card, capture_target.face)
-                            .is_err()
+                            .physical_definition(capture_target.card)
+                            .ok()
+                            .and_then(|card| card.face(capture_target.face))
+                            .is_none()
                         || txn.current(movement.previous).is_ok()
                         || rules
                             .objects
@@ -1756,7 +1779,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     Ref::EventObject {
                         role: EventObjectRole::ZoneChangeSuccessor,
                     } if let CreatorProgram::Triggered { index } = row.creator_program => {
-                        let definition = txn.face_definition(row.source.card, row.source_face)?;
+                        let definition = txn.face_definition(row.source_key())?;
                         let origin = definition
                             .triggered
                             .get(index as usize)

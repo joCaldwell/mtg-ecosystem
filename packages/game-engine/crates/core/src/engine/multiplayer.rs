@@ -172,7 +172,7 @@ impl RulesTxn {
 
 fn initialize_commanders(txn: &mut RulesTxn) -> Result<(), String> {
     for card in txn.prepared.config.commanders.clone() {
-        let d = txn.definition(card)?;
+        let d = txn.card_definition(card)?;
         if !d.characteristics.legendary || d.characteristics.kind != CardKind::Creature {
             return Err("unsupported commander eligibility".into());
         }
@@ -646,7 +646,8 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
             && (txn.validate_cast_permission(txn.top()?.controller).is_err()
                 || txn.cast_prohibited(
                     txn.top()?.controller,
-                    &txn.stack_definition(txn.top()?)?.characteristics,
+                    // CR 611.3a: the spell's values on the stack.
+                    &*txn.color_layer(txn.top()?.source_id()?)?,
                 )?);
         if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
             txn.reverse_departure_cast(cast)?;

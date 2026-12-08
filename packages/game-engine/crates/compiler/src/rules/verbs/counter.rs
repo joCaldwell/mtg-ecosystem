@@ -75,8 +75,9 @@ fn type_predicate(types: Vec<CardKind>) -> Option<Atom> {
 }
 
 // CR 113.1c, 115.1c–d: a lone ability filter and a list member name
-// the same class. An ability member cannot carry a spell predicate.
-fn ability_class(filter: &ast::ObjectFilter) -> Option<StackTargetClass> {
+// the same classes; a bare "ability" is activated or triggered. An ability
+// member cannot carry a spell predicate.
+fn ability_classes(filter: &ast::ObjectFilter) -> Option<Vec<StackTargetClass>> {
     use ast::{ObjectFilterAbilityKind, ObjectFilterCls};
 
     if !matches!(filter.cls, None | Some(ObjectFilterCls::Ability))
@@ -86,9 +87,13 @@ fn ability_class(filter: &ast::ObjectFilter) -> Option<StackTargetClass> {
     {
         return None;
     }
-    match filter.ability_kind? {
-        ObjectFilterAbilityKind::Activated => Some(StackTargetClass::ActivatedAbility),
-        ObjectFilterAbilityKind::Triggered => Some(StackTargetClass::TriggeredAbility),
+    match filter.ability_kind {
+        Some(ObjectFilterAbilityKind::Activated) => Some(vec![StackTargetClass::ActivatedAbility]),
+        Some(ObjectFilterAbilityKind::Triggered) => Some(vec![StackTargetClass::TriggeredAbility]),
+        None if filter.cls.is_some() => Some(vec![
+            StackTargetClass::ActivatedAbility,
+            StackTargetClass::TriggeredAbility,
+        ]),
         _ => None,
     }
 }
@@ -99,13 +104,26 @@ fn stack_domain(filter: &ast::ObjectFilter, you: &PlayerExpr) -> Result<TargetDo
     use ast::ObjectFilterCls;
 
     let invalid = || step("stack-target", "object classes or spell characteristics");
+    let mut filter = filter.clone();
+    // A lone `allOf` member is the filter; the count stays with it.
+    if let Some([inner]) = filter.all_of.as_deref()
+        && present_fields(&filter)
+            .iter()
+            .all(|field| ["all_of", "single_target"].contains(field))
+    {
+        let single_target = filter.single_target;
+        filter = inner.clone();
+        filter.single_target = filter.single_target.or(single_target);
+    }
+    let control = crate::operands::lower_stack_control(filter.control.take(), you)?;
+    let filter = &filter;
     let fields = present_fields(filter);
     let only = |allowed: &[&str]| fields.iter().all(|field| allowed.contains(field));
     let mut classes = BTreeSet::new();
     let mut atoms = vec![];
     match filter {
-        filter if filter.ability_kind.is_some() => {
-            classes.insert(ability_class(filter).ok_or_else(invalid)?);
+        filter if filter.any_of.is_none() && filter.cls != Some(ObjectFilterCls::Spell) => {
+            classes.extend(ability_classes(filter).ok_or_else(invalid)?);
         }
         filter if filter.cls == Some(ObjectFilterCls::Spell) => {
             classes.insert(Spell);
@@ -114,15 +132,15 @@ fn stack_domain(filter: &ast::ObjectFilter, you: &PlayerExpr) -> Result<TargetDo
         ast::ObjectFilter {
             any_of: Some(alternatives),
             ..
-        } if only(&["any_of", "cls"])
+        } if only(&["any_of", "cls", "single_target"])
             && matches!(filter.cls, None | Some(ObjectFilterCls::Ability)) =>
         {
             let mut types = Vec::new();
             let mut unrestricted_spell = false;
             for alternative in alternatives {
                 match (alternative.cls, alternative.ability_kind) {
-                    (_, Some(_)) => {
-                        classes.insert(ability_class(alternative).ok_or_else(invalid)?);
+                    (_, Some(_)) | (Some(ObjectFilterCls::Ability), None) => {
+                        classes.extend(ability_classes(alternative).ok_or_else(invalid)?);
                     }
                     (Some(ObjectFilterCls::Spell), None) if filter.cls.is_none() => {
                         if present_fields(alternative)
@@ -155,6 +173,7 @@ fn stack_domain(filter: &ast::ObjectFilter, you: &PlayerExpr) -> Result<TargetDo
     if classes.is_empty() {
         return Err(invalid());
     }
+    atoms.extend(control);
     Ok(TargetDomain::Stack {
         classes: classes.into_iter().collect(),
         predicate: (!atoms.is_empty()).then_some(Pred(atoms)),

@@ -97,7 +97,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const spell = structuredClone(cmd); spell.handle = 'spell-1'; spell.zone = { zone: 'stack' };
   v.objects.push(spell);
   v.stack = [
-    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle }, { announced: 'gone-1', current: null }], player_targets: [2], x: '9007199254740993', mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, handle: 's1' },
+    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle }, { announced: 'gone-1', current: null }], player_targets: [2], x: '9007199254740993', mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
   ];
   const stTable = livePlayModel(st, metadata)!;
@@ -107,6 +107,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
   assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1 · Mode 1 · Mode 3'));
   assert.ok(stackSpell.facts!.includes('Cast for its flashback cost'));
+  assert.ok(stackSpell.facts!.includes("Can't be countered"));
   assert.ok(stackSpell.facts!.includes('All creature types'));
   assert.deepEqual(stTable.player.designations.map(d => d.key), ['monarch']);
   assert.equal(stTable.stack!.cards[1]?.face.name, 'The monarch draws a card');

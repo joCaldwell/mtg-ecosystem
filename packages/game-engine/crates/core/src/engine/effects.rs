@@ -16,10 +16,9 @@ mod projection;
 mod statics;
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
-    Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope,
-    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, SubtypeOp, Until, Verb,
-    ZoneExpr,
+    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
+    Cond, Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
+    Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
 use std::borrow::Cow;
 
@@ -67,6 +66,12 @@ pub struct GrantedOrigin {
     pub grant: ability_layers::GrantKey,
     pub face: CardFace,
 }
+impl GrantedOrigin {
+    /// The grantor's kept values key (CR 113.7a).
+    pub(crate) fn key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.grant.grantor.card, self.face)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectOrigin {
@@ -90,6 +95,13 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
     pub source_block: u32,
+}
+impl EffectOrigin {
+    /// The source's kept values key (CR 113.7a): the face whose program
+    /// created the effect.
+    pub(crate) fn source_key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.source_face)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -216,14 +228,19 @@ pub enum ResolvedEffectKind {
         target: ObjectId,
         abilities: mtg_contracts::kir::ActivationBan,
     },
-    /// CR 113.10, 611.2a, 601.2i: spells `caster` casts from `from` while
-    /// the effect lasts gain `ability`, a trigger on their own cast
-    /// (`Verb::InstallRule`).
-    SpellAbility {
+    /// CR 113.10, 611.2a, 611.2f, 601.2i: a rule over the spells `caster`
+    /// casts from `from` while the effect lasts (`Verb::InstallRule`). A
+    /// `next` rule is spent by the first matching spell put on the stack
+    /// (CR 601.2a) and stays, naming it, until it ends.
+    SpellRule {
         caster: PlayerId,
+        spells: Pred,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<mtg_contracts::kir::HistoryZone>,
-        ability: Box<mtg_contracts::TriggeredAbility>,
+        next: bool,
+        gives: Box<mtg_contracts::kir::SpellRuleGift>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spent_by: Option<StackId>,
     },
     /// CR 611.2c, 400.7: a named card is incarnation-bound. A
     /// characteristic-defined permission reads the current matching cards.

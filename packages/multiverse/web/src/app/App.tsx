@@ -14,6 +14,8 @@ if (typeof location !== "undefined" && !isPublicRoute(parseRoute(location.pathna
 }
 const PublicDeckPage = lazy(() => import("../features/public/PublicDeckPage.tsx").then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => import("../features/public/PublicProfilePage.tsx").then(m => ({ default: m.PublicProfilePage })));
+// The invite link's page is a chunk of its own: a visitor opening one loads nothing else of playgroups.
+const JoinPage = lazy(() => import("../features/playgroups/JoinPage.tsx").then(m => ({ default: m.JoinPage })));
 const PublicBrowse = lazy(() => import("../features/browse/index.ts").then(m => ({ default: m.PublicBrowse })));
 export function App() {
   const route = useRoute();
@@ -22,8 +24,9 @@ export function App() {
   return (
     <ErrorBoundary><ToastProvider><a className="skip-link" href="#main-content" onClick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to main content</a><Suspense fallback={<Loading />}>
       <SessionProvider open={open}>
-        {route.page === "shared" ? <CardProviders><PublicDeckPage slug={route.slug} key={route.slug} /></CardProviders>
+        {route.page === "shared" ? <CardProviders><PublicDeckPage slug={route.slug} comments={route.comments} key={route.slug} /></CardProviders>
           : route.page === "user" ? <CardProviders><PublicProfilePage handle={route.handle} key={route.handle} /></CardProviders>
+          : route.page === "join" ? <CardProviders><JoinPage code={route.code} key={route.code} /></CardProviders>
           : route.page === "browse" ? <Browse route={route} />
           : <AppProviders><SignedIn route={route} /></AppProviders>}
       </SessionProvider>

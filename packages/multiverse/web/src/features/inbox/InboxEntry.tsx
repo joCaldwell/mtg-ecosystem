@@ -19,6 +19,20 @@ function parts(entry: Entry) {
       sub: `${changes} ${changes === 1 ? "change" : "changes"} in ${units.length} ${units.length === 1 ? "decision" : "decisions"}`,
     };
   }
+  if (entry.type === "invite") {
+    const { invite } = entry;
+    return { chip: "Invite", where: invite.playgroup, author: invite.invited_by, title: `Join ${invite.playgroup}?`,
+      sub: invite.members === 1 ? "1 member" : `${invite.members} members` };
+  }
+  if (entry.type === "mention") {
+    const { mention } = entry;
+    return { chip: "Mention", where: mention.playgroup, author: mention.author, title: mention.body, sub: "mentioned you" };
+  }
+  if (entry.type === "comment") {
+    const { comment } = entry;
+    return { chip: comment.mention ? "Mention" : "Comment", where: comment.deck, author: comment.author, title: comment.body,
+      sub: comment.mention ? "mentioned you" : "commented on your deck" };
+  }
   const { edit } = entry;
   return {
     chip: edit.kind === "profile" ? "About you edit" : "Brief edit",

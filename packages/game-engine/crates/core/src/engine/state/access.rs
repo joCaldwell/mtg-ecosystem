@@ -48,12 +48,6 @@ impl RulesTxn {
         definition_index(catalog, cards)
     }
 
-    /// Immutable physical card or generated token definition, independent of zone copies.
-    #[inline]
-    pub(crate) fn definition(&self, card: CardId) -> Result<&Definition, RuleError> {
-        definition(self, card)
-    }
-
     #[inline]
     pub(crate) fn current(&self, id: ObjectId) -> Result<&Object, RuleError> {
         current(self, id)
@@ -187,29 +181,6 @@ fn definition_index(catalog: &Catalog, cards: &BTreeMap<CardId, Card>) -> Arc<[u
     }
     index.into()
 }
-fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, RuleError> {
-    if let Some(token) = txn.state.rules.tokens.get(&card) {
-        return Ok(&token.definition);
-    }
-    let physical = txn
-        .state
-        .rules
-        .cards
-        .get(&card)
-        .ok_or("unknown physical card")?;
-    if let Some(definition) = txn
-        .definition_index
-        .get(card.0 as usize)
-        .and_then(|row| txn.prepared.catalog.definitions.get(*row as usize))
-        && definition.oracle_id == physical.oracle_id
-    {
-        return Ok(definition);
-    }
-    txn.prepared
-        .catalog
-        .definition_by_oracle_id(&physical.oracle_id)
-        .ok_or_else(|| "missing admitted definition".into())
-}
 fn current(txn: &RulesTxn, id: ObjectId) -> Result<&Object, RuleError> {
     txn.state
         .rules
@@ -250,42 +221,58 @@ fn program_for<'a>(
     {
         return Ok(ability.program());
     }
-    let definition = txn.stack_definition(stack)?;
-    match &stack.kind {
-        StackKind::Spell => Ok(spell_program(
-            definition,
+    if stack.kind.is_spell() {
+        return Ok(spell_program(
+            txn.stack_definition(stack)?,
             stack.mode_mask,
             stack.selected_additional_costs.as_deref(),
-        )?),
-        StackKind::Triggered { ability, .. } => match *ability {
+        )?);
+    }
+    ability_program(txn, &stack.kind, stack.program_key()?, stack.mode_mask)
+}
+
+/// CR 113.7a: an ability on the stack is read from the face it was
+/// activated or triggered from, which `source` keys. A target-update receipt names the same
+/// kind and face, so restore reads the program the live entry read.
+pub(in crate::engine) fn ability_program<'a>(
+    txn: &'a RulesTxn,
+    kind: &'a StackKind,
+    source: copiable_identity::ValuesKey,
+    mask: Option<u8>,
+) -> Result<&'a SpellProgram, RuleError> {
+    match kind {
+        StackKind::Spell => Err("a spell is not an ability".to_string().into()),
+        StackKind::Triggered { ability, .. } => match ability {
             EffectiveTriggerAbility::Followup { creator } => {
-                Ok(txn.resolution_trigger_program(creator)?)
+                Ok(txn.resolution_trigger_program(*creator)?)
             }
             EffectiveTriggerAbility::Intrinsic { index } => {
-                let ability = definition
+                let ability = txn
+                    .face_definition(source)?
                     .triggered
-                    .get(index as usize)
+                    .get(*index as usize)
                     .ok_or_else(|| "missing triggered program".to_string())?;
-                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+                selected(&ability.program, ability.modal.as_ref(), mask)
             }
             // CR 113.7a: read from the grantor face the identity names.
-            EffectiveTriggerAbility::Granted { grant, face } => {
-                let ability = ability_layers::granted_triggered(
-                    txn.face_definition(grant.grantor.card, face)?,
-                    grant,
-                )?;
-                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+            EffectiveTriggerAbility::Granted { grant, .. } => {
+                let grantor = ability
+                    .grantor_key()
+                    .ok_or("granted trigger without its grantor")?;
+                let ability =
+                    ability_layers::granted_triggered(txn.face_definition(grantor)?, *grant)?;
+                selected(&ability.program, ability.modal.as_ref(), mask)
             }
             // CR 611.2a: the ability the live spell-grant effect saved.
             EffectiveTriggerAbility::Effect { effect } => {
-                let ability = ability_layers::effect_granted_triggered(txn, effect)?;
-                selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+                let ability = ability_layers::effect_granted_triggered(txn, *effect)?;
+                selected(&ability.program, ability.modal.as_ref(), mask)
             }
             EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
         },
         StackKind::Activated { .. } => {
-            let ability = txn.entry_activated(stack)?;
-            selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
+            let ability = txn.kind_activated(kind, source)?;
+            selected(&ability.program, ability.modal.as_ref(), mask)
         }
     }
 }

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useInbox } from "../../app/Inbox.tsx";
 import { navigate } from "../../app/routes.ts";
 import { EmptyState, Loading } from "../../ui/index.ts";
-import { InboxEntry, inboxEntries } from "../inbox/index.ts";
+import { CommentDetail, InboxEntry, inboxEntries, InviteDetail, MentionDetail } from "../inbox/index.ts";
 import { DocumentEditCard } from "../decisions/index.ts";
 import styles from "./PhoneInbox.module.css";
 
@@ -33,6 +33,9 @@ export function PhoneInbox() {
               {entry.type === "edit" && openKey === entry.key && (
                 <DocumentEditCard edit={entry.edit} showDeck onRuled={(result) => { apply(result.inbox); setOpenKey(null); }} />
               )}
+              {entry.type === "invite" && openKey === entry.key && <InviteDetail invite={entry.invite} />}
+              {entry.type === "mention" && openKey === entry.key && <MentionDetail mention={entry.mention} />}
+              {entry.type === "comment" && openKey === entry.key && <CommentDetail comment={entry.comment} />}
             </li>
           ))}
         </ul>

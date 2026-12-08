@@ -45,6 +45,20 @@ fn proposed_face_facts<'a>(
     }
 }
 
+impl DerivedObject<'_> {
+    /// CR 611.3a: whether the layer reader reads this object: no proposed
+    /// face, and this incarnation is the live one (a departed split spell
+    /// keeps its copiable values).
+    fn layered(&self) -> bool {
+        self.proposed_face.is_none()
+            && (self.object.zone == Zone::Battlefield
+                || self
+                    .game
+                    .current(self.object.id)
+                    .is_ok_and(|live| live.id == self.object.id && live.zone == self.object.zone))
+    }
+}
+
 impl ObjectFacts for DerivedObject<'_> {
     fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
         (self.object.zone == Zone::Battlefield).then(|| {
@@ -109,20 +123,18 @@ impl ObjectFacts for DerivedObject<'_> {
         // are unknown (`None`), never its printed face.
         self.game.copiable_characteristics(self.object).ok()
     }
+    // CR 611.3a, 613.1d: layer 4 in every zone (`Scope::zone`).
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
-        // The engine currently supports type and color layer effects only on the battlefield.
-        // Keep this incarnation's zone when a split spell has departed.
-        if self.object.zone != Zone::Battlefield {
+        if !self.layered() {
             return self.copiable();
         }
         self.game.structural_characteristics(self.object.id).ok()
     }
     // The color layer keeps the structural card types (CR 613.1d-e). A
-    // spell's colour can be changed (CR 611.2c).
+    // spell's colour can be changed (CR 611.2c), and a static reaches cards
+    // in other zones (CR 611.3a).
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
-        if self.proposed_face.is_some()
-            || !matches!(self.object.zone, Zone::Battlefield | Zone::Stack)
-        {
+        if !self.layered() {
             return self.copiable();
         }
         self.game.color_layer(self.object.id).ok()

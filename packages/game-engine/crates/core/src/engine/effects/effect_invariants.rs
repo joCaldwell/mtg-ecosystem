@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::{ChoiceDomain, ColorsValue, ValueDomain};
+use mtg_contracts::kir::{ChoiceDomain, ColorsValue, Stat, ValueDomain};
 
 impl RulesTxn {
     #[inline]
@@ -107,7 +107,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                 // CR 712.18: only a transforming card's program can come
                 // from a face other than the one its incarnation has.
                 || (e.origin.source_face != e.origin.source.face
-                    && !txn.definition(e.origin.source.card)?.transforms())
+                    && !txn.physical_definition(e.origin.source.card)?.transforms())
         {
             return Err("effect origin stack identity invariant".into());
         }
@@ -125,7 +125,9 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     Some(ActivatedAbilityIdentity::Printed { .. })
                 )
                 || (granted.face != granted.grant.grantor.face
-                    && !txn.definition(granted.grant.grantor.card)?.transforms())
+                    && !txn
+                        .physical_definition(granted.grant.grantor.card)?
+                        .transforms())
             {
                 return Err("effect origin grant invariant".into());
             }
@@ -454,37 +456,36 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *kind == event.kind
                             && e.target_handles.is_empty()
                     }
-                    // CR 113.10, 611.2a: one caster named as the grant was
-                    // installed (who may since have left), the node's own
-                    // ability, and a first qualifying stack id past the
-                    // installing object's and not past the next one.
+                    // CR 113.10, 611.2a, 611.2f: one caster named as the
+                    // rule was installed (who may since have left), the
+                    // node's own scope and gift, and a spending spell only
+                    // for a `next` rule: an id already issued whose cast,
+                    // or announcement still on the stack, is the caster's.
                     (
                         Node::Do(Verb::InstallRule {
-                            rule:
-                                rule @ mtg_contracts::kir::InstallableRule::SpellAbility(
-                                    mtg_contracts::kir::SpellAbilityGrant {
-                                        spells,
-                                        from,
-                                        nth: None,
-                                        ability,
-                                        ..
-                                    },
-                                ),
+                            rule: rule @ mtg_contracts::kir::InstallableRule::SpellRule(node_rule),
                             until,
                         }),
-                        ResolvedEffectKind::SpellAbility {
+                        ResolvedEffectKind::SpellRule {
                             caster,
-                            from: saved_from,
-                            ability: saved,
+                            spells,
+                            from,
+                            next,
+                            gives,
+                            spent_by,
                         },
                     ) => {
                         once && *until == e.duration.until
                             && rule.admits_until(until)
-                            && spells.is_empty()
-                            && from == saved_from
-                            && **saved == *ability
+                            && node_rule.admitted()
+                            && node_rule.spells == *spells
+                            && node_rule.from == *from
+                            && node_rule.next == *next
+                            && node_rule.gives == **gives
                             && txn.state.rules.original_seating.contains(caster)
                             && e.target_handles.is_empty()
+                            && spent_by
+                                .is_none_or(|id| *next && spent_by_caster(txn, id) == Some(*caster))
                     }
                     // CR 602.5, 701.35a, 400.7: a ban on the announced
                     // incarnation, read at resolution.
@@ -526,19 +527,38 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && affects.admits_until(until)
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
+                                // CR 608.2b: one announced member, or one
+                                // legal member of a variable occurrence's
+                                // sole slot (CR 601.2c).
                                 (
                                     S::Target {
-                                        target: Ref::Target { .. } | Ref::AttachedTo,
+                                        target:
+                                            SetExpr::One {
+                                                object: Ref::Target { .. } | Ref::AttachedTo,
+                                            },
                                     },
                                     S::Target { target },
                                 ) => {
                                     e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
+                                (
+                                    S::Target {
+                                        target: SetExpr::Targets { slots },
+                                    },
+                                    S::Target { target },
+                                ) => {
+                                    variable_occurrence(txn, e, slots)
+                                        && e.target_handles.len() == 4
+                                        && txn.state.rules.cards.contains_key(&target.card)
+                                }
                                 // CR 611.2c: the ability's own source.
                                 (
                                     S::Target {
-                                        target: Ref::Source,
+                                        target:
+                                            SetExpr::One {
+                                                object: Ref::Source,
+                                            },
                                     },
                                     S::Target { target },
                                 ) => {
@@ -572,6 +592,31 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
 /// the provenance match below; the checker admits no other shape
 /// (`kir::check::modify`, `audit_resolved_prevention`).
 ///
+/// CR 601.2a, 601.2i: the player who cast, or is still announcing, the
+/// spell `id` names. `None` for an id not yet issued or never a spell.
+fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
+    if id.0 >= txn.state.rules.next_stack_id {
+        return None;
+    }
+    let cast = history_query::HistoryId::Cast(id);
+    txn.state
+        .rules
+        .history
+        .records
+        .iter()
+        .rev()
+        .find(|record| record.id == cast)
+        .map(|record| record.player)
+        .or_else(|| {
+            txn.state
+                .rules
+                .stack
+                .iter()
+                .find(|entry| entry.id == id && entry.kind.is_spell())
+                .map(|entry| entry.controller)
+        })
+}
+
 /// A PR that admits a multi-object, mixed or recipient-plus-named-source
 /// shield replaces this check and owes, together: saved handles for each
 /// object (4 per object, in announced order), the view's object list, and
@@ -727,6 +772,17 @@ fn valid_resolved_changes(
             }
         }
     };
+    let ResolvedEffectKind::Continuous { targets, .. } = &effect.kind else {
+        return false;
+    };
+    // CR 611.2c, 613.4c: one delta per captured member. A delta read from
+    // each member's own stat keeps its sign (CR 107.1b, 701.10b); any other
+    // delta is read once, so every member holds the same value.
+    let pump = |amount: &Amount, axis, values: Vec<&Quantity>| {
+        amount.is_recipient_signed_stat(axis)
+            || (values.windows(2).all(|pair| pair[0] == pair[1])
+                && values.first().is_some_and(|value| delta(amount, value)))
+    };
     let base = |amount: &Option<Amount>, value: &Option<Quantity>| match (amount, value) {
         (None, None) => true,
         (Some(amount), Some(value)) => match derived(amount, announced_x) {
@@ -744,11 +800,20 @@ fn valid_resolved_changes(
             .all(|(change, saved)| match (change, saved) {
                 (
                     Change::PowerToughness { power, toughness },
-                    ResolvedChange::PowerToughness {
-                        power: p,
-                        toughness: t,
-                    },
-                ) => delta(power, p) && delta(toughness, t),
+                    ResolvedChange::PowerToughness { deltas },
+                ) => {
+                    deltas.len() == targets.len()
+                        && pump(
+                            power,
+                            Stat::Power,
+                            deltas.iter().map(|d| &d.power).collect(),
+                        )
+                        && pump(
+                            toughness,
+                            Stat::Toughness,
+                            deltas.iter().map(|d| &d.toughness).collect(),
+                        )
+                }
                 (
                     Change::SetPowerToughness { power, toughness },
                     ResolvedChange::SetPowerToughness {
@@ -772,16 +837,16 @@ fn valid_resolved_changes(
                         }
                 }
                 (
-                    Change::SetColors {
+                    Change::Colors {
+                        op,
                         colors: ColorsValue::Chosen { var },
                     },
-                    ResolvedChange::SetColors { colors },
-                ) => color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                    ResolvedChange::Colors { op: saved, colors },
+                ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
-                (change, saved) => {
-                    RulesTxn::fixed_resolved_change(change).is_ok_and(|c| c.as_ref() == Some(saved))
-                }
+                (change, saved) => RulesTxn::fixed_resolved_change(change, targets.len())
+                    .is_ok_and(|c| c.as_ref() == Some(saved)),
             })
 }
 
@@ -792,6 +857,23 @@ fn valid_set_effect_targets(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[
         && targets
             .iter()
             .all(|object| txn.state.rules.cards.contains_key(&object.card))
+}
+
+/// CR 601.2c: `Targets{[0]}` read at the effect's own kernel instruction of
+/// a program with a variable target count, whose sole slot holds every
+/// announced member.
+fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -> bool {
+    slots == [0]
+        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
+            programs.iter().any(|program| {
+                program.variable_target_count().is_some()
+                    && matches!(
+                        program.instructions.get(effect.origin.cursor as usize),
+                        Some(Instruction::Kernel { source_block, .. })
+                            if *source_block == effect.origin.source_block
+                    )
+            })
+        })
 }
 
 fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
@@ -853,18 +935,7 @@ fn valid_continuous_capture(
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).
             SetExpr::Targets { slots } => {
-                (targets.len() <= slots.len()
-                    || slots == &[0]
-                        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
-                            programs.iter().any(|program| {
-                                program.variable_target_count().is_some()
-                                    && matches!(
-                                        program.instructions.get(effect.origin.cursor as usize),
-                                        Some(Instruction::Kernel { source_block, .. })
-                                            if *source_block == effect.origin.source_block
-                                    )
-                            })
-                        }))
+                (targets.len() <= slots.len() || variable_occurrence(txn, effect, slots))
                     && targets
                         .iter()
                         .enumerate()

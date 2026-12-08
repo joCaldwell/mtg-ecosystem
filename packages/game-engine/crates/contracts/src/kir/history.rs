@@ -117,6 +117,8 @@ pub enum HistoryZone {
     Hand,
     OwnHand,
     Graveyard,
+    /// CR 404.1: the graveyard of the player the reader passes.
+    OwnGraveyard,
     Exile,
     Command,
 }
@@ -183,7 +185,12 @@ pub enum HistoryCombatRole {
 pub enum HistoryField {
     Amount {},
     ManaValue {},
-    ManaSpent { color: Color },
+    /// CR 601.2h: the mana of one type paid, or with no type every
+    /// paid mana, colorless included.
+    ManaSpent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<Color>,
+    },
 }
 
 impl HistoryEvent {
@@ -211,11 +218,15 @@ impl HistoryQuery {
 
     pub fn event_prefix(pattern: &EventPattern, player: HistoryPlayer) -> Option<Self> {
         let event = match pattern {
+            // A zoned cast is no unzoned count (`HistoryCast.from` has no
+            // negation), so it has no prefix.
             EventPattern::Cast {
                 caster,
                 spell,
                 targets_source: false,
                 target,
+                from: None,
+                not_from: None,
             } if target.is_empty()
                 && (player == HistoryPlayer::EventPlayer
                     || player == HistoryPlayer::Any && *caster == PlayerExpr::EachPlayer) =>
@@ -267,8 +278,9 @@ impl HistoryQuery {
         )
     }
 
-    /// CR 601.2h, 400.7d: the amount of this type paid on one committed cast.
-    pub fn mana_spent(color: Color) -> Self {
+    /// CR 601.2h, 400.7d: the amount of this type, or of all mana, paid on
+    /// one committed cast.
+    pub fn mana_spent(color: Option<Color>) -> Self {
         Self {
             aggregate: HistoryAggregate::Sum {
                 field: HistoryField::ManaSpent { color },
@@ -285,8 +297,15 @@ impl HistoryQuery {
     pub(super) fn entry_mana_test(&self, cmp: Cmp, value: &Quantity) -> bool {
         cmp == Cmp::AtLeast
             && *value == Quantity::from(1)
-            && matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color } }
+            && matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color: color @ Some(_) } }
                 if *self == Self::mana_spent(color))
+    }
+
+    /// CR 601.2h, 608.2h: mana of one type, or all mana, paid on a cast
+    /// trigger's event spell.
+    pub(super) fn event_mana_test(&self) -> bool {
+        matches!(self.aggregate, HistoryAggregate::Sum { field: HistoryField::ManaSpent { color } }
+            if *self == Self::mana_spent(color))
     }
 
     pub fn paid_cost(identity: impl Into<String>) -> Self {

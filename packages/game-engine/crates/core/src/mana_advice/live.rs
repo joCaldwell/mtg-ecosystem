@@ -476,7 +476,7 @@ fn stable_production(
             // incarnation and published on it (`activation_ban`). A spell
             // grant reads each spell as it is cast, not a tapped object.
             VisibleEffect::RegenerationShield { .. }
-            | VisibleEffect::SpellAbility { .. }
+            | VisibleEffect::SpellRule { .. }
             | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }
@@ -534,7 +534,7 @@ fn static_interference(
                     },
                     Change::RemoveAllAbilities { .. }
                     | Change::Subtypes { .. }
-                    | Change::SetColors { .. }
+                    | Change::Colors { .. }
                     | Change::AddTypes { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
@@ -601,6 +601,9 @@ fn static_interference(
                         _ => false,
                     }
             }
+            // CR 605.1a: a change to what mana abilities cost reaches the
+            // sources' prices, which this plan reads as printed.
+            StaticRule::ActivationCost { abilities, .. } => abilities.covers(true),
             StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
@@ -618,6 +621,9 @@ fn static_interference(
             | StaticRule::ModifyDamage { .. }
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::SpellAbility(_) => false,
+            // CR 502.3: read only as the untap step builds its set, never
+            // while a mana sequence is open.
+            StaticRule::UntapStep { .. } => false,
         },
         StaticEffect::ChooseOnEntry { .. }
         | StaticEffect::EntersTapped { .. }
@@ -636,7 +642,7 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::Subtypes { .. }
         | ResolvedChange::AddTypes { .. }
         | ResolvedChange::AllCreatureTypes
-        | ResolvedChange::SetColors { .. }
+        | ResolvedChange::Colors { .. }
         | ResolvedChange::Controller { .. } => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
         ResolvedChange::AddKeywords { .. } => true,
@@ -673,6 +679,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::AttacksAlone { .. }
         | EventPattern::AttacksWithGreaterPower { .. }
         | EventPattern::AttacksUnblocked { .. }
+        | EventPattern::Copy { .. }
         | EventPattern::Cast { .. }
         | EventPattern::ManaSpent { .. }
         | EventPattern::BecomesTarget { .. }

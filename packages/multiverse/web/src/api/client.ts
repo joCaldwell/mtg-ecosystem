@@ -10,7 +10,7 @@ import type {
   PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
   PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping,
   DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer,
-  PublicProfile, Sharing,
+  PublicProfile, ProfileComment, ArtPrinting, Sharing,
   PublicDeckTile, PublicDeckQuery, PublicDeckSort,
   ActivityEntry, activityPage,
   CardRow,
@@ -28,7 +28,10 @@ import type {
   Currency, Store, PriceSource, PriceStatus,
   SearchResult,
   PlayerStats,
-  GameServerRecord, PairingDetails
+  GameServerRecord, PairingDetails,
+  listBlocked, moderationQueue, relations, ModerationAction,
+  FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
+  CommentRefusal, commentInbox, deckComments,
 } from "@mtg-ecosystem/deck-builder/contracts";
 export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
@@ -56,6 +59,8 @@ export type {
   PublicDeckState,
   PublicDecision,
   PublicProfile,
+  ProfileComment,
+  ArtPrinting,
   PublicDeckTile,
   PublicDeckQuery,
   PublicDeckSort,
@@ -93,6 +98,10 @@ export interface Inbox {
   document_edits: DocumentEdit[];
   /** Decisions no agent has read yet. */
   unreviewed: number;
+  /** Playgroup invites and unread mentions (contract §18.8). */
+  playgroups: PlaygroupInbox;
+  /** Unread comments on the viewer's decks and mentions of them (§19.3). */
+  comments: CommentNotice[];
 }
 
 export interface Session {
@@ -106,6 +115,24 @@ export interface Session {
   user: ReturnType<typeof accountInfo> | null;
   ui_request_budget?: { count: number; window_ms: number };
 }
+
+export type Blocked = ReturnType<typeof listBlocked>[number];
+export type Playgroups = ReturnType<typeof myPlaygroups>;
+export type Playgroup = ReturnType<typeof playgroupPage>["playgroup"];
+export type PlaygroupInbox = ReturnType<typeof playgroupInbox>;
+export type PlaygroupInvite = PlaygroupInbox["invites"][number];
+export type PlaygroupMention = PlaygroupInbox["mentions"][number];
+export type JoinPreview = ReturnType<typeof previewLink>["invite"];
+export type InviteLink = ReturnType<typeof createLink>["link"];
+export type { FeedItem, JoinState };
+export type Relations = ReturnType<typeof relations>;
+export type DeckComments = ReturnType<typeof deckComments>;
+export type DeckComment = DeckComments["comments"][number];
+export type CommentNotice = ReturnType<typeof commentInbox>[number];
+export type { CommentRefusal };
+export type ModerationQueue = ReturnType<typeof moderationQueue>;
+export type { ModerationAction };
+export type ReportReason = "hate" | "harassment" | "sexual" | "spam" | "other";
 
 export interface Settings {
   has_agent_activity: boolean;
@@ -161,16 +188,47 @@ export const api = {
   connectServer: (code: string, name: string) => request<{ server: GameServerRecord }>("POST", "/api/servers/connect", { code, name }),
   disconnectClient: (client_id:string) => request<{ok:boolean}>("DELETE","/api/account/oauth",{client_id}),
   session: () => request<Session>("GET","/api/session"),
-  signup: (code:string) => request("POST","/api/signup",{code}),
+  signup: (code:string, age_confirmed:boolean) => request("POST","/api/signup",{code,age_confirmed}),
   /** `next` must already be a same-origin path (routes.ts safeNext). */
   signIn: (provider:string, oauth_query:string, next = "/") => request<{url:string}>("POST","/api/auth/sign-in/social",{provider,callbackURL:location.origin + next,errorCallbackURL:location.origin + next,...(oauth_query && new URLSearchParams(oauth_query).has("sig") ? {oauth_query} : {})}),
   signOut: () => request("POST","/api/auth/sign-out",{}),
   chooseHandle: (handle:string) => request("PATCH","/api/account/handle",{handle}),
+  /** Every artwork of a card, one printing each, for a profile banner. */
+  printings: (oracleId:string) => request<{ printings: ArtPrinting[] }>("GET",`/api/cards/${encodeURIComponent(oracleId)}/printings`),
+  updateProfile: (body:{ display_name?: string; banner?: { oracle_id: string; printing_id: string } | null }) => request<ReturnType<typeof accountInfo>>("PATCH","/api/account/profile",body),
   exportAccount: () => request<unknown>("GET","/api/account/export"),
   deleteAccount: (handle:string) => request("DELETE","/api/account",{handle}),
   admin: () => request<ReturnType<typeof adminInfo> & { jobs:Settings["jobs"] }>("GET","/api/admin"),
   createInvite: () => request<{code:string}>("POST","/api/admin/invites",{}),
   enqueueJob: (job:"refresh"|"backup") => request("POST","/api/admin/jobs",{job}),
+  // Community safety (contract §19): the browser only, never an agent.
+  blocked: () => request<{ blocked: Blocked[] }>("GET","/api/blocks"),
+  block: (handle:string) => request<{ blocked: Blocked[] }>("POST","/api/blocks",{handle}),
+  unblock: (handle:string) => request<{ blocked: Blocked[] }>("DELETE",`/api/blocks/${encodeURIComponent(handle)}`),
+  relations: (about: { slug: string } | { handle: string }) => request<Relations>("GET",`/api/relations?${new URLSearchParams(about)}`),
+  report: (input: ({ kind: "deck"; slug: string } | { kind: "profile"; handle: string } | { kind: "post" | "playgroup" | "comment"; id: number }) & { reason: ReportReason; note: string }) => request<{ reported: true }>("POST","/api/reports",input),
+  // Playgroups (contract §18.8): the browser only, never an agent.
+  playgroups: () => request<Playgroups>("GET","/api/playgroups"),
+  createPlaygroup: (name: string, banner_oracle_id: string | null) => request<{ id: number }>("POST","/api/playgroups",{ name, banner_oracle_id }),
+  playgroup: (id: number) => request<{ playgroup: Playgroup }>("GET",`/api/playgroups/${id}`),
+  updatePlaygroup: (id: number, patch: { name?: string; banner_oracle_id?: string | null; links_off?: boolean }) => request("PATCH",`/api/playgroups/${id}`,patch),
+  leavePlaygroup: (id: number) => request("POST",`/api/playgroups/${id}/leave`,{}),
+  removeMember: (id: number, handle: string) => request("DELETE",`/api/playgroups/${id}/members/${encodeURIComponent(handle)}`),
+  createInviteLink: (id: number, days: number, uses: number) => request<{ link: InviteLink }>("POST",`/api/playgroups/${id}/links`,{ days, uses }),
+  inviteToPlaygroup: (id: number, handle: string) => request<{ invited: true }>("POST",`/api/playgroups/${id}/invites`,{ handle }),
+  answerPlaygroupInvite: (inviteId: number, join: boolean) => request<{ playgroup_id: number | null }>("POST",`/api/playgroups/invites/${inviteId}`,{ join }),
+  post: (id: number, body: string) => request<{ id: number }>("POST",`/api/playgroups/${id}/posts`,{ body }),
+  deletePost: (postId: number) => request("DELETE",`/api/playgroups/posts/${postId}`),
+  markMentionsSeen: (at: { playgroup_id: number } | { post_id: number }) => request("POST","/api/playgroups/mentions/seen",at),
+  // Deck comments and suggestions (contract §19.1, §19.3): the browser only, never an agent.
+  comments: (slug: string) => request<DeckComments>("GET",`/api/public/decks/${encodeURIComponent(slug)}/comments`),
+  comment: (slug: string, body: string) => request<{ id: number }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/comments`,{ body }),
+  setCommentsOff: (slug: string, off: boolean) => request<{ off: boolean }>("PATCH",`/api/public/decks/${encodeURIComponent(slug)}/comments`,{ off }),
+  deleteComment: (id: number) => request("DELETE",`/api/comments/${id}`),
+  markCommentsSeen: (at: { slug: string } | { comment_id: number }) => request("POST","/api/comments/seen",at),
+  suggest: (slug: string, input: { note: string; add: string[]; cut: string[] }) => request<{ proposal_id: number | null }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
+  moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
+  moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
   /** With the table this tab holds, an unchanged one is not sent again. */
   getPlaytest: (deckId: number, held?: { id: string; version: number }) =>

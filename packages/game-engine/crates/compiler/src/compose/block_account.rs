@@ -980,6 +980,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GainAbilities(_)
                 | E::GainControl(_)
                 | E::GrantCastKeyword(_)
+                | E::ModifySpellsCast(_)
                 | E::GrantPlayPermission(_)
                 | E::GetCounters(_)
                 | E::LookAt(_)
@@ -994,6 +995,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PlayerRule(_)
                 | E::PreventDamage(_)
                 | E::Prohibit(_)
+                | E::MultiplyPt(_)
                 | E::Pump(_)
                 | E::PutCounters(_)
                 | E::Regenerate(_)
@@ -1085,6 +1087,8 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::RedirectDamage(_)
             | S::Prohibit(_)
             | S::Replacement(_)
+            | S::UntapStepSuppression(_)
+            | S::UntapDuringStep(_)
     )
 }
 
@@ -1110,6 +1114,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::BecomesTarget(_)
                 | T::Blocks(_)
                 | T::Cast(_)
+                | T::Copy(_)
                 | T::CounterChange(_)
                 | T::Cycle(_)
                 | T::DealsDamage(_)
@@ -1772,7 +1777,7 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
         }
         T::Leaves(_) => &[("what", Role::LeftBattlefield)],
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
-        T::Cast(_) => &[("what", Role::CastSpell)],
+        T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
         T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
@@ -1813,11 +1818,41 @@ fn trigger_player_mentions(
     if let Trigger::EventGated(gated) = trigger {
         return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
     }
+    // CR 603.2c: one alternative occurred, so a participant every branch
+    // names is one player ("whenever an opponent casts or copies …, they").
+    // Each branch's mention names it, and a participant only some branches
+    // name is no mention.
+    if let Trigger::AnyOf(any) = trigger {
+        if any.grouping.is_some() {
+            return Vec::new();
+        }
+        let branches: Vec<_> = any
+            .events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| {
+                trigger_player_mentions(paths, event, &format!("{at}/events/{index}"))
+            })
+            .collect();
+        let common = |named: &Result<Candidate, &'static str>| {
+            named.is_ok()
+                && branches
+                    .iter()
+                    .all(|branch| branch.iter().any(|row| row.named == *named))
+        };
+        return branches
+            .iter()
+            .flatten()
+            .filter(|row| common(&row.named))
+            .cloned()
+            .collect();
+    }
     let participant = match trigger {
         Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
             Some(("who", Role::ActivatingPlayer))
         }
         Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
+        Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {
             Some(("who", Role::AttackingPlayer))
@@ -2673,6 +2708,20 @@ impl<'a> Walker<'a> {
         {
             return Ok(());
         }
+        // CR 502.3: "its controller's untap step" is fixed by the typed
+        // untap-step static and names no player of the block.
+        if (field, word) == ("owner", "each-affected-objects-controller")
+            && path.strip_suffix("/step/owner").is_some_and(|effect| {
+                self.tree.nodes(effect).any(|node| {
+                    matches!(
+                        node,
+                        ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepSuppression(_))
+                    )
+                })
+            })
+        {
+            return Ok(());
+        }
         // CR 610.3c: both words are fixed by the typed ExileUntil return.
         if matches!(
             (field, word),
@@ -3495,6 +3544,31 @@ impl<'a> Walker<'a> {
                 P::Group(group) if listed_player_group(group) => {
                     self.evaluated(path.to_owned());
                     self.member_row(path);
+                }
+                // CR 502.3: "each other player's untap step" is every player
+                // but the static's controller, fixed by the typed untap
+                // static; its "you" is the static's controller.
+                P::Filtered(filtered)
+                    if filtered.random.is_none()
+                        && matches!(*filtered.base, P::EachPlayer(_))
+                        && crate::operands::player_filter_fields(&filtered.filter)
+                            == ["otherThan"]
+                        && matches!(filtered.filter.other_than.as_deref(), Some(P::You(_)))
+                        && path.strip_suffix("/step/owner").is_some_and(|effect| {
+                            tree.nodes(effect).any(|node| {
+                                matches!(
+                                    node,
+                                    AbilityNode::StaticEffect(ast::StaticEffect::UntapDuringStep(
+                                        _
+                                    ))
+                                )
+                            })
+                        }) =>
+                {
+                    self.evaluated(path.to_owned());
+                    self.evaluated(format!("{path}/base"));
+                    self.refer(format!("{path}/filter/otherThan"), controller(you));
+                    return Ok(());
                 }
                 // Its base and filter are the phrase itself: each player,
                 // less the controller.
@@ -4569,7 +4643,7 @@ fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
             kir::HistoryQuery {
                 aggregate:
                     kir::HistoryAggregate::Sum {
-                        field: kir::HistoryField::ManaSpent { color },
+                        field: kir::HistoryField::ManaSpent { color: Some(color) },
                     },
                 ..
             },

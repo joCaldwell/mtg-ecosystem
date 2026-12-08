@@ -429,6 +429,7 @@ fn printed_moves(
                 Scope::Matching {
                     filter,
                     member: None,
+                    zone: ZoneExpr::Battlefield,
                 } if source.present_on_battlefield() && (token.is_none() || is_token) => {
                     matches_subject(filter, is_token, &|kind| {
                         Ok(subject.hideaway.is_none()
@@ -516,7 +517,9 @@ pub(in crate::engine) fn paid_move_destination(
         }
         _ => return Ok(false),
     };
-    let source_definition = txn.definition(source.card)?;
+    // CAP-73 1b: `MoveReplacementKey::Static` keeps its source's values
+    // key, so a copied static's replacement is found.
+    let source_definition = txn.physical_definition(source.card)?;
     let faces = if source_definition.transforms() {
         &[CardFace::Front, CardFace::Back][..]
     } else {
@@ -538,6 +541,7 @@ pub(in crate::engine) fn paid_move_destination(
             Scope::Matching {
                 member: None,
                 filter,
+                zone: ZoneExpr::Battlefield,
             } if matches!(proposed, Zone::Graveyard { .. })
                 && (*source != before.object || before.zone == Zone::Battlefield) =>
             {

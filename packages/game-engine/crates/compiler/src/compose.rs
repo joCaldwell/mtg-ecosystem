@@ -218,8 +218,8 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
         return Err(restricted());
     }
     let path = quoted_path(ability, site)?;
-    // A quoted ability records no chosen cost spans; its chosen costs reject
-    // (`kir::statics::granted_activated_supported`).
+    // A quoted ability records no chosen cost spans, so the printed-cost
+    // check below rejects its chosen costs (`costs::printed`).
     let printed = costs::PrintedCosts {
         text: quoted_text(path, site)?,
         recorded_costs: &BTreeMap::new(),
@@ -379,6 +379,67 @@ fn quoted_trigger(
         return Err(reject("delayed"));
     }
     Ok(lowered)
+}
+
+/// CR 113.10, 702.1: a keyword a static grants that is a triggered or
+/// activated ability, lowered as its printed instance is ([`keywords::granted`]) for
+/// the recipients `affects` names, and spelled in the static's own line
+/// where the grant starts. A keyword that is also a marker keyword
+/// (flanking, CR 702.25a) keeps the marker's lowering.
+fn granted_keyword(
+    grant: &ast::GainedAbility,
+    affects: &kir::Scope,
+    label: u32,
+    site: &QuotedSite<'_>,
+) -> Result<Option<kir::GrantedAbility>, Failure> {
+    let ast::GainedAbility::Keyword(g) = grant else {
+        return Ok(None);
+    };
+    let ast::GainedAbilityKeyword {
+        keyword,
+        protection_attachment_exception: None,
+        cost_definition: None,
+    } = &**g
+    else {
+        return Ok(None);
+    };
+    let marker = KeywordAbility::deserialize(serde::de::value::StrDeserializer::<
+        serde::de::value::Error,
+    >::new(&keyword.keyword));
+    if marker.is_ok() {
+        return Ok(None);
+    }
+    let holder = keywords::Holder::recipients(affects, site.card);
+    let Some((ability, spelling)) = keywords::granted(holder, keyword, label)? else {
+        return Ok(None);
+    };
+    let unlocated = || unsupported("static", "static:modifier:grant:keyword:unlocated");
+    let paths = crate::resolution::AbilityPaths::operands(site.tree);
+    let start = site
+        .line
+        .node_starts
+        .iter()
+        .find(|(path, _)| {
+            matches!(paths.node(path), Some(ast::AbilityNode::GainedAbility(found))
+                if std::ptr::eq(found, grant))
+        })
+        .and_then(|(_, start)| *start)
+        .ok_or_else(unlocated)?;
+    let rest = site.line.text.get(start..).ok_or_else(unlocated)?;
+    let spelled = rest
+        .get(..spelling.len())
+        .is_some_and(|printed| printed.eq_ignore_ascii_case(&spelling))
+        && rest[spelling.len()..]
+            .chars()
+            .next()
+            .is_none_or(|next| matches!(next, ' ' | ',' | '.'));
+    if !spelled {
+        return Err(unsupported(
+            "static",
+            format!("static:modifier:grant:keyword:{}:printed", keyword.keyword),
+        ));
+    }
+    Ok(Some(ability))
 }
 
 fn quoted_unlocated() -> Failure {
@@ -572,6 +633,7 @@ fn activation_header(
         }
     };
     Ok(ActivatedAbility {
+        keyword: None,
         x_mana_cost,
         hybrid_mana,
         modal: None,
@@ -1256,9 +1318,11 @@ fn compose_face(
                             }
                             keywords::ward_printed(&names, &wards, text)?;
                             for ward in &wards {
-                                definition
-                                    .triggered
-                                    .push(keywords::ward(&card, ward, label)?);
+                                definition.triggered.push(keywords::ward(
+                                    keywords::Holder::of(&card),
+                                    ward,
+                                    label,
+                                )?);
                                 labels.triggered.push(label);
                             }
                         }
@@ -1319,9 +1383,10 @@ fn compose_face(
                             }
                         }
                         [one] if one.keyword == "crew" => {
-                            definition
-                                .activated
-                                .push(keywords::crew(&card, one, label, text)?);
+                            if card.kind != CardKind::Artifact || card.subtypes != ["Vehicle"] {
+                                return Err(unsupported("keyword", "keyword:crew:parameters"));
+                            }
+                            definition.activated.push(keywords::crew(one, label, text)?);
                             labels.activated.push(label);
                         }
                         [one] if one.keyword == "equip" => {
@@ -1346,9 +1411,12 @@ fn compose_face(
                             labels.triggered.push(label);
                         }
                         [one] if one.keyword == "outlast" => {
-                            definition
-                                .activated
-                                .push(keywords::outlast(&card, one, label, text)?);
+                            definition.activated.push(keywords::outlast(
+                                keywords::Holder::of(&card),
+                                one,
+                                label,
+                                text,
+                            )?);
                             labels.activated.push(label);
                         }
                         [one] if one.keyword == "cycling" => {
@@ -1540,9 +1608,11 @@ fn compose_face(
                             }
                             keywords::triggered_printed(&keywords, text, &card_source.source)?;
                             for keyword in &triggers {
-                                definition
-                                    .triggered
-                                    .push(keywords::triggered(&card, keyword, label)?);
+                                definition.triggered.push(keywords::triggered(
+                                    keywords::Holder::of(&card),
+                                    keyword,
+                                    label,
+                                )?);
                                 labels.triggered.push(label);
                                 // CR 702.25a: "a creature without flanking"
                                 // reads this marker.
@@ -1598,10 +1668,14 @@ fn compose_face(
                             vars: &vars,
                         };
                         let quoted = |ability: &ast::Ability| quoted_ability(ability, &site);
+                        let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| {
+                            granted_keyword(grant, affects, label, &site)
+                        };
                         let abilities = lower_static(
                             effect,
                             &StaticSite {
                                 quoted: &quoted,
+                                keyword: &keyword,
                                 block: label,
                             },
                         )?;
@@ -1777,6 +1851,7 @@ fn compose_face(
                         ),
                     )?;
                     definition.activated.push(ActivatedAbility {
+                        keyword: None,
                         x_mana_cost: false,
                         hybrid_mana: vec![],
                         modal: None,

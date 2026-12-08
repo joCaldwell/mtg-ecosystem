@@ -1,5 +1,5 @@
 //! The movement outside the evaluated zone change: the resolving spell's
-//! own shuffle (CR 400.3, 608.2n).
+//! own shuffle or exile (CR 400.3, 608.2n).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 
@@ -16,15 +16,17 @@ impl RulesTxn {
         move_and_shuffle_owner_library(self, object, destination, cause)
     }
 
-    /// CR 608.2n, 701.24c: move the resolving spell itself, applying its
-    /// stack-departure replacement if any, then shuffle and finish resolution.
+    /// CR 608.2n, 701.24c: move the resolving spell itself to exile or its
+    /// owner's library (applying its stack-departure replacement if any, then
+    /// shuffling), and finish resolution.
     #[inline]
-    pub(in crate::engine) fn shuffle_resolving_spell(
+    pub(in crate::engine) fn move_resolving_spell(
         &mut self,
         frame: Resolving,
         source_block: u32,
+        destination: &Destination,
     ) -> Result<(), String> {
-        shuffle_resolving_spell(self, frame, source_block)
+        move_resolving_spell(self, frame, source_block, destination)
     }
 }
 
@@ -60,25 +62,38 @@ fn move_and_shuffle_owner_library(
     };
     Ok(movement.clone())
 }
-fn shuffle_resolving_spell(
+fn move_resolving_spell(
     txn: &mut RulesTxn,
     frame: Resolving,
     source_block: u32,
+    destination: &Destination,
 ) -> Result<(), String> {
     let entry = txn.entry(frame.stack_id)?;
     let program = txn.program_for(entry)?;
     if !entry.kind.is_spell() || frame.cursor as usize + 1 != program.instructions.len() {
-        return Err("resolving spell shuffle is not its final instruction".into());
+        return Err("resolving spell departure is not its final instruction".into());
     }
     if let Some(index) = txn.resolving_entry_index(entry.id)? {
         let object = entry.source_id()?;
-        let owner = txn.state.rules.cards[&object.card].owner;
-        let destination = Zone::Library { owner };
-        txn.move_and_shuffle_owner_library(
-            object,
-            destination,
-            txn.instruction_cause(&frame, source_block)?,
-        )?;
+        let cause = txn.instruction_cause(&frame, source_block)?;
+        match destination {
+            Destination::OwnerLibraryShuffled => {
+                let owner = txn.state.rules.cards[&object.card].owner;
+                txn.move_and_shuffle_owner_library(object, Zone::Library { owner }, cause)?;
+            }
+            Destination::Exile => {
+                txn.commit_batch(
+                    cause,
+                    EventGroup::Occurrence {
+                        proposed: ProposedEvent::Move {
+                            object,
+                            destination: Zone::Exile,
+                        },
+                    },
+                )?;
+            }
+            _ => return Err("resolving spell departure has no audited destination".into()),
+        }
         txn.unstack(index).map_err(|e| e.to_string())?;
     }
     txn.complete_spell_resolution(frame.stack_id, true)

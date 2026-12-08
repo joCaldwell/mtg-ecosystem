@@ -1,4 +1,5 @@
-//! CR 707.10: one player copies a spell on the stack or in a cast event.
+//! CR 707.10: one player copies a spell or ability on the stack, or a spell
+//! in a cast event.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -14,12 +15,6 @@ pub(super) fn lower(
     effect: &ast::EffectCopyStackObject,
 ) -> Result<Instruction, Failure> {
     let what = counter::stack_reference(cx, &effect.what)?;
-    if let Ref::Target { slot } = what
-        && !matches!(&cx.program.targets[slot as usize].domain,
-            TargetDomain::Stack { classes, .. } if classes.as_slice() == [mtg_contracts::StackTargetClass::Spell])
-    {
-        return Err(step("copy-stack-object", "ability_operand"));
-    }
     let copier = player(cx, &effect.who)?;
     let may_retarget = match &effect.retarget {
         Some(retarget) if retarget.optional.is_some() && player(cx, &retarget.who)? == copier => {
@@ -33,7 +28,7 @@ pub(super) fn lower(
             .filter(|count| *count > 0)
             .ok_or_else(|| step("copy-stack-object", "count"))?,
     ));
-    let node = kir::Node::Do(Verb::CopySpell {
+    let node = kir::Node::Do(Verb::CopyStackObject {
         what,
         copier: copier.clone(),
         count,

@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2f1019ce6fe6c56f4e55cab13f26e216e1316895a0716f313cb9c7e6e7d3a779",
+    "a6615b414b7e6c11c9199e706c88a9d4af799b504f5390dfc5156729f49bc31b",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ab882effa8033432719b766c3b0c1fb9c36bd126c9bb79548ecca7bdbcb7ba6a",
+    "42bede432584506a9faa0cc62d375471b33d421f5eedf152d207e03f81165825",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -677,6 +677,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
     forest.source_labels = None;
     for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
         forest.activated.push(ActivatedAbility {
+            keyword: None,
             x_mana_cost: false,
             hybrid_mana: vec![],
             modal: None,
@@ -860,6 +861,7 @@ fn activation_condition_shapes() -> Vec<Game> {
     for d in &mut catalog.definitions {
         if d.name == "Forest" {
             d.activated.push(ActivatedAbility {
+                keyword: None,
                 x_mana_cost: false,
                 hybrid_mana: vec![],
                 cost: ActivationCost(vec![CostTerm::Mana {
@@ -1376,6 +1378,7 @@ fn suspended_activation_orders() -> Vec<Game> {
     ]);
     ring.mana_abilities[0].costs = cost.clone();
     ring.activated.push(ActivatedAbility {
+        keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana_cost: false,
         hybrid_mana: vec![],
@@ -1900,6 +1903,7 @@ fn loyalty_activation() -> String {
     walker.characteristics.kind = CardKind::Planeswalker;
     walker.characteristics.loyalty = Some(3.into());
     walker.activated.push(ActivatedAbility {
+        keyword: None,
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -2764,7 +2768,7 @@ fn retarget_shapes() -> [String; 2] {
         target_count: Some(1),
     };
     program.instructions = vec![Instruction::act(
-        Verb::RetargetSpell {
+        Verb::RetargetStackObject {
             what: Ref::Target { slot: 0 },
             mode: RetargetMode::ChangeAll,
         },
@@ -2856,6 +2860,7 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
                     object: Ref::Target { slot: 0 },
                 }]),
                 member: None,
+                zone: ZoneExpr::Battlefield,
             },
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,
@@ -3301,6 +3306,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 "permission": {"static": Driver::object(&mid_resolution(), 0)}, "count": 1
             }], [], [], []]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
+            // CR 707.10: a copied ability's original controller.
+            sample["state"]["stack"][0]["copy_of"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(ConditionEvidence {
                     passed: true,
@@ -3504,7 +3511,7 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
         .instructions
         .push(mtg_contracts::Instruction::Kernel {
             source_block: 0,
-            node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
+            node: Node::Do(mtg_contracts::kir::Verb::CopyStackObject {
                 what: mtg_contracts::kir::Ref::EventStackObject,
                 copier: PlayerExpr::you(Context::Triggered),
                 count: mtg_contracts::kir::Amount::Difference {
@@ -3531,6 +3538,8 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
                 spell: Pred::source(),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             },
             intervening_if: None,
             match_if: None,

@@ -777,9 +777,8 @@ impl Strategy<'_> {
                                     .mana_value
                                     .clone()
                                     .unwrap_or_else(|| d.characteristics.printed_mana_value());
-                                query::spell_matches_predicate(
-                                    characteristics,
-                                    &mana_value,
+                                query::stack_object_matches_predicate(
+                                    Some((characteristics, &mana_value)),
                                     s.controller,
                                     v.viewer,
                                     predicate,
@@ -787,9 +786,17 @@ impl Strategy<'_> {
                             })
                         })
                 } else {
-                    s.ability.is_some() && classes.contains(&StackTargetClass::ActivatedAbility)
+                    (s.ability.is_some() && classes.contains(&StackTargetClass::ActivatedAbility)
                         || s.triggered.is_some()
-                            && classes.contains(&StackTargetClass::TriggeredAbility)
+                            && classes.contains(&StackTargetClass::TriggeredAbility))
+                        && predicate.is_none_or(|predicate| {
+                            query::stack_object_matches_predicate(
+                                None,
+                                s.controller,
+                                v.viewer,
+                                predicate,
+                            )
+                        })
                 }
             })
             .max_by_key(|s| {
@@ -1421,10 +1428,7 @@ impl Strategy<'_> {
         // CR 601.2b-c: an exact- or up-to-X group names at most the
         // objects this policy would choose, and a "mana value X or less"
         // card needs X of at least its printed mana value.
-        let counted = matches!(
-            p.variable_target_count(),
-            Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
-        );
+        let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
         let wanted = p
             .targets
             .first()

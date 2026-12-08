@@ -70,7 +70,7 @@ impl OperandClass {
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
-            Ref::ActivePlayer => return None,
+            Ref::ActivePlayer | Ref::Recipient => return None,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             Ref::EventObject { .. } => Self::EventObject,
@@ -870,6 +870,23 @@ impl<'a> Evaluated<'a> {
 }
 
 impl Verb {
+    /// CR 608.2n, 701.24c: in a spell's program, the resolving spell's own
+    /// departure from the stack (a shuffle into its owner's library or
+    /// "exile [this spell]"). The executes tier and the core kernel route
+    /// both read it, each with its own "this is a spell" fact; elsewhere a
+    /// source's exile is the ordinary evaluated movement.
+    pub fn spell_departure(&self) -> Option<&Destination> {
+        match self {
+            Self::Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: to @ (Destination::OwnerLibraryShuffled | Destination::Exile),
+            } => Some(to),
+            _ => None,
+        }
+    }
+
     /// The signature and operands of a verb the resolving evaluator performs.
     pub fn evaluated(&self) -> Option<(&'static VerbSignature, Evaluated<'_>)> {
         match self {
@@ -1317,7 +1334,7 @@ pub fn optional_feasible(node: &Node) -> bool {
             ..
         } => optional_feasible(then),
         // CR 707.10: the copier is live and the copied object is present.
-        Node::Do(Verb::CopySpell { .. }) => true,
+        Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: a value is chosen from a domain the checker keeps
         // nonempty, so the choice is always possible.
         Node::Choose {

@@ -391,6 +391,11 @@ pub struct StackInstance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
     pub controller: PlayerId,
+    /// CR 707.10: a copy of an ability saves the controller of the ability
+    /// it copies, as that ability triggered or was activated; its own `controller` is the
+    /// copier. The ability's source and event facts are read against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<PlayerId>,
     pub targets: Vec<ObjectId>,
     pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
     pub paid: Option<ManaCost>,
@@ -438,6 +443,15 @@ impl StackInstance {
     pub(crate) fn source_id(&self) -> Result<ObjectId, String> {
         self.source
             .ok_or_else(|| "this invocation has no object source".into())
+    }
+
+    /// CR 113.7a: the kept values key of the source face whose program
+    /// this spell or ability runs.
+    pub(crate) fn program_key(&self) -> Result<copiable_identity::ValuesKey, String> {
+        Ok(copiable_identity::ValuesKey::kept(
+            self.source_id()?.card,
+            self.program_face(),
+        ))
     }
 
     /// A triggered ability's intervening-condition bindings (CR 603.4).

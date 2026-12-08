@@ -4,7 +4,7 @@ use super::*;
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
     GrantedAbility, HandSizeChange, HistoryZone, PlayerAction, PlayerRestriction, Scope,
-    SpellAbilityGrant, SpellCostChange, StaticRule, ZoneExpr,
+    SpellAbilityGrant, SpellCostChange, StaticRule, UntapStepRule, ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {
@@ -18,6 +18,10 @@ pub(crate) enum QuotedAbility {
     Triggered(mtg_contracts::TriggeredAbility),
 }
 
+/// Lowers a granted keyword for the recipients of a scope.
+type KeywordHook<'a> =
+    &'a dyn Fn(&ast::GainedAbility, &Scope) -> Result<Option<GrantedAbility>, Failure>;
+
 /// The block-level lowerers a static's leaves need. The shared static
 /// dispatcher calls these hooks for leaves whose source semantics belong
 /// to another lowerer; a new leaf (for example an entry choice) adds a hook
@@ -25,6 +29,10 @@ pub(crate) enum QuotedAbility {
 pub(crate) struct StaticSite<'a> {
     /// Lowers the quoted ability at a grant leaf.
     pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
+    /// Lowers a granted keyword that is a triggered or activated ability for the
+    /// recipients of a scope, as its printed instance lowers (CR 113.10);
+    /// `None` when the keyword is no such ability.
+    pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
 }
@@ -358,6 +366,7 @@ pub(crate) fn lower_static(
                     Ok(Scope::Matching {
                         filter,
                         member: None,
+                        zone: kir::ZoneExpr::Battlefield,
                     }) if kir::entry_tap_filter(&filter) => Scope::matching(filter),
                     _ => return Err(gap("enters-tapped:source")),
                 }
@@ -612,7 +621,7 @@ pub(crate) fn lower_static(
         S::PregameDeckReveal(_) => return Err(gap("pregame-deck-reveal")),
         S::DeckCopyLimit(_) => return Err(gap("deck-copy-limit")),
         S::OptionalUntap(_) => return Err(gap("optional-untap")),
-        S::UntapDuringStep(_) => return Err(gap("untap-during-step")),
+        S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(_) => return Err(gap("untap-step-limit")),
         S::CastSpellAbilities(x) => return cast_spell_abilities(x, site),
         S::AlternativeCost(_) => return Err(gap("alternative-cost")),
@@ -654,7 +663,7 @@ pub(crate) fn lower_static(
         S::EntersPrepared(_) => return Err(gap("enters-prepared")),
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
-        S::UntapStepSuppression(_) => return Err(gap("untap-step-suppression")),
+        S::UntapStepSuppression(x) => untap_step_skip(x)?,
         S::EntersWithCounters(x) => {
             if !crate::references::names_source(&x.what)
                 || x.additional.is_some()
@@ -1009,6 +1018,72 @@ fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
         return Err(gap("scope:spell-class"));
     }
     Ok(Scope::matching(static_filter(&filter)?))
+}
+
+/// CR 611.3a: a set named as alternatives of different classes ("cards
+/// that aren't on the battlefield, spells, and permanents"), one per
+/// part, since each class reads its own zones.
+fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
+    let filter = match what {
+        ast::ObjectRef::Each(x) => &x.filter,
+        ast::ObjectRef::All(x) => &x.filter,
+        _ => return None,
+    };
+    let children = filter.any_of.as_ref()?;
+    if present_fields(filter) != ["any_of"]
+        || children.len() < 2
+        || children.iter().any(|child| child.cls.is_none())
+    {
+        return None;
+    }
+    Some(
+        children
+            .iter()
+            .map(|child| {
+                let mut part = what.clone();
+                if let ast::ObjectRef::Each(x) = &mut part {
+                    *x.filter = child.clone();
+                } else if let ast::ObjectRef::All(x) = &mut part {
+                    *x.filter = child.clone();
+                }
+                part
+            })
+            .collect(),
+    )
+}
+
+/// CR 109.2, 109.2a-b, 611.3a: a characteristic change on "spells" reaches
+/// the stack, and one on "cards that aren't on the battlefield" every other
+/// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
+/// other subject, which [`scope`] lowers.
+fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
+    let mut filter = match what {
+        ast::ObjectRef::Each(x) => x.filter.clone(),
+        ast::ObjectRef::All(x) => x.filter.clone(),
+        _ => return Ok(None),
+    };
+    let zone = match (filter.cls.as_ref(), filter.outside_zone.as_deref()) {
+        (Some(ast::ObjectFilterCls::Spell), None) => kir::ZoneExpr::Stack,
+        (Some(ast::ObjectFilterCls::Card), Some(outside))
+            if outside.zone == ast::Zone::Battlefield
+                && outside.position.is_none()
+                && outside.depth.is_none()
+                && outside.owner.is_none() =>
+        {
+            filter.outside_zone = None;
+            kir::ZoneExpr::NotBattlefield
+        }
+        _ => return Ok(None),
+    };
+    filter.cls = None;
+    let permanent = filter.permanent.take().map(|_| kir::Atom::permanent_card());
+    let mut pred = static_filter(&filter)?;
+    pred.0.extend(permanent);
+    Ok(Some(Scope::Matching {
+        filter: pred,
+        member: None,
+        zone,
+    }))
 }
 
 fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
@@ -1793,6 +1868,59 @@ fn hand_size(x: &ast::PlayerRuleMaximumHandSize) -> Result<StaticAbility, Failur
     ))
 }
 
+/// CR 502.3: "[permanents] don't untap during [their controller's] untap
+/// step". "Your untap step" is that step only when the rule keeps its own
+/// source tapped; an Aura's "enchanted creature … your untap step" names
+/// another player's step and is refused.
+fn untap_step_skip(x: &ast::StaticEffectUntapStepSuppression) -> Result<StaticAbility, Failure> {
+    use ast::UntapStepWindowOwner as Owner;
+    let affects = scope(&x.what, false)?;
+    let controllers_step = match &*x.step.owner {
+        Owner::EachAffectedObjectsController => true,
+        Owner::PlayerRef(who) => {
+            matches!(&**who, ast::PlayerRef::You(_)) && affects == Scope::Source
+        }
+    };
+    if x.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each || !controllers_step {
+        return Err(gap("untap-step-suppression:owner"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Skip { affects },
+        },
+        None,
+    ))
+}
+
+/// CR 502.3: "[permanents] untap during each other player's untap step".
+/// "Each other player" is every player but the static's controller.
+fn untap_step_join(x: &ast::StaticEffectUntapDuringStep) -> Result<StaticAbility, Failure> {
+    let ast::PlayerRef::Filtered(owner) = &*x.step.owner else {
+        return Err(gap("untap-during-step:owner"));
+    };
+    if owner.random.is_some()
+        || !matches!(*owner.base, ast::PlayerRef::EachPlayer(_))
+        || crate::operands::player_filter_fields(&owner.filter) != ["otherThan"]
+        || !matches!(
+            owner.filter.other_than.as_deref(),
+            Some(ast::PlayerRef::You(_))
+        )
+    {
+        return Err(gap("untap-during-step:owner"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Join {
+                affects: scope(&x.what, false)?,
+                players: PlayerExpr::each_other_than(PlayerExpr::static_controller()),
+            },
+        },
+        None,
+    ))
+}
+
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
     let ast::CardPlayInstruction {
         who,
@@ -1893,8 +2021,10 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
 }
 
 fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Failure> {
-    let ast::CostModificationScope::Cast(scope_data) = &*x.scope else {
-        return Err(gap("cost-modification:activation"));
+    let scope_data = match &*x.scope {
+        ast::CostModificationScope::Cast(scope_data) => scope_data,
+        ast::CostModificationScope::Activate(scope_data) => return activation_cost(x, scope_data),
+        _ => return Err(gap("cost-modification:activation")),
     };
     if scope_data.from.is_some()
         || scope_data.not_from.is_some()
@@ -1935,6 +2065,119 @@ fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Fa
         },
         x.condition.as_deref().map(condition).transpose()?,
     ))
+}
+
+/// CR 601.2f, 602.2b, 605.1a: "Activated abilities of [permanents] cost
+/// {N} less to activate", optionally "This effect can't reduce the mana in
+/// that cost to less than one mana." Any player's activation, mana
+/// abilities included; any other part of the scope rejects.
+fn activation_cost(
+    x: &ast::StaticEffectCostModification,
+    scope_data: &ast::CostModificationScopeActivate,
+) -> Result<StaticAbility, Failure> {
+    let reject = || gap("cost-modification:activation");
+    let ast::CostModificationScopeActivate {
+        source,
+        activator,
+        abilities,
+        keyword,
+        loyalty: None,
+        occurrence: None,
+    } = scope_data
+    else {
+        return Err(reject());
+    };
+    if x.maximum_reduction.is_some()
+        || x.colored_only.is_some()
+        || x.only_color.is_some()
+        || x.bindings.is_some()
+        || x.multiplier.is_some()
+        || x.condition.is_some()
+    {
+        return Err(gap("cost-modification:qualifier"));
+    }
+    let floor = match x.minimum_total_mana.as_deref() {
+        None => false,
+        Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
+        Some(_) => return Err(gap("cost-modification:qualifier")),
+    };
+    let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
+        return Err(gap("cost-modification:activation:increase"));
+    };
+    if !mana.colored.is_empty() {
+        return Err(gap("cost-modification:symbols"));
+    }
+    let rule_for = |affects, abilities, activator, keyword, targets| {
+        rule(
+            FunctioningZone::Battlefield,
+            StaticRule::ActivationCost {
+                affects,
+                abilities,
+                activator,
+                change: SpellCostChange::Reduce { mana, floor },
+                keyword,
+                targets,
+            },
+            None,
+        )
+    };
+    match (source, activator, abilities, keyword) {
+        // "Activated abilities of [permanents] cost {N} less to activate."
+        (Some(source), None, None, None) => {
+            let affects = scope(source, false)?;
+            if affects == Scope::Source {
+                return Err(reject());
+            }
+            Ok(rule_for(
+                affects,
+                ActivationBan::All,
+                PlayerExpr::EachPlayer,
+                None,
+                None,
+            ))
+        }
+        // CR 702.6a, 702.29f: "[Equip|Cycling] abilities you activate cost
+        // {N} less to activate" names no permanent: the ability is reached
+        // wherever it functions, a typecycling ability as a cycling one.
+        // "...that target this creature" (CR 115.1) reads the targets the
+        // activation chose, so its total locks after them (CR 601.2c, 601.2f).
+        (None, Some(activator), Some(abilities), Some(keyword))
+            if matches!(activator.as_ref(), ast::PlayerRef::You(_))
+                && matches!(abilities.as_ref(), ast::ObjectRef::Each(each)
+                    if matches!(crate::operands::present_fields(&each.filter)[..], ["cls"] | ["cls", "targets"])
+                        && each.filter.cls == Some(ast::ObjectFilterCls::Ability)) =>
+        {
+            let ast::ObjectRef::Each(each) = abilities.as_ref() else {
+                return Err(reject());
+            };
+            let targets = match each.filter.targets.as_deref() {
+                None => None,
+                Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(target))
+                    if scope(target, false)? == Scope::Source =>
+                {
+                    Some(Scope::Source)
+                }
+                Some(_) => return Err(gap("cost-modification:activation:targets")),
+            };
+            let keyword = match keyword {
+                ast::CostModificationScopeActivateKeyword::Equip => ActivationKeyword::Equip,
+                ast::CostModificationScopeActivateKeyword::Cycling => ActivationKeyword::Cycling,
+                _ => return Err(gap("cost-modification:activation:keyword")),
+            };
+            Ok(rule_for(
+                Scope::Matching {
+                    filter: Pred(vec![]),
+                    member: None,
+                    zone: ZoneExpr::Anywhere,
+                },
+                ActivationBan::NonMana,
+                PlayerExpr::static_controller(),
+                Some(keyword),
+                targets,
+            ))
+        }
+        _ => Err(reject()),
+    }
 }
 
 /// CR 601.2c, 601.2f, 115.3: "for each target [beyond the first]" of the
@@ -2009,7 +2252,9 @@ fn bound_cost_change(
                 ast::CostModificationChangeDirection::Increase => {
                     SpellCostChange::Increase { mana }
                 }
-                ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce { mana },
+                ast::CostModificationChangeDirection::Reduce => {
+                    SpellCostChange::Reduce { mana, floor: false }
+                }
             };
             Ok((change, Some(cost_amount(&binding.value)?)))
         }
@@ -2063,7 +2308,9 @@ fn cost_change(change: &ast::CostModificationChange) -> Result<SpellCostChange, 
     let mana = mana_cost(&text).map_err(|_| gap("cost-modification:symbols"))?;
     Ok(match change.direction {
         ast::CostModificationChangeDirection::Increase => SpellCostChange::Increase { mana },
-        ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce { mana },
+        ast::CostModificationChangeDirection::Reduce => {
+            SpellCostChange::Reduce { mana, floor: false }
+        }
     })
 }
 
@@ -2213,6 +2460,7 @@ fn own_color_protection(
     let Scope::Matching {
         filter,
         member: None,
+        zone: kir::ZoneExpr::Battlefield,
     } = affects
     else {
         return Err(gap("modifier:protection:colors-of:scope"));
@@ -2234,6 +2482,7 @@ fn own_color_protection(
                     affects: Scope::Matching {
                         filter,
                         member: None,
+                        zone: kir::ZoneExpr::Battlefield,
                     },
                     changes: vec![Change::AddKeywords {
                         keywords: vec![keyword],
@@ -2259,13 +2508,13 @@ fn cast_spells(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, &ast::Objec
         .map(|cast| (filter, cast))
 }
 
-/// CR 702.1: the keyword instances a static grants to spells as they are
-/// cast ([`spell_ability_grant`], [`cast_spell_abilities`]), at any
-/// conditional depth, so a face's
+/// CR 702.1: the keyword instances a static grants to permanents or to
+/// spells as they are cast ([`spell_ability_grant`],
+/// [`cast_spell_abilities`]), at any conditional depth, so a face's
 /// printed triggered keywords account for them.
-pub(crate) fn spell_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::KeywordInstance> {
+pub(crate) fn static_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::KeywordInstance> {
     match effect {
-        ast::StaticEffect::Modify(x) if cast_spells(&x.what).is_some() => x
+        ast::StaticEffect::Modify(x) => x
             .modifiers
             .iter()
             .flat_map(|modifier| match modifier {
@@ -2285,7 +2534,7 @@ pub(crate) fn spell_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::Keyw
                 _ => None,
             })
             .collect(),
-        ast::StaticEffect::Conditional(x) => spell_grant_keywords(&x.effect),
+        ast::StaticEffect::Conditional(x) => static_grant_keywords(&x.effect),
         _ => vec![],
     }
 }
@@ -2419,7 +2668,7 @@ fn cast_spell_abilities(
 /// CR 702.40a, 702.85a: each gained ability as its keyword's own cast
 /// trigger. Storm needs a filter no permanent spell matches, as a printed
 /// storm does; any other gained ability rejects by name.
-fn granted_cast_triggers(
+pub(crate) fn granted_cast_triggers(
     abilities: &[ast::GainedAbility],
     permanent: bool,
     block: u32,
@@ -2447,25 +2696,19 @@ fn granted_cast_triggers(
 /// CR 601.2a: the zone a granted spell was cast from. "Your hand" is the
 /// caster's own hand, so it is read only for spells you cast.
 fn cast_zone(zone: &ast::ZoneRef, caster: &PlayerExpr) -> Result<HistoryZone, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    if zone.position.is_some() || zone.depth.is_some() {
-        return Err(gap("spell-grant:from"));
-    }
-    let owner = zone.owner.as_deref();
-    Ok(match (zone.zone, owner) {
-        (ast::Zone::Hand, Some(Owner::Your)) if *caster == PlayerExpr::static_controller() => {
-            HistoryZone::OwnHand
+    match super::triggers::cast_origin(zone) {
+        Some(HistoryZone::OwnHand) if *caster == PlayerExpr::static_controller() => {
+            Ok(HistoryZone::OwnHand)
         }
-        (ast::Zone::Hand, None | Some(Owner::Any)) => HistoryZone::Hand,
-        (ast::Zone::Graveyard, None | Some(Owner::Any)) => HistoryZone::Graveyard,
-        (ast::Zone::Exile, None) => HistoryZone::Exile,
-        (ast::Zone::Command, None) => HistoryZone::Command,
-        _ => return Err(gap("spell-grant:from")),
-    })
+        Some(HistoryZone::OwnHand | HistoryZone::OwnGraveyard) | None => {
+            Err(gap("spell-grant:from"))
+        }
+        Some(zone) => Ok(zone),
+    }
 }
 
 /// CR 702.40a: whether `spells` admits only instant and sorcery spells.
-fn instant_or_sorcery(spells: &Pred) -> bool {
+pub(crate) fn instant_or_sorcery(spells: &Pred) -> bool {
     let spell = |kind: &CardKind| matches!(kind, CardKind::Instant | CardKind::Sorcery);
     spells.0.iter().any(|atom| match atom {
         kir::Atom::Type { kind } => spell(kind),
@@ -2491,8 +2734,45 @@ fn modify(
     if let Some((filter, cast)) = cast_spells(&x.what) {
         return spell_ability_grant(x, filter, cast, site);
     }
+    if let Some(parts) = class_alternatives(&x.what) {
+        let mut out = Vec::new();
+        for what in parts {
+            let part = ast::StaticEffectModify {
+                what: Box::new(what),
+                ..x.clone()
+            };
+            out.extend(modify(&part, site)?);
+        }
+        // An object of two classes (a card spell) gets each part's changes;
+        // only additions leave it as one static would (CR 613.1d-e).
+        let additive = |change: &Change| {
+            matches!(
+                change,
+                Change::AddTypes { .. }
+                    | Change::AllCreatureTypes
+                    | Change::Colors {
+                        op: kir::ChangeOp::Add,
+                        ..
+                    }
+                    | Change::Subtypes {
+                        op: kir::ChangeOp::Add,
+                        ..
+                    }
+            )
+        };
+        if !out.iter().all(|s| match &s.effect {
+            StaticEffect::Continuous { changes, .. } => changes.iter().all(additive),
+            _ => false,
+        }) {
+            return Err(gap("scope:class-alternatives"));
+        }
+        return Ok(out);
+    }
     let condition = x.condition.as_deref().map(condition).transpose()?;
-    let mut affects = scope(&x.what, false)?;
+    let mut affects = match zoned_scope(&x.what)? {
+        Some(zoned) => zoned,
+        None => scope(&x.what, false)?,
+    };
     // CR 611.3a, 613.1: the variable bound to each object the effect applies
     // to while its changes are read; it is the static's only binder.
     let vars = crate::compose::vars::VarIds::default();
@@ -2604,10 +2884,16 @@ fn modify(
                                 }
                             });
                         }
-                        other => match granted_keywords(other, &x.what)? {
-                            Some(granted) => keywords.extend(granted),
-                            None => own_colors = true,
-                        },
+                        other => {
+                            if let Some(ability) = (site.keyword)(other, &affects)? {
+                                quoted.push(ability);
+                                continue;
+                            }
+                            match granted_keywords(other, &x.what)? {
+                                Some(granted) => keywords.extend(granted),
+                                None => own_colors = true,
+                            }
+                        }
                     }
                 }
                 // One change per quoted ability: each is a grant of its own.
@@ -2623,9 +2909,6 @@ fn modify(
             }
             M::Colors(m) => {
                 plain!(m);
-                if m.operation != ast::TypeChangeChosenSubtypeOperation::Set {
-                    return Err(gap("modifier:color-operation"));
-                }
                 let colors = match &*m.colors {
                     ast::StaticModifierColorsColors::Array(colors) => kir::ColorsValue::Listed {
                         colors: colors.iter().map(color).collect(),
@@ -2641,7 +2924,10 @@ fn modify(
                         return Err(gap("modifier:chosen-color:which"));
                     }
                 };
-                Change::SetColors { colors }
+                Change::Colors {
+                    op: super::verbs::change_op(m.operation),
+                    colors,
+                }
             }
             M::Types(m) if every_creature_type(&m.change) => {
                 plain!(m);
@@ -2657,6 +2943,7 @@ fn modify(
                     {
                         Scope::attached(Pred(vec![]))
                     }
+                    _ if affects.is_set() => affects.clone(),
                     _ => return Err(gap("modifier:all-creature-types:scope")),
                 };
                 if condition.is_some() {
@@ -2687,7 +2974,7 @@ fn modify(
                     // CR 205.1b, 305.6: "in addition to its other [land]
                     // types" adds subtypes of one family.
                     changes.push(Change::Subtypes {
-                        op: kir::SubtypeOp::Add,
+                        op: kir::ChangeOp::Add,
                         family: match item.family {
                             ast::SubtypeFamily::Creature => kir::SubtypeFamily::Creature,
                             ast::SubtypeFamily::Land => kir::SubtypeFamily::Land,
@@ -2866,12 +3153,12 @@ fn type_replacement(change: &ast::TypeChange) -> Result<Option<Vec<Change>>, Fai
         };
         out.push(match (item.family, item.operation) {
             (ast::SubtypeFamily::Creature, Op::Set) => Change::Subtypes {
-                op: kir::SubtypeOp::Set,
+                op: kir::ChangeOp::Set,
                 family: kir::SubtypeFamily::Creature,
                 subtypes: names.clone(),
             },
             (ast::SubtypeFamily::Land, Op::Set) => Change::Subtypes {
-                op: kir::SubtypeOp::Set,
+                op: kir::ChangeOp::Set,
                 family: kir::SubtypeFamily::Land,
                 subtypes: names.clone(),
             },
@@ -3586,6 +3873,7 @@ mod tests {
         let others = Scope::Matching {
             filter: Pred::default(),
             member: None,
+            zone: kir::ZoneExpr::Battlefield,
         };
         assert!(spell_targets(&count(serde_json::json!({})), &others).is_err());
         // Hinata: "for each target" of each spell the rule adjusts.
@@ -3702,6 +3990,7 @@ mod tests {
         .unwrap();
         let site = StaticSite {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            keyword: &|_, _| Ok(None),
             block: 0,
         };
         lower_static(&effect, &site).map_err(|error| error.reason)
@@ -3764,6 +4053,7 @@ mod tests {
         .unwrap();
         let site = StaticSite {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            keyword: &|_, _| Ok(None),
             block: 0,
         };
         assert_eq!(
@@ -3790,6 +4080,7 @@ mod tests {
         .unwrap();
         let site = StaticSite {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            keyword: &|_, _| Ok(None),
             block: 0,
         };
         lower_static(&effect, &site).map_err(|error| error.reason)

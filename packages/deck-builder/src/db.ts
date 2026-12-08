@@ -4,12 +4,13 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppError } from "./errors.ts";
+import { containsSlur, reservedHandle } from "./handles.ts";
 
 export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 27;
 
 // Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
 // an HMAC under a salt held only in memory for one UTC day. Rows past the
@@ -27,6 +28,145 @@ CREATE TABLE public_since (
   at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_decks_parent_slug ON decks(parent_slug) WHERE parent_slug IS NOT NULL;`;
+
+// Community safety (contract §19). Blocks are one-way. A report names a
+// moderation target: its kind is checked in safety.ts, not here, so later
+// kinds need no table rebuild; ref is the target's own id and user_id whose
+// content it is. A report with no user_id is the name filter's flag. The log
+// and the banned sign-in digests outlive the accounts they name.
+const SAFETY = `CREATE TABLE blocks (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, blocked_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_blocks_blocked ON blocks(blocked_id);
+CREATE TABLE moderation_targets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  ref INTEGER NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  hidden_at TEXT,
+  UNIQUE (kind, ref)
+);
+CREATE INDEX idx_moderation_targets_user ON moderation_targets(user_id);
+CREATE TABLE reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  target_id INTEGER NOT NULL REFERENCES moderation_targets(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT,
+  UNIQUE (target_id, user_id)
+);
+CREATE INDEX idx_reports_user ON reports(user_id);
+CREATE TABLE moderation_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_user_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  target_kind TEXT NOT NULL,
+  target_ref INTEGER NOT NULL,
+  target_user_id INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE banned_identities (
+  key_hash TEXT PRIMARY KEY,
+  banned_at TEXT NOT NULL DEFAULT (datetime('now'))
+) WITHOUT ROWID;`;
+
+// Playgroups (contract §18.8, §19). The owner is user_id. A link's code is
+// its bearer secret, stored plain so its creator can show it again; uses
+// counts joins through it. group_since is when a deck last became readable
+// by its owner's playgroups (Playgroups or Public), for the feed's shares.
+const PLAYGROUPS = `CREATE TABLE playgroups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  banner_oracle_id TEXT,
+  links_off INTEGER NOT NULL DEFAULT 0 CHECK (links_off IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_playgroups_user ON playgroups(user_id);
+CREATE TABLE playgroup_members (
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (playgroup_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_playgroup_members_user ON playgroup_members(user_id);
+CREATE TABLE playgroup_removed (
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (playgroup_id, user_id)
+) WITHOUT ROWID;
+CREATE TABLE playgroup_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  code TEXT NOT NULL UNIQUE,
+  created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  max_uses INTEGER NOT NULL CHECK (max_uses > 0),
+  uses INTEGER NOT NULL DEFAULT 0,
+  revoked_at TEXT
+);
+CREATE INDEX idx_playgroup_links_group ON playgroup_links(playgroup_id);
+CREATE TABLE playgroup_invites (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  invited_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (playgroup_id, user_id)
+);
+CREATE INDEX idx_playgroup_invites_user ON playgroup_invites(user_id);
+CREATE TABLE playgroup_posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_playgroup_posts_group ON playgroup_posts(playgroup_id, id);
+CREATE INDEX idx_playgroup_posts_user ON playgroup_posts(user_id);
+CREATE TABLE playgroup_mentions (
+  post_id INTEGER NOT NULL REFERENCES playgroup_posts(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  seen_at TEXT,
+  PRIMARY KEY (post_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_playgroup_mentions_user ON playgroup_mentions(user_id);
+CREATE TABLE group_since (
+  deck_id INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);`;
+
+// Deck comments (contract §19.3). A comment by a deleted account that others
+// replied to keeps its row as user 0 with an empty body (§19.8). A notice is
+// an Inbox line: the deck's owner (mention 0) or someone it mentions
+// (mention 1). A deck in comments_off takes no comments and shows none.
+const COMMENTS = `CREATE TABLE deck_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_deck_comments_deck ON deck_comments(deck_id, id);
+CREATE INDEX idx_deck_comments_user ON deck_comments(user_id);
+CREATE TABLE comment_notices (
+  comment_id INTEGER NOT NULL REFERENCES deck_comments(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mention INTEGER NOT NULL CHECK (mention IN (0, 1)),
+  seen_at TEXT,
+  PRIMARY KEY (comment_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_comment_notices_user ON comment_notices(user_id);
+CREATE TABLE comments_off (
+  deck_id INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE
+);`;
 
 // The current shape, run once on a new file. SQLite stores each CREATE
 // statement's text, comments inside it included, in sqlite_master, and an
@@ -338,7 +478,7 @@ CREATE TABLE users (
     display_name TEXT NOT NULL, auth_id TEXT UNIQUE,
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
-  , needs_handle INTEGER NOT NULL DEFAULT 0);
+  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT, banner_oracle_id TEXT, banner_printing_id TEXT, banner_art_crop TEXT, banner_artist TEXT, name_chosen INTEGER NOT NULL DEFAULT 0);
 
 -- The player profile (contract §6): one row, the owner's document.
 CREATE TABLE "profile" (
@@ -424,7 +564,7 @@ CREATE TABLE "decks" (
     category TEXT NOT NULL DEFAULT 'theorycrafted' CHECK (category IN ('paper','theorycrafted','archived')),
     parent_id INTEGER REFERENCES decks(id) ON DELETE SET NULL,
     ci_mask INTEGER, color_identity TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')), visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','unlisted','public')), slug TEXT, publish_decisions INTEGER NOT NULL DEFAULT 0 CHECK (publish_decisions IN (0, 1)), accept_suggestions INTEGER NOT NULL DEFAULT 0 CHECK (accept_suggestions IN (0, 1)), parent_owner_handle TEXT, parent_slug TEXT, parent_name TEXT, edit_version INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, name)
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','playgroups','unlisted','public')), slug TEXT, publish_decisions INTEGER NOT NULL DEFAULT 0 CHECK (publish_decisions IN (0, 1)), accept_suggestions INTEGER NOT NULL DEFAULT 0 CHECK (accept_suggestions IN (0, 1)), parent_owner_handle TEXT, parent_slug TEXT, parent_name TEXT, edit_version INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, name)
   );
 
 CREATE TABLE token_catalog (
@@ -692,6 +832,9 @@ CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
         ON CONFLICT(id) DO NOTHING;
       END;
 ${DISCOVERY}
+${SAFETY}
+${PLAYGROUPS}
+${COMMENTS}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -741,6 +884,54 @@ function addDiscovery(db: Database) {
   db.exec("INSERT INTO public_since(deck_id) SELECT id FROM decks WHERE visibility = 'public'");
 }
 
+// Step 24, from 23 (and from 21 and 22 after their steps). Names already
+// taken are not renamed: one that is reserved or matches the slur list is flagged into the
+// admin queue (§19.4), which hides nothing until an admin acts.
+function addSafety(db: Database) {
+  db.exec(`ALTER TABLE users ADD COLUMN standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned'));
+    ALTER TABLE users ADD COLUMN age_confirmed_at TEXT;
+    ${SAFETY}`);
+  const users = db.prepare("SELECT id, handle, display_name FROM users WHERE id > 0 AND deleted_at IS NULL").all() as { id: number; handle: string; display_name: string }[];
+  for (const user of users.filter(u => reservedHandle(u.handle) || containsSlur(u.handle) || containsSlur(u.display_name))) {
+    const target = Number(db.prepare("INSERT INTO moderation_targets(kind, ref, user_id) VALUES ('profile', ?, ?)").run(user.id, user.id).lastInsertRowid);
+    db.prepare("INSERT INTO reports(target_id, reason, note) VALUES (?, 'hate', 'The handle is reserved or the handle or display name matches the slur list')").run(target);
+  }
+}
+
+// Step 25, from 24 (and earlier after their steps): the Playgroups
+// visibility needs the decks CHECK rebuilt. Foreign keys are off during
+// openDb's steps, so they are checked here before COMMIT.
+// https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
+function addPlaygroups(db: Database) {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='decks'").get() as { sql: string };
+  const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='decks'").get() as { seq: number } | undefined;
+  const dependents = db.prepare("SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND tbl_name='decks' AND sql IS NOT NULL").all() as { sql: string }[];
+  db.exec(table.sql.replace(/CREATE TABLE ["`]?decks["`]?/, "CREATE TABLE decks_v25").replace("('private','unlisted','public')", "('private','playgroups','unlisted','public')"));
+  const columns = (db.prepare("PRAGMA table_info(decks)").all() as { name: string }[]).map(c => `"${c.name}"`).join(",");
+  db.exec(`PRAGMA legacy_alter_table = ON; INSERT INTO decks_v25 (${columns}) SELECT ${columns} FROM decks;
+    DROP TABLE decks; ALTER TABLE decks_v25 RENAME TO decks; PRAGMA legacy_alter_table = OFF;`);
+  if (sequence) db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'decks'").run(sequence.seq);
+  for (const { sql } of dependents) db.exec(sql);
+  db.exec(PLAYGROUPS);
+  db.exec("INSERT INTO group_since(deck_id, at) SELECT deck_id, at FROM public_since");
+  if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Step 25 left a foreign key reference");
+}
+
+// Step 26, from 25 (and earlier after their steps).
+function addComments(db: Database) {
+  db.exec(COMMENTS);
+}
+
+// Step 27, from 26: a profile banner is one printing's art, stored with its
+// artist so the credit never depends on the card's current printing, and
+// whether the person chose their display name, since a sign-in provider's
+// name (often a real one) shows publicly only once they do (§18.5).
+const BANNER_COLUMNS = ["banner_oracle_id", "banner_printing_id", "banner_art_crop", "banner_artist"];
+function addProfileBanner(db: Database) {
+  for (const column of BANNER_COLUMNS) db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT`);
+  db.exec("ALTER TABLE users ADD COLUMN name_chosen INTEGER NOT NULL DEFAULT 0");
+}
+
 export function openDb(path: string = DEFAULT_DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { timeout: 5000 });
@@ -749,6 +940,9 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
     // only: the version is re-read under the write lock.
     assertOurs(db, path);
     db.exec("PRAGMA journal_mode = WAL");
+    // Off while steps rebuild tables (node:sqlite turns it on by default and
+    // SQLite ignores the pragma inside a transaction); on again below.
+    db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
       const version = assertOurs(db, path);
@@ -757,8 +951,14 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         db.exec(`INSERT INTO users (id, handle, display_name, is_admin) VALUES (1, 'owner', 'Owner', 1);
           INSERT INTO profile (user_id) VALUES (1);`);
       } else {
-        if (version === "21") addGameServers(db);
-        if (version === "21" || version === "22") addDiscovery(db);
+        // Each step takes a file from the version before it; assertOurs admits 21 and later.
+        const from = Number(version);
+        if (from < 22) addGameServers(db);
+        if (from < 23) addDiscovery(db);
+        if (from < 24) addSafety(db);
+        if (from < 25) addPlaygroups(db);
+        if (from < 26) addComments(db);
+        if (from < 27) addProfileBanner(db);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -770,7 +970,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version, 22 or 21;
+// A file that already holds tables must say it is this version or 21 to 26;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -787,7 +987,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

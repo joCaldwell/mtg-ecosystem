@@ -1,4 +1,4 @@
-//! CR 115.7a/d: change an existing spell's announced targets.
+//! CR 115.7a/d: change the announced targets of a spell or ability on the stack.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::RetargetMode;
@@ -29,20 +29,17 @@ fn lower(
     what: &ast::ObjectRef,
     mode: RetargetMode,
 ) -> Result<Instruction, Failure> {
-    if cx.context != Context::Spell || !matches!(who, ast::PlayerRef::You(_)) {
+    if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("retarget", "controller"));
     }
     let ast::ObjectRef::Target(target) = what else {
-        return Err(step("retarget", "operand:spell_only"));
+        return Err(step("retarget", "operand:target"));
     };
-    if target.filter.cls != Some(ast::ObjectFilterCls::Spell) {
-        return Err(step("retarget", "operand:spell_only"));
-    }
     if target.filter.single_target.is_some() != (mode == RetargetMode::ChangeAll) {
         return Err(step("retarget", "target_count"));
     }
     let slot = counter::bind_stack_target(cx, what)?;
-    Ok(cx.act(Verb::RetargetSpell {
+    Ok(cx.act(Verb::RetargetStackObject {
         what: Ref::Target { slot },
         mode,
     }))

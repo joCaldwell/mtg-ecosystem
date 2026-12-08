@@ -860,12 +860,9 @@ impl Node {
                 _ => return None,
             },
             Verb::RestrictCombat {
-                affects:
-                    CombatProhibitionScope::Target {
-                        target: Ref::Target { slot },
-                    },
+                affects: CombatProhibitionScope::Target { target },
                 ..
-            } => *slot,
+            } => one(target)?,
             Verb::InstallRule {
                 rule:
                     InstallableRule::Activation(ActivationProhibition {
@@ -896,11 +893,14 @@ impl Node {
     }
 }
 
-/// CR 601.2b-c: the sole occurrence's cardinality at announcement.
+/// CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one
+/// slot's `optional` sets the minimum (CR 115.6): an optional slot announces
+/// at least none ("any number", "up to X"); a required `Any` slot at least
+/// one ("one or more"), a required `X` slot exactly X. Read through
+/// `SpellProgram::target_count_bounds`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VariableTargetCount {
     Any,
-    ExactlyX,
-    UpToX,
+    X,
 }

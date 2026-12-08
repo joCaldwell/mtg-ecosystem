@@ -19,7 +19,7 @@ type Change = Arm<'continuous'>['changes'][number];
 type CardKind = Extract<Atom, { atom: 'type' }>['kind'];
 type Keyword = Extract<Atom, { atom: 'keyword' }>['keyword'];
 type Color = Extract<Atom, { atom: 'color' }>['color'];
-type HistoryZone = NonNullable<Arm<'spell_ability'>['from']>;
+type HistoryZone = NonNullable<Arm<'spell_rule'>['from']>;
 
 /** What the renderer may name: the table's players and the objects this
  * viewer is permitted to see. */
@@ -84,7 +84,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'additional_land_plays': return mark('plus', 'good');
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
     case 'play_permission': return mark('play', 'accent');
-    case 'spell_ability': return mark('plus', 'good');
+    case 'spell_rule': return mark('plus', 'good');
     case 'player_restriction':
       if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
@@ -108,9 +108,14 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
 function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
   switch (change.change) {
     case 'power_toughness': {
-      const p = Number(change.power), t = Number(change.toughness);
-      if (!Number.isFinite(p) || !Number.isFinite(t)) return 'other';
-      return p >= 0 && t >= 0 && p + t > 0 ? 'up' : p <= 0 && t <= 0 && p + t < 0 ? 'down' : 'other';
+      // One delta per target (CR 613.4c); a plain direction when they all agree.
+      const ways = new Set(change.deltas.map((delta) => {
+        const p = Number(delta.power), t = Number(delta.toughness);
+        if (!Number.isFinite(p) || !Number.isFinite(t)) return 'other';
+        return p >= 0 && t >= 0 && p + t > 0 ? 'up' : p <= 0 && t <= 0 && p + t < 0 ? 'down' : 'other';
+      }));
+      const [only] = ways;
+      return ways.size === 1 && only ? only : 'other';
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'remove_all_abilities': return 'down';
@@ -154,7 +159,7 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'continuous': {
       const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
       // Verbs agree with how many objects the effect still applies to.
-      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1));
+      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1, effect.targets));
       const text = parts.length > 0 && parts.every((part): part is string => part !== null)
         ? capital(parts.join(', ')) : fallback('Effect', source);
       return { text, cards, affects: cards.length === 1 ? names.object(cards[0]!) : cards.length ? `${cards.length} permanents` : null };
@@ -186,12 +191,19 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     }
     case 'damage_cant_be_prevented':
       return { text: capital(`${damageKind(effect.kind)}damage can’t be prevented`), affects: 'everyone', table: true };
-    // The wire names no keyword: the ability shows on each spell's trigger.
-    case 'spell_ability': {
+    // The gift is a whole trigger, not a keyword name: it shows on the
+    // spell's trigger. A spent "next" rule is no longer published.
+    case 'spell_rule': {
       const who = effect.caster;
-      const spells = who === names.viewer ? 'Spells you cast' : `Spells ${names.player(who)} casts`;
-      return { text: `${spells}${castZone(effect.from, who, names)} gain an ability from ${source}`, players: [who],
-        affects: names.player(who) };
+      const casts = who === names.viewer ? 'you cast' : `${names.player(who)} casts`;
+      const zone = castZone(effect.from, who, names);
+      const said = { players: [who], affects: names.player(who) };
+      // Only a "next" rule makes a spell uncounterable (CR 101.2).
+      if (!effect.next) return { text: `Spells ${casts}${zone} gain an ability from ${source}`, ...said };
+      const noun = nounPhrase(effect.spells ?? [], 'spell', names, effect.origin.controller);
+      if (noun === null) return { text: fallback('Rule', source), ...said };
+      const gives = effect.gives.gift === 'cant_be_countered' ? "can't be countered" : `gains an ability from ${source}`;
+      return { text: `The next ${noun} ${casts}${zone} ${gives}`, ...said };
     }
     case 'play_permission': {
       const text = playPermission(effect, names);
@@ -365,10 +377,18 @@ export function requirement(rule: Requirement, plural: boolean): string {
 }
 
 /** CR 613.1: one layer change, or null when it cannot be said exactly. */
-export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false): string | null {
+export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false, targets: readonly Target[] = []): string | null {
   const verb = (one: string, many: string) => plural ? many : one;
   switch (change.change) {
-    case 'power_toughness': return `${signed(change.power)}/${signed(change.toughness)}`;
+    case 'power_toughness': {
+      // One delta per target, in order (CR 613.4c): the shared delta, or each
+      // shown permanent with its own ("double its power", CR 701.10b).
+      const pairs = change.deltas.map((delta) => `${signed(delta.power)}/${signed(delta.toughness)}`);
+      const [first] = pairs;
+      if (first !== undefined && pairs.every((pair) => pair === first)) return first;
+      const shown = targets.flatMap((target, i) => target.current && pairs[i] ? [`${names.object(target.current)} ${pairs[i]}`] : []);
+      return shown.length ? shown.join(', ') : null;
+    }
     case 'set_power_toughness': {
       const p = change.power, t = change.toughness;
       return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;
@@ -378,7 +398,10 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     case 'remove_all_abilities':
       // Abilities this same effect grants stay (CR 613.1f).
       return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'other ' : ''}abilities`;
-    case 'set_colors':
+    case 'colors':
+      if (change.op === 'add') {
+        return change.colors.length && !change.colors.includes('C') ? `${verb('is', 'are')} also ${list(change.colors.map(color))}` : null;
+      }
       return change.colors.length === 0 || (change.colors.length === 1 && change.colors[0] === 'C') ? `${verb('becomes', 'become')} colorless`
         : change.colors.includes('C') ? null : `${verb('becomes', 'become')} ${list(change.colors.map(color))}`;
     case 'add_types':
@@ -428,7 +451,7 @@ const PLURAL: Record<CardKind, string> = {
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
  * or sorcery spells"), or null for any atom it cannot say exactly. `base`
  * is the noun when no card type is named. */
-export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'cards', names: EffectNames, controller: number): string | null {
+export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
   let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {
@@ -524,6 +547,7 @@ function castZone(from: HistoryZone | null | undefined, caster: number, names: E
     case 'own_hand': return ` from ${own(caster, names)} hand`;
     case 'hand': return ' from a hand';
     case 'graveyard': return ' from a graveyard';
+    case 'own_graveyard': return ` from ${own(caster, names)} graveyard`;
     case 'exile': return ' from exile';
     case 'battlefield': return ' from the battlefield';
     case 'command': return ' from the command zone';

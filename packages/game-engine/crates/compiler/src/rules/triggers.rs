@@ -31,27 +31,67 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
 /// CR 601.2i: the event of a reviewed `cast` trigger.
 pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
     let spell = cast_operands(cast)?;
-    if selector(&cast.who) == Some(true) {
-        return Err(unsupported("trigger.who", "unsupported caster qualifier"));
-    }
-    let caster = match cast.who.as_ref() {
-        ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
-        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents(Context::Triggered),
-        _ => return Err(unsupported("trigger.who", "unsupported caster relation")),
+    let caster = event_caster(&cast.who)?;
+    // CR 601.2a: "your" zones are the ability controller's, whoever casts.
+    let zone = |zone: &Option<Box<ast::ZoneRef>>, field| {
+        zone.as_deref()
+            .map(|zone| cast_origin(zone).ok_or_else(|| trigger_field("cast", field)))
+            .transpose()
     };
-    if cast.not_from.is_some() {
-        return Err(unsupported(
-            "trigger.cast.origin",
-            "unsupported cast-origin predicate",
-        ));
+    let (from, not_from) = (zone(&cast.from, "from")?, zone(&cast.not_from, "notFrom")?);
+    if from.is_some() && not_from.is_some() {
+        return Err(trigger_field("cast", "notFrom"));
     }
     Ok(EventPattern::Cast {
         caster,
         spell,
         targets_source: false,
         target: Pred::default(),
+        from,
+        not_from,
     })
+}
+
+/// CR 601.2a: the zone a spell is cast from, as printed. "Your" zones
+/// are the zones of the player the reader passes; an owner the vocabulary
+/// can't say, a library, or a position within a zone has none.
+pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if zone.position.is_some() || zone.depth.is_some() {
+        return None;
+    }
+    Some(match (zone.zone, zone.owner.as_deref()) {
+        (ast::Zone::Hand, Some(Owner::Your)) => kir::HistoryZone::OwnHand,
+        (ast::Zone::Graveyard, Some(Owner::Your)) => kir::HistoryZone::OwnGraveyard,
+        (ast::Zone::Hand, None | Some(Owner::Any)) => kir::HistoryZone::Hand,
+        (ast::Zone::Graveyard, None | Some(Owner::Any)) => kir::HistoryZone::Graveyard,
+        (ast::Zone::Exile, None) => kir::HistoryZone::Exile,
+        (ast::Zone::Command, None) => kir::HistoryZone::Command,
+        _ => return None,
+    })
+}
+
+/// CR 707.10: the event of a reviewed `copy` trigger: a player puts a copy
+/// of a spell matching the cast filter onto the stack.
+pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
+    Ok(EventPattern::Copy {
+        copier: event_caster(&copy.who)?,
+        spell: lower_cast_filter(&copy.what)?,
+    })
+}
+
+/// CR 601.2, 707.10: "you", "a player" or "an opponent" who casts or copies
+/// the spell.
+fn event_caster(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    if selector(who) == Some(true) {
+        return Err(unsupported("trigger.who", "unsupported caster qualifier"));
+    }
+    match who {
+        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(Context::Triggered)),
+        ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
+        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
+        _ => Err(unsupported("trigger.who", "unsupported caster relation")),
+    }
 }
 
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event

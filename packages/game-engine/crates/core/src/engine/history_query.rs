@@ -172,7 +172,9 @@ pub(super) fn completion_owner(
 ) -> Result<(&Definition, CardFace), String> {
     while !face_down {
         let Some(token) = txn.state.rules.tokens.get(&source.card) else {
-            return Ok((txn.definition(source.card)?, source.face));
+            // CAP-73 1b: reads the spell's values (`CopiableView::Spell`),
+            // which a copy of a copied permanent spell keeps (CR 707.10).
+            return Ok((txn.physical_definition(source.card)?, source.face));
         };
         let tokens::TokenTemplate::SpellCopy {
             original,
@@ -231,6 +233,13 @@ pub struct SpendTriggerUnits {
     pub end: u32,
     pub source: ObjectId,
     pub ability: u32,
+}
+
+impl SpendTriggerUnits {
+    /// CR 113.7a: the kept values key of the face whose ability triggered.
+    pub(super) fn source_key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.source.face)
+    }
 }
 
 impl HistoryCastFacts {
@@ -633,7 +642,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         cast.spend_triggers.iter().all(|units| {
                             let valid = units.end > start
                                 && txn
-                                    .face_definition(units.source.card, units.source.face)
+                                    .face_definition(units.source_key())
                                     .ok()
                                     .and_then(|face| face.triggered.get(units.ability as usize))
                                     .is_some_and(|trigger| {
@@ -1294,9 +1303,16 @@ impl HistoryRecord {
                 HistoryFact::Life { amount, .. } | HistoryFact::Damaged { amount, .. },
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
-            (HistoryField::ManaSpent { color }, HistoryFact::Cast { cast }) => {
+            (HistoryField::ManaSpent { color: Some(color) }, HistoryFact::Cast { cast }) => {
                 Ok(cast.spent.get(&color).cloned().unwrap_or_default())
             }
+            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => Ok(cast
+                .spent
+                .values()
+                .fold(Quantity::zero(), |mut total, paid| {
+                    total.add(paid);
+                    total
+                })),
             _ => Err("history occurrence has no selected numeric field".into()),
         }
     }
@@ -1419,7 +1435,8 @@ pub(super) fn zone_matches(zone: HistoryZone, actual: Option<Zone>, actor: Playe
         | (HistoryZone::Graveyard, Some(Zone::Graveyard { .. }))
         | (HistoryZone::Exile, Some(Zone::Exile))
         | (HistoryZone::Command, Some(Zone::Command { .. })) => true,
-        (HistoryZone::OwnHand, Some(Zone::Hand { owner })) => owner == actor,
+        (HistoryZone::OwnHand, Some(Zone::Hand { owner }))
+        | (HistoryZone::OwnGraveyard, Some(Zone::Graveyard { owner })) => owner == actor,
         _ => false,
     }
 }

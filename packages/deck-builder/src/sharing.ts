@@ -2,15 +2,17 @@
 // decides, in the app: publishing is outward-facing, so no agent can do it.
 // What a viewer then sees is publicDeckState() in state.ts.
 
-import { creditedArt, type CardArt } from "./art.ts";
 import { randomInt } from "node:crypto";
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireDeckOwner, requireUi } from "./actor.ts";
 import { withTransaction } from "./db.ts";
 import { isUniqueViolation, ServiceError } from "./errors.ts";
-import type { DeckCategory, Visibility } from "./deck/service.ts";
+import { withheldSql } from "./safety.ts";
+import type { Visibility } from "./deck/service.ts";
 
-const VISIBILITIES: readonly Visibility[] = ["private", "unlisted", "public"];
+const VISIBILITIES: readonly Visibility[] = ["private", "playgroups", "unlisted", "public"];
+/** What the owner's playgroups read (§18.8): their feeds list these decks. */
+const GROUP_READ: readonly Visibility[] = ["playgroups", "public"];
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 export const SLUG_LENGTH = 10;
 /** A slug as the app issues it; anything else is not a link to a deck. */
@@ -45,7 +47,7 @@ export function setVisibility(db: Database, actor: Actor, deckId: number, visibi
   const deck = requireDeckOwner(db, actor, deckId, "change who can see this deck");
   requireUi(actor, "change who can see a deck");
   if (!VISIBILITIES.includes(visibility))
-    throw new ServiceError("Visibility must be 'private', 'unlisted' or 'public'");
+    throw new ServiceError("Visibility must be 'private', 'playgroups', 'unlisted' or 'public'");
   return withTransaction(db, () => {
     if (visibility !== "private" && !deck.slug) {
       for (let attempt = 0; ; attempt++) {
@@ -61,6 +63,9 @@ export function setVisibility(db: Database, actor: Actor, deckId: number, visibi
     // Newest on Browse means newly Public; staying Public keeps the date.
     if (visibility !== "public") db.prepare("DELETE FROM public_since WHERE deck_id = ?").run(deckId);
     else if (deck.visibility !== "public") db.prepare("INSERT OR REPLACE INTO public_since(deck_id) VALUES (?)").run(deckId);
+    // A playgroup feed shows a deck as shared when it first becomes readable there.
+    if (!GROUP_READ.includes(visibility)) db.prepare("DELETE FROM group_since WHERE deck_id = ?").run(deckId);
+    else if (!GROUP_READ.includes(deck.visibility)) db.prepare("INSERT OR REPLACE INTO group_since(deck_id) VALUES (?)").run(deckId);
     return sharingOf(db, actor, deckId);
   });
 }
@@ -79,64 +84,16 @@ export function sharingOf(db: Database, actor: Actor, deckId: number): Sharing {
   return { visibility: deck.visibility, slug: deck.slug, publish_decisions: !!deck.publish_decisions };
 }
 
-export interface PublicProfile {
-  handle: string;
-  display_name: string;
-  decks: Array<{
-    slug: string;
-    name: string;
-    category: DeckCategory;
-    color_identity: string;
-    commanders: string[];
-    commander_art: CardArt[];
-    card_count: number;
-    parent: { owner_handle: string; slug: string | null; name: string } | null;
-  }>;
-}
-
 /** A fork's parent as a viewer may see it (§18.4), looked up live: linked
  * while the parent is public, named without its link while unlisted (the
- * link is its owner's to give out), and absent once private or gone. The
+ * link is its owner's to give out), and absent once private, Playgroups-only or gone. The
  * forker's own deck keeps the full snapshot. */
 export function publicParent(db: Database, snapshot: { owner_handle: string; slug: string; name: string } | null): { owner_handle: string; slug: string | null; name: string } | null {
   if (!snapshot) return null;
-  const parent = db.prepare("SELECT d.name, d.visibility, u.handle FROM decks d JOIN users u ON u.id = d.user_id WHERE d.slug = ? AND u.deleted_at IS NULL")
+  const parent = db.prepare(`SELECT d.name, d.visibility, u.handle FROM decks d JOIN users u ON u.id = d.user_id WHERE d.slug = ? AND u.deleted_at IS NULL AND NOT ${withheldSql("d", "u")}`)
     .get(snapshot.slug) as { name: string; visibility: string; handle: string } | undefined;
-  if (!parent || parent.visibility === "private") return null;
+  if (!parent || !["unlisted", "public"].includes(parent.visibility)) return null;
   return { owner_handle: parent.handle, slug: parent.visibility === "public" ? snapshot.slug : null, name: parent.name };
-}
-
-/** `/u/<handle>` (§18.5): the display name and public decks, nothing else.
- * Unlisted decks are reachable only by their link, so they are not listed,
- * and a person with no public deck has no public page: their display name
- * (often a provider's real name) is not shown to anyone who guesses a handle. */
-export function publicProfile(db: Database, _viewer: Actor | null, handle: string): PublicProfile {
-  const user = db.prepare(`SELECT u.id, u.handle, u.display_name FROM users u WHERE u.handle = ? AND u.deleted_at IS NULL AND u.id > 0
-      AND EXISTS (SELECT 1 FROM decks d WHERE d.user_id = u.id AND d.visibility = 'public' AND d.slug IS NOT NULL)`)
-    .get(String(handle)) as { id: number; handle: string; display_name: string } | undefined;
-  if (!user) throw new ServiceError("There is no one with that handle, or they have no public decks", 404);
-  const decks = db.prepare(
-    `SELECT d.id, d.slug, d.name, d.category, d.color_identity, d.parent_owner_handle, d.parent_slug, d.parent_name,
-            COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count
-     FROM decks d WHERE d.user_id = ? AND d.visibility = 'public' AND d.slug IS NOT NULL ORDER BY d.name`,
-  ).all(user.id) as unknown as Array<{ id: number; slug: string; name: string; category: DeckCategory; color_identity: string; card_count: number; parent_owner_handle: string | null; parent_slug: string | null; parent_name: string | null }>;
-  const commanders = db.prepare(
-    `SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-     WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY c.name`,
-  );
-  return {
-    handle: user.handle,
-    display_name: user.display_name,
-    decks: decks.map(d => {
-      const cards = commanders.all(d.id) as unknown as CardArt[];
-      return {
-        slug: d.slug, name: d.name, category: d.category, color_identity: d.color_identity, card_count: d.card_count,
-        commanders: cards.map(c => c.name),
-        commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
-        parent: publicParent(db, d.parent_slug && d.parent_owner_handle ? { owner_handle: d.parent_owner_handle, slug: d.parent_slug, name: d.parent_name ?? "" } : null),
-      };
-    }),
-  };
 }
 
 /** How many of the principal's decks are shared, for start_session (§18.7). */

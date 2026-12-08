@@ -217,7 +217,7 @@ fn validate_trigger_source(
     // can name a later controller; CR 603.3a fixes the trigger's
     // controller when it triggers (`enqueue_trigger`).
     if controller.0 >= 4
-        || (face != source.face && !txn.definition(source.card)?.transforms())
+        || (face != source.face && !txn.physical_definition(source.card)?.transforms())
         || fact.object != source
         || fact.owner
             != txn
@@ -275,7 +275,8 @@ fn validate_trigger_grantor(
             record.facts.object == grant.grantor
                 && record.facts.zone == Zone::Battlefield
                 && record.handles.len() == 4
-                && (face == grant.grantor.face || txn.definition(grant.grantor.card)?.transforms())
+                && (face == grant.grantor.face
+                    || txn.physical_definition(grant.grantor.card)?.transforms())
         }
         (EffectiveTriggerAbility::Effect { effect }, None) => {
             ability_layers::effect_granted_triggered(txn, effect).is_ok()
@@ -336,6 +337,30 @@ fn valid_entry_subject(
             .is_some_and(|c| c.owner == entrant.owner))
 }
 
+/// CR 707.10: the copy was a spell copy on the stack under its copier,
+/// made by this copy event; while it is still there, X is its copied X.
+fn valid_copy_facts(txn: &RulesTxn, copy: &CopyOccurrence) -> Result<bool, String> {
+    txn.validate_fact_identity(&copy.spell)?;
+    let rules = &txn.state.rules;
+    Ok(copy.stack_id.0 < rules.next_stack_id
+        && copy.copier.0 < 4
+        && copy.spell.controller == copy.copier
+        && copy.spell.zone == Zone::Stack
+        && rules
+            .tokens
+            .get(&copy.spell.object.card)
+            .is_some_and(|token| {
+                matches!(token.spec, tokens::TokenTemplate::SpellCopy { stack_id, .. }
+                if stack_id == copy.stack_id)
+            })
+        && rules
+            .stack
+            .iter()
+            .chain(rules.detached.values())
+            .find(|entry| entry.id == copy.stack_id)
+            .is_none_or(|entry| entry.x == copy.x && entry.paid.is_none()))
+}
+
 fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, String> {
     txn.validate_fact_identity(&cast.spell)?;
     Ok(txn
@@ -383,7 +408,7 @@ fn validate_trigger_witness(
     // CR 107.3m: a suspended entry trigger that may read the spell's X
     // keeps the exact entry row it reads; a token's entry has none.
     if txn
-        .face_definition(source.card, face)?
+        .face_definition(copiable_identity::ValuesKey::kept(source.card, face))?
         .entry_trigger_reads_x(&definition)
     {
         match evidence.0 {
@@ -1020,8 +1045,9 @@ fn validate_trigger_branch(
                     }
                     _ => {
                         cast.comparison_types.is_empty()
-                            && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, .. }
+                            && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, from, not_from }
                         if player_in(caster, Some(cast.caster), controller)
+                            && cast_zone_holds(*from, *not_from, cast, controller)
                             && (!*targets_source || cast.targets.contains(&source))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
@@ -1031,6 +1057,13 @@ fn validate_trigger_branch(
                             && cast_spell_holds(txn, spell, cast, controller, true, &identity(cast.spell.object)))
                     }
                 }
+                && death_controller.is_none()
+        }
+        TriggerEventWitness::SpellCopied { copy } => {
+            valid_copy_facts(txn, copy)?
+                && matches!(pattern, EventPattern::Copy { copier, spell }
+                    if player_in(copier, Some(copy.copier), controller)
+                        && copy_spell_holds(spell, copy, controller, true, &identity(copy.spell.object)))
                 && death_controller.is_none()
         }
 
@@ -1242,6 +1275,9 @@ fn check_trigger_occurrence(
                                 })
                     })
         }
+        (TriggerOccurrenceId::Copy(id), TriggerEventWitness::SpellCopied { copy }) => {
+            id.copy == copy.stack_id && id.copy.0 < txn.state.rules.next_stack_id
+        }
         (
             TriggerOccurrenceId::Target(id),
             TriggerEventWitness::BecameTarget {
@@ -1323,7 +1359,9 @@ fn check_trigger_occurrence(
         (TriggerOccurrenceId::Batch(id), w) => {
             !matches!(
                 w,
-                TriggerEventWitness::SpellCast { .. } | TriggerEventWitness::BecameTarget { .. }
+                TriggerEventWitness::SpellCast { .. }
+                    | TriggerEventWitness::SpellCopied { .. }
+                    | TriggerEventWitness::BecameTarget { .. }
             ) && id.batch < txn.state.rules.next_batch_id
         }
         _ => false,
@@ -1540,14 +1578,18 @@ fn check_trigger_entry(
     else {
         return Ok(None);
     };
-    let instance = entry.trigger_instance().ok_or("missing trigger instance")?;
+    // CR 707.10: a copy's trigger facts were bound for the controller of
+    // the ability it copies.
+    let controller = entry.copy_of.unwrap_or(entry.controller);
+    let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
+    instance.controller = controller;
     instance.validate_binding(txn)?;
     if is_immediate_trigger(txn, entry.source, entry.program_face(), *ability, witness)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
     if let EffectiveTriggerAbility::Rule { ability } = *ability {
-        txn.validate_rule_trigger(ability, entry.controller, witness)?;
+        txn.validate_rule_trigger(ability, controller, witness)?;
         let occurrence = check_trigger_occurrence(
             txn,
             event,
@@ -1579,7 +1621,7 @@ fn check_trigger_entry(
         entry.source_id()?,
         entry.program_face(),
         *ability,
-        entry.controller,
+        controller,
         entry
             .source_facts
             .as_ref()
@@ -1590,7 +1632,7 @@ fn check_trigger_entry(
         txn.validate_resolution_trigger_invocation(
             creator,
             entry.source_id()?,
-            entry.controller,
+            controller,
             *trigger_id,
             event,
             witness,
@@ -1603,7 +1645,7 @@ fn check_trigger_entry(
             entry.source_id()?,
             entry.program_face(),
             *ability,
-            entry.controller,
+            controller,
             entry.death_controller,
             (witness, &binding.handle_roles()),
         )?;
@@ -1772,6 +1814,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             &mut occurrences,
         )?;
     }
+    let pending_ids = ids.clone();
     for entry in txn
         .state
         .rules
@@ -1780,8 +1823,19 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .chain(txn.state.rules.detached.values())
     {
         let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
+            if entry.copy_of.is_some() && entry.kind.is_spell() {
+                return Err("snapshot copy of a spell records an ability's controller".into());
+            }
             continue;
         };
+        // CR 707.10: a copy shares the identity and event of the ability it
+        // copies, which may still be on the stack; never a pending trigger's.
+        if entry.copy_of.is_some() {
+            if pending_ids.contains(&id) {
+                return Err("snapshot duplicate trigger identity".into());
+            }
+            continue;
+        }
         if !ids.insert(id) {
             return Err("snapshot duplicate trigger identity".into());
         }
@@ -1960,6 +2014,9 @@ fn bind_trigger_object_targets(
     Ok(())
 }
 
+/// CR 113.7a: a trigger's ability, read from the face it triggered from.
+/// `source` and `face` are the kept key of the saved trigger that names it
+/// (a pending trigger, a stack entry or a trigger use).
 fn effective_trigger(
     txn: &RulesTxn,
     source: ObjectId,
@@ -1968,15 +2025,20 @@ fn effective_trigger(
 ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { index } => txn
-            .face_definition(source.card, face)?
+            .face_definition(copiable_identity::ValuesKey::kept(source.card, face))?
             .triggered
             .get(index as usize)
             .map(std::borrow::Cow::Borrowed)
             .ok_or_else(|| "missing intrinsic triggered definition".into()),
-        EffectiveTriggerAbility::Granted { grant, face } => {
-            ability_layers::granted_triggered(txn.face_definition(grant.grantor.card, face)?, grant)
-                .map(std::borrow::Cow::Borrowed)
-        }
+        EffectiveTriggerAbility::Granted { grant, .. } => ability_layers::granted_triggered(
+            txn.face_definition(
+                ability
+                    .grantor_key()
+                    .ok_or("granted trigger without its grantor")?,
+            )?,
+            grant,
+        )
+        .map(std::borrow::Cow::Borrowed),
         EffectiveTriggerAbility::Effect { effect } => {
             ability_layers::effect_granted_triggered(txn, effect).map(std::borrow::Cow::Borrowed)
         }

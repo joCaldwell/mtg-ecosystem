@@ -15,6 +15,16 @@ impl RulesTxn {
         structural_characteristics(self, object)
     }
 
+    /// A proposed spell's values as it would be on the stack (CR 601.3e).
+    #[inline]
+    pub(in crate::engine) fn proposal_characteristics<'a>(
+        &self,
+        object: &Object,
+        printed: &'a Characteristics,
+    ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+        proposal_characteristics(self, object, printed)
+    }
+
     #[inline]
     pub(crate) fn color_layer(
         &self,
@@ -185,7 +195,20 @@ fn carry_spell_changes(
     let handles = txn.capture_trigger_source_handles(permanent)?;
     for index in carried {
         let effect = &mut txn.rules_mut().effects[index];
-        if let ResolvedEffectKind::Continuous { targets, .. } = &mut effect.kind {
+        if let ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } = &mut effect.kind
+        {
+            // CR 613.4c: the permanent keeps the spell's own delta.
+            let member = targets.iter().position(|t| *t == spell);
+            for change in changes.iter_mut() {
+                if let ResolvedChange::PowerToughness { deltas } = change {
+                    let delta = member
+                        .and_then(|m| deltas.get(m))
+                        .ok_or("missing member delta")?;
+                    deltas.push(delta.clone());
+                }
+            }
             targets.push(permanent);
             effect.target_handles.extend(handles.iter().cloned());
         }
@@ -216,36 +239,146 @@ fn color_layer_with_sources<'txn>(
     let statics = txn.static_changes_by_source(object, Layer::Color, sources)?;
     let mut colors = vec![];
     for (time, source, change, _) in statics {
-        let Change::SetColors { colors: value } = change else {
+        let Change::Colors { op, colors: value } = change else {
             continue;
         };
-        let set = match value {
-            mtg_contracts::kir::ColorsValue::Listed { colors } => colors.as_slice(),
-            // CR 607.2d: the source's entry color; none chosen sets nothing.
-            mtg_contracts::kir::ColorsValue::SourceChosen {} => {
-                match &txn.current(source)?.entry_selection {
-                    Some(EntrySelection::Color { color }) => std::slice::from_ref(color),
-                    _ => continue,
-                }
-            }
-            mtg_contracts::kir::ColorsValue::Chosen { .. } => {
-                return Err("chosen colors in a static".into());
-            }
+        let Some(set) = static_colors(txn.current(source)?, value)? else {
+            continue;
         };
-        colors.push(((time, Some(txn.source_rank(source))), set));
+        colors.push(((time, Some(txn.source_rank(source))), *op, set));
     }
     let resolved = txn
         .resolved_changes(object)
         .filter_map(|(time, change)| match change {
-            ResolvedChange::SetColors { colors } => Some(((time, None), colors.as_slice())),
+            ResolvedChange::Colors { op, colors } => Some(((time, None), *op, colors.as_slice())),
             _ => None,
         });
     // CR 613.8a: static color scopes cannot read colors, and a
-    // resolved setter always affects its captured objects.
-    if let Some(colors) = latest_setter(colors.into_iter().chain(resolved))? {
-        facts.to_mut().colors = colors.to_vec();
+    // resolved change always affects its captured objects.
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved))? {
+        facts.to_mut().colors = colors;
     }
     Ok(facts)
+}
+
+/// The colors a static's [`Change::Colors`] names: listed, or (CR 607.2d)
+/// the source's entry color; none chosen names nothing.
+fn static_colors<'a>(
+    source: &'a Object,
+    value: &'a mtg_contracts::kir::ColorsValue,
+) -> Result<Option<&'a [mtg_contracts::Color]>, String> {
+    Ok(match value {
+        mtg_contracts::kir::ColorsValue::Listed { colors } => Some(colors.as_slice()),
+        mtg_contracts::kir::ColorsValue::SourceChosen {} => match &source.entry_selection {
+            Some(EntrySelection::Color { color }) => Some(std::slice::from_ref(color)),
+            _ => None,
+        },
+        mtg_contracts::kir::ColorsValue::Chosen { .. } => {
+            return Err("chosen colors in a static".into());
+        }
+    })
+}
+
+/// CR 601.2f, 601.3e: a proposed spell's values as it would be on the
+/// stack, under its caster (`object`): its proposed face (`printed`) with
+/// the statics that reach spells in layers 4 and 5. No resolved effect
+/// has captured it yet (CR 400.7).
+fn proposal_characteristics<'a>(
+    txn: &RulesTxn,
+    object: &Object,
+    printed: &'a Characteristics,
+) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+    let mut facts = txn.proposal_types(object, printed)?;
+    if !txn.global_types()?.zoned {
+        return Ok(facts);
+    }
+    let spell = Object {
+        zone: Zone::Stack,
+        ..object.clone()
+    };
+    let setters = txn.land_type_setters(None);
+    let mut colors = vec![];
+    for (source, key, effect) in txn.indexed_battlefield_statics(None) {
+        let StaticEffect::Continuous {
+            affects, changes, ..
+        } = effect
+        else {
+            continue;
+        };
+        // The checker admits a zoned scope only without a condition.
+        if !affects
+            .zone()
+            .is_some_and(|zone| crate::engine::layers::types::zone_reaches(zone, &spell))
+            || !changes.iter().any(|c| c.layer() == Layer::Color)
+            || !txn.static_matches(affects, source, &spell, &facts, spell.controller)
+            || !txn.static_exists(source, key, Some(Layer::Color), &[], setters)?
+        {
+            continue;
+        }
+        for change in changes {
+            if let Change::Colors { op, colors: value } = change
+                && let Some(set) = static_colors(source, value)?
+            {
+                let stamp = (
+                    source.keyword_timestamp.unwrap_or(0),
+                    Some(txn.source_rank(source.id)),
+                );
+                colors.push((stamp, *op, set));
+            }
+        }
+    }
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter())? {
+        facts.to_mut().colors = colors;
+    }
+    Ok(facts)
+}
+
+/// CR 105.3, 613.7: layer-5 changes in timestamp order (resolved effects
+/// after statics with the same timestamp, CR 613.7n; statics of different
+/// controllers in APNAP order, CR 613.7m). A set replaces the colors, an add
+/// joins them. A same-place pair that doesn't commute (two different sets, or
+/// a set and an add) needs an order the rules leave to a choice.
+fn fold_colors<'a>(
+    base: &[mtg_contracts::Color],
+    changes: impl Iterator<Item = (Stamp, ChangeOp, &'a [mtg_contracts::Color])>,
+) -> Result<Option<Vec<mtg_contracts::Color>>, String> {
+    let mut all: Vec<_> = changes
+        .map(|((time, rank), op, set)| ((time, rank.unwrap_or(u8::MAX)), op, set))
+        .collect();
+    if all.is_empty() {
+        return Ok(None);
+    }
+    all.sort_by_key(|(place, ..)| *place);
+    // CR 613.7: changes before the last setter's place cannot decide the
+    // result, so only a tie from that place on needs an order.
+    let from = all
+        .iter()
+        .rev()
+        .find(|(_, op, _)| *op == ChangeOp::Set)
+        .map_or(0, |(last, ..)| {
+            all.partition_point(|(place, ..)| place < last)
+        });
+    let all = &all[from..];
+    if all.windows(2).any(|pair| {
+        let ((left, lop, lset), (right, rop, rset)) = (&pair[0], &pair[1]);
+        left == right
+            && !(*lop == ChangeOp::Add && *rop == ChangeOp::Add)
+            && (lop, lset) != (rop, rset)
+    }) {
+        return Err("simultaneous continuous setters require timestamp order".into());
+    }
+    let mut colors = base.to_vec();
+    for (_, op, set) in all {
+        match op {
+            ChangeOp::Set => colors = set.to_vec(),
+            ChangeOp::Add => {
+                colors.extend_from_slice(set);
+                colors.sort();
+                colors.dedup();
+            }
+        }
+    }
+    Ok(Some(colors))
 }
 
 fn characteristic_power_toughness(
@@ -534,16 +667,20 @@ fn derived_characteristics_with_sources(
         else {
             continue;
         };
-        if !targets.contains(&object) || !c.has_type(CardKind::Creature) {
+        let Some(member) = targets.iter().position(|t| *t == object) else {
+            continue;
+        };
+        if !c.has_type(CardKind::Creature) {
             continue;
         }
         for change in changes {
-            if let ResolvedChange::PowerToughness { power, toughness } = change {
-                c.power.as_mut().ok_or("modified power")?.add(power);
+            if let ResolvedChange::PowerToughness { deltas } = change {
+                let delta = deltas.get(member).ok_or("missing member delta")?;
+                c.power.as_mut().ok_or("modified power")?.add(&delta.power);
                 c.toughness
                     .as_mut()
                     .ok_or("modified toughness")?
-                    .add(toughness);
+                    .add(&delta.toughness);
             }
         }
     }
@@ -565,6 +702,17 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .effects
         .iter()
         .chain(&rules.pending_effects)
+        // CR 611.2f: a spent `next` spell rule no longer waits for a spell;
+        // only the spell it named reads it.
+        .filter(|e| {
+            !matches!(
+                e.kind,
+                ResolvedEffectKind::SpellRule {
+                    spent_by: Some(_),
+                    ..
+                }
+            )
+        })
         .map(|e| e.id)
         .collect();
     ids.sort();
@@ -701,7 +849,7 @@ fn create_resolved_effect(
         }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::PlayerRestriction { .. }
-        | ResolvedEffectKind::SpellAbility { .. }
+        | ResolvedEffectKind::SpellRule { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. } => vec![],
     };
     let effect = ResolvedEffect {

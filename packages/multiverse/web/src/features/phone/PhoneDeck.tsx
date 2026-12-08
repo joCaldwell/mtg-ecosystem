@@ -14,6 +14,7 @@ import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, us
 import { Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import { PhoneDecisions } from "./PhoneDecisions.tsx";
 import styles from "./PhoneDeck.module.css";
+import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
 export function PhoneDeck({ deckId, proposalId }: { deckId: number; proposalId?: number }) {
   return (
@@ -62,7 +63,7 @@ function Deck({ proposalId }: { proposalId?: number }) {
           </div>}
           {!proposalId && <a className={styles.readDeck} href="#deck-list">Read deck · {model.list.computed.card_count} cards</a>}
           {!proposalId && deck.visibility !== "private" && deck.slug && <div className={styles.meta}>
-            <a href={href({ page: "shared", slug: deck.slug })}><Icon name={deck.visibility === "public" ? "globe" : "link"} /> {deck.visibility === "public" ? "Public" : "Unlisted"} page</a>
+            <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>
           </div>}
         </header></DeckArt>
         </div>

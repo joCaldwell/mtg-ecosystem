@@ -37,6 +37,7 @@ mod durations;
 mod recipient;
 mod record;
 mod static_control;
+mod zoned_statics;
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);

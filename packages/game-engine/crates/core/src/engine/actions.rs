@@ -98,6 +98,13 @@ impl StackKind {
         }
     }
 
+    /// CR 113.7a: the grantor's kept values key, for a granted ability.
+    pub(crate) fn grantor_key(&self) -> Option<copiable_identity::ValuesKey> {
+        self.granted_origin()
+            .as_ref()
+            .map(effects::GrantedOrigin::key)
+    }
+
     /// CR 712.18: the grantor face a granted ability reads. An activation
     /// records it; a trigger's identity names it, so it has one authority.
     pub(super) fn grantor_face(&self) -> Option<CardFace> {
@@ -358,7 +365,12 @@ fn has_target_domain(
     source: &Characteristics,
     source_object: Option<ObjectId>,
 ) -> Result<bool, String> {
-    if program.minimum_target_count() == 0 || program.variable_target_count().is_some() {
+    // CR 601.2c, 107.3: the fewest objects any announcement needs; the
+    // caster may announce X as zero.
+    let minimum = program
+        .target_count_bounds(u32::MAX, Some(&Quantity::zero()))
+        .map_or(0, |(minimum, _)| minimum) as usize;
+    if minimum == 0 {
         return Ok(true);
     }
     let legal_object = |spec| -> Result<bool, String> {
@@ -376,9 +388,12 @@ fn has_target_domain(
         }
         Ok(false)
     };
-    // CR 115.3, 601.2c: a counted occurrence needs that many distinct
-    // legal objects. Group domains are object domains only.
-    if let (Some(count), Some(spec)) = (program.target_group(), program.targets.first()) {
+    // CR 115.3, 601.2c: one counted or variable occurrence needs that many
+    // distinct legal objects. Group domains are object domains only.
+    if let (true, Some(spec)) = (
+        program.target_group().is_some() || program.variable_target_count().is_some(),
+        program.targets.first(),
+    ) {
         // The shared legality test the announcement and resolution use.
         let mut eligible = 0usize;
         for o in txn.state.rules.objects.values() {
@@ -391,9 +406,9 @@ fn has_target_domain(
                 XBound::Unannounced,
             )?);
         }
-        return Ok(eligible >= count);
+        return Ok(eligible >= minimum);
     }
-    let required = &program.targets[..program.minimum_target_count()];
+    let required = &program.targets[..minimum];
     if required
         .iter()
         .any(|spec| !spec.announcement.distinct_from.is_empty())
@@ -582,15 +597,18 @@ fn validate_activation(
     txn.check_activation_source_terms(player, object, &ability.cost)?;
     if let Some(cost) = ability.cost.chosen() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
-        // Let the payment window check a cost that still needs an answer.
+        // Let the payment window check a cost that still needs an answer,
+        // or one a reduction lowers only once targets are chosen.
         let mana = if ability.x_mana_cost || !ability.hybrid_mana.is_empty() {
             None
         } else {
-            let lock = txn.activation_cost_lock(object, &ability.cost_changes)?;
-            Some(costs::locked_activation_total(
-                ability.cost.fixed_mana(),
-                lock.as_ref(),
-            )?)
+            match txn.activation_cost_lock(object, player, Some(ability), &[])? {
+                (_, true) => None,
+                (lock, false) => Some(costs::locked_activation_total(
+                    ability.cost.fixed_mana(),
+                    lock.as_ref(),
+                )?),
+            }
         };
         if !txn.can_choose_cost(player, object, &ability.cost, cost, mana.as_ref())? {
             return Err("no payable chosen-object cost".into());
@@ -870,8 +888,10 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
             entry.controller,
             entry.source_id()?,
             txn.activated_condition(
-                entry.source_id()?,
-                entry.kind.grantor_face().unwrap_or(entry.source_face),
+                match entry.kind.grantor_key() {
+                    Some(grantor) => grantor,
+                    None => entry.program_key()?,
+                },
                 *ability,
             )?
             .as_ref(),

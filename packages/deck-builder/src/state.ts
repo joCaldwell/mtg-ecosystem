@@ -13,6 +13,9 @@ import { getDeck, requireViewableDeck } from "./deck/service.ts";
 import { deckTokens } from "./deck/tokens.ts";
 export type { DeckToken, TokenProducer } from "./deck/tokens.ts";
 import { publicParent } from "./sharing.ts";
+import { deckWithheld } from "./safety.ts";
+import { commentSummary } from "./comments.ts";
+import { requireSuggester } from "./playgroups.ts";
 import { viewsAndCopies } from "./discover.ts";
 import { listDocumentEdits } from "./documents.ts";
 import { loadScope } from "./memory.ts";
@@ -102,8 +105,14 @@ export function publicDeckState(db: Database, viewer: Actor | null, slug: string
       color_identity: view.deck.color_identity,
       category: view.deck.category,
       visibility: row.visibility,
+      // Only its owner and admins read a withheld deck; they see why (§19.6).
+      withheld: deckWithheld(db, row.id),
       parent: publicParent(db, view.deck.upstream),
       ...viewsAndCopies(db, row.id),
+      // Comments are for people in the app; agents read neither them nor their count (§18.7).
+      comments: viewer?.via === "agent" ? null : commentSummary(db, row, viewer),
+      // "Suggest changes" is offered only where it would be accepted (§19.1).
+      can_suggest: canSuggest(db, viewer, row),
     },
     // Tags record sourcing and status ("Have" is ownership evidence): the
     // owner's, not the deck's (§18.3). The key stays, always empty.
@@ -140,3 +149,8 @@ export function publicDeckState(db: Database, viewer: Actor | null, slug: string
 }
 
 export type PublicDeckState = ReturnType<typeof publicDeckState>;
+
+function canSuggest(db: Database, viewer: Actor | null, deck: { id: number; category: string }): boolean {
+  if (viewer?.via !== "ui" || deck.category === "archived") return false;
+  try { requireSuggester(db, viewer, deck.id); return true; } catch { return false; }
+}

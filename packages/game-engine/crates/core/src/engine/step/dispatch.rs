@@ -151,7 +151,12 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 && let Candidate::Stack { stack } = *input.one()?
             {
                 txn.store_stack_targets(cast.stack_id, vec![stack])?;
-                txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+                if cast.origin.is_spell() {
+                    txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
+                } else {
+                    // The activation cost determines its next payment stage.
+                    txn.continue_activation_after_targets(cast)?;
+                }
                 return Ok(());
             }
             let objects = input.objects()?;

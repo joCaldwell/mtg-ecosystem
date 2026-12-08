@@ -196,6 +196,7 @@ fn modal_ability_executable_shape_is_closed() {
         move |d: &mut Definition| {
             let trigger = d.triggered.remove(0);
             d.activated.push(ActivatedAbility {
+                keyword: None,
                 functioning_zone: zone,
                 x_mana_cost: false,
                 hybrid_mana: vec![],

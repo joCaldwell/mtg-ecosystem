@@ -8,7 +8,7 @@ import { testDb } from "./helpers.ts";
 export const secret = "test-only-auth-secret-0123456789-abcdef";
 export const env = { DECKBUILDER_OPERATOR_NAME:"Test operator", DECKBUILDER_CONTACT_EMAIL:"operator@test.invalid", BETTER_AUTH_SECRET: secret, DISCORD_CLIENT_ID:"fixture", DISCORD_CLIENT_SECRET:"fixture", DECKBUILDER_PUBLIC_ORIGIN:"http://localhost:8787", DECKBUILDER_CLAIM_CODE:"test-only-owner-code-0123456789-abcdef" };
 export function enroll(db: ReturnType<typeof testDb>, id:string, code:string, name=id) {
-  return provisionIdentity(db,{id,name},beginSignup(db,code,env),env);
+  return provisionIdentity(db,{id,name},beginSignup(db,code,true,env),env);
 }
 export function authRow(db: ReturnType<typeof testDb>, id:string) {
   db.prepare('INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES(?,?,?,1,?,?)').run(id,id,`${id}@test.invalid`,Date.now(),Date.now());

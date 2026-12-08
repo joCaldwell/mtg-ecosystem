@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useSession } from "../../app/Session.tsx";
@@ -11,6 +11,9 @@ import { ImportDialog } from "../import/index.ts";
 import { HomeBanner } from "./HomeBanner.tsx";
 import styles from "./HomePage.module.css";
 
+const PlaygroupDialog = lazy(() => import("../playgroups/index.ts").then(m => ({ default: m.PlaygroupDialog })));
+const RecentlyShared = lazy(() => import("../browse/index.ts").then(m => ({ default: m.RecentlyShared })));
+
 /** The deck to pick up again: the newest edit among live decks. */
 function lastEdited(decks: readonly DeckSummary[]): DeckSummary | null {
   const live = decks.filter(deck => deck.category !== "archived");
@@ -19,8 +22,13 @@ function lastEdited(decks: readonly DeckSummary[]): DeckSummary | null {
 
 export function HomePage() {
   const decks = useQuery(() => api.listDecks(), [], "decks");
-  const [dialog, setDialog] = useState<"new" | "import" | null>(null);
-  const actions = <Button variant="primary" icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New deck</Button>;
+  const [dialog, setDialog] = useState<"new" | "import" | "playgroup" | null>(null);
+  // Playgroups are for people with accounts; one local user has no one to invite.
+  const hosted = useSession().session.mode === "hosted";
+  const actions = <>
+    {hosted && <Button variant="ghost" icon={<Icon name="people" />} onClick={() => setDialog("playgroup")}>New playgroup</Button>}
+    <Button variant="primary" icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New deck</Button>
+  </>;
   const recent = decks.data ? lastEdited(decks.data) : null;
   return <Page header={<PageHeader title="Home" actions={actions} />}>
     {decks.error ? <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel> : decks.loading || !decks.data ? <Loading />
@@ -35,8 +43,10 @@ export function HomePage() {
         </HomeBanner>
         <YourDecks decks={decks.data} />
       </>}
+    {decks.data && <Suspense fallback={null}><RecentlyShared /></Suspense>}
     {dialog === "new" && <NewDeckDialog onClose={() => setDialog(null)} />}
     {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} />}
+    {dialog === "playgroup" && <Suspense fallback={null}><PlaygroupDialog onClose={() => setDialog(null)} /></Suspense>}
   </Page>;
 }
 

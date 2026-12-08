@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Cond as KirCond, CondSite, check_cond};
+use mtg_contracts::kir::{Cond as KirCond, CondSite, SpellRuleGift, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +29,14 @@ pub struct ActivationUse {
     /// CR 602.5b: the zero-based use this turn of a limited ability.
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
+}
+
+impl ActivationUse {
+    /// CR 113.7a: the kept values key of the face the ability was
+    /// activated from.
+    pub(super) fn key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.face)
+    }
 }
 fn is_zero_use(n: &u32) -> bool {
     *n == 0
@@ -78,16 +86,16 @@ impl RulesTxn {
         validate_activation_condition_check(self, player, source, condition, check)
     }
 
-    /// The condition of printed stack ability `ability` of `source`'s
-    /// `face` (CR 113.7a: the face it was activated from).
+    /// The condition of stack ability `ability`, read from the values
+    /// `defining` keys: its source's for a printed ability, its grantor's
+    /// for a granted one (CR 113.7a: as it was activated).
     #[inline]
     pub(super) fn activated_condition(
         &self,
-        source: ObjectId,
-        face: CardFace,
+        defining: copiable_identity::ValuesKey,
         ability: ability_layers::ActivatedKey,
     ) -> Result<Option<KirCond>, String> {
-        activated_condition(self, source, face, ability)
+        activated_condition(self, defining, ability)
     }
 
     #[inline]
@@ -116,11 +124,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn activation_limit(
         &self,
-        source: ObjectId,
-        face: CardFace,
+        source: copiable_identity::ValuesKey,
         ability: u32,
     ) -> Result<Option<u32>, String> {
-        activation_limit(self, source, face, ability)
+        activation_limit(self, source, ability)
     }
 
     /// CR 601.2i, 602.2b, 602.5b: only a successfully completed activation
@@ -308,22 +315,18 @@ fn validate_activation_condition_check(
 }
 fn activated_condition(
     txn: &RulesTxn,
-    source: ObjectId,
-    face: CardFace,
+    defining: copiable_identity::ValuesKey,
     ability: ability_layers::ActivatedKey,
 ) -> Result<Option<KirCond>, String> {
-    // `face` is the face defining the ability: the source's for a printed
-    // ability, the grantor's for a granted one (CR 113.7a).
     let defined = match ability {
         ActivatedAbilityIdentity::Printed { index } => txn
-            .face_definition(source.card, face)?
+            .face_definition(defining)?
             .activated
             .get(index as usize)
             .ok_or("missing activated ability")?,
-        ActivatedAbilityIdentity::Granted { grant } => ability_layers::granted_activated(
-            txn.face_definition(grant.grantor.card, face)?,
-            grant,
-        )?,
+        ActivatedAbilityIdentity::Granted { grant } => {
+            ability_layers::granted_activated(txn.face_definition(defining)?, grant)?
+        }
     };
     Ok(defined
         .restriction
@@ -392,7 +395,7 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
         if txn.current(key.source)?.zone != Zone::Battlefield
             || !earlier
             || txn
-                .activation_limit(key.source, key.face, key.ability)?
+                .activation_limit(key.key(), key.ability)?
                 .is_none_or(|limit| key.nth >= limit)
         {
             return Err("snapshot activation use invariant".into());
@@ -402,12 +405,11 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
 }
 pub(super) fn activation_limit(
     txn: &RulesTxn,
-    source: ObjectId,
-    face: CardFace,
+    source: copiable_identity::ValuesKey,
     ability: u32,
 ) -> Result<Option<u32>, String> {
     Ok(txn
-        .face_definition(source.card, face)?
+        .face_definition(source)?
         .activated
         .get(ability as usize)
         .ok_or("missing limited activation slot")?
@@ -427,7 +429,7 @@ fn record_ability_activated(
     let face = entry.source_face;
     let from = entry.cast_from;
     if let Some(index) = ability.printed_index()
-        && let Some(limit) = txn.activation_limit(source, face, index)?
+        && let Some(limit) = txn.activation_limit(entry.program_key()?, index)?
         && txn.current(source).is_ok()
     {
         let nth = txn.activation_use_count(source, face, index);
@@ -498,17 +500,16 @@ fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Result<Frame
     Ok(match domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => Frame::PlayerTargets { cast },
         TargetDomain::Stack { .. } => Frame::StackTargets { cast },
+        // CR 602.2b, 601.2c: a spell or permanent is chosen as a spell's is.
         TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::BattlefieldPermanent
         | TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard
-        | TargetDomain::OwnGraveyardCreatureCard => Frame::Targets { cast },
+        | TargetDomain::OwnGraveyardCreatureCard
+        | TargetDomain::StackOrBattlefield => Frame::Targets { cast },
         TargetDomain::AnyDamageTarget
         | TargetDomain::PlayerOrPlaneswalker
         | TargetDomain::PlayerGraveyardCards { .. } => Frame::EntityTargets { cast },
-        TargetDomain::StackOrBattlefield => {
-            return Err("mixed target outside spell or trigger".into());
-        }
     })
 }
 fn loyalty_after_cost(
@@ -584,13 +585,15 @@ fn announce_ability(
         return Err("ability proposal requires its ordinary priority owner".into());
     }
     txn.validate_activation(player, object, ability)?;
-    // CR 602.5: the condition is read once, as the activation begins.
-    let defining = match ability.granted() {
-        Some(grant) => txn.current(grant.grantor)?.face(),
-        None => txn.current(object)?.face(),
-    };
+    // CR 602.5: the condition is read once, as the activation begins,
+    // from the values of the object or grantor that defines the ability.
+    let defining = txn
+        .copiable_values(CopiableView::Live(
+            ability.granted().map_or(object, |grant| grant.grantor),
+        ))?
+        .key()?;
     let condition = txn
-        .activated_condition(object, defining, ability)?
+        .activated_condition(defining, ability)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
     let cost = txn.object_activated(object, ability)?.cost.clone();
@@ -599,7 +602,7 @@ fn announce_ability(
     // CR 113.7a: a granted ability keeps its grantor's face and facts.
     let grantor = match ability.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            face: defining,
+            face: txn.current(grant.grantor)?.face(),
             facts: txn.object_before(grant.grantor)?,
             handles: txn.capture_trigger_source_handles(grant.grantor)?,
         })),
@@ -612,9 +615,9 @@ fn announce_ability(
         .next_stack_id
         .checked_add(1)
         .ok_or("stack ID resource limit")?;
-    let cost_lock =
-        txn.activation_cost_lock(object, &txn.object_activated(object, ability)?.cost_changes)?;
-    let total_cost = costs::locked_activation_total(cost.fixed_mana(), cost_lock.as_ref())?;
+    // CR 601.2f, 602.2b: the total locks once targets are chosen.
+    let cost_lock = None;
+    let total_cost = cost.fixed_mana();
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
@@ -659,6 +662,7 @@ fn announce_ability(
         id,
         source: Some(object),
         controller: player,
+        copy_of: None,
         targets: vec![],
         announced_targets: vec![vec![]; 4],
         paid: None,
@@ -800,8 +804,13 @@ fn validate_activated_entry(
         return Err("snapshot granted activation grantor invariant".into());
     }
     let activated = txn.entry_activated(entry)?;
+    // CR 707.10: a copy was not activated; it pays nothing and uses nothing,
+    // and its activating player is the original's.
+    let copy = entry.copy_of.is_some();
+    let activator = entry.copy_of.unwrap_or(entry.controller);
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.paid.is_some()
+        && !copy
         && activated.cost.loyalty().is_some()
         && txn.current(entry.source_id()?).is_ok_and(|source| {
             source.zone == Zone::Battlefield
@@ -810,16 +819,21 @@ fn validate_activated_entry(
     {
         return Err("snapshot paid loyalty activation lacks its turn marker".into());
     }
-    let expected = costs::locked_activation_total(
-        activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
-        entry.cost_lock.as_ref(),
-    )?;
+    let expected = if copy {
+        zero_mana_cost()
+    } else {
+        costs::locked_activation_total(
+            activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
+            entry.cost_lock.as_ref(),
+        )?
+    };
     let program = txn.program_for(entry)?;
     // CR 602.5b: a paid activation recorded its use; an unpaid one may
     // still begin, and a once-each-turn ability has no other use.
     if let Some(limit) = activated
         .restriction
         .as_ref()
+        .filter(|_| !copy)
         .and_then(ActivationRestriction::each_turn_limit)
         && txn.current(entry.source_id()?).is_ok()
     {
@@ -836,6 +850,7 @@ fn validate_activated_entry(
             .iter()
             .filter(|e| {
                 e.paid.is_some()
+                    && e.copy_of.is_none()
                     && e.source == entry.source
                     && e.source_face == entry.source_face
                     && e.kind.activated() == Some(ability)
@@ -896,6 +911,7 @@ fn validate_activated_entry(
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard
                         | TargetDomain::OwnGraveyardCreatureCard
+                        | TargetDomain::StackOrBattlefield
                 )
             }))
         || (!entry.player_targets.is_empty()
@@ -903,19 +919,17 @@ fn validate_activated_entry(
                 || !matches!(entry.player_targets.as_slice(), [p] if p.0 < 4)))
         || (entry.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
         || (!entry.stack_targets.is_empty()
-            && program
-                .targets
-                .first()
-                .is_none_or(|t| !matches!(t.domain, TargetDomain::Stack { .. })))
+            && program.targets.first().is_none_or(|t| {
+                !matches!(
+                    t.domain,
+                    TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                )
+            }))
         || entry.total_cost != expected
         || entry.cast_from
             != match activated.functioning_zone {
-                FunctioningZone::Hand => Zone::Hand {
-                    owner: entry.controller,
-                },
-                FunctioningZone::Graveyard => Zone::Graveyard {
-                    owner: entry.controller,
-                },
+                FunctioningZone::Hand => Zone::Hand { owner: activator },
+                FunctioningZone::Graveyard => Zone::Graveyard { owner: activator },
                 FunctioningZone::Battlefield => Zone::Battlefield,
                 FunctioningZone::Stack | FunctioningZone::Any => {
                     return Err("invalid activation functioning zone".into());
@@ -954,7 +968,7 @@ fn validate_activated_entry(
         };
         if !shape
             || fact.object != entry.source_id()?
-            || fact.owner != entry.controller
+            || fact.owner != activator
             || fact.zone != entry.cast_from
             || (entry.paid.is_none()
                 && !txn.zone_source_payable(
@@ -1000,7 +1014,7 @@ fn validate_counter_removal_binding(
                 (Some(_), Some(fact))
                     if removal.count > Quantity::zero()
                         && fact.object == entry.source_id()?
-                        && fact.controller == entry.controller
+                        && fact.controller == entry.copy_of.unwrap_or(entry.controller)
                         && fact.zone == Zone::Battlefield
                         && fact.counter_balance(Some(&cost.kind)) >= removal.count =>
                 {
@@ -1037,7 +1051,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
             .owner;
         let transformed_back = entry.source_id()?.face == CardFace::Back
             && txn
-                .definition(entry.source_id()?.card)?
+                .physical_definition(entry.source_id()?.card)?
                 .transformed_cast_cost()
                 .is_some();
         // CR 608.2g: an effect cast it while resolving, under that
@@ -1208,7 +1222,13 @@ fn spell_cannot_be_countered(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
     if !entry.kind.is_spell() {
         return Ok(false);
     }
+    // CR 611.2f: a "next spell" rule spent by this spell.
     Ok(entry.mana_uncounterable
+        || txn.state.rules.effects.iter().any(|e| {
+            matches!(&e.kind, ResolvedEffectKind::SpellRule { gives, spent_by, .. }
+                if *spent_by == Some(entry.id)
+                    && matches!(**gives, SpellRuleGift::CantBeCountered))
+        })
         || txn.has_uncounterable_static(entry.source_id()?, entry.controller)?)
 }
 

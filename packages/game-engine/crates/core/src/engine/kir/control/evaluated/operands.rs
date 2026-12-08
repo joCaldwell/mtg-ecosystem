@@ -973,7 +973,7 @@ fn nested_continuous_kind(
     task: &Task,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::{Change, ChosenValue, ColorsValue, SubtypeFamily, SubtypeOp};
+    use mtg_contracts::kir::{Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily};
     let Verb::Continuous { what, changes, .. } = verb else {
         return Err("unexpected nested continuous effect".into());
     };
@@ -1005,7 +1005,7 @@ fn nested_continuous_kind(
         .iter()
         .map(|change| match change {
             Change::Subtypes {
-                op: SubtypeOp::Add,
+                op: ChangeOp::Add,
                 family: SubtypeFamily::Creature,
                 subtypes,
             } => Some(subtypes),
@@ -1038,18 +1038,21 @@ fn nested_continuous_kind(
             }
             // CR 608.2d, 608.2h: the colours the enclosing choice named, saved
             // as the effect begins.
-            Change::SetColors {
+            Change::Colors {
+                op,
                 colors: ColorsValue::Chosen { var },
             } => {
                 let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
                 else {
                     return Err("missing chosen colors".into());
                 };
-                ResolvedChange::SetColors {
+                ResolvedChange::Colors {
+                    op: *op,
                     colors: colors.clone(),
                 }
             }
-            change => RulesTxn::fixed_resolved_change(change)?.ok_or("nested continuous amount")?,
+            change => RulesTxn::fixed_resolved_change(change, targets.len())?
+                .ok_or("nested continuous amount")?,
         });
     }
     Ok(Some(ResolvedEffectKind::Continuous {
@@ -1112,10 +1115,15 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             affects,
             restriction,
             until,
-        } => (
-            txn.combat_prohibition_kind(&frame, affects, *restriction)?,
-            until,
-        ),
+        } => {
+            // CR 611.2c: a nested restriction names one object or a class;
+            // a variable member set is a top-level instruction only.
+            let mut kinds = txn.combat_prohibition_kinds(&frame, affects, *restriction)?;
+            if kinds.len() > 1 {
+                return Err("nested combat restriction over a target set".into());
+            }
+            (kinds.pop(), until)
+        }
         Verb::InstallReplacement { rule, until } => {
             (txn.instruction_replacement(&frame, rule)?, until)
         }

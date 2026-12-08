@@ -37,10 +37,12 @@ fn total_cost(
     base.generic.add(increases);
     base
 }
-// CR 601.2f, 118.7a-d. Generic reductions only subtract generic
-// mana. A colored or colorless reduction consumes its own requirement
-// first; any excess then reduces generic mana. For these fixed symbols
-// the reductions commute because both use the same zero floor.
+// CR 601.2f, 118.7a-d. Increases apply first. Generic reductions only
+// subtract generic mana. A colored or colorless reduction consumes its own
+// requirement first; any excess then reduces generic mana. CR 601.2f lets
+// the player order reductions; floored ones (which leave one mana in a cost
+// that had any) apply first, which gives the lowest total, so no order is
+// offered. The unfloored reductions commute: they share the zero floor.
 fn apply_static_cost_changes(
     cost: &mut ManaCost,
     changes: &[SpellCostChange],
@@ -55,7 +57,23 @@ fn apply_static_cost_changes(
         }
     }
     for change in changes {
-        if let SpellCostChange::Reduce { mana } = change {
+        if let SpellCostChange::Reduce { mana, floor: true } = change {
+            if mana.generic.is_negative() || !mana.colored.is_empty() {
+                return Err("invalid floored cost reduction".into());
+            }
+            // The mana in the cost: its generic amount plus one for each
+            // other symbol (CR 118.7).
+            let keep = if cost.colored.is_empty() && cost.generic > Quantity::zero() {
+                Quantity::from(1)
+            } else {
+                Quantity::zero()
+            };
+            cost.generic.subtract(&mana.generic);
+            cost.generic = std::mem::take(&mut cost.generic).max(keep);
+        }
+    }
+    for change in changes {
+        if let SpellCostChange::Reduce { mana, floor: false } = change {
             if mana.generic.is_negative() {
                 return Err("negative static cost reduction".into());
             }
@@ -84,6 +102,30 @@ impl CostLock {
     }
 }
 
+fn mana_ability_lock(
+    txn: &RulesTxn,
+    activator: PlayerId,
+    source: ObjectId,
+    ability: &ManaAbility,
+) -> Result<Option<CostLock>, String> {
+    if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
+        return Ok(None);
+    }
+    Ok(activation_cost_lock(txn, source, activator, None, &[])?.0)
+}
+
+fn mana_ability_quote(
+    txn: &RulesTxn,
+    activator: PlayerId,
+    source: ObjectId,
+    ability: &ManaAbility,
+) -> Result<Option<ManaCost>, String> {
+    let Some(lock) = mana_ability_lock(txn, activator, source, ability)? else {
+        return Ok(ability.costs.mana().cloned());
+    };
+    locked_activation_total(ability.costs.fixed_mana(), Some(&lock)).map(Some)
+}
+
 /// CR 601.2f, 602.2b: the announced activation total after its locked
 /// changes (no lock: the announced total itself).
 pub(super) fn locked_activation_total(
@@ -97,30 +139,6 @@ pub(super) fn locked_activation_total(
         apply_static_cost_changes(&mut cost, &lock.static_changes)?;
     }
     Ok(cost)
-}
-
-/// The locked changes are, in printed order, a subsequence of the printed
-/// changes: each keeps its direction, and a counted one is its printed
-/// change repeated a nonnegative number of times, colored symbols included
-/// (replay authenticates which applied and the count; CR 601.2f).
-fn activation_lock_consistent(
-    printed: &[mtg_contracts::ActivationCostChange],
-    locked: &[SpellCostChange],
-) -> bool {
-    let mut printed = printed.iter();
-    locked.iter().all(|locked| {
-        printed.any(|p| match (&p.change, locked) {
-            (SpellCostChange::Increase { mana: a }, SpellCostChange::Increase { mana: b })
-            | (SpellCostChange::Reduce { mana: a }, SpellCostChange::Reduce { mana: b }) => {
-                if p.multiplier.is_some() {
-                    b.is_multiple_of(a)
-                } else {
-                    a == b
-                }
-            }
-            _ => false,
-        })
-    })
 }
 
 pub fn entry_cost_lock_charge(entry: &StackInstance) -> usize {
@@ -188,16 +206,45 @@ impl RulesTxn {
         quote_announced_targets_cost(self, viewer, adding)
     }
 
+    /// CR 601.2f, 602.2b, 605.1a: a priced mana ability's lock, taken as
+    /// its activation begins; none for an ability without mana.
+    #[inline]
+    pub(super) fn mana_ability_lock(
+        &self,
+        activator: PlayerId,
+        source: ObjectId,
+        ability: &ManaAbility,
+    ) -> Result<Option<CostLock>, String> {
+        mana_ability_lock(self, activator, source, ability)
+    }
+
+    /// The fixed mana a priced mana ability of `source` would cost
+    /// `activator` now; none for an ability without mana.
+    #[inline]
+    pub(super) fn mana_ability_quote(
+        &self,
+        activator: PlayerId,
+        source: ObjectId,
+        ability: &ManaAbility,
+    ) -> Result<Option<ManaCost>, String> {
+        mana_ability_quote(self, activator, source, ability)
+    }
+
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that
     /// apply now, each multiplied by its count, read from `source` as its
-    /// statics are.
+    /// statics are, then each battlefield static's change to what
+    /// `activator` pays for it with `targets` chosen. `None` is a mana
+    /// ability (CR 605.1a), which has no own changes, keyword or targets.
+    /// The flag says a reduction waits on the chosen targets.
     #[inline]
     pub(super) fn activation_cost_lock(
         &self,
         source: ObjectId,
-        changes: &[mtg_contracts::ActivationCostChange],
-    ) -> Result<Option<CostLock>, String> {
-        activation_cost_lock(self, source, changes)
+        activator: PlayerId,
+        ability: Option<&mtg_contracts::ActivatedAbility>,
+        targets: &[ObjectId],
+    ) -> Result<(Option<CostLock>, bool), String> {
+        activation_cost_lock(self, source, activator, ability, targets)
     }
 
     #[inline]
@@ -298,10 +345,20 @@ fn cost_lock_inputs(
 fn activation_cost_lock(
     txn: &RulesTxn,
     source: ObjectId,
-    changes: &[mtg_contracts::ActivationCostChange],
-) -> Result<Option<CostLock>, String> {
-    if changes.is_empty() {
-        return Ok(None);
+    activator: PlayerId,
+    ability: Option<&mtg_contracts::ActivatedAbility>,
+    targets: &[ObjectId],
+) -> Result<(Option<CostLock>, bool), String> {
+    let changes = ability.map_or(&[][..], |ability| &ability.cost_changes);
+    let (statics, reduced_by_targets) = txn.static_activation_changes(
+        source,
+        activator,
+        ability.is_none(),
+        ability.and_then(|ability| ability.keyword),
+        targets,
+    )?;
+    if changes.is_empty() && statics.is_empty() {
+        return Ok((None, reduced_by_targets));
     }
     let object = txn.current(source)?;
     let mut locked = Vec::new();
@@ -314,13 +371,13 @@ fn activation_cost_lock(
             let count = txn
                 .cost_amount(object, amount)?
                 .ok_or("invalid activation cost multiplier")?;
-            let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) =
-                &mut applied;
+            let mana = applied.mana_mut();
             *mana = mana.times(&count)?;
         }
         locked.push(applied);
     }
-    Ok(Some(CostLock::activation(locked)))
+    locked.extend(statics);
+    Ok((Some(CostLock::activation(locked)), reduced_by_targets))
 }
 fn validate_hybrid_colors(
     txn: &RulesTxn,
@@ -482,11 +539,11 @@ fn construct_spell_cost(
                 Zone::Graveyard { .. }
                     if source.face == CardFace::Back
                         && txn
-                            .definition(source.card)?
+                            .card_definition(source.card)?
                             .transformed_cast_cost()
                             .is_some() =>
                 {
-                    txn.definition(source.card)?
+                    txn.card_definition(source.card)?
                         .transformed_cast_cost()
                         .ok_or("missing transforming cast cost")?
                         .clone()
@@ -639,19 +696,18 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         if entry.x.is_some() && needs_choice && entry.hybrid_colors.is_empty() {
             return Err("activation announcement order invariant".into());
         }
-        let changes = match entry.kind {
-            StackKind::Activated { .. } => &txn.entry_activated(entry)?.cost_changes,
-            _ => &vec![],
-        };
+        // CR 601.2f, 602.2b: an activation's total locks after its targets.
+        // A locked change is history (statics read when the total locked),
+        // so only its shape is checked here; the locked total is checked
+        // against it with the paid entry. A copy is never paid for and has
+        // no lock (CR 707.10).
+        let activation =
+            matches!(entry.kind, StackKind::Activated { .. }) && entry.copy_of.is_none();
+        let announcing = entry.paid.is_none()
+            && matches!(frame, Frame::ChooseModes {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id);
         return match &entry.cost_lock {
-            None if changes.is_empty() => Ok(()),
-            Some(lock)
-                if !changes.is_empty()
-                    && lock.increases == Quantity::zero()
-                    && activation_lock_consistent(changes, &lock.static_changes) =>
-            {
-                Ok(())
-            }
+            None if !activation || announcing || unfinished => Ok(()),
+            Some(lock) if activation && !announcing && lock.increases == Quantity::zero() => Ok(()),
             _ => Err("activation cost lock invariant".into()),
         };
     }

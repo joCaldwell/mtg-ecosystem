@@ -30,6 +30,14 @@ pub enum Amount {
         object: Ref,
         stat: Stat,
     },
+    /// CR 107.1b: a power or toughness of one object read with its sign,
+    /// where a rule keeps a negative value ("double its power", CR
+    /// 701.10b-c). Every other read of a stat as an amount is a
+    /// [`Self::StatOf`], which reads a negative value as zero.
+    SignedStatOf {
+        object: Ref,
+        stat: Stat,
+    },
     /// CR 608.2h: the greatest `stat` among the objects of a set as the verb
     /// is performed; zero when the set is empty.
     Greatest {
@@ -202,6 +210,12 @@ impl Amount {
             factor: Quantity::from(-1),
             of: Box::new(of),
         }
+    }
+    /// CR 107.1b, 701.10b-c: the one admitted read of a signed stat: a P/T
+    /// change's delta on `axis` that reads that stat of the member it
+    /// changes ("double its power").
+    pub fn is_recipient_signed_stat(&self, axis: Stat) -> bool {
+        matches!(self, Self::SignedStatOf { object: Ref::Recipient, stat } if *stat == axis)
     }
     /// The magnitude of a signed delta and whether it is negated.
     pub fn sign_split(&self) -> (bool, &Self) {

@@ -151,10 +151,10 @@ fn execute_kernel(
     node: Node,
     source_block: u32,
 ) -> Result<(), String> {
-    if matches!(node, Node::Do(Verb::CopySpell { .. })) {
+    if matches!(node, Node::Do(Verb::CopyStackObject { .. })) {
         return txn.begin_spell_copies(frame);
     }
-    if matches!(node, Node::Do(Verb::RetargetSpell { .. })) {
+    if matches!(node, Node::Do(Verb::RetargetStackObject { .. })) {
         return txn.begin_retarget(frame);
     }
     if let Node::Delayed {
@@ -165,6 +165,13 @@ fn execute_kernel(
     } = &node
     {
         return txn.execute_delayed_trigger(frame, event, *capture_from, *capture_event_object);
+    }
+    // CR 608.2n: a spell's own departure is not an evaluated movement; a
+    // permanent's "exile this" is evaluated below.
+    if let Some(to) = node.verb().and_then(Verb::spell_departure)
+        && txn.entry(frame.stack_id)?.kind.is_spell()
+    {
+        return txn.move_resolving_spell(frame, source_block, to);
     }
     if node.verb().is_some_and(Verb::is_evaluated) {
         return txn.begin_kernel_control(frame);
@@ -242,13 +249,6 @@ fn execute_kernel(
             },
             to: Destination::BattlefieldWithEffects { .. },
         } => txn.move_graveyard_source_to_battlefield(frame, source_block),
-        // CR 608.2n: the resolving spell shuffles itself as it leaves.
-        Verb::Move {
-            what: SetExpr::One {
-                object: Ref::Source,
-            },
-            to: Destination::OwnerLibraryShuffled,
-        } => txn.shuffle_resolving_spell(frame, source_block),
         _ => Err("kernel verb has no audited executor".into()),
     }
 }
@@ -546,7 +546,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                         .filter(|_| {
                             query.window == mtg_contracts::kir::HistoryWindow::CommittedCast
                         })
-                        .and_then(|source| super::condition::entry_cast(txn, source, witness)),
+                        .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
                 ),
                 StackKind::Activated { .. } => (None, None, None),
             };

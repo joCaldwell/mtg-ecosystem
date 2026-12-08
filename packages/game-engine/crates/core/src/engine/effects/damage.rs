@@ -720,16 +720,15 @@ fn apply_effect_event(
                 ) => {
                     *source_block == effect.origin.source_block
                         && txn
-                            .combat_prohibition_kind(frame, affects, *restriction)?
-                            .as_ref()
-                            == Some(kind)
+                            .combat_prohibition_kinds(frame, affects, *restriction)?
+                            .contains(kind)
                 }
                 (
                     kernel!(InstallRule { rule, until } @ source_block),
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
-                    | ResolvedEffectKind::SpellAbility { .. }),
+                    | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)
                         && *source_block == effect.origin.source_block
@@ -793,7 +792,7 @@ fn apply_effect_event(
                 }
                 | ResolvedEffectKind::AdditionalLandPlays { .. }
                 | ResolvedEffectKind::PlayerRestriction { .. }
-                | ResolvedEffectKind::SpellAbility { .. }
+                | ResolvedEffectKind::SpellRule { .. }
                 | ResolvedEffectKind::DamageCantBePrevented { .. } => {
                     effect.target_handles.is_empty()
                 }

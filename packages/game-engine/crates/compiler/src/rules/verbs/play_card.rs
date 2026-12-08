@@ -372,6 +372,7 @@ pub(super) fn lower_move_exile(
             affects: kir::Scope::Matching {
                 filter: Pred(vec![Atom::Is { object }]),
                 member: None,
+                zone: kir::ZoneExpr::Battlefield,
             },
             from: Some(kir::ZoneExpr::Battlefield),
             to: kir::ZoneExpr::Graveyards,
