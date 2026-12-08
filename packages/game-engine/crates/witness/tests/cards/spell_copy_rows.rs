@@ -136,7 +136,7 @@ fn assert_no_made_up_ids(g: &Game) {
 
 fn copy_object(g: &Game) -> ObjectId {
     let entry = g.state.rules.stack.last().unwrap();
-    assert!(matches!(entry.kind, StackKind::Spell { .. }), "{entry:?}");
+    assert!(matches!(entry.kind, StackKind::Spell), "{entry:?}");
     let card = g
         .state
         .rules
