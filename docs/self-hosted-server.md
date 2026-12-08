@@ -79,25 +79,45 @@ digest over every file but `mtg-server`. Releases come from merged main. The
 build exports the commit into the fixed root `/var/tmp/multiverse-server-build`
 with empty `RUSTFLAGS`, so two builds of one commit give the same bytes.
 
-Self-hosted builds qualify through this audited packaged run. Unpack the build's
-archive, run the witness on it, and add its exact identity, payload digest and
-protocol schema digest to `approvedServerBuilds` in `qualification.ts`, citing
-the receipt. Then publish that archive. The site qualifies only builds that
-speak its own table client's protocol, so build the release from the exact
-commit the site will deploy, and deploy that commit:
+Self-hosted builds qualify through this audited packaged run, and every
+release ships with the site deploy that approves it, so the site's table client
+and the offered server speak one protocol (`protocolSchemaHash`). One
+command does it for a main commit (default `origin/main`):
 
 ```sh
-sh scripts/engine-env.sh node scripts/server-release.mjs build --commit <main sha> --out <dir>
-tar -xzf <dir>/multiverse-server-linux-x64.tar.gz -C <unpacked>
-sh scripts/engine-env.sh node packages/game/browser-checks/self-hosted-witness.ts \
-  --server <unpacked>/multiverse-server/multiverse-server --out <receipt>
-sh scripts/engine-env.sh node scripts/server-release.mjs publish --out <dir>
+sh scripts/engine-env.sh node scripts/server-release.mjs ship [--commit <main sha>]
 ```
 
-`publish` reads `build.json` from the archive. It refuses a build
-`qualification.ts` does not approve or a release number not above the tracked
-one. It creates the GitHub release `server-<commit12>` with `SHA256SUMS` and
-writes `packages/game/server/release.json`; commit that and deploy the site.
+Under `agent-state/self-hosted-server/<commit12>/` it keeps a detached worktree
+pinned to the commit (never the shared checkout), the build, the witness
+receipt, logs, the snapshot key and `ship.json`. In order, stopping at the first
+failure, it:
+
+1. installs the locked Node dependencies, builds the SDK and the archive
+   (`build`), unpacks it and runs `browser-checks/self-hosted-witness.ts` on it
+   (about 10 minutes);
+2. replaces `approvedServerBuilds` in `qualification.ts` with this build's exact
+   identity, payload and protocol, citing the archive and receipt digests;
+3. publishes: `publish` refuses a build `qualification.ts` does not approve or a
+   release number not above the tracked one, creates the GitHub release
+   `server-<commit12>` with `SHA256SUMS` and writes `server/release.json`;
+4. commits only those two files, pushes `server-release/<commit12>` and opens
+   its PR;
+5. takes the pre-promotion snapshot (deck-builder `OPERATIONS.md`) and pushes to
+   `release` a merge of the approval whose tree is exactly the approval's
+   (release holds approval branches, main their squashes, so it never merges
+   text);
+6. follows that commit's Railway deployment to `SUCCESS`. When Railway skips
+   it or starts none, it says so and uploads the commit's tracked files with
+   `railway up --no-gitignore` (without that flag the upload drops the tracked
+   SDK identity); `FAILED`, `CRASHED` or `REMOVED` fail. It then requires
+   `/api/health`, the protocol hash in the running bundle, the approval and the
+   offer in the container, and no non-request error in the deployment's logs;
+7. squash-merges the PR, deletes its branch and the worktree.
+
+A rerun resumes: a build or witness receipt for the same archive is kept, and
+an existing release, branch, PR, release merge or upload is reused when it
+holds the same bytes. A shipped commit (`ship.json`) is refused.
 
 After every hello the site says whether it needs another build and offers that
 release. The server keeps the offer only while it is required and newer than
