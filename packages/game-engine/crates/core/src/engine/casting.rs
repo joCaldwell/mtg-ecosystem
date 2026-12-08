@@ -1211,6 +1211,7 @@ fn begin_spell_announcement(
         !face_down && txn.known_hand_count(original_object.card) < known_before;
     let effect_source_handles = txn.capture_trigger_source_handles(source)?;
     let source_facts = txn.object_before(source)?;
+    spend_next_spell_rules(txn, id, player, cast_from, &source_facts);
     let mut entry = StackInstance {
         target_update: None,
         target_triggers: vec![],
@@ -1879,6 +1880,57 @@ fn activate_selected_intrinsic_mana(
     )
 }
 
+/// CR 601.2a, 611.2f: a spell put on the stack spends every unspent `next`
+/// rule its caster has whose zone and filter it matches; rules with other
+/// filters wait for their own spells. A copy is never put on the stack
+/// this way (CR 707.10), so it spends none.
+fn spend_next_spell_rules(
+    txn: &mut RulesTxn,
+    id: StackId,
+    player: PlayerId,
+    cast_from: Zone,
+    facts: &ObjectBefore,
+) {
+    let spent: Vec<EffectId> = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter(|e| match &e.kind {
+            ResolvedEffectKind::SpellRule {
+                caster,
+                spells,
+                from,
+                next: true,
+                spent_by: None,
+                ..
+            } => {
+                *caster == player
+                    && from.is_none_or(|zone| {
+                        history_query::zone_matches(zone, Some(cast_from), player)
+                    })
+                    && triggers::cast_facts_hold(txn, spells, id, facts, player, true, &|_| None)
+            }
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect();
+    set_spell_rules_spent_by(txn, &spent, Some(id));
+}
+
+fn set_spell_rules_spent_by(txn: &mut RulesTxn, rules: &[EffectId], value: Option<StackId>) {
+    for effect in txn
+        .rules_mut()
+        .effects
+        .iter_mut()
+        .filter(|e| rules.contains(&e.id))
+    {
+        if let ResolvedEffectKind::SpellRule { spent_by, .. } = &mut effect.kind {
+            *spent_by = value;
+        }
+    }
+}
+
 fn reverse_cast(
     txn: &mut RulesTxn,
     cast: Casting,
@@ -1911,6 +1963,18 @@ fn reverse_cast(
         )?;
     }
     txn.rules_mut().stack.pop();
+    // CR 733.1: the reversed spell spent no rule.
+    let spent: Vec<EffectId> = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter(|e| {
+            matches!(e.kind, ResolvedEffectKind::SpellRule { spent_by: Some(by), .. } if by == cast.stack_id)
+        })
+        .map(|e| e.id)
+        .collect();
+    set_spell_rules_spent_by(txn, &spent, None);
     if cast.origin.is_spell() {
         let owner = txn.state.rules.cards[&cast.original_object.card].owner;
         let o = txn

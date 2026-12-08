@@ -476,7 +476,7 @@ fn stable_production(
             // incarnation and published on it (`activation_ban`). A spell
             // grant reads each spell as it is cast, not a tapped object.
             VisibleEffect::RegenerationShield { .. }
-            | VisibleEffect::SpellAbility { .. }
+            | VisibleEffect::SpellRule { .. }
             | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }
