@@ -341,6 +341,10 @@ pub struct StackInstance {
     /// CR 601.2b, 700.2g: only an original cast reads the condition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) mode_condition: Option<ConditionEvidence>,
+    /// CR 601.2b: an original cast reads its alternative cost's printed
+    /// condition once, as it announces; later reads use this record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) alternative_condition: Option<ConditionEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_lock: Option<costs::CostLock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

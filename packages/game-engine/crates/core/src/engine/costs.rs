@@ -351,11 +351,14 @@ fn construct_spell_cost(
             {
                 return Err("alternative cost announced outside its casting route".into());
             }
-            alternative = Some(
-                cost.mana_only()
+            // CR 118.9: "without paying its mana cost" has no terms.
+            alternative = Some(match cost.terms.as_slice() {
+                [] => mana_permanents::zero_mana_cost(),
+                _ => cost
+                    .mana_only()
                     .ok_or("alternative cost must be mana")?
                     .clone(),
-            );
+            });
             continue;
         }
         additional.extend(

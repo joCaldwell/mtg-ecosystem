@@ -642,7 +642,7 @@ fn priority_spell_with_grant(
         match &definition.alternative_spell {
             Some(alternate)
                 if txn
-                    .alternative_cost_offer(definition, object.zone, player, ordinary_graveyard)
+                    .alternative_cost_offer(definition, object.zone, player, ordinary_graveyard)?
                     .is_some()
                     && txn
                         .spell_proposal_obstacle(alternate, player, &definition.characteristics)?
@@ -972,7 +972,8 @@ fn quote_face_alternative_cast_cost(
         proposal.cast_from,
         viewer,
         proposal.ordinary_graveyard(),
-    ) else {
+    )?
+    else {
         return Ok(None);
     };
     let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from)?;
@@ -1212,6 +1213,7 @@ fn begin_spell_announcement(
         target_triggers: vec![],
         mode_mask: None,
         mode_condition: None,
+        alternative_condition: None,
         hybrid_colors: vec![],
         cost_lock: None,
         selected_additional_costs: None,
@@ -1263,6 +1265,9 @@ fn begin_spell_announcement(
             .cast_children
             .push(id);
     }
+    // CR 601.2a-b: the spell is on the stack; its printed alternative
+    // condition is read now, once.
+    txn.record_alternative_condition()?;
     let cast = Casting {
         sacrifices: vec![],
         origin: AnnouncementOrigin::Spell,
