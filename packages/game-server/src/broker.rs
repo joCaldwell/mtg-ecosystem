@@ -132,6 +132,13 @@ impl Broker {
             .await
     }
 
+    pub(crate) async fn clock_expired(&self, seat: u8) -> Result<bool, BrokerError> {
+        self.read_committed(&self.reader_admission, move |reader| {
+            reader.clock_expired(seat)
+        })
+        .await
+    }
+
     pub(crate) async fn advise<T: Send + 'static>(
         &self,
         seat: u8,

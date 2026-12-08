@@ -367,6 +367,7 @@ pub(super) fn optional_additional(
             }],
             repeatable: false,
             permanent_completion: None,
+            condition: None,
         });
     Ok(())
 }

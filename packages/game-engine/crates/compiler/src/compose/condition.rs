@@ -531,11 +531,6 @@ fn control_one(
     what: &ast::ObjectRef,
 ) -> Result<Cond, Failure> {
     let reject = || (site.reject)("control");
-    if site.at == ReadAt::SpellAnnouncement
-        && !matches!(what, ast::ObjectRef::Filter(what) if what.filter.commander.is_some())
-    {
-        return Err((site.reject)("commander_at_announcement"));
-    }
     match what {
         ast::ObjectRef::Filter(what) => {
             let ast::ObjectRefFilter {

@@ -37,6 +37,7 @@ mod opening_hand;
 #[cfg(test)]
 mod opening_hand_tests;
 mod printed;
+mod printed_alternative;
 mod printed_keywords;
 pub(crate) mod probe;
 #[cfg(test)]
@@ -1574,6 +1575,12 @@ fn compose_face(
                         }
                         definition.characteristics.all_creature_types = true;
                         return Ok(());
+                    } else if let Some(cost) = printed_alternative::lower(effect, label) {
+                        // CR 118.9a: one alternative cost per card.
+                        if definition.alternative_cost.is_some() {
+                            return Err(unsupported("static", "static:alternative-cost:second"));
+                        }
+                        definition.alternative_cost = Some(cost?);
                     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
                         definition.opening_hand_action =
                             Some(opening_hand::begin(action, &definition)?);

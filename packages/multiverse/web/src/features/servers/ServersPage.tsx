@@ -10,8 +10,14 @@ import { Button, ButtonLink, ConfirmDialog, Dialog, Dot, EmptyState, ErrorNote, 
 import styles from "./ServersPage.module.css";
 
 const live = (game: GameRecord) => game.state === "active" || game.state === "provisioning";
+const ended = (game: GameRecord) => game.state === "completed" || game.state === "interrupted";
 
 function gameState(game: GameRecord): string {
+  if (game.outcome?.kind === "draw") return "Draw";
+  if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Automated seat ${game.outcome.winner + 1} won`;
+  if (game.pause === "owner_ended") return "Ended by you";
+  if (game.state === "completed") return "Complete";
+  if (game.state === "interrupted") return "Interrupted";
   if (game.state === "active") return "In progress";
   if (game.state === "provisioning") return "Starting";
   if (game.pause === "owner_paused") return "Paused by you";
@@ -26,6 +32,8 @@ export function ServersPage() {
   const { toast } = useToast();
   const [renaming, setRenaming] = useState<GameServerView | null>(null);
   const [removing, setRemoving] = useState<GameServerView | null>(null);
+  // One game the owner is ending or removing, with its server.
+  const [gameAction, setGameAction] = useState<{ kind: "end" | "remove"; game: GameRecord; server: GameServerView } | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
 
@@ -41,7 +49,7 @@ export function ServersPage() {
       if (result.game?.state === "active") navigate({ page: "live-game", gameId: game.id });
     });
   }
-  const close = () => { setRenaming(null); setRemoving(null); setError(null); };
+  const close = () => { setRenaming(null); setRemoving(null); setGameAction(null); setError(null); };
   const list = servers.data?.servers;
   const deckById = new Map((decks.data ?? []).map(deck => [deck.id, deck] as const));
 
@@ -56,8 +64,10 @@ export function ServersPage() {
           onPause={() => void act(() => api.pauseServer(server.id), `Paused games on ${server.name}`)}
           onRestart={() => void act(() => api.restartServer(server.id), `Restarting ${server.name}`)}
           onRemove={() => setRemoving(server)}
-          onResume={game => void resume(game)} />)}
-      {error && !renaming && !removing && <ErrorNote>{error}</ErrorNote>}
+          onResume={game => void resume(game)}
+          onEndGame={game => setGameAction({ kind: "end", game, server })}
+          onRemoveGame={game => setGameAction({ kind: "remove", game, server })} />)}
+      {error && !renaming && !removing && !gameAction && <ErrorNote>{error}</ErrorNote>}
     </div>
     {renaming && <Dialog title="Rename server" onClose={close} busy={busy} placement={phone ? "sheet" : "center"} footer={<>
       <Button variant="ghost" size={phone ? "touch" : "md"} onClick={close} disabled={busy}>Cancel</Button>
@@ -68,17 +78,32 @@ export function ServersPage() {
         {error && <ErrorNote>{error}</ErrorNote>}
       </form>
     </Dialog>}
-    {removing && <ConfirmDialog title={`Remove ${removing.name}?`} tone="danger" confirmLabel="Remove server" busy={busy} sheet={phone} onClose={close}
+    {removing && <ConfirmDialog title={`Remove ${removing.name}?`} tone="danger" confirmLabel="Remove server" cancelLabel="Keep server" busy={busy} sheet={phone} onClose={close}
       onConfirm={() => void act(() => api.removeServer(removing.id), `Removed ${removing.name}`).then(ok => { if (ok) close(); })}>
-      {removing.games.length ? "Its games end without a result, and it disconnects." : "It disconnects from your account."}
+      {removing.games.some(game => !ended(game)) ? "Its games end without a result, and it disconnects." : "It disconnects from your account."}
       {error && <ErrorNote>{error}</ErrorNote>}
     </ConfirmDialog>}
+    {gameAction && (() => {
+      const { kind, game, server } = gameAction, deck = deckById.get(game.deck.deck_id)?.name ?? "this game";
+      return kind === "end"
+        ? <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={busy} sheet={phone} onClose={close}
+          onConfirm={() => void act(() => api.endGame(game.id), "Game ended").then(ok => { if (ok) close(); })}>
+          {deck} ends without a result.
+          {error && <ErrorNote>{error}</ErrorNote>}
+        </ConfirmDialog>
+        : <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={busy} sheet={phone} onClose={close}
+          onConfirm={() => void act(() => api.removeGame(game.id), "Game removed").then(ok => { if (ok) close(); })}>
+          It is deleted from your games and from {server.name}.
+          {error && <ErrorNote>{error}</ErrorNote>}
+        </ConfirmDialog>;
+    })()}
   </Page>;
 }
 
-function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart, onRemove, onResume }: {
+function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart, onRemove, onResume, onEndGame, onRemoveGame }: {
   server: GameServerView; decks: ReadonlyMap<number, DeckSummary>; busy: boolean;
   onStart(): void; onRename(): void; onPause(): void; onRestart(): void; onRemove(): void; onResume(game: GameRecord): void;
+  onEndGame(game: GameRecord): void; onRemoveGame(game: GameRecord): void;
 }) {
   const update = server.status === "update_required", offline = server.status === "offline";
   const running = server.games.filter(live).length;
@@ -121,6 +146,9 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
           {game.state === "paused" && game.pause === "owner_paused"
             ? <Button size="sm" variant="ghost" disabled={busy || server.status !== "online"} onClick={() => onResume(game)}>Resume</Button>
             : <ButtonLink size="sm" variant="ghost" href={href({ page: "live-game", gameId: game.id })}>Open</ButtonLink>}
+          <Menu label="Game actions" icon="more" ariaLabel={`Actions for ${deck?.name ?? "this game"}`} size="sm" align="end" items={[ended(game)
+            ? { id: "remove", label: "Remove game", tone: "cut", disabled: busy || !game.consumers_stopped, onSelect: () => onRemoveGame(game) }
+            : { id: "end", label: "End game", tone: "cut", disabled: busy, onSelect: () => onEndGame(game) }]} />
         </li>;
       })}
     </ul>}

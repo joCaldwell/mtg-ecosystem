@@ -1053,13 +1053,40 @@ impl Strategy<'_> {
                         return Err("unplanned hybrid announcement".into());
                     }
 
-                    let (planned, plan) = mana_policy::hybrid_plan(
-                        self.catalog,
-                        v,
-                        definition.characteristics.mana_cost.clone(),
-                        &definition.characteristics.hybrid_mana,
-                    )
-                    .ok_or("no affordable hybrid announcement")?;
+                    let printed = &definition.characteristics.mana_cost;
+                    let hybrid = &definition.characteristics.hybrid_mana;
+                    // CR 601.2f: a reduction that counts targets lowers only
+                    // generic mana, so when the printed cost is only a bound
+                    // the coloured part is the least the total can lock at.
+                    let bounded = || {
+                        let Some(card) = v.stack.last().and_then(|s| s.spell.as_ref()) else {
+                            return false;
+                        };
+                        let face = v
+                            .objects
+                            .iter()
+                            .find(|o| &o.handle == card)
+                            .and_then(|o| o.faces.as_ref()?.active_face)
+                            .unwrap_or(mtg_contracts::CardFace::Front);
+                        game.is_some_and(|game| {
+                            game.cast_cost_reduced_by_targets(v.viewer, card, face)
+                                .unwrap_or(false)
+                        })
+                    };
+                    let (planned, plan) =
+                        mana_policy::hybrid_plan(self.catalog, v, printed.clone(), hybrid)
+                            .or_else(|| {
+                                let colored = ManaCost {
+                                    generic: Quantity::zero(),
+                                    colored: printed.colored.clone(),
+                                };
+                                bounded()
+                                    .then(|| {
+                                        mana_policy::hybrid_plan(self.catalog, v, colored, hybrid)
+                                    })
+                                    .flatten()
+                            })
+                            .ok_or("no affordable hybrid announcement")?;
                     choices = planned;
                     self.memory.mana_plan = plan;
                 }

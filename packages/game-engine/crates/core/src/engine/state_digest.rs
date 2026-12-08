@@ -1,9 +1,13 @@
-//! Canonical State bytes streamed with same-viewer shared row/metadata memos. The
-//! existing contract remains generic lexical-key canonical JSON with complete
-//! ordered arrays. Stored histories retain immutable typed rows plus per-row
-//! canonical bytes and per-View metadata segments. No whole repeated object
-//! arrays or complete View bytes are cached. Every original byte still passes
-//! through every State SHA; there is no Merkle or skipped-history shortcut.
+//! Canonical State bytes streamed with cached row, metadata and entry memos.
+//! The wire contract remains generic lexical-key canonical JSON, and
+//! `state_digest` equals `sha256(canonical(&state))`. Each viewer's `Knowledge`
+//! binds its complete ordered permitted-view history through a domain-separated
+//! rolling SHA-256 chain (`history_len`, `history_digest`) plus `last_view`
+//! rather than retaining every historical `PermittedView` in `State`, so digest
+//! cost and snapshot size are bounded in published-view count (the remaining
+//! game-length term in `State` is `audit.journal`, streamed from cached
+//! per-entry canonical bytes). Complete `PermittedHistory` for Search/RL is
+//! derived by verified replay against that chain.
 use super::*;
 use std::io::{BufWriter, Write};
 
@@ -92,49 +96,64 @@ fn write_knowledge<W: Write>(
     skeleton: &serde_json::Value,
     knowledge: &visibility::Knowledge,
 ) -> Result<(), String> {
-    let mut history_seen = false;
+    let entries = object_entries(skeleton)?;
+    let mut need_last_view = knowledge.last_view.is_some();
+    let mut wrote = false;
     raw(writer, b"{")?;
-    for (index, (key, value)) in object_entries(skeleton)?.into_iter().enumerate() {
-        if index != 0 {
+    for (key, value) in entries {
+        if key == "last_view" {
+            return Err("canonical knowledge skeleton still contains last_view".into());
+        }
+        if need_last_view && key.as_str() > "last_view" {
+            if wrote {
+                raw(writer, b",")?;
+            }
+            raw(writer, b"\"last_view\":")?;
+            knowledge
+                .last_view
+                .as_ref()
+                .ok_or("canonical knowledge last_view invariant")?
+                .write_canonical(writer)?;
+            wrote = true;
+            need_last_view = false;
+        }
+        if wrote {
             raw(writer, b",")?;
         }
         json(writer, key)?;
         raw(writer, b":")?;
-        if key == "history" {
-            if !value.as_array().is_some_and(Vec::is_empty) {
-                return Err("canonical knowledge skeleton still contains history".into());
-            }
-            history_seen = true;
-            raw(writer, b"[")?;
-            for (index, view) in knowledge.history.iter().enumerate() {
-                if index != 0 {
-                    raw(writer, b",")?;
-                }
-                // Metadata segments and immutable row bytes are shared; never
-                // memoize the repeated complete object array for this View.
-                view.write_canonical(writer)?;
-            }
-            raw(writer, b"]")?;
-        } else {
-            json(writer, value)?;
+        json(writer, value)?;
+        wrote = true;
+    }
+    if need_last_view {
+        if wrote {
+            raw(writer, b",")?;
         }
+        raw(writer, b"\"last_view\":")?;
+        knowledge
+            .last_view
+            .as_ref()
+            .ok_or("canonical knowledge last_view invariant")?
+            .write_canonical(writer)?;
     }
-    raw(writer, b"}")?;
-    if !history_seen {
-        return Err("canonical knowledge history field missing".into());
-    }
-    Ok(())
+    raw(writer, b"}")
 }
 pub fn write_state<W: Write>(state: &State, writer: &mut W) -> Result<(), String> {
-    // History clones share immutable chunks. Clear only these cloned histories
-    // before Value conversion; the real histories and their caches are untouched.
+    // Clear streamed fields on the skeleton clone before Value conversion so
+    // views and append-only audit arrays emit from cached canonical bytes.
     let mut skeleton = state.clone();
     for knowledge in &mut skeleton.knowledge.visibility {
-        knowledge.history.clear();
+        if knowledge.last_view.is_some() {
+            knowledge.last_view = None;
+        }
     }
+    skeleton.audit.journal.clear();
+    skeleton.audit.external_inputs.clear();
     let value = serde_json::to_value(&skeleton).map_err(|e| e.to_string())?;
     drop(skeleton);
     let mut visibility_seen = false;
+    let mut journal_seen = false;
+    let mut external_inputs_seen = false;
     raw(writer, b"{")?;
     for (index, (key, value)) in object_entries(&value)?.into_iter().enumerate() {
         if index != 0 {
@@ -160,13 +179,25 @@ pub fn write_state<W: Write>(state: &State, writer: &mut W) -> Result<(), String
                 write_knowledge(writer, row, knowledge)?;
             }
             raw(writer, b"]")?;
+        } else if key == "journal" {
+            if !value.as_array().is_some_and(Vec::is_empty) {
+                return Err("canonical State skeleton still contains journal".into());
+            }
+            journal_seen = true;
+            state.audit.journal.write_canonical(writer)?;
+        } else if key == "external_inputs" {
+            if !value.as_array().is_some_and(Vec::is_empty) {
+                return Err("canonical State skeleton still contains external_inputs".into());
+            }
+            external_inputs_seen = true;
+            state.audit.external_inputs.write_canonical(writer)?;
         } else {
             json(writer, value)?;
         }
     }
     raw(writer, b"}")?;
-    if !visibility_seen {
-        return Err("canonical State visibility field missing".into());
+    if !visibility_seen || !journal_seen || !external_inputs_seen {
+        return Err("canonical State streamed field missing".into());
     }
     Ok(())
 }
@@ -262,31 +293,42 @@ mod tests {
         check(&game);
     }
     #[test]
-    fn every_mutation_preserves_nested_canonical_order_escaping_and_complete_history() {
+    fn every_mutation_preserves_nested_canonical_order_escaping_and_history_chain() {
         let mut game = Game::new(prepared());
         let _ = game.advance(Budget::unlimited());
         let original = game.state.clone();
         let trace = game.trace.clone();
+        let mut expected_chain = game.state.knowledge.visibility[0].history_digest.clone();
         // Numeric keys 1,2,10,100 must follow JSON lexical ordering, not numeric
         // BTreeMap order. Non-ASCII, control/quote/backslash escaping is exact.
         for i in 0..70 {
             let mut view = game.state.knowledge.visibility[0]
-                .history
-                .last()
+                .last_view
+                .as_ref()
                 .unwrap()
                 .to_public();
             view.objects[0].oracle_id = format!("\"\\\n\u{0000}é🦀/{i}");
             view.players[0].life = Quantity::from(-(i + 1));
-            game.state.knowledge.visibility[0].history.push_public(view);
+            let canonical_view = canonical(&view).unwrap();
+            let mut sink = Sha256Sink::new();
+            sink.update(visibility::VIEW_HISTORY_DOMAIN);
+            sink.update(expected_chain.as_bytes());
+            sink.update(b"\0");
+            sink.update(canonical_view.as_bytes());
+            expected_chain = sink.finalize_hex();
+            assert!(
+                game.state.knowledge.visibility[0]
+                    .record_public_view(view)
+                    .unwrap()
+            );
         }
         check(&game);
         let mut bytes = vec![];
         write_state(&game.state, &mut bytes).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(
-            value["visibility"][0]["history"].as_array().unwrap().len(),
-            71
-        );
+        assert_eq!(value["visibility"][0]["history_len"], 71);
+        assert_eq!(value["visibility"][0]["history_digest"], expected_chain);
+        assert!(value["visibility"][0]["last_view"].is_object());
         assert_eq!(game.trace, trace);
         assert_eq!(
             game.state.knowledge.visibility[1],

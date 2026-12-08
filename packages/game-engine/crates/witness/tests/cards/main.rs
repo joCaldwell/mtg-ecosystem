@@ -76,6 +76,7 @@ mod source_copies;
 mod source_exclusion;
 mod source_host;
 mod split;
+mod stack_spell_filters;
 mod step_results;
 mod target_operands;
 mod token_controllers;

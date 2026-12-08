@@ -741,7 +741,7 @@ impl Walker<'_> {
     /// changes, outside a condition and outside a quoted ability (which
     /// keeps its own account). The set's own filter and the static's
     /// condition are not changes, so they keep `ref:evaluated`.
-    fn member_of(&self, at: &str, path: &str) -> bool {
+    pub(super) fn member_of(&self, at: &str, path: &str) -> bool {
         // CR 601.2f: the multiplier of a cost rule can name the spell
         // whose casting cost is being determined.
         if at == "/effect/scope/spells" && path.starts_with("/effect/multiplier/") {

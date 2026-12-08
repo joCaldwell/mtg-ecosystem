@@ -9,10 +9,10 @@
   max-height: calc(100dvh - var(--s-7));
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--line-strong);
+  border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--overlay);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
 }
 
 /* Native anchor positioning takes over without coordinate layout reads. The

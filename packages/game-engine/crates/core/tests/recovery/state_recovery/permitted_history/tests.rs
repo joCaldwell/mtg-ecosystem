@@ -5,7 +5,7 @@ fn fixture() -> PermittedView {
     let g = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
     // Generic public serde is deliberately independent of stored to_public().
     serde_json::from_value(
-        serde_json::to_value(g.state.knowledge.visibility[0].history.last().unwrap()).unwrap(),
+        serde_json::to_value(g.state.knowledge.visibility[0].last_view.as_ref().unwrap()).unwrap(),
     )
     .unwrap()
 }

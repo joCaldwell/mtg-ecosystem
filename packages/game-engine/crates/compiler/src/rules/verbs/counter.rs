@@ -107,46 +107,9 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
         filter if filter.ability_kind.is_some() => {
             classes.insert(ability_class(filter).ok_or_else(invalid)?);
         }
-        ast::ObjectFilter {
-            all_of,
-            types,
-            non_types,
-            properties,
-            ..
-        } if filter.cls == Some(ObjectFilterCls::Spell)
-            && only(&[
-                "cls",
-                "all_of",
-                "types",
-                "non_types",
-                "properties",
-                "single_target",
-            ]) =>
-        {
+        filter if filter.cls == Some(ObjectFilterCls::Spell) => {
             classes.insert(Spell);
-            let types = match (all_of, types) {
-                (None, None) => vec![],
-                (None, Some(types)) if types.len() == 1 => {
-                    vec![card_kind(&types[0], "counter")?]
-                }
-                (Some(group), None) => type_alternatives(group, "counter")?,
-                _ => return Err(step("counter", "spell type conjunction")),
-            };
-            atoms.extend(type_predicate(types));
-            for kind in listed(non_types, "nonTypes")? {
-                atoms.push(Atom::NotType {
-                    kind: card_kind(kind, "stack-target")?,
-                });
-            }
-            match properties.as_deref() {
-                None => {}
-                Some([property])
-                    if property.property == ast::PropertyConstraintProperty::ManaValue =>
-                {
-                    atoms.push(lower_fixed_property(property)?);
-                }
-                _ => return Err(invalid()),
-            }
+            atoms = crate::operands::lower_stack_spell_filter(filter)?.0;
         }
         ast::ObjectFilter {
             any_of: Some(alternatives),

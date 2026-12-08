@@ -3,8 +3,8 @@
   min-width: 0;
   overflow-x: auto;
   scroll-padding-inline: var(--s-5);
-  gap: var(--s-1);
-  padding: var(--s-4) var(--s-5) 0;
+  gap: var(--s-2);
+  padding: var(--s-4) var(--s-5);
   border-bottom: 1px solid var(--line);
 }
 
@@ -13,11 +13,11 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s-3);
-  margin-bottom: -1px;
-  padding: var(--s-3) var(--s-4) var(--s-4);
-  border-bottom: 2px solid transparent;
+  padding: var(--s-3) var(--s-5);
+  border-radius: var(--r-lg);
   color: var(--muted);
   font-size: var(--text-sm);
+  transition: background var(--fast), color var(--fast);
 }
 
 .tab:hover {
@@ -25,7 +25,7 @@
 }
 
 .on {
-  border-bottom-color: var(--text);
+  background: var(--tab-on-bg);
   color: var(--text);
 }
 
@@ -38,10 +38,19 @@
 }
 
 .agent.on {
-  border-bottom-color: var(--agent);
+  background: var(--agent-bg);
   color: var(--agent);
 }
 
 @media (pointer: coarse) and (max-width: 1099px) {
   .tab { min-height: var(--tap); }
+}
+
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .on {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
 }

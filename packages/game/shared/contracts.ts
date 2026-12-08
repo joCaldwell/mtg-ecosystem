@@ -19,8 +19,9 @@ export type GameAdmission =
   | { state: "supported"; identity: GameIdentity; deck_sha256: string; launch_ready: boolean };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
- * host absence it counts toward neither lifetime nor think time. */
-export type GamePause = "consumer_failed" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused";
+ * host absence it counts toward neither lifetime nor think time.
+ * `owner_ended`: the owner ended the game; it is interrupted with no result. */
+export type GamePause = "consumer_failed" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
 export interface GameRecord {
   id: string;
   deck: GameDeck;
@@ -60,6 +61,8 @@ export interface NativeGameStatus {
   /** Stable across native recovery for the current human decision; a new
    * decision starts a new wait, polling/heartbeats never reset it. */
   human_waiting_since: number | null;
+  /** The native host paused because the human seat's own clock ran out. */
+  human_clock_expired: boolean;
   outcome: GameOutcome | null;
 }
 /** Only reviewed human-seat HTTP. Authorization stays in memory. Body retains
@@ -121,6 +124,7 @@ export interface NativeGameAdapter {
    * Must stop even after ensure timed out with unknown outcome. Abort cannot
    * permit a late operation to spawn unowned consumers. The bridge must also
    * stop consumers if this coordinator process dies. Never invent rules loss. */
+  /** `owner_deleted`: the record is gone; also delete the game's stored data. */
   stop(game: GameStopTarget, reason: GamePause | "completed" | "shutdown" | "owner_deleted", signal: AbortSignal): Promise<void>;
   /** Return ONLY generated SeatBootstrap file bytes for human seat 0, <=4096
    * bytes, bound to exact match/build/catalog and configured same-origin proxy.
@@ -158,7 +162,7 @@ export interface GameServerView {
   engine_build_id: string | null;
   /** When an update is required, the version the site offers (`release.json`). */
   needed_version: string | null;
-  /** The owner's games on this server that have not ended. */
+  /** The owner's games on this server, ended ones until the owner removes them. */
   games: GameRecord[];
 }
 export interface GameServersView {
