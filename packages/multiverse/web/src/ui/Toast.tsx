@@ -1,5 +1,7 @@
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -10,10 +12,12 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "./Button.tsx";
 import type { ArtRef } from "./Dialog.tsx";
-import { Icon } from "./Icon.tsx";
 import styles from "./Toast.module.css";
+
+// The pill itself is not needed for first paint; it loads once the page is up.
+const loadView = () => import("./ToastView.tsx");
+const ToastView = lazy(() => loadView().then(m => ({ default: m.ToastView })));
 
 export interface ToastAction {
   label: string;
@@ -84,66 +88,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [id, duration, hovered, focused]);
 
-  // Alt+T reaches the toast's first action from anywhere; Escape inside it
-  // dismisses it. Focus returns to where it was.
-  const returnTo = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (id === undefined) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === "KeyT") {
-        const target = region.current?.querySelector<HTMLElement>("button");
-        if (!target) return;
-        event.preventDefault();
-        if (!region.current?.contains(document.activeElement)) returnTo.current = document.activeElement as HTMLElement | null;
-        target.focus();
-      } else if (event.key === "Escape" && region.current?.contains(document.activeElement)) {
-        event.preventDefault();
-        dismiss(id);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [id, dismiss]);
-  useEffect(() => {
-    if (id !== undefined || !returnTo.current) return;
-    if (document.activeElement === document.body) returnTo.current.focus();
-    returnTo.current = null;
-  }, [id]);
-
-  const actions = [current?.opts.action, current?.opts.secondaryAction].filter((a): a is ToastAction => !!a);
-  const art = current?.opts.art;
+  useEffect(() => { const t = setTimeout(() => void loadView(), 1500); return () => clearTimeout(t); }, []);
   const error = current?.opts.tone === "error";
-  function toastView(shown: Current, list: ToastAction[], credited: ArtRef | undefined, failed: boolean) {
-    return (
-      <div key={shown.id} className={styles.toast} aria-keyshortcuts={list.length ? "Alt+T" : undefined}>
-        {failed ? <span className={styles.mark} data-tone="error"><Icon name="alert" size={14} /></span>
-          /* JSON quoting keeps the URL one CSS string. */
-          : <span className={styles.mark} aria-hidden="true"
-            style={credited && { backgroundImage: `url(${JSON.stringify(credited.image_art_crop)})` }} />}
-        {/* The credit is text, so a finger and a screen reader get it too. */}
-        <span className={styles.message}>{shown.message}{credited && !failed && <small className={styles.credit}>Art by {credited.artist}</small>}</span>
-        {list.length > 0 ? (
-          <span className={styles.actions}>
-            {list.map((action, index) => (
-              <Button
-                key={action.label}
-                variant={failed && index === 0 ? "primary" : "ghost"}
-                size="sm"
-                kbd={action.kbd}
-                onClick={() => {
-                  action.onAction();
-                  dismiss(shown.id);
-                }}
-              >
-                {action.label}
-              </Button>
-            ))}
-          </span>
-        ) : null}
-      </div>
-    );
-  }
-
+  const view = current && <Suspense><ToastView key={current.id} id={current.id} message={current.message} opts={current.opts} region={region} dismiss={dismiss} /></Suspense>;
   return (
     <ToastContext.Provider value={api}>
       {children}
@@ -153,8 +100,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
         >
           {/* Two standing live regions: successes are polite, errors assertive. */}
-          <div role="status" aria-live="polite" aria-atomic="true">{current && !error ? toastView(current, actions, art, false) : null}</div>
-          <div role="alert" aria-atomic="true">{current && error ? toastView(current, actions, art, true) : null}</div>
+          <div role="status" aria-live="polite" aria-atomic="true">{!error && view}</div>
+          <div role="alert" aria-atomic="true">{error && view}</div>
         </div>,
         document.body,
       )}
