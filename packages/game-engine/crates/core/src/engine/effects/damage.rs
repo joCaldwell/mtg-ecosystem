@@ -631,7 +631,7 @@ fn apply_effect_event(
             let entry = txn.entry(frame.stack_id)?;
             if entry.kind.activated() != effect.origin.activated_ability
                 || entry.source_id()? != effect.origin.source
-                || entry.program_face() != effect.origin.source_face
+                || entry.program_key()? != effect.origin.source_key
                 || frame.stack_id != effect.origin.stack_id
                 || entry.controller != effect.origin.controller
                 || frame.cursor != effect.origin.cursor

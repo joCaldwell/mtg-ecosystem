@@ -388,6 +388,13 @@ impl Carriers {
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AlternativeCost(_)) = node {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 707.5, 614.1c: "you may have this [permanent] enter as a
+            // copy" prints the controller's choice to copy.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::EntryCopy(copy)) = node
+                && copy.optional.is_some()
+            {
+                clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
             // CR 103.6b: "You may reveal this card from your opening hand.
             // If you do, ..." prints the action's choice and its "if you do".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Reveal(_)) = node {

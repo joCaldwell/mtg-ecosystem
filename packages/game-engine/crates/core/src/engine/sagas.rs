@@ -101,7 +101,7 @@ fn saga_sacrifice(
         .pending_triggers
         .iter()
         .filter_map(|trigger| {
-            (trigger.source == Some(object.id)).then_some((trigger.source_face, trigger.ability))
+            (trigger.source == Some(object.id)).then_some((trigger.source_key, trigger.ability))
         });
     let stacked = txn
         .state
@@ -110,16 +110,13 @@ fn saga_sacrifice(
         .iter()
         .filter_map(|entry| match entry.kind {
             StackKind::Triggered { ability, .. } if entry.source == Some(object.id) => {
-                Some((entry.source_face, ability))
+                Some((entry.source_key, ability))
             }
             _ => None,
         });
-    for (face, ability) in pending.chain(stacked) {
+    for (key, ability) in pending.chain(stacked) {
         if matches!(ability, EffectiveTriggerAbility::Intrinsic { .. })
-            && txn
-                .effective_trigger(object.id, face, ability)?
-                .chapter
-                .is_some()
+            && txn.effective_trigger(key, ability)?.chapter.is_some()
         {
             return Ok(None);
         }

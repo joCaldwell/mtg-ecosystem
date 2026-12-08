@@ -44,6 +44,9 @@ pub struct HistoryAppearance {
     pub transforms: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 707.2: `ObjectBefore::copy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopiedValues>,
     pub characteristics: Characteristics,
 }
 
@@ -55,6 +58,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             controller: facts.controller,
             transforms: facts.transforms,
             face_down: facts.face_down,
+            copy: facts.copy,
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -232,14 +236,9 @@ pub struct HistoryCastFacts {
 pub struct SpendTriggerUnits {
     pub end: u32,
     pub source: ObjectId,
+    /// CR 113.7a: the values whose ability triggered.
+    pub key: copiable_identity::ValuesKey,
     pub ability: u32,
-}
-
-impl SpendTriggerUnits {
-    /// CR 113.7a: the kept values key of the face whose ability triggered.
-    pub(super) fn source_key(&self) -> copiable_identity::ValuesKey {
-        copiable_identity::ValuesKey::kept(self.source.card, self.source.face)
-    }
 }
 
 impl HistoryCastFacts {
@@ -501,9 +500,12 @@ fn validate_history_appearance(
         };
     };
     txn.validate_characteristic_identity(
-        object,
-        fact.transforms,
-        fact.face_down,
+        CopiableView::Fact {
+            source: object,
+            transforms: fact.transforms,
+            face_down: fact.face_down,
+            copy: fact.copy,
+        },
         fact.zone,
         &fact.characteristics,
     )
@@ -642,7 +644,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         cast.spend_triggers.iter().all(|units| {
                             let valid = units.end > start
                                 && txn
-                                    .face_definition(units.source_key())
+                                    .face_definition(units.key)
                                     .ok()
                                     .and_then(|face| face.triggered.get(units.ability as usize))
                                     .is_some_and(|trigger| {
@@ -943,13 +945,18 @@ fn record_cast_history(
             end = end
                 .checked_add(entry.amount.to_u32().ok_or("mana-spent unit count limit")?)
                 .ok_or("mana-spent unit count limit")?;
+            let source = ObjectId {
+                card: CardId(origin.card),
+                incarnation: origin.incarnation,
+                face: origin.face,
+            };
+            let facts = txn.mana_producer_facts(source)?;
             spend_triggers.push(SpendTriggerUnits {
                 end,
-                source: ObjectId {
-                    card: CardId(origin.card),
-                    incarnation: origin.incarnation,
-                    face: origin.face,
-                },
+                source,
+                key: txn
+                    .fact_key(&facts)?
+                    .ok_or("mana-spent trigger from face-down values")?,
                 ability,
             });
         }

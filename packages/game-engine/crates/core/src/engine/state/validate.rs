@@ -192,6 +192,24 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot has an impossible face-down object".into());
         }
     }
+    // CR 707.5: only a permanent whose own values enter as a copy is one,
+    // and a copied key names a card face.
+    for object in s.rules.objects.values() {
+        let Some(copy) = object.copy else {
+            continue;
+        };
+        let own = txn.physical_definition(object.id.card)?;
+        if object.zone != Zone::Battlefield
+            || !own.face(object.id.face).is_some_and(|face| {
+                face.static_abilities
+                    .iter()
+                    .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
+            })
+            || matches!(copy, CopiedValues::Card { key } if txn.face_definition(key).is_err())
+        {
+            return Err("snapshot has an impossible copy".into());
+        }
+    }
     // CR 715.3d: only an adventurer card exiled as a resolving Adventure
     // carries its controller's permission to play it.
     for object in s.rules.objects.values() {
@@ -237,7 +255,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
         let definition = txn.physical_definition(entry.source_id()?.card)?;
         let invalid = if entry.kind.is_spell() {
-            entry.source_face != CardFace::Front || entry.source_transforms != 0
+            entry.source_key.is_some() || entry.source_transforms != 0
         } else if definition.transforms() {
             // CR 113.7a, 400.7: the source is the incarnation that existed
             // when the ability was created, with the face it entered with.
@@ -246,9 +264,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)
         } else {
-            entry.source_face != entry.source_id()?.face || entry.source_transforms != 0
+            entry.source_transforms != 0
         };
-        if invalid || definition.face(entry.source_face).is_none() {
+        // CR 113.7a: an ability's saved key names a printed face.
+        if invalid
+            || entry
+                .source_key
+                .is_some_and(|key| txn.face_definition(key).is_err())
+        {
             return Err("snapshot has an impossible ability face".into());
         }
     }

@@ -67,6 +67,7 @@ impl ProjectedAppearance {
             controller: self.controller,
             transforms: 0,
             face_down: false,
+            copy: None,
             characteristics: self.characteristics.clone(),
         }))
     }

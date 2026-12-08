@@ -1081,6 +1081,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntersTapped(_)
             | S::EntersWithCounters(_)
             | S::EntryChoice(_)
+            | S::EntryCopy(_)
             | S::Group(_)
             | S::Modify(_)
             | S::PlayPermission(_)
@@ -1332,6 +1333,7 @@ fn enters_replacement(effect: &ast::StaticEffect) -> bool {
             | ast::StaticEffect::EntersTapped(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)
+            | ast::StaticEffect::EntryCopy(_)
     )
 }
 

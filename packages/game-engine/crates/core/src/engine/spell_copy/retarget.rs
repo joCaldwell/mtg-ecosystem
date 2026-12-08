@@ -42,23 +42,17 @@ pub struct TargetUpdate {
 #[serde(deny_unknown_fields)]
 pub struct StackAbility {
     kind: StackKind,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy_of: Option<PlayerId>,
 }
 
 impl StackAbility {
-    /// CR 113.7a: the kept values key of the face this ability's program
-    /// is read from; `source` is its source's card.
-    fn key(&self, source: CardId) -> copiable_identity::ValuesKey {
-        copiable_identity::ValuesKey::kept(source, self.face)
-    }
-
     fn of(entry: &StackInstance) -> Option<Box<Self>> {
         (!entry.kind.is_spell()).then(|| {
             Box::new(Self {
                 kind: entry.kind.clone(),
-                face: entry.program_face(),
+                key: entry.source_key,
                 copy_of: entry.copy_of,
             })
         })
@@ -81,11 +75,11 @@ impl StackAbility {
                 },
             ) => ability == other && trigger_id == other_id,
             (StackKind::Activated { ability, .. }, StackKind::Activated { ability: other, .. }) => {
-                ability == other && self.kind.grantor_face() == entry.kind.grantor_face()
+                ability == other && self.kind.grantor_key() == entry.kind.grantor_key()
             }
             _ => false,
         };
-        same_kind && self.face == entry.program_face() && self.copy_of == entry.copy_of
+        same_kind && self.key == entry.source_key && self.copy_of == entry.copy_of
     }
 }
 
@@ -575,10 +569,15 @@ fn receipt_program<'a>(
     costs: Option<&[String]>,
 ) -> Result<Option<&'a SpellProgram>, String> {
     let Some(ability) = ability else {
-        let definition = txn.fact_definition(fact.object, fact.transforms, fact.face_down)?;
+        let definition = txn.fact_definition(fact)?;
         return state::spell_program(definition, modes, costs).map(Some);
     };
-    match state::ability_program(txn, &ability.kind, ability.key(fact.object.card), modes) {
+    match state::ability_program(
+        txn,
+        &ability.kind,
+        ability.key.ok_or("retargeted ability has no values key")?,
+        modes,
+    ) {
         Ok(program) => Ok(Some(program)),
         Err(_)
             if txn.entry(id).is_err()

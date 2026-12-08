@@ -23,21 +23,14 @@ impl AnnouncementOrigin {
 #[serde(deny_unknown_fields)]
 pub struct ActivationUse {
     pub source: ObjectId,
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub face: CardFace,
+    /// CR 113.7a: the values the ability was activated from.
+    pub key: copiable_identity::ValuesKey,
     pub ability: u32,
     /// CR 602.5b: the zero-based use this turn of a limited ability.
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
 }
 
-impl ActivationUse {
-    /// CR 113.7a: the kept values key of the face the ability was
-    /// activated from.
-    pub(super) fn key(&self) -> copiable_identity::ValuesKey {
-        copiable_identity::ValuesKey::kept(self.source.card, self.face)
-    }
-}
 fn is_zero_use(n: &u32) -> bool {
     *n == 0
 }
@@ -110,10 +103,15 @@ impl RulesTxn {
     }
 
     /// CR 602.5b: completed activations this turn of one ability of this
-    /// incarnation's face.
+    /// incarnation's values.
     #[inline]
-    fn activation_use_count(&self, source: ObjectId, face: CardFace, ability: u32) -> u32 {
-        activation_use_count(self, source, face, ability)
+    fn activation_use_count(
+        &self,
+        source: ObjectId,
+        key: copiable_identity::ValuesKey,
+        ability: u32,
+    ) -> u32 {
+        activation_use_count(self, source, key, ability)
     }
 
     #[inline]
@@ -370,19 +368,25 @@ fn activation_restriction_allows(
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
         && restriction.each_turn_limit().is_none_or(|limit| {
             // Use rows are keyed by printed index (CR 602.5b).
-            let face = txn.current(source).map_or(source.face, Object::face);
-            ability
-                .printed_index()
-                .is_some_and(|index| txn.activation_use_count(source, face, index) < limit)
+            txn.values_key(source).is_ok_and(|key| {
+                ability
+                    .printed_index()
+                    .is_some_and(|index| txn.activation_use_count(source, key, index) < limit)
+            })
         })
 }
-fn activation_use_count(txn: &RulesTxn, source: ObjectId, face: CardFace, ability: u32) -> u32 {
+fn activation_use_count(
+    txn: &RulesTxn,
+    source: ObjectId,
+    key: copiable_identity::ValuesKey,
+    ability: u32,
+) -> u32 {
     let uses = txn
         .state
         .rules
         .activation_uses
         .iter()
-        .filter(|k| k.source == source && k.face == face && k.ability == ability)
+        .filter(|k| k.source == source && k.key == key && k.ability == ability)
         .count();
     u32::try_from(uses).unwrap_or(u32::MAX)
 }
@@ -398,7 +402,7 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
         if txn.current(key.source)?.zone != Zone::Battlefield
             || !earlier
             || txn
-                .activation_limit(key.key(), key.ability)?
+                .activation_limit(key.key, key.ability)?
                 .is_none_or(|limit| key.nth >= limit)
         {
             return Err("snapshot activation use invariant".into());
@@ -427,19 +431,19 @@ fn record_ability_activated(
     player: PlayerId,
     ability: ability_layers::ActivatedKey,
 ) -> Result<(), String> {
-    // The activated face, fixed as the ability was put on the stack.
+    // The activated values, fixed as the ability was put on the stack.
     let entry = txn.entry(stack_id)?;
-    let face = entry.source_face;
+    let key = entry.program_key()?;
     let from = entry.cast_from;
     if let Some(index) = ability.printed_index()
-        && let Some(limit) = txn.activation_limit(entry.program_key()?, index)?
+        && let Some(limit) = txn.activation_limit(key, index)?
         && txn.current(source).is_ok()
     {
-        let nth = txn.activation_use_count(source, face, index);
+        let nth = txn.activation_use_count(source, key, index);
         if nth >= limit
             || !txn.rules_mut().activation_uses.insert(ActivationUse {
                 source,
-                face,
+                key,
                 ability: index,
                 nth,
             })
@@ -605,7 +609,7 @@ fn announce_ability(
     // CR 113.7a: a granted ability keeps its grantor's face and facts.
     let grantor = match ability.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            face: txn.current(grant.grantor)?.face(),
+            key: txn.values_key(grant.grantor)?,
             facts: txn.object_before(grant.grantor)?,
             handles: txn.capture_trigger_source_handles(grant.grantor)?,
         })),
@@ -655,9 +659,9 @@ fn announce_ability(
             source_handles,
             condition,
         },
-        // CR 602.2a, 113.7a: the activated face, fixed as it is put on
+        // CR 602.2a, 113.7a: the activated values, fixed as it is put on
         // the stack (CR 701.27f).
-        source_face: txn.current(object)?.face(),
+        source_key: Some(txn.values_key(object)?),
         source_transforms: txn.current(object)?.transforms,
         stack_targets: vec![],
         announced_stack_targets: vec![],
@@ -841,9 +845,10 @@ fn validate_activated_entry(
         && txn.current(entry.source_id()?).is_ok()
     {
         let source = entry.source_id()?;
-        let uses = ability.printed_index().map_or(0, |index| {
-            txn.activation_use_count(source, entry.source_face, index)
-        });
+        let key = entry.program_key()?;
+        let uses = ability
+            .printed_index()
+            .map_or(0, |index| txn.activation_use_count(source, key, index));
         // Every paid activation of this ability still on the stack
         // recorded one use; resolved ones may account for the rest.
         let paid_waiting = txn
@@ -855,7 +860,7 @@ fn validate_activated_entry(
                 e.paid.is_some()
                     && e.copy_of.is_none()
                     && e.source == entry.source
-                    && e.source_face == entry.source_face
+                    && e.source_key == entry.source_key
                     && e.kind.activated() == Some(ability)
             })
             .count();
@@ -1146,7 +1151,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         || (announcing_x && !x_spell)
         || entry.death_controller.is_some_and(|p| p.0 >= 4)
         || entry.death_controller.is_some()
-            != matches!(&entry.kind,StackKind::Triggered {ability: ability @ EffectiveTriggerAbility::Intrinsic { .. },..} if triggers::binds_death_controller(&*txn.effective_trigger(entry.source_id()?, entry.source_face, *ability)?))
+            != matches!(&entry.kind,StackKind::Triggered {ability: ability @ EffectiveTriggerAbility::Intrinsic { .. },..} if triggers::binds_death_controller(&*txn.effective_trigger(entry.source_key, *ability)?))
     {
         return Err("snapshot X/death LKI binding invariant".into());
     }

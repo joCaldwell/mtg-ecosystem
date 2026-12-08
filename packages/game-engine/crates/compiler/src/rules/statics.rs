@@ -452,7 +452,8 @@ pub(crate) fn lower_static(
                     }
                     StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
-                    | StaticEffect::ChooseOnEntry { .. } => {
+                    | StaticEffect::ChooseOnEntry { .. }
+                    | StaticEffect::EnterAsCopy { .. } => {
                         return Err(gap("entry-choice:conditional"));
                     }
                     StaticEffect::EntersWithCounters { .. }
@@ -539,7 +540,7 @@ pub(crate) fn lower_static(
         S::KeywordActivationLimit(_) => return Err(gap("keyword-activation-limit")),
         S::Group(_) => return Err(gap("group")),
         S::AsCascade(_) => return Err(gap("as-cascade")),
-        S::EntryCopy(_) => return Err(gap("entry-copy")),
+        S::EntryCopy(x) => ability(Battlefield, entry_copy(x)?),
         S::SkipTime(_) => return Err(gap("skip-time")),
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
@@ -1173,6 +1174,80 @@ fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
         member: None,
         zone,
     }))
+}
+
+/// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]".
+/// Copy exceptions, extra entry instructions and durations are refused by
+/// field until they lower.
+fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
+    let ast::StaticEffectEntryCopy {
+        what,
+        model,
+        optional,
+        changes,
+        entry,
+        entry_exceptions,
+        duration,
+    } = x;
+    if !crate::references::names_source(what) {
+        return Err(gap("entry-copy:source"));
+    }
+    for (present, field) in [
+        (changes.is_some(), "changes"),
+        (entry_exceptions.is_some(), "entryExceptions"),
+        (entry.is_some(), "entry"),
+        (duration.is_some(), "duration"),
+    ] {
+        if present {
+            return Err(gap(&format!("entry-copy:{field}")));
+        }
+    }
+    let ast::StaticEffectEntryCopyModel::Choose(choose) = &**model else {
+        return Err(gap("entry-copy:reference"));
+    };
+    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+    if !you(&choose.who) || optional.as_ref().is_some_and(|o| !you(&o.who)) {
+        return Err(gap("entry-copy:who"));
+    }
+    let mut filter = (*choose.filter).clone();
+    // CR 707.5: the choice is among permanents, as the AST's zone says.
+    if filter
+        .zone
+        .take()
+        .is_some_and(|zone| zone.zone != ast::Zone::Battlefield)
+    {
+        return Err(gap("entry-copy:zone"));
+    }
+    let choices = static_filter(&filter)?;
+    if !admits_no_aura(&choices) {
+        return Err(gap("entry-copy:aura"));
+    }
+    Ok(StaticEffect::EnterAsCopy {
+        choices,
+        optional: optional.is_some(),
+    })
+}
+
+/// CR 303.4f: a permanent that enters as a copy of an Aura chooses what
+/// it enchants as it enters. That question isn't asked after an entry copy
+/// yet, so the choices must require a card type or subtype no Aura has. A
+/// printed Aura's other card type is at most kindred, which carries creature
+/// subtypes (CR 205.3d; Lignify), so a creature subtype alone admits one. A
+/// type-changing effect is not a copiable value (CR 707.2).
+fn admits_no_aura(choices: &Pred) -> bool {
+    let not_enchantment = |kind: &CardKind| *kind != CardKind::Enchantment;
+    choices.0.iter().any(|atom| match atom {
+        kir::Atom::Type { kind } => not_enchantment(kind),
+        kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(not_enchantment),
+        kir::Atom::NotType { kind } => !not_enchantment(kind),
+        kir::Atom::Subtype { subtype } => kir::subtype_card_type(subtype)
+            .is_some_and(|kind| not_enchantment(&kind) && kind != CardKind::Creature),
+        kir::Atom::NotSubtype { subtype } => subtype == "Aura",
+        kir::Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(admits_no_aura)
+        }
+        _ => false,
+    })
 }
 
 fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {

@@ -157,7 +157,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
     assert_eq!(game.state.rules.stack.len(), 2);
     assert!(game.state.rules.stack.iter().all(|entry| {
         entry.source == Some(captive)
-            && entry.source_face == CardFace::Front
+            && entry.program_face() == CardFace::Front
             && entry.source_transforms == 0
     }));
     while game.state.rules.stack.len() == 2 {

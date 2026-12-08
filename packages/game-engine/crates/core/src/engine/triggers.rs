@@ -26,9 +26,10 @@ pub fn is_zero(value: &u64) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTrigger {
-    /// CR 113.7a, 712.18: the face whose ability triggered.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub source_face: CardFace,
+    /// CR 113.7a, 712.18: the values whose ability triggered; `None` for a
+    /// sourceless trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_key: Option<copiable_identity::ValuesKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,7 +62,7 @@ impl PendingTrigger {
         TriggerInstance {
             ability: self.ability,
             source: self.source,
-            face: self.source_face,
+            key: self.source_key,
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness: &self.witness,
@@ -73,12 +74,10 @@ impl PendingTrigger {
             .ok_or_else(|| "this trigger has no object source".into())
     }
 
-    /// CR 113.7a: the kept values key of the face whose ability triggered.
+    /// CR 113.7a: the values whose ability triggered.
     pub(in crate::engine) fn source_key(&self) -> Result<copiable_identity::ValuesKey, String> {
-        Ok(copiable_identity::ValuesKey::kept(
-            self.source_id()?.card,
-            self.source_face,
-        ))
+        self.source_key
+            .ok_or_else(|| "this trigger has no object source".into())
     }
 
     /// CR 733.1: whether this trigger came from one of these members'
@@ -96,8 +95,7 @@ impl TriggerInstance<'_> {
         let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. })
             || self.witness.shared_counter_change().is_some()
         {
-            let source = self.source.ok_or("trigger witness has no source")?;
-            Some(txn.effective_trigger(source, self.face, self.ability)?)
+            Some(txn.effective_trigger(self.key, self.ability)?)
         } else {
             None
         };
@@ -175,7 +173,7 @@ enum TriggerSubject {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct TriggerMember<'a> {
     source: Option<ObjectId>,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     event: &'a TriggerOccurrenceId,
     history_member: Option<u32>,
@@ -203,7 +201,7 @@ struct TriggerOccurrences<'a> {
     committed: BTreeSet<CommittedTrigger<'a>>,
     movements: BTreeSet<(
         ObjectId,
-        CardFace,
+        Option<copiable_identity::ValuesKey>,
         EffectiveTriggerAbility,
         ObjectId,
         TriggerMovement,
@@ -238,8 +236,7 @@ impl<'a> TriggerOccurrences<'a> {
 #[serde(deny_unknown_fields)]
 pub struct TriggerUse {
     pub source: ObjectId,
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub face: CardFace,
+    pub key: copiable_identity::ValuesKey,
     pub ability: u32,
 }
 testkit_fields! {
@@ -359,6 +356,23 @@ pub(crate) fn mana_origin(object: ObjectId) -> mtg_contracts::ManaOrigin {
         card: object.card.0,
         incarnation: object.incarnation,
         face: object.face,
+    }
+}
+
+impl RulesTxn {
+    /// CR 603.7e, 608.2h: a mana producer as it is, or as it last existed
+    /// while its trigger mana is still in a pool.
+    #[inline]
+    pub(crate) fn mana_producer_facts(&self, source: ObjectId) -> Result<ObjectBefore, String> {
+        mana_producer_facts(self, source)
+    }
+}
+
+fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore, String> {
+    let ledger = &txn.state.rules.mana_origin_facts;
+    match ledger.binary_search_by_key(&source, |fact| fact.object) {
+        Ok(at) => Ok(ledger[at].clone()),
+        Err(_) => txn.object_before(source),
     }
 }
 
@@ -1951,8 +1965,7 @@ pub enum EffectiveTriggerAbility {
     /// triggered (CR 113.7a, 712.18).
     Granted {
         grant: ability_layers::GrantKey,
-        #[serde(default, skip_serializing_if = "CardFace::is_front")]
-        face: CardFace,
+        key: copiable_identity::ValuesKey,
     },
     /// CR 113.10, 611.2a: a cast trigger a resolved effect grants to the
     /// spell (`ResolvedEffectKind::SpellRule`). Its ability is the one
@@ -1977,9 +1990,7 @@ impl EffectiveTriggerAbility {
     /// CR 113.7a: a granted trigger's kept grantor values key.
     pub(in crate::engine) fn grantor_key(self) -> Option<copiable_identity::ValuesKey> {
         match self {
-            Self::Granted { grant, face } => {
-                Some(copiable_identity::ValuesKey::kept(grant.grantor.card, face))
-            }
+            Self::Granted { key, .. } => Some(key),
             _ => None,
         }
     }

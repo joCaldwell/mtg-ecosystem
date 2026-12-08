@@ -228,6 +228,17 @@ impl RulesTxn {
         entry_count(self, entrant, set)
     }
 
+    /// CR 707.5, 614.12: the permanents matching `filter` on the
+    /// battlefield before `entrant` enters, which it may enter as a copy of.
+    #[inline]
+    pub(in crate::engine) fn entry_candidates(
+        &self,
+        entrant: &Object,
+        filter: &Pred,
+    ) -> Result<Vec<ObjectId>, String> {
+        entry_candidates(self, entrant, filter)
+    }
+
     /// CR 614.12, 102.3: an entry condition's battlefield count or the
     /// number of the entering controller's opponents.
     #[inline]
@@ -1069,6 +1080,24 @@ fn entry_count(txn: &RulesTxn, entrant: &Object, set: &SetExpr) -> Result<usize,
         }
     }
     Ok(count)
+}
+
+fn entry_candidates(
+    txn: &RulesTxn,
+    entrant: &Object,
+    filter: &Pred,
+) -> Result<Vec<ObjectId>, String> {
+    let mut candidates = vec![];
+    for target in txn
+        .battlefield_static_sources(None)
+        .filter(|target| target.id.card != entrant.id.card)
+    {
+        let characteristics = txn.structural_characteristics(target.id)?;
+        if txn.static_predicate(filter, entrant, target, &characteristics, target.controller) {
+            candidates.push(target.id);
+        }
+    }
+    Ok(candidates)
 }
 
 fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Quantity, String> {

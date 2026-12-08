@@ -169,10 +169,10 @@ fn collect_trigger_witness_staged(
                     .then(|| match ability {
                         EffectiveTriggerAbility::Intrinsic { index } => Ok(TriggerUse {
                             source: object.id,
-                            face: object.face(),
+                            key: txn.values_key(object.id)?,
                             ability: index,
                         }),
-                        _ => Err("trigger limit outside a printed ability"),
+                        _ => Err("trigger limit outside a printed ability".to_string()),
                     })
                     .transpose()?;
                 if matches
@@ -357,10 +357,7 @@ fn collect_trigger_witness_staged(
                                 &TriggerInstance {
                                     ability,
                                     source: Some(object.id),
-                                    face: face_after(
-                                        source_facts.object.face,
-                                        source_facts.transforms,
-                                    ),
+                                    key: observers.fact_key(&source_facts)?,
                                     controller: you,
                                     source_facts: Some(&source_facts),
                                     witness: &matched_witness,
