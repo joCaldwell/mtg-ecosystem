@@ -2428,6 +2428,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            // CR 607.2d: a source's entry choice is read only by its
+            // static (`kir::statics`).
+            Change::SetColors {
+                colors: ColorsValue::SourceChosen {},
+            } => scope("source-chosen colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
                     return kind("empty type change");

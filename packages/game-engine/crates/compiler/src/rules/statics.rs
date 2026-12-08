@@ -2592,17 +2592,25 @@ fn modify(
             }
             M::Colors(m) => {
                 plain!(m);
-                let ast::StaticModifierColorsColors::Array(colors) = &*m.colors else {
-                    return Err(gap("modifier:chosen-color"));
-                };
                 if m.operation != ast::TypeChangeChosenSubtypeOperation::Set {
                     return Err(gap("modifier:color-operation"));
                 }
-                Change::SetColors {
-                    colors: kir::ColorsValue::Listed {
+                let colors = match &*m.colors {
+                    ast::StaticModifierColorsColors::Array(colors) => kir::ColorsValue::Listed {
                         colors: colors.iter().map(color).collect(),
                     },
-                }
+                    // CR 607.2d: "the chosen color" is the source's linked
+                    // entry choice; the checker requires that choice.
+                    ast::StaticModifierColorsColors::Choice(choice)
+                        if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
+                    {
+                        kir::ColorsValue::SourceChosen {}
+                    }
+                    ast::StaticModifierColorsColors::Choice(_) => {
+                        return Err(gap("modifier:chosen-color:which"));
+                    }
+                };
+                Change::SetColors { colors }
             }
             M::Types(m) if every_creature_type(&m.change) => {
                 plain!(m);

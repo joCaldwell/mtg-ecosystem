@@ -211,6 +211,8 @@ impl Walk<'_, '_> {
                 Change::SetColors { colors } => match colors {
                     ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
                     ColorsValue::Chosen { .. } => true,
+                    // A source's entry choice is read only by a static.
+                    ColorsValue::SourceChosen {} => false,
                 },
                 Change::AddKeywords { keywords } => {
                     grants = true;
