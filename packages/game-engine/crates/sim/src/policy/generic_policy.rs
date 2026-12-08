@@ -1372,6 +1372,7 @@ impl Strategy<'_> {
                                 match super::mana_policy::active_production(
                                     v,
                                     o.controller,
+                                    Some(o),
                                     &a.production,
                                 ) {
                                     mtg_contracts::ManaProduction::Fixed { symbols } => {

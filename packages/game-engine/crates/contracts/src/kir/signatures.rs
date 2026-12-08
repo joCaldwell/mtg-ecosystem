@@ -119,9 +119,10 @@ impl OperandClass {
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
             SetExpr::EventMembers { .. } => Some(Self::EventObject),
-            SetExpr::Result { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => {
-                Some(Self::StepResult)
-            }
+            SetExpr::Result { .. }
+            | SetExpr::LiveResult { .. }
+            | SetExpr::Captured {}
+            | SetExpr::LinkedExile {} => Some(Self::StepResult),
             SetExpr::Revealed { .. } => Some(Self::Bound),
             // Each part is classified on its own (`sets`).
             SetExpr::Union { .. } => None,

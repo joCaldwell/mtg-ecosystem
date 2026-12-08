@@ -181,6 +181,7 @@ impl Walk<'_, '_> {
                     SetExpr::Matching { .. }
                     | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
+                    | SetExpr::LinkedExile {}
                     | SetExpr::EventMembers { .. }
                     | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,

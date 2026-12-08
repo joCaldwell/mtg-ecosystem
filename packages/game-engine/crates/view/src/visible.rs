@@ -273,6 +273,8 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub faces: Option<VisibleFaces>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 607.2a: the permanent whose linked ability exiled this face-up
+    /// card. Face-down and unidentified rows never carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_by: Option<H>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

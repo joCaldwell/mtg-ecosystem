@@ -124,6 +124,12 @@ fn began_since(turn: &TurnState, from: Option<(usize, TurnStep)>, step: TurnStep
         })
 }
 
+impl ResolutionTrigger {
+    pub(super) fn source(&self) -> ObjectId {
+        self.source
+    }
+}
+
 impl CreatorProgram {
     fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
         match entry.kind {

@@ -82,6 +82,24 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         return Err(step("exile", "from"));
     }
     uncounted(cx)?;
+    // CR 608.2c-d: cards of your hand chosen as the step resolves; only a
+    // linked producer's exile is admitted (CR 607.2a).
+    if let Ok(Some(chosen)) = crate::operands::chosen_cards(what)
+        && chosen.from == kir::SelectionZone::Hand
+    {
+        return Ok(cx.act(Verb::Search {
+            player: PlayerExpr::you(cx.context),
+            search: kir::SearchSpec {
+                group: None,
+                filter: chosen.filter,
+                maximum: Amount::fixed(i64::from(chosen.count)),
+                to: Destination::Exile,
+                reveal: false,
+                from: kir::SelectionZone::Hand,
+                optional: chosen.up_to || optional.is_some(),
+            },
+        }));
+    }
     let movement = exile_object(cx, what)?;
     Ok(match optional {
         None => movement,

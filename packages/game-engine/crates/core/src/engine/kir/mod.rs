@@ -241,7 +241,7 @@ fn execute_kernel(
             let entry = txn.entry(frame.stack_id)?;
             let player = entry.controller;
             let source = entry.source_id()?;
-            let units = txn.mana_production_units(player, &production, None, |count| {
+            let units = txn.mana_production_units(player, None, &production, None, |count| {
                 txn.kernel_amount(&frame, count)
             })?;
             let cause = txn.instruction_cause(&frame, source_block)?;
