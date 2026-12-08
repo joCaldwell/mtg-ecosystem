@@ -16,10 +16,9 @@ mod projection;
 mod statics;
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, Cmp, CombatProhibitionScope, CombatRequirement, Cond,
-    Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope,
-    SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, SubtypeOp, Until, Verb,
-    ZoneExpr,
+    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
+    Cond, Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
+    Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
 use std::borrow::Cow;
 

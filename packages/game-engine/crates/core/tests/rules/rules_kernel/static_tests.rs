@@ -2,7 +2,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Atom, Change, Cmp, CombatRequirement, Cond, Pred, Scope, SpellCostChange, StaticRule, ZoneExpr,
+    Atom, Change, ChangeOp, Cmp, CombatRequirement, Cond, Pred, Scope, SpellCostChange, StaticRule,
+    ZoneExpr,
 };
 
 fn board(abilities: Vec<(&str, StaticEffect)>) -> Board {
@@ -59,7 +60,8 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
                 StaticEffect::continuous(
                     creatures(),
                     vec![
-                        Change::SetColors {
+                        Change::Colors {
+                            op: ChangeOp::Set,
                             colors: mtg_contracts::kir::ColorsValue::Listed {
                                 colors: vec![Color::R],
                             },
@@ -76,7 +78,8 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
                 StaticEffect::continuous(
                     creatures(),
                     vec![
-                        Change::SetColors {
+                        Change::Colors {
+                            op: ChangeOp::Set,
                             colors: mtg_contracts::kir::ColorsValue::Listed {
                                 colors: vec![Color::U],
                             },

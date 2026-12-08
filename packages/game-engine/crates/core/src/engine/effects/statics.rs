@@ -1439,7 +1439,7 @@ fn has_uncounterable_static(
     let object = txn.current(target)?;
     let definition = txn.copiable_definition(target)?;
     // CR 611.3a: the spell's values on the stack.
-    let characteristics = txn.structural_characteristics(target)?;
+    let characteristics = txn.color_layer(target)?;
     Ok(txn
         .spell_static_rules(object, definition)?
         .any(|(source, rule)| {
@@ -1470,7 +1470,7 @@ fn static_cost_changes(
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
     // CR 601.2f, 601.3e: the spell's values as it is cast.
-    let characteristics = &*txn.proposal_types(&object, &definition.characteristics)?;
+    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (source, rule) in txn.spell_static_rules(&object, definition)? {
@@ -1525,7 +1525,7 @@ fn has_flash_permission(
     // CR 708.4: a face-down cast reads the face-down spell's values, its
     // statics included.
     let definition = txn.proposal_definition(object.id, face_down)?;
-    let characteristics = &*txn.proposal_types(&object, &definition.characteristics)?;
+    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
     Ok(txn
         .spell_static_rules(&object, definition)?
         .any(|(source, rule)| {

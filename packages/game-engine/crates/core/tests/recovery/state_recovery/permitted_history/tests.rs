@@ -104,6 +104,7 @@ fn rich_fixture() -> PermittedView {
         cast_complete: true,
         spell_copy: false,
         flashback: false,
+        cant_be_countered: false,
         targets: vec![target],
     }];
     v

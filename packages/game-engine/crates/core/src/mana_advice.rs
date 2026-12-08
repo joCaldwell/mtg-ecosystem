@@ -2,7 +2,7 @@
 //! hidden hands, library order, receipts or query recovery data are consulted.
 use crate::query;
 use mtg_contracts::kir::{
-    Amount, Atom, Change, Layer, PlayerAction, Pred, Ref, Scope, SetExpr, SubtypeFamily, SubtypeOp,
+    Amount, Atom, Change, ChangeOp, Layer, PlayerAction, Pred, Ref, Scope, SetExpr, SubtypeFamily,
     ZoneExpr,
 };
 use mtg_contracts::mana_spend::spend;
@@ -831,7 +831,7 @@ fn possible_ability_loss<'a>(
                     matches!(
                         c,
                         Change::Subtypes {
-                            op: SubtypeOp::Set,
+                            op: ChangeOp::Set,
                             family: SubtypeFamily::Land,
                             ..
                         }

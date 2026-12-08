@@ -2440,13 +2440,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::Listed { .. },
+                ..
             }
             | Change::AllCreatureTypes => Ok(()),
             // CR 608.2d: colors an enclosing decided choice named.
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::Chosen { var },
+                ..
             } => {
                 self.bound_reads.insert(*var);
                 if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
@@ -2456,8 +2458,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             // CR 607.2d: a source's entry choice is read only by its
             // static (`kir::statics`).
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::SourceChosen {},
+                ..
             } => scope("source-chosen colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
@@ -4670,7 +4673,7 @@ fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
 fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
     matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
         change,
-        Change::SetColors { colors: ColorsValue::Chosen { var: read } } if *read == var
+        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. } if *read == var
     )))
 }
 

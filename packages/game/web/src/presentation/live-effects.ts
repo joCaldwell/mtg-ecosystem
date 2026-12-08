@@ -193,10 +193,12 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
       const casts = who === names.viewer ? 'you cast' : `${names.player(who)} casts`;
       const zone = castZone(effect.from, who, names);
       const said = { players: [who], affects: names.player(who) };
-      if (!effect.next) return { text: `Spells ${casts}${zone} gain an ability from ${source}`, ...said };
+      const gives = (one: boolean) => effect.gives.gift === 'cant_be_countered' ? "can't be countered"
+        : `${one ? 'gains' : 'gain'} an ability from ${source}`;
+      if (!effect.next) return { text: `Spells ${casts}${zone} ${gives(false)}`, ...said };
       const noun = nounPhrase(effect.spells ?? [], 'spell', names, effect.origin.controller);
       if (noun === null) return { text: fallback('Rule', source), ...said };
-      return { text: `The next ${noun} ${casts}${zone} gains an ability from ${source}`, ...said };
+      return { text: `The next ${noun} ${casts}${zone} ${gives(true)}`, ...said };
     }
     case 'play_permission': {
       const text = playPermission(effect, names);
@@ -383,7 +385,10 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     case 'remove_all_abilities':
       // Abilities this same effect grants stay (CR 613.1f).
       return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'other ' : ''}abilities`;
-    case 'set_colors':
+    case 'colors':
+      if (change.op === 'add') {
+        return change.colors.length && !change.colors.includes('C') ? `${verb('is', 'are')} also ${list(change.colors.map(color))}` : null;
+      }
       return change.colors.length === 0 || (change.colors.length === 1 && change.colors[0] === 'C') ? `${verb('becomes', 'become')} colorless`
         : change.colors.includes('C') ? null : `${verb('becomes', 'become')} ${list(change.colors.map(color))}`;
     case 'add_types':

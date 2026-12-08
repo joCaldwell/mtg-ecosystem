@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Cond as KirCond, CondSite, check_cond};
+use mtg_contracts::kir::{Cond as KirCond, CondSite, SpellRuleGift, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -498,17 +498,16 @@ fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Result<Frame
     Ok(match domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => Frame::PlayerTargets { cast },
         TargetDomain::Stack { .. } => Frame::StackTargets { cast },
+        // CR 602.2b, 601.2c: a spell or permanent is chosen as a spell's is.
         TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::BattlefieldPermanent
         | TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard
-        | TargetDomain::OwnGraveyardCreatureCard => Frame::Targets { cast },
+        | TargetDomain::OwnGraveyardCreatureCard
+        | TargetDomain::StackOrBattlefield => Frame::Targets { cast },
         TargetDomain::AnyDamageTarget
         | TargetDomain::PlayerOrPlaneswalker
         | TargetDomain::PlayerGraveyardCards { .. } => Frame::EntityTargets { cast },
-        TargetDomain::StackOrBattlefield => {
-            return Err("mixed target outside spell or trigger".into());
-        }
     })
 }
 fn loyalty_after_cost(
@@ -908,6 +907,7 @@ fn validate_activated_entry(
                         | TargetDomain::GraveyardCard { .. }
                         | TargetDomain::OwnGraveyardCard
                         | TargetDomain::OwnGraveyardCreatureCard
+                        | TargetDomain::StackOrBattlefield
                 )
             }))
         || (!entry.player_targets.is_empty()
@@ -915,10 +915,12 @@ fn validate_activated_entry(
                 || !matches!(entry.player_targets.as_slice(), [p] if p.0 < 4)))
         || (entry.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
         || (!entry.stack_targets.is_empty()
-            && program
-                .targets
-                .first()
-                .is_none_or(|t| !matches!(t.domain, TargetDomain::Stack { .. })))
+            && program.targets.first().is_none_or(|t| {
+                !matches!(
+                    t.domain,
+                    TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                )
+            }))
         || entry.total_cost != expected
         || entry.cast_from
             != match activated.functioning_zone {
@@ -1216,7 +1218,13 @@ fn spell_cannot_be_countered(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
     if !entry.kind.is_spell() {
         return Ok(false);
     }
+    // CR 611.2f: a "next spell" rule spent by this spell.
     Ok(entry.mana_uncounterable
+        || txn.state.rules.effects.iter().any(|e| {
+            matches!(&e.kind, ResolvedEffectKind::SpellRule { gives, spent_by, .. }
+                if *spent_by == Some(entry.id)
+                    && matches!(**gives, SpellRuleGift::CantBeCountered))
+        })
         || txn.has_uncounterable_static(entry.source_id()?, entry.controller)?)
 }
 
