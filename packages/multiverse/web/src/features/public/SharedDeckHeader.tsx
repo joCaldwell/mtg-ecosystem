@@ -5,13 +5,13 @@
 
 import { Fragment, useState, lazy, Suspense } from "react";
 import type { PublicDeckState } from "../../api/client.ts";
-import { href, signInHref } from "../../app/routes.ts";
+import { href, requestSignIn } from "../../app/routes.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { useSession } from "../../app/Session.tsx";
 import { bracketLabel } from "../../domain/power.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { CardRef, ColorIdentity, DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, Chip, Icon, Toolbar, useToast } from "../../ui/index.ts";
+import { Button, Chip, Icon, Toolbar, useToast } from "../../ui/index.ts";
 const CompareSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.CompareSharedDialog })));
 const ExportSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.ExportSharedDialog })));
 const ForkSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.ForkSharedDialog })));
@@ -82,7 +82,7 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
         {/* One glass bar over the art, as on the owner's deck; short labels fit a phone. */}
         <Toolbar label="Deck actions" className={styles.actions}>
           {signedIn ? <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Fork</Button>
-            : offerSignIn && <ButtonLink size={size} variant="primary" href={signInHref(href({ page: "shared", slug: deck.slug }))}>Sign in to fork</ButtonLink>}
+            : offerSignIn && <Button size={size} variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to fork this deck")}>Sign in to fork</Button>}
           {signedIn && <Button size={size} variant="ghost" onClick={() => setOpen("compare")}>Compare</Button>}
           <Button size={size} variant="ghost" onClick={() => setOpen("export")}>Export</Button>
           <Button size={size} variant="ghost" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>

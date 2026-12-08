@@ -57,7 +57,7 @@ test("MCP protocol eras negotiate identical tools, read-only contact stays visib
   const reader = await connect(ro.token, false);
   try {
     assert.equal((await reader.callTool({ name: "start_session", arguments: {} })).isError, undefined);
-    assert.equal(uiPreferences(db, OWNER).has_agent_activity, false);
+    assert.deepEqual([uiPreferences(db, OWNER).has_agent, uiPreferences(db, OWNER).has_agent_activity], [true, false]);
     const conns = await (await fetch(`${base}/api/agents`)).json() as ReturnType<typeof agentConnections>;
     assert.ok(conns.find(c => c.label === "read-only audit")?.last_used_at);
     assert.ok(!JSON.stringify(conns).includes(ro.token));

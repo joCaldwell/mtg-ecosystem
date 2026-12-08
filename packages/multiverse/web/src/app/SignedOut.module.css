@@ -1,0 +1,36 @@
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  min-height: 100dvh;
+}
+/* Wide, the page scrolls inside main; narrow, Page grows and the window scrolls. */
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.nav button {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: var(--h-lg);
+  padding: var(--s-3) var(--s-4);
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.nav button:hover { background: var(--hover); color: var(--text); }
+.foot { margin-block-start: auto; padding: var(--s-5); }
+.foot > button { inline-size: 100%; }
+
+/* Narrow screens: the rail becomes one bar, the brand and Sign in. */
+@media (max-width: 1099px) {
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .side { flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--sidebar-line); }
+  .nav { display: none; }
+  .foot { margin-block-start: 0; margin-inline-start: auto; padding: var(--s-2) var(--s-5); }
+  .foot > button { inline-size: auto; }
+}
+@media (max-width: 719px) {
+  .foot > button { min-height: var(--tap); }
+}

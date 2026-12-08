@@ -101,8 +101,9 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
   const shown = part === "slots" ? rows.slice(0, 2) : part === "rest" ? rows.slice(2) : rows;
   return (
     <div className={styles.form}>
-      <KeyValue items={shown} className={styles.kv} />
+      {/* The board comes first: moving a card to the command zone is the edit a new deck needs. */}
       {part !== "slots" && (showBoard || showQuantity) && place}
+      <KeyValue items={shown} className={styles.kv} />
     </div>
   );
 }

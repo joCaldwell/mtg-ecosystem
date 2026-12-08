@@ -21,7 +21,7 @@ function parts(entry: Entry) {
   }
   const { edit } = entry;
   return {
-    chip: edit.kind === "profile" ? "Profile edit" : "Brief edit",
+    chip: edit.kind === "profile" ? "About you edit" : "Brief edit",
     where: edit.deck_name ?? "Your profile",
     author: edit.author_display ?? edit.author,
     title: editTitle(edit),

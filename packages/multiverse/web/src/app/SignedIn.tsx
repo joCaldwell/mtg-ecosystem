@@ -13,7 +13,6 @@ const chunks = {
   inbox: () => import("../features/inbox/index.ts"),
   memories: () => import("../features/memories/index.ts"),
   activity: () => import("../features/activity/index.ts"),
-  profile: () => import("../features/profile/index.ts"),
   phone: () => import("../features/phone/index.ts"),
   playtest: () => import("../features/playtest/index.ts"),
   settings: () => import("../features/settings/index.ts"),
@@ -28,7 +27,6 @@ const DecksPage = lazy(() => chunks.decks().then(m => ({ default: m.DecksPage })
 const InboxPage = lazy(() => chunks.inbox().then(m => ({ default: m.InboxPage })));
 const MemoriesPage = lazy(() => chunks.memories().then(m => ({ default: m.MemoriesPage })));
 const ActivityPage = lazy(() => chunks.activity().then(m => ({ default: m.ActivityPage })));
-const ProfilePage = lazy(() => chunks.profile().then(m => ({ default: m.ProfilePage })));
 const PhoneApp = lazy(() => chunks.phone().then(m => ({ default: m.PhoneApp })));
 const PlaytestPage = lazy(() => chunks.playtest().then(m => ({ default: m.PlaytestPage })));
 const SettingsPage = lazy(() => chunks.settings().then(m => ({ default: m.SettingsPage })));
@@ -44,7 +42,7 @@ const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveG
 // screen's code with it rather than after the shell renders.
 const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
   home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks",
-  inbox: "inbox", memories: "memories", profile: "profile", activity: "activity", settings: "settings", design: "styleguide",
+  inbox: "inbox", memories: "memories", activity: "activity", settings: "settings", design: "styleguide",
 };
 if (typeof location !== "undefined") {
   const first = matchMedia(PHONE_QUERY).matches ? "phone" : FIRST_SCREEN[parseRoute(location.pathname, location.search).page];
@@ -65,7 +63,6 @@ function screen(route: Route): ReactNode {
     case "deck":
       return <DeckPage deckId={route.deckId} review={route.review} key={route.deckId} />;
     case "decks":
-    case "signin":
     case "privacy":
     case "terms":
       return <DecksPage />;
@@ -73,8 +70,6 @@ function screen(route: Route): ReactNode {
       return <InboxPage entryKey={route.entry} />;
     case "memories":
       return <MemoriesPage />;
-    case "profile":
-      return <ProfilePage />;
     case "activity":
       return <ActivityPage />;
     case "settings":

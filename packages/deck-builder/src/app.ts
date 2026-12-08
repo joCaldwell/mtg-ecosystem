@@ -230,6 +230,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
     const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category });
     if (body.category !== undefined) setDeckCategory(db, actor, id, body.category);
+    // A deck started from its commander: one act, so a failed add leaves no deck.
+    if (body.commander != null) applyChanges(db, actor, id, [{ action: "add", oracle_id: String(body.commander), role: "commander" }], { kind: "edit" });
     return { state: state(actor, id) };
   }));
   route("GET", /^\/api\/decks\/(\d+)$/, (actor, [id]) => ({ state: state(actor, num(id)) }));
@@ -789,7 +791,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         logging.actor(sessionActor);
         const providers = [process.env.DISCORD_CLIENT_ID && process.env.DISCORD_CLIENT_SECRET ? "discord" : null, process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET ? "google" : null].filter(Boolean);
         if (mode === "hosted" && !sessionActor) rateLimit("unauthenticated",clientIp(req));
-        return json(200,{mode,providers,backdrop:visitBackdrop(db),legal:auth?.legal ?? null,invites_required:auth?.invitesRequired ?? true,
+        return json(200,{mode,providers,backdrop:visitBackdrop(db),legal:auth?.legal ?? null,invites_required:auth?.invitesRequired ?? true,claim_open:!sessionActor && !!auth?.claimsEnabled && !!db.prepare("SELECT 1 FROM users WHERE id=1 AND auth_id IS NULL").get(),
           user:sessionActor ? accountInfo(db,sessionActor) : null,
           ...(mode === "hosted" && sessionActor ? { ui_request_budget: { count: LIMITS.ui.count, window_ms: LIMITS.ui.window } } : {}),
         });
@@ -822,7 +824,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (url.pathname.startsWith("/api/") && !actor && !anonymous) return json(401, { error: "Sign in is required" });
 
       if (mode === "hosted" && req.method === "GET" && url.pathname === "/consent") {
-        if (!actor) { res.writeHead(302,{Location:`/signin${url.search}`});return void res.end(); }
+        if (!actor) { res.writeHead(302,{Location:`/${url.search}`});return void res.end(); }
         if (!auth) return json(503,{error:"Authentication is not configured"});
         const client = await auth.consentIdentity(url.search.slice(1));
         const index = join(opts.webDist ?? WEB_DIST,"index.html");

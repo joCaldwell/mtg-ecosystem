@@ -1,0 +1,5 @@
+.providers { display: grid; gap: var(--s-3); }
+.providers > button { inline-size: 100%; }
+/* Inline sentence links keep natural wrapping, not control heights. */
+.legal { line-height: var(--leading); }
+.legal a { text-decoration: underline; text-underline-offset: var(--s-1); }

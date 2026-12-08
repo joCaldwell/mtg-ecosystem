@@ -4,7 +4,8 @@
 
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, type DeckCategory } from "../../api/client.ts";
-import { href } from "../../app/routes.ts";
+import { href, navigate } from "../../app/routes.ts";
+import { canLeadDeck } from "../../domain/commander.ts";
 import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { bracketLabel } from "../../domain/power.ts";
 import { formatPrice } from "../../domain/price.ts";
@@ -49,6 +50,8 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
   const count = computed.card_count;
   const hasError = checks.some((c) => c.severity === "error");
   const commanders = cards.filter((c) => c.role === "commander" && !c.maybe);
+  // Cards already in the deck that could lead it, from exact card data.
+  const candidates = commanders.length ? [] : cards.filter((c) => !c.maybe && c.role === "card" && c.can_be_commander && canLeadDeck(c));
 
   function setCategory(category: DeckCategory) {
     void run(() => api.setDeckCategory(deck.id, category));
@@ -77,6 +80,8 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
     ...(!readOnly ? [{ id: "import", label: "Import", icon: "import" as const, onSelect: () => ui.openDialog("import") }] : []),
     { id: "export", label: "Export", icon: "export", onSelect: () => ui.openDialog("export") },
     { id: "slots", label: "Edit slots and tags", icon: "tag", disabled: readOnly, onSelect: () => ui.openDialog("slots") },
+    // One of the two places agents are offered (the other is Settings ▸ Connections).
+    { id: "agent", label: "Work with an AI agent", icon: "link", separated: true, onSelect: () => navigate({ page: "settings" }, { hash: "connections" }) },
     { id: "delete", label: "Delete deck", icon: "trash", separated: true, disabled: readOnly, tone: "cut", onSelect: () => ui.openDialog("delete") },
   ];
 
@@ -130,9 +135,13 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
             {/* Set apart from the cost beside it, which uses the same symbols. */}
             <span className={styles.identity}><span className={styles.identityLabel} aria-hidden="true">Identity</span><ColorIdentity colors={deck.color_identity} /></span>
           </>
-        ) : (
+        ) : candidates.length > 0 && !readOnly ? (
+          <Menu label="Choose commander" ariaLabel="Choose this deck's commander" items={candidates.map((c): MenuItem => ({
+            id: c.oracle_id, label: c.name, onSelect: () => void run(() => api.updateCard(deck.id, c.oracle_id, { role: "commander" })),
+          }))} />
+        ) : count > 0 ? (
           <Text tone="warn">No commander yet</Text>
-        )}
+        ) : null}
         {deck.parent && (
           <span>
             fork of <a className={styles.link} href={href({ page: "deck", deckId: deck.parent.id })}>{deck.parent.name}</a>
@@ -150,10 +159,11 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
             est. {formatPrice(computed.cost.cents, computed.cost.currency)} · {computed.cost.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · {computed.cost.as_of.slice(0, 10)}
           </Text>
         )}
-        <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>
+        {/* A deck with no cards has nothing to assess or check yet. */}
+        {(count > 0 || state.power.assessment || state.power.target) && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>
           Power: {state.power.assessment ? `${bracketLabel(state.power.assessment.mapping)}${state.power.assessment.stale ? " · needs review" : ""}` : "not assessed"}
           {state.power.target ? ` · target ${bracketLabel(state.power.target.mapping)}` : ""}
-        </button>
+        </button>}
       </Row>
       <div className={styles.stats}>
         {!compact && <DeckStat
@@ -164,7 +174,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
         >
           / 100 cards
         </DeckStat>}
-        {!compact && <DeckStat
+        {!compact && count > 0 && <DeckStat
           figure={checks.length || <Icon name="check" size={12} />}
           tone={hasError ? "cut" : checks.length ? "warn" : "add"}
           title="Open the checks"
