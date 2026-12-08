@@ -974,10 +974,9 @@ fn frame_context(
             // CR 113.7a, 608.2h: a source that left to pay the cost is
             // described as its paid receipt kept it.
             let kept = match activation.paid_source() {
-                Some(before) if txn.current(activation.source).is_err() => Some(
-                    txn.fact_definition(before)
-                        .ok()?,
-                ),
+                Some(before) if txn.current(activation.source).is_err() => {
+                    Some(txn.fact_definition(before).ok()?)
+                }
                 _ => None,
             };
             return txn

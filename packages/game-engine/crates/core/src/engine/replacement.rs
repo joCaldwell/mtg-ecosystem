@@ -27,7 +27,9 @@ use mtg_contracts::kir::{
 };
 mod movement;
 pub use movement::MoveOffer;
-pub(super) use movement::{copy_enters_tapped, paid_move_destination, settle_move, settle_token_entry};
+pub(super) use movement::{
+    copy_enters_tapped, paid_move_destination, settle_move, settle_token_entry,
+};
 
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
@@ -1063,9 +1065,10 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 }
                 (ReplacementChoice::Entry { .. }, ReplacementAnswer::Entry { .. }) => true,
                 // CR 707.5: an original that left is asked about again.
-                (ReplacementChoice::EntryCopy { .. }, ReplacementAnswer::EntryCopy { original }) => {
-                    original.is_none_or(|object| txn.current(object).is_ok())
-                }
+                (
+                    ReplacementChoice::EntryCopy { .. },
+                    ReplacementAnswer::EntryCopy { original },
+                ) => original.is_none_or(|object| txn.current(object).is_ok()),
                 (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => {
                     txn.current(request.holder).is_ok()
                 }

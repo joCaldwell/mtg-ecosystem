@@ -1121,19 +1121,21 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // original's identity with no face (`copied_definition`);
                     // the face up is the token's own, and a back face is up
                     // only on a copy of a two-faced card.
-                    let copied = match txn.copied_definition(*original, *original_face_down, *original_copy) {
-                        Ok(copied)
-                            if txn
-                                .state
-                                .rules
-                                .objects
-                                .get(id)
-                                .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                    let copied =
+                        match txn.copied_definition(*original, *original_face_down, *original_copy)
                         {
-                            copied
-                        }
-                        _ => return Err("snapshot token copy provenance invariant".into()),
-                    };
+                            Ok(copied)
+                                if txn
+                                    .state
+                                    .rules
+                                    .objects
+                                    .get(id)
+                                    .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                            {
+                                copied
+                            }
+                            _ => return Err("snapshot token copy provenance invariant".into()),
+                        };
                     // CR 707.2, 707.3: the saved card is the one these same
                     // values came from.
                     if *copied_oracle_id != txn.copied_oracle_id(&copied)? {

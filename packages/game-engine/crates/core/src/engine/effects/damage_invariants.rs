@@ -241,17 +241,15 @@ fn validate_characteristic_identity(
         return Err("captured face-down facts for a card that cannot be face down".into());
     }
     let face = txn.copiable_values(view)?.current()?;
-    let mut base = if copy.is_none()
-        && definition.layout == FaceLayout::Split
-        && zone != Zone::Stack
-    {
-        if source.face != CardFace::Front {
-            return Err("captured split half outside the stack".into());
-        }
-        definition.card_characteristics().into_owned()
-    } else {
-        face.characteristics.clone()
-    };
+    let mut base =
+        if copy.is_none() && definition.layout == FaceLayout::Split && zone != Zone::Stack {
+            if source.face != CardFace::Front {
+                return Err("captured split half outside the stack".into());
+            }
+            definition.card_characteristics().into_owned()
+        } else {
+            face.characteristics.clone()
+        };
     // CR 208.3: on the battlefield only a creature has power and toughness;
     // elsewhere an object has its printed values.
     let has_stats =
@@ -552,8 +550,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         }
         // CR 712.18: the face the damage source had when its facts were
         // captured.
-        let source_definition =
-            txn.fact_definition(&d.source)?;
+        let source_definition = txn.fact_definition(&d.source)?;
         let expected_keywords = source_definition.keywords.as_slice();
         let battlefield_creature = d.source.zone == Zone::Battlefield
             && d.source.characteristics.has_type(CardKind::Creature);

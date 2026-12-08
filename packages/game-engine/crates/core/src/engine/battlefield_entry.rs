@@ -400,16 +400,18 @@ pub(super) fn entry_definition<'a>(
     entrant: &Object,
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
-    Ok(if entrant.face_down || entrant.copy == Some(CopiedValues::FaceDown) {
-        face_down::face_down_definition()
-    } else if let Some(CopiedValues::Card { key }) = entrant.copy {
-        // CR 707.5: the values it enters as a copy of.
-        txn.face_definition(key)?
-    } else if let Some(token) = token {
-        &token.definition
-    } else {
-        txn.proposal_definition(entrant.id, false)?
-    })
+    Ok(
+        if entrant.face_down || entrant.copy == Some(CopiedValues::FaceDown) {
+            face_down::face_down_definition()
+        } else if let Some(CopiedValues::Card { key }) = entrant.copy {
+            // CR 707.5: the values it enters as a copy of.
+            txn.face_definition(key)?
+        } else if let Some(token) = token {
+            &token.definition
+        } else {
+            txn.proposal_definition(entrant.id, false)?
+        },
+    )
 }
 
 fn apply_entry_replacements(
@@ -422,12 +424,17 @@ fn apply_entry_replacements(
     let mut definition = entry_definition(txn, entrant, token)?;
     // CR 616.1c, 707.5: entering as a copy is applied before any other
     // entry replacement, and the copied values bring their own (CR 707.6).
-    if let Some((choices, optional)) = definition.static_abilities.iter().find_map(|ability| {
-        match &ability.effect {
-            StaticEffect::EnterAsCopy { choices, optional } => Some((choices, *optional)),
-            _ => None,
-        }
-    }) && !txn.prospective_entry(entrant, token)?.printed_abilities_lost
+    if let Some((choices, optional)) =
+        definition
+            .static_abilities
+            .iter()
+            .find_map(|ability| match &ability.effect {
+                StaticEffect::EnterAsCopy { choices, optional } => Some((choices, *optional)),
+                _ => None,
+            })
+        && !txn
+            .prospective_entry(entrant, token)?
+            .printed_abilities_lost
     {
         let candidates = txn.entry_candidates(entrant, choices)?;
         if !candidates.is_empty()
@@ -437,8 +444,7 @@ fn apply_entry_replacements(
             entrant.copy = Some(CopiedValues::of(txn, original)?);
             definition = entry_definition(txn, entrant, token)?;
             if !entrant.tapped {
-                entrant.tapped =
-                    replacement::copy_enters_tapped(txn, entrant, token)?;
+                entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
             }
         }
     }

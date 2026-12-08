@@ -200,13 +200,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         };
         let own = txn.physical_definition(object.id.card)?;
         if object.zone != Zone::Battlefield
-            || !own
-                .face(object.id.face)
-                .is_some_and(|face| {
-                    face.static_abilities
-                        .iter()
-                        .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
-                })
+            || !own.face(object.id.face).is_some_and(|face| {
+                face.static_abilities
+                    .iter()
+                    .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
+            })
             || matches!(copy, CopiedValues::Card { key } if txn.face_definition(key).is_err())
         {
             return Err("snapshot has an impossible copy".into());

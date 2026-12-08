@@ -58,10 +58,12 @@ pub enum CopiedValues {
 impl CopiedValues {
     /// CR 707.2: the values `original` has now, which a copy of it takes.
     pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
-        Ok(match txn.copiable_values(CopiableView::Live(original))?.key {
-            Some(key) => Self::Card { key },
-            None => Self::FaceDown,
-        })
+        Ok(
+            match txn.copiable_values(CopiableView::Live(original))?.key {
+                Some(key) => Self::Card { key },
+                None => Self::FaceDown,
+            },
+        )
     }
 }
 
@@ -139,21 +141,16 @@ impl StackInstance {
 impl RulesTxn {
     /// CR 113.7a, 603.2-3: the key of `object`'s values now, which a record
     /// of an ability it activates or triggers keeps from then on.
+    #[inline]
     pub(crate) fn values_key(&self, object: ObjectId) -> Result<ValuesKey, String> {
-        self.copiable_values(CopiableView::Live(object))?.key()
+        values_key(self, object)
     }
 
     /// CR 603.10, 608.2h: the key of the values `fact` last had; face-down
     /// characteristics have none (CR 708.2).
+    #[inline]
     pub(crate) fn fact_key(&self, fact: &ObjectBefore) -> Result<Option<ValuesKey>, String> {
-        Ok(self
-            .copiable_values(CopiableView::Fact {
-                source: fact.object,
-                transforms: fact.transforms,
-                face_down: fact.face_down,
-                copy: fact.copy,
-            })?
-            .key)
+        fact_key(self, fact)
     }
 
     /// CR 707.2: the one reader of copiable values. The projections below
@@ -302,6 +299,20 @@ impl RulesTxn {
     pub(crate) fn physical_definition(&self, card: CardId) -> Result<&Definition, String> {
         definition(self, card)
     }
+}
+
+fn values_key(txn: &RulesTxn, object: ObjectId) -> Result<ValuesKey, String> {
+    txn.copiable_values(CopiableView::Live(object))?.key()
+}
+fn fact_key(txn: &RulesTxn, fact: &ObjectBefore) -> Result<Option<ValuesKey>, String> {
+    Ok(txn
+        .copiable_values(CopiableView::Fact {
+            source: fact.object,
+            transforms: fact.transforms,
+            face_down: fact.face_down,
+            copy: fact.copy,
+        })?
+        .key)
 }
 
 fn copied_oracle_id(txn: &RulesTxn, values: &CopiableValues<'_>) -> Result<Option<String>, String> {
@@ -586,7 +597,10 @@ fn stack_definition<'txn>(
 ) -> Result<&'txn Definition, String> {
     copiable_values(txn, CopiableView::Stack(entry))?.current()
 }
-fn fact_definition<'txn>(txn: &'txn RulesTxn, fact: &ObjectBefore) -> Result<&'txn Definition, String> {
+fn fact_definition<'txn>(
+    txn: &'txn RulesTxn,
+    fact: &ObjectBefore,
+) -> Result<&'txn Definition, String> {
     copiable_values(
         txn,
         CopiableView::Fact {

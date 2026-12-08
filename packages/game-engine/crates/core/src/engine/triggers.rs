@@ -349,12 +349,17 @@ pub(crate) fn mana_origin(object: ObjectId) -> mtg_contracts::ManaOrigin {
 impl RulesTxn {
     /// CR 603.7e, 608.2h: a mana producer as it is, or as it last existed
     /// while its trigger mana is still in a pool.
+    #[inline]
     pub(crate) fn mana_producer_facts(&self, source: ObjectId) -> Result<ObjectBefore, String> {
-        let ledger = &self.state.rules.mana_origin_facts;
-        match ledger.binary_search_by_key(&source, |fact| fact.object) {
-            Ok(at) => Ok(ledger[at].clone()),
-            Err(_) => self.object_before(source),
-        }
+        mana_producer_facts(self, source)
+    }
+}
+
+fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore, String> {
+    let ledger = &txn.state.rules.mana_origin_facts;
+    match ledger.binary_search_by_key(&source, |fact| fact.object) {
+        Ok(at) => Ok(ledger[at].clone()),
+        Err(_) => txn.object_before(source),
     }
 }
 
