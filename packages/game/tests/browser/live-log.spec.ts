@@ -35,7 +35,7 @@ function game(read: SeatResume & { state: { status: 'available' } }): Observatio
   /** A card leaves its zone and arrives as a new object (CR 400.7). */
   const move = (view: View, handle: string, to: string, zone: VisibleObject['zone']) => { const o = find(view, handle); o.handle = to; o.zone = zone; };
   const turn = (view: View, number: number, player: number) => {
-    view.turn = { number, step: 'precombat_main', lands_played: 0 };
+    view.turn = { number, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } };
     view.active = view.turn_owner = view.priority = player;
     view.combat = [];
   };

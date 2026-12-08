@@ -96,6 +96,9 @@ pub struct ResolutionTrigger {
     cursor: u32,
     first_batch: u64,
     turn: u64,
+    /// CR 500.8: the index of the registering phase in its turn's
+    /// `schedule.begun`.
+    phase: u32,
     step: TurnStep,
     turn_owner: PlayerId,
     controller_upkeeps: u64,
@@ -103,6 +106,22 @@ pub struct ResolutionTrigger {
     capture: Option<Capture>,
     firing: Option<Firing>,
     retired: bool,
+}
+
+/// Whether `step` has begun in `turn` after `from` (a phase index and step
+/// of the same turn; the turn's start when `None`), through its current
+/// step. `step` must begin once in every phase of its kind.
+fn began_since(turn: &TurnState, from: Option<(usize, TurnStep)>, step: TurnStep) -> bool {
+    let current = turn.schedule.current();
+    turn.schedule
+        .begun
+        .iter()
+        .enumerate()
+        .any(|(index, entry)| {
+            entry.phase == step.phase()
+                && (index < current || turn.step >= step)
+                && from.is_none_or(|(phase, at)| index > phase || (index == phase && step > at))
+        })
 }
 
 impl ResolutionTrigger {
@@ -200,7 +219,7 @@ impl ResolutionTrigger {
             return false;
         };
         occurrence.batch >= self.first_batch
-            && (turn.number, turn.step) > (self.turn, self.step)
+            && turn.position() > self.position()
             && (!event.next_turn_only || self.turn.checked_add(1) == Some(turn.number))
             && triggers::step_pattern_holds(&event.pattern, witness, self.controller)
     }
@@ -243,36 +262,60 @@ impl ResolutionTrigger {
             )
     }
 
-    /// CR 503.1a, 511.2, 513.2, 603.7b. The checked steps occur in order
-    /// once per supported turn. A controller's committed upkeep count
-    /// distinguishes that player's turns even as the seating changes.
+    /// The registration point in game order (`TurnState::position`).
+    fn position(&self) -> (u64, usize, TurnStep) {
+        (self.turn, self.phase as usize, self.step)
+    }
+
+    /// CR 503.1a, 511.2, 513.2, 603.7b: whether the watched step has begun
+    /// since registration. Each checked step begins once in every phase of
+    /// its kind, and every turn has each printed phase. Past the
+    /// registering turn only the current turn's phases are known, so a step
+    /// left in that turn's rest is not counted: the answer may be false for
+    /// a step that did begin, never true for one that didn't. A
+    /// controller's committed upkeep count tells that player's turns apart
+    /// as the seating changes.
     fn step_watch_reached(&self, event: &DelayedEvent, rules: &RulesState) -> Result<bool, String> {
         let EventPattern::StepBegins { step, active } = &event.pattern else {
             return Err("unsupported delayed trigger event".into());
         };
         let step = triggers::beginning_step(*step);
-        let still_ahead = self.step < step && !event.next_turn_only;
+        let now = &rules.turn;
+        let since_registration = Some((self.phase as usize, self.step));
         if *active == PlayerExpr::EachPlayer {
-            let turn = self.turn.checked_add(u64::from(!still_ahead));
+            let first = self.turn.saturating_add(u64::from(event.next_turn_only));
+            return Ok(if now.number > first.saturating_add(1) {
+                true
+            } else if now.number == first.saturating_add(1) {
+                event.next_turn_only || began_since(now, None, step)
+            } else if now.number == first && !event.next_turn_only {
+                began_since(now, since_registration, step)
+            } else {
+                now.number == first && began_since(now, None, step)
+            });
+        }
+        if now.number == self.turn {
             return Ok(
-                turn.is_some_and(|turn| (rules.turn.number, rules.turn.step) >= (turn, step))
+                rules.turn_owner == self.controller && began_since(now, since_registration, step)
             );
         }
-        let in_controller_turn = self.turn_owner == self.controller && still_ahead;
-        // If the watch was registered before its controller's upkeep, the
-        // counter has not yet advanced for even that same turn.
-        let increment = !in_controller_turn || self.step < TurnStep::Upkeep;
-        let first_upkeep = self.controller_upkeeps.checked_add(u64::from(increment));
-        let upkeeps = rules.players[usize::from(self.controller.0)].upkeeps;
-        // In the controller's untap step the counter still names their
-        // previous turn, so a watch it already reached stays reached.
-        Ok(first_upkeep.is_some_and(|first| {
-            upkeeps > first
-                || (upkeeps == first
-                    && (rules.turn_owner != self.controller
-                        || rules.turn.step >= step
-                        || rules.turn.step < TurnStep::Upkeep))
-        }))
+        // The upkeep count once the registering turn's upkeep began.
+        let registered_before_upkeep =
+            self.turn_owner == self.controller && self.step < TurnStep::Upkeep;
+        let base = self
+            .controller_upkeeps
+            .saturating_add(u64::from(registered_before_upkeep));
+        let later = rules.players[usize::from(self.controller.0)]
+            .upkeeps
+            .saturating_sub(base);
+        // In the controller's untap step the count still names their
+        // previous turn, which has ended.
+        let in_counted_turn = rules.turn_owner == self.controller && now.step != TurnStep::Untap;
+        Ok(if in_counted_turn {
+            later >= 2 || (later == 1 && began_since(now, None, step))
+        } else {
+            later >= 1
+        })
     }
 
     pub(super) fn refresh_source(&mut self, facts: &ObjectBefore) {
@@ -583,6 +626,7 @@ fn register_resolution_trigger(
         cursor: frame.cursor,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
+        phase: txn.state.rules.turn.schedule.current() as u32,
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(entry.controller.0)].upkeeps,
@@ -635,6 +679,7 @@ fn register_permanent_completion(
         cursor: 0,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
+        phase: txn.state.rules.turn.schedule.current() as u32,
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(controller.0)].upkeeps,
@@ -679,6 +724,7 @@ fn reveal_opening_hand_card(
         cursor: 0,
         first_batch: txn.state.rules.next_batch_id,
         turn: txn.state.rules.turn.number,
+        phase: txn.state.rules.turn.schedule.current() as u32,
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(player.0)].upkeeps,
@@ -1488,7 +1534,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
         if creator.0 >= rules.next_stack_id
                 || row.first_batch > rules.next_batch_id
                 || row.turn == 0
-                || (row.turn, row.step) > (rules.turn.number, rules.turn.step)
+                || row.position() > rules.turn.position()
+                || (row.turn == rules.turn.number
+                    && rules.turn.schedule.begun.get(row.phase as usize).is_none_or(|entry| entry.phase != row.step.phase()))
                 || !seated(row.turn_owner)
                 || (row.turn == rules.turn.number && row.turn_owner != rules.turn_owner)
                 || !seated(row.controller)
@@ -1665,7 +1713,6 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 } else if from_completion || capture_from.is_some() {
                     return Err("resolution trigger lacks captured movement".into());
                 }
-                let reached = row.step_watch_reached(event, rules)?;
                 if let Some(firing) = &row.firing {
                     let (
                         TriggerOccurrenceId::Batch(event_id),
@@ -1681,18 +1728,17 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     // Replay proves the occurrence was actually committed.
                     // Check that this witness fits the registration and the
                     // turn progress recorded in the restored state.
-                    if !reached
-                        || !seated(*owner)
+                    if !seated(*owner)
                         || active.is_some_and(|p| p != *owner)
                         || (turn.number == row.turn && *owner != row.turn_owner)
                         || (turn.number == rules.turn.number && *owner != rules.turn_owner)
-                        || (turn.number, turn.step) > (rules.turn.number, rules.turn.step)
+                        || turn.position() > rules.turn.position()
                         || event_id.batch >= rules.next_batch_id
                         || !row.observes_step(event, event_id, &firing.witness)
                     {
                         return Err("delayed trigger step evidence invariant".into());
                     }
-                } else if reached && !row.retired {
+                } else if !row.retired && row.step_watch_reached(event, rules)? {
                     return Err("delayed trigger already passed its matching step".into());
                 }
             }

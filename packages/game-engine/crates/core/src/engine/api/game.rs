@@ -240,11 +240,7 @@ impl RulesTxn {
                 objects,
                 active: Some(PlayerId(0)),
                 turn_owner: PlayerId(0),
-                turn: TurnState {
-                    number: 1,
-                    step: prepared.config.initial_turn_step(),
-                    lands_played: 0,
-                },
+                turn: TurnState::new(1, prepared.config.initial_turn_step()),
                 original_seating: (0..4).map(PlayerId).collect(),
                 play_permission_uses: std::array::from_fn(|_| vec![]),
                 history: history_query::HistoryLedger::default(),

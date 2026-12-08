@@ -10,7 +10,7 @@ test('resume keeps the permitted view through lifecycle changes and rejects inco
   // Minimal structural fixture, with no card facts or claimed rules legality.
   const observation = { observation_version: 16, decision: null, view: {
     active: 0, priority: 0, viewer: 0, turn_owner: 0, live_turn_order: [0, 1, 2, 3],
-    turn: { number: 1, lands_played: 0, step: 'precombat_main' },
+    turn: { number: 1, lands_played: 0, step: 'precombat_main', schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } },
     players: [], combat: [], commanders: [], objects: [], stack: [],
   } };
   const value = { ...fixture(), state: { status: 'available', observation }, lifecycle: { status: 'running' } };
@@ -34,7 +34,7 @@ test('resume and stream keep the same ordered mixed effects and reject private r
   ];
   const observation = { observation_version: 119, decision: null, view: {
     active: 0, priority: 0, viewer: 0, turn_owner: 0, live_turn_order: [0, 1],
-    turn: { number: 1, lands_played: 0, step: 'precombat_main' },
+    turn: { number: 1, lands_played: 0, step: 'precombat_main', schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } },
     players: [], combat: [], commanders: [], objects: [], stack: [], effects,
   } };
   const resumed = (value: unknown) => resume({ ...fixture(), state: { status: 'available', observation: value } });

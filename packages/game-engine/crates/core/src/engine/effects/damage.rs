@@ -277,7 +277,7 @@ fn expire_at_step_start(
     // CR 514.3a: another cleanup step does begin, but no bound names
     // cleanup (`BeginningStep` has none), so a repeated cleanup never ends
     // one here.
-    let step = next.step;
+    let next_turn = next.clone();
     let seats = txn.state.rules.players.len() as u8;
     let distance = |p: PlayerId| (p.0 + seats - previous_owner.0 + seats - 1) % seats;
     let boundary = distance(owner);
@@ -288,7 +288,7 @@ fn expire_at_step_start(
         // CR 500.4, 800.4j: the step begins in a turn its controller owns.
         if let Until::ControllerNextStep { step: bound } = effect.duration.until
             && owner == controller
-            && step == crate::engine::triggers::beginning_step(bound)
+            && crate::engine::triggers::step_begins(bound, &next_turn)
         {
             ended.push(effect.id);
             return false;

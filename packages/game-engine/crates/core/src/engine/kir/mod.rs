@@ -214,6 +214,10 @@ fn execute_kernel(
         Verb::GameResult { player, result } => {
             txn.kernel_game_result(frame, &player, result, source_block)
         }
+        Verb::AddPhases { during, phases } => {
+            txn.add_phases(during, &phases);
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Verb::GiveCounters {
             player,
             counter,
