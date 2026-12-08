@@ -1679,6 +1679,25 @@ fn hybrid_symbol(symbol: &ColorHybridSymbol) -> bool {
     }
 }
 
+/// CR 607.2a: a condition that asks about the cards linked to its source.
+fn reads_linked(condition: &kir::Cond) -> bool {
+    match condition {
+        kir::Cond::Exists {
+            set: kir::SetExpr::LinkedExile {},
+        }
+        | kir::Cond::Compare {
+            left:
+                kir::Amount::Count {
+                    set: kir::SetExpr::LinkedExile {},
+                },
+            ..
+        } => true,
+        kir::Cond::Not { condition } => reads_linked(condition),
+        kir::Cond::All { conditions } => conditions.iter().any(reads_linked),
+        _ => false,
+    }
+}
+
 /// The surface rows alone: card shell, keywords, statics, mana abilities,
 /// activated and triggered abilities and the spell program. The public tier
 /// queries run these, so a definition whose surface no runtime executes
@@ -1701,21 +1720,61 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("static", "multiple_static_play_permissions");
     }
+    // CR 607.2a: one exiling ability links its cards to the source, and at
+    // least one other ability reads them; neither occurs alone.
     let mut linked_exiles = 0;
-    let mut linked_returns = 0;
-    for ability in &d.triggered {
-        for program in ability.programs() {
-            for Instruction::Kernel { node, .. } in &program.instructions {
-                kir::visit_verbs(node, &mut |verb| match verb {
-                    kir::Verb::Move {
-                        to: kir::Destination::ExileLinkedToSource,
-                        ..
-                    } => linked_exiles += 1,
-                    kir::Verb::ReturnFromLinkedExile => linked_returns += 1,
-                    _ => {}
-                });
-            }
+    let mut linked_reads = 0;
+    let programs = d
+        .triggered
+        .iter()
+        .flat_map(|ability| ability.programs())
+        .chain(d.activated.iter().flat_map(|ability| ability.programs()));
+    for program in programs {
+        for Instruction::Kernel { node, .. } in &program.instructions {
+            kir::visit_verbs(node, &mut |verb| match verb {
+                kir::Verb::Move {
+                    to: kir::Destination::ExileLinkedToSource,
+                    ..
+                }
+                | kir::Verb::Search {
+                    search:
+                        kir::SearchSpec {
+                            to: kir::Destination::ExileLinkedToSource,
+                            ..
+                        },
+                    ..
+                } => linked_exiles += 1,
+                kir::Verb::ReturnFromLinkedExile
+                | kir::Verb::Move {
+                    what: kir::SetExpr::LinkedExile {},
+                    ..
+                } => linked_reads += 1,
+                _ => {}
+            });
         }
+    }
+    let conditions = d
+        .mana_abilities
+        .iter()
+        .flat_map(|ability| {
+            let replacement = match &ability.production {
+                crate::ManaProduction::Instead {
+                    condition: crate::ManaReplacementCondition::Controlled { condition },
+                    ..
+                } => Some(condition),
+                _ => None,
+            };
+            replacement.into_iter().chain(&ability.condition)
+        })
+        .chain(
+            d.activated
+                .iter()
+                .filter_map(|ability| ability.restriction.as_ref()?.condition.as_ref()),
+        );
+    linked_reads += conditions
+        .filter(|condition| reads_linked(condition))
+        .count();
+    for ability in &d.triggered {
         if ability.condition.pattern().casts_source()
             && (ability.condition.once_each_turn()
                 || ability.condition.your_turn()
@@ -1738,7 +1797,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("shell", "saga");
     }
-    if (linked_exiles, linked_returns) != (0, 0) && (linked_exiles, linked_returns) != (1, 1) {
+    if (linked_exiles, linked_reads) != (0, 0) && (linked_exiles != 1 || linked_reads == 0) {
         return cell("trigger", "linked_exile_pair");
     }
     // CR 103.6b, 603.7: a reveal creates exactly its one delayed step

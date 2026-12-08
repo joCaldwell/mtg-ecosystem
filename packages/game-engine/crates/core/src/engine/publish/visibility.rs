@@ -1472,11 +1472,20 @@ fn project_visible_object<H: Clone + Ord>(
         Some((*grant, handle.clone()))
     });
     let identified = txn.object_identity_visible(viewer, object);
+    // CR 607.2a, 406.3: a face-up exiled card names the permanent it is
+    // linked to; a face-down or unidentified row leaks nothing.
+    let exiled_by = if object.zone == Zone::Exile && !object.face_down && identified {
+        txn.readable_link_source(object.id)
+            .map(&handle)
+            .transpose()?
+    } else {
+        None
+    };
     Ok(VisibleObject {
         entry_selection: object.entry_selection,
         faces: faces.filter(|_| identified),
         face_down: object.face_down,
-        exiled_by: None,
+        exiled_by,
         phased_out: object.phased_out.is_some(),
         entered_this_turn: object.battlefield_entry_turn == Some(txn.state.rules.turn.number),
         attached_to,
