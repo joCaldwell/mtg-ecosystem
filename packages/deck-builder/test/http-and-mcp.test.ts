@@ -10,6 +10,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { agentConnections } from "../src/agent-status.ts";
 import { createApp } from "../src/app.ts";
 import { INSTRUCTIONS } from "../src/mcp/playbook.ts";
+import { listDecks } from "../src/deck/service.ts";
 import { uiPreferences } from "../src/preferences.ts";
 import { createToken, revokeToken } from "../src/tokens.ts";
 import { OWNER } from "./actors.ts";
@@ -57,7 +58,7 @@ test("MCP protocol eras negotiate identical tools, read-only contact stays visib
   const reader = await connect(ro.token, false);
   try {
     assert.equal((await reader.callTool({ name: "start_session", arguments: {} })).isError, undefined);
-    assert.equal(uiPreferences(db, OWNER).has_agent_activity, false);
+    assert.deepEqual([uiPreferences(db, OWNER).has_agent, uiPreferences(db, OWNER).has_agent_activity], [true, false]);
     const conns = await (await fetch(`${base}/api/agents`)).json() as ReturnType<typeof agentConnections>;
     assert.ok(conns.find(c => c.label === "read-only audit")?.last_used_at);
     assert.ok(!JSON.stringify(conns).includes(ro.token));
@@ -89,6 +90,10 @@ test("UI/MCP command idempotency replay, stale version conflicts, and revoked re
   const first = await (await write()).json() as any, second = await (await write()).json() as any;
   assert.equal(second.state.deck.id, first.state.deck.id);
   assert.equal(second.command.replayed, true);
+  // The owner's own edits count as editing (Home's Continue banner), not only an agent's.
+  db.prepare("UPDATE decks SET created_at = '2000-01-01 00:00:00' WHERE id = ?").run(deck);
+  add(db, deck, "id-forest");
+  assert.notEqual(listDecks(db, OWNER).find(d => d.id === deck)!.edited_at, "2000-01-01 00:00:00");
   assert.equal((await fetch(`${base}/api/decks/${first.state.deck.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Stale", expected_edit_version: 999 }) })).status, 409);
 
   const cred = createToken(db, OWNER, "write retry");

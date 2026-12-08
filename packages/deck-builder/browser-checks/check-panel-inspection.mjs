@@ -24,7 +24,8 @@ try {
     const row = card => page.locator(`[data-deck-list="true"] button[data-oracle-id="${card.oracle_id}"]`).first();
     const open = async card => { await scrollUntilVisible(page, row(card), VIEWPORTS[width]); await row(card).click(); await settle(page, watch); await panel.getByRole("heading", { name: card.name, exact: true }).waitFor(); assert.equal(await nav.count(), 0); };
     const back = async label => { await panel.getByRole("button", { name: `Back to ${label}`, exact: true }).click(); await settle(page, watch); assert.equal(await current(label).getAttribute("aria-current"), "true"); };
-    await page.goto(`${origin}/deck/${deckId}`); await current("Brief").waitFor();
+    // Agent views appear once preferences say an agent or memories exist.
+    await page.goto(`${origin}/deck/${deckId}`); await current("Brief").waitFor(); await current("Memories").waitFor();
     assert.deepEqual(await nav.getByRole("button").allTextContents(), ["Review3", "Brief", "Power", "Stats", "Checks", "Memories", "History"]);
     assert.equal(await panel.getByRole("combobox", { name: "Panel view" }).count(), 0);
     const bounds = await nav.getByRole("button").evaluateAll(nodes => nodes.map(node => ({ label: node.textContent, top: Math.round(node.getBoundingClientRect().top) })));
