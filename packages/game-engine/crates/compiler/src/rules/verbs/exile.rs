@@ -90,6 +90,16 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
 }
 
 fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
+    // CR 608.2n: "Exile [this spell]" moves the resolving spell itself; the
+    // checker admits it only as the spell's final instruction.
+    if cx.context == Context::Spell
+        && matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+    {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::source(),
+            to: Destination::Exile,
+        }));
+    }
     if let Some((owner, count)) = library_prefix(what)? {
         let player = library_owner(cx, owner)?;
         let amount = pilot_amount(cx, count)?;
