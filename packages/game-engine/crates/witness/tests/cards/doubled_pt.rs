@@ -57,6 +57,42 @@ fn game(records: &[&str], cards: &[(&str, bool)]) -> Game {
 fn checked(g: &Game) {
     assert_restorable(g);
     assert_recoverable(g.into());
+    // Every seat pairs each member with its own delta, whatever order its
+    // handles put the members in.
+    let mut held = vec![];
+    for e in g.state.rules.effects.iter() {
+        if let ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } = &e.kind
+        {
+            for change in changes {
+                if let ResolvedChange::PowerToughness { deltas } = change {
+                    held.extend(targets.iter().copied().zip(deltas.iter().cloned()));
+                }
+            }
+        }
+    }
+    held.sort_by_key(|(object, _)| *object);
+    for seat in 0..4 {
+        let mut shown = vec![];
+        for e in g.visible_effects(PlayerId(seat)).unwrap() {
+            if let VisibleEffect::Continuous {
+                targets, changes, ..
+            } = e
+            {
+                for change in changes {
+                    if let ResolvedChange::PowerToughness { deltas } = change {
+                        shown.extend(targets.iter().zip(deltas).map(|(target, delta)| {
+                            let handle = target.current.as_ref().unwrap();
+                            (g.resolve_handle(PlayerId(seat), handle).unwrap(), delta)
+                        }));
+                    }
+                }
+            }
+        }
+        shown.sort_by_key(|(object, _)| *object);
+        assert_eq!(shown, held, "seat {seat}");
+    }
 }
 
 /// Pass priority until the stack is empty.
@@ -139,9 +175,11 @@ fn perform(g: &mut Game, step: Step) {
 /// CR 701.10b-c, 611.2c: each row's creatures after each step, as
 /// (card, power, toughness).
 /// - Unnatural Growth: Glorious Anthem makes Grizzly Bears 3/3 and Storm
-///   Crow 2/3; one trigger doubles both from their own values (6/6, 4/6)
-///   in one effect. Giant Growth then adds +3/+3, and Grizzly Bears' +3/+3
-///   from the doubling stays as read.
+///   Crow 2/3; one trigger doubles each from its own layered values (6/6,
+///   4/6). Giant Growth then adds +3/+3, and Grizzly Bears' +3/+3 from the
+///   doubling stays as read. The Forests put Storm Crow's handle (serial
+///   10) before Grizzly Bears' (2) for every seat, so each seat's deltas
+///   must follow its own member order.
 /// - Unleash Fury: Disfigure makes Wall of Wood −2/1; doubling its
 ///   power gives it −2/+0 (CR 107.1b), so it is −4/1.
 /// - Choose Your Weapon: Two-Weapon Fighting doubles both of Grizzly
@@ -161,20 +199,26 @@ fn doubling_reads_each_creatures_own_value() {
                 ("Unnatural Growth", false),
                 ("Glorious Anthem", false),
                 ("Grizzly Bears", false),
+                ("Forest", false),
+                ("Forest", false),
+                ("Forest", false),
+                ("Forest", false),
+                ("Forest", false),
+                ("Forest", false),
+                ("Forest", false),
                 ("Storm Crow", false),
                 ("Giant Growth", true),
-                ("Forest", false),
             ],
             &[
-                (Step::Combat, &[(2, 6, 6), (3, 4, 6)]),
+                (Step::Combat, &[(2, 6, 6), (10, 4, 6)]),
                 (
                     Step::Cast {
-                        spell: 4,
+                        spell: 11,
                         mode: None,
                         target: 2,
-                        lands: &[5],
+                        lands: &[3],
                     },
-                    &[(2, 9, 9), (3, 4, 6)],
+                    &[(2, 9, 9), (10, 4, 6)],
                 ),
             ],
         ),

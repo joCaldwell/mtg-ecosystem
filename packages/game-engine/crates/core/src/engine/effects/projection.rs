@@ -278,7 +278,9 @@ fn project_effect<
             current: txn.object_handle_id(viewer, object).map(O::from).ok(),
         })
     };
-    let set_views = |targets: &[ObjectId]| -> Result<Vec<VisibleTarget<O>>, String> {
+    // Each member's view with its index in `targets`, so per-member data
+    // follows the member into this seat's order.
+    let set_views = |targets: &[ObjectId]| -> Result<Vec<(usize, VisibleTarget<O>)>, String> {
         let mut members = targets
             .iter()
             .enumerate()
@@ -287,7 +289,7 @@ fn project_effect<
                     .target_handles
                     .get(i * 4 + viewer.0 as usize)
                     .ok_or("missing set historical handle")?;
-                Ok((announced, object))
+                Ok((i, announced, object))
             })
             .collect::<Result<Vec<_>, String>>()?;
         // CR 115.1d, 608.2b: the direct executor visits announced members
@@ -323,26 +325,49 @@ fn project_effect<
                 )
             });
         if !in_slot_order {
-            members.sort_unstable_by_key(|(announced, _)| *announced);
+            members.sort_unstable_by_key(|(_, announced, _)| *announced);
         }
         Ok(members
             .into_iter()
-            .map(|(announced, object)| VisibleTarget {
-                announced: announced.into(),
-                current: txn.object_handle_id(viewer, object).map(O::from).ok(),
+            .map(|(i, announced, object)| {
+                (
+                    i,
+                    VisibleTarget {
+                        announced: announced.into(),
+                        current: txn.object_handle_id(viewer, object).map(O::from).ok(),
+                    },
+                )
             })
             .collect())
     };
     Ok(match &e.kind {
         ResolvedEffectKind::Continuous {
             targets, changes, ..
-        } => VisibleEffect::Continuous {
-            handle,
-            origin,
-            targets: set_views(targets)?,
-            changes: changes.clone(),
-            duration,
-        },
+        } => {
+            let (order, targets): (Vec<usize>, Vec<_>) = set_views(targets)?.into_iter().unzip();
+            // CR 611.2c: one delta per member, in this seat's member order.
+            let changes = changes
+                .iter()
+                .map(|change| match change {
+                    ResolvedChange::PowerToughness { deltas } => {
+                        Ok(ResolvedChange::PowerToughness {
+                            deltas: order
+                                .iter()
+                                .map(|&i| deltas.get(i).cloned().ok_or("missing member delta"))
+                                .collect::<Result<_, _>>()?,
+                        })
+                    }
+                    change => Ok(change.clone()),
+                })
+                .collect::<Result<_, String>>()?;
+            VisibleEffect::Continuous {
+                handle,
+                origin,
+                targets,
+                changes,
+                duration,
+            }
+        }
         ResolvedEffectKind::CombatProhibition {
             affects,
             restriction,
@@ -372,7 +397,8 @@ fn project_effect<
             origin,
             target: set_views(std::slice::from_ref(target))?
                 .pop()
-                .ok_or("missing move replacement target")?,
+                .ok_or("missing move replacement target")?
+                .1,
             from: from.clone(),
             to: to.clone(),
             instead: instead.clone(),
@@ -482,7 +508,10 @@ fn project_effect<
         } => VisibleEffect::PlayPermission {
             handle,
             origin,
-            targets: set_views(objects)?,
+            targets: set_views(objects)?
+                .into_iter()
+                .map(|(_, view)| view)
+                .collect(),
             zone: *zone,
             filter: filter.clone(),
             action: *action,
