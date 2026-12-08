@@ -336,6 +336,30 @@ fn valid_entry_subject(
             .is_some_and(|c| c.owner == entrant.owner))
 }
 
+/// CR 707.10: the copy was a spell copy on the stack under its copier,
+/// made by this copy event; while it is still there, X is its copied X.
+fn valid_copy_facts(txn: &RulesTxn, copy: &CopyOccurrence) -> Result<bool, String> {
+    txn.validate_fact_identity(&copy.spell)?;
+    let rules = &txn.state.rules;
+    Ok(copy.stack_id.0 < rules.next_stack_id
+        && copy.copier.0 < 4
+        && copy.spell.controller == copy.copier
+        && copy.spell.zone == Zone::Stack
+        && rules
+            .tokens
+            .get(&copy.spell.object.card)
+            .is_some_and(|token| {
+                matches!(token.spec, tokens::TokenTemplate::SpellCopy { stack_id, .. }
+                if stack_id == copy.stack_id)
+            })
+        && rules
+            .stack
+            .iter()
+            .chain(rules.detached.values())
+            .find(|entry| entry.id == copy.stack_id)
+            .is_none_or(|entry| entry.x == copy.x && entry.paid.is_none()))
+}
+
 fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, String> {
     txn.validate_fact_identity(&cast.spell)?;
     Ok(txn
@@ -1033,6 +1057,13 @@ fn validate_trigger_branch(
                 }
                 && death_controller.is_none()
         }
+        TriggerEventWitness::SpellCopied { copy } => {
+            valid_copy_facts(txn, copy)?
+                && matches!(pattern, EventPattern::Copy { copier, spell }
+                    if player_in(copier, Some(copy.copier), controller)
+                        && copy_spell_holds(spell, copy, controller, true, &identity(copy.spell.object)))
+                && death_controller.is_none()
+        }
 
         TriggerEventWitness::StepBegan {
             turn,
@@ -1242,6 +1273,9 @@ fn check_trigger_occurrence(
                                 })
                     })
         }
+        (TriggerOccurrenceId::Copy(id), TriggerEventWitness::SpellCopied { copy }) => {
+            id.copy == copy.stack_id && id.copy.0 < txn.state.rules.next_stack_id
+        }
         (
             TriggerOccurrenceId::Target(id),
             TriggerEventWitness::BecameTarget {
@@ -1323,7 +1357,9 @@ fn check_trigger_occurrence(
         (TriggerOccurrenceId::Batch(id), w) => {
             !matches!(
                 w,
-                TriggerEventWitness::SpellCast { .. } | TriggerEventWitness::BecameTarget { .. }
+                TriggerEventWitness::SpellCast { .. }
+                    | TriggerEventWitness::SpellCopied { .. }
+                    | TriggerEventWitness::BecameTarget { .. }
             ) && id.batch < txn.state.rules.next_batch_id
         }
         _ => false,
