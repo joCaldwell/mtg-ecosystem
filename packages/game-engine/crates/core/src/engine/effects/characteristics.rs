@@ -336,6 +336,14 @@ fn fold_colors<'a>(
         return Ok(None);
     }
     all.sort_by_key(|(place, ..)| *place);
+    // CR 613.7: changes before the last setter's place cannot decide the
+    // result, so only a tie from that place on needs an order.
+    let from = all
+        .iter()
+        .rev()
+        .find(|(_, op, _)| *op == ChangeOp::Set)
+        .map_or(0, |(last, ..)| all.partition_point(|(place, ..)| place < last));
+    let all = &all[from..];
     if all.windows(2).any(|pair| {
         let ((left, lop, lset), (right, rop, rset)) = (&pair[0], &pair[1]);
         left == right
