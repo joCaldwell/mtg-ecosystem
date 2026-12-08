@@ -383,8 +383,23 @@ pub enum Change {
     Controller { player: PlayerExpr },
     /// Layer 1 (CR 613.2a, 707.2): the recipient's copiable values become
     /// those `of` has as the effect begins, and stay fixed while it lasts
-    /// (CR 707.2b, 611.2c). The change list holds nothing else.
-    Copy { of: Ref },
+    /// (CR 707.2b, 611.2c), with `exceptions` (CR 707.9). The change list
+    /// holds nothing else.
+    Copy {
+        of: Ref,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<CopyException>,
+    },
+}
+
+/// CR 707.9: what a copy effect changes in the values it copies; the
+/// exception is part of the copiable values (CR 707.9a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "exception", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CopyException {
+    /// CR 707.9a: "except it has this ability": the copy also has the
+    /// printed activated ability that made it.
+    ThisAbility {},
 }
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
