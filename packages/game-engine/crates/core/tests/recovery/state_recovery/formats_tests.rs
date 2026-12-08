@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "38cf790c08fc38d2cb5e8d5e55701ff2dbddd9417c55369c75934643e5b329d6",
+    "d8128eb37a42a1c34fef23c23778e3e52737cf80542c830295b26e476663d5f1",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ab882effa8033432719b766c3b0c1fb9c36bd126c9bb79548ecca7bdbcb7ba6a",
+    "fbbf60d21627c7182e7c6e1ec41fbc7169a7fba6b5f3d532c88672b56254196e",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3302,6 +3302,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 "permission": {"static": Driver::object(&mid_resolution(), 0)}, "count": 1
             }], [], [], []]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
+            // CR 707.10: a copied ability's original controller.
+            sample["state"]["stack"][0]["copy_of"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(ConditionEvidence {
                     passed: true,
@@ -3505,7 +3507,7 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
         .instructions
         .push(mtg_contracts::Instruction::Kernel {
             source_block: 0,
-            node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
+            node: Node::Do(mtg_contracts::kir::Verb::CopyStackObject {
                 what: mtg_contracts::kir::Ref::EventStackObject,
                 copier: PlayerExpr::you(Context::Triggered),
                 count: mtg_contracts::kir::Amount::Difference {

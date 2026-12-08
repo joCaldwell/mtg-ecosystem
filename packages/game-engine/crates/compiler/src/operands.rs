@@ -1474,21 +1474,28 @@ pub(crate) fn lower_stack_spell_filter(
 ) -> Result<Pred, Failure> {
     let mut spell = filter.clone();
     spell.single_target = None;
-    let control = match spell.control.take() {
-        None => None,
-        Some(ast::ObjectFilterControl::You) => {
-            Some(lower_control(&ast::ObjectFilterControl::You, you)?)
-        }
-        Some(other) => {
-            return Err(unsupported(
-                STACK_TARGET_SITE.0,
-                format!("verb:stack-target:control:{}", variant(&other)),
-            ));
-        }
-    };
+    let control = lower_stack_control(spell.control.take(), you)?;
     let mut pred = lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))?;
     pred.0.extend(control);
     Ok(pred)
+}
+
+/// CR 109.5: "you control" on a stack object, a spell or an ability, reads
+/// its controller against `you`; other controllers are not read yet.
+pub(crate) fn lower_stack_control(
+    control: Option<ast::ObjectFilterControl>,
+    you: &PlayerExpr,
+) -> Result<Option<Atom>, Failure> {
+    match control {
+        None => Ok(None),
+        Some(ast::ObjectFilterControl::You) => {
+            lower_control(&ast::ObjectFilterControl::You, you).map(Some)
+        }
+        Some(other) => Err(unsupported(
+            STACK_TARGET_SITE.0,
+            format!("verb:stack-target:control:{}", variant(&other)),
+        )),
+    }
 }
 
 /// The located rejection for a spell filter field a site does not read.

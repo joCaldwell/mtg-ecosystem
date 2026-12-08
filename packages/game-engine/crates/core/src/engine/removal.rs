@@ -350,20 +350,26 @@ fn stack_target_legal(
     txn.stack_entry_complete(entry)
         && target_count.is_none_or(|count| txn.bound_target_count(entry) == count as usize)
         && classes.contains(&entry.kind.target_class())
-        && (!entry.kind.is_spell()
-            || predicate.is_none_or(|predicate| {
-                txn.targeting_characteristics(entry).is_ok_and(|spell| {
-                    txn.stack_mana_value(entry).is_ok_and(|mana_value| {
-                        crate::query::spell_matches_predicate(
-                            &spell,
-                            &mana_value,
-                            entry.controller,
-                            chooser,
-                            predicate,
-                        )
-                    })
+        && predicate.is_none_or(|predicate| {
+            if !entry.kind.is_spell() {
+                return crate::query::stack_object_matches_predicate(
+                    None,
+                    entry.controller,
+                    chooser,
+                    predicate,
+                );
+            }
+            txn.targeting_characteristics(entry).is_ok_and(|spell| {
+                txn.stack_mana_value(entry).is_ok_and(|mana_value| {
+                    crate::query::stack_object_matches_predicate(
+                        Some((&spell, &mana_value)),
+                        entry.controller,
+                        chooser,
+                        predicate,
+                    )
                 })
-            }))
+            })
+        })
 }
 fn capture_target_facts(
     txn: &RulesTxn,

@@ -1239,6 +1239,7 @@ fn begin_spell_announcement(
         id,
         source: Some(source),
         controller: player,
+        copy_of: None,
         targets: vec![],
         announced_targets: vec![vec![]; 4],
         paid: None,

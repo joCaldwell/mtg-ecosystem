@@ -2090,7 +2090,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::CopySpell {
+            Verb::CopyStackObject {
                 what,
                 copier,
                 count,
@@ -2761,7 +2761,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // that player has left, the draw cannot be performed.
                 let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
                     if player == chooser);
-                let own_copy = matches!(child.verb(), Some(Verb::CopySpell { copier, .. })
+                let own_copy = matches!(child.verb(), Some(Verb::CopyStackObject { copier, .. })
                     if copier == chooser);
                 if self.target_controller_chooser(chooser) {
                     // CR 608.2h, 800.4a, 800.4g: the last-known controller
@@ -3807,7 +3807,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            Verb::CopySpell { .. } => Ok(()),
+            Verb::CopyStackObject { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
         }
@@ -3914,12 +3914,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             return self.check_signature(signature, operands);
         }
         match verb {
-            Verb::CopySpell { what, count, .. } => {
-                let spell = matches!(self.stack_operand_domain(what)?,
+            Verb::CopyStackObject { what, count, .. } => {
+                // CR 707.10: a spell or a triggered ability; copying an
+                // activated ability is not read yet.
+                let copiable = matches!(self.stack_operand_domain(what)?,
                     Some(TargetDomain::Stack { classes, .. })
-                        if classes.as_slice() == [crate::StackTargetClass::Spell]);
-                if !spell {
-                    return unaudited("spell copy requires a bound spell occurrence");
+                        if !classes.contains(&crate::StackTargetClass::ActivatedAbility));
+                if !copiable {
+                    return unaudited(
+                        "stack object copy requires a bound spell or triggered ability",
+                    );
                 }
                 self.audit_copy_count(count)
             }
@@ -4555,7 +4559,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
-        | Verb::CopySpell { .. }
+        | Verb::CopyStackObject { .. }
         | Verb::Shuffle { .. } => {}
     }
 }
