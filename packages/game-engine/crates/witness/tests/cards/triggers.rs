@@ -52,6 +52,7 @@ mod resolving_damage_sources;
 mod resolving_life_gain;
 mod self_entry_mana;
 mod simultaneous_occurrences;
+mod source_counter_reads;
 mod source_counter_removal;
 mod turn_history;
 mod upkeep_keywords;
