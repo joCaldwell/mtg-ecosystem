@@ -114,7 +114,7 @@ pub enum VisibleTriggerAbility<O = ObjectHandle> {
     Granted {
         grant: GrantedAbilityId<O>,
     },
-    /// CR 113.10a, 611.2a: a cast trigger a resolved effect grants; the
+    /// CR 113.10, 611.2a: a cast trigger a resolved effect grants; the
     /// installer is the source of the instruction that installed the effect,
     /// as the effect kept it.
     Effect {

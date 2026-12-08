@@ -261,7 +261,7 @@ visible_effects! {
         kind: DamageKindFilter,
         duration: VisibleDuration,
     },
-    // CR 113.10a, 611.2a: spells `caster` casts from `from` after the rule
+    // CR 113.10, 611.2a: spells `caster` casts from `from` after the rule
     // was installed gain a trigger on their own cast. The granted ability is
     // not published: each instance shows as a trigger whose origin is this
     // effect's source.

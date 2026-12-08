@@ -2384,7 +2384,7 @@ impl Definition {
             })
     }
 
-    /// CR 113.10a, 611.2a: the triggered abilities this face grants: in
+    /// CR 113.10, 611.2a: the triggered abilities this face grants: in
     /// quotes or as a spell's cast keyword from its statics, in static and
     /// change order, then the spells' cast triggers its resolving
     /// instructions install (`InstallableRule::SpellAbility`).

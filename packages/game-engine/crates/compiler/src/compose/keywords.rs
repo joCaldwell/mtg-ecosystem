@@ -2174,7 +2174,7 @@ pub(super) fn triggered_instances_printed(
             ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
             // CR 113.10: a keyword a static grants to spells as they are cast.
             ast::Ability::Static(ability) => crate::rules::spell_grant_keywords(&ability.effect),
-            // CR 113.10a, 611.2a: a keyword a resolving instruction grants to
+            // CR 113.10, 611.2a: a keyword a resolving instruction grants to
             // spells as they are cast; its one form prints a bare keyword.
             ast::Ability::Triggered(ability) => {
                 for body in &ability.effects {

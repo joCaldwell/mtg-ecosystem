@@ -750,7 +750,7 @@ fn a_grantor_sacrificed_as_a_cost_grants_nothing() {
 }
 
 /// Yidris's installed cascade is a granted triggered ability of its
-/// definition, so a walk over every granted program reads it (CR 113.10a).
+/// definition, so a walk over every granted program reads it (CR 113.10).
 #[test]
 fn yidris_installs_a_granted_cascade_ability() {
     let definition = lowered(YIDRIS);

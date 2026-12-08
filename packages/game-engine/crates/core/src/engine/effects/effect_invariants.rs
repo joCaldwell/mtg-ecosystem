@@ -444,7 +444,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *kind == event.kind
                             && e.target_handles.is_empty()
                     }
-                    // CR 113.10a, 611.2a: one caster named as the grant was
+                    // CR 113.10, 611.2a: one caster named as the grant was
                     // installed (who may since have left), the node's own
                     // ability, and a first qualifying stack id past the
                     // installing object's and not past the next one.
@@ -466,7 +466,6 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             caster,
                             from: saved_from,
                             ability: saved,
-                            since,
                         },
                     ) => {
                         once && *until == e.duration.until
@@ -475,8 +474,6 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && from == saved_from
                             && **saved == *ability
                             && txn.state.rules.original_seating.contains(caster)
-                            && e.origin.stack_id < *since
-                            && since.0 <= txn.state.rules.next_stack_id
                             && e.target_handles.is_empty()
                     }
                     // CR 602.5, 701.35a, 400.7: a ban on the announced

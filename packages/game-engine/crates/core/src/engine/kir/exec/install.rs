@@ -86,8 +86,7 @@ fn installed_rule_kind(
         }
         InstallableRule::Activation(_) => return Err("unaudited activation ban scope".into()),
         // CR 608.2h, 611.2a, 800.4a: the caster is the one player the
-        // expression denotes now, while still in the game. Spells already
-        // cast are not the grant's (the stack ids so far are below `since`).
+        // expression denotes now, while still in the game.
         InstallableRule::SpellAbility(SpellAbilityGrant {
             caster,
             spells,
@@ -104,7 +103,6 @@ fn installed_rule_kind(
                     caster: *caster,
                     from: *from,
                     ability: Box::new(ability.clone()),
-                    since: StackId(txn.state.rules.next_stack_id),
                 }),
                 [_] | [] => None,
                 _ => return Err("installed spell grant names several casters".into()),

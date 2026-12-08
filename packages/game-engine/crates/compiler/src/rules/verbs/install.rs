@@ -124,7 +124,7 @@ pub(super) fn prohibit(
     Ok(cx.act(Verb::InstallRule { rule, until }))
 }
 
-/// CR 113.10a, 611.2a, 702.85a: "as you cast spells from your hand this
+/// CR 113.10, 611.2a, 702.85a: "as you cast spells from your hand this
 /// turn, they gain cascade". The archive's one form names the caster, the
 /// zone, the keyword and the duration literally, so each lowers without a
 /// choice; the spells are those cast after the rule is installed.

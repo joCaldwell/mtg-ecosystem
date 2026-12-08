@@ -568,9 +568,10 @@ fn cast_spell_entry(
         .map(|cast| (entry, cast)))
 }
 
-/// CR 113.10a, 611.2a, 601.2i: the cast triggers live resolved effects give
-/// a spell on the stack: each whose caster cast it, from its zone, after
-/// the effect began (its stack id is at least the effect's `since`).
+/// CR 113.10, 611.2a, 601.2i: the cast triggers live resolved effects give
+/// a spell on the stack: each whose caster cast it from its zone. CR
+/// 702.85a: the ability triggers only on its own spell's cast, so a spell
+/// cast before the effect began never fires it.
 fn effect_granted_triggers(
     txn: &RulesTxn,
     object: ObjectId,
@@ -589,9 +590,7 @@ fn effect_granted_triggers(
                 caster: granted,
                 from,
                 ability,
-                since,
             } if *granted == caster
-                && entry.id >= *since
                 && from.is_none_or(|zone| {
                     history_query::zone_matches(zone, Some(cast.from), caster)
                 }) =>
@@ -731,7 +730,7 @@ pub(in crate::engine) fn granted_programs(
     Ok(granted_triggered(definition, grant)?.programs().collect())
 }
 
-/// CR 113.10a, 611.2a: the cast trigger the live resolved effect `effect`
+/// CR 113.10, 611.2a: the cast trigger the live resolved effect `effect`
 /// grants (`ResolvedEffectKind::SpellAbility`).
 pub(in crate::engine) fn effect_granted_triggered(
     txn: &RulesTxn,
