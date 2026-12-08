@@ -23,6 +23,7 @@ Agents develop; Josh supplies product direction and decisions. Read the target p
 - **Privacy and authority:** Privacy rules are current behaviour ([contract](docs/deck-builder-contract.md)). Product sign-in grants no Rust seat.
 - **Pointers:** Goal → [game-engine-rework.md](docs/game-engine-rework.md); boundaries → [ARCHITECTURE.md](packages/multiverse/web/ARCHITECTURE.md#application-boundaries); shared table → [play-table.md](docs/play-table.md).
 - **Build first:** Run the cheapest compile check plus one witness; defer broad qualification.
+- **Few tests:** Test what a change makes possible, not every input. One test per new behaviour or fixed bug; add a row to an existing table test before writing a new test, and delete tests your change supersedes. Never test getters, derives, serde round trips, exact message text or internals. Reviewers never ask for more cases than this.
 - **Git:** Follow [enter a task](docs/game-engine-development.md#enter-a-task). Set `git config --local commit.gpgsign false`. Commit and push checkpoints; never force-push shared branches or merge incidentally.
 - **Storage:** `generated/` is a deletable cache; rebuild from tracked code and `inputs.lock.json` (lock build downloads) and cite reproduction commands instead of cache paths. Track scripts and curated data. Put handoffs in `~/.local/share/mtg-ecosystem/agent-state/`. Preserve unrelated work and unique failures.
 
@@ -32,6 +33,6 @@ Each file has one canonical owner in [README.md](README.md#documentation-map) an
 
 **Keep test (one owner per fact):** Keep only contracts (**C**), decisions/invariants not visible in code (**D**), commands/procedures (**P**), cited targets (**A**), or map pointers (**M**). Drop code descriptions, inventories, rationale, history, type examples, transcripts, delivered scope and duplicates.
 
-Run `npm run check:docs` (`python3 scripts/check-docs.py`) before every PR. Ceilings: **23 files, 10,000 total words, 2,000 words/file** (fences included).
+Run `npm run check:docs` (`python3 scripts/check-docs.py`) before every PR. Ceilings: **23 files, 10,000 total words, 2,000 words/file** (fences included). `npm run check:tests` (in the gate) caps the repo at **2,000 tests**; like the docs ceilings it is not a target, and new tests replace old ones.
 
 Put raw check receipts in ignored storage; list locations and omissions in handoffs. Use `sh scripts/engine-env.sh` and local locks with `--workspaces=false --ignore-scripts`. Run focused checks and `git diff --check`, then open a draft PR listing checks and omissions.

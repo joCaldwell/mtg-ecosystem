@@ -30,7 +30,7 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
     ["test", ...shape, "--tests", "--", testThreads],
   ]);
   const labels = (mode: keyof typeof engineCheckPlans) => engineCheckPlans[mode].phases.map(phase => phase.label);
-  const guards = ["structure-guard", "documentation-guard", "generated-ast-guard",
+  const guards = ["structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard",
     "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"];
   const suites = ["gate-typecheck", "tooling-tests", "storage-safety", "frozen-input-store", "worktree-safety", "structure-tests", "cache-tests",
     "check-cached-tests", "deck-harness-tests", "rework-sweep-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
@@ -321,7 +321,7 @@ test("Cargo must execute each named harness and both authority doctests", async 
 test("gate selection: guards always run; Rust and other phases run only when their area changed", () => {
   const all = engineCheckPlans.gate.phases.map(phase => phase.label);
   assert.deepEqual([...gateSelection(null).run], all);
-  const guards = ["cache-preflight", "structure-guard", "documentation-guard", "generated-ast-guard",
+  const guards = ["cache-preflight", "structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard",
     "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard", "format"];
   for (const files of [[], ["packages/game/web/src/app.ts", "docs/play-table.md"]]) {
     assert.deepEqual(gateSelection(files), { rust: false, run: new Set(guards) });
