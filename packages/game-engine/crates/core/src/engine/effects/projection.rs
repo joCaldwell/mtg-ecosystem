@@ -297,7 +297,11 @@ fn project_effect<
         // this seat even after its current incarnation leaves.
         let announced_set = |node: &Node| {
             let node = match node {
-                Node::Choose { body, .. } => &**body,
+                Node::Choose {
+                    domain: mtg_contracts::kir::ChoiceDomain::Value { .. },
+                    body,
+                    ..
+                } => &**body,
                 node => node,
             };
             matches!(

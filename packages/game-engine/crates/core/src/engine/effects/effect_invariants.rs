@@ -850,9 +850,14 @@ fn valid_continuous_capture(
                 (targets.len() <= slots.len()
                     || slots == &[0]
                         && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
-                            programs
-                                .iter()
-                                .any(|program| program.variable_target_count().is_some())
+                            programs.iter().any(|program| {
+                                program.variable_target_count().is_some()
+                                    && matches!(
+                                        program.instructions.get(effect.origin.cursor as usize),
+                                        Some(Instruction::Kernel { source_block, .. })
+                                            if *source_block == effect.origin.source_block
+                                    )
+                            })
                         }))
                     && targets
                         .iter()
