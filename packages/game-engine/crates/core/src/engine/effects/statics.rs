@@ -221,6 +221,15 @@ impl RulesTxn {
         battlefield_statics(self, sources)
     }
 
+    /// [`Self::battlefield_statics`] naming each static ability.
+    #[inline]
+    pub(in crate::engine) fn battlefield_statics_keyed<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<(&'a Object, ability_layers::StaticKey, &'a StaticEffect)>, String> {
+        battlefield_statics_keyed(self, sources)
+    }
+
     #[inline]
     pub(in crate::engine) fn static_abilities_in<'a>(
         &'a self,
@@ -905,6 +914,16 @@ fn battlefield_statics<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<(&'a Object, &'a StaticEffect)>, String> {
+    Ok(battlefield_statics_keyed(txn, sources)?
+        .into_iter()
+        .map(|(source, _, effect)| (source, effect))
+        .collect())
+}
+
+fn battlefield_statics_keyed<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<(&'a Object, ability_layers::StaticKey, &'a StaticEffect)>, String> {
     let setters = txn.land_type_setters(sources);
     let alive = txn.alive_removals(sources)?;
     let screen = setters || !alive.is_empty();
@@ -919,7 +938,7 @@ fn battlefield_statics<'a>(
                 continue;
             }
         }
-        statics.push((source, effect));
+        statics.push((source, key, effect));
     }
     Ok(statics)
 }

@@ -2170,10 +2170,13 @@ pub(super) fn triggered_instances_printed(
     }
     let mut parsed = Vec::new();
     for (block, ability) in abilities.iter().enumerate() {
-        let ast::Ability::Keywords(ability) = ability else {
-            continue;
+        let keywords: Vec<&ast::KeywordInstance> = match ability {
+            ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
+            // CR 113.10: a keyword a static grants to spells as they are cast.
+            ast::Ability::Static(ability) => crate::rules::spell_grant_keywords(&ability.effect),
+            _ => continue,
         };
-        for keyword in &ability.keywords {
+        for keyword in keywords {
             let name = keyword.keyword.as_str();
             if let Some((name, parameterized)) = TRIGGERED.iter().find(|(n, _)| *n == name) {
                 let item = match (parameterized, keyword.amount.as_deref()) {
@@ -2420,34 +2423,20 @@ fn storm_copies() -> kir::Node {
     })
 }
 
-/// The complete defining trigger of one printed triggered keyword.
-/// "This creature" forms apply to creature cards only; "this permanent"
-/// forms to permanent cards. Pinned rules text:
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(super) fn triggered(
-    card: &Card<'_>,
-    keyword: &ast::KeywordInstance,
+/// CR 601.2i, 702.40a, 702.85a: the spell's own cast trigger of a cast
+/// keyword, printed or granted (CR 113.10), which functions on the stack.
+/// Storm is defined for instant and sorcery spells only; `None` for any
+/// other keyword or a permanent spell's storm.
+pub(crate) fn cast_keyword_trigger(
+    keyword: &str,
+    permanent: bool,
     block: u32,
-) -> Result<TriggeredAbility, Failure> {
-    use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    let source = || unsupported("keyword", format!("keyword:{}:source", keyword.keyword));
-    let creature = card.has_type(CardKind::Creature);
-    let permanent = !matches!(card.kind, CardKind::Instant | CardKind::Sorcery);
-    let n = amount(keyword).unwrap_or(1);
+) -> Option<TriggeredAbility> {
+    use kir::{Atom, Pred, Ref};
+    let you = PlayerExpr::you(Context::Triggered);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    let this = SetExpr::One {
-        object: Ref::Source,
-    };
-    let pattern = match keyword.keyword.as_str() {
-        "storm" if !permanent => {
-            program.instructions.push(kernel(storm_copies(), block));
-            EventPattern::Cast {
-                caster: PlayerExpr::you(Context::Triggered),
-                spell: Pred::source(),
-                targets_source: false,
-                target: Pred::default(),
-            }
-        }
+    match keyword {
+        "storm" if !permanent => program.instructions.push(kernel(storm_copies(), block)),
         // CR 702.85a, 202.3e: exile until a nonland card with lesser mana
         // value than the cast spell; it may be cast free while the trigger
         // resolves (only its front face, so the resulting spell has that
@@ -2471,18 +2460,46 @@ pub(super) fn triggered(
                     },
                 },
             ]);
-            let you = PlayerExpr::you(Context::Triggered);
             program.instructions.push(kernel(
                 crate::rules::exile_until_cast(you.clone(), found, false),
                 block,
             ));
-            EventPattern::Cast {
-                caster: you,
-                spell: Pred::source(),
-                targets_source: false,
-                target: Pred::default(),
-            }
         }
+        _ => return None,
+    }
+    Some(trigger_on(
+        EventPattern::Cast {
+            caster: you,
+            spell: Pred::source(),
+            targets_source: false,
+            target: Pred::default(),
+        },
+        program,
+    ))
+}
+
+/// The complete defining trigger of one printed triggered keyword.
+/// "This creature" forms apply to creature cards only; "this permanent"
+/// forms to permanent cards. Pinned rules text:
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+pub(super) fn triggered(
+    card: &Card<'_>,
+    keyword: &ast::KeywordInstance,
+    block: u32,
+) -> Result<TriggeredAbility, Failure> {
+    use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
+    let source = || unsupported("keyword", format!("keyword:{}:source", keyword.keyword));
+    let creature = card.has_type(CardKind::Creature);
+    let permanent = !matches!(card.kind, CardKind::Instant | CardKind::Sorcery);
+    let n = amount(keyword).unwrap_or(1);
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    let this = SetExpr::One {
+        object: Ref::Source,
+    };
+    if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, permanent, block) {
+        return Ok(trigger);
+    }
+    let pattern = match keyword.keyword.as_str() {
         // CR 702.101a–b: one white or black mana per trigger, followed by
         // simultaneous loss and gain from the amount actually lost.
         "extort" if permanent => {
