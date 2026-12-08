@@ -192,6 +192,12 @@ pub struct ManaAbilityUse {
     pub index: u32,
     pub turn: u64,
 }
+impl ManaAbilityUse {
+    /// CR 113.7a: the kept values key of the face whose ability was used.
+    pub(crate) fn key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.face)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PaidCounterRemoval {

@@ -66,6 +66,12 @@ pub struct GrantedOrigin {
     pub grant: ability_layers::GrantKey,
     pub face: CardFace,
 }
+impl GrantedOrigin {
+    /// The grantor's kept values key (CR 113.7a).
+    pub(crate) fn key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.grant.grantor.card, self.face)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectOrigin {
@@ -89,6 +95,13 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
     pub source_block: u32,
+}
+impl EffectOrigin {
+    /// The source's kept values key (CR 113.7a): the face whose program
+    /// created the effect.
+    pub(crate) fn source_key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.source_face)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

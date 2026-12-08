@@ -127,7 +127,9 @@ fn apply_move(
     // CR 304.4, 307.4, 712.14b: an instant or sorcery cannot enter.
     if *destination == Zone::Battlefield
         && matches!(
-            txn.face_definition(object.card, successor.face)?
+            txn.card_definition(object.card)?
+                .face(successor.face)
+                .ok_or("card has no selected face")?
                 .characteristics
                 .kind,
             CardKind::Instant | CardKind::Sorcery
@@ -1248,7 +1250,7 @@ fn apply_occurrence_leaf(
             if !prior.present_on_battlefield() {
                 return Err("face change requires a present permanent".into());
             }
-            let definition = _txn.definition(object.card)?;
+            let definition = _txn.physical_definition(object.card)?;
             let (turns, megamorph) = match change {
                 FaceChange::OtherPrintedFace => {
                     let turns = prior

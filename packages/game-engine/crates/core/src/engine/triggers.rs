@@ -69,6 +69,14 @@ impl PendingTrigger {
             .ok_or_else(|| "this trigger has no object source".into())
     }
 
+    /// CR 113.7a: the kept values key of the face whose ability triggered.
+    pub(in crate::engine) fn source_key(&self) -> Result<copiable_identity::ValuesKey, String> {
+        Ok(copiable_identity::ValuesKey::kept(
+            self.source_id()?.card,
+            self.source_face,
+        ))
+    }
+
     /// CR 733.1: whether this trigger came from one of these members'
     /// occurrences; a reversed cost reverses every member of each.
     pub(super) fn caused_by_any(&self, events: &[EventId]) -> bool {
@@ -1939,6 +1947,16 @@ impl EffectiveTriggerAbility {
             | Self::Followup { .. }
             | Self::Rule { .. }
             | Self::Effect { .. } => None,
+        }
+    }
+
+    /// CR 113.7a: a granted trigger's kept grantor values key.
+    pub(in crate::engine) fn grantor_key(self) -> Option<copiable_identity::ValuesKey> {
+        match self {
+            Self::Granted { grant, face } => {
+                Some(copiable_identity::ValuesKey::kept(grant.grantor.card, face))
+            }
+            _ => None,
         }
     }
 }

@@ -506,7 +506,7 @@ pub(super) fn validate_mana_member(
     }
     // CR 122.1, 733.1: all captured counters must be valid, even after a
     // token ceases and no longer has a definition to authenticate.
-    if txn.definition(object.card).is_ok() {
+    if txn.physical_definition(object.card).is_ok() {
         txn.validate_fact_identity(row)?;
     } else {
         RulesTxn::validate_fact_counters(row)?;
@@ -592,7 +592,7 @@ fn validate_mana_condition_receipt(
         return Err("invalid mana receipt turn history".into());
     }
     if let Some(facts) = &receipt.own_tap_facts {
-        if txn.definition(source.card).is_ok() {
+        if txn.physical_definition(source.card).is_ok() {
             txn.validate_fact_identity(facts)?;
         } else {
             RulesTxn::validate_fact_counters(facts)?;
@@ -724,7 +724,7 @@ fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
         if k.turn != txn.state.rules.turn.number
             || txn.current(k.source)?.zone != Zone::Battlefield
             || txn
-                .face_definition(k.source.card, k.face)?
+                .face_definition(k.key())?
                 .mana_abilities
                 .get(k.index as usize)
                 .is_none_or(|a| a.restriction.is_none())
