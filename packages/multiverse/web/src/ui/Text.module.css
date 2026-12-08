@@ -46,10 +46,6 @@
   font-size: var(--text-xl);
 }
 
-.mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
 
 .normal {
   font-weight: 400;

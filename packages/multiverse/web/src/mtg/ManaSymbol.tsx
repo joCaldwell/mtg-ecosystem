@@ -12,11 +12,10 @@ function halfColor(half: string): string {
 /**
  * The fallback's numeral, centred on the disc's middle by its digits, not by
  * its line box. SVG text is placed on its alphabetic baseline, so the
- * baseline sits half a digit height below the centre: 0.33em is half the
- * cap height of the mono faces in --font-mono (0.64–0.73em), which keeps
- * the ink within half a pixel of the centre at 14 and 16 px. CSS centring
- * puts it there only if the font's ascent and descent happen to balance,
- * and for the Linux mono faces they leave the digit 1–1.5 px high.
+ * baseline sits half a digit height below the centre: 0.33em is about half
+ * the figure height of the system sans faces (0.66–0.73em), which keeps the
+ * ink within about half a pixel of the centre at 14 and 16 px. CSS centring
+ * puts it there only if the font's ascent and descent happen to balance.
  */
 function Numeral({ text }: { text: string }) {
   return (

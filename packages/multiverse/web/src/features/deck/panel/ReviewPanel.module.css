@@ -20,8 +20,6 @@
 /* A one-line neighbour's queue position leads it. */
 .position {
   color: var(--agent);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

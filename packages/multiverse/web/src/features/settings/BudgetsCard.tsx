@@ -94,8 +94,8 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
             <thead><tr><th scope="col">Scope</th><th scope="col">Loaded / limit</th><th scope="col">Omitted</th></tr></thead>
             <tbody>{usage.map(scope => <tr key={scope.deck_id ?? "global"}>
               <th scope="row">{scope.name}</th>
-              <td><Text mono size="sm">{scope.used.toLocaleString()} / {scope.budget.toLocaleString()}</Text></td>
-              <td><Text mono size="sm" tone={scope.omitted > 0 ? "warn" : "muted"}>{scope.omitted}</Text></td>
+              <td><Text size="sm">{scope.used.toLocaleString()} / {scope.budget.toLocaleString()}</Text></td>
+              <td><Text size="sm" tone={scope.omitted > 0 ? "warn" : "muted"}>{scope.omitted}</Text></td>
             </tr>)}</tbody>
           </Table>
         </details>

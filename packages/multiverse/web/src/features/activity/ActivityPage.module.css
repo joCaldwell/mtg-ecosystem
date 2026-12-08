@@ -56,8 +56,6 @@
 
 .time {
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .agent {

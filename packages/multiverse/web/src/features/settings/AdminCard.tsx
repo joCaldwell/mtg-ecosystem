@@ -11,7 +11,7 @@ export function AdminCard() {
       <Text tone={query.data.jobs?.backup.stale ? "cut" : "muted"}>Last successful backup: {query.data.jobs?.backup.last_success_at ?? "never"}{query.data.jobs?.backup.stale ? " · stale (over 36 hours or never completed)" : ""}</Text>
       {(["refresh","backup"] as const).map(job=><Row key={job} gap={3} wrap><Text>{job}: {query.data!.jobs?.[job].result ?? "not run"} · last {query.data!.jobs?.[job].last_run ?? "never"} · next {query.data!.jobs ? new Date(query.data!.jobs[job].next_run).toLocaleString() : "not scheduled"}</Text><Button size="sm" disabled={busy || !!query.data!.jobs?.active} onClick={()=>run(()=>api.enqueueJob(job))}>Enqueue {job}</Button></Row>)}
       <Row justify="between"><Text as="h3" weight="bold">Invite codes</Text><Button disabled={busy} onClick={()=>run(()=>api.createInvite())}>Create invite</Button></Row>
-      {query.data.invites.map(i=><Row gap={3} key={i.code}><Text mono>{i.used_at ? "Used invite" : i.code}</Text><Text tone="muted" size="sm">{i.used_at ? `Used ${i.used_at}` : "Unused"}</Text>{!i.used_at && <CopyButton text={i.code} label="invite" />}</Row>)}
+      {query.data.invites.map(i=><Row gap={3} key={i.code}><Text>{i.used_at ? "Used invite" : i.code}</Text><Text tone="muted" size="sm">{i.used_at ? `Used ${i.used_at}` : "Unused"}</Text>{!i.used_at && <CopyButton text={i.code} label="invite" />}</Row>)}
     </>}{(error || query.error) && <ErrorNote>{error || query.error}</ErrorNote>}
   </Stack></Box>;
 }

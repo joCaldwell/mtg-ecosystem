@@ -43,7 +43,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
   return <Box><Stack gap={5}>
     <Text as="h2" size="lg" weight="bold">Connect an agent</Text>
     <KeyValue items={[
-      ["Endpoint", <Row key="url" gap={4}><Text mono className={styles.value}>{agent.url}</Text><CopyButton text={agent.url} label="endpoint" /></Row>],
+      ["Endpoint", <Row key="url" gap={4}><Text className={styles.value}>{agent.url}</Text><CopyButton text={agent.url} label="endpoint" /></Row>],
       ["Reachable from", agent.mode === "local" ? "This computer only" : "Your hosted address"],
     ]} />
     <div className={styles.columns}><Stack gap={5}>
@@ -56,7 +56,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     {error && <ErrorNote>{error}</ErrorNote>}
     {secret && <Stack gap={3}>
       <Text weight="bold">Copy and save this token now</Text>
-      <Text mono className={styles.value}>{secret}</Text>
+      <Text className={styles.value}>{secret}</Text>
       <Row gap={4}><CopyButton text={secret} label="new token" /><Button size="sm" onClick={() => setSecret(null)}>I saved it</Button></Row>
     </Stack>}
     {agent.tokens.map(token => <Row key={token.id} gap={4} justify="between">
@@ -67,7 +67,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     {agent.mode === "hosted" && <Stack gap={3}>
       <Text as="h3" weight="bold">Connected OAuth apps</Text>
       {(agent.oauth_clients ?? []).map(c=><Row key={c.client_id} gap={4} justify="between">
-        <Stack gap={1} className={styles.value}><Text weight="medium">{c.label ?? "OAuth app"}</Text><Text size="sm" mono>{c.client_id}</Text><Text tone="muted" size="sm">{c.last_used_at ? `Last used ${ago(c.last_used_at)}` : "No MCP requests yet"}</Text></Stack>
+        <Stack gap={1} className={styles.value}><Text weight="medium">{c.label ?? "OAuth app"}</Text><Text size="sm">{c.client_id}</Text><Text tone="muted" size="sm">{c.last_used_at ? `Last used ${ago(c.last_used_at)}` : "No MCP requests yet"}</Text></Stack>
         <Button size="sm" tone="cut" icon={<Icon name="close" />} disabled={busy} onClick={()=>setDisconnecting(c.client_id)}>Disconnect</Button>
       </Row>)}
       {!agent.oauth_clients?.length && <Text size="sm" tone="muted">No OAuth apps connected.</Text>}

@@ -9,7 +9,7 @@
   border-radius: 6px;
   background: transparent;
   color: inherit;
-  font: inherit;
+  font: inherit; font-variant-numeric: tabular-nums;
   line-height: inherit;
   text-align: start;
   cursor: pointer;

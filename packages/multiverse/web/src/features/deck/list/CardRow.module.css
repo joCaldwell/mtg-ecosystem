@@ -32,7 +32,7 @@
   flex: none;
   min-width: 14px;
   color: var(--text-soft);
-  font: var(--text-sm) var(--font-mono);
+  font-size: var(--text-sm);
   text-align: right;
 }
 

@@ -24,10 +24,10 @@ export function PowerPanel() {
     <Stack gap={4}>
       <Row justify="between"><Eyebrow as="h2">Deck power</Eyebrow><Button size="sm" reach disabled={readOnly} onClick={() => setEditing("assessment")}>{a ? "Reassess" : "Assess deck"}</Button></Row>
       <div className={styles.summary}>
-        <Stack gap={2}><Text size="xs" tone="muted">Current assessment</Text><Text size="xl" mono tone={a?.stale ? "warn" : "soft"}>{a ? bracketLabel(a.mapping) : "Not assessed"}</Text>
+        <Stack gap={2}><Text size="xs" tone="muted">Current assessment</Text><Text size="xl" tone={a?.stale ? "warn" : "soft"}>{a ? bracketLabel(a.mapping) : "Not assessed"}</Text>
           {a && <Text size="xs" tone={a.owner_touched ? "muted" : "agent"}>{a.author_display ?? a.author} · {ago(a.created_at)}</Text>}
         </Stack>
-        <Stack gap={2}><Text size="xs" tone="muted">Target</Text><Text size="xl" mono>{t ? bracketLabel(t.mapping) : "Not set"}</Text>
+        <Stack gap={2}><Text size="xs" tone="muted">Target</Text><Text size="xl">{t ? bracketLabel(t.mapping) : "Not set"}</Text>
           <Button size="sm" reach disabled={readOnly} onClick={() => setEditing("target")}>{t ? "Edit target" : "Set target"}</Button>
           {t && <Text size="xs" tone={t.author_via === "ui" ? "muted" : "agent"}>{t.author_display ?? t.author} · {ago(t.updated_at)}</Text>}
         </Stack>

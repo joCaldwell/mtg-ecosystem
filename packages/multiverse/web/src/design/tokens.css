@@ -140,7 +140,8 @@
 
   /* Type */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  /* One monospace stack for every number and code. The app ships no fonts,
+  /* One monospace stack for code and export text; numbers are the sans with
+     tabular figures (base.css). The app ships no fonts,
      so these are each platform's own UI monospace faces, best first. The
      bare generic comes last only as a guarantee: on Linux it often resolves
      to a Courier clone, which reads as a different typeface and sits high

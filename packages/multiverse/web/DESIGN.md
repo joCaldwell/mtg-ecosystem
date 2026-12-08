@@ -10,7 +10,7 @@ Kind: Architecture.
 4. **Density supports reading.** Compact desktop rows; touch rules win on narrow screens.
 5. **Every agent write is visibly an agent's.** Violet plus agent name; public views use generic attribution.
 6. **Reasons are cheap.** One optional field accepts Enter to commit.
-7. **Numbers are monospaced and server-supplied.**
+7. **Numbers use the sans with tabular figures and are server-supplied.** Monospace is for code and export text only.
 
 ## Tokens and Type
 

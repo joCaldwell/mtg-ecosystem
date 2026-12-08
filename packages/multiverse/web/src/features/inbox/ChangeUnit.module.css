@@ -15,7 +15,6 @@
 .cut {
   flex: none;
   width: var(--s-6);
-  font-family: var(--font-mono);
 }
 
 .add {

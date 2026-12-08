@@ -18,7 +18,6 @@
 .sign {
   position: absolute;
   left: var(--s-5);
-  font-family: var(--font-mono);
   text-decoration: none;
 }
 

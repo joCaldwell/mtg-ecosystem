@@ -43,7 +43,7 @@ export function PublicProfilePage({ handle }: { handle: string }) {
         : (
           <div className={styles.page}>
             <PageHeader title={profile.display_name}
-              meta={<>@{profile.handle} · <span className={styles.count}>{profile.decks.length}</span> public deck{profile.decks.length === 1 ? "" : "s"}</>} />
+              meta={<>@{profile.handle} · {profile.decks.length} public deck{profile.decks.length === 1 ? "" : "s"}</>} />
             <div className={styles.content}>
             {profile.decks.length === 0 ? (
               <EmptyState title="No public decks yet">Decks appear here when their owner makes them public.</EmptyState>

@@ -156,7 +156,7 @@ function Demo({ children, note }: { children: ReactNode; note?: ReactNode }) {
 
 function Label({ children }: { children: ReactNode }) {
   return (
-    <Text size="xs" tone="faint" mono>
+    <Text size="xs" tone="faint">
       {children}
     </Text>
   );
@@ -219,8 +219,12 @@ function TypeScale() {
             </div>
           ))}
           <div className={styles.typeRow}>
+            <Label>Tabular figures</Label>
+            <Text>1,204  100/100  12:04  $0.53</Text>
+          </div>
+          <div className={styles.typeRow}>
             <Label>--font-mono</Label>
-            <Text mono>1,204  100/100  12:04</Text>
+            <code>Export text and code</code>
           </div>
           <div className={styles.typeRow}>
             <Label>Text weights</Label>
@@ -789,12 +793,12 @@ function HooksDemo({ note, setNote }: { note: string; setNote: (v: string) => vo
   return (
     <Demo note="Hotkeys are ignored while typing in a field, except Escape.">
       <Row gap={5}>
-        <Label>last key</Label><Text mono className={styles.hotkeyLog}>{last}</Text>
+        <Label>last key</Label><Text className={styles.hotkeyLog}>{last}</Text>
       </Row>
       <Row gap={5}>
         <Label>stored count</Label>
         <Button size="sm" onClick={() => setCount(count + 1)}>Add one</Button>
-        <Text mono>{count}</Text>
+        <Text>{count}</Text>
         <Button size="sm" variant="ghost" onClick={() => setCount(0)}>Reset</Button>
       </Row>
       <TextField className={styles.narrow} placeholder="Typing here does not trigger j" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -809,7 +813,7 @@ function ResizeDemo() {
   return (
     <Demo note="Drag the right edge, or focus it and use the arrow keys, Home and End. Double-click resets. The caller owns the width and its limits.">
       <div className={styles.resizable} style={{ width }}>
-        <Text mono tone="muted">{width}px, between {RESIZE_DEMO.min} and {RESIZE_DEMO.max}</Text>
+        <Text tone="muted">{width}px, between {RESIZE_DEMO.min} and {RESIZE_DEMO.max}</Text>
         <ResizeHandle
           label="Resize the example"
           edge="right"
@@ -860,7 +864,7 @@ function Layout() {
       </Section>
       <Section title="KeyValue">
         <Demo>
-          <KeyValue items={[["Format", "Commander"], ["Cards", <Text key="c" mono>99 / 100</Text>], ["Lifecycle", <Chip key="s">Theorycrafted</Chip>]]} />
+          <KeyValue items={[["Format", "Commander"], ["Cards", <Text key="c">99 / 100</Text>], ["Lifecycle", <Chip key="s">Theorycrafted</Chip>]]} />
         </Demo>
       </Section>
       <Section title="ResizeHandle">

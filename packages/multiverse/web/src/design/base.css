@@ -24,6 +24,9 @@ body {
   background: var(--bg);
   color: var(--text);
   font: var(--text-md) / var(--leading) var(--font-sans);
+  /* Numbers are the sans with tabular figures, so columns of prices and
+     counts line up; monospace is for code and export text only. */
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -65,9 +68,12 @@ button:disabled {
 }
 
 /* The browser's own monospace default is a Courier clone on many Linux
-   systems; code and keys use the app's one stack instead. */
+   systems; code uses the app's one stack instead. Keys are the sans. */
+kbd {
+  font-family: inherit;
+}
+
 code,
-kbd,
 pre,
 samp {
   font-family: var(--font-mono);

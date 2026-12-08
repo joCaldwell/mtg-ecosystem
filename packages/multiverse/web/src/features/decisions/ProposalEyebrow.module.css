@@ -30,8 +30,6 @@
   flex: none;
   margin-left: auto;
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   font-weight: 400;
   white-space: nowrap;
 }

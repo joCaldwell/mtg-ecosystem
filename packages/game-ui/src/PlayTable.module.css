@@ -283,8 +283,7 @@
   border-radius: 999px;
   background: rgb(10 10 10 / .85);
   color: var(--game-soft);
-  font: 700 .75rem/1 var(--game-sans);
-  font-variant-numeric: tabular-nums;
+  font: 700 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .prompt {
@@ -367,11 +366,11 @@
   /* The label may run past a narrow card; the count stays at its right edge. */
   margin-inline: -.25rem;
   color: var(--game-muted);
-  font: 600 .6875rem/1 var(--game-sans);
+  font: 600 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .stackLabel { overflow: hidden; text-overflow: ellipsis; }
-.stackCount { color: var(--game-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.stackCount { color: var(--game-text); font-weight: 700; }
 .stack[data-empty] .stackCount { color: var(--game-muted); }
 /* During a drag only the pile under the pointer shows a cue: the hand's dashed
    accent band, drawn round the label and card with clear space. It sits in

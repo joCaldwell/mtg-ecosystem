@@ -132,7 +132,7 @@ export function ProfilePage() {
                   tone={over ? "warn" : "neutral"}
                   aria-label="Words against the soft cap"
                 />
-                <Text mono tone={over ? "warn" : "faint"} size="sm" className={styles.count}>
+                <Text tone={over ? "warn" : "faint"} size="sm" className={styles.count}>
                   {words} of about {SOFT_CAP} words
                 </Text>
               </Row>

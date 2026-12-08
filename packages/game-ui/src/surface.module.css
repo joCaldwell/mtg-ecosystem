@@ -61,9 +61,9 @@
   --game-seat-5: oklch(.73 .11 40);
 }
 
-.surface { font: var(--game-text-body)/1.45 var(--game-sans); color: var(--game-text); color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; min-width: 0; }
+.surface { font: var(--game-text-body)/1.45 var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-text); color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; min-width: 0; }
 .surface, .surface * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--game-control-line) transparent; }
-:where(.surface) :where(button, input) { font: inherit; }
+:where(.surface) :where(button, input) { font: inherit; font-variant-numeric: tabular-nums; }
 .control { color: var(--game-text); background: transparent; border: 1px solid var(--game-control-line); border-radius: var(--game-radius); padding: 6px 10px; min-height: 30px; cursor: pointer; }
 .control:hover { border-color: var(--game-accent); background: var(--game-hover); }
 .control:disabled { color: var(--game-disabled); cursor: default; }

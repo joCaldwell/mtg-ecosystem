@@ -145,7 +145,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
       </Row>
       <Row className={styles.metadata} gap={5} wrap>
         {computed.cost.as_of && (
-          <Text mono tone="soft">
+          <Text tone="soft">
             est. {formatPrice(computed.cost.cents, computed.cost.currency)} · {computed.cost.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · {computed.cost.as_of.slice(0, 10)}
           </Text>
         )}

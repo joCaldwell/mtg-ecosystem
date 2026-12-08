@@ -34,7 +34,7 @@ export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { ca
         </Text>
         <Row gap={5} wrap align="baseline">
           <Text>Scryfall bulk data</Text>
-          <Text mono tone="muted">
+          <Text tone="muted">
             {cards.count.toLocaleString()} cards
           </Text>
           <Text tone="faint">refreshed {cards.updated_at ? ago(cards.updated_at) : "never"}</Text>

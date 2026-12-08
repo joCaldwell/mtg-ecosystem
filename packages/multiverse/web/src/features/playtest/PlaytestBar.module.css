@@ -11,7 +11,7 @@
   gap: 6px;
   padding-inline: 2px 4px;
   color: var(--text);
-  font: 600 12.5px/1 var(--font-sans);
+  font: 600 12.5px/1 var(--font-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .who::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--seat, var(--game-bar-seat)); }
@@ -21,7 +21,7 @@
   gap: 5px;
   padding-inline-end: 4px;
   color: var(--warn);
-  font: 500 12.5px/1 var(--font-sans);
+  font: 500 12.5px/1 var(--font-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .dayNight[data-state="night"] { color: rgb(196 190 255); }
@@ -41,8 +41,7 @@
   gap: 6px;
   padding-inline: 4px 6px;
   color: var(--add);
-  font: 600 13px/1 var(--font-sans);
-  font-variant-numeric: tabular-nums;
+  font: 600 13px/1 var(--font-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 /* The context menu's point: where the pointer opened it. */
@@ -59,7 +58,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 7px;
-  font: 500 12.5px/1 var(--font-sans);
+  font: 500 12.5px/1 var(--font-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
 }

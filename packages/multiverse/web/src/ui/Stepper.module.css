@@ -28,8 +28,6 @@
   padding: var(--s-2) var(--s-5) 0;
   border: 0;
   background: none;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .stepper .input:focus {

@@ -15,7 +15,8 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--r-md);
   color: var(--text-soft);
-  font: 600 var(--text-sm) var(--font-mono);
+  font-weight: 600;
+  font-size: var(--text-sm);
 }
 .number:hover:not(:disabled), .number:focus-visible { background: var(--hover); border-color: var(--line-hover); color: var(--text); }
 .number[data-current] { border-color: var(--sel); color: var(--text); }
@@ -28,7 +29,8 @@
   border-radius: var(--r-sm);
   background: var(--raised);
   color: var(--text);
-  font: 600 var(--text-sm) var(--font-mono);
+  font-weight: 600;
+  font-size: var(--text-sm);
   text-align: center;
   appearance: textfield;
 }
