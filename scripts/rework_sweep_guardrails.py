@@ -224,9 +224,27 @@ def one_enum(enums, name, optional=False):
     return matches[0][1]
 
 
+# Guardrail rows (mechanic-named and single-producer) cover these enums. The
+# review-diff variant listing covers every compiler-constructed contracts enum
+# instead; see kir_variant_inventory.
 KIR_VARIANT_ENUMS = ('Verb', 'Node', 'StaticEffect', 'StaticRule', 'Atom', 'Destination',
-                     'EventPattern', 'Payment', 'Amount')
+                     'EventPattern', 'Payment', 'Amount', 'SetExpr', 'Ref', 'Cond', 'Until',
+                     'InstallableRule')
 SINGLE_PRODUCER_ENUMS = (*KIR_VARIANT_ENUMS, 'QuantityModification')
+
+
+def kir_variant_inventory(sources):
+    """Variants of each contracts-crate enum (the compiler's output vocabulary, KIR
+    under contracts/src/kir/ and its carriers such as ActivationKeyword) whose
+    `Enum::Variant` paths appear in compiler/src/. Same-named enums merge."""
+    declared = defaultdict(set)
+    for name, code in sources.items():
+        if name.startswith('contracts/src/'):
+            for match in re.finditer(r'\benum\s+(\w+)', code):
+                declared[match[1]].update(member for member, _, _ in variants(body(code, match.end())))
+    compiler = '\n'.join(code for name, code in sources.items() if name.startswith('compiler/src/'))
+    constructed = set(re.findall(r'\b(' + '|'.join(declared) + r')::[A-Z]', compiler)) if declared else set()
+    return {enum: sorted(declared[enum]) for enum in sorted(constructed)}
 
 
 def single_producer_kir_variants(sources, groups):
@@ -1637,6 +1655,7 @@ def guardrails(crates):
         sources, {**groups, 'QuantityModification': quantity_modifications})
     return {
         'source_sha256': fingerprint.hexdigest(),
+        'kir_variants': kir_variant_inventory(sources),
         'kernel_cells': {'count': len(cells), 'names': cells, 'declared_total': len(declared_cells),
                          'declared_without_check_reference': sorted(set(declared_cells) - set(cells))},
         'undeclared_or_decomposable_builtins': {

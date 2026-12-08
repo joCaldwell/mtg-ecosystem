@@ -2184,12 +2184,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(player)?;
                 self.amount(amount)
             }
-            // CR 104.2a: a game has one winner, so "wins the game" names one player.
+            // CR 104.2b: a game has one winner, so "wins the game" names one player.
             Verb::GameResult {
                 player,
                 result: PlayerResult::Wins,
             } => self.single_player(player),
             Verb::GameResult { player, .. } => self.player(player),
+            Verb::AddPhases { .. } => Ok(()),
             Verb::Fight { first, second } => {
                 self.expect(first, &[RefKind::Object], "first fighter")?;
                 self.expect(second, &[RefKind::Object], "second fighter")
@@ -3873,7 +3874,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            Verb::CopyStackObject { .. } => Ok(()),
+            Verb::CopyStackObject { .. } | Verb::AddPhases { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
         }
@@ -4025,6 +4026,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 104.2b, 104.3e: any denoted player; the core reads "can't
             // win" and "can't lose" where the result lands.
             Verb::GameResult { .. } => Ok(()),
+            // CR 500.8: one or more whole combat or main phases.
+            Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
+            Verb::AddPhases { .. } => kind("no phase added"),
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
             | Verb::Draw { .. }
@@ -4628,6 +4632,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::Search { .. }
         | Verb::CopyStackObject { .. }
         | Verb::GameResult { .. }
+        | Verb::AddPhases { .. }
         | Verb::Shuffle { .. } => {}
     }
 }

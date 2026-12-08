@@ -6,5 +6,6 @@
  {"variant": "Amount::SignedStatOf", "item": "CAP-74"},
  {"variant": "StaticRule::AdditionalTriggers", "item": "CAP-77"},
  {"variant": "Verb::GameResult", "item": "CAP-80"},
- {"variant": "StaticEffect::EnterAsCopy", "item": "CAP-73"}
+ {"variant": "StaticEffect::EnterAsCopy", "item": "CAP-73"},
+ {"variant": "Verb::AddPhases", "item": "CAP-82"}
 ]

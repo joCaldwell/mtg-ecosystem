@@ -183,6 +183,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_add_phases(
+        &mut self,
+        task: Task,
+        during: Option<mtg_contracts::kir::AddedPhase>,
+        phases: &[mtg_contracts::kir::AddedPhase],
+    ) -> Result<(), String> {
+        nested_add_phases(self, task, during, phases)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -1140,6 +1150,18 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         None => None,
     };
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+}
+
+/// CR 500.8: "if you do, ... after this phase, there is an additional
+/// combat phase".
+fn nested_add_phases(
+    txn: &mut RulesTxn,
+    task: Task,
+    during: Option<mtg_contracts::kir::AddedPhase>,
+    phases: &[mtg_contracts::kir::AddedPhase],
+) -> Result<(), String> {
+    txn.add_phases(during, phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 
 /// CR 701.3a-b: attach the source to the object an enclosing choice
