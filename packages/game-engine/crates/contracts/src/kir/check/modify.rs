@@ -274,8 +274,39 @@ impl Walk<'_, '_> {
         {
             return unaudited("characteristic setter values or duration");
         }
+        if self.spell_target(what)? {
+            // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
+            // the stack and carries to the permanent it becomes; a later
+            // zone change ends it (CR 400.7).
+            if matches!(until, Until::AsLongAs { .. })
+                || !changes
+                    .iter()
+                    .all(|change| matches!(change, Change::SetColors { .. }))
+            {
+                return unaudited("characteristic setter on a spell");
+            }
+            return Ok(());
+        }
         self.audit_continuous_objects(what)?;
         Ok(())
+    }
+
+    /// An announced spell, or a spell or permanent (CR 109.2-b).
+    fn spell_target(&self, what: &SetExpr) -> Result<bool, KirError> {
+        let SetExpr::One {
+            object: Ref::Target { slot },
+        } = what
+        else {
+            return Ok(false);
+        };
+        Ok(match self.domain(*slot)? {
+            TargetDomain::Stack {
+                classes,
+                target_count: None,
+                ..
+            } => classes.as_slice() == [crate::StackTargetClass::Spell],
+            domain => *domain == TargetDomain::StackOrBattlefield,
+        })
     }
 
     /// CR 611.2c, 613.1f, 514.2: admitted keywords, for as long as

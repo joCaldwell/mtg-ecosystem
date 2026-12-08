@@ -1039,19 +1039,8 @@ fn lower_filter_for(
         atoms.push(Atom::NotColor { color: color(c) });
     }
     lower_color_cardinality(filter, &mut atoms)?;
-    match &filter.control {
-        None => {}
-        // CR 109.5: "you control" uses the binding for this ability.
-        Some(ast::ObjectFilterControl::You) => atoms.push(Atom::ControlledBy {
-            player: you.clone(),
-        }),
-        // CR 102.3: "your opponents control".
-        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
-            atoms.push(Atom::ControlledBy {
-                player: PlayerExpr::opponents_of(you.clone()),
-            })
-        }
-        Some(other) => return Err(operand("filter", format!("control:{}", variant(other)))),
+    if let Some(control) = &filter.control {
+        atoms.push(lower_control(control, &you)?);
     }
     for status in listed(&filter.status, "status")? {
         atoms.push(match status.as_str() {
@@ -1443,6 +1432,23 @@ pub(crate) fn lower_counter_comparison(
     Ok((counter, cmp, bound.into()))
 }
 
+/// The controller an object filter names, read for `you`.
+fn lower_control(control: &ast::ObjectFilterControl, you: &PlayerExpr) -> Result<Atom, Failure> {
+    match control {
+        // CR 109.5: "you control" uses the binding for this ability.
+        ast::ObjectFilterControl::You => Ok(Atom::ControlledBy {
+            player: you.clone(),
+        }),
+        // CR 102.3: "your opponents control".
+        ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou => {
+            Ok(Atom::ControlledBy {
+                player: PlayerExpr::opponents_of(you.clone()),
+            })
+        }
+        other => Err(operand("filter", format!("control:{}", variant(other)))),
+    }
+}
+
 /// CR 205, 208, 202.3: the printed characteristics a library card is
 /// searched for: card types, supertypes, subtypes, colors and fixed
 /// comparisons, their conjunctions ("all of") and alternatives ("any of").
@@ -1460,17 +1466,29 @@ pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
 
 /// CR 115.1, 202.3e, 608.2b: a spell target's filter is the cast filter's
 /// characteristics and fixed stack mana value, read as the target is chosen
-/// and again on resolution. A controller is not read yet.
-pub(crate) fn lower_stack_spell_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+/// and again on resolution. CR 109.5: "you control" reads the spell's
+/// controller against `you`; other controllers are not read yet.
+pub(crate) fn lower_stack_spell_filter(
+    filter: &ast::ObjectFilter,
+    you: &PlayerExpr,
+) -> Result<Pred, Failure> {
     let mut spell = filter.clone();
     spell.single_target = None;
-    if let Some(control) = spell.control.take() {
-        return Err(unsupported(
-            STACK_TARGET_SITE.0,
-            format!("verb:stack-target:control:{}", variant(&control)),
-        ));
-    }
-    lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))
+    let control = match spell.control.take() {
+        None => None,
+        Some(ast::ObjectFilterControl::You) => {
+            Some(lower_control(&ast::ObjectFilterControl::You, you)?)
+        }
+        Some(other) => {
+            return Err(unsupported(
+                STACK_TARGET_SITE.0,
+                format!("verb:stack-target:control:{}", variant(&other)),
+            ));
+        }
+    };
+    let mut pred = lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))?;
+    pred.0.extend(control);
+    Ok(pred)
 }
 
 /// The located rejection for a spell filter field a site does not read.
@@ -2626,7 +2644,10 @@ fn requires_creature(atoms: &[Atom]) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetRequirement {
     Permanent,
-    OwnerHand,
+    /// A permanent, a spell, or "spell or permanent" (CR 109.2-b): a verb
+    /// that reaches the stack as well as the battlefield. The context names
+    /// `you` for a "spell you control" arm (CR 109.5).
+    SpellOrPermanent(Context),
     /// A rule needs a creature. The caller cites that rule.
     Creature,
     /// The compiler currently admits only a creature in this operand.
@@ -2638,7 +2659,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::OwnerHand => None,
+            Self::Permanent | Self::SpellOrPermanent(_) => None,
             Self::Creature => Some("requires_creature"),
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
@@ -2656,8 +2677,8 @@ pub(crate) fn bind_printed_target(
     requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
-    if requirement == TargetRequirement::OwnerHand
-        && let Some((domain, filter)) = owner_hand_target(printed)?
+    if let TargetRequirement::SpellOrPermanent(context) = requirement
+        && let Some((domain, filter)) = spell_or_permanent_target(printed, context)?
     {
         if optional {
             return Err(operand("target", "cross_zone:optional"));
@@ -2732,15 +2753,26 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
             .any(names_battle)
 }
 
-/// CR 109.2–b: the spell arm is bare. A permanent predicate must belong to
-/// the permanent arm; a shared qualifier cannot silently narrow only that arm.
-fn owner_hand_target(
+/// CR 109.2–b: a spell, read through the stack target's spell filter
+/// (CR 115.1, 608.2b), or a bare spell arm beside a permanent arm. A
+/// permanent predicate must belong to the permanent arm; a shared qualifier
+/// cannot silently narrow only that arm.
+fn spell_or_permanent_target(
     printed: &ast::ObjectFilter,
+    context: Context,
 ) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
     use ast::ObjectFilterCls::Spell;
 
-    if printed.cls == Some(Spell) && present_fields(printed) == ["cls"] {
-        return Ok(Some((TargetDomain::stack_spells(), None)));
+    if printed.cls == Some(Spell) && printed.single_target.is_none() {
+        let atoms = lower_stack_spell_filter(printed, &PlayerExpr::you(context))?.0;
+        return Ok(Some((
+            TargetDomain::Stack {
+                classes: vec![StackTargetClass::Spell],
+                predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
+                target_count: None,
+            },
+            None,
+        )));
     }
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);

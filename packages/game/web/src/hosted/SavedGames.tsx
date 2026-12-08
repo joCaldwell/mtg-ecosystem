@@ -26,6 +26,7 @@ export function SavedGames({ host, decks, decksLoading }: {
   const { api } = host;
   const { Button, ButtonLink, ErrorNote, Loading, ConfirmDialog } = host.ui;
   const [removing, setRemoving] = useState<{ id: string; busy: boolean; error?: string } | null>(null);
+  const [ending, setEnding] = useState<{ id: string; busy: boolean; error?: string } | null>(null);
   const query = host.useSavedGames();
   const [pending, setPending] = useState<string | null>(null), [message, setMessage] = useState("");
   const mounted = useRef(true);
@@ -37,15 +38,20 @@ export function SavedGames({ host, decks, decksLoading }: {
       const result = await api.resumeGame(id);
       if (mounted.current) {
         if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") host.navigateGame(result.game.id);
-        else { setMessage(admissionMessage(result.admission)); query.reload(); }
+        else { setMessage(`${admissionMessage(result.admission)} If it cannot resume, End game frees you to start another.`); query.reload(); }
       }
-    } catch { if (mounted.current) setMessage("Could not resume this game. Its saved record is retained."); }
+    } catch { if (mounted.current) setMessage("Could not resume this game. End game frees you to start another."); }
     finally { if (mounted.current) setPending(null); }
   }
   async function remove(id: string) {
     setRemoving({ id, busy: true });
     try { await api.removeGame(id); if (mounted.current) { setRemoving(null); query.reload(); } }
     catch (error) { if (mounted.current) setRemoving({ id, busy: false, error: error instanceof Error ? error.message : "Could not remove this game." }); }
+  }
+  async function end(id: string) {
+    setEnding({ id, busy: true });
+    try { await api.endGame(id); if (mounted.current) { setEnding(null); setMessage(""); query.reload(); } }
+    catch (error) { if (mounted.current) setEnding({ id, busy: false, error: error instanceof Error ? error.message : "Could not end this game." }); }
   }
   return <section className={styles.saved} aria-labelledby="saved-games-title">
     <h2 id="saved-games-title">Saved games</h2>
@@ -66,7 +72,8 @@ export function SavedGames({ host, decks, decksLoading }: {
           {game.state === "completed" || game.state === "interrupted"
             ? <div className={styles.actions}><ButtonLink href={host.gameHref(game.id)}>{game.state === "completed" ? "View result" : "View game"}</ButtonLink>
               <Button disabled={removing !== null} onClick={() => setRemoving({ id: game.id, busy: false })}>Remove</Button></div>
-            : <Button disabled={pending !== null} onClick={() => void resume(game.id)}>{pending === game.id ? "Resuming…" : "Resume game"}</Button>}
+            : <div className={styles.actions}><Button disabled={pending !== null} onClick={() => void resume(game.id)}>{pending === game.id ? "Resuming…" : "Resume game"}</Button>
+              <Button disabled={ending !== null || pending !== null} onClick={() => setEnding({ id: game.id, busy: false })}>End game</Button></div>}
         </li>;
       })}
     </ul>}
@@ -75,6 +82,11 @@ export function SavedGames({ host, decks, decksLoading }: {
       onClose={() => setRemoving(null)} onConfirm={() => void remove(removing.id)}>
       It is deleted from your games and from the machine that hosted it.
       {removing.error && <ErrorNote>{removing.error}</ErrorNote>}
+    </ConfirmDialog>}
+    {ending && <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={ending.busy}
+      onClose={() => setEnding(null)} onConfirm={() => void end(ending.id)}>
+      It stops with no result, and you can start another.
+      {ending.error && <ErrorNote>{ending.error}</ErrorNote>}
     </ConfirmDialog>}
   </section>;
 }
