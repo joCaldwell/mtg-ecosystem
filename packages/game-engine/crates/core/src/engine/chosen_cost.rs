@@ -402,7 +402,7 @@ fn eligible_cost_objects(
                 || !txn.state.rules.tokens.contains_key(&object.id.card))
             && {
                 let facts = txn.object_facts(object);
-                if cost.action.takes_permanents() {
+                if cost.action == Tap {
                     crate::query::matches_battlefield_pred(&facts, player, &cost.filter)
                 } else {
                     crate::query::matches_pred(&facts, player, &cost.filter)
