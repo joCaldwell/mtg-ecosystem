@@ -31,6 +31,7 @@ import type {
   GameServerRecord, PairingDetails,
   listBlocked, moderationQueue, relations, ModerationAction,
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
+  CommentRefusal, commentInbox, deckComments,
 } from "@mtg-ecosystem/deck-builder/contracts";
 export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
@@ -97,6 +98,8 @@ export interface Inbox {
   unreviewed: number;
   /** Playgroup invites and unread mentions (contract §18.8). */
   playgroups: PlaygroupInbox;
+  /** Unread comments on the viewer's decks and mentions of them (§19.3). */
+  comments: CommentNotice[];
 }
 
 export interface Session {
@@ -121,6 +124,10 @@ export type JoinPreview = ReturnType<typeof previewLink>["invite"];
 export type InviteLink = ReturnType<typeof createLink>["link"];
 export type { FeedItem, JoinState };
 export type Relations = ReturnType<typeof relations>;
+export type DeckComments = ReturnType<typeof deckComments>;
+export type DeckComment = DeckComments["comments"][number];
+export type CommentNotice = ReturnType<typeof commentInbox>[number];
+export type { CommentRefusal };
 export type ModerationQueue = ReturnType<typeof moderationQueue>;
 export type { ModerationAction };
 export type ReportReason = "hate" | "harassment" | "sexual" | "spam" | "other";
@@ -194,7 +201,7 @@ export const api = {
   block: (handle:string) => request<{ blocked: Blocked[] }>("POST","/api/blocks",{handle}),
   unblock: (handle:string) => request<{ blocked: Blocked[] }>("DELETE",`/api/blocks/${encodeURIComponent(handle)}`),
   relations: (about: { slug: string } | { handle: string }) => request<Relations>("GET",`/api/relations?${new URLSearchParams(about)}`),
-  report: (input: ({ kind: "deck"; slug: string } | { kind: "profile"; handle: string } | { kind: "post" | "playgroup"; id: number }) & { reason: ReportReason; note: string }) => request<{ reported: true }>("POST","/api/reports",input),
+  report: (input: ({ kind: "deck"; slug: string } | { kind: "profile"; handle: string } | { kind: "post" | "playgroup" | "comment"; id: number }) & { reason: ReportReason; note: string }) => request<{ reported: true }>("POST","/api/reports",input),
   // Playgroups (contract §18.8): the browser only, never an agent.
   playgroups: () => request<Playgroups>("GET","/api/playgroups"),
   createPlaygroup: (name: string, banner_oracle_id: string | null) => request<{ id: number }>("POST","/api/playgroups",{ name, banner_oracle_id }),
@@ -208,6 +215,13 @@ export const api = {
   post: (id: number, body: string) => request<{ id: number }>("POST",`/api/playgroups/${id}/posts`,{ body }),
   deletePost: (postId: number) => request("DELETE",`/api/playgroups/posts/${postId}`),
   markMentionsSeen: (at: { playgroup_id: number } | { post_id: number }) => request("POST","/api/playgroups/mentions/seen",at),
+  // Deck comments and suggestions (contract §19.1, §19.3): the browser only, never an agent.
+  comments: (slug: string) => request<DeckComments>("GET",`/api/public/decks/${encodeURIComponent(slug)}/comments`),
+  comment: (slug: string, body: string) => request<{ id: number }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/comments`,{ body }),
+  setCommentsOff: (slug: string, off: boolean) => request<{ off: boolean }>("PATCH",`/api/public/decks/${encodeURIComponent(slug)}/comments`,{ off }),
+  deleteComment: (id: number) => request("DELETE",`/api/comments/${id}`),
+  markCommentsSeen: (at: { slug: string } | { comment_id: number }) => request("POST","/api/comments/seen",at),
+  suggest: (slug: string, input: { note: string; add: string[]; cut: string[] }) => request<{ proposal_id: number }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
   moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
   moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),

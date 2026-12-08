@@ -7,7 +7,7 @@ import { Button, ButtonLink, EmptyState, Loading, Page, PageHeader, SplitPane, u
 import { DocumentEditCard } from "../decisions/index.ts";
 import { inboxEntries } from "./entries.ts";
 import { InboxEntry } from "./InboxEntry.tsx";
-import { InviteDetail, MentionDetail } from "./PlaygroupEntry.tsx";
+import { CommentDetail, InviteDetail, MentionDetail } from "./PlaygroupEntry.tsx";
 import { ProposalHistory } from "./ProposalHistory.tsx";
 import { ProposalSummary } from "./ProposalSummary.tsx";
 import styles from "./InboxPage.module.css";
@@ -64,7 +64,7 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
     <>
       <a className={styles.back} href={href({ page: "inbox" })}>← Back to inbox</a>
       <PageHeader
-        title={tablet && detailOpen && selected ? { proposal: "Proposal", edit: "Document edit", invite: "Invite", mention: "Mention" }[selected.type] : "Inbox"}
+        title={tablet && detailOpen && selected ? { proposal: "Proposal", edit: "Document edit", invite: "Invite", mention: "Mention", comment: "Comment" }[selected.type] : "Inbox"}
         actions={inbox != null && !(tablet && detailOpen) ?
           <Button variant="ghost" aria-expanded={history} onClick={() => setHistory(!history)}>{history ? "Hide proposal history" : "Show proposal history"}</Button> : undefined}
       />
@@ -106,6 +106,8 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
               <InviteDetail key={selected.key} invite={selected.invite} />
             ) : selected?.type === "mention" ? (
               <MentionDetail key={selected.key} mention={selected.mention} />
+            ) : selected?.type === "comment" ? (
+              <CommentDetail key={selected.key} comment={selected.comment} />
             ) : (
               <div className={styles.empty}>
                 <EmptyState icon="inbox" title={detailOpen ? "This item is no longer waiting" : voice("Nothing is waiting on you", "Your decisions are queued for your agent's next session")} />

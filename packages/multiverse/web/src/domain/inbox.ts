@@ -26,10 +26,10 @@ export function deckWaitingState(deck: Pick<DeckSummary, "id" | "pending_items" 
 }
 
 /** What is waiting on the owner: proposals that still have a pending item,
- * document edits, playgroup invites and unread mentions. */
+ * document edits, playgroup invites, unread mentions and unread comments. */
 export function waitingCount(inbox: Inbox): number {
   return (
-    inbox.playgroups.invites.length + inbox.playgroups.mentions.length +
+    inbox.playgroups.invites.length + inbox.playgroups.mentions.length + inbox.comments.length +
     inbox.proposals.filter((p) => pendingItems(p).length > 0).length +
     new Set(inbox.document_edits.filter((e) => e.status === "pending").map(e => e.group_id ?? e.id)).size
   );

@@ -6,14 +6,14 @@
 //
 // No sidebar, no focus reporting, no hotkeys. A card opens as a sheet on tap.
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { CardInfo } from "../../mtg/index.ts";
 import { CardOpenProvider, InlineText, RichText, useCardLookup } from "../../mtg/index.ts";
 import { bracketLabel } from "../../domain/power.ts";
 import { formatPrice } from "../../domain/price.ts";
 import { priceSource, type ReadOnlyDeckModel } from "../../domain/readOnlyDeck.ts";
 import { ago } from "../../domain/time.ts";
-import { Byline, Chip, Eyebrow, Segmented, Stack, Text } from "../../ui/index.ts";
+import { Byline, Chip, Eyebrow, Segmented, Stack, Tabs, Text } from "../../ui/index.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { DeckListProvider, useDeckList } from "./DeckListStore.tsx";
 import { DeckUiProvider, useDeckUi } from "./DeckUi.tsx";
@@ -41,6 +41,8 @@ export interface ReadOnlyDeckProps {
   decisions?: (view: DeckViewModel) => ReactNode;
   /** Optional phone link back to the decisions above the list. */
   listNavigation?: ReactNode;
+  /** A shared deck's comments (§19.3): the side panel becomes Brief, Stats and this tab. */
+  comments?: { label: string; open?: boolean; panel: ReactNode };
 }
 
 export function ReadOnlyDeck(props: ReadOnlyDeckProps) {
@@ -70,8 +72,9 @@ function usePublicView(): DeckViewModel {
   }), [layout, state.computed.card_count]);
 }
 
-function ReadOnlyBody({ model, header, decisions, listNavigation, useView = usePublicView }: ReadOnlyDeckProps) {
+function ReadOnlyBody({ model, header, decisions, listNavigation, comments, useView = usePublicView }: ReadOnlyDeckProps) {
   const ui = useDeckUi();
+  const [tab, setTab] = useState(comments?.open ? "comments" : "brief");
   const view = useView();
   const phone = useIsPhone();
   const { lookup } = useCardLookup();
@@ -127,6 +130,9 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
             </section>
 
             <aside className={styles.aside} aria-label="About this deck">
+              {comments && <Tabs aria-label="About this deck" value={tab} onChange={setTab}
+                tabs={[{ id: "brief", label: "Brief" }, { id: "stats", label: "Stats" }, { id: "comments", label: comments.label }]} />}
+              {(!comments || tab === "brief") && <>
               <section className={styles.section}>
                 <Eyebrow as="h2">Estimated price</Eyebrow>
                 <Text size="xl" as="p">{price.as_of ? formatPrice(price.total_cents, price.currency) : "No prices yet"}</Text>
@@ -167,15 +173,6 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
                   : model.engines.map((e) => <EngineCard key={e.name} engine={e} />)}
               </section>
 
-              <section className={styles.section}>
-                <Eyebrow as="h2">Checks</Eyebrow>
-                <Suspense fallback={null}><ChecksPanel headingLevel={3} checks={model.checks} /></Suspense>
-              </section>
-              <section className={styles.section}>
-                <Eyebrow as="h2">Stats</Eyebrow>
-                <Suspense fallback={null}><StatsPanel headingLevel={3} /></Suspense>
-              </section>
-
               {model.decisions && (
                 <section className={styles.section}>
                   <Eyebrow as="h2">Decisions · {model.decisions.length}</Eyebrow>
@@ -193,6 +190,19 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
                   </ol>
                 </section>
               )}
+              </>}
+              {(!comments || tab === "stats") && <>
+              <section className={styles.section}>
+                <Eyebrow as="h2">Checks</Eyebrow>
+                <Suspense fallback={null}><ChecksPanel headingLevel={3} checks={model.checks} /></Suspense>
+              </section>
+              <section className={styles.section}>
+                <Eyebrow as="h2">Stats</Eyebrow>
+                <Suspense fallback={null}><StatsPanel headingLevel={3} /></Suspense>
+              </section>
+
+              </>}
+              {comments && tab === "comments" && <section className={styles.section} aria-label="Comments">{comments.panel}</section>}
             </aside>
           </div>
           <Suspense fallback={null}>{open && <CardSheet key={open.oracle_id} card={open} onClose={close} sheet={phone} />}</Suspense>
