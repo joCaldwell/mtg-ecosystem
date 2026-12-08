@@ -152,21 +152,31 @@ fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<a
 }
 
 /// CR 115.3, 601.2b-c: one selection uses the announced X or the eligible
-/// object set. Only audited simultaneous battlefield actions are admitted.
+/// object set. Admitted are audited simultaneous battlefield actions and a
+/// lasting change of every legal member (CR 608.2b, 611.2c), whatever the
+/// same sentence's single-target form lowers to.
 fn variable_batch(
     cx: &mut StepCx<'_>,
     step: &ast::Effect,
 ) -> Result<Option<Vec<Instruction>>, Failure> {
     use kir::VariableTargetCount::*;
-    if !matches!(
+    let simultaneous = matches!(
         step,
         ast::Effect::Variant105(_)
             | ast::Effect::Destroy(_)
             | ast::Effect::Exile(_)
             | ast::Effect::ReturnToHand(_)
-    ) && !matches!(step, ast::Effect::Variant37(phase)
-        if phase.effect == ast::EffectVariant37Effect::PhaseOut)
-    {
+    ) || matches!(step, ast::Effect::Variant37(phase)
+        if phase.effect == ast::EffectVariant37Effect::PhaseOut);
+    let lasting = matches!(
+        step,
+        ast::Effect::Pump(_)
+            | ast::Effect::GainAbilities(_)
+            | ast::Effect::Become(_)
+            | ast::Effect::ModifyCharacteristics(_)
+            | ast::Effect::GainControl(_)
+    );
+    if !(simultaneous || lasting) {
         return Ok(None);
     }
     let original = step;
@@ -198,9 +208,45 @@ fn variable_batch(
     )?;
     let step = crate::references::copied(original, step);
     let leaf = lower_step(cx, &step)?;
-    let instruction = batch(cx, &[leaf]).ok_or_else(|| operand("target", "count"))?;
+    let instruction = if simultaneous {
+        batch(cx, &[leaf])
+    } else {
+        over_occurrence(leaf)
+    }
+    .ok_or_else(|| operand("target", "count"))?;
     cx.program.variable_target_count = Some(variable);
     Ok(Some(vec![instruction]))
+}
+
+/// CR 608.2b, 611.2c: the single-target lasting change, read over every
+/// legal member of the sole occurrence as one effect. A value chosen first
+/// is chosen once for the whole set (CR 608.2d).
+fn over_occurrence(leaf: Instruction) -> Option<Instruction> {
+    let Instruction::Kernel {
+        mut node,
+        source_block,
+    } = leaf;
+    let verb = match &mut node {
+        kir::Node::Do(verb) => verb,
+        kir::Node::Choose {
+            domain: kir::ChoiceDomain::Value { .. },
+            body,
+            ..
+        } => match &mut **body {
+            kir::Node::Do(verb) => verb,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let Verb::Continuous { what, .. } = verb else {
+        return None;
+    };
+    if *what != SetExpr::target(0) {
+        return None;
+    }
+    *what = SetExpr::Targets { slots: vec![0] };
+    node.batches_targets(1)
+        .then_some(Instruction::Kernel { node, source_block })
 }
 
 /// Lower one step whose operand is a counted occurrence, or `None` when it

@@ -62,7 +62,7 @@ pub(super) fn bind_stack_target(
     if fixed_count(count) != Some(1) {
         return Err(occurrence());
     }
-    let domain = stack_domain(filter)?;
+    let domain = stack_domain(filter, &PlayerExpr::you(cx.context))?;
     bind_target(cx.program, cx.slots, selection_id, domain)
 }
 
@@ -94,7 +94,7 @@ fn ability_class(filter: &ast::ObjectFilter) -> Option<StackTargetClass> {
 }
 
 // CR 112.1, 113.1c, 115.1: heterogeneous stack alternatives share one slot.
-fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
+fn stack_domain(filter: &ast::ObjectFilter, you: &PlayerExpr) -> Result<TargetDomain, Failure> {
     use StackTargetClass::Spell;
     use ast::ObjectFilterCls;
 
@@ -109,7 +109,7 @@ fn stack_domain(filter: &ast::ObjectFilter) -> Result<TargetDomain, Failure> {
         }
         filter if filter.cls == Some(ObjectFilterCls::Spell) => {
             classes.insert(Spell);
-            atoms = crate::operands::lower_stack_spell_filter(filter)?.0;
+            atoms = crate::operands::lower_stack_spell_filter(filter, you)?.0;
         }
         ast::ObjectFilter {
             any_of: Some(alternatives),
@@ -176,7 +176,11 @@ mod tests {
             let single = json!({"cls": "ability", "abilityKind": kind});
             for filter in [single.clone(), json!({"cls": "ability", "anyOf": [single]})] {
                 assert_eq!(
-                    stack_domain(&serde_json::from_value(filter).unwrap()).unwrap(),
+                    stack_domain(
+                        &serde_json::from_value(filter).unwrap(),
+                        &PlayerExpr::you(Context::Spell),
+                    )
+                    .unwrap(),
                     TargetDomain::Stack {
                         classes: vec![class],
                         predicate: None,

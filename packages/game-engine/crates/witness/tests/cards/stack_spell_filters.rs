@@ -1,5 +1,6 @@
-//! CR 105.2b–c, 115.1, 202.3e, 608.2b, 700.2a, 707.10, 708.4: a stack
-//! target chosen by a spell's colour reads the spell as it is on the stack.
+//! CR 105.2b–c, 109.5, 115.1, 202.3e, 608.2b, 700.2a, 707.10, 708.4: a
+//! stack target chosen by a spell's colour, mana value or controller reads
+//! the spell as it is on the stack.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
 
@@ -24,6 +25,9 @@ fn catalog() -> Catalog {
         record!("c6bdaf76-6a03-4695-9c4b-f040e73435af"), // Guttersnipe
         record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb"), // Twincast
         record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894"), // Thelonite Hermit
+        record!("d04356f1-0e1a-4689-8e54-f88c4c6dd936"), // Nivix Guildmage
+        record!("34778e85-cd02-40c8-855c-4f4529aa458b"), // Izzet Guildmage
+        record!("cd271e61-0135-484f-ae02-5aaca57c1124"), // Deluge
     ] {
         let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
         else {
@@ -60,13 +64,13 @@ fn cast(game: &mut Game, card: u32, target: Option<Candidate<Rules>>, lands: &[u
     Driver::pay(game, lands);
 }
 
-fn activate(game: &mut Game, card: u32) {
+fn activate(game: &mut Game, card: u32, index: u32) {
     let object = Driver::object(game, card);
     Driver::action(
         game,
         Action::ActivateAbility {
             object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            ability: ActivatedAbilityIdentity::Printed { index },
         },
     );
 }
@@ -138,10 +142,13 @@ fn offered(game: &mut Game, action: Action<Rules>) -> bool {
 }
 
 /// Each row: a producer, how it is put on the stack, the mode masks it
-/// offers, and the stack targets of its first mode. The stack holds a
-/// colourless artifact, a blue instant, a blue-green instant, a red instant
-/// and a red creature's cast triggers; a face-down spell is colourless
-/// (CR 708.4). A mode with no legal target is not offered (CR 700.2a).
+/// offers, and the stack targets of its first mode. The stack holds the
+/// first player's colourless artifact, blue instant, blue-green instant, red
+/// instant and a red creature's cast triggers, then the second player's blue
+/// instants of mana value 1 and 3; a face-down spell is colourless (CR
+/// 708.4). A mode with no legal target is not offered (CR 700.2a). "You
+/// control" reads the spell's controller (CR 109.5), and Nivix Guildmage's
+/// copy of its controller's own spell resolves (CR 707.10).
 #[test]
 fn spell_targets_read_colour_on_the_stack() {
     let mut open = game(&[
@@ -162,15 +169,26 @@ fn spell_targets_read_colour_on_the_stack() {
         ("Island", P1, false),
         ("Island", P1, false),
         ("Sol Ring", P1, false),
+        ("Nivix Guildmage", P1, false),
+        ("Izzet Guildmage", P1, false),
+        ("Opt", P1, true),
+        ("Deluge", P1, true),
+        ("Island", P1, false),
+        ("Island", P1, false),
+        ("Island", P1, false),
+        ("Island", P1, false),
+        ("Mountain", P1, false),
     ]);
     cast(&mut open, 1, None, &[5]);
     cast(&mut open, 2, None, &[6]);
     cast(&mut open, 3, None, &[7, 8]);
     cast(&mut open, 4, Some(Candidate::Player { player: P1 }), &[9]);
     Driver::pass(&mut open);
+    cast(&mut open, 19, None, &[21]);
+    cast(&mut open, 20, None, &[22, 23, 24]);
     let stack: Vec<_> = open.state.rules.stack.iter().map(|item| item.id).collect();
-    let [_sol_ring, opt, _, spiral, _, bolt, _] = stack[..] else {
-        panic!("expected four spells and three cast triggers, got {stack:?}")
+    let [_sol_ring, opt, _, spiral, _, bolt, _, own_opt, deluge] = stack[..] else {
+        panic!("expected six spells and three cast triggers, got {stack:?}")
     };
 
     let mut hidden = game(&[
@@ -191,24 +209,41 @@ fn spell_targets_read_colour_on_the_stack() {
     let gainsay = Driver::object(&hidden, 5);
     assert!(!offered(&mut hidden, Action::Cast { card: gainsay }));
 
-    // (row, game, producer card, activated, offered modes, first-mode targets)
-    for (name, game, card, activated, modes, targets) in [
-        ("Gainsay", &open, 10, false, &[][..], &[opt, spiral][..]),
-        ("Blue Elemental Blast", &open, 11, false, &[1, 2], &[bolt]),
-        ("Null Elemental Blast", &open, 12, false, &[1], &[spiral]),
-        ("Douse", &open, 13, true, &[], &[bolt]),
+    // (row, game, producer card, activated ability, offered modes,
+    // first-mode targets)
+    for (name, game, card, ability, modes, targets) in [
+        (
+            "Gainsay",
+            &open,
+            10,
+            None,
+            &[][..],
+            &[opt, spiral, own_opt, deluge][..],
+        ),
+        ("Blue Elemental Blast", &open, 11, None, &[1, 2], &[bolt]),
+        ("Null Elemental Blast", &open, 12, None, &[1, 2], &[spiral]),
+        ("Douse", &open, 13, Some(0), &[], &[bolt]),
+        (
+            "Nivix Guildmage",
+            &open,
+            17,
+            Some(1),
+            &[],
+            &[own_opt, deluge],
+        ),
+        ("Izzet Guildmage", &open, 18, Some(0), &[], &[own_opt]),
         (
             "Blue Elemental Blast, face down",
             &hidden,
             6,
-            false,
+            None,
             &[2],
             &[],
         ),
     ] {
         let mut game = game.fork();
-        if activated {
-            activate(&mut game, card);
+        if let Some(index) = ability {
+            activate(&mut game, card, index);
         } else {
             Driver::cast(&mut game, CardId(card));
         }
@@ -221,6 +256,14 @@ fn spell_targets_read_colour_on_the_stack() {
         }
         assert_stack_targets(&game, targets, name);
     }
+
+    activate(&mut open, 17, 1);
+    select(&mut open, Candidate::Stack { stack: own_opt });
+    Driver::pay(&mut open, &[14, 16, 25]);
+    resolve_top(&mut open);
+    let copy = open.state.rules.stack.last().unwrap();
+    assert!(!stack.contains(&copy.id));
+    assert_eq!(copy.controller, P1);
 }
 
 /// Douse counters two red spells in one turn; a Twincast copy of a blue
@@ -253,7 +296,7 @@ fn filtered_counters_resolve_on_their_targets() {
     Driver::pass(&mut game);
     for (index, lands) in [(1, [11, 12]), (0, [13, 14])] {
         let stack = game.state.rules.stack[index].id;
-        activate(&mut game, 10);
+        activate(&mut game, 10, 0);
         select(&mut game, Candidate::Stack { stack });
         Driver::pay(&mut game, &lands);
     }
