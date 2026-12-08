@@ -10,6 +10,21 @@ impl RulesTxn {
         stack_mana_value(self, entry)
     }
 
+    /// CR 107.3, 202.3e: the X announced for `object` while it is a spell
+    /// on the stack, read from its own entry (or the detached entry a frame
+    /// still resolves), never from another invocation's X (CR 107.3k).
+    /// None for any other object: off the stack each X is 0.
+    #[inline]
+    pub(crate) fn spell_x_on_stack(&self, object: ObjectId) -> Option<&Quantity> {
+        spell_x_on_stack(self, object)
+    }
+
+    /// CR 202.3e: the mana value of `object`, whose characteristics are `c`.
+    #[inline]
+    pub(crate) fn mana_value_of(&self, object: ObjectId, c: &Characteristics) -> Quantity {
+        mana_value_of(self, object, c)
+    }
+
     // Before X is bound, the shared legality check evaluates all the
     // printed criteria except its upper bound (CR 601.2b-c).
     #[inline]
@@ -39,15 +54,24 @@ impl RulesTxn {
     }
 }
 
+fn mana_value_of(txn: &RulesTxn, object: ObjectId, c: &Characteristics) -> Quantity {
+    c.stack_mana_value(txn.spell_x_on_stack(object))
+}
+
 fn stack_mana_value(txn: &RulesTxn, entry: &StackInstance) -> Result<Quantity, String> {
-    let mut q = txn
+    Ok(txn
         .stack_definition(entry)?
         .characteristics
-        .printed_mana_value();
-    if let Some(x) = &entry.x {
-        q.add(x);
-    }
-    Ok(q)
+        .stack_mana_value(entry.x.as_ref()))
+}
+fn spell_x_on_stack(txn: &RulesTxn, object: ObjectId) -> Option<&Quantity> {
+    let rules = &txn.state.rules;
+    rules
+        .stack
+        .iter()
+        .chain(rules.detached.values())
+        .find(|entry| entry.kind.is_spell() && entry.source == Some(object))
+        .and_then(|entry| entry.x.as_ref())
 }
 fn x_target_selection_minimum(txn: &RulesTxn) -> Result<Quantity, String> {
     let program = txn.program()?;

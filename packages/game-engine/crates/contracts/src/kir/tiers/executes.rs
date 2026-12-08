@@ -1035,7 +1035,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 107.3a, 107.4e-f, 602.2b: a battlefield ability's X and hybrid or
     // Phyrexian symbols are announced before its targets and paid in its
     // mana window; a modal ability or another zone has no announcement.
-    if (a.x_mana_cost || !a.hybrid_mana.is_empty())
+    if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
         && (a.functioning_zone != FunctioningZone::Battlefield
             || a.modal.is_some()
             || a.cost.mana().is_none()
@@ -1211,7 +1211,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana_cost,
+                a.x_mana > 0,
                 false,
                 super::activation_cost_object(a),
                 a.cost.chosen_counter_removal().is_some(),
@@ -1561,11 +1561,12 @@ pub(crate) fn validate<T>(
                 && c.mana_cost.generic == Quantity::zero()
                 && c.mana_cost.colored.is_empty()
                 && c.hybrid_mana.is_empty()
-                && !back.x_mana_cost
-                && !d.x_mana_cost
+                && !back.announces_x()
+                && !d.announces_x()
                 && c.front_face_mana_value.as_ref()
                     == Some(
                         &Characteristics {
+                            mana_cost_x: 0,
                             front_face_mana_value: None,
                             ..d.characteristics.clone()
                         }
@@ -1831,7 +1832,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     // below then requires the land's intrinsic mana (CR 305.6).
     // CR 107.4e-f: a two-color hybrid symbol names two distinct colors and a
     // Phyrexian symbol one color and its 2-life alternative.
-    if ((!c.hybrid_mana.is_empty() || d.x_mana_cost) && d.spell.is_none())
+    if ((!c.hybrid_mana.is_empty() || d.announces_x()) && d.spell.is_none())
         || !c.hybrid_mana.iter().all(hybrid_symbol)
         || (c.kind == CardKind::Planeswalker) != c.loyalty.is_some()
         || c.loyalty.as_ref().is_some_and(Quantity::is_negative)
@@ -1929,7 +1930,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             ability.effect,
                             kir::StaticEffect::EntersWithAnnouncedXCounters {
                                 kind: kir::CounterKind::PlusOnePlusOne,
-                            } if d.x_mana_cost
+                            } if d.announces_x()
                         ) {
                             return true;
                         }
@@ -2039,7 +2040,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     // or sorcery whose own cost announces no X or hybrid choice.
     if let Some(cost) = &d.flashback
         && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-            || d.x_mana_cost
+            || d.announces_x()
             || !c.hybrid_mana.is_empty()
             || cost.generic.is_negative()
             || cost.colored.contains(&Color::C))
@@ -2108,7 +2109,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     if d.retrace
         && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
             || d.flashback.is_some()
-            || d.x_mana_cost
+            || d.announces_x()
             || d.spell.is_none())
     {
         return cell("keyword", "retrace");
@@ -2120,7 +2121,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             || d.retrace
             || d.delve
             || d.spell.is_none()
-            || d.x_mana_cost
+            || d.announces_x()
             || !c.hybrid_mana.is_empty()
             || cost.exile_other == 0
             || cost.mana.generic.is_negative()
@@ -2164,7 +2165,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     c.kind,
                     CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
                 )
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && cost.mana_only().is_some_and(valid_alternative_mana)
                 && matches!(evoke_triggers.as_slice(), [t]
@@ -2178,7 +2179,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.condition.is_none()
                 && evoke_triggers.is_empty()
                 && c.kind == CardKind::Creature
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && cost.mana_only().is_some_and(valid_alternative_mana)
                 && cost
@@ -2204,7 +2205,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && d.modal_spell.is_none()
                 && cost
@@ -2246,7 +2247,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && d.spell.is_some()
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && cost.mana_only().is_some_and(valid_alternative_mana)
                 && cost.condition.as_ref().is_some_and(announced) => {}
@@ -2262,7 +2263,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && d.spell.is_some()
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && printed_alternative_terms(&cost.terms, d.spell.as_ref())
                 && cost.condition.as_ref().is_none_or(announced) => {}
@@ -2327,7 +2328,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     Context::Spell,
                     FunctioningZone::Stack,
                     None,
-                    d.x_mana_cost,
+                    d.announces_x(),
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
                     false,
@@ -2591,7 +2592,7 @@ mod tests {
     fn ability(cost: ActivationCost, program: SpellProgram) -> ActivatedAbility {
         ActivatedAbility {
             keyword: None,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],

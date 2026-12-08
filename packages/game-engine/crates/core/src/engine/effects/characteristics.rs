@@ -456,8 +456,8 @@ fn characteristic_amount(
             let (_, object) = recipient
                 .filter(|(member, _)| member == id)
                 .ok_or("static member read without its recipient")?;
-            txn.copiable_characteristics(txn.current(object)?)?
-                .printed_mana_value()
+            let live = txn.current(object)?;
+            txn.mana_value_of(live.id, &*txn.copiable_characteristics(live)?)
         }
         Amount::History { query } if query.command_zone_casts() => txn.read_history(
             query,

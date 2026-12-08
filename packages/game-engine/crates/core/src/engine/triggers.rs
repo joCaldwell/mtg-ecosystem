@@ -326,25 +326,22 @@ impl CreatureTypeSet {
 
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
 /// the cast spell. Set comparisons read the witness; every other
-/// atom reads the spell's frozen facts on the stack (CR 601.2i).
+/// atom reads the spell's frozen facts on the stack (CR 601.2i), its mana
+/// value counting each X (CR 202.3e).
 fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
-    let facts = Frozen {
-        facts: &cast.spell,
-        token: false,
-        commander: None,
-        live: true,
-    };
+    let mana_value = cast.spell.characteristics.stack_mana_value(cast.x.as_ref());
     let identity = |_: &Ref| None;
     let mut comparisons = cast.comparison_types.iter();
     spell.0.iter().all(|atom| match atom {
         Atom::SharesCreatureTypeWith { .. } => comparisons
             .next()
             .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
-        atom => holds(
+        atom => spell_facts_hold(
             &Pred(vec![atom.clone()]),
-            Some(&facts),
+            &cast.spell,
+            Some(&mana_value),
             you,
-            cast.spell.object,
+            true,
             &identity,
         ),
     })
@@ -1619,10 +1616,7 @@ fn copy_spell_holds(
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    let mut mana_value = copy.spell.characteristics.printed_mana_value();
-    if let Some(x) = &copy.x {
-        mana_value.add(x);
-    }
+    let mana_value = copy.spell.characteristics.stack_mana_value(copy.x.as_ref());
     spell_facts_hold(spell, &copy.spell, Some(&mana_value), you, live, identity)
 }
 
@@ -1915,11 +1909,7 @@ impl StackKind {
             } => (&copy.spell, &copy.x),
             _ => return Err("cast mana value outside a spell-cast trigger".into()),
         };
-        let mut value = spell.characteristics.printed_mana_value();
-        if let Some(x) = x {
-            value.add(x);
-        }
-        Ok(value)
+        Ok(spell.characteristics.stack_mana_value(x.as_ref()))
     }
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {

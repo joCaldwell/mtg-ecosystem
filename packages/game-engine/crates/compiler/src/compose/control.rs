@@ -1890,7 +1890,8 @@ fn reads_x(costs: &[ast::Cost]) -> bool {
 
 fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
     let mana = crate::ingest::activation_mana(symbols, "compose.control")?;
-    if symbols.is_empty() || mana.x || !mana.hybrid.is_empty() || !mana.base.colored.is_empty() {
+    if symbols.is_empty() || mana.x > 0 || !mana.hybrid.is_empty() || !mana.base.colored.is_empty()
+    {
         return reject("payment:mana_symbol");
     }
     Ok(mana.base.generic)
@@ -1913,8 +1914,8 @@ fn payment(costs: &[ast::Cost], x: Option<kir::Amount>) -> Result<ResolutionCost
                 return reject("payment:mana_symbol");
             }
             let x = match (mana.x, x) {
-                (false, None) => None,
-                (true, Some(x)) => Some(x),
+                (0, None) => None,
+                (1, Some(x)) => Some(x),
                 _ => return reject("payment:mana_symbol"),
             };
             Ok(match x {

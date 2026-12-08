@@ -597,7 +597,7 @@ fn validate_activation(
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
         // or one a reduction lowers only once targets are chosen.
-        let mana = if ability.x_mana_cost || !ability.hybrid_mana.is_empty() {
+        let mana = if ability.x_mana > 0 || !ability.hybrid_mana.is_empty() {
             None
         } else {
             match txn.activation_cost_lock(object, player, Some(ability), &[])? {

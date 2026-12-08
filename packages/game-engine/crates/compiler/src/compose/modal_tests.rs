@@ -198,7 +198,7 @@ fn modal_ability_executable_shape_is_closed() {
             d.activated.push(ActivatedAbility {
                 keyword: None,
                 functioning_zone: zone,
-                x_mana_cost: false,
+                x_mana: 0,
                 hybrid_mana: vec![],
                 restriction: None,
                 cost: cost.clone(),
