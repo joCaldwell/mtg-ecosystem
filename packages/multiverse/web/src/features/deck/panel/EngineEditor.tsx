@@ -2,9 +2,9 @@
 // by searching rather than typed as names that might not resolve.
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, type CardData, type Engine } from "../../../api/client.ts";
+import { api, errorWords, type CardData, type Engine } from "../../../api/client.ts";
 import { ManaCost } from "../../../mtg/index.ts";
-import { Box, Button, ErrorNote, Field, Icon, IconButton, Text, TextArea, TextField } from "../../../ui/index.ts";
+import { Box, Button, ErrorLine, Field, Icon, IconButton, Text, TextArea, TextField } from "../../../ui/index.ts";
 import { useDeck } from "../DeckStore.tsx";
 import { useAttempt } from "../dialogs/useAttempt.ts";
 import styles from "./EngineEditor.module.css";
@@ -44,7 +44,7 @@ export function EngineEditor({ engine, onClose }: { engine?: Engine; onClose: ()
         })
         .catch((e: unknown) => {
           if (abort.signal.aborted) return;
-          setResponse({ key: searchKey, cards: [], error: e instanceof Error ? e.message : String(e) });
+          setResponse({ key: searchKey, cards: [], error: errorWords(e) });
         });
     }, SEARCH_DELAY_MS);
     return () => {
@@ -124,7 +124,7 @@ export function EngineEditor({ engine, onClose }: { engine?: Engine; onClose: ()
             placeholder="Search for a card to add"
             aria-label="Search for a card to add as a piece"
           />
-          {searchError && <ErrorNote>{searchError}</ErrorNote>}
+          {searchError && <ErrorLine>Couldn't search cards. {searchError}</ErrorLine>}
           {results && results.length === 0 && !searchError && (
             <Text tone="muted" size="sm">
               No card matches “{q}”.
@@ -144,7 +144,7 @@ export function EngineEditor({ engine, onClose }: { engine?: Engine; onClose: ()
           )}
         </div>
 
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine>{error}</ErrorLine>}
         <div className={styles.actions}>
           <Button onClick={onClose} disabled={busy}>
             Cancel

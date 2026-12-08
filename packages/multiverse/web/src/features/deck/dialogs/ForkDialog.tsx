@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { api } from "../../../api/client.ts";
 import { navigate } from "../../../app/routes.ts";
-import { Button, Dialog, ErrorNote, Field, Stack, Text, TextField } from "../../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Stack, Text, TextField } from "../../../ui/index.ts";
 import { creditedArt } from "../../../domain/art.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
@@ -59,7 +59,7 @@ export function ForkDialog({ onClose }: { onClose: () => void }) {
               data-autofocus=""
             />
           </Field>
-          {error ? <ErrorNote>{error}</ErrorNote> : null}
+          {error ? <ErrorLine>{error}</ErrorLine> : null}
         </Stack>
       </form>
     </Dialog>

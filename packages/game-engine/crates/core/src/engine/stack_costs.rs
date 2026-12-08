@@ -940,7 +940,7 @@ fn validate_activated_entry(
         // entry keeps it in place and a paid entry has moved it away.
         let shape = if activated
             .cost
-            .has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+            .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
         {
             activated.functioning_zone == FunctioningZone::Graveyard
         } else if activated

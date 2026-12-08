@@ -142,9 +142,8 @@ impl Broker {
         deadline: tokio::time::Instant,
     ) -> Result<bool, BrokerError> {
         let mut heads = self.heads.subscribe();
-        let passed = |value: &Option<Heads>| {
-            value.is_none_or(|heads| heads[usize::from(seat)] > after)
-        };
+        let passed =
+            |value: &Option<Heads>| value.is_none_or(|heads| heads[usize::from(seat)] > after);
         match tokio::time::timeout_at(deadline, heads.wait_for(passed)).await {
             Ok(Ok(value)) if value.is_some() => Ok(true),
             Ok(_) => Err(BrokerError::Unavailable),

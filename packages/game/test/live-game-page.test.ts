@@ -64,6 +64,7 @@ function rig() {
     require(name: string) {
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css") return { default: {} };
+      if (name === "./admission.ts") return { refusalMessage: () => null };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession" };
       if (name === "../../api/client.ts") return { ApiError, api: {
@@ -71,7 +72,7 @@ function rig() {
         humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; },
       } };
       if (name === "../../app/routes.ts") return { href: () => "/play" };
-      if (name === "../../ui/index.ts") return Object.fromEntries(["Button", "ButtonLink", "ErrorNote", "Loading"].map(key => [key, key]));
+      if (name === "../../ui/index.ts") return Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key]));
       throw new Error(`Unexpected component import: ${name}`);
     },
   });
@@ -80,7 +81,7 @@ function rig() {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, host: {
       api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; } }, ApiError,
-      backHref: "/play", startRequestBudget, ui: Object.fromEntries(["Button", "ButtonLink", "ErrorNote", "Loading"].map(key => [key, key])),
+      backHref: "/play", startRequestBudget, ui: Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])),
     } });
     for (const [slot, effect] of pending) {
       const state = effects.get(slot)!;
@@ -114,7 +115,7 @@ test("account denial fences a late successful grant and exposes no game session"
     r.reads[0]!.reject(new r.ApiError(404)); await flush();
     r.grants[0]!.resolve({ bootstrap_file: "{}" }); await flush();
     assert.equal(elements(r.render()).some(node => node.type === "GameSession"), false);
-    assert.match(text(r.render()), /no longer available from your account/);
+    assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), true);
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }
 });

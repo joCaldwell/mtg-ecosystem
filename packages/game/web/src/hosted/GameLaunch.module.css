@@ -3,17 +3,3 @@
 .actions { display: flex; flex-wrap: wrap; gap: var(--s-3); }
 .actions + p { margin-block-start: var(--s-4); }
 .launch p:empty { margin: 0; }
-.notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-3) var(--s-5);
-  margin-block-end: var(--s-4);
-  padding: var(--s-3) var(--s-5);
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-  background: var(--raised);
-  box-shadow: var(--edge);
-  font-size: var(--text-sm);
-}
-.notice span { flex: 1 1 auto; min-width: 0; }

@@ -6,7 +6,7 @@ import { useVoice } from "../../../app/Preferences.tsx";
 import { api } from "../../../api/client.ts";
 import { useQuery } from "../../../api/useQuery.ts";
 import { href } from "../../../app/routes.ts";
-import { Button, ErrorNote, Loading, Text } from "../../../ui/index.ts";
+import { Button, ErrorPanel, Loading, Text } from "../../../ui/index.ts";
 import { AddMemory, MemoryCard } from "../../memories/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import styles from "./MemoriesPanel.module.css";
@@ -32,7 +32,7 @@ export function MemoriesPanel() {
     <>
 
       <section className={styles.section} aria-busy={loading}>
-        {list.error && <ErrorNote>{list.error}</ErrorNote>}
+        {list.error && <ErrorPanel title="Couldn't load this deck's memories" onRetry={list.reload}>{list.error}</ErrorPanel>}
         {loading && <Loading />}
         {memories.map((m) => (
           <MemoryCard key={m.id} memory={m} showScope={false} onChanged={list.reload} />

@@ -2,7 +2,7 @@
 //! after targets and any mana window, then pay all terms in one rule step.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
+use ChosenCostAction::{Discard, Exile, ReturnToHand, Sacrifice, Tap};
 use mtg_contracts::kir::{Atom, Pred};
 
 mod mana;
@@ -273,7 +273,7 @@ fn invocation_chosen_cost(
             if let Some(escape) = &definition.escape {
                 return Ok(Some(ChosenObjectCost {
                     minimum_power: None,
-                    action: ExileFromGraveyard,
+                    action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
                     filter: Pred::default(),
                     count: escape.exile_other,
                     another: true,
@@ -382,13 +382,21 @@ fn eligible_cost_objects(
         }
         let matches_zone = match cost.action {
             Discard => object.zone == (Zone::Hand { owner: player }),
-            ExileFromGraveyard => object.zone == (Zone::Graveyard { owner: player }),
-            Tap | Sacrifice => {
+            Exile {
+                from: CostCardZone::Graveyard,
+            } => object.zone == (Zone::Graveyard { owner: player }),
+            Exile {
+                from: CostCardZone::Hand,
+            } => object.zone == (Zone::Hand { owner: player }),
+            Tap | Sacrifice | ReturnToHand => {
                 object.present_on_battlefield()
                     && object.controller == player
-                    && (cost.action == Sacrifice || !object.tapped)
+                    && (cost.action != Tap || !object.tapped)
             }
         };
+        // A returned token would cease to exist in the hand (CR 111.8), and
+        // its payment receipt could not be checked; a token cannot pay a
+        // return cost here, so it is not offered.
         if matches_zone
             && (matches!(cost.action, Tap | Sacrifice)
                 || !txn.state.rules.tokens.contains_key(&object.id.card))
@@ -939,17 +947,31 @@ fn validate_paid_object(
                     o.id != id || (o.zone == Zone::Battlefield && (o.tapped || *later_untapped))
                 }))
         }
-        (CostOutcome::Moved(movement), Discard | ExileFromGraveyard) => {
-            let (from, to) = if action == Discard {
-                (
+        (CostOutcome::Moved(movement), Discard | Exile { .. } | ReturnToHand) => {
+            let (from, to) = match action {
+                Discard => (
                     Zone::Hand { owner: player },
                     Zone::Graveyard { owner: player },
-                )
-            } else {
-                (Zone::Graveyard { owner: player }, Zone::Exile)
+                ),
+                Exile {
+                    from: CostCardZone::Hand,
+                } => (Zone::Hand { owner: player }, Zone::Exile),
+                Exile {
+                    from: CostCardZone::Graveyard,
+                } => (Zone::Graveyard { owner: player }, Zone::Exile),
+                // CR 400.3: a permanent you control goes to its owner's hand.
+                _ => (
+                    Zone::Battlefield,
+                    Zone::Hand {
+                        owner: paid.before.owner,
+                    },
+                ),
             };
-            paid.before.owner == player
-                && paid.before.zone == from
+            (if action == ReturnToHand {
+                paid.before.controller == player
+            } else {
+                paid.before.owner == player
+            }) && paid.before.zone == from
                 && movement.previous == id
                 && movement.from == from
                 && replacement::paid_move_destination(txn, &paid.before, movement, to)?

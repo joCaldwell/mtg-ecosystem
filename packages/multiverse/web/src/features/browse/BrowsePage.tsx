@@ -2,11 +2,11 @@
 // Unlisted and Private decks never reach this list; the server decides that.
 
 import { useEffect, useState } from "react";
-import { request } from "../../api/transport.ts";
+import { errorWords, request } from "../../api/transport.ts";
 import type { Currency, PublicDeckQuery, PublicDeckSort, PublicDeckTile } from "../../api/client.ts";
 import { APP_TITLE, href, useScrollRestore } from "../../app/routes.ts";
 import { DeckCard } from "../../mtg/index.ts";
-import { Button, EmptyState, ErrorNote, Loading, MultiSelect, Page, PageHeader, Segmented, Select, Text, TextField } from "../../ui/index.ts";
+import { Button, EmptyState, ErrorLine, ErrorPanel, Loading, MultiSelect, Page, PageHeader, Segmented, Select, Text, TextField } from "../../ui/index.ts";
 import { PublicShell } from "../public/PublicShell.tsx";
 import styles from "./BrowsePage.module.css";
 
@@ -63,6 +63,7 @@ function BrowseDecks() {
   const [text, setText] = useState(filters.q);
   const [listing, setListing] = useState<Listing | null>(null);
   const [more, setMore] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const query = queryOf(filters), key = JSON.stringify(query);
   const current = listing?.key === key ? listing : null;
 
@@ -78,11 +79,11 @@ function BrowseDecks() {
     let live = true;
     publicDecks(query).then(
       r => live && setListing({ key, decks: r.decks, total: r.total, currency: r.currency, next: r.next_page, error: null }),
-      (e: unknown) => live && setListing({ key, decks: [], total: 0, currency: "USD", next: null, error: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => live && setListing({ key, decks: [], total: 0, currency: "USD", next: null, error: errorWords(e) }),
     );
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is the query
-  }, [key]);
+  }, [key, attempt]);
   useScrollRestore(current !== null);
 
   const showMore = () => {
@@ -90,8 +91,8 @@ function BrowseDecks() {
     setMore(true);
     publicDecks({ ...query, page: current.next }).then(
       // Counts move between pages, so a deck can reach the next page twice.
-      r => setListing(l => l?.key === key ? { ...l, decks: [...l.decks, ...r.decks.filter(d => !l.decks.some(s => s.slug === d.slug))], next: r.next_page } : l),
-      (e: unknown) => setListing(l => l?.key === key ? { ...l, error: e instanceof Error ? e.message : String(e) } : l),
+      r => setListing(l => l?.key === key ? { ...l, decks: [...l.decks, ...r.decks.filter(d => !l.decks.some(s => s.slug === d.slug))], next: r.next_page, error: null } : l),
+      (e: unknown) => setListing(l => l?.key === key ? { ...l, error: errorWords(e) } : l),
     ).finally(() => setMore(false));
   };
   const set = (change: Partial<Filters>) => setFilters(f => ({ ...f, ...change }));
@@ -116,14 +117,14 @@ function BrowseDecks() {
       <Segmented className={styles.sort} label="Sort" options={SORTS} value={filters.sort} onChange={sort => set({ sort })} />
     </div>
     {!current ? <Loading />
-      : current.decks.length === 0 ? (current.error ? <ErrorNote>{current.error}</ErrorNote>
+      : current.decks.length === 0 ? (current.error ? <ErrorPanel title="Couldn't load public decks" onRetry={() => setAttempt(n => n + 1)}>{current.error}</ErrorPanel>
         : <EmptyState icon="search" title={filtered ? "No public decks match" : "No public decks yet"}
             action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />)
       : <>
         <Text size="sm" tone="muted" role="status" className={styles.count}>{current.total} public deck{current.total === 1 ? "" : "s"}</Text>
         <ul className={styles.roster}>{current.decks.map(d => <Tile key={d.slug} deck={d} />)}</ul>
-        {current.error && <ErrorNote>{current.error}</ErrorNote>}
-        {current.next && <Button className={styles.more} onClick={showMore} disabled={more}>{more ? "Loading…" : "Show more"}</Button>}
+        {current.error ? <ErrorLine action={{ label: "Try again", onAction: showMore }}>Couldn't load more decks. {current.error}</ErrorLine>
+          : current.next && <Button className={styles.more} onClick={showMore} disabled={more}>{more ? "Loading…" : "Show more"}</Button>}
       </>}
   </div>;
 }

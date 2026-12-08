@@ -25,10 +25,11 @@ try {
   page.on('request', r => { if (r.url().includes('/api/')) requests.push(new URL(r.url()).pathname); });
   await page.goto(base + '/deck/7');
   const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
-  await sidebar.getByRole('link', { name: /^Connect an agent\./ }).waitFor();
+  // Without an agent the footer is the account.
+  await sidebar.getByRole('link', { name: /^@/ }).waitFor();
   assert.equal(requests.includes('/api/settings'), false);
   credential = await api('/api/settings/tokens', 'POST', { label: 'Audit read-only client' });
-  await sidebar.getByText('No agent requests yet', { exact: true }).waitFor();
+  await sidebar.getByRole('link', { name: /^No agent requests yet\./ }).waitFor();
   await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${credential.token}` } } }));
   await sidebar.getByRole('link', { name: /Last request: Audit read-only client/ }).waitFor();
   await client.callTool({ name: 'start_session', arguments: {} });
@@ -49,7 +50,7 @@ try {
   await sidebar.getByRole('link', { name: /Last request: Audit read-only client/ }).waitFor();
   await api(`/api/settings/tokens/${credential.credential.id}`, 'DELETE');
   credential = undefined;
-  await sidebar.getByRole('link', { name: /^Connect an agent\./ }).waitFor();
+  await sidebar.getByRole('link', { name: /^@/ }).waitFor();
   console.log('PASS: read-only contact, tenant isolation, live sidebar, elapsed time, collapsed access, revocation, and no data refetch on MCP reads.');
 } finally {
   if (credential) await api(`/api/settings/tokens/${credential.credential.id}`, 'DELETE');

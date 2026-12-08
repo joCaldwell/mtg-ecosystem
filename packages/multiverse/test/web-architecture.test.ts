@@ -64,7 +64,7 @@ test("product package boundaries, lazy game loading, fetch isolation and side-ef
   assert.ok(files.length > 0 && imports.length > 0, "source walker must find files and imports");
   assert.deepEqual(problems, []);
 
-  for (const file of ["app/Session.tsx", "app/routes.ts", "app/Sidebar.tsx", "features/auth/SignInPage.tsx"]) {
+  for (const file of ["app/Session.tsx", "app/routes.ts", "app/Sidebar.tsx", "features/auth/SignInDialog.tsx"]) {
     assert.ok(existsSync(join(SRC, file)), `product must own ${file}`);
     assert.equal(existsSync(resolve(PACKAGE, "../deck-builder/web/src", file)), false);
   }

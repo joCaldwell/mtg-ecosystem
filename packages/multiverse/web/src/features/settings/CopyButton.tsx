@@ -8,7 +8,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       await navigator.clipboard.writeText(text);
       toast("Copied.", { duration: 2000 });
     } catch {
-      toast("Could not copy. Select the text and copy it by hand.");
+      toast("Couldn't copy. Select the text and copy it yourself.", { tone: "error" });
     }
   }
   return (

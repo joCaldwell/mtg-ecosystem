@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type DeckComparison } from "../../../api/client.ts";
 import { useQuery } from "../../../api/useQuery.ts";
-import { Button, Dialog, ErrorNote, Field, Loading, Row, Select, Spacer, Stack, Text } from "../../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Loading, Row, Select, Spacer, Stack, Text } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { Differences } from "./Differences.tsx";
 import { useAttempt } from "./useAttempt.ts";
@@ -61,8 +61,8 @@ export function CompareDialog({ onClose }: { onClose: () => void }) {
           ) : null}
         </Row>
 
-        {error ? <ErrorNote>{error}</ErrorNote> : null}
-        {comparison.error ? <ErrorNote>{comparison.error}</ErrorNote> : null}
+        {error ? <ErrorLine>{error}</ErrorLine> : null}
+        {comparison.error ? <ErrorLine action={{ label: "Try again", onAction: comparison.reload }}>Couldn't compare these decks. {comparison.error}</ErrorLine> : null}
         {decks.data && others.length === 0 ? (
           <Text tone="muted" as="p">
             There are no other decks to compare with. Make or fork another deck first.

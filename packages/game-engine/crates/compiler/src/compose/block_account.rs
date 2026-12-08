@@ -1176,6 +1176,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
     matches!(
         cost,
         C::Discard(_)
+            | C::Return(_)
             | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)
@@ -2663,6 +2664,15 @@ impl<'a> Walker<'a> {
 
     /// A relation word at `path`, printed in `field`.
     fn word(&mut self, path: &str, field: &str, word: &str, you: You) -> Proof<()> {
+        // CR 400.3: a return cost's "to its owner's hand" is fixed by the
+        // typed cost and names no player of the block.
+        if matches!((field, word), ("to", "hand") | ("owner", "owner"))
+            && path.rsplit_once('/').is_some_and(|(cost, _)| {
+                matches!(self.paths.cost(cost), Some(ast::Cost::Return(_)))
+            })
+        {
+            return Ok(());
+        }
         // CR 610.3c: both words are fixed by the typed ExileUntil return.
         if matches!(
             (field, word),

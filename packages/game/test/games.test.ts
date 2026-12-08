@@ -3,6 +3,7 @@ import { applicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
+import { openGame } from "../shared/open-game.ts";
 import type { GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
@@ -91,6 +92,19 @@ test("uncertain create is durable and recovers the same key across coordinator r
     assert.equal(f.ensured.every(game => game.id === first.game!.id), true);
   } finally { await successor?.close(); await f.coordinator.close(); f.db.close(); }
 });
+test("the game the Play page shows in place of Start is the one that blocks another launch", async () => {
+  const f = fixture();
+  try {
+    const game = (await f.coordinator.launch(OWNER, f.id, f.revision(), key)).game!;
+    assert.equal(openGame(await f.coordinator.list(OWNER))?.id, game.id);
+    await assert.rejects(f.coordinator.launch(OWNER, f.id, f.revision(), key + "_next"), { status: 409 });
+    f.setStatus({ outcome: { kind: "draw" }, consumers: ["stopped", "stopped", "stopped"] });
+    await f.coordinator.tick();
+    assert.equal(openGame(await f.coordinator.list(OWNER)), undefined);
+    assert.notEqual((await f.coordinator.launch(OWNER, f.id, f.revision(), key + "_next")).game!.id, game.id);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+
 test("native typed completion persists and stops consumers; human clock expiry interrupts; malformed status fails closed", async () => {
   const f = fixture();
   try {
