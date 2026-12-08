@@ -621,7 +621,7 @@ pub(crate) fn lower_static(
         S::PregameDeckReveal(_) => return Err(gap("pregame-deck-reveal")),
         S::DeckCopyLimit(_) => return Err(gap("deck-copy-limit")),
         S::OptionalUntap(_) => return Err(gap("optional-untap")),
-        S::UntapDuringStep(_) => return Err(gap("untap-during-step")),
+        S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(_) => return Err(gap("untap-step-limit")),
         S::CastSpellAbilities(x) => return cast_spell_abilities(x, site),
         S::AlternativeCost(_) => return Err(gap("alternative-cost")),
@@ -1888,6 +1888,34 @@ fn untap_step_skip(x: &ast::StaticEffectUntapStepSuppression) -> Result<StaticAb
         FunctioningZone::Battlefield,
         StaticRule::UntapStep {
             step: UntapStepRule::Skip { affects },
+        },
+        None,
+    ))
+}
+
+/// CR 502.3: "[permanents] untap during each other player's untap step".
+/// "Each other player" is every player but the static's controller.
+fn untap_step_join(x: &ast::StaticEffectUntapDuringStep) -> Result<StaticAbility, Failure> {
+    let ast::PlayerRef::Filtered(owner) = &*x.step.owner else {
+        return Err(gap("untap-during-step:owner"));
+    };
+    if owner.random.is_some()
+        || !matches!(*owner.base, ast::PlayerRef::EachPlayer(_))
+        || crate::operands::player_filter_fields(&owner.filter) != ["otherThan"]
+        || !matches!(
+            owner.filter.other_than.as_deref(),
+            Some(ast::PlayerRef::You(_))
+        )
+    {
+        return Err(gap("untap-during-step:owner"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Join {
+                affects: scope(&x.what, false)?,
+                players: PlayerExpr::each_other_than(PlayerExpr::static_controller()),
+            },
         },
         None,
     ))

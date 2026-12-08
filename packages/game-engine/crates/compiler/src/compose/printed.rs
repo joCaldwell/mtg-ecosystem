@@ -365,7 +365,9 @@ impl Carriers {
             }
             // CR 502.3: "doesn't untap during [its controller's] untap step"
             // prints the step the rule changes as its "during".
-            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepSuppression(_)) = node
+            if let ast::AbilityNode::StaticEffect(
+                ast::StaticEffect::UntapStepSuppression(_) | ast::StaticEffect::UntapDuringStep(_),
+            ) = node
             {
                 clauses.push((format!("{path}/step"), PrintedClause::Condition));
             }

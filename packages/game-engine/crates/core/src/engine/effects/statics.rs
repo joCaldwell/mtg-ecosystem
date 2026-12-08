@@ -530,7 +530,10 @@ fn static_player(
 ) -> bool {
     match expr {
         PlayerExpr::EachPlayer => txn.is_live(player),
-        expr if expr.is_opponents_of_you() => player != controller && txn.is_live(player),
+        // CR 102.2-102.3: with no teams, each other player is each opponent.
+        expr if expr.is_opponents_of_you() || expr.is_each_other_than_you() => {
+            player != controller && txn.is_live(player)
+        }
         _ => *expr == PlayerExpr::static_controller() && player == controller,
     }
 }
@@ -720,45 +723,52 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
     let Some(active) = txn.state.rules.active else {
         return Ok(vec![]);
     };
-    let tapped = txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.present_on_battlefield() && o.tapped && o.controller == active)
-        .map(|o| o.id)
-        .collect::<Vec<_>>();
-    if tapped.is_empty() {
-        return Ok(tapped);
+    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
+        matches!(r, StaticRule::UntapStep { .. })
+    })?;
+    let tapped = || {
+        txn.state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.present_on_battlefield() && o.tapped)
+    };
+    let mut set = Vec::new();
+    // CR 502.3: a Skip names the controller's own untap step, and every
+    // permanent here is the active player's.
+    'base: for object in tapped().filter(|o| o.controller == active) {
+        for (source, rule) in &rules {
+            if let StaticRule::UntapStep {
+                step: UntapStepRule::Skip { affects },
+            } = rule
+                && txn.declaration_scope(affects, source, object.id)?
+            {
+                continue 'base;
+            }
+        }
+        set.push(object.id);
     }
-    let skips = txn
-        .live_static_rules(txn.battlefield_statics(None)?, |r| {
-            matches!(r, StaticRule::UntapStep { .. })
-        })?
-        .into_iter()
+    // CR 502.3: a Join untaps its permanents in the active player's step
+    // too, whoever controls them; that step is not their controller's, so
+    // no Skip applies.
+    let joins = rules
+        .iter()
         .filter_map(|(source, rule)| match rule {
             StaticRule::UntapStep {
-                step: UntapStepRule::Skip { affects },
-            } => Some((source, affects)),
+                step: UntapStepRule::Join { affects, players },
+            } if txn.static_player(players, source.controller, active) => Some((source, affects)),
             _ => None,
         })
         .collect::<Vec<_>>();
-    if skips.is_empty() {
-        return Ok(tapped);
+    if joins.is_empty() {
+        return Ok(set);
     }
-    // CR 502.3: a Skip names the controller's own untap step, and every
-    // permanent here is the active player's.
-    let mut set = Vec::with_capacity(tapped.len());
-    for object in tapped {
-        let mut kept = false;
-        for (source, affects) in &skips {
-            if txn.declaration_scope(affects, source, object)? {
-                kept = true;
+    for object in tapped().filter(|o| o.controller != active) {
+        for (source, affects) in &joins {
+            if txn.declaration_scope(affects, source, object.id)? {
+                set.push(object.id);
                 break;
             }
-        }
-        if !kept {
-            set.push(object);
         }
     }
     Ok(set)
