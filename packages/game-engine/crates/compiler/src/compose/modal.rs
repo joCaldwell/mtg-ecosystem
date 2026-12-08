@@ -439,7 +439,8 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
         mode.timing != timing
             || mode.resolution != SpellResolution::Instructions
             || mode.functioning_zone != FunctioningZone::Stack
-            || mode.has_optional_targets()
+            // A variable occurrence's optional slot is its minimum.
+            || (mode.has_optional_targets() && mode.variable_target_count().is_none())
             || !mode.additional_costs.is_empty()
             || !mode.optional_additional_costs.is_empty()
     }) {
