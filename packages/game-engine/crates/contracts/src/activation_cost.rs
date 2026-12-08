@@ -7,15 +7,47 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand
-/// card, exile takes an owned graveyard card, and tap and sacrifice take a
-/// controlled battlefield permanent. Written tap also requires it untapped.
+/// card and exile an owned card from its named zone. Return, tap and
+/// sacrifice take a controlled battlefield permanent; return puts it into
+/// its owner's hand (CR 400.3). Written tap also requires it untapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChosenCostAction {
     Discard,
-    ExileFromGraveyard,
+    Exile { from: CostCardZone },
+    ReturnToHand,
     Sacrifice,
     Tap,
+}
+
+/// The owned zone an exile cost takes its card from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CostCardZone {
+    Graveyard,
+    Hand,
+}
+
+impl ChosenCostAction {
+    pub const EXILE_FROM_GRAVEYARD: Self = Self::Exile {
+        from: CostCardZone::Graveyard,
+    };
+
+    /// The candidates are hidden hand cards (CR 402.3).
+    pub fn takes_hand_cards(self) -> bool {
+        matches!(
+            self,
+            Self::Discard
+                | Self::Exile {
+                    from: CostCardZone::Hand
+                }
+        )
+    }
+
+    /// The candidates are controlled battlefield permanents.
+    pub fn takes_permanents(self) -> bool {
+        matches!(self, Self::ReturnToHand | Self::Sacrifice | Self::Tap)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -144,9 +176,15 @@ impl ActivationCost {
                     2,
                     match action {
                         ChosenCostAction::Discard => zone == FunctioningZone::Hand,
-                        ChosenCostAction::ExileFromGraveyard => zone == FunctioningZone::Graveyard,
+                        ChosenCostAction::Exile {
+                            from: CostCardZone::Graveyard,
+                        } => zone == FunctioningZone::Graveyard,
                         ChosenCostAction::Sacrifice => battlefield,
-                        ChosenCostAction::Tap => false,
+                        ChosenCostAction::Exile {
+                            from: CostCardZone::Hand,
+                        }
+                        | ChosenCostAction::ReturnToHand
+                        | ChosenCostAction::Tap => false,
                     },
                 ),
                 CostTerm::Object {

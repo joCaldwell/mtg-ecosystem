@@ -225,7 +225,7 @@ impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
         use mtg_contracts::ChosenCostAction;
         match action {
             ChosenCostAction::Discard => Self::Discard,
-            ChosenCostAction::ExileFromGraveyard => Self::ExileFromGraveyard,
+            ChosenCostAction::EXILE_FROM_GRAVEYARD => Self::ExileFromGraveyard,
             ChosenCostAction::Sacrifice => Self::Sacrifice,
             ChosenCostAction::Tap => Self::Tap,
         }

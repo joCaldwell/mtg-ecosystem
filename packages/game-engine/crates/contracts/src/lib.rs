@@ -3,7 +3,7 @@
 #![cfg(not(doctest))]
 mod activation_cost;
 pub use activation_cost::{
-    ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm, CounterPlacementSubject,
+    ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostTerm, CounterPlacementSubject,
     ObjectCost,
 };
 
@@ -1375,7 +1375,7 @@ impl ModeCost {
                 match cost.action {
                     ChosenCostAction::Tap | ChosenCostAction::Sacrifice => {}
                     ChosenCostAction::Discard => return refuse("discard"),
-                    ChosenCostAction::ExileFromGraveyard => return refuse("exile_from_graveyard"),
+                    ChosenCostAction::EXILE_FROM_GRAVEYARD => return refuse("exile_from_graveyard"),
                 }
                 if cost.minimum_power.is_some() {
                     return refuse("minimum_power");
@@ -2701,7 +2701,7 @@ impl Definition {
                 }
             } else if terms.has_source_object_cost(ChosenCostAction::Discard) {
                 Capability::DiscardSourceCostV1
-            } else if terms.has_source_object_cost(ChosenCostAction::ExileFromGraveyard) {
+            } else if terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD) {
                 Capability::ExileSourceCostV1
             } else if terms.tap_life_sacrifice() {
                 set.extend([

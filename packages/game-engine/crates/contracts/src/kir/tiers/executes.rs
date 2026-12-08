@@ -1094,7 +1094,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         modal_shape(&a.program, modal, true)?;
     }
     if a.cost
-        .has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+        .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
             return cell("activated", "off_battlefield_cost");
@@ -1955,7 +1955,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         return cell("keyword", "convoke:additional-tap-cost");
     }
     if d.delve
-        && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::ExileFromGraveyard)
+        && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }

@@ -1176,6 +1176,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
     matches!(
         cost,
         C::Discard(_)
+            | C::Return(_)
             | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)

@@ -181,7 +181,7 @@ fn check_cost_term(
         } => {
             let allowed = match action {
                 ChosenCostAction::Discard => txn.hand_activation_source_payable(player, source),
-                ChosenCostAction::ExileFromGraveyard => {
+                ChosenCostAction::EXILE_FROM_GRAVEYARD => {
                     txn.graveyard_activation_source_payable(player, source)
                 }
                 ChosenCostAction::Sacrifice => txn
@@ -205,8 +205,8 @@ fn payment_order_label<'a>(
     let action_label = |action, source| match (action, source) {
         (ChosenCostAction::Discard, true) => "Discard this card",
         (ChosenCostAction::Discard, false) => "Discard the chosen cards",
-        (ChosenCostAction::ExileFromGraveyard, true) => "Exile this card",
-        (ChosenCostAction::ExileFromGraveyard, false) => "Exile the chosen cards",
+        (ChosenCostAction::EXILE_FROM_GRAVEYARD, true) => "Exile this card",
+        (ChosenCostAction::EXILE_FROM_GRAVEYARD, false) => "Exile the chosen cards",
         (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
         (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
         (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
@@ -258,7 +258,7 @@ pub(super) fn object_cost_event(
 ) -> ProposedEvent {
     match action {
         ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
-        ChosenCostAction::ExileFromGraveyard => ProposedEvent::Move {
+        ChosenCostAction::EXILE_FROM_GRAVEYARD => ProposedEvent::Move {
             object,
             destination: Zone::Exile,
         },

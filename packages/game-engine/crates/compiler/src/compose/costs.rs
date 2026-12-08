@@ -34,12 +34,20 @@ pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilte
 
 /// "your graveyard" (CR 404.1), with no position or depth.
 pub(super) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
+    your_zone(zone, ast::Zone::Graveyard)
+}
+
+pub(super) fn your_hand(zone: &ast::ZoneRef) -> bool {
+    your_zone(zone, ast::Zone::Hand)
+}
+
+fn your_zone(zone: &ast::ZoneRef, named: ast::Zone) -> bool {
     matches!(zone, ast::ZoneRef {
-        zone: ast::Zone::Graveyard,
+        zone,
         position: None,
         depth: None,
         owner: Some(owner),
-    } if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your))
+    } if *zone == named && matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your))
 }
 
 /// The symbols of an unmultiplied mana term. "{1} for each ..." has no
@@ -184,7 +192,7 @@ pub(super) fn exile_source(
     let ActivationCost(mut terms) = lower(std::slice::from_ref(mana))?;
     terms.push(CostTerm::Object {
         cost: ObjectCost::Source {
-            action: ChosenCostAction::ExileFromGraveyard,
+            action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
         },
     });
     Ok(Some((ActivationCost(terms), FunctioningZone::Graveyard)))
@@ -238,7 +246,10 @@ pub(crate) fn announced_terms(
                 };
                 CostTerm::Object { cost }
             }
-            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
+            ast::Cost::Discard(_)
+            | ast::Cost::TapObjects(_)
+            | ast::Cost::Exile(_)
+            | ast::Cost::Return(_) => {
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(chosen::lower(cost)?),
                 }
