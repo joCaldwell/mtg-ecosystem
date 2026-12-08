@@ -45,9 +45,8 @@ pub(super) fn validate_cost_selections<'a>(
 }
 
 impl RulesTxn {
-    /// CR 702.137a, 800.4: count settled loss by any opponent this turn,
-    /// including one who has subsequently left the game.
-    /// https://magic.wizards.com/en/news/feature/ravnica-remastered-release-notes
+    /// CR 601.2b: the alternative cost a proposed cast from `zone` could
+    /// announce now, its printed condition read live (legality and quotes).
     #[inline]
     pub(super) fn alternative_cost_offer<'a>(
         &self,
@@ -55,8 +54,26 @@ impl RulesTxn {
         zone: Zone,
         player: PlayerId,
         ordinary_graveyard: bool,
-    ) -> Option<&'a OptionalCostDeclaration> {
+    ) -> Result<Option<&'a OptionalCostDeclaration>, String> {
         alternative_cost_offer(self, definition, zone, player, ordinary_graveyard)
+    }
+
+    /// CR 601.2b: an original cast reads its alternative cost's printed
+    /// condition once, when it is put on the stack, before it announces.
+    #[inline]
+    pub(super) fn record_alternative_condition(&mut self) -> Result<(), String> {
+        record_alternative_condition(self)
+    }
+
+    /// Snapshot validation: the read-once record exists exactly when the
+    /// entry's alternative cost has a printed condition (`passed` when it
+    /// was selected). Replay authenticates it before any mana activation.
+    #[inline]
+    pub(super) fn validate_alternative_condition(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<(), String> {
+        validate_alternative_condition(self, entry)
     }
 
     /// CR 118.9, 601.2b: the printed alternative cost an original cast may
@@ -150,23 +167,81 @@ fn alternative_cost_offer<'a>(
     zone: Zone,
     player: PlayerId,
     ordinary_graveyard: bool,
-) -> Option<&'a OptionalCostDeclaration> {
-    alternative_cost_in_zone(definition, zone, ordinary_graveyard).filter(|cost| {
-        cost.identity != mtg_contracts::SPECTACLE_COST
-            || txn
-                .read_history(
-                    &mtg_contracts::kir::HistoryQuery {
-                        aggregate: mtg_contracts::kir::HistoryAggregate::Exists {},
-                        ..mtg_contracts::kir::HistoryQuery::count(
-                            mtg_contracts::kir::HistoryWindow::Turn,
-                            mtg_contracts::kir::HistoryEvent::Life { gain: false },
-                            mtg_contracts::kir::HistoryPlayer::Opponents,
-                        )
-                    },
-                    history_query::HistoryContext::for_controller(player),
-                )
-                .is_ok_and(|count| count > Quantity::zero())
+) -> Result<Option<&'a OptionalCostDeclaration>, String> {
+    let Some(cost) = alternative_cost_in_zone(definition, zone, ordinary_graveyard) else {
+        return Ok(None);
+    };
+    Ok(match &cost.condition {
+        Some(condition) => txn
+            .evaluate_condition(&modal::announcement_context(player), condition)?
+            .then_some(cost),
+        None => Some(cost),
     })
+}
+/// The printed condition an original cast reads as it announces.
+fn announced_condition<'t>(
+    txn: &'t RulesTxn,
+    entry: &StackInstance,
+) -> Result<Option<&'t mtg_contracts::kir::Cond>, String> {
+    if !entry.kind.is_spell() || entry.without_mana_cost || txn.is_spell_copy(entry) {
+        return Ok(None);
+    }
+    let definition = txn.stack_definition(entry)?;
+    Ok(
+        alternative_cost_in_zone(definition, entry.cast_from, entry.play_permission.is_some())
+            .and_then(|cost| cost.condition.as_ref()),
+    )
+}
+fn record_alternative_condition(txn: &mut RulesTxn) -> Result<(), String> {
+    let entry = txn.top()?;
+    let Some(condition) = announced_condition(txn, entry)? else {
+        return Ok(());
+    };
+    let evidence =
+        txn.condition_evidence(&modal::announcement_context(entry.controller), condition)?;
+    txn.rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing announced spell")?
+        .alternative_condition = Some(evidence);
+    Ok(())
+}
+fn validate_alternative_condition(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let (condition, evidence) = match (
+        announced_condition(txn, entry)?,
+        entry.alternative_condition.as_ref(),
+    ) {
+        (None, None) => return Ok(()),
+        (Some(condition), Some(evidence)) => (condition, evidence),
+        _ => return Err("alternative condition receipt presence invariant".into()),
+    };
+    let context = modal::announcement_context(entry.controller);
+    txn.validate_condition_evidence(&context, condition, evidence)?;
+    let definition = txn.stack_definition(entry)?;
+    if !evidence.passed
+        && entry
+            .selected_additional_costs
+            .as_ref()
+            .is_some_and(|selected| {
+                definition
+                    .alternative_cost
+                    .as_ref()
+                    .is_some_and(|cost| selected.contains(&cost.identity))
+            })
+    {
+        return Err("alternative cost selected under a failed condition".into());
+    }
+    // As for a mode condition: until the first mana activation (CR
+    // 601.2g) or a departure (CR 800.4a) the board is the one read, so
+    // replay authenticates the record; afterwards the receipt stands.
+    // Turn history only grows, and nothing records a history event
+    // before the first mana activation of this announcement.
+    if modal::announcement_unchanged(txn, entry)
+        && txn.condition_evidence(&context, condition)? != *evidence
+    {
+        return Err("alternative condition differs from the announcement board".into());
+    }
+    Ok(())
 }
 fn offered_alternative_cost<'txn>(
     txn: &'txn RulesTxn,
@@ -183,12 +258,17 @@ fn offered_alternative_cost<'txn>(
     } else if txn.is_spell_copy(entry) {
         definition.alternative_cost.as_ref()
     } else {
-        txn.alternative_cost_offer(
-            definition,
-            entry.cast_from,
-            entry.controller,
-            entry.play_permission.is_some(),
-        )
+        let Some(cost) =
+            alternative_cost_in_zone(definition, entry.cast_from, entry.play_permission.is_some())
+        else {
+            return Ok(None);
+        };
+        // CR 601.2b: the condition was read once, as the cast announced.
+        match (&cost.condition, &entry.alternative_condition) {
+            (None, None) => Some(cost),
+            (Some(_), Some(evidence)) => evidence.passed.then_some(cost),
+            _ => return Err("alternative condition receipt presence invariant".into()),
+        }
     })
 }
 fn required_alternative_cost<'a>(
