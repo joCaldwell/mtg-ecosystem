@@ -6,6 +6,7 @@ import { ServiceError, isUniqueViolation } from "./errors.ts";
 import { handleProblem } from "./handles.ts";
 import { exportDeck } from "./deck/interop.ts";
 import { handOverPlaygroups } from "./playgroups.ts";
+import { tombstoneComments } from "./comments.ts";
 
 export function accountInfo(db: Database, actor: Actor) {
   requireUi(actor, "manage your account");
@@ -124,6 +125,7 @@ export function deleteAccount(db: Database, actor: Actor, handle: string): void 
   withTransaction(db, () => {
     // A playgroup outlives its owner when anyone else is in it (§19.8).
     handOverPlaygroups(db, actor.user_id);
+    tombstoneComments(db, actor.user_id);
     const rows = ownedRows(db, actor);
     // Authorship is not ownership. Preserve other tenants' records and spent
     // invites, replacing deleted principals with a non-login tombstone.

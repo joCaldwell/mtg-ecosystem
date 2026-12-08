@@ -6,7 +6,8 @@ import { setVisibility } from "../src/sharing.ts";
 import { listPublicDecks } from "../src/discover.ts";
 import { handleProblem } from "../src/handles.ts";
 import { blockUser, isBlocked, listBlocked, moderate, moderationQueue, report, spendAction, unblockUser } from "../src/safety.ts";
-import { createInvite } from "../src/accounts.ts";
+import { accountInfo, createInvite, deleteAccount } from "../src/accounts.ts";
+import { commentInbox, deckComments, deleteComment, postComment, setCommentsOff } from "../src/comments.ts";
 import { OWNER, agent } from "./actors.ts";
 import { testDb } from "./helpers.ts";
 import { enroll, fixture } from "./hosted-fixture.ts";
@@ -52,6 +53,42 @@ test("three different reporters hide a deck from everyone but its owner and admi
     assert.equal(target.reports.length, 3);
     moderate(db, OWNER, target.id, "dismiss", "Fine");
     assert.deepEqual(listed(), ["Reported deck"]);
+  } finally { db.close(); }
+});
+
+test("comments: blocks, comments off, reports, the owner's delete and a deleted account decide who reads and writes them", () => {
+  const db = testDb();
+  try {
+    const owner = person(db, "maker"), [ann, bo, cy, dee] = ["ann", "bob", "cyd", "dee"].map(h => person(db, h));
+    const slug = setVisibility(db, owner, createDeck(db, owner, "Talked about"), "public").slug!;
+    const bodies = (viewer: Actor | null) => deckComments(db, viewer, slug).comments.map(c => c.author ? `${c.author.handle}: ${c.body}` : "deleted");
+    const first = postComment(db, ann, slug, "Love the mana base");
+    assert.deepEqual(first.notify, [owner.user_id]);
+    // A block either way tells no one; the blocker stops seeing the blocked person's comments.
+    blockUser(db, owner, "bob");
+    assert.throws(() => postComment(db, bo, slug, "Hi"), { status: 403 });
+    blockUser(db, cy, "ann");
+    assert.deepEqual(bodies(cy), []);
+    assert.deepEqual(postComment(db, cy, slug, "Thanks @ann and @maker").notify, [owner.user_id]);
+    assert.deepEqual(commentInbox(db, owner).map(c => [c.author, c.mention]), [["cyd", true], ["ann", false]]);
+    assert.deepEqual(bodies(null), ["ann: Love the mana base", "cyd: Thanks @ann and @maker"]);
+    assert.throws(() => postComment(db, dee, slug, "x".repeat(1001)), { status: 400 });
+    // Three reporters hide a comment from everyone but its author.
+    const spam = postComment(db, dee, slug, "Buy cards here").id;
+    for (const r of [ann, bo, cy]) report(db, r, { kind: "comment", id: spam, reason: "spam" });
+    assert.equal(bodies(null).length, 2);
+    assert.equal(deckComments(db, dee, slug).comments.at(-1)?.hidden, true);
+    // Its owner deletes any comment on the deck; nobody else deletes another's.
+    assert.throws(() => deleteComment(db, ann, spam), { status: 404 });
+    deleteComment(db, owner, spam);
+    // Off: nothing new, and readers see none of it until the owner turns them back on.
+    setCommentsOff(db, owner, slug, true);
+    assert.throws(() => postComment(db, dee, slug, "Hello"), { status: 409 });
+    assert.deepEqual([bodies(null).length, bodies(owner).length], [0, 2]);
+    setCommentsOff(db, owner, slug, false);
+    // A deleted account's comment that someone replied to stays as a wordless placeholder.
+    deleteAccount(db, ann, accountInfo(db, ann).handle);
+    assert.deepEqual(bodies(null), ["deleted", "cyd: Thanks @ann and @maker"]);
   } finally { db.close(); }
 });
 
