@@ -29,6 +29,7 @@
 //   - `review-diff`, which reads the `mtg-server` binary the test build made
 //     and counts the base and head trees' guardrails fresh.
 import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
