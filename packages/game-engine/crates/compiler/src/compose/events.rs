@@ -17,7 +17,7 @@
 //!    recipient and noncombat damage to an opponent (CR 120.3); attacks and
 //!    attacks unblocked (CR 508.3a, 509.3c); casts (CR 601.2i), optionally
 //!    of a spell that targets this permanent or one filtered permanent (CR
-//!    115.1); draws (CR 121.2); the beginning of a step or main phase (CR
+//!    115.1); copies of a spell (CR 707.10); draws (CR 121.2); the beginning of a step or main phase (CR
 //!    500.1, 505.1a); the entry of this permanent or another creature (CR
 //!    603.6a); the death of this creature, an opponent's creature or a
 //!    filtered creature you control (CR 700.4).
@@ -55,6 +55,7 @@ use super::*;
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `cast` | `who`, `what`, `notFrom` |
+/// | `copy` | `who`, `what` |
 /// | `draws` | `who` |
 /// | `phase` (no `firstEachTurn`) | `phase`, `whose` |
 /// | `put-into-graveyard` | `what`, `from` (a zone name), `to` |
@@ -102,6 +103,10 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             "whomPermanents",
             "whomGrouping",
         ])?,
+        T::Copy(copy) => {
+            reads(&["who", "what"])?;
+            selector(&copy.who).ok_or_else(|| trigger_field(name, "who"))?;
+        }
         T::Cast(cast) => {
             reads(&["who", "what", "notFrom"])?;
             cast_operands(cast)?;
@@ -691,6 +696,7 @@ pub(super) fn pattern(
             &none,
         ),
         T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
+        T::Copy(copy) => tiers(None, copy_trigger(copy), &none),
         T::Draws(draw) => {
             let typed = match selector(&draw.who) {
                 None => Err(trigger_field(name, "who")),

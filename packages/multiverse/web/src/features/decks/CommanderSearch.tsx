@@ -6,17 +6,19 @@ import { CardResult, ColorIdentity } from "../../mtg/index.ts";
 import { ErrorLine, Icon, Text } from "../../ui/index.ts";
 import styles from "./CommanderSearch.module.css";
 
-/** Finds a card that can lead a deck, by name or Scryfall syntax. Arrows move
- *  through the results; Enter or a click picks one. Only exact card data
- *  decides who appears (`is:commander f:commander`, then canLeadDeck). */
-export function CommanderSearch({ onPick, autoFocus = false, disabled = false, label = "Search for a commander" }: {
-  onPick: (card: CardData) => void; autoFocus?: boolean; disabled?: boolean; label?: string;
+/** Finds a card that can lead a deck (or, with `anyCard`, any card), by name
+ *  or Scryfall syntax. Arrows move through the results; Enter or a click picks
+ *  one. Only exact card data decides who leads (`is:commander f:commander`,
+ *  then canLeadDeck). */
+export function CommanderSearch({ onPick, autoFocus = false, disabled = false, label = "Search for a commander", anyCard = false }: {
+  onPick: (card: CardData) => void; autoFocus?: boolean; disabled?: boolean; label?: string; anyCard?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const q = query.trim();
-  const search = useCardSearch(q ? `is:commander f:commander ${q}` : "", { filterIdentity: false, debounceMs: 200 });
-  const rows = (search.results ?? []).filter(canLeadDeck).slice(0, 8);
+  const search = useCardSearch(q ? (anyCard ? q : `is:commander f:commander ${q}`) : "", { filterIdentity: false, debounceMs: 200 });
+  const rows = (search.results ?? []).filter(c => anyCard || canLeadDeck(c)).slice(0, 8);
+  const noun = anyCard ? "card" : "commander";
   const highlighted = Math.min(index, Math.max(rows.length - 1, 0));
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -45,21 +47,21 @@ export function CommanderSearch({ onPick, autoFocus = false, disabled = false, l
   return <div className={styles.search}>
     <div className={styles.field}>
       <Icon name="search" size={16} />
-      <input className={styles.input} value={query} placeholder="Search for a commander…" autoFocus={autoFocus} data-autofocus={autoFocus || undefined}
+      <input className={styles.input} value={query} placeholder={`Search for a ${noun}…`} autoFocus={autoFocus} data-autofocus={autoFocus || undefined}
         autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go" disabled={disabled}
         role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={open}
         aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${highlighted}` : undefined}
         onChange={e => setQuery(e.target.value)} onKeyDown={onKeyDown} />
     </div>
-    {q && <div ref={list} id={listId} className={styles.results} role={open ? "listbox" : undefined} aria-label={open ? "Commanders" : undefined}
+    {q && <div ref={list} id={listId} className={styles.results} role={open ? "listbox" : undefined} aria-label={open ? (anyCard ? "Cards" : "Commanders") : undefined}
       // A press on a result must not pull focus out of the field.
       onMouseDown={e => e.preventDefault()}>
       {search.loading && !open ? <Text role="status" tone="muted" as="div" className={styles.none}>Searching…</Text>
-        : search.error ? <ErrorLine className={styles.none}>Couldn't search commanders. {search.error}</ErrorLine>
-        : !open ? <Text role="status" tone="muted" as="div" className={styles.none}>No commander matches.</Text>
+        : search.error ? <ErrorLine className={styles.none}>Couldn't search {noun}s. {search.error}</ErrorLine>
+        : !open ? <Text role="status" tone="muted" as="div" className={styles.none}>No {noun} matches.</Text>
         : rows.map((card, i) => <CardResult key={card.oracle_id} id={`${listId}-${i}`} card={card} compact
           highlighted={i === highlighted} onHighlight={() => setIndex(i)} onPick={() => { if (!disabled) onPick(card); }}
-          end={<ColorIdentity colors={card.color_identity} label="Colour identity" />} />)}
+          end={anyCard ? undefined : <ColorIdentity colors={card.color_identity} label="Colour identity" />} />)}
     </div>}
   </div>;
 }
