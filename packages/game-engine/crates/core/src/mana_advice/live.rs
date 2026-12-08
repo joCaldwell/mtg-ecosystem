@@ -465,8 +465,10 @@ fn stable_production(
             // CR 101.2, 119.8: any other resolved player rule reads no
             // object state a tap changes; each life payment it forbids is
             // already unoffered. A resolved activation ban is fixed to one
-            // incarnation and published on it (`activation_ban`).
+            // incarnation and published on it (`activation_ban`). A spell
+            // grant reads each spell as it is cast, not a tapped object.
             VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::SpellAbility { .. }
             | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }

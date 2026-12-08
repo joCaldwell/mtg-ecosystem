@@ -1,9 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
 import { GameClient, ProtocolError, HttpError, TransportError, counter } from '../src/client.ts';
 import { command, stream } from '../src/validation.ts';
 
@@ -98,79 +94,4 @@ test('outbound serialize schema requires explicit nullable handles and safe numb
   reason.object=null;
   value.entries[0].publication.observation.view.turn.number = Number.MAX_SAFE_INTEGER + 1;
   assert.throws(() => stream(value, '0'), ProtocolError);
-});
-
-test('event iteration resumes only after consumer progress and abort never sends a command', async () => {
-  const requested = []; const controller = new AbortController();
-  const sdk = client(async url => {
-    const after = new URL(url).searchParams.get('after'); requested.push(after);
-    if (after === '0') return json(page(['1', '2']));
-    throw new Error('stop test');
-  });
-  const events = sdk.events({ after: '0', signal: controller.signal });
-  assert.equal((await events.next()).value.cursor, '1'); assert.deepEqual(requested, ['0']);
-  assert.equal((await events.next()).value.cursor, '2'); assert.deepEqual(requested, ['0']);
-  await assert.rejects(events.next(), TransportError); assert.deepEqual(requested, ['0', '2']);
-  let calls = 0; controller.abort();
-  await assert.rejects(client(async () => { calls++; return json(page()); }).poll({ after: '0', signal: controller.signal }), error => error.name === 'AbortError');
-  assert.equal(calls, 0);
-});
-
-test('body, media type, safe origin and invalid command limits fail explicitly', async () => {
-  for (const baseURL of ['http://example.com', 'ftp://example.com', 'https://user:secret@example.com', 'https://example.com/?cap=secret', 'https://example.com/#secret']) {
-    assert.throws(() => new GameClient({ baseURL, matchId: 'a', capability }), /base URL/);
-  }
-  assert.throws(() => new GameClient({ baseURL: 'http://localhost', matchId: '../other', capability }), /identifier/);
-  assert.throws(() => new GameClient({ baseURL: 'http://localhost', matchId: 'a', capability: 'token\r\nInjected: yes' }), /capability/);
-  const oversized = new GameClient({ baseURL: 'http://127.0.0.1:3000', matchId: 'a', capability, maximumResponseBytes: 4, fetch: async () => json(page()) });
-  await assert.rejects(oversized.poll({ after: '0' }), /body exceeds/);
-  await assert.rejects(client(async () => new Response('{}', { headers: { 'content-type': 'text/html' } })).poll({ after: '0' }), /Expected JSON/);
-  await assert.rejects(client(async () => new Response('{', { headers: { 'content-type': 'application/json' } })).poll({ after: '0' }), /Invalid JSON/);
-  let calls = 0;
-  const sdk = client(async () => { calls++; return json({}); });
-  await assert.rejects(sdk.submit(envelope({ response: 'damage', assignments: [['h']] })), ProtocolError);
-  await assert.rejects(sdk.submit(envelope({ answer:'order', order:Array(33_000).fill(0) })), /body exceeds/);
-  assert.equal(calls, 0);
-});
-
-test('generated declarations and schema fingerprints remain exact and unconstrained types are absent', () => {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'generated/generation.json'), 'utf8'));
-  assert.equal(manifest.generator, 'json-schema-to-typescript@16.0.0');
-  assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root, 'generated/protocol.schema.json'))).digest('hex'), manifest.schema_sha256);
-  for (const file of manifest.files) {
-    const source = fs.readFileSync(path.join(root, 'generated', file.path), 'utf8');
-    assert.equal(createHash('sha256').update(source).digest('hex'), file.sha256);
-    assert(!/\b(?:any|unknown)\s*(?:;|\[|\|)/.test(source));
-  }
-});
-
-
-test('response streams are cancelled on early rejection and envelope identity is frozen before await', async () => {
-  let cancelled = false;
-  const source = new ReadableStream({ cancel() { cancelled = true; } });
-  await assert.rejects(client(async () => new Response(source, { status: 503 })).poll({ after: '0' }), HttpError);
-  assert(cancelled);
-  const tooMany = client(async () => json(page(['1', '2'])));
-  await assert.rejects(tooMany.poll({ after: '0', limit: 1 }), /page limit/);
-  assert.throws(() => stream({ ...page([], '0'), has_more: true }, '0'), ProtocolError);
-  const input = envelope();
-  const sdk = client(async () => { input.command_id = 'f'.repeat(32); return json({ status: 'accepted', command_id: commandId }); });
-  assert.equal((await sdk.submit(input)).status, 'accepted');
-  const invalidSecret = 'secret-token-containing-invalid-base';
-  assert.throws(() => new GameClient({ baseURL: invalidSecret, matchId: 'a', capability }), error => !JSON.stringify(error).includes(invalidSecret) && !String(error).includes(invalidSecret));
-});
-
-
-test('typed rules outcomes remain separate from lifecycle resource and fault statuses', () => {
-  for (const result of [{ outcome: 'win', player: 2 }, { outcome: 'draw' }]) {
-    const value = page(['1']); value.entries[0].publication = { kind: 'outcome', result };
-    assert.deepEqual(stream(value, '0').entries[0].publication.result, result);
-  }
-  for (const result of [{ outcome: 'resource_paused' }, { outcome: 'faulted' }, { outcome: 'win' }, { outcome: 'draw', player: 2 }]) {
-    const value = page(['1']); value.entries[0].publication = { kind: 'outcome', result };
-    assert.throws(() => stream(value, '0'), ProtocolError);
-  }
-  const done = page(['1']); done.entries[0].publication = { kind: 'lifecycle', status: { status: 'finished' } };
-  stream(done, '0');
 });

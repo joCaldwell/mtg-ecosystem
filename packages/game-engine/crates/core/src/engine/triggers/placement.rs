@@ -294,7 +294,9 @@ fn enqueue_trigger(
         // resolution row: its "when that mana is spent" rider is the one
         // delayed trigger carried as a printed ability (CR 106.6a). The
         // player who controlled the mana ability controls it (CR 603.7e).
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+        EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Effect { .. } => {
             !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
         }
         // A game rule's trigger has no source object.
@@ -580,7 +582,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .ok_or("stack ID resource limit")?;
                 let targeted = match trigger.ability {
                     EffectiveTriggerAbility::Intrinsic { .. }
-                    | EffectiveTriggerAbility::Granted { .. } => {
+                    | EffectiveTriggerAbility::Granted { .. }
+                    | EffectiveTriggerAbility::Effect { .. } => {
                         let ability = txn.effective_trigger(
                             trigger.source_id()?,
                             trigger.source_face,
@@ -604,7 +607,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         txn.resolution_trigger_transforms(creator)?
                     }
                     EffectiveTriggerAbility::Intrinsic { .. }
-                    | EffectiveTriggerAbility::Granted { .. } => {
+                    | EffectiveTriggerAbility::Granted { .. }
+                    | EffectiveTriggerAbility::Effect { .. } => {
                         txn.current(trigger.source_id()?).map_or_else(
                             |_| trigger.source_facts.as_ref().map_or(0, |f| f.transforms),
                             |o| o.transforms,

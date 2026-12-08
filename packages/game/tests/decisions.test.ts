@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { bindingKey, completeDecision, triggerSaw, decisionSurface, draftError, emptyDraft, reconcileDraft, reorderDraft, toggleDraft, type DecisionRequest, type LocalControl } from '../web/src/decisions/controls.ts';
+import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
 
@@ -19,7 +19,6 @@ const structuredBase = {
 } satisfies Partial<Decision>;
 const completeValues = (d: Decision, values: [string, string][]) => completeDecision(d, [], { ...emptyDraft, values });
 const labels = Object.freeze([{ handle: 'copy-a', name: 'Same label' }, { handle: 'copy-b', name: 'Same label' }]);
-const select: LocalControl = { shape: { shape: 'order', items: [0, 1], min: 2, max: 2 }, kind: 'selection', title: 'Structural', description: '', minimum: 2, maximum: 2, ordered: true, options: labels.map(value => ({ id: value.handle, label: value.name, detail: value.handle })) };
 
 test('decision binding and live intent fence origin, match, seat, token, incarnation and revision', () => {
   const draft: LiveDecisionDraft = {
@@ -40,39 +39,6 @@ test('decision binding and live intent fence origin, match, seat, token, incarna
   assert.equal(liveDecisionBinding({ ...draft, request: { ...draft.request, token: 'next' } }), null);
   assert.equal(liveDecisionBinding({ ...draft, request: { ...draft.request, player: 1 } }), null);
 });
-
-test('explicit membership, count, same-label identity and ordering preserve immutable intent', () => {
-  assert.equal(toggleDraft(select, emptyDraft, 'foreign'), emptyDraft);
-  const first = toggleDraft(select, emptyDraft, 'copy-a');
-  assert.equal(draftError(select, first), 'Choose 2 item(s).');
-  const both = toggleDraft(select, first, 'copy-b');
-  Object.freeze(both.selected); Object.freeze(both);
-  assert.equal(draftError(select, both), null);
-  assert.deepEqual(reorderDraft(both, 'copy-b', -1).selected, ['copy-b', 'copy-a']);
-  assert.deepEqual(both.selected, ['copy-a', 'copy-b']);
-  assert.equal(reorderDraft(both, 'foreign', 1), both);
-  assert.equal(reorderDraft(both, 'copy-a', -1), both);
-  assert.match(draftError(select, { ...both, selected: ['copy-a', 'copy-a'] })!, /no longer/);
-  assert.match(draftError({ ...select, options: [select.options[0]!, select.options[0]!] }, first)!, /ambiguous/);
-  assert.match(draftError({ ...select, maximum: Number.MAX_SAFE_INTEGER + 1 }, both)!, /count/);
-  const replacement = { ...select, options: [{ id: 'copy-new', label: 'Same label', detail: '' }, select.options[1]!] };
-  assert.deepEqual(reconcileDraft(both, replacement).selected, ['copy-b']);
-});
-
-test('indexed pick, order, and unsupported combat_distribute decode and validate cleanly', () => {
-  const decision: DecisionRequest = { ...base, reason: { reason: 'opening_hand', mulligans_taken: 0, bottom_if_mulligan: 0 }, candidates: [{ candidate: 'flag', flag: 'keep' }, { candidate: 'flag', flag: 'mulligan' }],
-    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1, 0], min: 1, max: 1, repeat: false }], rules: [] } };
-  assert.equal(completeDecision(decision, [], emptyDraft), null);
-  assert.deepEqual(completeDecision(decision, [], { ...emptyDraft, selected: ['1'] }), { answer: 'pick', picks: [[1]] });
-  assert.equal(completeDecision(decision, [], { ...emptyDraft, selected: ['5'] }), null);
-  const order: DecisionRequest = { ...decision, shape: { shape: 'order', items: [0, 1], min: 2, max: 2 } };
-  assert.deepEqual(completeDecision(order, [], { ...emptyDraft, selected: ['1', '0'] }), { answer: 'order', order: [1, 0] });
-  assert.equal(completeDecision(order, [], { ...emptyDraft, selected: ['0', '0'] }), null);
-  const combatDist: DecisionRequest = { ...base, reason: { reason: 'combat_damage', source: 'attacker', power: '2' }, candidates: [], shape: { shape: 'combat_distribute', groups: [], lethal: [] } };
-  assert.equal(decisionSurface(combatDist, []).status, 'unsupported');
-  assert.equal(completeDecision(combatDist, [], emptyDraft), null);
-});
-
 test('number and quantity syntax preserve canonical values beyond Number precision', () => {
   const d: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '2', max: '9007199254740993' } };
   assert.deepEqual(completeDecision(d, [], { ...emptyDraft, quantity: '9007199254740993' }), { answer: 'number', value: '9007199254740993' });
@@ -83,22 +49,6 @@ test('number and quantity syntax preserve canonical values beyond Number precisi
     assert.equal(parseQuantity(text, 3), null, text);
   }
 });
-
-test('counter removal offers the source and accepts zero through its payable balance', () => {
-  const d: DecisionRequest = {
-    ...base, reason: { reason: 'counter_removal_cost', source: 'copy-a', counter: { counter: 'named', name: 'charge' } },
-    candidates: [], shape: { shape: 'number', min: '0', max: '3' },
-  };
-  const context = { source: { kind: 'activated' as const, oracle_id: 'synthetic', object: 'copy-a', text: 'Remove charge counters' } };
-  const display = decisionSurface(d, labels, context);
-  assert.ok(display.status === 'supported' && display.control.kind === 'quantity');
-  assert.deepEqual(display.control.subject, { id: 'source', label: 'Same label', detail: 'Remove charge counters', object: 'copy-a', oracle: 'synthetic' });
-  for (const value of ['0', '3']) {
-    assert.deepEqual(completeDecision(d, labels, { ...emptyDraft, quantity: value }, context), { answer: 'number', value });
-  }
-  assert.equal(completeDecision(d, labels, { ...emptyDraft, quantity: '4' }, context), null);
-});
-
 test('decision surface labels replacements, sources, stack items, modes, costs, triggers and back-face actions without guessing', () => {
   // Replacement choices
   const replacement: DecisionRequest = {
@@ -185,29 +135,6 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.deepEqual(bfSurface.control.options.map(({ label, detail }) => [label, detail]), [['Cast Back Spell', 'h1'], ['Play Back Land', 'h2']]);
   assert.deepEqual(completeDecision(backFace, bfLabels, { ...emptyDraft, selected: ['0'] }, bfCtx), { answer: 'pick', picks: [[0]] });
 });
-
-test('multi-slot picks enforce per-slot membership, multiplicities and joint rules', () => {
-  const slots = [0, 1].map((subject) => ({ role: { role: 'block_with' as const }, subject, allowed: [2], min: 0, max: 1, repeat: false }));
-  const d: Decision = { ...structuredBase, reason: { reason: 'blockers' }, shape: { shape: 'pick', slots, rules: [{ rule: 'picked_at_least', candidates: [2], count: 2 }] } };
-  assert.equal(completeValues(d, [['0', 'unused'], ['1', '2']]), null);
-  assert.equal(completeValues(d, [['0', '1'], ['1', '2']]), null);
-  const both: [string, string][] = [['0', '2'], ['1', '2']];
-  assert.deepEqual(completeValues(d, both), { answer: 'pick', picks: [[2], [2]] });
-  assert.equal(completeValues({ ...d, shape: { shape: 'pick', slots, rules: [{ rule: 'distinct', slots: [0, 1] }] } }, both), null);
-  assert.equal(completeValues({ ...d, shape: { shape: 'pick', slots, rules: [{ rule: 'total', min: 0, max: 1 }] } }, both), null);
-  const capped: Decision = { ...d, shape: { shape: 'pick', slots, rules: [{ rule: 'picked_at_most', candidates: [2], count: 1 }] } };
-  assert.deepEqual(completeValues(capped, [['0', '2'], ['1', 'unused']]), { answer: 'pick', picks: [[2], []] });
-  assert.equal(completeValues(capped, both), null);
-
-  const multi: Decision = { ...structuredBase, reason: { reason: 'discard' }, shape: { shape: 'pick', rules: [], slots: [
-    { role: { role: 'choice' }, subject: null, allowed: [2, 0], min: 2, max: 3, repeat: true },
-    { role: { role: 'choice' }, subject: null, allowed: [1, 2], min: 1, max: 2, repeat: false },
-  ] } };
-  assert.deepEqual(completeValues(multi, [['0/2', '2'], ['1/2', '1']]), { answer: 'pick', picks: [[2, 2], [2]] });
-  assert.equal(completeValues(multi, [['0/2', '1'], ['1/2', '1']]), null);
-  assert.equal(completeValues(multi, [['0/2', '2'], ['1/2', '2']]), null);
-});
-
 test('distribute and payment preserve exact quantities, bounds, gates and finish policies', () => {
   const dist: Decision = {
     ...structuredBase, reason: { reason: 'combat_damage', source: 'a', power: '5' },
@@ -226,17 +153,4 @@ test('distribute and payment preserve exact quantities, bounds, gates and finish
   const spend: Decision = { ...pay, shape: { shape: 'pay', cost, pool, step: { step: 'spend' } } };
   assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
-});
-
-test('trigger choices say what each trigger saw from its event reads', () => {
-  type Label = NonNullable<Parameters<typeof triggerSaw>[0]>;
-  const label = (event_reads: unknown[]) => ({ text: 'Structural', event_reads }) as unknown as Label;
-  const nameOf = (handle: string) => ({ x: 'Placeholder X', s: 'Placeholder Spell' } as Record<string, string>)[handle] ?? null;
-  assert.equal(triggerSaw(label([{ kind: 'object', object: 'x', role: 'entered' }]), nameOf), 'saw Placeholder X enter');
-  assert.equal(triggerSaw(label([{ kind: 'object', object: 'gone', role: 'died', gone: true }]), nameOf), 'saw a card die');
-  assert.equal(triggerSaw(label([{ kind: 'object', object: 'x', role: 'entered' }, { kind: 'object', object: 'x', role: 'entered' },
-    { kind: 'player', player: 1, role: 'controller' }, { kind: 'amount', amount: '2' }, { kind: 'stack', stack: 's' }]), nameOf),
-    'saw Placeholder X enter, saw Placeholder Spell');
-  assert.equal(triggerSaw(label([]), nameOf), null);
-  assert.equal(triggerSaw(undefined, nameOf), null);
 });

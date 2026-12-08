@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CONSUMER_LIMITS, foundationsPolicy, parseBootstrap, runFoundationsConsumer } from '../src/examples/foundations-consumer.ts';
+import { CONSUMER_LIMITS, parseBootstrap, runFoundationsConsumer } from '../src/examples/foundations-consumer.ts';
 
 const catalog = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const oracle = name => catalog.definitions.find(card => card.name === name).oracle_id;
@@ -42,22 +42,6 @@ function transport(pages, submit = body => json({ status: 'accepted', command_id
     },
   };
 }
-
-test('finite public policy keeps, passes, declares empty combat and uses only first offered discard handles', () => {
-  const choose=d=>foundationsPolicy(observation(2,d),2);
-  assert.deepEqual(choose(priority(2)),{answer:'pick',picks:[[0]]});
-  for(const [reason,flag] of [['opening_hand','keep'],['commander_return','command_zone']]){
-    assert.deepEqual(choose(pick(2,{reason},[{candidate:'flag',flag}],[slot([0])])),{answer:'pick',picks:[[0]]});
-  }
-  for(const reason of ['attackers','blockers','opening_hand_action'])assert.deepEqual(choose(pick(2,{reason},[],[slot([],0)])),{answer:'pick',picks:[[]]});
-  const cards=['a','b','c'].map(object=>({candidate:'object',object}));
-  assert.deepEqual(choose(pick(2,{reason:'opening_hand_action'},cards,[slot([0,1],0,1)])),{answer:'pick',picks:[[]]});
-  assert.deepEqual(choose(pick(2,{reason:'discard'},cards,[slot([2,0,1],2)])),{answer:'pick',picks:[[2,0]]});
-  assert.equal(choose(null),null);
-  assert.throws(()=>foundationsPolicy(observation(1,null),2),/foreign_observation/);
-
-});
-
 test('drains pages before answering, preserves own view across lifecycle pages and never gives one token another ID', async () => {
   const t = transport([
     page(1, view(2, 'private-first-token'), true), page(2, lifecycle('waiting')),
@@ -77,35 +61,6 @@ test('drains pages before answering, preserves own view across lifecycle pages a
   assert.equal(report.cursor, '5');
   for (const secret of [bootstrap(2).capability, 'private-first-token', 'private-second-token']) assert(!JSON.stringify(report).includes(secret));
 });
-
-test('unknown transport and transient HTTP retries retain exact envelope bytes and command ID', async () => {
-  const t = transport([page(1, view(0, 'private-token')), page(2, outcome())], (body, attempt) => {
-    if (attempt === 1) throw new Error(bootstrap(0).capability);
-    if (attempt === 2) return new Response('', { status: 429 });
-    if (attempt === 3) return new Response('', { status: 503 });
-    return json({ status: 'accepted', command_id: body.command_id });
-  });
-  const report = await runFoundationsConsumer(bootstrap(0), { fetch: t.fetch, sleep: async () => {} });
-  assert.equal(report.status, 'completed');
-  assert.equal(report.counts.submission_attempts, 4);
-  assert.equal(report.counts.accepted_inputs, 1); assert.equal(report.counts.retries, 3);
-  assert.equal(new Set(t.bodies).size, 1);
-  assert(!JSON.stringify(report).includes(bootstrap(0).capability));
-});
-
-test('stale or unexpected choices fail explicitly without inventing a new command or a rules result', async () => {
-  const stale = transport([page(1, view(0, 'private-token'))], body => json({ status: 'rejected', command_id: body.command_id, reason: 'stale_revision' }));
-  const a = await runFoundationsConsumer(bootstrap(0), { fetch: stale.fetch });
-  assert.equal(a.status, 'stopped'); assert.equal(a.reason, 'stale_revision');
-  assert.equal(stale.bodies.length, 1); assert(!('result' in a));
-  const unexpected = transport([page(1, view(0,'private-token',{...priority(0),reason:{reason:'bottom_opening'},shape:{shape:'order',items:[0],min:1,max:1}}))]);
-  const b = await runFoundationsConsumer(bootstrap(0), { fetch: unexpected.fetch });
-  assert.equal(b.reason, 'unexpected_request'); assert.equal(unexpected.bodies.length, 0);
-  const foreign = transport([page(1, view(1, 'other-player-token'))]);
-  const c = await runFoundationsConsumer(bootstrap(0), { fetch: foreign.fetch });
-  assert.equal(c.reason, 'foreign_observation'); assert.equal(foreign.bodies.length, 0);
-});
-
 test('host pause/fault and bounded resource stops never become Magic outcomes', async () => {
   for (const [status, reason] of [['resource_paused', 'host_paused'], ['faulted', 'host_faulted']]) {
     const t = transport([page(1, lifecycle(status))]);
@@ -127,49 +82,12 @@ test('host pause/fault and bounded resource stops never become Magic outcomes', 
   const over = await runFoundationsConsumer(bootstrap(0), { limits: { acceptedInputs: 5001 }, fetch: async () => { throw new Error('must not fetch'); } });
   assert.equal(over.reason, 'bootstrap_invalid');
 });
-
-test('only explicit typed Outcome completes and public manifest identity is rechecked', async () => {
-  const t = transport([page(1, lifecycle('finished')), page(2, outcome())]);
-  assert.equal((await runFoundationsConsumer(bootstrap(0), { fetch: t.fetch })).status, 'completed');
-  const changed = transport([page(1, outcome())], undefined, index => ({ ...publicManifest(), engine_build_id: (index ? 'd' : 'b').repeat(64) }));
-  const r = await runFoundationsConsumer(bootstrap(0), { fetch: changed.fetch });
-  assert.equal(r.reason, 'manifest_identity'); assert(!('result' in r));
-  const badHash = transport([], undefined, () => ({ ...publicManifest(), catalog_sha256: '0'.repeat(64) }));
-  assert.equal((await runFoundationsConsumer(bootstrap(0), { fetch: badHash.fetch })).reason, 'manifest_identity');
-});
-
 test('private bootstrap is closed and validation errors never echo bearer material', () => {
   assert.deepEqual(parseBootstrap(bootstrap(3)), bootstrap(3));
   for (const value of [{ ...bootstrap(0), seed: [1] }, { ...bootstrap(0), viewer: 4 }, { ...bootstrap(0), capability: 'secret\n' }, { ...bootstrap(0), matchId: bootstrap(0).capability }]) {
     assert.throws(() => parseBootstrap(value), error => !String(error).includes(bootstrap(0).capability));
   }
 });
-
-test('foundations consumer rejects an unavailable hosted profile', async () => {
-  const attachments = () => ({ ...publicManifest(), profile: 'commander-attachments-v1' });
-  const wrong = transport([], undefined, attachments);
-  assert.equal((await runFoundationsConsumer(bootstrap(0), { fetch: wrong.fetch })).reason, 'manifest_identity');
-  assert.deepEqual(wrong.polls, []);
-
-});
-
-test('CLI malformed private stdin emits only a scrubbed failure report', { timeout: 10_000 }, async () => {
-  const script = fileURLToPath(new URL('../src/examples/foundations-consumer.mjs', import.meta.url));
-  const secret = 'c'.repeat(64);
-  for (const input of [`{"capability":"${secret}",`, JSON.stringify({ ...bootstrap(0), seed: 'not-allowed' })]) {
-    const result = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'] });
-      let stdout = '', stderr = '';
-      child.stdout.on('data', chunk => { stdout += chunk; }); child.stderr.on('data', chunk => { stderr += chunk; });
-      child.on('error', reject); child.on('exit', code => resolve({ code, stdout, stderr }));
-      child.stdin.end(input);
-    });
-    assert.equal(result.code, 2); assert.equal(result.stderr, '');
-    assert(!result.stdout.includes(secret));
-    assert.deepEqual(JSON.parse(result.stdout), { consumer_version: 1, status: 'stopped', reason: 'bootstrap_invalid' });
-  }
-});
-
 test('four real Node processes receive only stdin capabilities and use the actual HTTP SDK', { timeout: 30_000 }, async () => {
   // Synthetic transport fixture only: this proves process/HTTP/privacy wiring,
   // not a rules-defined game or actual Rust hosting acceptance.

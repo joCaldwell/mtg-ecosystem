@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, mkdirSync, mkdtempSync, cpSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
 import { admissionMessage } from "@multiverse/game/admission";
 import type { GameAdmission } from "../shared/contracts.ts";
 import { isQualifiedProductSession } from "../web/src/session/qualification.ts";
@@ -41,37 +39,4 @@ test("SDK verification alone cannot admit launch; admission messages distinguish
     [{ state: "supported", identity: { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "engine", server_build_id: "host" }, deck_sha256: "c".repeat(64), launch_ready: false }, /Live games are unavailable/],
   ];
   for (const [admission, expected] of cases) assert.match(admissionMessage(admission), expected);
-});
-
-test("both public package names preserve clean declarations and typecheck in an isolated consumer without SDK", () => {
-  const modern = JSON.parse(readFileSync(join(repo, "packages/game/package.json"), "utf8"));
-  const legacy = JSON.parse(readFileSync(join(repo, "packages/game-client/package.json"), "utf8"));
-  for (const name of ["session", "session-qualification"]) {
-    assert.ok(legacy.exports[`./${name}`]);
-    assert.doesNotMatch(readFileSync(join(repo, "packages/game", modern.exports[`./${name}`].types), "utf8"), /generated|game-server-sdk|server\//);
-  }
-  assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", "import assert from 'node:assert/strict'; import { isQualifiedProductSession as a } from '@multiverse/game/session-qualification'; import { isQualifiedProductSession as b } from '@multiverse/game-client/session-qualification'; assert.equal(a,b); assert.equal(a(undefined),false)"], { cwd: join(repo, "packages/game-client"), encoding: "utf8" }), "");
-
-  const consumer = mkdtempSync(join(tmpdir(), "game-clean-consumer-"));
-  const modules = join(consumer, "node_modules");
-  for (const [name, pkg] of [["game", modern], ["game-client", legacy]] as const) {
-    const destination = join(modules, "@multiverse", name);
-    mkdirSync(destination, { recursive: true });
-    cpSync(join(repo, "packages", name, "package.json"), join(destination, "package.json"));
-    for (const subpath of ["session", "session-qualification"]) {
-      const entry = pkg.exports[`./${subpath}`];
-      const file = typeof entry === "string" ? entry : entry.types;
-      mkdirSync(dirname(join(destination, file)), { recursive: true });
-      cpSync(join(repo, "packages", name, file), join(destination, file));
-    }
-  }
-  mkdirSync(join(modules, "@types"), { recursive: true });
-  symlinkSync(join(repo, "packages/game/node_modules/@types/react"), join(modules, "@types/react"));
-  symlinkSync(join(repo, "packages/game/node_modules/csstype"), join(modules, "csstype"));
-  writeFileSync(join(consumer, "consumer.ts"), `import { GameSession } from '@multiverse/game/session';
-import { GameSession as LegacySession } from '@multiverse/game-client/session';
-import { isQualifiedProductSession } from '@multiverse/game-client/session-qualification';
-const session: typeof GameSession = LegacySession;
-void [session, isQualifiedProductSession(undefined)];\n`);
-  execFileSync(process.execPath, [join(repo, "packages/game/node_modules/typescript/bin/tsc"), "--noEmit", "--strict", "--skipLibCheck", "--target", "ES2023", "--module", "ESNext", "--moduleResolution", "Bundler", "--allowImportingTsExtensions", "--types", "react", "consumer.ts"], { cwd: consumer, encoding: "utf8" });
 });

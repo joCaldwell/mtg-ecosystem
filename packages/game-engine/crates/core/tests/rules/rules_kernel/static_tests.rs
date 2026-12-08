@@ -61,7 +61,9 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
                     creatures(),
                     vec![
                         Change::SetColors {
-                            colors: vec![Color::R],
+                            colors: mtg_contracts::kir::ColorsValue::Listed {
+                                colors: vec![Color::R],
+                            },
                         },
                         Change::SetPowerToughness {
                             power: Some(Amount::fixed(3)),
@@ -76,7 +78,9 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
                     creatures(),
                     vec![
                         Change::SetColors {
-                            colors: vec![Color::U],
+                            colors: mtg_contracts::kir::ColorsValue::Listed {
+                                colors: vec![Color::U],
+                            },
                         },
                         Change::SetPowerToughness {
                             power: Some(Amount::fixed(5)),

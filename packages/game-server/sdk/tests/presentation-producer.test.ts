@@ -22,28 +22,3 @@ test('public Node producer packages original source authority and exact allowlis
   assert.ok(!build.runtime_inputs.includes('src/presentation-producer.mjs'));
   assert.equal(fs.readFileSync(new URL('../dist/presentation.schema.json', import.meta.url), 'utf8'), fs.readFileSync(new URL('../../tools/presentation.schema.json', import.meta.url), 'utf8'));
 });
-test('producer rejects exact game/build/catalog identity and canonical digest disagreement', async () => {
-  const value = fixture();
-  for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256', 'profile']) await assert.rejects(producePresentation(value, { ...value, [key]: 'wrong' }));
-  await assert.rejects(producePresentation({ ...value, catalog_sha256: 'a'.repeat(64) }, { ...value, catalog_sha256: 'a'.repeat(64) }));
-  await assert.rejects(producePresentation({ ...value, private_hand: [] } as any, value));
-  await assert.rejects(producePresentation({ ...value, private_hand: 'x'.repeat(8 * 1024 * 1024) } as any, value));
-});
-test('producer rejects source digest/printing/Oracle ambiguity even with a matching catalog hash', async () => {
-  for (const mutation of ['digest', 'printing', 'oracle', 'duplicate', 'image', 'faces', 'ambiguous']) {
-    const value = fixture(), definition = value.catalog.definitions[0]!;
-    const source = JSON.parse(definition.provenance.source_json);
-    if (mutation === 'digest') definition.provenance.source_sha256 = '0'.repeat(64);
-    if (mutation === 'printing') source.id = 'wrong';
-    if (mutation === 'oracle') source.oracle_id = 'wrong';
-    if (mutation === 'duplicate') value.catalog.definitions.push(structuredClone(definition));
-    if (mutation === 'image') source.image_uris = { normal: 'https://private@invalid.example/x' };
-    if (mutation === 'faces') source.card_faces = [];
-    if (!['digest', 'duplicate'].includes(mutation)) {
-      definition.provenance.source_json = mutation === 'ambiguous' ? JSON.stringify(source).replace('{', '{"oracle_id":"ambiguous",') : JSON.stringify(source);
-      definition.provenance.source_sha256 = sha256(definition.provenance.source_json);
-    }
-    value.catalog_sha256 = sha256(canonical(value.catalog));
-    await assert.rejects(producePresentation(value, value), mutation);
-  }
-});

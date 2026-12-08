@@ -329,6 +329,12 @@ fn modal_declaration<'txn>(
         )?
         .modal
         .as_ref(),
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Effect { effect },
+            ..
+        } => ability_layers::effect_granted_triggered(txn, *effect)?
+            .modal
+            .as_ref(),
         // A follow-up trigger's program comes from its creator and is
         // never modal.
         StackKind::Triggered {

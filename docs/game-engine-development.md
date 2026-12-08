@@ -27,15 +27,15 @@ sh scripts/engine-env.sh npm run check:engine:tooling
 ## Choose focused checks
 
 - **Docs-only PRs:** run `npm run check:docs` and `git diff --check`; list unrun checks as omissions.
-- **Slow tier:** run `npm run check:engine:slow` (uses `MTG_RECOVERY=full`) when recovery, snapshot or sim-pod code changes.
+- **Slow tier:** run `npm run check:engine:slow` (uses `MTG_RECOVERY=full`; adds the production server/sim check and every harness self-test) when recovery, snapshot, sim-pod or harness code changes.
 - **Live attempts:** set deadlines; escalate after three failed rounds; never retry until green.
 
 ### Inner loop and one gate
 
-Iterate on the touched selector with `check:engine` or `engine:dev`, then run one gate at final HEAD (`MTG_ENGINE_GATE_NO_CACHE=1` forces a fresh run; pass explicit Python filenames when running scripts):
+Iterate on the touched selector with `check:engine` or `engine:dev`, then run one gate at final HEAD (`MTG_ENGINE_GATE_NO_CACHE=1` bypasses guard caches; pass explicit Python filenames when running scripts):
 
 - `sh scripts/engine-env.sh npm run check:engine` — guards, format, workspace `cargo check`, production server/sim check.
-- `sh scripts/engine-env.sh npm run check:engine:gate` — full overlapped gate (tests, Clippy `-D warnings`, doctests, `review-diff`).
+- `sh scripts/engine-env.sh npm run check:engine:gate` — overlapped gate. Guards and format always run; tests, Clippy `-D warnings`, doctests and `review-diff` run only when the diff from the `origin/main` merge base touches a Rust input (`RUST_AREA` in `scripts/check-engine-fast-gate.ts`), and parser/self-test phases only when their area changed. No merge base runs everything.
 - `sh scripts/engine-env.sh npm run check:engine:review-diff` — fails guardrail rows above merge base; lists KIR/SDK name diffs.
 - `sh scripts/engine-env.sh npm run check:engine:tooling` — harness tests and guards without Cargo.
 

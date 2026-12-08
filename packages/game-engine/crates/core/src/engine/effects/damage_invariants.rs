@@ -24,6 +24,11 @@ impl RulesTxn {
         continuous_change_vocabulary(self)
     }
 
+    #[inline]
+    pub(super) fn historical_chosen_colors(&self, colors: &[mtg_contracts::Color]) -> bool {
+        historical_chosen_colors(self, colors)
+    }
+
     // CR 510.2, 613.1f: the captured keywords include resolved and static
     // grants. A static grant can disappear after capture. Admission bounds
     // the historical vocabulary, and restore replays the actual capture.
@@ -99,14 +104,22 @@ impl RulesTxn {
     }
 }
 
-fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
+/// Every program of the catalog: printed spells and abilities, and the
+/// abilities statics grant in quotes (CR 113.10a).
+fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::SpellProgram> {
     txn.prepared.catalog.definitions.iter().flat_map(|d| {
         d.spell_programs()
             .chain(d.activated.iter().flat_map(|ability| ability.programs()))
             .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
-            .flat_map(|p| &p.instructions)
-            .filter_map(Instruction::verb)
+            .chain(d.granted_activated().flat_map(|ability| ability.programs()))
+            .chain(d.granted_triggered().flat_map(|ability| ability.programs()))
     })
+}
+
+fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
+    catalog_programs(txn)
+        .flat_map(|p| &p.instructions)
+        .filter_map(Instruction::verb)
 }
 
 fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
@@ -134,6 +147,39 @@ fn resolved_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
 fn continuous_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
     txn.static_change_vocabulary()
         .chain(txn.resolved_change_vocabulary())
+}
+
+/// CR 105.4, 608.2d: `colors` could have been named by a decided color
+/// choice of the catalog whose effect saves them, including one inside an
+/// ability a resolved effect grants in quotes (CR 113.10a).
+fn historical_chosen_colors(txn: &RulesTxn, colors: &[mtg_contracts::Color]) -> bool {
+    let resolved_grants =
+        txn.resolved_change_vocabulary()
+            .flat_map(|change| -> Vec<&mtg_contracts::SpellProgram> {
+                match change {
+                    Change::GrantAbility {
+                        ability: mtg_contracts::kir::GrantedAbility::Activated(ability),
+                    } => ability.programs().collect(),
+                    Change::GrantAbility {
+                        ability: mtg_contracts::kir::GrantedAbility::Triggered(ability),
+                    } => ability.programs().collect(),
+                    _ => Vec::new(),
+                }
+            });
+    catalog_programs(txn)
+        .chain(resolved_grants)
+        .flat_map(|p| &p.instructions)
+        .any(|Instruction::Kernel { node, .. }| {
+            node.any_node(&mut |node| {
+                matches!(node, Node::Choose {
+                        chooser: mtg_contracts::kir::ChoiceBy::Decision { .. },
+                        domain: mtg_contracts::kir::ChoiceDomain::Value {
+                            kind: mtg_contracts::kir::ValueDomain::Colors { minimum, maximum },
+                        },
+                        ..
+                    } if mtg_contracts::kir::colors_within(colors, *minimum, *maximum))
+            })
+        })
 }
 
 fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
@@ -272,7 +318,8 @@ fn validate_characteristic_identity(
                         && !vocabulary().any(|change| matches!(change, Change::AddTypes { kinds } if kinds.contains(kind)))
                 })
                 || (base.colors != c.colors
-                    && !vocabulary().any(|change| matches!(change, Change::SetColors { colors } if *colors == c.colors))))
+                    && !vocabulary().any(|change| matches!(change, Change::SetColors { colors } if colors.listed() == Some(c.colors.as_slice())))
+                    && !txn.historical_chosen_colors(&c.colors)))
         {
             return Err("historical type or color outside admitted static changes".into());
         }

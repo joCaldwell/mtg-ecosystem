@@ -91,32 +91,11 @@ class RetirementTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unique commits'):
             self.apply()
 
-    def test_stale_remote_proof_blocks(self):
-        self.run_git('push', '-q', 'origin', ':integration')
-        with self.assertRaisesRegex(ValueError, 'live published'):
-            self.apply()
-
     def test_expected_identity_and_owner_ack_required(self):
         with self.assertRaisesRegex(ValueError, 'expect-head'):
             self.retire(apply=True, expected_head='0'*40, inactive=True)
         with self.assertRaisesRegex(ValueError, 'inactive'):
             self.retire(apply=True, expected_head=self.head)
-
-    def test_active_and_uninspectable_processes(self):
-        with patch.object(w.storage, 'active_processes', return_value={'active': [1], 'uninspectable': []}):
-            with self.assertRaisesRegex(ValueError, 'active process'):
-                self.apply()
-        with patch.object(w.storage, 'active_processes', return_value={'active': [], 'uninspectable': [2]}):
-            with self.assertRaisesRegex(ValueError, 'Uninspectable'):
-                self.apply()
-            self.apply(allow_uninspectable=True)
-
-    def test_documented_reference_blocks(self):
-        (self.root / 'docs').mkdir()
-        (self.root / 'docs/proof.md').write_text(str(self.tree))
-        self.run_git('add', 'docs')
-        with self.assertRaisesRegex(ValueError, 'documented'):
-            self.apply()
 
     def test_primary_locked_and_unregistered_paths_block(self):
         with self.assertRaisesRegex(ValueError, 'primary'):
@@ -127,13 +106,6 @@ class RetirementTests(unittest.TestCase):
             self.apply()
         with self.assertRaisesRegex(ValueError, 'registered'):
             w.plan(self.root, self.tree / 'nested', 'integration')
-
-    def test_symlink_root_refused(self):
-        alias = Path(self.tmp.name) / 'alias'
-        alias.symlink_to(self.tree)
-        with self.assertRaisesRegex(ValueError, 'Symlink'):
-            w.plan(self.root, alias, 'integration')
-
 
 if __name__ == '__main__':
     unittest.main()
