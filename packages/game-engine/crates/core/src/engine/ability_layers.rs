@@ -630,7 +630,9 @@ fn spell_granted_triggers(
     let facts = txn.object_before(object)?;
     let mut grants = vec![];
     for (source, key, effect) in txn.battlefield_statics_keyed(None)? {
-        let Some(StaticRule::SpellAbility(grant)) = txn.unpack_static_rule(source, effect)? else {
+        let Some(StaticRule::SpellAbility(grant)) =
+            txn.unpack_static_rule(source, effect, |r| matches!(r, StaticRule::SpellAbility(_)))?
+        else {
             continue;
         };
         if txn.static_player(&grant.caster, source.controller, caster)

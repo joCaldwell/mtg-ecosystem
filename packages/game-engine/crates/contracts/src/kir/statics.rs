@@ -2372,7 +2372,15 @@ impl crate::StaticAbility {
                 if counts_all_counter_kinds(multiplier, condition.as_ref()) {
                     return invalid("all-kinds-counter-count");
                 }
-                if condition.as_ref().is_some_and(|c| !condition_supported(c)) {
+                // CR 604.1, 611.3a: read as the rule applies, over the
+                // current game; a battlefield static reads its permanent.
+                let site = CondSite::Rule {
+                    source: self.functioning_zone == crate::FunctioningZone::Battlefield,
+                };
+                if condition
+                    .as_ref()
+                    .is_some_and(|c| check_cond(site, c).is_err())
+                {
                     return invalid("rule-condition");
                 }
                 // A member is bound only by a continuous effect's `affects`.
