@@ -511,22 +511,11 @@ fn valid_target_tuple(
     announcement: &SpellAnnouncement,
     upper_stack: StackId,
 ) -> bool {
-    use mtg_contracts::kir::VariableTargetCount;
     let targets = &announcement.targets;
     let count = targets.len();
-    let count_valid = match program.variable_target_count() {
-        Some(VariableTargetCount::Any) => true,
-        Some(VariableTargetCount::ExactlyX) => announcement
-            .x
-            .as_ref()
-            .and_then(Quantity::to_u32)
-            .is_some_and(|x| count == x as usize),
-        Some(VariableTargetCount::UpToX) => announcement
-            .x
-            .as_ref()
-            .is_some_and(|x| x.to_u32().is_none_or(|x| count <= x as usize)),
-        None => (program.minimum_target_count()..=program.targets.len()).contains(&count),
-    };
+    let count_valid = program
+        .target_count_bounds(u32::MAX, announcement.x.as_ref())
+        .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
     check_tuple_domains(program).is_ok()
         && count_valid
         && targets.iter().enumerate().all(|(slot, target)| {
