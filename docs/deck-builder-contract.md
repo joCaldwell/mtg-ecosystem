@@ -184,6 +184,8 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 - No direct messages between users.
 - Online presence is visible only within shared playgroups.
 - Playgroup games may use free-text chat; games with strangers use preset messages only.
+- Playgroup posts follow the comment rules and are visible only to members.
+- Only members of a playgroup the deck owner belongs to can suggest changes to a deck.
 - No games between strangers until we run trusted servers and plan that play separately; a self-hosted server's owner sees every hidden zone.
 
 ### 19.2 Blocking
@@ -216,6 +218,10 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 - Sign-in providers may grow beyond Discord; one account may link several identities, and a ban blocks every linked identity from signing in or creating a new account.
 - Appeals go to the operator contact address.
 
-### 19.7 Deletion
+### 19.7 Views
+
+Deck views count unique non-owner viewers per deck per day. A signed-out viewer is identified by a hash with a salt that rotates daily; raw IP addresses are never stored. Known crawlers and link-preview bots are not counted.
+
+### 19.8 Deletion
 
 Deleting an account deletes its comments; a comment others replied to leaves a user-0 "deleted account" placeholder.
