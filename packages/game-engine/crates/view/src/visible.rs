@@ -318,6 +318,11 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub marked_damage: Quantity,
     pub attack_ready: bool,
     pub handle: H,
+    /// The printed card this object shows (CR 203.1); for a copy of a spell
+    /// that is not a token, the card whose values it has (CR 707.2, 111.13).
+    /// Empty for a token (`token` names any copied card), a copy of a
+    /// face-down spell (CR 708.2) and an object whose identity this viewer is
+    /// not shown.
     pub oracle_id: String,
     pub owner: PlayerId,
     pub controller: PlayerId,

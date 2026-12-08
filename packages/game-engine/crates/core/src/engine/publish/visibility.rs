@@ -1442,19 +1442,18 @@ fn project_visible_object<H: Clone + Ord>(
         marked_damage: object.marked_damage.clone(),
         attack_ready: object.attack_ready,
         handle: handle(object.id)?,
-        // A copy can show the original printed Oracle ID. An instruction-defined
-        // token has only its public handle and visible token template.
-        oracle_id: if !identified
-            || txn
-                .state
-                .rules
-                .tokens
-                .get(&object.id.card)
-                .is_some_and(|t| !t.is_copy())
-        {
-            String::new()
-        } else {
-            physical.oracle_id.clone()
+        // CR 707.2, 111.13: a copy of a spell is not a token until it becomes
+        // a permanent, so while `token` is unpublished its row names the
+        // printed card whose values it has; none for a copy of a face-down
+        // spell (CR 708.2). Where `token` is published it alone names the
+        // copied card, and a token's own made-up id is never published.
+        oracle_id: match txn.state.rules.tokens.get(&object.id.card) {
+            _ if !identified => String::new(),
+            None => physical.oracle_id.clone(),
+            Some(copy) if !copy.is_token(object) => {
+                copy.spec.copied_oracle_id().unwrap_or_default().to_owned()
+            }
+            Some(_) => String::new(),
         },
         owner: physical.owner,
         controller: object.controller,
