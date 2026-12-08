@@ -48,6 +48,8 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
   }
 
   const count = computed.card_count;
+  // A deck holding only its commander has nothing to assess or check yet.
+  const filled = state.cards.some((c) => c.role !== "commander");
   const hasError = checks.some((c) => c.severity === "error");
   const commanders = cards.filter((c) => c.role === "commander" && !c.maybe);
   // Cards already in the deck that could lead it, from exact card data.
@@ -136,7 +138,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
             <span className={styles.identity}><span className={styles.identityLabel} aria-hidden="true">Identity</span><ColorIdentity colors={deck.color_identity} /></span>
           </>
         ) : candidates.length > 0 && !readOnly ? (
-          <Menu label="Choose commander" ariaLabel="Choose this deck's commander" items={candidates.map((c): MenuItem => ({
+          <Menu label="Choose commander" items={candidates.map((c): MenuItem => ({
             id: c.oracle_id, label: c.name, onSelect: () => void run(() => api.updateCard(deck.id, c.oracle_id, { role: "commander" })),
           }))} />
         ) : count > 0 ? (
@@ -159,8 +161,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
             est. {formatPrice(computed.cost.cents, computed.cost.currency)} · {computed.cost.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · {computed.cost.as_of.slice(0, 10)}
           </Text>
         )}
-        {/* A deck with no cards has nothing to assess or check yet. */}
-        {(count > 0 || state.power.assessment || state.power.target) && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>
+        {(filled || state.power.assessment || state.power.target) && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>
           Power: {state.power.assessment ? `${bracketLabel(state.power.assessment.mapping)}${state.power.assessment.stale ? " · needs review" : ""}` : "not assessed"}
           {state.power.target ? ` · target ${bracketLabel(state.power.target.mapping)}` : ""}
         </button>}
@@ -174,7 +175,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
         >
           / 100 cards
         </DeckStat>}
-        {!compact && count > 0 && <DeckStat
+        {!compact && filled && <DeckStat
           figure={checks.length || <Icon name="check" size={12} />}
           tone={hasError ? "cut" : checks.length ? "warn" : "add"}
           title="Open the checks"

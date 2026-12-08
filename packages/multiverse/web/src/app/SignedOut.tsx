@@ -22,7 +22,7 @@ export function SignedOut() {
   }, []);
   return <div className={styles.shell}>
     <aside className={`${sidebar.sidebar} ${styles.side}`} aria-label="Sidebar">
-      <div className={sidebar.brand}>
+      <div className={`${sidebar.brand} ${styles.brand}`}>
         <a className={sidebar.brandName} href={href({ page: "home" })} aria-label="Multiverse home"><BrandMark /><span>Multiverse</span></a>
       </div>
       <nav className={`${sidebar.nav} ${styles.nav}`} aria-label="Sections">

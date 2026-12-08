@@ -5,6 +5,9 @@
 }
 /* Wide, the page scrolls inside main; narrow, Page grows and the window scrolls. */
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* No collapse toggle before signing in, so the name starts where the nav does. */
+.brand { grid-template-columns: minmax(0, 1fr); padding-inline-start: calc(var(--s-5) + var(--s-4)); }
+.brand > a { grid-column: 1; }
 .nav button {
   display: flex;
   align-items: center;
