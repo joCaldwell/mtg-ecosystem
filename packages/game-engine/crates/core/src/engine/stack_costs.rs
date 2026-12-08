@@ -1051,7 +1051,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
             .owner;
         let transformed_back = entry.source_id()?.face == CardFace::Back
             && txn
-                .card_definition(entry.source_id()?.card)?
+                .physical_definition(entry.source_id()?.card)?
                 .transformed_cast_cost()
                 .is_some();
         // CR 608.2g: an effect cast it while resolving, under that
