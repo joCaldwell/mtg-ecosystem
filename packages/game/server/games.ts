@@ -264,7 +264,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // No more than one live or uncertain match per owner. A failed create
       // must be reconciled with its exact key, never replaced by a new match.
       const busy = (db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).some(r => { const game = JSON.parse(r.record_json) as GameRecord; return !["completed", "interrupted"].includes(game.state) || !game.consumers_stopped; });
-      if (busy) throw new ServiceError("Resume your existing game before starting another", 409);
+      if (busy) throw new ServiceError("Another game is still open. End it before starting another.", 409);
       const record: GameRecord = { id: randomBytes(16).toString("hex"), deck: latest, identity: admitted.identity, state: "provisioning", pause: null, outcome: null, created_at: now(), updated_at: now(), human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) };
       db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record));
       return record;

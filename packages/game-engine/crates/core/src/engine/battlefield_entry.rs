@@ -375,9 +375,13 @@ pub(super) fn entry_preview(
     token: Option<&tokens::TokenIdentity>,
 ) -> Result<RulesTxn, String> {
     let mut preview = txn.fork();
+    let previous = txn.state.rules.objects.get(&entrant.id.card).cloned();
+    if let Some(spell) = previous.as_ref().filter(|o| o.zone == Zone::Stack) {
+        preview.carry_spell_changes(spell.id, entrant.id)?;
+    }
     preview.prospective_entry = Some(ProspectiveEntryState {
         entrant: entrant.id,
-        previous: txn.state.rules.objects.get(&entrant.id.card).cloned(),
+        previous,
     });
     if let Some(token) = token {
         preview.insert_token_definition(entrant.id.card, entrant.controller, token.clone());

@@ -8,6 +8,16 @@ use super::*;
 use mtg_contracts::kir::Destination;
 
 impl RulesTxn {
+    /// CR 400.7, 608.2b: the live spell an announced stack slot names.
+    #[inline]
+    pub(in crate::engine) fn stack_spell_target(
+        &self,
+        frame: &Resolving,
+        what: &SetExpr,
+    ) -> Result<Option<&StackInstance>, String> {
+        stack_spell_target(self, frame, what)
+    }
+
     /// The destination zone of `object` for this step (CR 400.3).
     #[inline]
     fn move_zone(&self, object: ObjectId, to: &Destination) -> Result<Zone, String> {
@@ -223,10 +233,12 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
         _ => false,
     })
 }
-/// CR 400.7, 608.2b: the live spell named by the announced slot. Only
-/// the checked owner-hand Move reads this arm of a target as an object.
-fn stack_move_target<'a>(
+/// CR 400.7, 608.2b: the live spell named by the announced slot. The
+/// checked owner-hand Move and a resolved change on a spell read this arm
+/// of a target as an object.
+fn stack_spell_target<'a>(
     txn: &'a RulesTxn,
+    frame: &Resolving,
     what: &SetExpr,
 ) -> Result<Option<&'a StackInstance>, String> {
     let SetExpr::One {
@@ -235,7 +247,6 @@ fn stack_move_target<'a>(
     else {
         return Ok(None);
     };
-    let frame = txn.kernel_root()?;
     let slot = *slot as usize;
     let invocation = txn.entry(frame.stack_id)?;
     let Some(target) = txn.bound_stack_target(invocation, slot) else {
@@ -309,7 +320,7 @@ fn move_members(
             _ => Resolved::Absent(AbsentReason::NoEventMember),
         });
     }
-    if let Some(spell) = stack_move_target(txn, what)? {
+    if let Some(spell) = stack_spell_target(txn, txn.kernel_root()?, what)? {
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
     let graveyard = txn.moves_graveyard_cards(task, what)?;
@@ -600,7 +611,7 @@ fn commit_moves(
         None
     };
     let mut live = surviving_move_members(rules_txn, task, &what, objects)?;
-    let stack_move = stack_move_target(rules_txn, &what)?
+    let stack_move = stack_spell_target(rules_txn, rules_txn.kernel_root()?, &what)?
         .filter(|spell| spell.source.is_some_and(|source| live.contains(&source)))
         .map(|spell| spell.id);
     let placements = library_placements(rules_txn, &to, &mut live, orders)?;
@@ -835,7 +846,7 @@ fn surviving_move_members(
     objects: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
     let graveyard = txn.moves_graveyard_cards(task, what)?;
-    let spell = stack_move_target(txn, what)?.and_then(|spell| spell.source);
+    let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
     let captured = if matches!(
         what,
         SetExpr::One {
