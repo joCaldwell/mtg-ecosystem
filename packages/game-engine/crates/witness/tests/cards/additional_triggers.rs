@@ -30,6 +30,8 @@ const FEARLESS_FLEDGLING: &str = record!("75ae9b87-7137-47a0-b3e1-8915ccd0edf1")
 /// opponent loses 1 life and you gain 1 life."
 const WITHERBLOOM_APPRENTICE: &str = record!("696f554d-0485-48a5-9273-3f6fb7d16a5d");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+/// "Instant and sorcery spells you cast have storm."
+const PRISMARI: &str = record!("258f5045-3aa7-4b95-a15f-3172577294a8");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -212,4 +214,24 @@ fn veyran_triggers_magecraft_again_on_cast_and_copy() {
         expected.subtract(&Quantity::from(6 + drains));
         assert_eq!(life(&g, P1), expected, "Veyran {veyran}");
     }
+
+    // CR 603.2d, 110.1: a spell is not a permanent, so the storm Prismari
+    // gives Bolt triggers once with Veyran.
+    let mut g = Game::new(
+        board(&[VEYRAN, PRISMARI])
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Prismari, the Inspiration", 0, 0, false)
+            .permanent_or_hand("Veyran, Voice of Duality", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut g, CardId(0));
+    let d = Driver::request(&mut g, u64::MAX);
+    let answer = d.pick_one(&Candidate::Player { player: P1 }).unwrap();
+    g.respond(d.player, d.id, answer).unwrap();
+    Driver::pay(&mut g, &[1]);
+    drive(&mut g, &mut vec![], |_, player| player == P0);
+    // Bolt, its one storm trigger, and Veyran's own magecraft twice.
+    assert_eq!(g.state.rules.stack.len(), 4);
 }

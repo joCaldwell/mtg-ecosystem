@@ -856,7 +856,10 @@ fn additional_triggers<'a>(
     (seen, matched): (&EventSeen<'_>, &TriggerEventWitness),
     (object, ability, event): (&Object, EffectiveTriggerAbility, &TriggerOccurrenceId),
 ) -> Result<u32, String> {
+    // CR 603.2d, 110.1: only a permanent's ability; a spell's own (storm,
+    // cascade) is not one.
     if seen.witness.looks_back()
+        || !object.present_on_battlefield()
         || !matches!(
             ability,
             EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
