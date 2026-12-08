@@ -1242,7 +1242,7 @@ fn history_matches(
                 participant,
                 defender,
                 counterpart: None,
-                candidate: false,
+                candidate,
             },
             HistoryFact::Declared {
                 role: actual_role,
@@ -1251,7 +1251,12 @@ fn history_matches(
                 ..
             },
         ) => {
-            (*role == HistoryCombatRole::Either || role == actual_role)
+            // CR 400.7: a candidate is the declared incarnation itself.
+            (!candidate
+                || appearance.object.is_some()
+                    && appearance.object.map(same_incarnation)
+                        == context.candidate.map(same_incarnation))
+                && (*role == HistoryCombatRole::Either || role == actual_role)
                 && defender.is_none_or(|selector| {
                     attacked.is_some_and(|player| context.player_matches(selector, player))
                 })

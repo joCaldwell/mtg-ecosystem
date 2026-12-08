@@ -805,7 +805,6 @@ pub enum CombatRequirement {
     CantBlock,
     CantAttackOrBlock,
     CantBeBlocked,
-    CanBlockOnlyFlying,
     AttackEachCombat,
     AssignCombatDamageWithToughness,
     AdditionalBlocks(u32),

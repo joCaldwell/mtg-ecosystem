@@ -1217,7 +1217,6 @@ pub enum CreatureRestriction {
     CantBlock,
     CantBeBlocked,
     CantAttackOrBlock,
-    CanBlockOnlyFlying,
 }
 /// Supported announcement timing; permissions are checked by the runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

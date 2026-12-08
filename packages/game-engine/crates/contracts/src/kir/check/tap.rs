@@ -81,7 +81,8 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                let mut filter = self.without_source_exclusion(filter)?;
+                let mut filter =
+                    self.without_source_exclusion(&self.battlefield_set_history(filter)?)?;
                 // The evaluated set reader resolves these top-level relations
                 // before applying its ordinary battlefield query.
                 filter.0.retain(|atom| {

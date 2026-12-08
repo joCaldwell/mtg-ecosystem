@@ -29,6 +29,7 @@ const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559"
 const REVERENCE: &str = record!("60963292-2dee-4b1c-9c1c-c35cf8ea3496");
 const STEEL_LEAF_CHAMPION: &str = record!("666af637-9282-4121-962a-048e528f9221");
 const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
+const CLOUD_ELEMENTAL: &str = record!("0b751cc7-3a19-4207-9e64-83e18d279588");
 const RAMPAGING_CERATOPS: &str = record!("91d01119-9b3e-4629-8cf0-bbca2c19a7cc");
 const SPIRE_TRACER: &str = record!("9b38ab81-7ee7-4d89-878b-3507e44836ca");
 const ORCISH_VETERAN: &str = record!("a3b66180-ee08-4bef-90aa-7859dc77cb10");
@@ -44,6 +45,7 @@ const SOURCES: &[&str] = &[
     REVERENCE,
     STEEL_LEAF_CHAMPION,
     BLAZING_ARCHON,
+    CLOUD_ELEMENTAL,
     RAMPAGING_CERATOPS,
     SPIRE_TRACER,
     ORCISH_VETERAN,
@@ -55,7 +57,8 @@ use Zone::Battlefield as B;
 
 /// CR 509.1b: "except by creatures with flying", "with flying or reach",
 /// "by creatures with power 2 or less" and "by black and/or red
-/// creatures" read the blocker's current keywords, power and colors.
+/// creatures" read the blocker's current keywords, power and colors;
+/// "can block only creatures with flying" reads the attacker's.
 #[test]
 fn blocker_filters_read_current_blockers() {
     let mut g = game(
@@ -69,18 +72,22 @@ fn blocker_filters_read_current_blockers() {
             ("Grizzly Bears", 1, B),
             ("Royal Assassin", 1, B),
             ("Colossal Dreadmaw", 1, B),
+            ("Cloud Elemental", 1, B),
+            ("Storm Crow", 0, B),
         ],
     );
-    let d = attack(&mut g, &[0, 1, 2, 3]);
+    let d = attack(&mut g, &[0, 1, 2, 3, 9]);
     let offered = offered(&g, &d);
-    assert_eq!(offered[&4], vec![0, 2, 3]);
+    assert_eq!(offered[&4], vec![0, 2, 3, 9]);
     assert_eq!(offered[&5], vec![2]);
     assert_eq!(offered[&6], Vec::<u32>::new());
     assert_eq!(offered[&7], vec![1, 2]);
+    assert_eq!(offered[&8], vec![9]);
     refuses(&mut g, &d, &[(5, 0)]);
     refuses(&mut g, &d, &[(5, 1)]);
     refuses(&mut g, &d, &[(6, 2)]);
-    accepts(&mut g, &d, &[(4, 0), (5, 2), (7, 1)]);
+    refuses(&mut g, &d, &[(8, 2)]);
+    accepts(&mut g, &d, &[(4, 0), (5, 2), (7, 1), (8, 9)]);
 }
 
 /// CR 509.1b, 702.111b: "more than one" and "three or more" bound each
