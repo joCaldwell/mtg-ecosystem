@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import type { PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
 import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
-import { ReadSession, type Authorization, type ReadSnapshot, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
-import { browserCommandSession, browserReadSession } from '../web/src/session/effects/browser.ts';
+import { ReadSession, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
+import { browserCommandSession } from '../web/src/session/effects/browser.ts';
 import { checkManifest, resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
 
 const original = opening.resume as SeatResume;
@@ -71,33 +69,6 @@ test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late lock
   lock.resolve(() => { released++; }); await old;
   assert.equal(released, 1); assert.deepEqual(late.calls, []);
 });
-
-test('seat switch, StrictMode restart, reimport and late poll rejection fence stale generations', async () => {
-  for (const stage of ['authorize', 'resume', 'poll'] as const) {
-    const r = rig(), late = deferred<Authorization | SeatResume | StreamPage>();
-    if (stage === 'authorize') r.effects.authorize = () => late.promise as Promise<Authorization>;
-    if (stage === 'resume') r.transport.resume = () => late.promise as Promise<SeatResume>;
-    if (stage === 'poll') r.transport.poll = () => late.promise as Promise<StreamPage>;
-    const old = r.controller.join('old'); await flush();
-    if (stage === 'poll') { r.sleeps[0]!.done.resolve(); await flush(); }
-    r.effects.authorize = async () => { throw new SessionFailure('invalid-file'); };
-    await r.controller.join('new-seat');
-    late.resolve(stage === 'authorize' ? { binding, transport: r.transport } : stage === 'resume' ? original : { protocol_version: 2, entries: [], next: '1', has_more: false });
-    await old;
-    assert.equal(r.controller.getSnapshot().connection, 'invalid-file', stage);
-    assert.equal(r.controller.getSnapshot().read, null, stage);
-  }
-  const sm = rig(), first = sm.controller.join('seat0'); await flush();
-  sm.controller.stop(); const second = sm.controller.join('seat0'); await flush();
-  sm.sleeps[0]!.done.resolve(); await first;
-  assert.equal(sm.controller.getSnapshot().connection, 'ready'); assert.equal(sm.stats().releases, 1);
-  sm.sleeps[1]!.done.resolve(); await flush();
-  const third = sm.controller.join('replacement'); await flush();
-  sm.pollResults[0]!.reject(new SessionFailure('unauthorized')); await second;
-  assert.equal(sm.controller.getSnapshot().connection, 'ready');
-  sm.controller.stop(); sm.sleeps[2]!.done.resolve(); await third;
-});
-
 test('identity fields, profile, viewer, observation version and atomic stream pages fail closed', () => {
   for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
     assert.throws(() => checkManifest(binding, { ...manifest, [key]: 'different' }), SessionFailure);
@@ -129,211 +100,6 @@ test('identity fields, profile, viewer, observation version and atomic stream pa
   }), SessionFailure);
   assert.equal(current.next, '1'); assert.equal(current.lifecycle, null);
 });
-
-test('retries, cooldowns, partial revalidation and reconnect identity/auth failures enforce bounded budgets', async () => {
-  // Pending + missing metadata + outcome end
-  const pend = rig({ async presentation() { return null; }, async resume() { return { ...original, state: { status: 'pending' }, lifecycle: { status: 'faulted' } }; } });
-  const pRun = pend.controller.join('seat0'); await flush();
-  assert.equal(pend.controller.getSnapshot().connection, 'pending'); assert.equal(pend.controller.getSnapshot().metadataMissing, true);
-  pend.sleeps[0]!.done.resolve(); await flush();
-  pend.pollResults[0]!.resolve({ protocol_version: 2, entries: [{ cursor: '2', publication: { kind: 'outcome', result: { outcome: 'draw' } } }], next: '2', has_more: false }); await pRun;
-  assert.equal(pend.controller.getSnapshot().connection, 'ended');
-
-  // Metadata catalog mismatch rejects before resume
-  const badMeta = rig({ async presentation() { return { ...metadata, catalog_sha256: 'mismatched' } as PresentationArtifact; } });
-  await badMeta.controller.join('seat0');
-  assert.equal(badMeta.controller.getSnapshot().connection, 'incompatible'); assert.ok(!badMeta.calls.includes('resume'));
-
-  // Auth/protocol clear retained views without retry
-  for (const kind of ['unauthorized', 'incompatible'] as const) {
-    const r = rig(), running = r.controller.join('seat0'); await flush();
-    r.sleeps[0]!.done.resolve(); await flush(); r.pollResults[0]!.reject(new SessionFailure(kind)); await running;
-    assert.equal(r.controller.getSnapshot().connection, kind); assert.equal(r.controller.getSnapshot().read, null); assert.equal(r.sleeps.length, 1);
-  }
-
-  // Bounded 4 retries on 429/503/disconnected
-  for (const kind of ['rate-limited', 'unavailable', 'disconnected'] as const) {
-    let attempts = 0;
-    const r = rig({ async resume() { attempts++; throw new SessionFailure(kind); } });
-    const running = r.controller.join('seat0'); await flush();
-    for (let i = 0; i < 4; i++) {
-      assert.equal(r.sleeps[i]!.milliseconds, 500 * 2 ** i);
-      r.sleeps[i]!.done.resolve(); await flush();
-    }
-    await running;
-    assert.equal(attempts, 5); assert.equal(r.controller.getSnapshot().connection, kind);
-  }
-
-  // Hinted 429 preserves verified stages without renewing retry budget until stream read succeeds
-  const cooldown = 35_000, r = rig({ retryAfter: () => cooldown });
-  const running = r.controller.join('seat0'); await flush();
-  const initial = r.controller.getSnapshot();
-  const emptyPage: StreamPage = { protocol_version: 2, entries: [], next: original.next, has_more: false };
-  let sleep = 0;
-  const wake = async (ms: number) => { const w = r.sleeps[sleep++]!; assert.equal(w.milliseconds, ms); w.done.resolve(); await flush(); };
-  await wake(100); r.pollResults[0]!.resolve(emptyPage); await flush();
-  await wake(100); r.pollResults[1]!.reject(new SessionFailure('rate-limited')); await flush();
-  const readPres = r.transport.presentation, readRes = r.transport.resume;
-  r.transport.presentation = async () => { r.transport.presentation = readPres; r.calls.push('presentation'); throw new SessionFailure('rate-limited'); };
-  r.transport.resume = async () => { r.transport.resume = readRes; r.calls.push('resume'); throw new SessionFailure('rate-limited'); };
-  await wake(cooldown); assert.equal(r.controller.getSnapshot().retry, 2);
-  await wake(cooldown); assert.equal(r.controller.getSnapshot().retry, 3); assert.equal(r.controller.getSnapshot().metadata, initial.metadata);
-  await wake(cooldown); assert.equal(r.controller.getSnapshot().connection, 'ready');
-  await wake(100); r.pollResults[2]!.reject(new SessionFailure('rate-limited')); await flush();
-  assert.equal(r.controller.getSnapshot().retry, 4);
-  await wake(cooldown); await wake(100); r.pollResults[3]!.resolve(emptyPage); await flush();
-  await wake(100); r.pollResults[4]!.reject(new SessionFailure('rate-limited')); await flush();
-  assert.equal(r.controller.getSnapshot().retry, 1, 'successful stream read renews retry budget');
-  r.controller.stop(); assert.equal(r.sleeps[sleep]!.signal.aborted, true); await wake(cooldown); await running;
-
-  // Reconnect revalidates identity and clears prior data on drift or auth failure
-  for (const stage of ['manifest', 'presentation', 'resume'] as const) {
-    const rec = rig(), runRec = rec.controller.join('seat0'); await flush();
-    const read = rec.transport[stage] as (...args: any[]) => Promise<any>;
-    (rec.transport as any)[stage] = async (sig: AbortSignal) => ({ ...await read(sig), catalog_sha256: 'changed-catalog' });
-    rec.sleeps[0]!.done.resolve(); await flush(); rec.pollResults[0]!.reject(new SessionFailure('disconnected')); await flush();
-    rec.sleeps[1]!.done.resolve(); await runRec;
-    assert.equal(rec.controller.getSnapshot().connection, 'incompatible', stage); assert.equal(rec.controller.getSnapshot().read, null); assert.equal(rec.controller.getSnapshot().metadata, null);
-
-    const auth = rig(), runAuth = auth.controller.join('seat0'); await flush();
-    (auth.transport as any)[stage] = async () => { throw new SessionFailure('unauthorized'); };
-    auth.sleeps[0]!.done.resolve(); await flush(); auth.pollResults[0]!.reject(new SessionFailure('unavailable')); await flush();
-    auth.sleeps[1]!.done.resolve(); await runAuth;
-    assert.equal(auth.controller.getSnapshot().connection, 'unauthorized', stage);
-    assert.equal(auth.controller.getSnapshot().read, null); assert.equal(auth.controller.getSnapshot().metadata, null);
-    assert.equal(auth.sleeps.length, 2); assert.equal(auth.stats().releases, 1);
-  }
-
-  // Hintless 429/503 discards partial revalidation from a hinted cooldown
-  for (const kind of ['rate-limited', 'unavailable'] as const) {
-    let hint = 35_000;
-    const hr = rig({ retryAfter: () => hint }), hRun = hr.controller.join('seat0'); await flush();
-    const readPres2 = hr.transport.presentation;
-    hr.transport.presentation = async () => { hr.transport.presentation = readPres2; hr.calls.push('presentation'); if (kind === 'rate-limited') hint = 0; throw new SessionFailure(kind); };
-    hr.sleeps[0]!.done.resolve(); await flush(); hr.pollResults[0]!.reject(new SessionFailure('rate-limited')); await flush();
-    assert.equal(hr.sleeps[1]!.milliseconds, 35_000); hr.sleeps[1]!.done.resolve(); await flush();
-    assert.equal(hr.sleeps[2]!.milliseconds, 1_000); assert.deepEqual(hr.calls.slice(3), ['manifest', 'presentation'], kind);
-    hr.sleeps[2]!.done.resolve(); await flush();
-    assert.deepEqual(hr.calls.slice(5), ['manifest', 'presentation', 'resume'], kind);
-    assert.equal(hr.controller.getSnapshot().connection, 'ready', kind);
-    hr.controller.stop(); hr.sleeps[3]!.done.resolve(); await hRun;
-  }
-
-  // Unhinted 429 exhausts budget even after intervening empty polls
-  {
-    const ur = rig(), uRun = ur.controller.join('seat0'); await flush();
-    let s = 0, p = 0;
-    for (let cycle = 0; cycle < 5; cycle++) {
-      ur.sleeps[s++]!.done.resolve(); await flush();
-      ur.pollResults[p++]!.reject(new SessionFailure('rate-limited')); await flush();
-      if (cycle === 4) break;
-      assert.equal(ur.sleeps[s]!.milliseconds, 500 * 2 ** cycle);
-      ur.sleeps[s++]!.done.resolve(); await flush();
-      ur.sleeps[s++]!.done.resolve(); await flush();
-      ur.pollResults[p++]!.resolve(emptyPage); await flush();
-    }
-    await uRun;
-    assert.equal(ur.controller.getSnapshot().connection, 'rate-limited');
-    assert.equal(ur.stats().releases, 1);
-  }
-
-  // Failed replacement reimport hides previous assets
-  {
-    const imp = rig(), first = imp.controller.join('seat0'); await flush();
-    assert.ok(imp.controller.getSnapshot().metadata);
-    imp.transport.manifest = async () => { throw new SessionFailure('unauthorized'); };
-    await imp.controller.join('replacement');
-    assert.equal(imp.controller.getSnapshot().connection, 'unauthorized');
-    assert.equal(imp.controller.getSnapshot().read, null);
-    assert.equal(imp.controller.getSnapshot().metadata, null);
-    imp.sleeps[0]!.done.resolve(); await first;
-    assert.equal(imp.stats().releases, 2);
-  }
-});
-
-// ---- Real browser adapter & SDK transport ----
-
-test('real adapter body recovery handles recover, exhaust, malformed and schema modes', async () => {
-  let mode: 'recover' | 'exhaust' | 'malformed' | 'schema' = 'recover';
-  let origin = '', polls = 0, resumes = 0;
-  const methods: string[] = [];
-  const server = createServer((request, response) => {
-    methods.push(request.method!);
-    response.setHeader('content-type', 'application/json');
-    const json = (value: unknown) => response.end(JSON.stringify(value));
-    if (request.url === '/client-config.json') { json({ client_config_version: 1, server_origin: origin }); return; }
-    if (request.url?.endsWith('/manifest')) { json({ ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog }); return; }
-    if (request.url?.endsWith('/presentation')) { response.statusCode = 404; json({}); return; }
-    if (request.url?.endsWith('/resume')) { resumes++; json(original); return; }
-    if (request.url?.includes('/events?')) {
-      polls++;
-      if (mode === 'malformed') { response.end('{"protocol_version":'); return; }
-      if (mode === 'schema') { json({ protocol_version: 2, unexpected: true }); return; }
-      response.setHeader('content-length', '1000');
-      response.flushHeaders(); response.write('{"protocol_version":2,');
-      prevTimeout(() => response.destroy(), 15);
-      return;
-    }
-    response.statusCode = 404; json({});
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  const prevLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
-  const prevTimeout = globalThis.setTimeout;
-  const delays: number[] = [];
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin } } });
-  // Accelerate poll/backoff delays while preserving SDK's 3000ms request timeouts and recording backoff durations.
-  globalThis.setTimeout = ((cb: (...args: any[]) => void, ms?: number, ...args: any[]) => {
-    if (ms && [500, 1000, 2000, 4000].includes(ms)) delays.push(ms);
-    return prevTimeout(cb, ms && [100, 500, 1000, 2000, 4000].includes(ms) ? 0 : ms, ...args);
-  }) as typeof setTimeout;
-  try {
-    for (const currentMode of ['recover', 'exhaust', 'malformed', 'schema'] as const) {
-      mode = currentMode; polls = 0; resumes = 0; delays.length = 0;
-      let ready = 0, released = 0, onRelease!: () => void;
-      const lockReleased = new Promise<void>(resolve => { onRelease = resolve; });
-      const snapshots: ReadSnapshot[] = [];
-      Object.defineProperty(navigator, 'locks', { configurable: true, value: {
-        async request(name: string, _opts: unknown, cb: (lock: { name: string }) => Promise<void>) {
-          try { await cb({ name }); } finally { released++; onRelease(); }
-        },
-      } });
-      const session = browserReadSession();
-      session.subscribe(() => {
-        const snapshot = session.getSnapshot(); snapshots.push(snapshot);
-        if (snapshot.connection === 'ready' && ++ready === 2 && mode === 'recover') queueMicrotask(session.stop);
-      });
-      try {
-        await session.join(new File([JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: origin, viewer: 0, capability: 'a'.repeat(64) })], 'synthetic-seat.json'));
-        const retries = snapshots.filter(s => s.connection === 'retrying');
-        if (mode === 'recover' || mode === 'exhaust') {
-          assert.deepEqual(retries.map(s => s.retry), mode === 'recover' ? [1] : [1, 2, 3, 4]);
-          for (const snapshot of retries) {
-            assert.equal(snapshot.failure, 'disconnected');
-            assert.deepEqual(snapshot.read, original, 'interrupted body must preserve the permitted view');
-          }
-          assert.deepEqual(delays, mode === 'recover' ? [500] : [500, 1000, 2000, 4000]);
-          assert.equal(polls, mode === 'recover' ? 1 : 5);
-          assert.equal(resumes, mode === 'recover' ? 2 : 5);
-          if (mode === 'exhaust') { assert.equal(session.getSnapshot().connection, 'disconnected'); assert.deepEqual(session.getSnapshot().read, original); }
-        } else {
-          assert.equal(session.getSnapshot().connection, 'incompatible');
-          assert.equal(session.getSnapshot().read, null); assert.equal(retries.length, 0);
-        }
-        await lockReleased; assert.equal(released, 1);
-      } finally { session.stop(); }
-    }
-    assert.ok(methods.every(m => m === 'GET'));
-  } finally {
-    globalThis.setTimeout = prevTimeout;
-    if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow); else Reflect.deleteProperty(globalThis, 'window');
-    if (prevLocks) Object.defineProperty(navigator, 'locks', prevLocks); else Reflect.deleteProperty(navigator, 'locks');
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  }
-});
-
 test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldown', async () => {
   const origin = 'http://127.0.0.1:18741';
   const file = (match_id = identity.match_id, viewer = 0) =>

@@ -230,13 +230,13 @@ fn trigger_condition(
     face: CardFace,
 ) -> Result<Option<Cond>, String> {
     match ability {
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
-            intervening(&*txn.effective_trigger(
-                source.ok_or("missing trigger source")?,
-                face,
-                ability,
-            )?)
-        }
+        EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Effect { .. } => intervening(&*txn.effective_trigger(
+            source.ok_or("missing trigger source")?,
+            face,
+            ability,
+        )?),
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
     }
 }
@@ -247,13 +247,13 @@ fn trigger_match_condition(
     face: CardFace,
 ) -> Result<Option<Cond>, String> {
     match ability {
-        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
-            match_condition(&*txn.effective_trigger(
-                source.ok_or("missing trigger source")?,
-                face,
-                ability,
-            )?)
-        }
+        EffectiveTriggerAbility::Intrinsic { .. }
+        | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Effect { .. } => match_condition(&*txn.effective_trigger(
+            source.ok_or("missing trigger source")?,
+            face,
+            ability,
+        )?),
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
     }
 }

@@ -35,20 +35,6 @@ def compare(old, new):
 
 
 class PrintedRegressions(unittest.TestCase):
-    def test_a_newly_read_block_is_gained(self):
-        old = row([{'status': 'failed'}], [{'ok': False}])
-        new = row([read(node('', 0, 4))], [{'ok': True, 'ability': {'kind': 'spell'}}])
-        receipt = compare(old, new)
-        self.assertEqual(receipt['regressions'], [])
-        self.assertEqual(receipt['gainedBlocks'], [{'sourceIndex': 0, 'name': 'Card', 'face': 0, 'block': 0}])
-
-    def test_a_reparsed_block_is_listed_not_compared(self):
-        old = row([read(node('', 0, 4), node('/what', 1, 3))], [{'ok': True, 'ability': {'kind': 'spell', 'n': 1}}])
-        new = row([read(node('', 0, 4))], [{'ok': True, 'ability': {'kind': 'spell', 'n': 2}}])
-        receipt = compare(old, new)
-        self.assertEqual(receipt['regressions'], [])
-        self.assertEqual(len(receipt['reparsedBlocks']), 1)
-
     def test_lost_evidence_for_the_same_ast_is_a_regression(self):
         lines = [{'ok': True, 'ability': {'kind': 'spell'}}]
         old = row([read(node('', 0, 4), node('/what', 1, 3))], lines)

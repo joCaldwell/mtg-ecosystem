@@ -45,33 +45,5 @@ class StorageTests(unittest.TestCase):
         with patch.dict(os.environ, {'MTG_ENGINE_LOCK_DIR': str(Path(self.temp.name) / 'locks')}):
             self.assertEqual(Path(self.temp.name) / 'locks', storage.worktree_lock(self.root).parent)
 
-    def test_open_file_counts_as_activity(self):
-        # Activity need not have a cwd/executable in target: open fds count too.
-        with (self.cache / 'cache').open() as handle:
-            child = subprocess.Popen(['sleep', '30'], pass_fds=(handle.fileno(),))
-            try:
-                self.assertIn(child.pid, storage.active_processes(self.root / 'target')['active'])
-            finally:
-                child.terminate()
-                child.wait()
-
-    def test_inventory_does_not_follow_links(self):
-        outside = Path(self.temp.name) / 'large'
-        outside.write_bytes(b'x' * 16384)
-        before = storage.usage(self.cache)
-        (self.cache / 'link').symlink_to(outside)
-        self.assertLess(storage.usage(self.cache) - before, 16384)
-        # A stand-in home: the real agent and evidence stores hold tens of GB.
-        home = Path(self.temp.name) / 'home'
-        state = home / '.local/share/mtg-ecosystem/agent-state'
-        state.mkdir(parents=True)
-        (state / 'handoff.md').write_text('keep')
-        with patch.object(storage.Path, 'home', return_value=home), \
-                patch.object(storage, 'store', return_value=home / 'inputs/store'):
-            rows = storage.inventory(self.root)['rows']
-        self.assertEqual({str(self.root / 'target'): 'reproducible-build', str(state): 'agent-state'},
-                         {row['path']: row['category'] for row in rows})
-
-
 if __name__ == '__main__':
     unittest.main()

@@ -347,6 +347,10 @@ test('priority moments read the top object, its key, targets and attacks from th
   assert.equal(priorityMoment(gone).top?.key, null, 'a grantor that left gives no key');
   const ruleTrigger = { ...view, stack: [{ handle: 'r', controller: 1, triggered: { oracle_id: null, ability: { origin: 'rule', label: 'Monarch' } } }] } as never;
   assert.deepEqual(priorityMoment(ruleTrigger).top?.key, { origin: 'rule', label: 'Monarch' });
+  const installed = { ...view, stack: [{ handle: 'e', controller: 0, triggered: { oracle_id: 'o-x', ability: { origin: 'effect', installer: 'g1' } } }] } as never;
+  assert.deepEqual(priorityMoment(installed).top?.key, { origin: 'effect', oracle: 'o-grantor' });
+  const departed = { ...(installed as object), objects: view.objects.filter((o) => o.handle !== 'g1') } as never;
+  assert.equal(priorityMoment(departed).top?.key, null, 'an installer that left gives no key');
 });
 
 test('one-shot auto-pass, strict stop parsing, v1 migration and per-account persistence', () => {
@@ -365,8 +369,10 @@ test('one-shot auto-pass, strict stop parsing, v1 migration and per-account pers
   assert.equal(migrateStops({ own: [...FULL.own], others: [...FULL.others] }), STANDARD, 'the old default becomes Standard');
   assert.deepEqual(migrateStops({ own: ['upkeep'], others: [] }), { own: ['upkeep'], others: [], stack: 'always', attacked: false, idle: false });
   assert.equal(migrateStops({ own: ['bogus'], others: [] }), FULL);
-  assert.deepEqual(parseRules([{ key: { origin: 'rule', label: 'Monarch' }, name: 'Monarch', whose: 'anyone', stopIfTargeted: true }, { key: { origin: 'x' } }, 7]),
-    [{ key: { origin: 'rule', label: 'Monarch' }, name: 'Monarch', whose: 'anyone', stopIfTargeted: true }]);
+  assert.deepEqual(parseRules([{ key: { origin: 'rule', label: 'Monarch' }, name: 'Monarch', whose: 'anyone', stopIfTargeted: true }, { key: { origin: 'x' } }, 7,
+    { key: { origin: 'effect', oracle: 'o-yidris' }, name: 'Yidris', whose: 'mine', stopIfTargeted: false }, { key: { origin: 'effect' }, name: 'x', whose: 'mine', stopIfTargeted: false }]),
+    [{ key: { origin: 'rule', label: 'Monarch' }, name: 'Monarch', whose: 'anyone', stopIfTargeted: true },
+      { key: { origin: 'effect', oracle: 'o-yidris' }, name: 'Yidris', whose: 'mine', stopIfTargeted: false }]);
 
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };

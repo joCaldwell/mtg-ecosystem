@@ -71,6 +71,9 @@ export function presetName(stops: PriorityStops): string {
 export type TriggerKey =
   | { readonly origin: 'intrinsic'; readonly oracle: string; readonly index: number }
   | { readonly origin: 'granted'; readonly oracle: string; readonly static: number; readonly change: number }
+  /** A cast trigger a resolved effect gave, by its installer's card. The
+   * wire names no instruction, so two such effects of one card share a key. */
+  | { readonly origin: 'effect'; readonly oracle: string }
   | { readonly origin: 'rule'; readonly label: string };
 export type RuleWhose = 'anyone' | 'opponents' | 'mine';
 /** Always pass this trigger when it is on top of the stack. How long it is
@@ -87,12 +90,14 @@ export interface PassRule {
 export function sameKey(a: TriggerKey, b: TriggerKey): boolean {
   if (a.origin === 'intrinsic') return b.origin === 'intrinsic' && a.oracle === b.oracle && a.index === b.index;
   if (a.origin === 'granted') return b.origin === 'granted' && a.oracle === b.oracle && a.static === b.static && a.change === b.change;
+  if (a.origin === 'effect') return b.origin === 'effect' && a.oracle === b.oracle;
   return b.origin === 'rule' && a.label === b.label;
 }
 
 /** A stack entry's trigger key: an intrinsic ability by its card and index,
  * a granted one by its grantor's card (only when the grantor is visible),
- * static ability and change, a rule trigger by its label. */
+ * static ability and change, an effect-given one by its installer's card
+ * (only when the installer is visible), a rule trigger by its label. */
 export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: PermittedView['objects']): TriggerKey | null {
   const t = entry.triggered;
   if (!t) return null;
@@ -103,6 +108,10 @@ export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: Permit
     // The grantor's handle no longer resolves once it has left: no key then.
     const oracle = objects.find((o) => o.handle === ability.grant.grantor)?.oracle_id;
     return oracle ? { origin: 'granted', oracle, static: ability.grant.static_ability, change: ability.grant.change } : null;
+  }
+  if (ability.origin === 'effect') {
+    const oracle = objects.find((o) => o.handle === ability.installer)?.oracle_id;
+    return oracle ? { origin: 'effect', oracle } : null;
   }
   return null;
 }
@@ -403,6 +412,7 @@ function parseKey(value: unknown): TriggerKey | null {
   if (r.origin === 'granted' && typeof r.oracle === 'string' && Number.isInteger(r.static) && (r.static as number) >= 0
     && Number.isInteger(r.change) && (r.change as number) >= 0)
     return { origin: 'granted', oracle: r.oracle, static: r.static as number, change: r.change as number };
+  if (r.origin === 'effect' && typeof r.oracle === 'string' && r.oracle) return { origin: 'effect', oracle: r.oracle };
   if (r.origin === 'rule' && typeof r.label === 'string' && r.label) return { origin: 'rule', label: r.label };
   return null;
 }

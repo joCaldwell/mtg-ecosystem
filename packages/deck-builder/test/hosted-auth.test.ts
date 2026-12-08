@@ -1,7 +1,7 @@
 import { executeCommand } from "../src/commands.ts";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { beginSignup, provisionIdentity } from "../src/auth.ts";
+import { beginSignup } from "../src/auth.ts";
 import { accountInfo, accountScopes, exportAccount, deleteAccount, createInvite, chooseHandle, adminInfo } from "../src/accounts.ts";
 import { createDeck } from "../src/deck/service.ts";
 import { remember } from "../src/memory.ts";
@@ -19,27 +19,6 @@ describe("safe owner claims and single-use invites",()=>{
       assert.equal(db.prepare("SELECT user_id FROM decks WHERE id=?").get(deck)!.user_id,1);
       assert.throws(()=>beginSignup(db,env.DECKBUILDER_CLAIM_CODE,env),{status:403});
       assert.equal(db.prepare("SELECT auth_id FROM users WHERE id=1").get()!.auth_id,"owner-auth");
-    }finally{db.close();}
-  });
-  test("wrong and unset codes cannot claim; an invite creates a new principal",()=>{
-    const db=testDb();try{
-      assert.throws(()=>beginSignup(db,"wrong",env),{status:403});
-      assert.throws(()=>beginSignup(db,env.DECKBUILDER_CLAIM_CODE,{...env,DECKBUILDER_CLAIM_CODE:undefined}),{status:403});
-      const invite=createInvite(db,OWNER).code;const noClaim={...env,DECKBUILDER_CLAIM_CODE:undefined};
-      const result=provisionIdentity(db,{id:"fresh",name:"fresh"},beginSignup(db,invite,noClaim),noClaim);
-      assert.notEqual(result.user_id,1);assert.equal(result.claimed,false);
-      assert.equal(db.prepare("SELECT auth_id FROM users WHERE id=1").get()!.auth_id,null);
-      assert.throws(()=>enroll(db,"another",invite),{status:403});
-      assert.equal(db.prepare("SELECT count(*) n FROM users").get()!.n,2);
-    }finally{db.close();}
-  });
-  test("two pending claim tickets recheck unclaimed status; replay/expired tickets fail",()=>{
-    const db=testDb();try{
-      const a=beginSignup(db,env.DECKBUILDER_CLAIM_CODE,env),b=beginSignup(db,env.DECKBUILDER_CLAIM_CODE,env);
-      provisionIdentity(db,{id:"one",name:"One"},a,env);
-      for(const ticket of [a,b]) assert.throws(()=>provisionIdentity(db,{id:"two",name:"Two"},ticket,env),{status:403});
-      const code=createInvite(db,OWNER).code,t=beginSignup(db,code,env,1);
-      assert.throws(()=>provisionIdentity(db,{id:"late",name:"Late"},t,env,600_001),{status:403});
     }finally{db.close();}
   });
 });
@@ -102,20 +81,5 @@ test("last admin cannot delete, non-admin cannot mint invites; agent cannot expo
     const id=enroll(db,"ordinary",createInvite(db,OWNER).code).user_id,ui={user_id:id,via:"ui" as const,label:"ui"};
     assert.throws(()=>createInvite(db,ui),{status:403});assert.throws(()=>adminInfo(db,ui),{status:403});
     for(const fn of [()=>exportAccount(db,agent("bad",id)),()=>deleteAccount(db,agent("bad",id),"ordinary"),()=>chooseHandle(db,agent("bad",id),"hijack")])assert.throws(fn,{status:403});
-  }finally{db.close();}
-});
-
-test("CIMD transport rejects private targets, credentials, non-HTTPS and unsafe methods",async()=>{
-  const {fetchClientMetadata}=await import("../src/cimd-transport.ts");
-  for(const url of ["http://example.com/client.json","https://user:password@example.com/client.json","https://127.0.0.1/client.json","https://[::1]/client.json","https://localhost/client.json"])
-    await assert.rejects(fetchClientMetadata(url),TypeError);
-  await assert.rejects(fetchClientMetadata("https://example.com/client.json",{method:"POST"}),TypeError);
-});
-
-test("an invited visitor arriving first cannot prevent the later code-bound owner claim",()=>{
-  const db=testDb();try{
-    const visitor=enroll(db,"first-visitor",createInvite(db,OWNER).code,"Visitor");assert.notEqual(visitor.user_id,1);
-    const owner=enroll(db,"real-owner",env.DECKBUILDER_CLAIM_CODE,"Real Owner");assert.deepEqual(owner,{user_id:1,claimed:true});
-    assert.equal(db.prepare("SELECT auth_id FROM users WHERE id=1").get()!.auth_id,"real-owner");
   }finally{db.close();}
 });

@@ -2400,25 +2400,56 @@ impl Definition {
             })
     }
 
-    /// CR 113.10a: the triggered abilities this face's statics grant, in
-    /// quotes or as a spell's cast keyword, in static and change order.
+    /// CR 113.10, 611.2a: the triggered abilities this face grants: in
+    /// quotes or as a spell's cast keyword from its statics, in static and
+    /// change order, then the spells' cast triggers its resolving
+    /// instructions install (`InstallableRule::SpellAbility`).
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
-        self.static_abilities.iter().flat_map(|s| match &s.effect {
-            kir::StaticEffect::Continuous { changes, .. } => changes
-                .iter()
-                .filter_map(|change| match change {
-                    kir::Change::GrantAbility {
-                        ability: kir::GrantedAbility::Triggered(a),
-                    } => Some(a),
-                    _ => None,
-                })
-                .collect(),
-            kir::StaticEffect::Rule {
-                rule: kir::StaticRule::SpellAbility(grant),
-                ..
-            } => vec![&grant.ability],
-            _ => vec![],
-        })
+        let mut granted: Vec<&TriggeredAbility> = self
+            .static_abilities
+            .iter()
+            .flat_map(|s| match &s.effect {
+                kir::StaticEffect::Continuous { changes, .. } => changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        kir::Change::GrantAbility {
+                            ability: kir::GrantedAbility::Triggered(a),
+                        } => Some(a),
+                        _ => None,
+                    })
+                    .collect(),
+                kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::SpellAbility(grant),
+                    ..
+                } => vec![&grant.ability],
+                _ => vec![],
+            })
+            .collect();
+        let mut programs: Vec<&SpellProgram> = self
+            .spell_programs()
+            .chain(self.activated.iter().flat_map(ActivatedAbility::programs))
+            .chain(self.triggered.iter().flat_map(TriggeredAbility::programs))
+            .chain(
+                self.granted_activated()
+                    .flat_map(ActivatedAbility::programs),
+            )
+            .chain(granted.iter().flat_map(|a| a.programs()))
+            .collect();
+        while let Some(program) = programs.pop() {
+            for Instruction::Kernel { node, .. } in &program.instructions {
+                node.each_node(&mut |node| {
+                    if let kir::Node::Do(kir::Verb::InstallRule {
+                        rule: kir::InstallableRule::SpellAbility(grant),
+                        ..
+                    }) = node
+                    {
+                        granted.push(&grant.ability);
+                        programs.extend(grant.ability.programs());
+                    }
+                });
+            }
+        }
+        granted.into_iter()
     }
 
     pub fn requirements(&self) -> BTreeSet<Capability> {

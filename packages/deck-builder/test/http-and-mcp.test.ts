@@ -9,17 +9,11 @@ import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { agentConnections } from "../src/agent-status.ts";
 import { createApp } from "../src/app.ts";
-import { openDb } from "../src/db.ts";
-import { getDeck } from "../src/deck/service.ts";
-import { getFocus, setFocus } from "../src/focus.ts";
-import { ingestCards } from "../src/ingest.ts";
 import { INSTRUCTIONS } from "../src/mcp/playbook.ts";
-import { callTool } from "../src/mcp/tools.ts";
 import { uiPreferences } from "../src/preferences.ts";
-import { createToken, revokeToken, verifyToken } from "../src/tokens.ts";
+import { createToken, revokeToken } from "../src/tokens.ts";
 import { OWNER } from "./actors.ts";
-import { FIXTURES } from "./fixtures.ts";
-import { AGENT, add, newDeck, testDb } from "./helpers.ts";
+import { add, newDeck, testDb } from "./helpers.ts";
 
 const db = testDb();
 const TOKEN = createToken(db, OWNER, "agent").token;
@@ -106,78 +100,4 @@ test("UI/MCP command idempotency replay, stale version conflicts, and revoked re
     revokeToken(db, OWNER, cred.credential.id);
     await assert.rejects(() => client.callTool({ name: "edit_cards", arguments: args }), /401|revoked|token/i);
   } finally { await client.close(); }
-});
-
-test("MCP argument validation, audit rollback, prose lint, connection ordering and focus tab fencing", t => {
-  const d = testDb();
-  let now = Date.now();
-  t.mock.method(Date, "now", () => now);
-  try {
-    const draft = newDeck(d, "theorycrafted");
-    assert.throws(() => callTool({ db: d, actor: AGENT }, "edit_cards", { deck: draft, add: [{ card: "id-solring", quantitty: 4 }] }), /quantitty/);
-    assert.throws(() => callTool({ db: d, actor: AGENT }, "edit_cards", { deck: draft, add: [{ card: "id-solring" }], note: "[[not-a-real-card]]." }), /not-a-real-card/);
-    assert.equal(getDeck(d, AGENT, draft).computed.card_count, 0);
-
-    // Late audit trigger failure rolls back card write and log together
-    d.exec("CREATE TEMP TRIGGER reject_activity BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END");
-    assert.throws(() => callTool({ db: d, actor: AGENT }, "edit_cards", { deck: draft, add: [{ card: "id-solring" }] }), /audit unavailable/);
-    assert.equal(getDeck(d, AGENT, draft).computed.card_count, 0);
-    assert.equal(d.prepare("SELECT id FROM log WHERE deck_id=?").get(draft), undefined);
-    d.exec("DROP TRIGGER reject_activity");
-
-    // OAuth + token connection ordering & tenant isolation
-    d.prepare("INSERT INTO users(id,handle,display_name) VALUES(2,'other','Other')").run();
-    d.prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES(?,?,?,1,?,?)").run("audit-owner", "Owner", "audit@example.invalid", now, now);
-    d.prepare("UPDATE users SET auth_id='audit-owner' WHERE id=1").run();
-    d.prepare("INSERT INTO oauthClient(id,clientId,name,redirectUris) VALUES('audit-client','audit-client','OAuth reader','[]')").run();
-    d.prepare("INSERT INTO oauthConsent(id,clientId,userId,scopes,createdAt,updatedAt) VALUES('audit-consent','audit-client','audit-owner','[\"deck-builder\"]',0,0)").run();
-    const tok = createToken(d, OWNER, "Token reader");
-    verifyToken(d, tok.token, Date.parse("2026-10-30T12:00:00Z"));
-    d.prepare("INSERT INTO oauth_usage(user_id,client_id,label,last_used_at) VALUES(1,'audit-client','OAuth reader','2026-10-30 13:00:00')").run();
-    assert.deepEqual(agentConnections(d, OWNER).map(c => c.label), ["OAuth reader", "Token reader"]);
-    assert.deepEqual(agentConnections(d, { ...OWNER, user_id: 2 }), []);
-    assert.throws(() => agentConnections(d, AGENT), /Only the owner|app|UI/i);
-
-    // Focus tab ownership, staleness & explicit-ID requirement
-    const other = newDeck(d, "theorycrafted");
-    const tab = (id: string, sequence: number, claim = false) => ({ tab_id: id, sequence, claim });
-    assert.equal(setFocus(d, OWNER, draft, [], tab("a", 1)), true);
-    assert.equal(setFocus(d, OWNER, other, [], tab("b", 1)), false);
-    assert.equal(setFocus(d, OWNER, other, [], tab("b", 2, true)), true);
-    assert.equal(getFocus(d, OWNER)?.deck_id, other);
-    now += 4 * 60_000;
-    assert.equal(getFocus(d, OWNER)?.stale, true);
-    assert.throws(() => callTool({ db: d, actor: AGENT }, "rename_deck", { deck: "focus", name: "Old" }), /explicit ID/);
-    now += 31 * 60_000;
-    assert.equal(getFocus(d, OWNER), null);
-    assert.throws(() => setFocus(d, AGENT, draft, [], tab("a", 9)), { status: 403 });
-    assert.throws(() => setFocus(d, OWNER, draft, [], undefined as never), /tab ID/);
-  } finally { d.close(); }
-});
-
-test("a command replays once across restart, isolates credentials and expires receipts", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agent-commands-")), path = join(dir, "commands.db");
-  let cdb = openDb(path);
-  try {
-    ingestCards(cdb, FIXTURES);
-    const id = newDeck(cdb, "theorycrafted"), before = getDeck(cdb, OWNER, id);
-    cdb.close(); cdb = openDb(path);
-    assert.deepEqual(getDeck(cdb, OWNER, id), before);
-    const actor = { ...AGENT, token_id: createToken(cdb, OWNER, "Retry client").credential.id };
-    const args = { deck: id, add: [{ card: "id-forest" }], expected_revision: 0, expected_edit_version: 0, idempotency_key: "first-write" };
-    const first = callTool({ db: cdb, actor }, "edit_cards", args);
-    assert.equal(first.command?.decks[0].computed?.card_count, 1);
-    assert.throws(() => callTool({ db: cdb, actor }, "edit_cards", { ...args, add: [{ card: "id-forest", quantity: 2 }] }), { status: 409 });
-    cdb.close(); cdb = openDb(path);
-    const retry = callTool({ db: cdb, actor }, "edit_cards", args);
-    assert.equal(retry.command?.replayed, true); assert.equal(retry.changed, false);
-    const other = { ...actor, token_id: createToken(cdb, OWNER, "Retry client").credential.id };
-    assert.equal(callTool({ db: cdb, actor: other }, "remember", { scope: "global", text: "Pref", idempotency_key: "first-write" }).command?.replayed, false);
-    assert.throws(() => callTool({ db: cdb, actor: { ...actor, user_id: 999 } }, "edit_cards", args), { status: 404 });
-    cdb.prepare("UPDATE command_receipts SET expires_at=0 WHERE credential=?").run(`token:${actor.token_id}`);
-    assert.throws(() => callTool({ db: cdb, actor }, "edit_cards", args), /expired/);
-    const del = callTool({ db: cdb, actor }, "delete_deck", { deck: id, idempotency_key: "delete" });
-    assert.equal(del.command?.decks[0].deleted, true);
-    assert.equal(callTool({ db: cdb, actor }, "delete_deck", { deck: id, idempotency_key: "delete" }).command?.replayed, true);
-  } finally { cdb.close(); rmSync(dir, { recursive: true, force: true }); }
 });

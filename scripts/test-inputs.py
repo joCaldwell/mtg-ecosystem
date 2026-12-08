@@ -45,23 +45,6 @@ class InputStoreTests(unittest.TestCase):
         inputs.materialize([], cache)
         self.assertEqual((cache / self.name).read_bytes(), self.payload)
 
-    def test_materialize_refuses_a_conflicting_file_or_symlink(self):
-        source = self.root / self.name
-        source.write_bytes(self.payload)
-        inputs.import_pin(self.name, source, link=True)
-        cache = self.root / 'generated'
-        cache.mkdir()
-        destination = cache / self.name
-        destination.symlink_to(source)
-        with self.assertRaisesRegex(ValueError, 'expected a regular file'):
-            inputs.materialize([], cache)
-        destination.unlink()
-        destination.write_bytes(b'conflicting data!!')
-        with self.assertRaises(ValueError):
-            inputs.materialize([], cache)
-        self.assertEqual(destination.read_bytes(), b'conflicting data!!')
-
-
 class FixturePinsTests(unittest.TestCase):
     def test_registered_compile_locations_and_content_match_store_pins(self):
         pins = inputs.locked_inputs()

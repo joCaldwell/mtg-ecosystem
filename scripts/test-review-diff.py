@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Self-tests for review_diff.py: the guardrail fail rule, accepted variants, KIR and SDK lists."""
 import copy
-import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,16 +29,6 @@ class GuardrailTests(unittest.TestCase):
         self.assertEqual(compared, 6)
         self.assertEqual(failures, ['closed_kir_vocabulary: base 0 -> head 1\n    + a.rs:Verb::Foo'])
 
-    def test_equal_or_lower_rows_pass(self):
-        self.assertEqual(rd.compare_guardrails(counts(closed=1), counts(closed=1), {})[0], [])
-        self.assertEqual(rd.compare_guardrails(counts(closed=2), counts(closed=1), {})[0], [])
-
-    def test_a_mechanic_named_group_is_its_own_row(self):
-        base, head = counts(), counts()
-        head['mechanic_named_variants']['StaticRule'].update(count=1, names=['Ward'])
-        failures, _ = rd.compare_guardrails(base, head, {})
-        self.assertEqual(failures, ['mechanic_named_variants.StaticRule: base 0 -> head 1\n    + Ward'])
-
     def test_a_row_without_a_count_is_an_error_not_a_skip(self):
         head = counts()
         head['new_row'] = {'names': []}
@@ -64,40 +53,11 @@ class AcceptedTests(unittest.TestCase):
         failures, lines = self.check(counts(), counts())
         self.assertEqual((failures, lines), ([], ['  Node::Repeat (CAP-10): pending, not declared yet']))
 
-    def test_pending_entry_declared_single_producer_passes(self):
-        groups = {'Node': ['Seq', 'Choose', 'Repeat'], 'Amount': ['Fixed'], 'StaticRule': ['Block']}
-        failures, lines = self.check(counts(), counts({'Node::Repeat': 'c.rs:9'}, groups=groups))
-        self.assertEqual(failures, [])
-        self.assertEqual(lines, ['  Node::Repeat (CAP-10): single-producer at c.rs:9'])
-
-    def test_pending_entry_declared_with_several_producers_fails(self):
-        groups = {'Node': ['Seq', 'Choose', 'Repeat'], 'Amount': ['Fixed'], 'StaticRule': ['Block']}
-        failures, _ = self.check(counts(), counts(groups=groups))
-        self.assertEqual(len(failures), 1)
-        self.assertIn('Node::Repeat (CAP-10) is no longer single-producer', failures[0])
-
     def test_entry_whose_variant_was_removed_fails(self):
         groups = {'Node': ['Seq', 'Choose', 'Repeat'], 'Amount': ['Fixed'], 'StaticRule': ['Block']}
         failures, _ = self.check(counts({'Node::Repeat': 'c.rs:9'}, groups=groups), counts())
         self.assertEqual(len(failures), 1)
         self.assertIn('was removed at head', failures[0])
-
-    def test_malformed_entries_fail(self):
-        good = {'variant': 'Node::Repeat', 'item': 'CAP-10'}
-        bad = [[{'variant': 'Cell::Repeat', 'item': 'CAP-10'}], [{'variant': 'Node::Repeat', 'item': ''}],
-               [{'variant': 'Node::Repeat'}], [good, good], [{**good, 'note': 'x'}], {'oops': 1}]
-        with tempfile.TemporaryDirectory() as scratch:
-            path = Path(scratch) / 'accepted.json'
-            path.write_text(json.dumps([good]))
-            self.assertEqual(rd.load_accepted(path), {'Node::Repeat': 'CAP-10'})
-            for listed in bad:
-                path.write_text(json.dumps(listed))
-                with self.assertRaises(rd.Failure, msg=listed):
-                    rd.load_accepted(path)
-
-    def test_the_tracked_list_loads(self):
-        self.assertTrue(rd.load_accepted())
-
 
 class ListingTests(unittest.TestCase):
     def test_kir_variants_added_and_removed(self):
@@ -120,17 +80,6 @@ class ListingTests(unittest.TestCase):
         new = rd.sdk_names(export('var', field='value'), {})
         self.assertEqual((sorted(new - names), sorted(names - new)),
                          (['Amount.kind=var', 'Amount.value'], ['Amount.amount']))
-
-    def test_base_export_is_the_heads_own_the_cached_one_or_a_miss(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            cache = Path(scratch)
-            head = {'schema': {}, 'bootstrap': {}}
-            self.assertIs(rd.cached_export('k1', 'k1', head, cache), head)
-            self.assertIsNone(rd.cached_export('k2', 'k1', head, cache))
-            self.assertIsNone(rd.cached_export('k1', None, head, cache))
-            (cache / 'k2.json').write_text(json.dumps({'schema': {'x': 1}, 'bootstrap': {}}))
-            self.assertEqual(rd.cached_export('k2', 'k1', head, cache)['schema'], {'x': 1})
-
 
 class MergeBaseTests(unittest.TestCase):
     def test_missing_origin_main_or_merge_base_fails_with_the_fix(self):

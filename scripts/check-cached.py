@@ -12,9 +12,8 @@ runs the same check the engine driver ran before: `cargo fmt --all -- --check`
 `node scripts/generate-rust-ast.ts --check`. parser-typecheck's stored pass is
 tsc's incremental build info under generated/typescript/.
 
-The final pre-merge gate sets MTG_ENGINE_GATE_NO_CACHE=1 (the switch the gate's
-own stamps honour): every guard then runs its full check and no record is read
-or written.
+The final pre-merge gate sets MTG_ENGINE_GATE_NO_CACHE=1: every guard then runs
+its full check and no record is read or written.
 """
 
 import hashlib

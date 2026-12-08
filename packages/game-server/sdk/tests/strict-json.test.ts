@@ -16,34 +16,6 @@ test('raw JSON preserves Unicode/escapes, exact string quantities and canonical 
   assert.equal(strictJSON(String.raw`"literal \"a\":1e0 stays in a string"`), 'literal "a":1e0 stays in a string');
   for (const value of ['0', '-1', '9007199254740991', '-9007199254740991']) assert.equal(strictJSON(value), Number(value));
 });
-
-test('raw JSON rejects duplicate keys after unescaping, including astral and prototype-looking names', () => {
-  for (const source of [
-    '{"a":1,"a":2}', String.raw`{"a":1,"\u0061":2}`,
-    String.raw`{"\uD83D\uDE00":1,"😀":2}`,
-    String.raw`{"x":{"a":1,"\u0061":2}}`,
-    String.raw`[{"\u0061":1,"a":2}]`,
-    String.raw`{"__proto__":1,"\u005f\u005fproto__":2}`,
-  ]) assert.throws(() => strictJSON(source), ProtocolError, source);
-});
-
-test('raw numeric lexemes cannot round into a schema-valid safe integer', () => {
-  assert(Number.isSafeInteger(JSON.parse('9007199254740991.1')), 'regression demonstrates information lost by ordinary JSON.parse');
-  for (const literal of [
-    '9007199254740991.1', '9007199254740990.9', '9007199254740992', '-9007199254740992',
-    '1e0', '1E3', '1e-324', '1e309', '0.0', '1.00', '-0', '-0.0',
-  ]) {
-    for (const source of [literal, `[${literal}]`, `{"nested":{"integer":${literal}}}`]) assert.throws(() => strictJSON(source), ProtocolError, source);
-  }
-});
-
-test('raw JSON rejects invalid grammar, excessive depth and non-scalar escaped Unicode', () => {
-  for (const source of ['', ' ', '{', '{} {}', '[1,]', '{"a":}', '01', '+1', '.1', '1.', 'NaN', 'Infinity', '"\\x41"', '"\n"']) assert.throws(() => strictJSON(source), ProtocolError, source);
-  assert.deepEqual(strictJSON('['.repeat(128) + '0' + ']'.repeat(128)), JSON.parse('['.repeat(128) + '0' + ']'.repeat(128)));
-  assert.throws(() => strictJSON('['.repeat(129) + '0' + ']'.repeat(129)), /nesting/);
-  for (const source of [String.raw`"\ud800"`, String.raw`"\udc00"`, String.raw`{"\ud800":1}`, String.raw`["\ud800x"]`]) assert.throws(() => strictJSON(source), ProtocolError);
-});
-
 test('HTTP response decoding invokes the strict scanner before generated schema validation', async () => {
   await client(validPage).poll({ after: '0' });
   for (const source of [

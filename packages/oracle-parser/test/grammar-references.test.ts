@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Ability } from "../src/ast.ts";
+import { parseOracleText } from "../src/index.ts";
+
+type Case = [text: string, check: (a: Ability[]) => void, typeLine?: string];
+
+function runCases(cases: Case[]): void {
+  for (const [text, check, typeLine] of cases) {
+    const res = parseOracleText(text, undefined, typeLine ? { typeLine } : {});
+    assert.equal(res.ok, true, `${text}: ${JSON.stringify(res.lines.filter(l => !l.ok))}`);
+    check(res.abilities);
+  }
+}
+
+function runRejects(cases: [text: string, typeLine?: string][]): void {
+  for (const [text, typeLine] of cases) {
+    assert.equal(parseOracleText(text, undefined, typeLine ? { typeLine } : {}).ok, false, text);
+  }
+}
+
+test("quantified selections, any-player offers, villainous choice, for-each, and distributive damage", () => {
+  runCases([
+    ["At the beginning of each combat, any opponent may sacrifice a creature of their choice. If a player does, tap this creature and put a +1/+1 counter on it.", ([a]) => assert.ok(a.kind === "triggered"), "Creature — Demon"],
+    ["At the beginning of your upkeep, any opponent may sacrifice a creature of their choice. If no one does, transform this creature.", ([a]) => assert.ok(a.kind === "triggered"), "Creature — Human Peasant"],
+    ["When this creature enters, any opponent may have it deal 4 damage to them. If a player does, sacrifice this creature.", ([a]) => assert.ok(a.kind === "triggered"), "Creature — Devil"],
+    ["At the beginning of combat on your turn, each opponent faces a villainous choice — That player sacrifices a creature of their choice, or you create a 3/3 black Dalek artifact creature token with menace.", ([a]) => assert.ok(a.kind === "triggered"), "Legendary Artifact Creature — Dalek"],
+    ["For each opponent, that player discards a card.", ([a]) => assert.ok(a.kind === "spell" && a.effects[0].steps[0].effect === "for-each")],
+    ["Target creature you control and up to one other target creature you control each deal damage equal to their power to target creature you don't control.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Whenever enchanted creature deals damage to a creature, destroy the other creature.", ([a]) => assert.ok(a.kind === "triggered")],
+    ["Tap all creatures target player controls. You gain 1 life for each creature tapped this way.", ([a]) => assert.ok(a.kind === "spell" && a.effects.length === 2)],
+  ]);
+  runRejects([
+    ["You gain 1 life for each creature tapped this turn."],
+    ["When this creature enters, any opponent may have it deal 4 damage to them.", "Creature — Devil"],
+    ["When this creature enters, any opponent sacrifices a creature.", "Creature — Devil"],
+    ["Target creature you control each deal damage equal to their power to target creature."],
+    ["{B}, {T}, Sacrifice this artifact: Each equipped creature and Equipment you control gains deathtouch until end of turn."],
+    ["For each opponent, you may pay {1}. If you do, draw a card."],
+    ["Counter target spell unless its controller pays {X} for each card in your graveyard."],
+    ["You and each permanent you control gain protection from the color of your choice until end of turn."],
+    ["Tap X target creatures. ~ deals 2 damage to each of those creatures with flying."],
+    ["When this creature enters, draw a card for each kind of counter on target permanent."],
+  ]);
+});
+
+test("object/player references, filters, branches, negated predicates, stat and choice filters", () => {
+  runCases([
+    ["{G}, Sacrifice this creature: Exile target noncreature artifact or noncreature enchantment.", ([a]) => assert.ok(a.kind === "activated")],
+    ["Return each creature that isn't a Kraken, Leviathan, Merfolk, Octopus, or Serpent to its owner's hand.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Destroy target creature that isn't a Demon.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Whenever a creature you control with a +1/+1 counter on it dies, draw a card.", ([a]) => assert.ok(a.kind === "triggered")],
+    ["Choose target player with no cards in hand.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Exile target artifact you both own and control.", ([a]) => assert.ok(a.kind === "spell")],
+    ["{1}, {T}, Sacrifice another creature: You gain life equal to the sacrificed creature's toughness. Draw a card.", ([a]) => assert.ok(a.kind === "activated")],
+    ["When this land enters, exile target player's graveyard.", ([a]) => assert.ok(a.kind === "triggered")],
+    ["Destroy target creature with power or toughness 4 or greater.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Destroy all creatures of the creature type of your choice.", ([a]) => assert.ok(a.kind === "spell")],
+    ["Return all permanents of the color of your choice to their owners' hands.", ([a]) => assert.ok(a.kind === "spell")],
+  ]);
+  runRejects([
+    ["Destroy target artifact or enchantment creature."],
+    ["Destroy each permanent that isn't an artifact creature."],
+    ["Each opponent sacrifices an artifact or creature of their choice with flying."],
+    ["Destroy target creature. If a creature card is put into a graveyard, return it to the battlefield under your control."],
+    ["At the beginning of your upkeep, the player with the most life or tied for most life gains control of this creature."],
+    ["That player may put its counters on target creature."],
+    ["That player may destroy target creature."],
+    ["Exile target artifact an opponent doesn't own."],
+    ["Draw a card for each spell countered."],
+    ["Burning Fields deals 5 damage to target player or opponent."],
+    ["Destroy target nonblack creature that entered since your last turn ended."],
+    ["Destroy target creature with power or toughness."],
+    ["Return up to three target creature cards of the creature type of your choice from your graveyard to your hand."],
+  ]);
+});
