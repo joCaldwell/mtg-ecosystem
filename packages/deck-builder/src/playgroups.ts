@@ -424,6 +424,7 @@ function feed(db: Database, viewer: number, group: GroupRow, members: number[], 
       JOIN users u ON u.id = d.user_id JOIN users a ON a.id = c.user_id JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = c.user_id
     WHERE c.user_id IN (${marks}) AND d.user_id IN (${marks}) AND ${GROUP_DECKS} AND c.created_at >= m.joined_at AND a.standing != 'banned'
       AND NOT EXISTS (SELECT 1 FROM comments_off o WHERE o.deck_id = d.id)
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = c.user_id AND b.blocked_id = d.user_id) OR (b.user_id = d.user_id AND b.blocked_id = c.user_id))
       AND NOT EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'comment' AND t.ref = c.id AND t.hidden_at IS NOT NULL)
     ORDER BY c.id DESC LIMIT ${FEED_LENGTH}`).all(group.id, ...shown, ...shown) as { deck_id: number; user_id: number; body: string; created_at: string }[];
   for (const c of comments) {

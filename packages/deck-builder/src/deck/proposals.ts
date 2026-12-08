@@ -150,7 +150,7 @@ function insertProposal(
 /** "Suggest changes" (§19.1): a fellow playgroup member proposes adds and
  * cuts to someone else's deck with one note. It lands in the owner's Review
  * and Inbox as a proposal by the suggester; only the app sends one. */
-export function suggestChanges(db: Database, actor: Actor, slug: string, input: { note?: unknown; add?: unknown; cut?: unknown }): { id: number; owner: number; deck_id: number } {
+export function suggestChanges(db: Database, actor: Actor, slug: string, input: { note?: unknown; add?: unknown; cut?: unknown }): { id: number | null; owner: number; deck_id: number } {
   requireUi(actor, "suggest changes");
   requireWritable(db, actor);
   const deck = requireViewableDeck(db, actor, slug);
@@ -166,12 +166,19 @@ export function suggestChanges(db: Database, actor: Actor, slug: string, input: 
     ...ids(input.cut).map(oracle_id => ({ action: "cut" as const, oracle_id, reason: "" })),
   ];
   if (!asked.length) throw new ServiceError("Suggest at least one card to add or cut");
-  const items = asked.filter(i => !waiting.get(deck.id, i.oracle_id, i.action));
   const note = String(input.note ?? "").trim();
   if (note.length > SUGGESTION_NOTE) throw new ServiceError(`Keep the note to ${SUGGESTION_NOTE} characters`);
   if (asked.length > SUGGESTION_ITEMS) throw new ServiceError(`Suggest at most ${SUGGESTION_ITEMS} cards at once`);
-  if (!items.length) throw new ServiceError("Those changes are already waiting for the owner. Suggest another card", 409);
+  // Adds stay within the deck's colour identity (§5.1, §19.1).
+  if (deck.ci_mask != null) for (const a of asked.filter(i => i.action === "add")) {
+    const card = db.prepare("SELECT name, ci_mask FROM cards WHERE oracle_id = ?").get(a.oracle_id) as { name: string; ci_mask: number } | undefined;
+    if (card && (card.ci_mask & ~deck.ci_mask)) throw new ServiceError(`${card.name} is outside the deck's colour identity`);
+  }
   spendAction(db, actor, "suggestion");
+  // Everything already waiting: the answer looks like any other send, so
+  // pending proposals cannot be probed; the owner already has these changes.
+  const items = asked.filter(i => !waiting.get(deck.id, i.oracle_id, i.action));
+  if (!items.length) return { id: null, owner: deck.user_id, deck_id: deck.id };
   const owner: Actor = { user_id: deck.user_id, via: "ui", label: "ui" };
   const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(actor.user_id) as { handle: string }).handle;
   const id = withTransaction(db, () => insertProposal(db, owner, actor, `@${handle}`, deck.id, { summary: note, items }, false));

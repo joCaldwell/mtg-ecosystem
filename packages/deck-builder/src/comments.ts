@@ -112,10 +112,10 @@ export function postComment(db: Database, actor: Actor, slug: string, raw: unkno
       if (!told.includes(deck.user_id)) told.push(deck.user_id);
     }
     // Fellow members of a playgroup holding both people see it in that feed (playgroups.ts feed).
-    const feed = deck.visibility === "playgroups" || deck.visibility === "public"
+    const feed = (deck.visibility === "playgroups" || deck.visibility === "public") && !blockedEitherWay(db, deck.user_id, actor.user_id)
       ? (db.prepare(`SELECT DISTINCT y.user_id FROM playgroup_members x JOIN playgroup_members o ON o.playgroup_id = x.playgroup_id
           JOIN playgroup_members y ON y.playgroup_id = x.playgroup_id WHERE x.user_id = ? AND o.user_id = ? AND y.user_id != ?`)
-          .all(actor.user_id, deck.user_id, actor.user_id) as { user_id: number }[]).map(r => r.user_id) : [];
+          .all(actor.user_id, deck.user_id, actor.user_id) as { user_id: number }[]).map(r => r.user_id).filter(u => !blockedEitherWay(db, u, actor.user_id)) : [];
     // Only people who can read the deck are told now; commentInbox checks again when read.
     return { id, notify: told.filter(u => u === deck.user_id || readable(db, deck.id, u)), feed };
   });

@@ -226,7 +226,7 @@ Every social feature ships with these rules. Josh is the only moderator, so prev
 
 - Reports reach an admin-only queue. Admin actions are hide, suspend (read-only account) and ban; each is logged with actor, target, reason and time.
 - Reports cover decks, profiles, deck comments, playgroup posts and playgroup names (players after a game later), one per user per target; only members report inside a playgroup. A hidden post or comment shows only to its author; a hidden playgroup name reads "Playgroup" and its links stop; three distinct reporters hide the target until an admin dismisses it. A hidden deck, or any deck of a hidden or banned owner, answers 404 to everyone but its owner and admins and leaves every list and fork link.
-- A suspended account can read, export, delete itself, sign out, block, unblock, leave playgroups, mark mentions read and make decks private; every other write refuses, over MCP and in games too.
+- A suspended account can read, export, delete itself, sign out, block, unblock, leave playgroups, mark mentions and comments read, delete comments, turn comments off and make decks private; every other write refuses, over MCP and in games too.
 - A ban ends sessions, tokens, grants and paired servers and records digests of the email and every linked provider account; a later suspend leaves it in place. Admins cannot be suspended or banned.
 - Sign-in providers may grow beyond Discord; one account may link several identities, and a ban blocks every linked identity from signing in or creating a new account.
 - Appeals go to the operator contact address.

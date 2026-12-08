@@ -55,8 +55,8 @@ test("a Playgroups deck, suggestions and presence reach only fellow members the 
     const suggests = (actor: Actor) => { try { return suggestChanges(db, actor, slug, { add: ["id-forest"], note: "Try this" }).owner === owner.user_id; } catch { return false; } };
     assert.deepEqual([owner, friend, rival, stranger, null].map(reads), [true, true, false, false, false]);
     assert.deepEqual([owner, friend, rival, stranger].map(suggests), [false, true, false, false]);
-    // A change already waiting for the owner is never named to a suggester.
-    assert.throws(() => suggestChanges(db, friend, slug, { add: ["id-forest"] }), (e: Error & { status?: number }) => e.status === 409 && !/#\d/.test(e.message));
+    // A change already waiting for the owner answers like any send, so pending proposals cannot be probed.
+    assert.equal(suggestChanges(db, friend, slug, { add: ["id-forest"] }).id, null);
     // A member's comment on a group deck is a line in the owner's feed.
     postComment(db, friend, slug, "Nice deck");
     assert.deepEqual(playgroupPage(db, owner, id, () => true).playgroup.feed.filter(f => f.kind === "comment").map(f => f.kind === "comment" && f.excerpt), ["Nice deck"]);
@@ -64,5 +64,12 @@ test("a Playgroups deck, suggestions and presence reach only fellow members the 
     assert.deepEqual(online, [["owner1", true], ["friend", false], ["rival", true]]);
     assert.deepEqual(playgroupPage(db, owner, id, () => true).playgroup.members.find(m => m.handle === "rival")?.online, false);
     assert.throws(() => playgroupPage(db, stranger, id, () => true), { status: 404 });
+    // A block between commenter and owner takes the comment out of everyone's feed.
+    const pal = person(db, "pal");
+    joinByLink(db, pal, createLink(db, owner, id, {}).link.code);
+    const palSees = () => playgroupPage(db, pal, id, () => true).playgroup.feed.filter(f => f.kind === "comment").length;
+    assert.equal(palSees(), 1);
+    blockUser(db, friend, "owner1");
+    assert.equal(palSees(), 0);
   } finally { db.close(); }
 });
