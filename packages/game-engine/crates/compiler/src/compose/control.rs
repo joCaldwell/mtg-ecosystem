@@ -753,6 +753,7 @@ macro_rules! may_fields {
         match $step {
             E::CardType($effect) => $fields,
             E::Choice($effect) => $fields,
+            E::CopyCard($effect) => $fields,
             E::CreateToken($effect) => $fields,
             E::CreatureType($effect) => $fields,
             E::Damage($effect) => $fields,
@@ -2494,6 +2495,8 @@ fn may_move(node: &Node) -> bool {
             // CR 800.4a: a player who loses the game leaves it with every
             // object they own.
             V::GameResult { .. } => true,
+            // CR 707.12: a card copy is a new object; no object moves.
+            V::CopyCard { .. } => false,
             // CR 704.3: damage is acted on by state-based actions, which
             // are not checked while a spell or ability resolves.
             V::RetargetStackObject { .. }

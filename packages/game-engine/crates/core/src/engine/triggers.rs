@@ -1607,7 +1607,9 @@ pub(in crate::engine) fn cast_facts_hold(
         .history
         .cast(stack_id)
         .map(|cast| &cast.mana_value);
-    spell_facts_hold(spell, facts, mana_value, you, live, identity)
+    // CR 707.12: a cast copy of a card is no card (`token`).
+    let copy = txn.state.rules.tokens.contains_key(&facts.object.card);
+    spell_facts_hold(spell, facts, mana_value, copy, you, live, identity)
 }
 
 /// CR 603.2c, 707.10: the copy matches on its stack characteristics as it
@@ -1623,20 +1625,29 @@ fn copy_spell_holds(
     if let Some(x) = &copy.x {
         mana_value.add(x);
     }
-    spell_facts_hold(spell, &copy.spell, Some(&mana_value), you, live, identity)
+    spell_facts_hold(
+        spell,
+        &copy.spell,
+        Some(&mana_value),
+        true,
+        you,
+        live,
+        identity,
+    )
 }
 
 fn spell_facts_hold(
     spell: &Pred,
     facts: &ObjectBefore,
     mana_value: Option<&Quantity>,
+    copy: bool,
     you: PlayerId,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let frozen = Frozen {
         facts,
-        token: false,
+        token: copy,
         commander: None,
         live,
     };

@@ -356,7 +356,7 @@ fn facts(
             | ProposedEvent::RemoveCounters { object, .. } => {
                 objects.insert(*object);
             }
-            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => {
+            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object } => {
                 objects.insert(*object);
                 if let Zone::Library { owner } = txn.current(*object)?.zone {
                     libraries.insert(owner);

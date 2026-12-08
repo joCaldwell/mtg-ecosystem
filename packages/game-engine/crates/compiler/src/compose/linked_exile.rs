@@ -9,6 +9,9 @@ use std::cell::Cell;
 thread_local! {
     /// The block lowering is a reader of the face's [`links`].
     static READER: Cell<bool> = const { Cell::new(false) };
+    /// Every card the face's linked ability can exile is an instant or
+    /// sorcery card.
+    static SPELL_CARDS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The one exiling ability of a face and the abilities that read the cards
@@ -137,19 +140,65 @@ pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Fail
     }
 }
 
-/// Lowers the rest of a block as a reader of the face's links ([`read`])
-/// when `reader`, until the returned guard drops.
-pub(crate) fn reading(reader: bool) -> Reading {
-    Reading(READER.with(|cell| cell.replace(reader)))
+/// Lowers the rest of block `index` as a reader of the face's links
+/// ([`read`]) when it is one, until the returned guard drops.
+pub(crate) fn reading(blocks: &[ast::Ability], index: usize) -> Result<Reading, Failure> {
+    let reader = reader(blocks, index)?;
+    let spells = reader
+        && matches!(links(blocks), Ok(Some(links)) if exiles_spell_cards(&blocks[links.producer]));
+    Ok(Reading(
+        READER.with(|cell| cell.replace(reader)),
+        SPELL_CARDS.with(|cell| cell.replace(spells)),
+    ))
 }
 
-/// Restores the enclosing block's reader flag when its block ends.
-pub(crate) struct Reading(bool);
+/// Restores the enclosing block's reader flags when its block ends.
+pub(crate) struct Reading(bool, bool);
 
 impl Drop for Reading {
     fn drop(&mut self) {
         READER.with(|cell| cell.set(self.0));
+        SPELL_CARDS.with(|cell| cell.set(self.1));
     }
+}
+
+/// CR 607.2a: in a reader block, every card linked to the source is an
+/// instant or sorcery card.
+pub(crate) fn spell_cards() -> bool {
+    READER.with(Cell::get) && SPELL_CARDS.with(Cell::get)
+}
+
+/// Every exile of `block` names only instant or sorcery cards.
+fn exiles_spell_cards(block: &ast::Ability) -> bool {
+    let mut all = true;
+    block.visit_steps(|_, effect| {
+        if let ast::Effect::Exile(exile) = effect {
+            all &= match &*exile.what {
+                ast::ObjectRef::Filter(chosen) => spell_card_filter(&chosen.filter),
+                ast::ObjectRef::Target(target) => spell_card_filter(&target.filter),
+                _ => false,
+            };
+        }
+    });
+    all
+}
+
+/// A card filter that admits only instant and sorcery cards: a type list
+/// (all of which a card has) naming one, a conjunct that does, or
+/// alternatives that each do.
+fn spell_card_filter(filter: &ast::ObjectFilter) -> bool {
+    filter.types.as_deref().is_some_and(|types| {
+        types
+            .iter()
+            .any(|kind| kind == "instant" || kind == "sorcery")
+    }) || filter
+        .all_of
+        .as_deref()
+        .is_some_and(|all| all.iter().any(spell_card_filter))
+        || filter
+            .any_of
+            .as_deref()
+            .is_some_and(|any| !any.is_empty() && any.iter().all(spell_card_filter))
 }
 
 /// CR 607.2a, 607.3: in a reader block, "the exiled card" or "(all) cards

@@ -398,6 +398,51 @@ pub(crate) fn recorded_mention(object: &ast::ObjectRef) -> Option<bool> {
 /// The account resolved `object` to the objects of the step lowered to
 /// instruction `index`, or, when that step's objects are the set it
 /// selected, to the selection it acted on.
+/// CR 707.12a: "the copy" / "the copies" read the objects of the copy-card
+/// step the block account resolved the mention to. That step is the
+/// instruction lowered just before, in this block, or a member of the
+/// sequence lowered just before that it was joined into ("Exile target
+/// card. Copy that card three times. You may cast the copies").
+pub(super) fn copy_result(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+
+    let resolved = crate::references::object(object)?;
+    let RefEntry::Ref(entry) = &resolved.entry else {
+        return None;
+    };
+    let ResolvedRef::StepResult(result) = &*entry.r#ref else {
+        return None;
+    };
+    if result.role != StepResultRole::Objects {
+        return None;
+    }
+    let instructions = &cx.program.instructions;
+    let (from, member) = crate::references::instruction_of(&result.step)
+        .map(|from| (from, None))
+        .or_else(|| crate::references::member_enclosing(&result.step).map(|(f, m)| (f, Some(m))))?;
+    let Instruction::Kernel { node, source_block } = instructions.get(from)?;
+    let producer = match (member, node) {
+        (None, node) => node,
+        (Some(member), kir::Node::Seq(nodes)) => nodes.get(member)?,
+        _ => return None,
+    };
+    if from < cx.floor.instructions
+        || from + 1 != instructions.len()
+        || *source_block != cx.source_block
+        || !matches!(producer.verb(), Some(Verb::CopyCard { .. }))
+        || cx.result_from.is_some_and(|previous| previous != from)
+    {
+        return None;
+    }
+    cx.result_from = Some(from);
+    Some(SetExpr::Pool {
+        pool: Ref::StepResult {
+            step: u32::try_from(member.unwrap_or(0)).ok()?,
+            role: kir::StepRole::Objects,
+        },
+    })
+}
+
 fn names_result(object: &ast::ObjectRef, index: usize, selected: bool) -> bool {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
 

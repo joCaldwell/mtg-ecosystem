@@ -567,6 +567,112 @@ pub(super) fn perform_tokens(
             }),
     )
 }
+/// CR 707.12: the controller creates `count` copies of each card `what`
+/// still finds, each in that card's zone (exile), with that card's printed
+/// values. No object moves and no token is created; the step's objects are
+/// the copies, which a later play of this instruction may cast. An uncast
+/// copy ceases to exist at the next check (CR 704.5e).
+pub(super) fn perform_card_copies(
+    txn: &mut RulesTxn,
+    task: &Task,
+    what: &SetExpr,
+    count: &Amount,
+    block: u32,
+) -> Result<(), String> {
+    let empty = InstructionOutcome::Effect { actual: None };
+    let mut result = StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    let (Resolved::Present(originals), Resolved::Present(count)) = (
+        txn.evaluated_objects(task, what)?,
+        txn.evaluated_amount(task, count)?,
+    ) else {
+        return txn.complete_evaluated(task, Some(result), [empty]);
+    };
+    let originals: Vec<_> = originals
+        .into_iter()
+        .filter(|&id| {
+            !txn.state.rules.tokens.contains_key(&id.card)
+                && txn.current(id).is_ok_and(|o| o.zone == Zone::Exile)
+        })
+        .collect();
+    let each = count.to_u32().unwrap_or(u32::MAX);
+    let total = each.saturating_mul(originals.len() as u32);
+    if total == 0 {
+        return txn.complete_evaluated(task, Some(result), [empty]);
+    }
+    txn.check_token_capacity(total)?;
+    let BatchCause::Instruction {
+        source,
+        stack_id,
+        cursor,
+        player: controller,
+        ..
+    } = txn.instruction_cause(txn.kernel_root()?, block)?
+    else {
+        return Err("card copy outside an instruction".into());
+    };
+    for original in originals {
+        let card_oracle_id = txn
+            .state
+            .rules
+            .cards
+            .get(&original.card)
+            .ok_or("card copy original has no card")?
+            .oracle_id
+            .clone();
+        let printed = txn.physical_definition(original.card)?.clone();
+        for _ in 0..each {
+            let card = txn.next_token_card()?;
+            txn.insert_token_definition(
+                card,
+                controller,
+                tokens::TokenIdentity {
+                    source,
+                    origin: Some(tokens::TokenOrigin {
+                        stack_id,
+                        instruction: cursor,
+                        path: task.path.clone(),
+                    }),
+                    spec: tokens::TokenTemplate::CardCopy {
+                        original,
+                        card_oracle_id: card_oracle_id.clone(),
+                    },
+                    definition: tokens::token_copy_definition(&printed, card),
+                },
+            );
+            let id = ObjectId {
+                card,
+                face: CardFace::Front,
+                incarnation: 0,
+            };
+            let object = txn.new_zone_object(
+                id,
+                controller,
+                Zone::Exile,
+                false,
+                None,
+                &Default::default(),
+            );
+            txn.rules_mut().objects.insert(card, object);
+            result.objects.push(ResultObject {
+                prior: id,
+                successor: None,
+                controller_before: controller,
+                destination: None,
+                public_card: None,
+                last_known: None,
+            });
+        }
+    }
+    result
+        .amount
+        .as_mut()
+        .expect("copy count")
+        .add(&Quantity::from(i64::from(total)));
+    txn.complete_evaluated(task, Some(result), [empty])
+}
 fn damage_source_facts(
     txn: &RulesTxn,
     task: &Task,

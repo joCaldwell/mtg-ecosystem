@@ -961,6 +961,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::CopyStackObject(_)
+                | E::CopyCard(_)
                 | E::ChooseNewTargets(_)
                 | E::ChangeTargets(_)
                 | E::Counter(_)
@@ -3489,6 +3490,12 @@ impl<'a> Walker<'a> {
                 {
                     self.refer(path.to_owned(), affected);
                 }
+                // CR 707.12: "the copy" / "the copies" are the objects of
+                // the one earlier copy-card step of this mode.
+                Reference::Object(ObjectRef::CopyResult(_)) => {
+                    let copy = self.copy_card_step(path)?;
+                    self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
+                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")
@@ -3983,6 +3990,30 @@ impl<'a> Walker<'a> {
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
     /// exile it instead." right after a sentence that casts a card while
     /// resolving, "that spell" is the spell that cast made.
+    /// The one copy-card step of `path`'s mode before `path`.
+    fn copy_card_step(&self, path: &str) -> Proof<String> {
+        let (mode, _) = mode_split(path);
+        let mut copies = vec![];
+        for sentence in (0..)
+            .map(|s| format!("{mode}/effects/{s}"))
+            .take_while(|sentence| self.paths.sentence(sentence).is_some())
+        {
+            for step in (0..)
+                .map(|k| format!("{sentence}/steps/{k}"))
+                .take_while(|step| self.paths.effect(step).is_some())
+            {
+                if matches!(self.paths.effect(&step), Some(ast::Effect::CopyCard(_)))
+                    && after(&step, path)
+                    && !path.starts_with(&format!("{step}/"))
+                {
+                    copies.push(step);
+                }
+            }
+        }
+        let [copy] = <[String; 1]>::try_from(copies).map_err(|_| no("ref:copy-result"))?;
+        Ok(copy)
+    }
+
     fn cast_spell(&self, path: &str) -> Option<String> {
         let step = path.strip_suffix("/replacement/event/what")?;
         let ast::Effect::CreateReplacement(replacement) = self.paths.effect(step)? else {

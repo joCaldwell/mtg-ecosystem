@@ -599,6 +599,9 @@ impl StepProducer {
                 ..
             }
             | Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
+            // CR 707.12: a card copy is made in its card's zone; the checker
+            // admits only exiled cards.
+            Verb::CopyCard { .. } => Some(ResultZone::Exile),
             // CR 111.1: a token is created on the battlefield.
             Verb::Move {
                 to: Destination::Battlefield { .. },
@@ -2241,6 +2244,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::PhaseOut { what }
             | Verb::GrantPlay { what, .. }
             | Verb::Play { what, .. } => self.set(what),
+            Verb::CopyCard { what, count } => {
+                self.set(what)?;
+                self.amount(count)
+            }
             Verb::InstallReplacement {
                 rule: ReplacementRule::Destruction { what },
                 ..
@@ -4074,6 +4081,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::ExileLibraryTop { .. }
             | Verb::GrantPlay { .. }
             | Verb::Play { .. }
+            | Verb::CopyCard { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
             | Verb::AdditionalLandPlays { .. }
@@ -4667,6 +4675,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
         | Verb::CopyStackObject { .. }
+        | Verb::CopyCard { .. }
         | Verb::GameResult { .. }
         | Verb::AddPhases { .. }
         | Verb::Shuffle { .. } => {}
