@@ -6,24 +6,16 @@ use mtg_contracts::kir::{PlayAction, PlayZone, Pred, Scope, SetExpr, StaticRule,
 #[serde(rename_all = "snake_case")]
 pub(in crate::engine) enum PlayPermissionId {
     Resolved(EffectId),
-    Static(ObjectId),
+    /// CAP-73 1b: the source and the values key its permission was read
+    /// under when the cast was proposed (CR 601.2a, 611.3a). The key is a
+    /// record of the cast, fixed at proposal and never refreshed.
+    Static {
+        source: ObjectId,
+        key: copiable_identity::ValuesKey,
+    },
     Adventure,
     /// CR 608.2g: the resolving instruction of this stack entry.
     Resolution(StackId),
-}
-
-impl PlayPermissionId {
-    /// The values key of a static permission's source: the face that
-    /// source entered with. CAP-73 1b keeps the key this permission was
-    /// granted under, since a copy may grant one its card does not print.
-    fn static_key(self) -> Option<copiable_identity::ValuesKey> {
-        match self {
-            Self::Static(source) => {
-                Some(copiable_identity::ValuesKey::kept(source.card, source.face))
-            }
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,9 +374,10 @@ impl RulesTxn {
     #[inline]
     fn static_play_permission<'a>(
         source: &'a ObjectId,
+        key: copiable_identity::ValuesKey,
         rule: &'a StaticRule,
     ) -> Option<PlayPermission<'a>> {
-        static_play_permission(source, rule)
+        static_play_permission(source, key, rule)
     }
 
     #[inline]
@@ -602,11 +595,11 @@ fn priority_spell_with_grant(
                 .into_iter()
                 .find_map(|(id, limit)| match (choice, id, limit) {
                     (GrantChoice::Unlimited, _, None) => Some(id),
-                    (GrantChoice::Limited(wanted), PlayPermissionId::Static(source), Some(_))
-                        if source == wanted =>
-                    {
-                        Some(id)
-                    }
+                    (
+                        GrantChoice::Limited(wanted),
+                        PlayPermissionId::Static { source, .. },
+                        Some(_),
+                    ) if source == wanted => Some(id),
                     _ => None,
                 })
                 .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
@@ -1292,7 +1285,7 @@ fn begin_spell_announcement(
         stack_targets: vec![],
         announced_stack_targets: vec![],
         kind: StackKind::Spell,
-        source_face: CardFace::Front,
+        source_key: None,
         source_transforms: 0,
         player_targets: vec![],
         id,
@@ -1531,6 +1524,7 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
 }
 fn static_play_permission<'a>(
     source: &'a ObjectId,
+    key: copiable_identity::ValuesKey,
     rule: &'a StaticRule,
 ) -> Option<PlayPermission<'a>> {
     let StaticRule::PlayPermission {
@@ -1548,7 +1542,10 @@ fn static_play_permission<'a>(
         Scope::Matching { .. } => PlayScope::Rule(source, affects),
     };
     Some(PlayPermission {
-        id: PlayPermissionId::Static(*source),
+        id: PlayPermissionId::Static {
+            source: *source,
+            key,
+        },
         origin: PlayOrigin::Zone(*zone),
         action: *action,
         scope,
@@ -1606,9 +1603,12 @@ fn play_permissions(
             .static_abilities_in(object, FunctioningZone::Graveyard)?
             .map(|effect| (object, effect));
         for (source, effect) in local.chain(txn.battlefield_statics(None)?) {
+            // CR 611.3a: the permission is read live at each offer; the
+            // id fixes the key only once a cast is proposed with it.
             if source.controller == player
                 && let StaticEffect::Rule { rule, condition } = effect
-                && let Some(permission) = RulesTxn::static_play_permission(&source.id, rule)
+                && let Some(permission) =
+                    RulesTxn::static_play_permission(&source.id, txn.values_key(source.id)?, rule)
                 && txn.rule_holds(source, condition.as_ref())?
             {
                 add(permission);
@@ -1649,12 +1649,9 @@ fn static_permission_rule(
 }
 fn play_permission_limit(txn: &RulesTxn, permission: PlayPermissionId) -> Option<TurnUseLimit> {
     match permission {
-        PlayPermissionId::Static(source) => {
-            RulesTxn::static_play_permission(
-                &source,
-                txn.static_permission_rule(permission.static_key()?)?,
-            )?
-            .use_limit
+        PlayPermissionId::Static { source, key } => {
+            RulesTxn::static_play_permission(&source, key, txn.static_permission_rule(key)?)?
+                .use_limit
         }
         _ => None,
     }
@@ -1746,10 +1743,9 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
             .iter()
             .find(|effect| effect.id == id && effect.origin.controller == entry.controller)
             .and_then(RulesTxn::resolved_permission),
-        PlayPermissionId::Static(ref source) => id
-            .static_key()
-            .and_then(|key| txn.static_permission_rule(key))
-            .and_then(|rule| RulesTxn::static_play_permission(source, rule)),
+        PlayPermissionId::Static { ref source, key } => txn
+            .static_permission_rule(key)
+            .and_then(|rule| RulesTxn::static_play_permission(source, key, rule)),
         PlayPermissionId::Adventure => txn
             .physical_definition(source.card)
             .ok()
@@ -1778,6 +1774,18 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
             })
         }
     };
+    // CR 601.2i, 601.3: a completed cast is not proposed again. Once a
+    // static permission's source has left, nothing reads it as a source,
+    // so its filter is read on the spell alone.
+    let permission = permission.map(|mut permission| {
+        if let PlayScope::Rule(rule_source, Scope::Matching { filter, .. }) = permission.scope
+            && txn.current(*rule_source).is_err()
+            && txn.stack_entry_complete(entry)
+        {
+            permission.scope = PlayScope::Filter(filter);
+        }
+        permission
+    });
     permission.is_some_and(|permission| {
         txn.play_permission_matches(&permission, entry.controller, &prior, source.face, false)
             && permission.use_limit.is_none_or(|limit| {
@@ -1807,7 +1815,7 @@ fn graveyard_cast_choices(
         choices.push(None);
     }
     for (id, limit) in txn.play_permissions(player, object, face, false)? {
-        let (PlayPermissionId::Static(source), Some(_)) = (id, limit) else {
+        let (PlayPermissionId::Static { source, .. }, Some(_)) = (id, limit) else {
             continue;
         };
         if txn

@@ -944,7 +944,8 @@ fn settle_mana_ability(
             .ability
             .restriction
             .and(a.printed_index())
-            .map(|index| rules_txn.mana_use_key(a.source, index)),
+            .map(|index| rules_txn.mana_use_key(a.source, index))
+            .transpose()?,
         previously_used: a
             .printed_index()
             .is_some_and(|index| rules_txn.mana_ability_index_used(a.source, index)),

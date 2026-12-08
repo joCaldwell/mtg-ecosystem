@@ -3,15 +3,14 @@
 use super::*;
 
 impl RulesTxn {
-    /// `face`: the face the trigger came from (CR 113.7a, 712.18).
+    /// `key`: the values the trigger came from (CR 113.7a, 712.18).
     #[inline]
     pub(crate) fn trigger_source_label(
         &self,
-        source: ObjectId,
-        face: CardFace,
+        key: Option<copiable_identity::ValuesKey>,
         ability: EffectiveTriggerAbility,
     ) -> Option<std::borrow::Cow<'_, str>> {
-        trigger_source_label(self, source, face, ability)
+        trigger_source_label(self, key, ability)
     }
 
     #[inline]
@@ -54,9 +53,9 @@ impl RulesTxn {
     fn granted_line(
         &self,
         grant: ability_layers::GrantKey,
-        face: Option<CardFace>,
+        key: Option<copiable_identity::ValuesKey>,
     ) -> Option<String> {
-        granted_line(self, grant, face)
+        granted_line(self, grant, key)
     }
 
     #[inline]
@@ -107,18 +106,17 @@ fn trigger_order_source_label(
 
 fn trigger_source_label(
     txn: &RulesTxn,
-    source: ObjectId,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
 ) -> Option<std::borrow::Cow<'_, str>> {
     use std::borrow::Cow;
-    let (source, index, is_static) = match ability {
+    let (key, index, is_static) = match ability {
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
-        EffectiveTriggerAbility::Intrinsic { index } => (source, index, false),
+        EffectiveTriggerAbility::Intrinsic { index } => (key?, index, false),
         // CR 113.7a: a granted trigger is labelled by its granting line,
-        // read from the grantor face its identity names.
-        EffectiveTriggerAbility::Granted { grant, face } => {
-            return txn.granted_line(grant, Some(face)).map(Cow::Owned);
+        // read from the grantor values its identity names.
+        EffectiveTriggerAbility::Granted { grant, key } => {
+            return txn.granted_line(grant, Some(key)).map(Cow::Owned);
         }
         // CR 611.2a: a trigger a resolved effect grants is labelled by the
         // line that installed the effect, read from its kept origin.
@@ -131,7 +129,7 @@ fn trigger_source_label(
                 .find(|e| e.id == effect)?
                 .origin;
             return txn
-                .face_definition(origin.source_key())
+                .face_definition(origin.source_key)
                 .ok()?
                 .source_labels
                 .as_ref()?
@@ -147,10 +145,7 @@ fn trigger_source_label(
                 .first()?
                 .source_block();
             return txn
-                .face_definition(copiable_identity::ValuesKey::kept(
-                    source.card,
-                    txn.resolution_trigger_face(creator).ok()?,
-                ))
+                .face_definition(txn.resolution_trigger_key(creator).ok()?)
                 .ok()?
                 .source_labels
                 .as_ref()?
@@ -159,11 +154,7 @@ fn trigger_source_label(
                 .map(|line| Cow::Borrowed(line.as_str()));
         }
     };
-    let labels = txn
-        .face_definition(copiable_identity::ValuesKey::kept(source.card, face))
-        .ok()?
-        .source_labels
-        .as_ref()?;
+    let labels = txn.face_definition(key).ok()?.source_labels.as_ref()?;
     let blocks = if is_static {
         &labels.statics
     } else {
@@ -276,12 +267,10 @@ fn described_face_source(
 fn granted_line(
     txn: &RulesTxn,
     grant: ability_layers::GrantKey,
-    face: Option<CardFace>,
+    key: Option<copiable_identity::ValuesKey>,
 ) -> Option<String> {
-    let definition = match face {
-        Some(face) => txn
-            .face_definition(copiable_identity::ValuesKey::kept(grant.grantor.card, face))
-            .ok()?,
+    let definition = match key {
+        Some(key) => txn.face_definition(key).ok()?,
         None => txn.copiable_definition(grant.grantor).ok()?,
     };
     let labels = definition.source_labels.as_ref()?;
@@ -302,7 +291,7 @@ fn stack_description(
             ref grantor,
             ..
         } => {
-            let face = grantor.as_deref()?.face;
+            let key = grantor.as_deref()?.key;
             return Some(DecisionSource {
                 kind: DecisionSourceKind::Activated,
                 oracle_id: txn.visible_ability_oracle_id(grant.grantor).ok()?.into(),
@@ -313,7 +302,7 @@ fn stack_description(
                     .and_then(|record| record.handles.get(viewer.0 as usize))
                     .map(Into::into),
                 ability: None,
-                text: txn.granted_line(grant, Some(face))?,
+                text: txn.granted_line(grant, Some(key))?,
             });
         }
         StackKind::Activated { ability, .. } => {
@@ -326,7 +315,7 @@ fn stack_description(
         // CR 113.7a: as a granted activation, a granted trigger is
         // described by its grantor and granting line.
         StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Granted { grant, face },
+            ability: EffectiveTriggerAbility::Granted { grant, key },
             ..
         } => {
             return Some(DecisionSource {
@@ -339,7 +328,7 @@ fn stack_description(
                     .and_then(|record| record.handles.get(viewer.0 as usize))
                     .map(Into::into),
                 ability: None,
-                text: txn.granted_line(grant, Some(face))?,
+                text: txn.granted_line(grant, Some(key))?,
             });
         }
         StackKind::Triggered { ability, .. } => {
@@ -348,9 +337,7 @@ fn stack_description(
                 oracle_id: txn.visible_ability_oracle_id(entry.source?).ok()?.into(),
                 object: txn.handle_for(viewer, entry.source?).ok(),
                 ability: None,
-                text: txn
-                    .trigger_source_label(entry.source?, entry.source_face, ability)?
-                    .into(),
+                text: txn.trigger_source_label(entry.source_key, ability)?.into(),
             });
         }
     };
@@ -448,7 +435,7 @@ fn effect_candidate_source(
                 (
                     granted.grant.grantor,
                     None,
-                    txn.granted_line(granted.grant, Some(granted.face))?,
+                    txn.granted_line(granted.grant, Some(granted.key))?,
                 )
             } else {
                 identified_candidate_object(txn, viewer, origin.source)?;
@@ -538,7 +525,7 @@ fn trigger_candidate_source(
         object: Some(object),
         ability,
         text: txn
-            .trigger_source_label(source, trigger.source_face, trigger.ability)?
+            .trigger_source_label(trigger.source_key, trigger.ability)?
             .into_owned(),
     })
 }
@@ -987,10 +974,9 @@ fn frame_context(
             // CR 113.7a, 608.2h: a source that left to pay the cost is
             // described as its paid receipt kept it.
             let kept = match activation.paid_source() {
-                Some(before) if txn.current(activation.source).is_err() => Some(
-                    txn.fact_definition(before.object, before.transforms, before.face_down)
-                        .ok()?,
-                ),
+                Some(before) if txn.current(activation.source).is_err() => {
+                    Some(txn.fact_definition(before).ok()?)
+                }
                 _ => None,
             };
             return txn
@@ -1068,7 +1054,7 @@ fn effect_decision_context(
     viewer: PlayerId,
     effect: &EffectKey,
 ) -> Option<DecisionContext> {
-    let (object, face, source_block) = match effect {
+    let (object, key, source_block) = match effect {
         // SourceLabels maps indexed static abilities but has no block
         // mapping for intrinsic keywords. The candidate names its source.
         EffectKey::IntrinsicProtectionFromEverything { .. }
@@ -1078,15 +1064,13 @@ fn effect_decision_context(
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             (
                 effect.origin.source,
-                effect.origin.source_face,
+                effect.origin.source_key,
                 effect.origin.source_block,
             )
         }
     };
     // CR 113.7a: label the effect from the face whose program created it.
-    let definition = txn
-        .face_definition(copiable_identity::ValuesKey::kept(object.card, face))
-        .ok()?;
+    let definition = txn.face_definition(key).ok()?;
     let labels = definition.source_labels.as_ref()?;
     let text = labels.blocks.get(source_block as usize)?.clone();
     Some(DecisionContext {

@@ -165,7 +165,7 @@ pub fn funding(
             o.controller == view.viewer
                 && crate::policy::in_play(o)
                 && !o.tapped
-                && land_color(catalog, &o.oracle_id).is_some()
+                && land_color(catalog, o.values_oracle_id()).is_some()
         })
         .collect::<Vec<_>>();
     lands.sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
@@ -183,11 +183,11 @@ pub fn funding(
             .find(|(color, quantity)| funds.get(color).cloned().unwrap_or_default() < **quantity)
             .map(|(color, _)| *color);
         let index = lands.iter().position(|land| {
-            deficit.is_none_or(|color| land_color(catalog, &land.oracle_id) == Some(color))
+            deficit.is_none_or(|color| land_color(catalog, land.values_oracle_id()) == Some(color))
         })?;
         let land = lands.remove(index);
         funds
-            .entry(land_color(catalog, &land.oracle_id)?)
+            .entry(land_color(catalog, land.values_oracle_id())?)
             .or_default()
             .add(&1.into());
         sources.push(land.handle.clone());
@@ -421,7 +421,7 @@ pub fn generate(
             o.controller == view.viewer
                 && crate::policy::in_play(o)
                 && !o.tapped
-                && land_color(catalog, &o.oracle_id).is_some()
+                && land_color(catalog, o.values_oracle_id()).is_some()
         }),
     };
     push(decision, &mut set, ActionPlan::Pass)?;
@@ -432,7 +432,7 @@ pub fn generate(
             if object.zone != (Zone::Hand { owner: view.viewer }) {
                 continue;
             }
-            let d = definition(catalog, &object.oracle_id)?;
+            let d = definition(catalog, object.values_oracle_id())?;
             if d.characteristics.kind != CardKind::Land {
                 continue;
             }
@@ -463,7 +463,7 @@ pub fn generate(
     sources.sort_by_key(|o| {
         (
             o.zone != (Zone::Command { owner: view.viewer }),
-            definition(catalog, &o.oracle_id)
+            definition(catalog, o.values_oracle_id())
                 .map(|d| d.characteristics.kind != CardKind::Creature)
                 .unwrap_or(true),
             o.handle.0.clone(),
@@ -471,7 +471,7 @@ pub fn generate(
     });
     for object in sources {
         check()?;
-        let d = definition(catalog, &object.oracle_id)?;
+        let d = definition(catalog, object.values_oracle_id())?;
         let Some(program) = &d.spell else {
             continue;
         };
@@ -500,7 +500,7 @@ pub fn generate(
         .iter()
         .filter(|o| o.controller == view.viewer && o.zone == Zone::Battlefield)
     {
-        let d = definition(catalog, &object.oracle_id)?;
+        let d = definition(catalog, object.values_oracle_id())?;
         for (ability, activated) in d.activated.iter().enumerate() {
             check()?;
             if activated.cost.taps_source() && !crate::policy::available_tap(object) {

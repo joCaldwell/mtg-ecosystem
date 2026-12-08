@@ -528,13 +528,13 @@ fn object_triggered_abilities(
     }
     for (grant, ability) in txn.granted_abilities(object, None)? {
         if let GrantedAbility::Triggered(ability) = ability {
-            let face = txn.current(grant.grantor)?.face();
-            abilities.push((EffectiveTriggerAbility::Granted { grant, face }, ability));
+            let key = txn.values_key(grant.grantor)?;
+            abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
         }
     }
     for (grant, ability) in spell_granted_triggers(txn, object)? {
-        let face = txn.current(grant.grantor)?.face();
-        abilities.push((EffectiveTriggerAbility::Granted { grant, face }, ability));
+        let key = txn.values_key(grant.grantor)?;
+        abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
     }
     for (effect, ability) in effect_granted_triggers(txn, object)? {
         abilities.push((EffectiveTriggerAbility::Effect { effect }, ability));

@@ -65,7 +65,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn mana_use_key(&self, source: ObjectId, index: u32) -> ManaAbilityUse {
+    pub(in crate::engine) fn mana_use_key(
+        &self,
+        source: ObjectId,
+        index: u32,
+    ) -> Result<ManaAbilityUse, String> {
         mana_use_key(self, source, index)
     }
 
@@ -352,14 +356,14 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
     Ok(ability.as_ref() == Some(&a.ability) && a.rider as usize <= a.ability.riders.len())
 }
 
-fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> ManaAbilityUse {
-    ManaAbilityUse {
+fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> Result<ManaAbilityUse, String> {
+    Ok(ManaAbilityUse {
         source,
-        face: txn.current(source).map_or(source.face, Object::face),
+        key: txn.values_key(source)?,
         kind: ManaAbilityKind::Mana,
         index,
         turn: txn.state.rules.turn.number,
-    }
+    })
 }
 
 fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
@@ -367,10 +371,8 @@ fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
 }
 
 fn mana_ability_index_used(txn: &RulesTxn, source: ObjectId, index: u32) -> bool {
-    txn.state
-        .rules
-        .mana_ability_uses
-        .contains(&txn.mana_use_key(source, index))
+    txn.mana_use_key(source, index)
+        .is_ok_and(|key| txn.state.rules.mana_ability_uses.contains(&key))
 }
 
 fn mana_receipt_tap_matches(
@@ -672,7 +674,7 @@ fn validate_mana_condition_receipt(
     // receipt kept (CR 113.7a). A token that ceased to exist after its
     // activation keeps no definition to compare with; any other source does.
     let before = &receipt.source;
-    let definition = match txn.fact_definition(before.object, before.transforms, before.face_down) {
+    let definition = match txn.fact_definition(before) {
         Ok(definition) => definition,
         Err(_) if txn.current(source).is_err() => return Ok(()),
         Err(e) => return Err(e),
@@ -725,7 +727,7 @@ fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
         if k.turn != txn.state.rules.turn.number
             || txn.current(k.source)?.zone != Zone::Battlefield
             || txn
-                .face_definition(k.key())?
+                .face_definition(k.key)?
                 .mana_abilities
                 .get(k.index as usize)
                 .is_none_or(|a| a.restriction.is_none())

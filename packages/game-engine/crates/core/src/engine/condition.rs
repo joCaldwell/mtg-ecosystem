@@ -69,7 +69,8 @@ pub(super) enum TriggerStage {
 pub(super) struct TriggerRead<'a> {
     pub controller: PlayerId,
     pub source: ObjectId,
-    pub face: CardFace,
+    /// The values key the trigger was read from (CR 113.7a).
+    pub key: Option<copiable_identity::ValuesKey>,
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
     pub witness: &'a TriggerEventWitness,
@@ -859,7 +860,9 @@ fn entry_paid_cost(
         return Ok(Quantity::zero());
     };
     let source = ObjectId {
-        face: read.face,
+        face: read
+            .key
+            .map_or(read.source.face, copiable_identity::ValuesKey::face),
         ..read.source
     };
     let (definition, face) =

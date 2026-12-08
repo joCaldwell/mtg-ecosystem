@@ -500,7 +500,7 @@ impl Strategy<'_> {
                     v.objects
                         .iter()
                         .find(|o| &o.handle == object)
-                        .and_then(|o| definition(self.catalog, &o.oracle_id).ok())
+                        .and_then(|o| definition(self.catalog, o.values_oracle_id()).ok())
                         .is_some_and(|definition| {
                             definition.static_abilities.iter().any(|a| {
                                 matches!(
@@ -935,7 +935,7 @@ impl Strategy<'_> {
                             .iter()
                             .find(|o| &o.handle == blocker_handle)
                             .ok_or("missing public blocker")?;
-                        let bd = definition(self.catalog, &blocker.oracle_id).ok();
+                        let bd = definition(self.catalog, blocker.values_oracle_id()).ok();
                         let bd_keywords = blocker.keywords.as_slice();
                         let toughness = blocker
                             .characteristics
@@ -954,7 +954,7 @@ impl Strategy<'_> {
                                 .iter()
                                 .find(|o| &o.handle == attacker)
                                 .ok_or("missing public attacker")?;
-                            let ad = definition(self.catalog, &a.oracle_id).ok();
+                            let ad = definition(self.catalog, a.values_oracle_id()).ok();
                             let ad_keywords = a.keywords.as_slice();
                             let power = a
                                 .characteristics

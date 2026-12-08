@@ -1904,13 +1904,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     }
                     // CR 604.3, 613.4a: a characteristic-defining ability
                     // supplies the toughness; zero is a state-based death.
+                    // CR 707.5: so does an entry copy's original, and a
+                    // declined copy is a 0/0 that dies (CR 704.5f).
                     if d.static_abilities.iter().any(|a| {
                         matches!(
                             a.effect,
                             kir::StaticEffect::DefinePowerToughness {
                                 toughness: Some(_),
                                 ..
-                            }
+                            } | kir::StaticEffect::EnterAsCopy { .. }
                         )
                     }) {
                         return true;

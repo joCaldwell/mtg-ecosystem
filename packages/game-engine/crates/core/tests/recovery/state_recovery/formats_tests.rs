@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2e831c770fc07a36fc42180f66b2545326f089d55170e1a23ee27cb3738d225c",
+    "6c033e6a38c5a1d3457e58da43bfd47067cd5fe10cd8a4692166073952b387f5",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "5f7a3b9a153e426a34c949c7ae1f71225a8d7ad2f1211838540b0dab19d8c681",
+    "73d02e6225c8c453a88529451a9ce70e4889c59b9a473431a08aa6b14a77671d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3386,6 +3386,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: true,
+                original_copy: None,
                 copied_oracle_id: None,
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
@@ -3396,6 +3397,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: false,
+                original_copy: None,
                 copied_oracle_id: Some(printed.clone()),
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),

@@ -83,6 +83,7 @@ pub(super) fn entry_admitted(definition: &Definition) -> Result<(), Failure> {
         matches!(
             ability.effect,
             StaticEffect::ChooseOnEntry { .. }
+                | StaticEffect::EnterAsCopy { .. }
                 | StaticEffect::PayLifeOrEnterTapped { .. }
                 | StaticEffect::RevealOrEnterTapped { .. }
         )
