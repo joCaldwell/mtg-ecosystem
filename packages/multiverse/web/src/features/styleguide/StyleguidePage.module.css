@@ -187,3 +187,17 @@
 .openSelect {
   min-height: calc(var(--s-8) * 5);
 }
+
+/* Card art behind the glass examples, as on a deck header. */
+.glassStage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: var(--s-5);
+  min-height: calc(var(--s-8) * 4);
+  padding: var(--s-5);
+  border-radius: var(--r-lg);
+  background-position: center 30%;
+  background-size: cover;
+}

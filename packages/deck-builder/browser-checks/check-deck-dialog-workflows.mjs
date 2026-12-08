@@ -57,20 +57,20 @@ try {
   assert.ok(await focused(more));
   await more.click();
   await menuItem("Delete deck").click();
-  const deletion = page.getByRole("dialog", { name: "Delete this deck", exact: true });
-  assert.ok(await focused(button(deletion, "Cancel")));
+  const deletion = page.getByRole("dialog", { name: `Delete ${list.deck.name}?`, exact: true });
+  assert.ok(await focused(button(deletion, "Keep deck")));
   const pendingDelete = await holdFailure(`**/api/decks/${list.deck.id}`, "DELETE");
   await button(deletion, "Delete deck").click();
   await pendingDelete.arrived;
-  await deletion.getByRole("status").getByText(/Deleting this deck/).waitFor();
+  await deletion.getByRole("status").getByText(/Deleting the deck/).waitFor();
   assert.ok(await button(deletion, "Close").isDisabled());
-  assert.ok(await button(deletion, "Cancel").isDisabled());
+  assert.ok(await button(deletion, "Keep deck").isDisabled());
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
   assert.ok(await deletion.isVisible());
   pendingDelete.release();
   await deletion.getByRole("alert").getByText("Fixture request failed").waitFor();
-  await button(deletion, "Cancel").click();
+  await button(deletion, "Keep deck").click();
 
   await more.click();
   await menuItem("Edit slots and tags").click();

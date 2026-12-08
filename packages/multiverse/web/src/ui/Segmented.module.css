@@ -1,14 +1,16 @@
 .seg {
   display: inline-flex;
-  min-height: var(--h-md);
+  gap: var(--s-1);
+  min-height: var(--h-button-sm);
+  padding: var(--s-1);
   border: 1px solid var(--control-line);
-  border-radius: var(--r-md);
-  overflow: hidden;
+  border-radius: var(--r-xl);
 }
 
 .option {
   position: relative;
-  padding: 0 var(--s-4);
+  padding: 0 var(--s-5);
+  border-radius: var(--r-md);
   color: var(--muted);
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -20,12 +22,12 @@
 }
 
 .on {
-  background: var(--raised);
-  color: var(--text);
+  background: var(--on);
+  color: var(--on-ink);
 }
 
 .option:focus-visible {
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 
 /* Touch (DESIGN.md, narrow screens and touch tablets): each option is a full
@@ -43,11 +45,4 @@
 .option:disabled {
   opacity: 0.6;
   cursor: progress;
-}
-
-.option[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto var(--s-3) 0;
-  border-bottom: 2px solid currentColor;
 }

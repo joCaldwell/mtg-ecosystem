@@ -3,9 +3,13 @@ import { Button } from "./Button.tsx";
 import { Dialog } from "./Dialog.tsx";
 
 export interface ConfirmDialogProps {
+  /** The question, ending in "?". */
   title: ReactNode;
+  /** One line of consequence. */
   children: ReactNode;
   confirmLabel: string;
+  /** What declining keeps ("Keep deck"); a danger confirm always names it. */
+  cancelLabel?: string;
   tone?: "default" | "danger";
   onConfirm: () => void;
   onClose: () => void;
@@ -14,8 +18,9 @@ export interface ConfirmDialogProps {
   sheet?: boolean;
 }
 
-/** A yes/no question. A dangerous confirm starts with focus on Cancel. */
-export function ConfirmDialog({ title, children, confirmLabel, tone = "default", onConfirm, onClose, busy = false, sheet = false }: ConfirmDialogProps) {
+/** A yes/no question. A dangerous confirm is a solid red action and starts
+ *  with focus on the ghost "Keep …" choice. */
+export function ConfirmDialog({ title, children, confirmLabel, cancelLabel = "Cancel", tone = "default", onConfirm, onClose, busy = false, sheet = false }: ConfirmDialogProps) {
   const danger = tone === "danger";
   const size = sheet ? "touch" : "md";
   return (
@@ -23,14 +28,16 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "default",
       title={title}
       onClose={onClose}
       busy={busy}
+      width="sm"
       placement={sheet ? "sheet" : "center"}
       footer={
         <>
           <Button variant="ghost" size={size} onClick={onClose} disabled={busy} data-autofocus={danger ? "" : undefined}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button
-            variant={danger ? "reject" : "primary"}
+            variant="primary"
+            tone={danger ? "cut" : undefined}
             size={size}
             onClick={() => { if (!busy) onConfirm(); }}
             aria-disabled={busy || undefined}

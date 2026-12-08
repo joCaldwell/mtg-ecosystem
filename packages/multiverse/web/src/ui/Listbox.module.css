@@ -1,14 +1,29 @@
 /* The closed trigger and the open list shared by Select and MultiSelect. */
 
+/* A trigger is an input, not a button: a real >=3:1 border, no ring edge. */
 .trigger {
   border-color: var(--control-line);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: none;
+  font-weight: normal;
   justify-content: space-between;
   text-align: left;
 }
 
+.trigger:hover:not(:disabled),
 .trigger[aria-expanded="true"] {
   border-color: var(--control-line);
   background: linear-gradient(var(--hover), var(--hover)), var(--surface);
+  box-shadow: none;
+}
+
+@media (forced-colors: none) {
+  .trigger:focus-visible {
+    outline: none;
+    border-color: var(--sel);
+    box-shadow: 0 0 0 3px var(--focus-halo);
+  }
 }
 
 .panel {

@@ -1,0 +1,34 @@
+/* Ghost buttons and icon buttons inside read the bar's ink and hover. */
+.toolbar {
+  --ghost-ink: var(--text);
+  --ghost-hover: var(--glass-item-hover);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: var(--s-1);
+  border: 1px solid transparent;
+  border-radius: var(--r-xl);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-edge);
+}
+
+.toolbar > :first-child:not(:only-child) {
+  margin-inline-end: var(--s-1);
+}
+
+/* Items are one step shorter than the bar, like the mock's 28 in 34. */
+.toolbar > :is(button, a) {
+  min-height: var(--h-button-sm);
+}
+
+.separator {
+  width: 1px;
+  height: var(--s-6);
+  margin: 0 var(--s-1);
+  background: var(--glass-rule);
+}
+
+@media (forced-colors: active) {
+  .separator { background: CanvasText; }
+}

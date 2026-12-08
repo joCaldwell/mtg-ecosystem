@@ -18,7 +18,7 @@
 
 .bar:focus-within {
   border-color: var(--sel);
-  box-shadow: 0 0 0 3px var(--sel-bg);
+  box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
 .addLabel {
@@ -61,10 +61,10 @@
   max-inline-size: calc(100vw - 2 * var(--s-4));
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--line-strong);
+  border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--raised);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
 }
 
 .drop[popover]:not(:popover-open) { display: none; }

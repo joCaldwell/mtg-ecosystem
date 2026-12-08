@@ -19,12 +19,7 @@ button.name:hover { color: var(--text-soft); text-decoration: underline dotted v
 .powerLink { text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-1); border-radius: 0; color: var(--text-soft); text-align: left; }
 .powerLink:hover { color: var(--text); text-decoration-color: var(--sel); }
 .stats { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-top: var(--s-7); }
-.actions { display: flex; align-items: center; gap: var(--s-3); margin-left: auto; }
-/* Opaque controls keep their contrast even on the brightest part of a crop.
-   Override transparent generic hover fills as well as the resting surface. */
-.actions > button, .actions [aria-haspopup="menu"], .action { background: var(--raised); }
-.actions > button:hover, .actions [aria-haspopup="menu"]:hover, .action:hover { background: var(--surface); border-color: var(--line-hover); }
-.action { display: inline-flex; align-items: center; height: var(--h-md); padding: 0 var(--s-5); border: 1px solid var(--line-strong); border-radius: var(--r-md); color: var(--text); white-space: nowrap; }
+.actions { margin-left: auto; }
 .lifecycle { display: flex; align-items: center; gap: var(--s-3); }
 .archived:not(.compact) { padding-top: var(--s-6); isolation: isolate; }
 .archiveNotice { color: var(--text-soft); font-size: var(--text-sm); margin-bottom: var(--s-4); max-width: 100%; }
