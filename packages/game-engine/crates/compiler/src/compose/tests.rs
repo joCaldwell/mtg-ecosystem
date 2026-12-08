@@ -4466,6 +4466,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         context: Context::Spell,
         optional_placement: None,
         vars: &crate::compose::vars::VarIds::default(),
+        trigger: None,
     };
     let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
         Ok(lower(prefix)?.instructions)
@@ -6751,6 +6752,40 @@ fn sacrifice_history_lowers_only_your_sacrifice_this_turn() {
             unqualified,
             "{}: a sacrifice read keeps Search out",
             definition.name
+        );
+    }
+}
+
+/// CR 113.7, 608.2c: a triggered removal of counters acts on its own source
+/// only. Reluctant Dounguard's "remove a -1/-1 counter from this creature"
+/// lowers; read as "it" (the creature that entered), as "each creature you
+/// control" or as "all -1/-1 counters", it is refused.
+#[test]
+fn a_triggered_counter_removal_admits_only_its_source() {
+    const DOUNGUARD: &str =
+        include_str!("../../../../tests/fixtures/cards/162dcfa0-36e4-41cd-8322-08e810ff04d4.json");
+    lower_current(DOUNGUARD).unwrap();
+    let one = json!({"amount": "fixed", "value": 1});
+    for (from, count) in [
+        (json!({"ref": "it"}), one.clone()),
+        (
+            json!({"ref": "each", "filter": {"types": ["creature"], "control": "you"}}),
+            one,
+        ),
+        (json!({"ref": "this", "noun": "creature"}), json!("all")),
+    ] {
+        let edited = edit_source(DOUNGUARD, |row| {
+            let result = &mut row["faces"][0]["result"];
+            let step = &mut result["abilities"][1]["effects"][0]["steps"][0];
+            assert_eq!(step["effect"], "remove-counters");
+            step["from"] = from.clone();
+            step["count"] = count.clone();
+            result["lines"][1]["ability"] = result["abilities"][1].clone();
+        });
+        assert_eq!(
+            lower_current(&edited).unwrap_err().reason,
+            "verb:remove-counters:counter_kind_or_amount",
+            "{from} {count}"
         );
     }
 }
