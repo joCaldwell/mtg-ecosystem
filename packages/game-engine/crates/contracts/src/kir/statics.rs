@@ -228,17 +228,39 @@ pub enum StaticRule {
     /// CR 601.2f, 602.2b, 605.1a: activated abilities of the affected
     /// permanents (`abilities` says whether mana abilities are in) cost
     /// `change` less when `activator` activates them. The change joins the
-    /// ability's own changes in its cost lock.
+    /// ability's own changes in its cost lock. A `keyword` rule ("equip
+    /// abilities you activate") reaches only abilities of that keyword, and
+    /// its scope may name no permanent (`Anywhere`, empty filter), reaching
+    /// the ability wherever it functions.
     ActivationCost {
         affects: Scope,
         abilities: ActivationBan,
         activator: PlayerExpr,
         change: SpellCostChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keyword: Option<crate::ActivationKeyword>,
     },
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
     /// CR 113.10, 601.2i: matching spells have a cast-trigger ability.
     SpellAbility(SpellAbilityGrant),
+    /// CR 502.3: a rule the untap step reads as the active player
+    /// determines which of their permanents untap. Only the untap step reads
+    /// it; an untap by an effect or a cost does not.
+    UntapStep {
+        step: UntapStepRule,
+    },
+}
+
+/// CR 502.3: "effects can keep one or more of a player's permanents from
+/// untapping". Read once as the step builds its set, from current control
+/// and characteristics.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "untap", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UntapStepRule {
+    /// The affected permanents don't untap during their controller's untap
+    /// step. "Your untap step" on the source is that same step.
+    Skip { affects: Scope },
 }
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
@@ -906,7 +928,10 @@ impl StaticRule {
             | Self::AttackRestriction { affects, .. }
             | Self::AttackCost { affects, .. }
             | Self::ActivationCost { affects, .. }
-            | Self::ActivationProhibition(ActivationProhibition { affects, .. }) => vec![affects],
+            | Self::ActivationProhibition(ActivationProhibition { affects, .. })
+            | Self::UntapStep {
+                step: UntapStepRule::Skip { affects },
+            } => vec![affects],
             Self::Replacement { effect } => match effect {
                 ReplacementRule::Move { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
@@ -2374,7 +2399,15 @@ impl crate::StaticAbility {
                 if counts_all_counter_kinds(multiplier, condition.as_ref()) {
                     return invalid("all-kinds-counter-count");
                 }
-                if condition.as_ref().is_some_and(|c| !condition_supported(c)) {
+                // CR 604.1, 611.3a: read as the rule applies, over the
+                // current game; a battlefield static reads its permanent.
+                let site = CondSite::Rule {
+                    source: self.functioning_zone == crate::FunctioningZone::Battlefield,
+                };
+                if condition
+                    .as_ref()
+                    .is_some_and(|c| check_cond(site, c).is_err())
+                {
                     return invalid("rule-condition");
                 }
                 // A member is bound only by a continuous effect's `affects`.
@@ -2588,11 +2621,22 @@ impl crate::StaticAbility {
                         affects,
                         activator,
                         change: SpellCostChange::Reduce { mana, .. },
+                        keyword,
                         ..
                     } => {
                         on_battlefield
                             && condition.is_none()
                             && scope_valid(affects, definition, Layer::Ability)
+                            // "[Keyword] abilities you activate" names no
+                            // permanent; any other scope names permanents.
+                            && match affects {
+                                Scope::Matching {
+                                    filter,
+                                    member: None,
+                                    zone: ZoneExpr::Anywhere,
+                                } => keyword.is_some() && filter.0.is_empty(),
+                                scope => scope.zone().is_none_or(ZoneExpr::is_battlefield),
+                            }
                             && player_is_bound(activator)
                             && mana.colored.is_empty()
                             && mana.generic > Quantity::zero()
@@ -2603,6 +2647,24 @@ impl crate::StaticAbility {
                     }
                     StaticRule::SpellAbility(grant) => {
                         on_battlefield && condition.is_none() && grant.admitted()
+                    }
+                    // CR 502.3: read at the step, outside the layers, so a
+                    // power or keyword term reads the current value; any
+                    // permanent can be kept tapped.
+                    StaticRule::UntapStep {
+                        step: UntapStepRule::Skip { affects },
+                    } => {
+                        on_battlefield
+                            && matches!(
+                                affects,
+                                Scope::Source
+                                    | Scope::Matching {
+                                        zone: ZoneExpr::Battlefield,
+                                        ..
+                                    }
+                            )
+                            && host_bound(affects, definition)
+                            && affects.filter().is_none_or(|p| declaration_pred_valid(&p))
                     }
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).

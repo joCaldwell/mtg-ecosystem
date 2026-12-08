@@ -259,7 +259,7 @@ fn live_damage_rule(
         return Ok(None);
     };
     Ok(
-        (!txn.printed_abilities_lost(source)? && txn.condition_holds(holder, condition)?)
+        (!txn.printed_abilities_lost(source)? && txn.rule_holds(holder, condition)?)
             .then_some((holder, rule)),
     )
 }
@@ -274,7 +274,7 @@ fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<(ObjectId, u32, &Object, &Sta
         {
             if let Some((rule, condition)) = RulesTxn::damage_rule(ability)
                 && !txn.printed_abilities_lost(holder.id)?
-                && txn.condition_holds(holder, condition)?
+                && txn.rule_holds(holder, condition)?
             {
                 rules.push((holder.id, index as u32, holder, rule));
             }

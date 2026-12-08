@@ -633,6 +633,7 @@ fn activation_header(
         }
     };
     Ok(ActivatedAbility {
+        keyword: None,
         x_mana_cost,
         hybrid_mana,
         modal: None,
@@ -1850,6 +1851,7 @@ fn compose_face(
                         ),
                     )?;
                     definition.activated.push(ActivatedAbility {
+                        keyword: None,
                         x_mana_cost: false,
                         hybrid_mana: vec![],
                         modal: None,

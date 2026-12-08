@@ -1779,6 +1779,19 @@ pub struct ActivatedAbility {
     /// in printed order, locked into the total as the activation begins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cost_changes: Vec<ActivationCostChange>,
+    /// The keyword ability this is, for effects that name it ("equip
+    /// abilities", "cycling abilities"); none for any other ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<ActivationKeyword>,
+}
+
+/// CR 702.6a, 702.29a, 702.29f: a keyword family an effect can name among
+/// activated abilities. Typecycling abilities are cycling abilities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationKeyword {
+    Equip,
+    Cycling,
 }
 /// CR 601.2f, 602.2b (2026-09-25): one printed change to an ability's own
 /// activation cost. `multiplier` ("for each ...") and `condition` ("if ...")

@@ -44,6 +44,20 @@ const HECKLING_FIENDS: &str = record!("4b8fb8dc-f1c5-4994-8a58-4849e7e85539");
 const CABAL_COFFERS: &str = record!("7358e164-5704-4e78-9b21-6a9bf2a968ce");
 /// "Sacrifice a creature: Add {C}{C}."
 const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
+/// "Equip abilities you activate cost {1} less to activate."
+const BUREAU_HEADMASTER: &str = record!("c022b5df-1d85-44c0-94a1-d01b345b845b");
+/// "Equip costs you pay cost {1} less."
+const AURIOK_STEELSHAPER: &str = record!("e3ee8b0e-9bdc-4b9a-b4f9-59189dd6a80d");
+/// "Cycling abilities you activate cost {2} less to activate."
+const FLUCTUATOR: &str = record!("5ed0c7cc-9969-4387-90f8-3084dd18026b");
+/// "Equip {1}"
+const SKULLCLAMP: &str = record!("65986c1b-8e51-4604-b685-d82fa7d1263a");
+/// "Equip {3}"
+const PARIAHS_SHIELD: &str = record!("f2103ab8-a183-4db8-98dd-4146217b5125");
+/// "{T}: Untap another target permanent. Cycling {1}{U}"
+const VIZIER_OF_TUMBLING_SANDS: &str = record!("699fc7cf-1ad3-4c32-b3e4-49f9a2da4b26");
+/// "Flying. Islandcycling {2}"
+const SHORELINE_RANGER: &str = record!("606fbf99-d3e3-4131-b991-3cb71c003834");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -296,13 +310,26 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
 ///   once the Foundry is a creature, Training Grounds' floored reduction
 ///   applies first, so {2} becomes {1}, then {0}.
 /// - Without a static the printed cost stands.
+/// - CR 702.6a, 702.29a, 702.29f: statics naming a keyword family reach that
+///   family wherever it is activated. Bureau Headmaster takes Skullclamp's
+///   Equip {1} to {0}; your Auriok Steelshaper takes Pariah's Shield's
+///   Equip {3} to {2}, an opponent's adds nothing. Fluctuator takes
+///   islandcycling {2} to {0} and Vizier of Tumbling Sands' Cycling {1}{U}
+///   to {U} in hand, leaving coloured mana untouched; Training Grounds does
+///   not reach a creature card in hand.
 #[test]
 fn battlefield_statics_lower_activated_abilities() {
     // (card id, printed index, locked total, lands that pay it)
     type Activation<'a> = (u32, u32, ManaCost, &'a [u32]);
-    // (records, permanents and their controller, activations in order)
-    type Row<'a> = (&'a [&'a str], &'a [(&'a str, u8)], &'a [Activation<'a>]);
-    let rows: [Row; 5] = [
+    // (records, permanents and their controller, cards in player 0's hand,
+    // activations in order)
+    type Row<'a> = (
+        &'a [&'a str],
+        &'a [(&'a str, u8)],
+        &'a [&'a str],
+        &'a [Activation<'a>],
+    );
+    let rows: [Row; 9] = [
         (
             &[TRAINING_GROUNDS, KNIGHT_OF_THE_EBON_LEGION, ATLA_PALANI],
             &[
@@ -311,6 +338,7 @@ fn battlefield_statics_lower_activated_abilities() {
                 ("Swamp", 0),
                 ("Atla Palani, Nest Tender", 0),
             ],
+            &[],
             &[
                 (1, 0, mana(0, &[Color::B]), &[2]),
                 (3, 0, mana(1, &[]), &[]),
@@ -319,11 +347,13 @@ fn battlefield_statics_lower_activated_abilities() {
         (
             &[TRAINING_GROUNDS, HECKLING_FIENDS],
             &[("Training Grounds", 0), ("Heckling Fiends", 0)],
+            &[],
             &[(1, 0, mana(0, &[Color::R]), &[])],
         ),
         (
             &[HEARTSTONE, KNIGHT_OF_THE_EBON_LEGION],
             &[("Heartstone", 1), ("Knight of the Ebon Legion", 0)],
+            &[],
             &[(1, 0, mana(1, &[Color::B]), &[])],
         ),
         (
@@ -334,18 +364,51 @@ fn battlefield_statics_lower_activated_abilities() {
                 ("Mishra's Foundry", 0),
                 ("Forest", 0),
             ],
+            &[],
             &[(2, 0, mana(1, &[]), &[3]), (2, 0, mana(0, &[]), &[])],
         ),
         (
             &[KNIGHT_OF_THE_EBON_LEGION],
             &[("Knight of the Ebon Legion", 0)],
+            &[],
             &[(0, 0, mana(2, &[Color::B]), &[])],
         ),
+        (
+            &[BUREAU_HEADMASTER, SKULLCLAMP],
+            &[("Bureau Headmaster", 0), ("Skullclamp", 0)],
+            &[],
+            &[(1, 0, mana(0, &[]), &[])],
+        ),
+        (
+            &[AURIOK_STEELSHAPER, PARIAHS_SHIELD],
+            &[
+                ("Auriok Steelshaper", 0),
+                ("Auriok Steelshaper", 1),
+                ("Pariah's Shield", 0),
+            ],
+            &[],
+            &[(2, 0, mana(2, &[]), &[])],
+        ),
+        (
+            &[FLUCTUATOR, SHORELINE_RANGER, VIZIER_OF_TUMBLING_SANDS],
+            &[("Fluctuator", 0)],
+            &["Shoreline Ranger", "Vizier of Tumbling Sands"],
+            &[(1, 0, mana(0, &[]), &[]), (2, 1, mana(0, &[Color::U]), &[])],
+        ),
+        (
+            &[TRAINING_GROUNDS, VIZIER_OF_TUMBLING_SANDS],
+            &[("Training Grounds", 0)],
+            &["Vizier of Tumbling Sands"],
+            &[(1, 1, mana(1, &[Color::U]), &[])],
+        ),
     ];
-    for (records, cards, activations) in rows {
+    for (records, cards, hand, activations) in rows {
         let mut b = board(records);
         for (name, controller) in cards {
             b = b.permanent_or_hand(name, *controller, *controller, false);
+        }
+        for name in hand {
+            b = b.permanent_or_hand(name, 0, 0, true);
         }
         let mut g = game(b);
         for (id, ability, total, paid) in activations {
