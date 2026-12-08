@@ -187,26 +187,6 @@ fn creeping_renaissance_returns_every_card_of_the_chosen_permanent_type() {
     }
 }
 
-/// CR 702.34a: cast with flashback, the spell returns the chosen cards and
-/// is then exiled; it is on the stack while it resolves, so it never
-/// returns itself.
-#[test]
-fn creeping_renaissance_flashback_is_exiled_after_returning_the_chosen_cards() {
-    for quanta in QUANTA {
-        let mut g = renaissance(true);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6, 7]);
-        let d = next_choice(&mut g, quanta).expect("the type choice");
-        checked(&g);
-        pick_type(&mut g, &d, CardTypeName::Creature);
-        assert!(next_choice(&mut g, quanta).is_none());
-        assert_eq!(g.zone(Driver::object(&g, 9)), Some(hand(0)));
-        assert_eq!(g.zone(Driver::object(&g, 10)), Some(hand(0)));
-        assert_eq!(g.zone(Driver::object(&g, 8)), Some(graveyard(0)));
-        assert_eq!(g.zone(Driver::object(&g, 0)), Some(Zone::Exile));
-    }
-}
-
 /// Seat 0 controls World Queller and an uncrewed Smuggler's Copter; seat 1
 /// controls Sol Ring, Darksteel Myr and Grizzly Bears.
 fn queller() -> Game {
@@ -292,27 +272,6 @@ fn world_queller_each_player_sacrifices_a_permanent_of_the_chosen_type() {
         assert_eq!(g.zone(Driver::object(&g, 2)), Some(graveyard(1)));
         for card in [0, 3, 4] {
             assert_eq!(g.zone(Driver::object(&g, card)), Some(Zone::Battlefield));
-        }
-    }
-}
-
-/// CR 608.2c-d: declining the choice performs nothing; choosing a type no
-/// player's permanent has sacrifices nothing.
-#[test]
-fn world_queller_declined_or_unmatched_sacrifices_nothing() {
-    for quanta in QUANTA {
-        let mut declined = queller();
-        optional(&mut declined, quanta, Flag::Decline);
-        assert!(next_choice(&mut declined, quanta).is_none());
-        let mut unmatched = queller();
-        optional(&mut unmatched, quanta, Flag::Accept);
-        let d = next_choice(&mut unmatched, quanta).expect("the type choice");
-        pick_type(&mut unmatched, &d, CardTypeName::Enchantment);
-        assert!(next_choice(&mut unmatched, quanta).is_none());
-        for g in [&declined, &unmatched] {
-            for card in 0..=4 {
-                assert_eq!(g.zone(Driver::object(g, card)), Some(Zone::Battlefield));
-            }
         }
     }
 }

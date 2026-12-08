@@ -1,5 +1,5 @@
 import type { Observation } from '@multiverse/game-server-sdk';
-import type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
+import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { faceOf, publicZoneImages, seatTones, type CardImages, type View } from './live-play.ts';
 
@@ -17,8 +17,9 @@ type ZoneName = VisibleObject['zone']['zone'];
 /** A committed view and the stream cursor it was published at. */
 export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly resume?: true }
 
-/** Words, or a card as the line's view showed it. */
-export type LogPart = string | { readonly object: VisibleObject };
+/** Words, a card as the line's view showed it, or a card the view names by
+ * Oracle identity alone (a card revealed from another player's hand). */
+export type LogPart = string | { readonly object: VisibleObject } | { readonly oracle_id: string };
 export interface LogEntry {
   /** Unique and stable: the view's cursor and the line's place in it. */
   readonly key: string;
@@ -177,6 +178,18 @@ function opening(lines: Lines, before: View | null, view: View): void {
       const kept = 7 - Math.max(0, p.mulligans_taken - 1);
       lines.add(p.player, [`Kept ${kept}`], { kept });
     }
+  }
+  // CR 103.6b, 701.20a: a card revealed from its owner's opening hand is
+  // known to every player, by Oracle identity.
+  const count = (rows: readonly [number, string][] | undefined) => {
+    const counts = new Map<string, number>();
+    for (const [owner, oracle] of rows ?? []) counts.set(`${owner}\n${oracle}`, (counts.get(`${owner}\n${oracle}`) ?? 0) + 1);
+    return counts;
+  };
+  const known = count(before?.known_searched_hand);
+  for (const [key, n] of count(view.known_searched_hand)) {
+    const [owner, oracle_id] = key.split('\n') as [string, string];
+    for (let i = known.get(key) ?? 0; i < n; i++) lines.add(Number(owner), ['Revealed ', { oracle_id }]);
   }
   // CR 103.6a: a card begun on the battlefield from its owner's opening hand.
   const begun = new Set((before?.objects ?? []).filter((o) => o.zone.zone === 'battlefield').map((o) => o.handle));
@@ -478,7 +491,18 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       name: face.name, image: face.image, whole: true, preview: () => ({ id: `log:${object.handle}`, face }),
     };
   };
-  const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : card(p.object));
+  // A card named by Oracle identity alone has no object, so its zone is
+  // unknown: the image follows the private-zone rule, as printedSources does.
+  const named = (oracle_id: string): PlayLogCard => {
+    const printedFace = printed.get(oracle_id)?.faces;
+    const one = printedFace?.length === 1 ? printedFace[0] : undefined;
+    const face: PlayFace = {
+      name: one?.name ?? 'Unidentified card', image: one?.image_url ? images(one.image_url, 'hand') : null,
+      manaCost: one?.mana_cost ?? null, typeLine: one?.type_line ?? null, text: one?.oracle_text ?? null, stats: null,
+    };
+    return { key: oracle_id, name: face.name, image: face.image ?? null, whole: true, preview: () => ({ id: `log:${oracle_id}`, face }) };
+  };
+  const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : named(p.oracle_id));
   const entries = log?.entries ?? [];
   const groups: { turn: number; entries: LogEntry[] }[] = [];
   for (const entry of entries) {

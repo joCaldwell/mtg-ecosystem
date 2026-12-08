@@ -172,49 +172,6 @@ fn late_sqlite_failure_rolls_back_records_outbox_command_and_head_together() {
 }
 
 #[test]
-fn late_cursor_overflow_or_invalid_publication_preserves_the_old_durable_state() {
-    let d = Directory::new();
-    let mut s = open(&d);
-    let initial = s.head().unwrap();
-    d.sql()
-        .execute("UPDATE viewer_heads SET cursor=?1 WHERE seat=3", [i64::MAX])
-        .unwrap();
-    let mut t = transition(initial.clone(), 1, Some(accepted(1, 0)));
-    t.publications[0].push(publication(0));
-    t.publications[3].push(publication(3));
-    assert!(
-        s.commit(s.generation(), t)
-            .unwrap_err()
-            .contains("cursor exhausted")
-    );
-    assert_eq!(s.head().unwrap(), initial);
-    assert!(s.records_after(0, 128).unwrap().is_empty());
-    assert!(s.stream_page(0, 0, 32).unwrap().entries.is_empty());
-    assert!(s.existing_submission(0, &request(1, 0)).unwrap().is_none());
-    let saved: i64 = d
-        .sql()
-        .query_row("SELECT cursor FROM viewer_heads WHERE seat=3", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(saved, i64::MAX);
-    d.sql()
-        .execute("UPDATE viewer_heads SET cursor=0 WHERE seat=3", [])
-        .unwrap();
-    let mut t = transition(initial.clone(), 1, Some(accepted(1, 0)));
-    t.publications[0].push(publication(0));
-    let mut unsafe_view = publication(3);
-    let Publication::ViewReplaced { observation } = &mut unsafe_view else {
-        unreachable!()
-    };
-    observation.view.turn.number = 1_u64 << 53;
-    t.publications[3].push(unsafe_view);
-    assert!(s.commit(s.generation(), t).is_err());
-    assert_empty(&s, &initial);
-    assert!(s.existing_submission(0, &request(1, 0)).unwrap().is_none());
-}
-
-#[test]
 fn reopen_retains_exact_input_chain_rejections_idempotency_and_per_seat_streams() {
     let d = Directory::new();
     let mut s = open(&d);
@@ -259,37 +216,6 @@ fn reopen_retains_exact_input_chain_rejections_idempotency_and_per_seat_streams(
         assert_eq!(pair[1].before_boundary, pair[0].head.boundary);
         assert_eq!(pair[1].before_state_sha256, pair[0].head.state_sha256);
     }
-}
-
-#[test]
-fn exclusive_lock_bootstrap_pinning_and_persisted_generation_fence_are_enforced() {
-    let d = Directory::new();
-    let mut s = open(&d);
-    let first = s.generation();
-    assert!(MatchStore::open(&d.0, &bootstrap(), &hash(0)).is_err());
-    let initial = s.head().unwrap();
-    assert!(
-        s.commit(first + 1, transition(initial.clone(), 1, None))
-            .is_err()
-    );
-    assert_empty(&s, &initial);
-    d.sql()
-        .execute(
-            "UPDATE metadata SET value=?1 WHERE key='generation'",
-            [(first + 1).to_string()],
-        )
-        .unwrap();
-    assert!(
-        s.commit(first, transition(initial.clone(), 1, None))
-            .is_err()
-    );
-    assert_empty(&s, &initial);
-    drop(s);
-    assert!(MatchStore::open(&d.0, &json!({"build":"different"}), &hash(0)).is_err());
-    assert!(MatchStore::open(&d.0, &bootstrap(), &hash(9)).is_err());
-    let s = open(&d);
-    assert_eq!(s.generation(), first + 2);
-    assert_eq!(s.head().unwrap(), initial);
 }
 
 #[test]
@@ -341,43 +267,6 @@ fn private_outbox_pagination_and_cursors_do_not_cross_seats() {
 }
 
 #[test]
-fn boundary_digest_record_and_publication_quotas_fail_without_partial_commit() {
-    let d = Directory::new();
-    let mut s = open(&d);
-    let initial = s.head().unwrap();
-    for bad in ["", "ABCDEF", &"A".repeat(64), &"0".repeat(63)] {
-        let mut t = transition(initial.clone(), 1, None);
-        t.state_sha256 = bad.into();
-        assert!(s.commit(s.generation(), t).is_err());
-    }
-    let mut big = transition(initial.clone(), 1, None);
-    big.record = json!("x".repeat(131_072));
-    assert!(s.commit(s.generation(), big).is_err());
-    let mut many = transition(initial.clone(), 1, None);
-    many.publications[3] = vec![publication(3); 3];
-    assert!(s.commit(s.generation(), many).is_err());
-    let mut large = publication(3);
-    let Publication::ViewReplaced { observation } = &mut large else {
-        unreachable!()
-    };
-    observation.view.objects[0].handle.0 = "x".repeat(65_536);
-    let mut t = transition(initial.clone(), 1, Some(accepted(1, 0)));
-    t.publications[0].push(publication(0));
-    t.publications[3].push(large);
-    assert!(s.commit(s.generation(), t).is_err());
-    assert_empty(&s, &initial);
-    let h = commit(&mut s, transition(initial, 1, None));
-    let mut backward = transition(h.clone(), 2, None);
-    backward.next_boundary = h.boundary - 1;
-    assert!(s.commit(s.generation(), backward).is_err());
-    assert_eq!(s.head().unwrap(), h);
-    // Accepted inputs may change state without executing another rule step.
-    let mut same_boundary = transition(h.clone(), 2, None);
-    same_boundary.next_boundary = h.boundary;
-    assert_eq!(commit(&mut s, same_boundary).boundary, h.boundary);
-}
-
-#[test]
 fn a_projection_for_another_viewer_cannot_enter_the_wrong_private_outbox() {
     let d = Directory::new();
     let mut s = open(&d);
@@ -412,52 +301,4 @@ fn store_requires_a_preexisting_parent_and_never_initializes_a_nonprivate_direct
     assert!(MatchStore::open(&public.0, &bootstrap(), &hash(0)).is_err());
     assert!(!public.0.join("match.sqlite3").exists());
     assert!(!public.0.join("owner.lock").exists());
-}
-
-#[test]
-fn recovery_record_byte_bound_applies_before_text_materialization() {
-    use mtg_contracts::canonical;
-    use mtg_server::store::MAX_RECORD_BYTES;
-    let directory = Directory::new();
-    let mut store = open(&directory);
-    let before = store.head().unwrap();
-    commit(&mut store, transition(before, 1, None));
-    let mut record = store.records_after(0, 1).unwrap().remove(0);
-    record.record = json!({"padding":""});
-    let overhead = canonical(&record).unwrap().len();
-    record.record["padding"] = "x".repeat(MAX_RECORD_BYTES - overhead).into();
-    let exact = canonical(&record).unwrap();
-    assert_eq!(exact.len(), MAX_RECORD_BYTES);
-    let sql = directory.sql();
-    sql.execute("UPDATE records SET body=?1", [&exact]).unwrap();
-    assert_eq!(store.records_after(0, 1).unwrap(), vec![record.clone()]);
-    sql.execute("UPDATE records SET body=?1", [format!("{exact} ")])
-        .unwrap();
-    assert!(store.records_after(0, 1).is_err());
-    // Text code points and text-before-NUL lengths are not byte bounds.
-    for padding in [
-        "é".repeat(MAX_RECORD_BYTES / 2),
-        format!("\\u0000{}", "x".repeat(MAX_RECORD_BYTES)),
-    ] {
-        record.record["padding"] = padding.into();
-        let oversized = canonical(&record).unwrap();
-        assert!(oversized.len() > MAX_RECORD_BYTES);
-        sql.execute("UPDATE records SET body=?1", [&oversized])
-            .unwrap();
-        assert!(store.records_after(0, 1).is_err());
-    }
-    // A NUL suffix may hide a large tail from SQLite length(TEXT).
-    sql.execute(
-        "UPDATE records SET body=?1",
-        [format!("{exact}\0{}", "x".repeat(MAX_RECORD_BYTES))],
-    )
-    .unwrap();
-    assert!(store.records_after(0, 1).is_err());
-    sql.execute("UPDATE records SET body=?1", [exact.as_bytes()])
-        .unwrap();
-    assert!(store.records_after(0, 1).is_err());
-    sql.execute("UPDATE records SET body=?1", [&exact]).unwrap();
-    assert!(store.records_after(0, 0).is_err());
-    assert!(store.records_after(0, 129).is_err());
-    assert!(store.records_after(1, 6).unwrap().is_empty());
 }

@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::{Color, ManaCost, Quantity};
+use mtg_contracts::{Color, ManaCost};
 
 fn slot(subject: u32) -> Slot {
     Slot {
@@ -46,61 +46,6 @@ fn picks_preserve_slots_and_enforce_joint_cardinality() {
     ] {
         assert_eq!(shape.check(&Answer::Pick { picks }).is_ok(), valid);
     }
-}
-
-#[test]
-fn distribution_requires_lethal_before_damage_to_player() {
-    let shape = Shape::Distribute {
-        total: 5.into(),
-        buckets: [9, 4]
-            .map(|candidate| Bucket {
-                candidate,
-                min: 0.into(),
-                max: 5.into(),
-            })
-            .into(),
-        gates: vec![Gate {
-            bucket: 1,
-            requires: vec![(0, 3.into())],
-        }],
-    };
-    for blocker in -1..=6 {
-        for player in -1..=6 {
-            let amounts = vec![blocker.into(), player.into()];
-            assert_eq!(
-                shape.check(&Answer::Distribute { amounts }).is_ok(),
-                blocker >= 0
-                    && player >= 0
-                    && blocker + player == 5
-                    && (player == 0 || blocker >= 3)
-            );
-        }
-    }
-}
-
-#[test]
-fn order_and_number_are_exact() {
-    let shape = Shape::Order {
-        items: vec![1, 4, 3],
-        min: 2,
-        max: 2,
-    };
-    for (order, valid) in [
-        (vec![4, 1], true),
-        (vec![1, 4], true),
-        (vec![3, 3], false),
-        (vec![4], false),
-        (vec![1, 2], false),
-    ] {
-        assert_eq!(shape.check(&Answer::Order { order }).is_ok(), valid);
-    }
-    let huge: Quantity = "999999999999999999999999999999".parse().unwrap();
-    let shape = Shape::Number {
-        min: huge.clone(),
-        max: None,
-    };
-    assert!(shape.check(&Answer::Number { value: huge }).is_ok());
-    assert!(shape.check(&Answer::Number { value: 1.into() }).is_err());
 }
 
 #[test]

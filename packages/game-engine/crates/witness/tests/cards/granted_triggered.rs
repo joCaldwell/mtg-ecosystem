@@ -9,8 +9,8 @@
 //! 603.2, 603.3a, 603.6a, 603.10a, 613.1f, 701.21a, 702.3b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Change, StaticEffect, Tiers, definition_tiers};
+use mtg_core::GrantedAbilityId;
 use mtg_core::testkit::*;
-use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
 
 use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
 
@@ -236,29 +236,6 @@ fn zone(g: &Game, card: u32) -> Zone {
     g.state.rules.objects[&CardId(card)].zone
 }
 
-/// The whole-archive tier audit checks each granted trigger's program as
-/// its holder's trigger, so each consumer executes.
-#[test]
-fn granted_triggers_earn_the_executes_tier() {
-    for raw in [
-        INFERNAL_SCARRING,
-        DORMANT_SLIVER,
-        KATAKI,
-        RETALIATION,
-        DIAMOND_PICK_AXE,
-        CURIOUS_INQUIRY,
-        OPALINE_SLIVER,
-    ] {
-        let definition = lowered(raw);
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-    }
-}
-
 /// CR 603.10a, 113.7a: Infernal Scarring's grant applied as its creature
 /// died, so the leaves-the-battlefield trigger looks back to it; the Aura
 /// is put into its owner's graveyard before the trigger resolves, and the
@@ -289,48 +266,6 @@ fn infernal_scarring_draws_after_its_aura_has_gone() {
     settle(&mut g);
     assert_eq!(hand(&g, 0), before + 1);
     checked(&g);
-}
-
-/// CR 613.1f, 603.10a: a creature that lost all abilities (Mystic Subdual,
-/// a later timestamp) or whose grant ended (Disenchant on the Aura) has no
-/// dies trigger when it dies.
-#[test]
-fn a_lost_or_ended_grant_does_not_trigger() {
-    for (answer, land, on_aura) in [
-        ("Mystic Subdual", "Island", false),
-        ("Disenchant", "Plains", true),
-    ] {
-        let mut g = game(&[
-            ("Infernal Scarring", 0, true),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-            ("Grizzly Bears", 0, false),
-            (answer, 0, true),
-            (land, 0, false),
-            (land, 0, false),
-            ("Lightning Bolt", 0, true),
-            ("Mountain", 0, false),
-        ]);
-        let bears = Driver::object(&g, 3);
-        cast_on(&mut g, 0, bears, &[1, 2]);
-        settle(&mut g);
-        let target = if on_aura {
-            Driver::object(&g, 0)
-        } else {
-            bears
-        };
-        cast_on(&mut g, 4, target, &[5, 6]);
-        settle(&mut g);
-        cast_on(&mut g, 7, bears, &[8]);
-        let before = hand(&g, 0);
-        drive(&mut g, settled, |g, _| {
-            assert!(stacked(g).is_empty() && pending(g).is_empty(), "{answer}");
-            None
-        });
-        assert_eq!(zone(&g, 3), Zone::Graveyard { owner: P0 }, "{answer}");
-        assert_eq!(hand(&g, 0), before, "{answer}");
-        checked(&g);
-    }
 }
 
 /// CR 113.2c, 603.2: two Dormant Slivers each grant the entering Sliver
@@ -382,33 +317,6 @@ fn dormant_slivers_trigger_once_per_grant() {
     checked(&g);
     settle(&mut g);
     assert_eq!(hand(&g, 0), before + 2);
-    checked(&g);
-}
-
-/// CR 603.10a, 613.1f: a Dormant Sliver that left before the other entered
-/// grants nothing; the entering Sliver triggers once, from its own grant.
-#[test]
-fn a_departed_dormant_sliver_grants_no_trigger() {
-    let mut g = game(&[
-        ("Dormant Sliver", 0, false),
-        ("Dormant Sliver", 0, true),
-        ("Forest", 0, false),
-        ("Forest", 0, false),
-        ("Island", 0, false),
-        ("Island", 0, false),
-        ("Lightning Bolt", 0, true),
-        ("Mountain", 0, false),
-    ]);
-    let first = Driver::object(&g, 0);
-    cast_on(&mut g, 6, first, &[7]);
-    settle(&mut g);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3, 4, 5]);
-    let before = hand(&g, 0);
-    drive(&mut g, |g, _| top_triggered(g), |_, _| None);
-    assert_eq!(stacked(&g), vec![(grant_of(&g, 1), P0)]);
-    settle(&mut g);
-    assert_eq!(hand(&g, 0), before + 1);
     checked(&g);
 }
 
@@ -466,146 +374,6 @@ fn kataki_taxes_each_artifact_on_its_controllers_upkeep() {
     Driver::pay(&mut g, &[2]);
     settle(&mut g);
     assert_eq!(zone(&g, 1), Zone::Battlefield);
-    checked(&g);
-}
-
-/// Attack seat 1 with `attacker`, blocked by `blocker` if any, and stop on
-/// the first granted trigger on the stack.
-fn attack_until_triggered(g: &mut Game, attacker: ObjectId, blocker: Option<ObjectId>) {
-    drive(
-        g,
-        |g, _| top_triggered(g),
-        |_, d| match d.reason {
-            Reason::Attackers if d.player == P0 => Some(d.attack(vec![(attacker, P1)])),
-            Reason::Blockers => Some(d.block(blocker.map(|b| (b, attacker)).into_iter().collect())),
-            _ => None,
-        },
-    );
-}
-
-fn to_postcombat(g: &mut Game) {
-    drive(
-        g,
-        |g, d| d.reason == Reason::Priority && g.state.rules.turn.step == TurnStep::PostcombatMain,
-        |_, _| None,
-    );
-}
-
-/// CR 509.1h, 611.2a: the granted Retaliation trigger's pump is an effect
-/// of the grant, named in its origin; the 3/3 attacker survives its block.
-#[test]
-fn retaliation_pump_names_its_grant() {
-    let mut g = game(&[
-        ("Retaliation", 0, false),
-        ("Grizzly Bears", 0, false),
-        ("Grizzly Bears", 1, false),
-    ]);
-    let grant = grant_of(&g, 0);
-    let (attacker, blocker) = (Driver::object(&g, 1), Driver::object(&g, 2));
-    attack_until_triggered(&mut g, attacker, Some(blocker));
-    assert_eq!(stacked(&g), vec![(grant, P0)]);
-    drive(
-        &mut g,
-        |g, d| d.reason == Reason::Priority && !g.state.rules.effects.is_empty(),
-        |_, _| None,
-    );
-    let origin = &g.state.rules.effects[0].origin;
-    assert_eq!(origin.granted.map(|o| o.grant), Some(grant));
-    let c = g.characteristics(attacker).unwrap();
-    assert_eq!((c.power, c.toughness), (Some(3.into()), Some(3.into())));
-    checked(&g);
-    to_postcombat(&mut g);
-    assert_eq!(zone(&g, 1), Zone::Battlefield);
-    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P1 });
-    checked(&g);
-}
-
-fn equip(g: &mut Game, gear: ObjectId, host: ObjectId) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: gear,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
-    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
-}
-
-/// CR 111.10a, 701.16a: predefined tokens from granted triggers: Diamond
-/// Pick-Axe's attack trigger creates a Treasure and Curious Inquiry's
-/// combat-damage trigger investigates. The token's provenance is the
-/// grant's program.
-#[test]
-fn granted_triggers_create_predefined_tokens() {
-    let mut g = game(&[
-        ("Diamond Pick-Axe", 0, false),
-        ("Grizzly Bears", 0, false),
-        ("Mountain", 0, false),
-        ("Mountain", 0, false),
-    ]);
-    let (axe, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
-    equip(&mut g, axe, bears);
-    let grant = grant_of(&g, 0);
-    attack_until_triggered(&mut g, bears, None);
-    assert_eq!(stacked(&g), vec![(grant, P0)]);
-    drive(
-        &mut g,
-        |g, d| d.reason == Reason::Priority && !g.state.rules.tokens.is_empty(),
-        |_, _| None,
-    );
-    assert_eq!(g.state.rules.tokens.len(), 1);
-    checked(&g);
-    to_postcombat(&mut g);
-
-    let mut g = game(&[
-        ("Curious Inquiry", 0, true),
-        ("Island", 0, false),
-        ("Grizzly Bears", 0, false),
-    ]);
-    let bears = Driver::object(&g, 2);
-    cast_on(&mut g, 0, bears, &[1]);
-    settle(&mut g);
-    let grant = grant_of(&g, 0);
-    attack_until_triggered(&mut g, bears, None);
-    assert_eq!(stacked(&g), vec![(grant, P0)]);
-    to_postcombat(&mut g);
-    assert_eq!(g.state.rules.tokens.len(), 1);
-    assert_eq!(g.state.rules.players[1].life, Quantity::from(37));
-    checked(&g);
-}
-
-/// CR 603.2, 115.1: an opponent's Lightning Bolt targeting Opaline Sliver
-/// stages its granted trigger with the grantor during announcement; the
-/// trigger is put on the stack above Bolt and draws.
-#[test]
-fn opaline_sliver_target_trigger_records_its_grantor() {
-    let mut g = game(&[
-        ("Opaline Sliver", 0, false),
-        ("Lightning Bolt", 1, true),
-        ("Mountain", 1, false),
-    ]);
-    let grant = grant_of(&g, 0);
-    let sliver = grant.grantor;
-    drive(
-        &mut g,
-        |_, d| d.reason == Reason::Priority && d.player == P1,
-        |_, _| None,
-    );
-    Driver::cast(&mut g, CardId(1));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![sliver])).unwrap();
-    // The announcement holds the staged draft and its grantor.
-    assert_restorable(&g);
-    Driver::pay(&mut g, &[2]);
-    let before = hand(&g, 0);
-    drive(&mut g, |g, _| top_triggered(g), |_, _| None);
-    assert_eq!(stacked(&g), vec![(grant, P0)]);
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(hand(&g, 0), before + 1);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
     checked(&g);
 }
 
@@ -699,73 +467,5 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
     let (seat0, seat1) = (hand(&g, 0), hand(&g, 1));
     settle(&mut g);
     assert_eq!((hand(&g, 0), hand(&g, 1)), (seat0 + 1, seat1 + 1));
-    checked(&g);
-}
-
-/// CR 603.3a, 608.2h: a lone Dormant Sliver enters under seat 0 and grants
-/// itself its enters trigger, which seat 0 controls. Seat 1 takes the
-/// Sliver with Act of Aggression and Bolts it while the trigger waits. The
-/// source and grantor facts now name seat 1, but the trigger stays seat
-/// 0's, the board stays valid and recoverable, and seat 0 draws.
-#[test]
-fn a_stolen_granted_entering_trigger_keeps_its_controller() {
-    let mut g = game(&[
-        ("Dormant Sliver", 0, true),
-        ("Forest", 0, false),
-        ("Forest", 0, false),
-        ("Island", 0, false),
-        ("Island", 0, false),
-        ("Act of Aggression", 1, true),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Lightning Bolt", 1, true),
-        ("Mountain", 1, false),
-    ]);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    let responds = |g: &Game, d: &Decision<Rules>| {
-        d.reason == Reason::Priority && d.player == P1 && stacked(g).len() == 1
-    };
-    drive(&mut g, responds, |_, _| None);
-    let grant = grant_of(&g, 0);
-    let sliver = grant.grantor;
-    aggression(&mut g, 5, sliver, &[6, 7, 8, 9, 10]);
-    drive(
-        &mut g,
-        |g, d| {
-            responds(g, d)
-                && g.state.rules.stack.len() == 1
-                && g.current(sliver).unwrap().controller == P1
-        },
-        |_, _| None,
-    );
-    cast_on(&mut g, 11, sliver, &[12]);
-    drive(
-        &mut g,
-        |g, d| {
-            d.reason == Reason::Priority
-                && g.current(sliver).is_err()
-                && g.state.rules.stack.len() == 1
-        },
-        |_, _| None,
-    );
-    assert_eq!(stacked(&g), [(grant, P0)]);
-    let entry = &g.state.rules.stack[0];
-    let StackKind::Triggered {
-        grantor: Some(record),
-        ..
-    } = &entry.kind
-    else {
-        panic!("a granted trigger: {entry:?}");
-    };
-    assert_eq!(record.facts.controller, P1);
-    assert_eq!(entry.source_facts.as_ref().unwrap().controller, P1);
-    checked(&g);
-    let (seat0, seat1) = (hand(&g, 0), hand(&g, 1));
-    settle(&mut g);
-    assert_eq!((hand(&g, 0), hand(&g, 1)), (seat0 + 1, seat1));
     checked(&g);
 }

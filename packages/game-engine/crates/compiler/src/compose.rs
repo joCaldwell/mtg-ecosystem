@@ -1584,6 +1584,9 @@ fn compose_face(
                     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
                         definition.opening_hand_action =
                             Some(opening_hand::begin(action, &definition)?);
+                    } else if let ast::StaticEffect::Reveal(reveal) = &**effect {
+                        definition.opening_hand_action =
+                            Some(opening_hand::reveal(reveal, label, &definition)?);
                     } else {
                         let site = QuotedSite {
                             card: &card,

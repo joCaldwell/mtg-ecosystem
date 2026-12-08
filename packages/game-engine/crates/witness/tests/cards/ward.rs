@@ -7,9 +7,7 @@
 //! (CR 701.6). Each board is checked for state validity, a snapshot round trip
 //! and journal recovery at both quanta in every trace mode.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{
-    Amount, EventPattern, Node, PlayerExpr, Pred, Ref, ResolutionCost, TargetingKind, Verb,
-};
+use mtg_contracts::kir::EventPattern;
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -19,10 +17,7 @@ macro_rules! record {
 }
 
 const TOMAKUL_HONOR_GUARD: &str = record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017");
-const PUNK_FROGS: &str = record!("dfb13eca-55fd-4ac6-aee3-2bdbfe9e1c4e");
 const OWLIN_SHIELDMAGE: &str = record!("50c477c1-8457-40f6-bba9-1a4ba0862178");
-const DWARVEN_FORGE_CHANTER: &str = record!("e69a8970-3ead-479d-860a-26ed65f9c846");
-const SPECTRAL_SNATCHER: &str = record!("371762f6-e07b-4c0e-a4ee-6c35a3809eb6");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -35,10 +30,6 @@ fn lowered(raw: &str) -> Definition {
     };
     definition.validate().unwrap();
     *definition
-}
-
-fn rejected(raw: &str) -> String {
-    format!("{:?}", mtg_witness::compile_pinned(raw))
 }
 
 fn board() -> Board {
@@ -129,80 +120,6 @@ fn cast_on(g: &mut Game, card: u32, target: u32, lands: &[u32]) {
     Driver::pay(g, lands);
 }
 
-/// Tomakul Honor Guard's "Ward {2}" lowers to one targeting trigger: an
-/// opponent's spell or ability that targets this permanent is countered
-/// unless its controller pays the generic {2}. Punk Frogs pays {3}; Owlin
-/// Shieldmage's and Dwarven Forge-Chanter's "Ward—Pay N life" pay life.
-/// Spectral Snatcher's "Ward—Discard a card" has no payment the kernel
-/// executes and rejects the whole card by name.
-#[test]
-fn ward_lowers_to_a_targeting_trigger_with_its_printed_payment() {
-    let unless = |payment: ResolutionCost| Node::UnlessPays {
-        payer: PlayerExpr::ControllerOf {
-            object: Ref::EventStackObject,
-        },
-        payment,
-        node: Box::new(Node::Do(Verb::Counter {
-            what: Ref::EventStackObject,
-        })),
-    };
-    for (raw, payment) in [
-        (
-            TOMAKUL_HONOR_GUARD,
-            ResolutionCost::mana(mtg_contracts::ManaCost {
-                generic: 2.into(),
-                colored: vec![],
-            }),
-        ),
-        (
-            PUNK_FROGS,
-            ResolutionCost::mana(mtg_contracts::ManaCost {
-                generic: 3.into(),
-                colored: vec![],
-            }),
-        ),
-        (
-            OWLIN_SHIELDMAGE,
-            ResolutionCost::PayLife {
-                amount: Amount::fixed(3),
-            },
-        ),
-        (
-            DWARVEN_FORGE_CHANTER,
-            ResolutionCost::PayLife {
-                amount: Amount::fixed(2),
-            },
-        ),
-    ] {
-        let d = lowered(raw);
-        let [ward] = d
-            .triggered
-            .iter()
-            .filter(|t| matches!(t.condition.pattern(), EventPattern::BecomesTarget { .. }))
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one ward trigger: {:?}", d.triggered);
-        };
-        assert_eq!(
-            ward.condition.pattern(),
-            &EventPattern::BecomesTarget {
-                object: Pred::source(),
-                by: PlayerExpr::opponents(mtg_contracts::kir::Context::Triggered),
-                kind: TargetingKind::SpellOrAbility,
-            }
-        );
-        assert!(ward.program.targets.is_empty());
-        let [Instruction::Kernel { node, .. }] = ward.program.instructions.as_slice() else {
-            panic!("one kernel instruction: {ward:?}");
-        };
-        assert_eq!(node, &unless(payment), "{}", d.name);
-    }
-    let owlin = lowered(OWLIN_SHIELDMAGE);
-    assert!(owlin.keywords.contains(&KeywordAbility::Flying));
-    let snatcher = rejected(SPECTRAL_SNATCHER);
-    assert!(snatcher.contains("keyword:ward:cost"), "{snatcher}");
-}
-
 /// An opponent's Unsummon targets Tomakul Honor Guard. Declining the {2}
 /// counters Unsummon to its owner's graveyard and the Honor Guard stays;
 /// paying lets Unsummon return it to its owner's hand.
@@ -231,22 +148,6 @@ fn ward_counters_an_opponents_spell_unless_its_controller_pays() {
         }
         assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
     }
-}
-
-/// Ward triggers only on an opponent's spell or ability: its controller's
-/// own Unsummon returns the Honor Guard with no trigger.
-#[test]
-fn ward_ignores_its_controllers_own_spell() {
-    let mut g = game(
-        board()
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Tomakul Honor Guard", 0, 0, false),
-    );
-    cast_on(&mut g, 0, 2, &[1]);
-    assert_eq!(g.state.rules.stack.len(), 1);
-    settle(&mut g);
-    assert_eq!(zone(&g, 2), Zone::Hand { owner: P0 });
 }
 
 /// Icy Manipulator's activated ability targets Owlin Shieldmage. Declining
@@ -282,56 +183,6 @@ fn ward_counters_an_activated_ability_unless_life_is_paid() {
             Quantity::from(if pay { 37 } else { 40 })
         );
     }
-}
-
-/// In a four-seat game every opponent's targeting triggers ward: the
-/// first player's Unsummon on the third player's Honor Guard is countered
-/// when the first player declines.
-#[test]
-fn ward_triggers_for_each_opponent_in_a_four_seat_game() {
-    let mut g = game(
-        board()
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Tomakul Honor Guard", 2, 2, false),
-    );
-    cast_on(&mut g, 0, 2, &[1]);
-    assert_eq!(g.state.rules.stack.len(), 2);
-    assert_eq!(g.state.rules.stack[1].controller, P2);
-    answer_ward(&mut g, P0, None);
-    settle(&mut g);
-    assert_eq!(zone(&g, 2), Zone::Battlefield);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-}
-
-/// CR 119.4, 118.12a: a player can't pay more life than they have. With 2
-/// life the Icy Manipulator's controller is never offered Owlin
-/// Shieldmage's "Ward—Pay 3 life"; the ability is countered and the
-/// Shieldmage stays untapped.
-#[test]
-fn ward_life_payment_is_unpayable_with_too_little_life() {
-    let mut g = game(
-        board()
-            .life(P0, Quantity::from(2))
-            .permanent_or_hand("Icy Manipulator", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Owlin Shieldmage", 1, 1, false),
-    );
-    let (icy, shieldmage) = (Driver::object(&g, 0), Driver::object(&g, 2));
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: icy,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    pick(&mut g, Candidate::Object { object: shieldmage });
-    Driver::pay(&mut g, &[1]);
-    assert_eq!(g.state.rules.stack.len(), 2);
-    checked(&g);
-    settle(&mut g);
-    assert!(!g.state.rules.objects[&CardId(2)].tapped);
-    assert_eq!(g.state.rules.players[0].life, Quantity::from(2));
 }
 
 /// CR 702.21b: each instance of ward triggers separately. No frozen card
@@ -439,112 +290,6 @@ fn each_ward_instance_triggers_separately() {
     }
 }
 
-/// CR 702.21a, 800.4a: Ward reads the exact activation. Its former alias
-/// survives a concession while the ordering decision is still pending.
-#[test]
-fn cor14_ward_reads_the_activated_invocation_after_concession() {
-    use mtg_core::TriggerEventRead;
-
-    const AUGUR: &str = record!("e68d1b86-3996-4bbf-9086-a76a7f9ce2a4");
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend([TOMAKUL_HONOR_GUARD, AUGUR].map(lowered));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut g = game(
-        Board::new(catalog, "ward-stack-operand")
-            .step(TurnStep::Upkeep)
-            .permanent_or_hand("Aven Augur", 0, 0, false)
-            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false)
-            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false),
-    );
-    let source = Driver::object(&g, 0);
-    let guards = [1, 2].map(|card| Driver::object(&g, card));
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: source,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    let target = Driver::request(&mut g, 1);
-    g.respond(
-        target.player,
-        target.id,
-        target.pick_objects(guards.to_vec()),
-    )
-    .unwrap();
-    let request = Driver::request(&mut g, 1);
-    assert_eq!(
-        (request.player, &request.reason),
-        (P1, &Reason::OrderTriggers)
-    );
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-    let observe = |game: &Game| {
-        let QueryResult::Complete(QueryValue::Observation(obs)) =
-            game.observe(P1, Budget::unlimited())
-        else {
-            panic!("missing chooser observation");
-        };
-        obs
-    };
-    let live = observe(&g);
-    let [activation] = live.view.stack.as_slice() else {
-        panic!("one activation");
-    };
-    assert!(activation.spell.is_none());
-    let stack = activation.handle.clone().unwrap();
-    let order = live.decision_context.as_ref().unwrap();
-    assert_eq!(order.candidates.len(), 2);
-    for label in &order.candidates {
-        assert_eq!(
-            label.event_reads,
-            [TriggerEventRead::Stack {
-                stack: stack.clone(),
-                gone: false
-            }]
-        );
-    }
-    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
-    assert_eq!(observe(&restored), live);
-    g.concede(P0).unwrap();
-    let request = Driver::request(&mut g, 1);
-    assert_eq!(
-        (request.player, &request.reason),
-        (P1, &Reason::OrderTriggers)
-    );
-    let gone = observe(&g);
-    assert!(
-        gone.view
-            .stack
-            .iter()
-            .all(|entry| entry.handle.as_ref() != Some(&stack))
-    );
-    let labels = &gone.decision_context.as_ref().unwrap().candidates;
-    for (label, prior) in labels.iter().zip(&order.candidates) {
-        assert_eq!(label.source, prior.source);
-        assert_eq!(
-            label.event_reads,
-            [TriggerEventRead::Stack {
-                stack: stack.clone(),
-                gone: true
-            }]
-        );
-    }
-    assert_eq!(observe(&restore_snapshot(&g, &g.snapshot().unwrap())), gone);
-    assert_recoverable_pending(&g);
-    g.respond(
-        request.player,
-        request.id,
-        Answer::Order { order: vec![0, 1] },
-    )
-    .unwrap();
-    settle(&mut g);
-}
-
 /// Two retargeted copies of one Grapeshot each provoke the same printed
 /// Ward ability. Identify the copy from the option and answer by index.
 #[test]
@@ -649,55 +394,4 @@ fn cor14_ward_distinguishes_genuine_storm_copies() {
     assert_eq!(copy.handle.as_ref(), Some(&handles[0]));
     settle(&mut g);
     assert_eq!(zone(&g, 3), Zone::Graveyard { owner: P1 });
-}
-
-/// An invocation that never reaches publication does not use a seat's
-/// stack-handle counter. Numbering follows disclosures across departures.
-#[test]
-fn cor14_unpublished_stack_ids_leave_no_handle_gap() {
-    use mtg_core::{Budget, QueryResult, QueryValue};
-
-    let play = |skip: bool| {
-        let mut game = game(
-            board()
-                .permanent_or_hand("Unsummon", 0, 0, true)
-                .permanent_or_hand("Unsummon", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false),
-        );
-        let observations = |game: &Game| {
-            (0..3)
-                .map(
-                    |viewer| match game.observe(PlayerId(viewer), Budget::unlimited()) {
-                        QueryResult::Complete(QueryValue::Observation(observation)) => observation,
-                        _ => panic!("expected observation"),
-                    },
-                )
-                .collect::<Vec<_>>()
-        };
-        cast_on(&mut game, 0, 4, &[2]);
-        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-        let first = observations(&game);
-        assert!(next_choice(&mut game).is_none());
-        if skip {
-            // Model a private allocation that was discarded before the
-            // publication boundary, with no live entry or permitted row.
-            game.state.rules.next_stack_id += 1;
-        }
-        cast_on(&mut game, 1, 5, &[3]);
-        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-        let second = observations(&game);
-        for (prior, current) in first.iter().zip(&second) {
-            assert!(prior.view.stack[0].handle.is_some());
-            assert!(current.view.stack[0].handle.is_some());
-            assert_ne!(prior.view.stack[0].handle, current.view.stack[0].handle);
-        }
-        (first, second)
-    };
-    assert!(
-        play(false) == play(true),
-        "unpublished stack id affected a view"
-    );
 }

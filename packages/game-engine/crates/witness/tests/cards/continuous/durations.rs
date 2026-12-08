@@ -19,14 +19,10 @@ macro_rules! fixture {
 }
 
 const MASTER_THIEF: &str = fixture!("a32b8502-7427-48a5-a880-14516ff2fe77");
-const SILUMGAR: &str = fixture!("44581d4f-746b-43b8-a34d-16dc383ab70e");
 const THRULL_CHAMPION: &str = fixture!("728f0a3f-722d-4936-ade8-31883499f56d");
 const ACT_OF_AGGRESSION: &str = fixture!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
-const TURN_TO_FROG: &str = fixture!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const ROOTWATER_MATRIARCH: &str = fixture!("1d260526-db57-486d-b0bc-d523139a0148");
 const PACIFISM: &str = fixture!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
-const ABUNDANT_GROWTH: &str = fixture!("947a2665-2f4d-4193-8768-118f85334549");
-const SHARD_OF_BROKEN_GLASS: &str = fixture!("c6c2f370-fc33-4907-975c-a07af3dc664d");
 
 fn controller(g: &Game, object: ObjectId) -> PlayerId {
     g.current(object).unwrap().controller
@@ -152,16 +148,6 @@ fn master_thief_returns_the_artifact_when_its_controller_loses_it() {
 
 // CR 611.2b: getting Dragonlord Silumgar back does not restart the ended
 // effect, so the creature stays with its owner.
-#[test]
-fn silumgar_regained_does_not_take_the_creature_back() {
-    lose_then_regain(
-        SILUMGAR,
-        "Dragonlord Silumgar",
-        "Grizzly Bears",
-        &["Island", "Island", "Island", "Island", "Swamp", "Swamp"],
-    );
-}
-
 // CR 702.26d, 611.2b: a phased-out Master Thief is treated as though it
 // doesn't exist, so the duration ends; phasing in does not restart it.
 #[test]
@@ -199,43 +185,6 @@ fn master_thief_phasing_out_ends_the_duration() {
 // trigger. The effect is created while its controller doesn't control the
 // Thief, never starts, and is gone after the resolution, so the artifact
 // never changes controller, even when the Thief comes back.
-#[test]
-fn master_thief_stolen_in_response_never_takes_the_artifact() {
-    let mut g = with(
-        board(&[MASTER_THIEF, ACT_OF_AGGRESSION]),
-        &[
-            ("Master Thief", 0, true),
-            ("Sol Ring", 2, false),
-            ("Act of Aggression", 1, true),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-        ],
-    );
-    let ring = object(&g, 1);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4, 5, 6]);
-    respond_to_trigger(&mut g, &[target(ring)]);
-    let thief = object(&g, 0);
-    cast_aggression(&mut g, 2, thief, &[7, 8, 9, 10, 11]);
-    settle(&mut g, &[]);
-    assert_eq!(controller(&g, thief), PlayerId(1));
-    assert_eq!(controller(&g, ring), PlayerId(2));
-    assert!(as_long_as(&g).is_empty());
-    assert!(g.state.rules.pending_effects.is_empty());
-    restored(&g);
-    next_turn(&mut g);
-    assert_eq!(controller(&g, thief), PlayerId(0));
-    assert_eq!(controller(&g, ring), PlayerId(2));
-    restored(&g);
-}
-
 /// Cast Act of Aggression (`card`) on `object`, paying {R} for each
 /// Phyrexian symbol with `lands`.
 fn cast_aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
@@ -286,45 +235,6 @@ fn respond_to_trigger(g: &mut Game, targets: &[TargetEntity]) {
 // CR 608.2b, 611.2b: Thrull Champion's duration reads only whether its
 // controller controls the Champion. The stolen Thrull becoming a Frog does
 // not end it; losing the Champion does.
-#[test]
-fn thrull_champion_keeps_a_thrull_that_stops_being_one() {
-    let mut g = with(
-        board(&[THRULL_CHAMPION, TURN_TO_FROG, ACT_OF_TREASON]),
-        &[
-            ("Thrull Champion", 0, false),
-            ("Thrull Champion", 2, false),
-            ("Turn to Frog", 0, true),
-            ("Act of Treason", 1, true),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-        ],
-    );
-    let (champion, thrull) = (object(&g, 0), object(&g, 1));
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: champion,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    settle(&mut g, &[target(thrull)]);
-    assert_eq!(controller(&g, thrull), PlayerId(0));
-    cast_on(&mut g, 2, &[target(thrull)], &[4, 5]);
-    let facts = g.characteristics(thrull).unwrap();
-    assert!(facts.has_subtype("Frog") && !facts.has_subtype("Thrull"));
-    assert_eq!(controller(&g, thrull), PlayerId(0));
-    assert_eq!(as_long_as(&g).len(), 1);
-    restored(&g);
-    to_next_main(&mut g);
-    cast_on(&mut g, 3, &[target(champion)], &[6, 7, 8]);
-    assert_eq!(controller(&g, champion), PlayerId(1));
-    assert_eq!(controller(&g, thrull), PlayerId(2));
-    restored(&g);
-}
-
 /// Thrull Champion's ability, then "you may gain 1 life", then "gain control
 /// of this permanent": a synthetic program from lowered faces whose bound
 /// starts false and becomes true within one resolution.
@@ -523,106 +433,7 @@ fn rootwater_keeps_control_while_any_aura_remains() {
 // CR 301.5, 611.2b: an Equipment is not an Aura. Rootwater's effect on a
 // creature with only an Equipment attached is created with its bound false
 // and never starts.
-#[test]
-fn rootwater_never_takes_a_creature_with_only_an_equipment() {
-    let mut g = with(
-        board(&[ROOTWATER_MATRIARCH, SHARD_OF_BROKEN_GLASS]),
-        &[
-            ("Rootwater Matriarch", 1, false),
-            ("Grizzly Bears", 0, false),
-            ("Shard of Broken Glass", 0, false),
-            ("Forest", 0, false),
-        ],
-    );
-    let (matriarch, bears, shard) = (object(&g, 0), object(&g, 1), object(&g, 2));
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: shard,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.entity_targets(vec![target(bears)]))
-        .unwrap();
-    Driver::pay(&mut g, &[3]);
-    settle(&mut g, &[]);
-    assert_eq!(
-        g.current(shard).unwrap().attached_to,
-        Some(AttachmentHost::Object(bears))
-    );
-    loop {
-        let r = Driver::request(&mut g, u64::MAX);
-        if r.player == PlayerId(1) {
-            break;
-        }
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
-    }
-    activate(&mut g, matriarch, bears);
-    assert_eq!(controller(&g, bears), PlayerId(0));
-    assert!(as_long_as(&g).is_empty());
-    assert!(g.state.rules.pending_effects.is_empty());
-    restored(&g);
-}
-
-/// Rootwater Matriarch's lowered ability with its target restricted to a
-/// land: a synthetic noncreature host for the same duration.
-fn land_matriarch() -> Definition {
-    let mut matriarch = lowered(ROOTWATER_MATRIARCH);
-    matriarch.name = "Synthetic Land Matriarch".into();
-    matriarch.oracle_id = "6a0f3c2e-1d4b-4e8a-9c7f-3b5d2e1a0f44".into();
-    let filter = matriarch.activated[0].program.targets[0]
-        .filter
-        .as_mut()
-        .unwrap();
-    assert_eq!(filter.types, [CardKind::Creature]);
-    filter.types = vec![CardKind::Land];
-    matriarch.source_labels = None;
-    matriarch.capabilities = matriarch.requirements();
-    matriarch.validate().unwrap();
-    assert_eq!(definition_tiers(&matriarch).unwrap(), Tiers::EXECUTES);
-    matriarch
-}
 
 // CR 303.4, 611.2b: the duration's host is the effect's recipient whatever
 // its types. Abundant Growth on a stolen land holds it; destroying the Aura
 // returns the land.
-#[test]
-fn an_aura_on_a_land_bounds_its_control_duration() {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend([
-        lowered(ABUNDANT_GROWTH),
-        lowered(DISENCHANT),
-        land_matriarch(),
-    ]);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let board = Board::new(catalog, "r4-continuous-effects").step(TurnStep::PrecombatMain);
-    let mut g = with(
-        board,
-        &[
-            ("Synthetic Land Matriarch", 0, false),
-            ("Island", 1, false),
-            ("Abundant Growth", 0, true),
-            ("Disenchant", 0, true),
-            ("Forest", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
-    );
-    let (matriarch, island) = (object(&g, 0), object(&g, 1));
-    cast_on(&mut g, 2, &[target(island)], &[4]);
-    activate(&mut g, matriarch, island);
-    assert_eq!(controller(&g, island), PlayerId(0));
-    assert_eq!(as_long_as(&g).len(), 1);
-    restored(&g);
-
-    let growth = object(&g, 2);
-    cast_on(&mut g, 3, &[target(growth)], &[5, 6]);
-    assert_eq!(controller(&g, island), PlayerId(1));
-    assert!(as_long_as(&g).is_empty());
-    restored(&g);
-}

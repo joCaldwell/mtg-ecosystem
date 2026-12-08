@@ -60,6 +60,7 @@ const scriptsOnly = ["scripts"];
 export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
   "parser-typecheck": ["tsconfig.base.json", "packages/oracle-parser", "scripts", "package.json", "package-lock.json"],
   "archive-parser": ["packages/oracle-parser", "packages/game-engine/tests/fixtures", "package.json", "package-lock.json"],
+  "gate-typecheck": ["scripts", "tsconfig.base.json", "package.json", "package-lock.json"],
   "tooling-tests": ["scripts", "package.json", "package-lock.json", "rust-toolchain.toml", ".node-version", "packages/oracle-parser/package.json"],
   "storage-safety": scriptsOnly,
   "frozen-input-store": ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],

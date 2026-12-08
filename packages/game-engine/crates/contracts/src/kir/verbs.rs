@@ -393,14 +393,17 @@ pub enum ColorsValue {
     /// [`Node::Choose`] over [`ValueDomain::Colors`] bound to `var`, chosen
     /// as the effect is applied and saved with it for as long as it lasts.
     Chosen { var: u32 },
+    /// CR 607.2d, 614.12: the color the static's source chose as it entered
+    /// (`StaticEffect::ChooseOnEntry`); with none chosen it sets nothing.
+    SourceChosen {},
 }
 
 impl ColorsValue {
-    /// The printed colors; `None` for a value read while resolving.
+    /// The printed colors; `None` for a value read from a choice.
     pub fn listed(&self) -> Option<&[Color]> {
         match self {
             Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } => None,
+            Self::Chosen { .. } | Self::SourceChosen {} => None,
         }
     }
 }

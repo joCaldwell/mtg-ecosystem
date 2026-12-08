@@ -1432,20 +1432,26 @@ fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool 
             }
             _ => return true,
         };
-        definition
-            .static_abilities
-            .iter()
-            .any(|ability| match &ability.effect {
-                StaticEffect::ChooseOnEntry { choice } => {
-                    if color {
-                        choice.is_color()
-                    } else {
-                        *choice == EntryChoiceSpec::CreatureType
-                    }
-                }
-                _ => false,
-            })
+        entry_choice(definition, color)
     })
+}
+
+/// Whether `definition` chooses a color (`color`) or a creature type as it
+/// enters (CR 614.12).
+fn entry_choice(definition: &crate::Definition, color: bool) -> bool {
+    definition
+        .static_abilities
+        .iter()
+        .any(|ability| match &ability.effect {
+            StaticEffect::ChooseOnEntry { choice } => {
+                if color {
+                    choice.is_color()
+                } else {
+                    *choice == EntryChoiceSpec::CreatureType
+                }
+            }
+            _ => false,
+        })
 }
 
 // CR 613.8: only the Creature term can depend on a layer-4 change.
@@ -2135,9 +2141,15 @@ impl crate::StaticAbility {
                                             if kinds.contains(&CardKind::Land))
                                     }))
                         }
-                        Change::SetColors { colors } => colors
-                            .listed()
-                            .is_some_and(|colors| colors.iter().all(|color| *color != Color::C)),
+                        Change::SetColors { colors } => match colors {
+                            ColorsValue::Listed { colors } => {
+                                colors.iter().all(|color| *color != Color::C)
+                            }
+                            // CR 607.2d, 613.8a: the source's linked entry
+                            // color, which no layer changes.
+                            ColorsValue::SourceChosen {} => entry_choice(definition, true),
+                            ColorsValue::Chosen { .. } => false,
+                        },
                         Change::Subtypes {
                             op: SubtypeOp::Add,
                             family: SubtypeFamily::Creature,

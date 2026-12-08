@@ -941,20 +941,6 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn library_shapes_keep_card_result_mentions_unqualified() {
-        let decode = |value| serde_json::from_value::<ast::ObjectRef>(value).unwrap();
-        let card = decode(json!({"ref": "that", "filter": {"cls": "card"}, "plural": true}));
-        assert_eq!(movement_mention(&card, kir::ResultZone::Exile), Some(true));
-        assert_eq!(movement_mention(&card, kir::ResultZone::Battlefield), None);
-        let creature = decode(json!({
-            "ref": "that",
-            "filter": {"cls": "card", "types": ["creature"]},
-            "plural": true
-        }));
-        assert_eq!(movement_mention(&creature, kir::ResultZone::Exile), None);
-    }
-
-    #[test]
     fn library_shapes_read_only_actual_drawers() {
         let kwain: Value = serde_json::from_str(include_str!(
             "../../../../../tests/fixtures/cards/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"

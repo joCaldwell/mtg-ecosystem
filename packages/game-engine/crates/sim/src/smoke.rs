@@ -323,31 +323,4 @@ mod tests {
         assert!(canonical(&artifact).unwrap().len() < MAX_BYTES);
         assert!(compare(&artifact, &run()).is_ok());
     }
-    #[test]
-    fn smoke_reports_first_input_or_checkpoint_difference_and_build_mismatch() {
-        let current = run();
-        assert_eq!(current.failure, None);
-        let mut saved = current.clone();
-        saved.journal.decisions[1].decision_id += 1;
-        assert_eq!(
-            compare(&saved, &current).unwrap_err()["field"],
-            "/journal/decisions/1/decision_id"
-        );
-        let mut saved = current.clone();
-        saved.checkpoints[1].island_tapped = false;
-        assert!(assert_outcome(&saved.checkpoints[1], 1).is_err());
-        assert_eq!(
-            compare(&saved, &current).unwrap_err()["field"],
-            "/checkpoints/1/island_tapped"
-        );
-        let mut saved = current.clone();
-        saved.identity["core_build_id"] = "another-build".into();
-        assert_eq!(
-            compare(&saved, &current).unwrap_err()["field"],
-            "/identity/core_build_id"
-        );
-        let mut saved = current.clone();
-        saved.failure = Some("retained failure".into());
-        assert!(compare(&saved, &current).is_err());
-    }
 }

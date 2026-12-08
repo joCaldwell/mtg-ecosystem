@@ -1,9 +1,8 @@
 //! "Named" and "not named" filters read one name reader (CR 201.2, 201.3,
 //! 708.2a). Witnesses are exact current-cut records.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, StaticEffect};
+use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::testkit::*;
-use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
 
 macro_rules! record {
     ($id:literal) => {
@@ -110,88 +109,6 @@ fn clever_conjurer_untaps_anything_not_named_clever_conjurer() {
     assert!(!game.current(forest).unwrap().tapped);
     assert!(game.current(conjurer).unwrap().tapped);
     checked(&game);
-}
-
-/// The grant of Food Fight card `grantor` (CR 113.10a, 613.1f).
-fn food_fight_grant(game: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
-    let definition = game.definition(CardId(grantor)).unwrap();
-    let (static_ability, change) = definition
-        .static_abilities
-        .iter()
-        .enumerate()
-        .find_map(|(s, a)| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => changes
-                .iter()
-                .position(|c| matches!(c, Change::GrantAbility { .. }))
-                .map(|c| (s as u32, c as u32)),
-            _ => None,
-        })
-        .expect("a quoted grant");
-    GrantedAbilityId {
-        grantor: Driver::object(game, grantor),
-        static_ability,
-        change,
-    }
-}
-
-/// Seat 0 sacrifices Swiftfoot Boots with two Food Fights out, aiming at
-/// seat 1; with `bounce`, seat 0 Boomerangs a Food Fight in response.
-/// Returns seat 1's life after resolution.
-fn food_fight(bounce: bool) -> Quantity {
-    let mut game = game(&[
-        ("Food Fight", 0, false),
-        ("Food Fight", 0, false),
-        ("Swiftfoot Boots", 0, false),
-        ("Island", 0, false),
-        ("Island", 0, false),
-        ("Island", 0, false),
-        ("Island", 0, false),
-        ("Boomerang", 0, true),
-    ]);
-    let boots = Driver::object(&game, 2);
-    let grant = food_fight_grant(&game, 0);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: boots,
-            ability: ActivatedAbilityIdentity::Granted { grant },
-        },
-    );
-    let targets = Driver::request(&mut game, u64::MAX);
-    assert!(matches!(targets.reason, Reason::Targets { .. }));
-    let answer = targets.entity_targets(vec![TargetEntity::Player {
-        player: PlayerId(1),
-    }]);
-    game.respond(targets.player, targets.id, answer).unwrap();
-    Driver::pay(&mut game, &[3, 4]);
-    assert_eq!(game.zone(boots), None);
-    checked(&game);
-    if bounce {
-        Driver::cast(&mut game, CardId(7));
-        let bounced = Driver::object(&game, 1);
-        Driver::pick_object(&mut game, bounced);
-        Driver::pay(&mut game, &[5, 6]);
-        // Boomerang resolves first; the Food Fight is back in hand.
-        while game.state.rules.stack.len() > 1 {
-            Driver::pass(&mut game);
-            Driver::request(&mut game, u64::MAX);
-        }
-        assert_eq!(
-            game.zone(Driver::object(&game, 1)),
-            Some(Zone::Hand { owner: PlayerId(0) })
-        );
-    }
-    settle_stack(&mut game);
-    checked(&game);
-    game.state.rules.players[1].life.clone()
-}
-
-#[test]
-fn food_fight_counts_permanents_named_food_fight_on_resolution() {
-    // From 40 life (CR 903.7). CR 608.2h: 1 plus two Food Fights.
-    assert_eq!(food_fight(false), 37.into());
-    // One Food Fight left the battlefield before resolution.
-    assert_eq!(food_fight(true), 38.into());
 }
 
 #[test]

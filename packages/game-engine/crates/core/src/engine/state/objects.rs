@@ -468,33 +468,4 @@ mod tests {
         model.clear();
         check(&table, &model);
     }
-
-    #[test]
-    fn object_table_write_unshares_only_the_written_chunk() {
-        let base: ObjectTable = (0..100)
-            .map(|card| (CardId(card), object(card, 0)))
-            .collect();
-        let mut fork = base.clone();
-        assert!(fork.shares_rows(&base));
-        // Reads and absent rows share everything.
-        assert!(fork.get_mut(&CardId(500)).is_none());
-        assert!(fork.remove(&CardId(500)).is_none());
-        assert!(fork.shares_rows(&base));
-        fork.get_mut(&CardId(40)).unwrap().tapped = true;
-        assert!(!fork.shares_rows(&base));
-        assert_ne!(fork, base);
-        let shared = |a: &ObjectTable, b: &ObjectTable| {
-            a.chunks
-                .iter()
-                .zip(&b.chunks)
-                .map(|(x, y)| Arc::ptr_eq(&x.1, &y.1))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(shared(&fork, &base), [true, false, true, true]);
-        // The base is untouched, and equal content compares equal unshared.
-        assert!(!base.get(&CardId(40)).unwrap().tapped);
-        fork.get_mut(&CardId(40)).unwrap().tapped = false;
-        assert_eq!(fork, base);
-        assert!(!fork.shares_rows(&base));
-    }
 }

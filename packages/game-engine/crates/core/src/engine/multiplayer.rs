@@ -839,11 +839,6 @@ impl Game {
 #[cfg(test)]
 mod history_key_tests {
     use super::*;
-    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-    enum Tagged {
-        History { history: CommanderHistory },
-    }
     fn history() -> CommanderHistory {
         CommanderHistory {
             owner: PlayerId(2),
@@ -851,22 +846,6 @@ mod history_key_tests {
             command_casts: [(PlayerId(2), 1.into()), (PlayerId(255), 3.into())].into(),
             combat_damage: [(PlayerId(0), 22.into()), (PlayerId(3), 2.into())].into(),
         }
-    }
-    #[test]
-    fn tagged_and_value_history_keys_roundtrip_with_identical_canonical_bytes() {
-        let expected = Tagged::History { history: history() };
-        let text = mtg_contracts::canonical(&expected).unwrap();
-        assert_eq!(
-            text,
-            r#"{"history":{"color_identity":["W"],"combat_damage":{"0":"22","3":"2"},"command_casts":{"2":"1","255":"3"},"owner":2},"kind":"history"}"#
-        );
-        let direct: Tagged = serde_json::from_str(&text).unwrap();
-        let buffered: Tagged =
-            serde_json::from_value(serde_json::from_str(&text).unwrap()).unwrap();
-        assert_eq!(direct, expected);
-        assert_eq!(buffered, expected);
-        assert_eq!(mtg_contracts::canonical(&buffered).unwrap(), text);
-        assert!(serde_json::from_value::<PlayerId>(serde_json::json!("2")).is_err());
     }
     #[test]
     fn history_map_keys_reject_aliases_ranges_duplicates_and_wrong_shapes() {

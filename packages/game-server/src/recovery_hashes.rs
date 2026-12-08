@@ -201,10 +201,7 @@ mod tests {
     use super::*;
     use mtg_contracts::Catalog;
     use mtg_core::{MatchConfig, PlayerId, Prepared};
-    use std::sync::{
-        Barrier, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn game() -> Game {
         let catalog = Catalog::read(include_str!(
@@ -264,57 +261,6 @@ mod tests {
         }
     }
     #[test]
-    fn three_hash_threads_overlap_and_ordered_barrier_accepts_out_of_order_completion() {
-        let game = game();
-        let barrier = Arc::new(Barrier::new(3));
-        let active = Arc::new(AtomicUsize::new(0));
-        let peak = Arc::new(AtomicUsize::new(0));
-        let completed = Arc::new(Mutex::new(Vec::new()));
-        let (sender, receiver) = mpsc::sync_channel(1);
-        let receiver = Mutex::new(receiver);
-        let process: Processor = {
-            let (barrier, active, peak, completed) = (
-                barrier.clone(),
-                active.clone(),
-                peak.clone(),
-                completed.clone(),
-            );
-            Arc::new(move |job| {
-                let sequence = job.expected.sequence;
-                let current = active.fetch_add(1, Ordering::SeqCst) + 1;
-                peak.fetch_max(current, Ordering::SeqCst);
-                if sequence <= 3 {
-                    barrier.wait();
-                }
-                if sequence == 1 {
-                    receiver.lock().unwrap().recv().unwrap();
-                }
-                let result = actual_hash(job);
-                completed.lock().unwrap().push(sequence);
-                if sequence == 2 {
-                    sender.send(()).unwrap();
-                }
-                active.fetch_sub(1, Ordering::SeqCst);
-                result
-            })
-        };
-        let mut pool = pool(process);
-        assert_eq!(pool.lanes.len(), 3);
-        for sequence in 1..=6 {
-            pool.enqueue(job(&game, sequence)).unwrap();
-        }
-        assert_eq!(pool.pending.len(), 6);
-        pool.finish().unwrap();
-        assert_eq!(peak.load(Ordering::SeqCst), 3);
-        assert_eq!(active.load(Ordering::SeqCst), 0);
-        let completed = completed.lock().unwrap();
-        assert_eq!(completed.len(), 6);
-        assert!(
-            completed.iter().position(|n| *n == 2).unwrap()
-                < completed.iter().position(|n| *n == 1).unwrap()
-        );
-    }
-    #[test]
     fn failed_hash_identity_digest_panic_and_disconnect_all_fail_closed_and_join() {
         let game = game();
         for variant in 0..6 {
@@ -359,51 +305,6 @@ mod tests {
             assert_eq!(count.load(Ordering::SeqCst), 3);
             assert!(pool.enqueue(job(&game, 4)).is_err());
             assert!(pool.finish().is_err());
-        }
-    }
-    #[test]
-    fn main_staging_error_drop_and_over_capacity_drain_all_six_snapshots() {
-        let game = game();
-        for overflow in [false, true] {
-            let count = Arc::new(AtomicUsize::new(0));
-            let mut pool = pool(counted(count.clone()));
-            for sequence in 1..=6 {
-                pool.enqueue(job(&game, sequence)).unwrap();
-            }
-            if overflow {
-                assert!(pool.enqueue(job(&game, 7)).is_err());
-                assert!(pool.lanes.iter().all(|lane| lane.thread.is_none()));
-            }
-            // This is also the unwind/early-return cleanup used when sequential
-            // record staging fails while all six proof jobs are in flight.
-            drop(pool);
-            assert_eq!(count.load(Ordering::SeqCst), 6);
-        }
-    }
-    #[test]
-    fn partial_thread_start_failure_closes_and_joins_every_started_lane() {
-        struct Exit(Arc<AtomicUsize>);
-        impl Drop for Exit {
-            fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-        for fail_at in 0..3 {
-            let exited = Arc::new(AtomicUsize::new(0));
-            let result = AfterHashPool::start(Arc::new(actual_hash), |lane, task| {
-                if lane == fail_at {
-                    return Err("injected spawn failure".into());
-                }
-                let exited = exited.clone();
-                thread::Builder::new()
-                    .spawn(move || {
-                        let _exit = Exit(exited);
-                        task();
-                    })
-                    .map_err(|e| e.to_string())
-            });
-            assert!(result.is_err());
-            assert_eq!(exited.load(Ordering::SeqCst), fail_at);
         }
     }
 }

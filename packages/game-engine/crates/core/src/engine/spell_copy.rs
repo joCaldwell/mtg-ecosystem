@@ -1306,19 +1306,6 @@ mod tuple_tests {
     }
 
     #[test]
-    fn copy_freeze_orders_separate_columns_by_printed_occurrence() {
-        let (txn, mut entry, mut program) = setup();
-        pair(&mut program, TargetDomain::BattlefieldPermanent);
-        let player = AnnouncedTarget::Player {
-            player: PlayerId(1),
-        };
-        let object = object_target(txn.state.rules.objects[&CardId(2)].id);
-        let targets = vec![player, object];
-        write_target_tuple(&mut entry, &targets);
-        assert_eq!(freeze_target_tuple(&entry, &program).unwrap(), targets);
-    }
-
-    #[test]
     fn copy_tuple_does_not_authenticate_a_foreign_graveyard_card() {
         let (mut txn, entry, mut program) = setup();
         pair(

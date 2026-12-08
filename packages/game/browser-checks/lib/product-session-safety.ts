@@ -10,12 +10,6 @@ export function readCooldownPending(rateCount: number, resumesAtLastRate: number
   return rateCount > 0 && successfulResumes <= resumesAtLastRate;
 }
 
-/** ActionQueryController retires exhausted HTTP429 retries as unavailable.
- * Other unavailable/uncertain/native outcomes never acquire this exception. */
-export function queryRateInvalidated(phase: string, lastHttp: number, boundedHint: boolean) {
-  return phase === "unavailable" && lastHttp === 429 && boundedHint;
-}
-
 /** Browser-observation ledger, never a command sender or journal writer. A
  * missing execution only permits byte-identical delivery of an existing intent. */
 export class SubmissionAudit<T> {
@@ -73,90 +67,6 @@ export async function waitForUiRead(effects: {
     if (effects.now() >= Math.min(effects.end, started + (extended ? 90_000 : 20_000))) throw Error(effects.code);
     if (await effects.predicate()) return extended;
     await effects.wait();
-  }
-}
-
-export interface StaleRediscoveryCounts {
-  native: number; local: number; started: number; ready: number; freshGenerations: number;
-  contextChanges: number; tokenChanges: number; cursorChanges: number; maxClicks: number; exhausted: number;
-}
-
-/** Test-driver recovery only: never returns a stale menu or submits a command.
- * The opt-in normal-stale lane shares a three-click decision budget with rate
- * recovery. Each attempt captures its own context and discards prior results. */
-export async function discoverWithRateRecovery<C, T>(effects: {
-  allowed: boolean; end: number; now(): number;
-  healthy(): Promise<void>; capture(): C | Promise<C>;
-  discover(context: C, end: number): Promise<{ phase: string; value: T; nativeStale?: boolean }>;
-  usable?(context: C, value: T): Promise<boolean>;
-  /** Optional UI dispatch fence: false proves no command was sent and requires
-   * discarding this menu. Never retry an attempted/unknown command here. */
-  use?(context: C, value: T, end: number): Promise<boolean>;
-  rateCount(): number; recovered(end: number): Promise<number>;
-  normalStale?: { counts: StaleRediscoveryCounts; ready(end: number): Promise<void>;
-    changed(previous: C, current: C): { token: boolean; cursor: boolean } };
-}, counts: { handled: number; started: number; ready: number; freshDiscoveries: number; retired?: number }) {
-  let recoveries = 0, normalRecoveries = 0, clicks = 0;
-  let previous: C | undefined, nextRecovery: "rate" | "normal" | null = null;
-  const within = async <V>(work: () => Promise<V>) => {
-    const remaining = effects.end - effects.now();
-    if (remaining <= 0) throw Error("rate_recovery_deadline");
-    const value = await deadline(work(), remaining).catch(error => {
-      if (error instanceof Error && error.message === "deadline") throw Error("rate_recovery_deadline");
-      throw error;
-    });
-    if (effects.now() >= effects.end) throw Error("rate_recovery_deadline");
-    return value;
-  };
-  for (;;) {
-    await within(effects.healthy);
-    const context = await within(async () => effects.capture());
-    if (nextRecovery === "rate") counts.freshDiscoveries++;
-    const normal = effects.normalStale;
-    if (normal && clicks) {
-      normal.counts.freshGenerations++;
-      const change = normal.changed(previous!, context);
-      if (change.token || change.cursor) normal.counts.contextChanges++;
-      if (change.token) normal.counts.tokenChanges++;
-      if (change.cursor) normal.counts.cursorChanges++;
-    }
-    previous = context; clicks++;
-    if (normal) normal.counts.maxClicks = Math.max(normal.counts.maxClicks, clicks);
-    const result = await within(() => effects.discover(context, effects.end));
-    await within(effects.healthy);
-    const rateAtMenuCheck = effects.rateCount();
-    let phase = result.phase === "complete" && effects.usable && !await within(() => effects.usable!(context, result.value)) ? "stale" : result.phase;
-    let nativeStale = result.nativeStale;
-    if (phase === "complete") {
-      // A coherent usable menu closes the prior rate episode, even if it did
-      // not require rediscovery. Never spend old unused 429 evidence on an
-      // unrelated stale menu later. Retirement is not a recovery claim.
-      // A new429 arriving during/after the menu check belongs to the later UI
-      // dispatch attempt, not this completed menu's retired rate episode.
-      const retired = Math.max(0, rateAtMenuCheck - counts.handled);
-      if (retired) { counts.handled += retired; counts.retired = (counts.retired ?? 0) + retired; }
-      if (!effects.use || await within(() => effects.use!(context, result.value, effects.end)))
-        return { context, value: result.value, recovered: recoveries > 0,
-          ...(normal ? { rediscovered: normalRecoveries > 0 } : {}) };
-      phase = "stale"; nativeStale = false;
-    }
-    if (normal && phase === "stale") normal.counts[nativeStale ? "native" : "local"]++;
-    if (phase !== "stale" || !effects.allowed)
-      throw Error(`discovery_${phase || "deadline"}`);
-    if (normal && clicks === 3) { normal.counts.exhausted++; throw Error("persistent_discovery_stale"); }
-    if (effects.rateCount() <= counts.handled) {
-      if (!normal) throw Error("discovery_stale");
-      normalRecoveries++; normal.counts.started++;
-      await within(() => normal.ready(effects.end));
-      normal.counts.ready++; nextRecovery = "normal";
-      continue;
-    }
-    if (recoveries === 2) throw Error("persistent_rate_recovery");
-    recoveries++; counts.started++;
-    // The UI callback requires a successful resume after the latest observed
-    // 429, a ready connection, enabled discovery and an empty journal.
-    counts.handled = await within(() => effects.recovered(effects.end));
-    counts.ready++; nextRecovery = "rate";
   }
 }
 

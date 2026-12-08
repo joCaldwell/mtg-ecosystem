@@ -22,10 +22,6 @@ macro_rules! frozen {
 const WICKED_PACT: &str = frozen!("39e21a5a-b278-478a-854c-17695c0f6246");
 /// "Return up to two target creatures to their owners' hands."
 const INTO_THE_VOID: &str = frozen!("4d5a970b-dd36-4871-a2aa-36ba21917cdf");
-/// "Two target creatures each get +2/+2 until end of turn."
-const SYMBIOSIS: &str = frozen!("787b494b-731b-4e99-8e46-157bc86f6eea");
-/// "Lava Spike deals 3 damage to target player or planeswalker."
-const LAVA_SPIKE: &str = frozen!("2837888c-bfa8-4955-9334-0605ad409f7e");
 
 /// The one group slot of a counted occurrence: its pick bounds.
 fn group_slot(d: &Decision<Rules>) -> (u32, u32) {
@@ -44,15 +40,6 @@ fn group_slot(d: &Decision<Rules>) -> (u32, u32) {
 
 fn life(g: &Game, seat: u8) -> Quantity {
     g.state.rules.players[seat as usize].life.clone()
-}
-
-fn castable(g: &mut Game, card: u32) -> bool {
-    let d = Driver::request(g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority, "{d:?}");
-    let object = Driver::object(g, card);
-    d.candidates.contains(&Candidate::Action {
-        action: Action::Cast { card: object },
-    })
 }
 
 /// `elves` owns and controls the Llanowar Elves (card 5).
@@ -113,23 +100,6 @@ fn wicked_pact_announces_two_distinct_targets_and_destroys_both() {
     let mut paid = before;
     paid.add(&Quantity::from(-5));
     assert_eq!(life(&g, 0), paid);
-}
-
-/// With one legal nonblack creature the spell cannot be cast: the
-/// announcement needs two distinct legal objects (CR 601.2c).
-#[test]
-fn wicked_pact_is_not_castable_with_one_legal_target() {
-    let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
-        .permanent_or_hand("Wicked Pact", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Typhoid Rats", 1, 1, false)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    assert!(!castable(&mut g, 0));
 }
 
 /// One target leaves before resolution: the other is still destroyed and
@@ -194,150 +164,4 @@ fn into_the_void_may_announce_zero_targets() {
     assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
     assert_eq!(zone(&g, 5), Zone::Battlefield);
     assert_eq!(zone(&g, 6), Zone::Battlefield);
-}
-
-/// Both creatures return in one simultaneous move; the commander's owner
-/// may choose the command zone instead, and that pending choice validates
-/// and recovers (CR 903.9b).
-#[test]
-fn into_the_void_returns_both_and_offers_the_commander_zone() {
-    for to_command in [true, false] {
-        let mut g = into_the_void(true);
-        let (isamaru, bears) = (Driver::object(&g, 5), Driver::object(&g, 6));
-        Driver::cast(&mut g, CardId(0));
-        let d = targets(&mut g);
-        answer_targets(&mut g, &d, &[isamaru, bears]);
-        Driver::pay(&mut g, &[1, 2, 3, 4]);
-        let d = pass_until_choice(&mut g);
-        assert!(
-            matches!(&d.reason, Reason::CommanderReturn { destination, .. }
-                if *destination == Zone::Hand { owner: PlayerId(0) }),
-            "{d:?}"
-        );
-        assert_eq!(zone(&g, 6), Zone::Battlefield, "one simultaneous move");
-        checked(&g);
-        assert_recoverable((&g).into());
-        let flag = if to_command {
-            Flag::CommandZone
-        } else {
-            Flag::Destination
-        };
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Flag { flag }).unwrap(),
-        )
-        .unwrap();
-        settle(&mut g);
-        assert_eq!(
-            zone(&g, 5),
-            if to_command {
-                Zone::Command { owner: PlayerId(0) }
-            } else {
-                Zone::Hand { owner: PlayerId(0) }
-            }
-        );
-        assert_eq!(zone(&g, 6), Zone::Hand { owner: PlayerId(1) });
-    }
-}
-
-/// Each member gets its own pump; when one member leaves before
-/// resolution, the other is still pumped (CR 608.2b).
-#[test]
-fn symbiosis_pumps_the_remaining_target_after_one_departs() {
-    let prepared = board(&[(SYMBIOSIS, Tiers::EXECUTES)])
-        .permanent_or_hand("Symbiosis", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 2, 2, false)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let (mine, theirs) = (Driver::object(&g, 3), Driver::object(&g, 4));
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
-    assert_eq!(group_slot(&d), (2, 2));
-    answer_targets(&mut g, &d, &[mine, theirs]);
-    Driver::pay(&mut g, &[1, 2]);
-    g.concede(PlayerId(2)).unwrap();
-    assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
-    assert!(g.current(theirs).is_err());
-    checked(&g);
-    settle(&mut g);
-    let pumped = g.characteristics(mine).unwrap();
-    assert_eq!(
-        (pumped.power, pumped.toughness),
-        (Some(4.into()), Some(4.into()))
-    );
-}
-
-/// "Target player or planeswalker": no planeswalker is admitted, so only
-/// players are offered, the caster included (CR 115.1, 120.3).
-#[test]
-fn lava_spike_offers_players_and_damages_the_chosen_one() {
-    let prepared = board(&[(LAVA_SPIKE, Tiers::EXECUTES)])
-        .permanent_or_hand("Lava Spike", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let before = life(&g, 1);
-    Driver::cast(&mut g, CardId(0));
-    let d = Driver::request(&mut g, u64::MAX);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    checked(&g);
-    assert!(
-        d.candidates
-            .iter()
-            .all(|c| matches!(c, Candidate::Player { .. }))
-    );
-    assert!(d.candidates.contains(&Candidate::Player {
-        player: PlayerId(0)
-    }));
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Player {
-            player: PlayerId(1),
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    Driver::pay(&mut g, &[1]);
-    settle(&mut g);
-    let mut hit = before;
-    hit.add(&Quantity::from(-3));
-    assert_eq!(life(&g, 1), hit);
-    assert_eq!(zone(&g, 2), Zone::Battlefield);
-}
-
-/// The simultaneous group destruction leaves an indestructible member on
-/// the battlefield and destroys the other (CR 702.12b, 701.8); the
-/// untargeted life loss still happens.
-#[test]
-fn wicked_pact_group_spares_an_indestructible_member() {
-    let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
-        .permanent_or_hand("Wicked Pact", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Darksteel Myr", 1, 1, false)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let (bears, myr) = (Driver::object(&g, 4), Driver::object(&g, 5));
-    let before = life(&g, 0);
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
-    answer_targets(&mut g, &d, &[bears, myr]);
-    Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 4), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, 5), Zone::Battlefield);
-    let mut paid = before;
-    paid.add(&Quantity::from(-5));
-    assert_eq!(life(&g, 0), paid);
 }

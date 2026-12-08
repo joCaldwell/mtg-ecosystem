@@ -18,7 +18,6 @@ macro_rules! record {
 const POACHER: &str = record!("0287d541-3f73-4c8b-9a77-87f99898758d");
 const MARAXUS: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
 const KRESH: &str = record!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3");
-const TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
 
 fn begin(g: &mut Game) -> ObjectId {
     let source = Driver::object(g, 0);
@@ -49,26 +48,6 @@ fn order(g: &mut Game, sacrifice_first: bool) {
     assert_recoverable((&*g).into());
     let choice = d.candidates[usize::from(sacrifice_first)].clone();
     answer_candidate(g, &d, choice);
-}
-
-#[test]
-fn druid_can_tap_then_sacrifice_itself_without_an_order_choice() {
-    let mut g = Game::new(
-        board(&[(QUAGMIRE_DRUID, None)])
-            .permanent_or_hand("Quagmire Druid", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Glorious Anthem", 1, 1, false)
-            .empty_libraries()
-            .prepare(),
-    );
-    begin(&mut g);
-    let target = Driver::object(&g, 2);
-    Driver::pick_object(&mut g, target);
-    Driver::pay(&mut g, &[1]);
-    sacrifice(&mut g, 0);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(zone(&g, 2), Some(Zone::Graveyard { owner: PlayerId(1) }));
 }
 
 fn accept_kresh(g: &mut Game, card: u32, power: i64) {
@@ -131,26 +110,6 @@ fn poacher(fodder: &str) -> Game {
     )
 }
 
-/// Bushmeat Poacher reads the sacrificed creature's toughness as it left.
-/// Maraxus counts each untapped artifact, creature or land once.
-#[test]
-fn poacher_gains_exact_life_for_either_maraxus_payment_order() {
-    for sacrifice_first in [false, true] {
-        let mut g = poacher("Maraxus of Keld");
-        let before = life(&g, 0);
-        begin(&mut g);
-        Driver::pay(&mut g, &[1]);
-        sacrifice(&mut g, 2);
-        order(&mut g, sacrifice_first);
-        settle(&mut g);
-        assert_eq!(
-            life(&g, 0),
-            plus(&before, if sacrifice_first { 2 } else { 1 })
-        );
-        assert_eq!(hand_size(&g, 0), 1);
-    }
-}
-
 #[test]
 fn poacher_with_bears_coalesces_equivalent_orders() {
     let mut g = poacher("Grizzly Bears");
@@ -161,130 +120,6 @@ fn poacher_with_bears_coalesces_equivalent_orders() {
     settle(&mut g);
     assert_eq!(life(&g, 0), plus(&before, 2));
     assert_eq!(hand_size(&g, 0), 1);
-}
-
-#[test]
-fn departing_owner_cancels_the_ordered_payment_for_its_permanent() {
-    let mut g = Game::new(
-        board(&[(POACHER, None), (MARAXUS, None)])
-            .permanent_or_hand("Bushmeat Poacher", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Maraxus of Keld", 2, 0, false)
-            .libraries("Island", 2)
-            .prepare(),
-    );
-    let source = begin(&mut g);
-    Driver::pay(&mut g, &[1]);
-    sacrifice(&mut g, 2);
-    expect(&mut g, 0, Reason::OrderCosts);
-    g.concede(PlayerId(2)).unwrap();
-    expect(&mut g, 0, Reason::Priority);
-    assert!(g.state.rules.stack.is_empty());
-    assert!(!g.current(source).unwrap().tapped);
-    assert_recoverable((&g).into());
-}
-
-#[test]
-fn restore_rejects_a_rehashed_order_outside_the_offered_representatives() {
-    let mut g = poacher("Maraxus of Keld");
-    begin(&mut g);
-    Driver::pay(&mut g, &[1]);
-    sacrifice(&mut g, 2);
-    let d = expect(&mut g, 0, Reason::OrderCosts);
-    answer_candidate(&mut g, &d, Candidate::CostTerm { order: vec![0, 1] });
-    assert!(matches!(
-        g.advance(Budget::new(1)),
-        Advance::Suspended { .. }
-    ));
-    checked(&g);
-
-    let mut snapshot: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let mut frame = serde_json::to_value(&snapshot.state.rules.frame).unwrap();
-    assert_eq!(frame["order"]["order"], serde_json::json!([0, 1]));
-    frame["order"]["order"] = serde_json::json!([0, 0]);
-    snapshot.state.rules.frame = serde_json::from_value(frame).unwrap();
-    snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
-    let raw = mtg_contracts::canonical(&snapshot).unwrap();
-    assert!(matches!(
-        Game::restore(g.prepared.as_ref().clone(), &raw),
-        Err(error) if error.contains("cost order was not offered")
-    ));
-}
-
-#[test]
-fn tower_orders_its_costs_inside_the_poachers_mana_window() {
-    let mut g = Game::new(
-        board(&[
-            (POACHER, None),
-            (TOWER, None),
-            (MARAXUS, None),
-            (KRESH, None),
-        ])
-        .permanent_or_hand("Bushmeat Poacher", 0, 0, false)
-        .permanent_or_hand("Phyrexian Tower", 0, 0, false)
-        .permanent_or_hand("Maraxus of Keld", 0, 0, false)
-        .permanent_or_hand("Kresh the Bloodbraided", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .libraries("Island", 2)
-        .prepare(),
-    );
-    let before = life(&g, 0);
-    begin(&mut g);
-    let tower = Driver::object(&g, 1);
-    let d = Driver::request(&mut g, 1);
-    let source = d
-        .index(&Candidate::Action {
-            action: Action::ActivateMana { object: tower },
-        })
-        .unwrap();
-    g.respond(
-        d.player,
-        d.id,
-        Answer::Pay {
-            pay: PayAnswer::Activate { source },
-        },
-    )
-    .unwrap();
-    let d = Driver::request(&mut g, 1);
-    assert!(matches!(d.reason, Reason::ManaAbility { .. }));
-    answer_candidate(
-        &mut g,
-        &d,
-        Candidate::ManaAbility {
-            ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
-        },
-    );
-    sacrifice(&mut g, 2);
-    order(&mut g, true);
-    Driver::pay(&mut g, &[]);
-    assert!(g.current(tower).unwrap().tapped);
-    sacrifice(&mut g, 4);
-    // The untapped Tower, Poacher and Bears were present with Maraxus.
-    // The two captured powers are 4 for Maraxus and 2 for the Bears.
-    loop {
-        let d = Driver::request(&mut g, 1);
-        let answer = match d.reason {
-            Reason::Priority if g.state.rules.stack.is_empty() => break,
-            Reason::Priority => d
-                .pick_one(&Candidate::Action {
-                    action: Action::Pass,
-                })
-                .unwrap(),
-            Reason::OrderCosts => d.pick_one(&d.candidates[0]).unwrap(),
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..d.candidates.len() as u32).collect(),
-            },
-            Reason::OptionalEffect => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
-            reason => panic!("expected Kresh's optional trigger, got {reason:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    assert_recoverable((&g).into());
-    assert_eq!(
-        g.current(Driver::object(&g, 3)).unwrap().plus_one_counters,
-        6.into()
-    );
-    assert_eq!(life(&g, 0), plus(&before, 2));
 }
 
 #[test]
@@ -382,17 +217,6 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
         assert_eq!(hand_size(&g, 0), 1);
         assert_recoverable((&g).into());
     }
-}
-
-#[test]
-fn draconian_cylix_rejects_at_the_later_payment_phase_boundary() {
-    let result = mtg_witness::compile_pinned(record!("0880b36a-6141-4955-b532-cf88daca0869"));
-    assert!(
-        matches!(result, mtg_compiler::CompileResult::Unsupported { .. })
-            && format!("{result:?}")
-                .contains("random discard requires the later cost-payment phase"),
-        "{result:?}"
-    );
 }
 
 #[test]

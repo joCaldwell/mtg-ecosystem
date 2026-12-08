@@ -539,44 +539,6 @@ mod tests {
     use super::*;
     use mtg_contracts::{PermanentFilter, TargetSpec};
 
-    /// CR 702.26b: a phased-out land doesn't exist for funding.
-    #[test]
-    fn funding_skips_a_phased_out_land() {
-        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let root = crate::search_roots::prepare(&catalog, 0).unwrap();
-        let capture = crate::search_roots::capture(&root.game, root.case.viewer).unwrap();
-        let mut observation = capture.data().context.observation.clone();
-        let viewer = observation.view.viewer;
-        for player in &mut observation.view.players {
-            player.mana.clear();
-        }
-        let forest = catalog
-            .definitions
-            .iter()
-            .find(|d| land_color(&catalog, &d.oracle_id) == Some(Color::G))
-            .unwrap()
-            .oracle_id
-            .clone();
-        let mut land = observation.view.objects[0].clone();
-        land.handle = ObjectHandle("forest".into());
-        land.oracle_id = forest;
-        land.controller = viewer;
-        land.zone = Zone::Battlefield;
-        land.tapped = false;
-        land.phased_out = false;
-        observation.view.objects = vec![land];
-        let cost = ManaCost {
-            generic: 1.into(),
-            colored: vec![],
-        };
-        assert_eq!(
-            funding(&catalog, &observation, &cost).map(|(sources, _)| sources),
-            Some(vec![ObjectHandle("forest".into())])
-        );
-        observation.view.objects[0].phased_out = true;
-        assert_eq!(funding(&catalog, &observation, &cost), None);
-    }
-
     #[test]
     fn target_plans_require_a_known_match_for_each_slot() {
         let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();

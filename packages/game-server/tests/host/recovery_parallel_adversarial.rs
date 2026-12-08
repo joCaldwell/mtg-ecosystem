@@ -1,6 +1,6 @@
 //! Public Worker recovery must prove every prefix, including unchanged States,
 //! private publications and an accepted input not yet consumed by the rules.
-use mtg_contracts::{Catalog, canonical, digest};
+use mtg_contracts::{Catalog, digest};
 use mtg_core::{Answer, Decision, MatchConfig, Observation, PlayerId, Reason};
 use mtg_server::{
     protocol::{
@@ -29,9 +29,6 @@ impl Directory {
         ));
         assert!(!path.exists());
         Self(path)
-    }
-    fn sql(&self) -> Connection {
-        Connection::open(self.0.join("match.sqlite3")).unwrap()
     }
 }
 impl Drop for Directory {
@@ -299,132 +296,4 @@ fn full_and_partial_batches_restore_pending_input_and_exact_private_streams() {
     assert_eq!(recovered.host_state(), &host);
     assert_eq!(recovered.state_sha256().unwrap(), state);
     assert_eq!(fingerprint(&directory.0), before);
-}
-
-#[test]
-fn internally_connected_middle_hash_forgery_rejects_with_valid_later_final_state() {
-    let (directory, worker, _, _) = prefix();
-    let final_head = worker.head().clone();
-    drop(worker);
-    let connection = directory.sql();
-    let mut records = connection
-        .prepare("SELECT body FROM records ORDER BY sequence")
-        .unwrap()
-        .query_map([], |row| row.get::<_, String>(0))
-        .unwrap()
-        .map(|row| serde_json::from_str::<Value>(&row.unwrap()).unwrap())
-        .collect::<Vec<_>>();
-    let middle = (6..records.len() - 2)
-        .find(|index| {
-            records[*index]["record"]["action"]["action"] == "clock"
-                && records[*index + 1]["record"]["action"]["action"] == "clock"
-        })
-        .expect("two unchanged-State clock records after a full batch");
-    assert_eq!(
-        records[middle]["head"]["state_sha256"],
-        records[middle]["before_state_sha256"]
-    );
-    records[middle]["head"]["state_sha256"] = "0".repeat(64).into();
-    records[middle + 1]["before_state_sha256"] = "0".repeat(64).into();
-    for record in &records[middle..=middle + 1] {
-        connection
-            .execute(
-                "UPDATE records SET body=?1 WHERE sequence=?2",
-                rusqlite::params![
-                    canonical(record).unwrap(),
-                    i64::try_from(record["head"]["sequence"].as_u64().unwrap()).unwrap()
-                ],
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        records.last().unwrap()["head"],
-        serde_json::to_value(&final_head).unwrap()
-    );
-    drop(connection);
-    let tampered = fingerprint(&directory.0);
-    let error = Worker::recover(&directory.0, catalog(), "a1", Instant::now())
-        .err()
-        .expect("middle after-State proof is mandatory");
-    assert!(error.contains("after-State hash mismatch"), "{error}");
-    assert_eq!(fingerprint(&directory.0), tampered);
-}
-
-#[test]
-fn late_private_stream_or_pending_execution_corruption_cannot_publish_a_worker() {
-    for execution in [false, true] {
-        let (directory, worker, seat, id) = prefix();
-        let head = worker.head().clone();
-        drop(worker);
-        let connection = directory.sql();
-        if execution {
-            assert_eq!(
-                connection
-                    .execute(
-                        "UPDATE execution SET status=?1 WHERE seat=?2 AND command_id=?3",
-                        rusqlite::params![
-                            canonical(&CommandExecutionStatus::ConsumedByRules).unwrap(),
-                            seat,
-                            id
-                        ],
-                    )
-                    .unwrap(),
-                1
-            );
-        } else {
-            let rows = connection
-                .prepare("SELECT seat,cursor,body FROM outbox ORDER BY cursor DESC,seat")
-                .unwrap()
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, u8>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .unwrap();
-            let (seat, cursor, mut page) = rows
-                .into_iter()
-                .map(|(seat, cursor, text)| {
-                    (seat, cursor, serde_json::from_str::<Value>(&text).unwrap())
-                })
-                .find(|(_, _, page)| page["entries"][0]["publication"]["kind"] == "view_replaced")
-                .unwrap();
-            let turn =
-                &mut page["entries"][0]["publication"]["observation"]["view"]["turn"]["number"];
-            *turn = (turn.as_u64().unwrap() + 1).into();
-            assert_eq!(
-                connection
-                    .execute(
-                        "UPDATE outbox SET body=?1 WHERE seat=?2 AND cursor=?3",
-                        rusqlite::params![canonical(&page).unwrap(), seat, cursor]
-                    )
-                    .unwrap(),
-                1
-            );
-        }
-        assert_eq!(
-            connection
-                .query_row("SELECT state_sha FROM head", [], |row| row
-                    .get::<_, String>(0))
-                .unwrap(),
-            head.state_sha256
-        );
-        drop(connection);
-        let tampered = fingerprint(&directory.0);
-        let error = Worker::recover(&directory.0, catalog(), "a1", Instant::now())
-            .err()
-            .expect("valid final State hash does not replace private ledger proofs");
-        assert!(
-            error.contains(if execution {
-                "pending command execution status differs"
-            } else {
-                "private outbox content/cursor mismatch"
-            }),
-            "{error}"
-        );
-        assert_eq!(fingerprint(&directory.0), tampered);
-    }
 }

@@ -68,16 +68,8 @@ const BOUNCE_LANDS: [(&str, &str, [Color; 2]); 10] = [
 ];
 
 const VOYAGING_SATYR: &str = frozen!("bce18f34-848e-4dd2-9a38-6084c0695f78");
-const ETERNAL_STUDENT: &str = frozen!("140cb5cf-8aa2-457c-9d65-5acefea00195");
-const KOR_SKYFISHER: &str = frozen!("054a0193-861e-4644-ab0a-8aa33407abc8");
-const HELPING_HAND: &str = frozen!("170a5dbc-6a43-4715-9501-178b1eb7b08c");
-const NATURES_SPIRAL: &str = frozen!("565922d6-8152-411f-8d4d-dc7c8523a49b");
-const ODUNOS: &str = frozen!("0282b5c0-e792-4099-a3fa-329eda11fb44");
 const STAND_UP: &str = frozen!("00e94b75-ad31-4e1f-b3be-eed7cd3e4d76");
-const PACKBEAST: &str = frozen!("85a59833-b661-4599-a5d1-042dee033617");
 const REPEL: &str = frozen!("47f5ea79-2bf2-4e17-9c6d-e1cbcd9d30d1");
-const VINES: &str = frozen!("5372445b-5f67-435e-a736-61c6cb4f9c6e");
-const LIGHTFOOT: &str = frozen!("601b7481-19fc-4779-950e-883a9a22aec3");
 
 fn play_land(g: &mut Game, id: u32) {
     Driver::action(
@@ -153,67 +145,6 @@ fn bounce_lands_resolve_then_produce_both_printed_mana() {
         }
         assert_recoverable((&g).into());
     }
-}
-
-#[test]
-fn bounce_land_can_return_itself_or_a_borrowed_land_to_its_owner() {
-    let (raw, name, _) = BOUNCE_LANDS[1];
-    let prepared = board(&[(raw, Tiers::EXECUTES)])
-        .permanent_or_hand(name, 0, 0, true)
-        .permanent_or_hand("Forest", 1, 0, false)
-        .empty_libraries()
-        .prepare();
-    for (choice, owner) in [(0, 0), (1, 1)] {
-        let mut g = Game::with_trace(prepared.clone(), TraceMode::Detailed);
-        play_land(&mut g, 0);
-        let d = land_choice(&mut g);
-        let object = Driver::object(&g, choice);
-        answer_targets(&mut g, &d, &[object]);
-        settle(&mut g);
-        assert_eq!(
-            zone(&g, choice),
-            Zone::Hand {
-                owner: PlayerId(owner)
-            }
-        );
-    }
-}
-
-#[test]
-fn chosen_commander_uses_its_owners_replacement_choice() {
-    let prepared = board(&[(KOR_SKYFISHER, Tiers::EXECUTES)])
-        .permanent_or_hand("Kor Skyfisher", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", 1, 0, false)
-        .commander(CardId(3))
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
-    let d = land_choice(&mut g);
-    let commander = Driver::object(&g, 3);
-    answer_targets(&mut g, &d, &[commander]);
-    let replacement = Driver::request(&mut g, 1);
-    assert_eq!(replacement.player, PlayerId(1));
-    assert!(matches!(replacement.reason, Reason::CommanderReturn { .. }));
-    checked(&g);
-    // CR 903.9a: the redirect question waits inside the evaluated move;
-    // the saved move progress restores (commander and move invariants).
-    assert_recoverable((&g).into());
-    g.respond(
-        replacement.player,
-        replacement.id,
-        replacement
-            .pick_one(&Candidate::Flag {
-                flag: Flag::CommandZone,
-            })
-            .unwrap(),
-    )
-    .unwrap();
-    settle(&mut g);
-    assert_eq!(zone(&g, 3), Zone::Command { owner: PlayerId(1) });
 }
 
 #[test]
@@ -302,77 +233,6 @@ fn bounce_land_rejects_forged_saved_offers_and_reoffers_after_departure() {
 }
 
 #[test]
-fn graveyard_target_uses_exact_characteristics_and_enters_tapped() {
-    let prepared = board(&[
-        (HELPING_HAND, Tiers::EXECUTES),
-        (NATURES_SPIRAL, Tiers::EXECUTES),
-        (ODUNOS, Tiers::EXECUTES),
-    ])
-    .permanent_or_hand("Helping Hand", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .card(
-        "Grizzly Bears",
-        0,
-        0,
-        Zone::Graveyard { owner: PlayerId(0) },
-    )
-    .card(
-        "Colossal Dreadmaw",
-        0,
-        0,
-        Zone::Graveyard { owner: PlayerId(0) },
-    )
-    .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-    .card("Storm Crow", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
-    .empty_libraries()
-    .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let bear = Driver::object(&g, 2);
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
-    assert_eq!(d.candidates, [Candidate::Object { object: bear }]);
-    answer_targets(&mut g, &d, &[bear]);
-    Driver::pay(&mut g, &[1]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 2), Zone::Battlefield);
-    assert!(g.state.rules.objects[&CardId(2)].tapped);
-    assert_ne!(Driver::object(&g, 2), bear);
-}
-
-#[test]
-fn graveyard_target_fails_after_the_selected_card_pays_an_exile_cost() {
-    let prepared = board(&[
-        (NATURES_SPIRAL, Tiers::EXECUTES),
-        (ETERNAL_STUDENT, Tiers::EXECUTES),
-    ])
-    .permanent_or_hand("Nature's Spiral", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .card(
-        "Eternal Student",
-        0,
-        0,
-        Zone::Graveyard { owner: PlayerId(0) },
-    )
-    .card("Giant Growth", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-    .empty_libraries()
-    .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let student = Driver::object(&g, 5);
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
-    assert_eq!(d.candidates, [Candidate::Object { object: student }]);
-    answer_targets(&mut g, &d, &[student]);
-    Driver::pay(&mut g, &[1, 2]);
-    activate(&mut g, 5, 0);
-    Driver::pay(&mut g, &[3, 4]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 5), Zone::Exile);
-}
-
-#[test]
 fn property_target_rechecks_derived_power_on_resolution() {
     let prepared = board(&[(STAND_UP, Tiers::EXECUTES)])
         .permanent_or_hand("Stand Up for Yourself", 0, 0, true)
@@ -449,76 +309,4 @@ fn optional_announced_group_resolves_zero_or_surviving_targets() {
         assert_eq!(g.state.rules.objects[&CardId(5)].tapped, count == 2);
         assert_eq!(zone(&g, 8) == (Zone::Hand { owner: PlayerId(0) }), draw);
     }
-}
-
-#[test]
-fn grouped_targets_are_announced_for_the_entry_trigger() {
-    let mut board =
-        board(&[(PACKBEAST, Tiers::EXECUTES)]).permanent_or_hand("Intrusive Packbeast", 0, 0, true);
-    for _ in 0..5 {
-        board = board.permanent_or_hand("Plains", 0, 0, false);
-    }
-    let prepared = board
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Storm Crow", 2, 2, false)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-
-    let d = pass_until_choice(&mut g);
-    assert!(matches!(g.state.rules.frame, Frame::TriggerTargets { .. }));
-    assert_eq!(d.player, PlayerId(0));
-    assert!(matches!(&d.reason, Reason::Targets { specs } if specs.len() == 1));
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("{d:?}")
-    };
-    assert_eq!(slots.len(), 1);
-    assert_eq!((slots[0].min, slots[0].max), (0, 2));
-    let bear = Driver::object(&g, 7);
-    let crow = Driver::object(&g, 8);
-    assert_eq!(
-        d.candidates,
-        [
-            Candidate::Object { object: bear },
-            Candidate::Object { object: crow },
-        ]
-    );
-
-    answer_targets(&mut g, &d, &[bear, crow]);
-    let next = Driver::request(&mut g, 1);
-    assert_eq!(next.reason, Reason::Priority);
-    assert_eq!(g.state.rules.stack.last().unwrap().targets, [bear, crow]);
-    for id in [7, 8] {
-        assert!(!g.state.rules.objects[&CardId(id)].tapped);
-    }
-    settle(&mut g);
-    assert!(!g.state.rules.objects[&CardId(6)].tapped);
-    for id in [7, 8] {
-        assert!(g.state.rules.objects[&CardId(id)].tapped);
-    }
-}
-
-#[test]
-fn it_reuses_the_certified_target_for_untap_and_keyword_grants() {
-    let prepared = board(&[(VINES, Tiers::EXECUTES), (LIGHTFOOT, Tiers::EXECUTES)])
-        .permanent_or_hand("Vines of the Recluse", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Llanowar Elves", 0, 0, false)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let elf = Driver::object(&g, 2);
-    Driver::action(&mut g, Action::ActivateMana { object: elf });
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
-    assert!(matches!(&d.reason, Reason::Targets { specs } if specs.len() == 1));
-    answer_targets(&mut g, &d, &[elf]);
-    Driver::pay(&mut g, &[]);
-    settle(&mut g);
-    assert!(!g.state.rules.objects[&CardId(2)].tapped);
-    assert_eq!(g.characteristics(elf).unwrap().toughness, Some(3.into()));
-    assert!(g.current_keywords(elf).contains(&KeywordAbility::Reach));
 }

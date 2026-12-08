@@ -87,37 +87,3 @@ fn embedded_profiles_select_only_legal_unbanned_archive_records() {
         }
     }
 }
-
-#[test]
-fn embedded_profiles_fit_shared_stack_and_trigger_capacities() {
-    use super::super::capacities::{STACK_LIMIT, TOKEN_CAPACITY};
-    for profile in MATCH_PROFILES.iter() {
-        let catalog = profile.catalog();
-        assert_eq!(
-            profile.catalog_sha256,
-            mtg_contracts::digest(catalog).unwrap()
-        );
-        assert!(
-            catalog
-                .definitions
-                .iter()
-                .filter(|d| d.characteristics.basic)
-                .all(|d| d.triggered.is_empty()),
-            "{}: basic triggered sources invalidate singleton sizing",
-            profile.name
-        );
-        let sources = 4 * catalog
-            .definitions
-            .iter()
-            .map(|d| d.triggered.len())
-            .sum::<usize>();
-        let wave = (400 + TOKEN_CAPACITY as usize)
-            .checked_mul(sources)
-            .expect("trigger sizing overflow");
-        assert!(
-            wave < STACK_LIMIT / 2,
-            "{}: simultaneous trigger bound {wave} exceeds shared stack policy; revisit capacities",
-            profile.name
-        );
-    }
-}

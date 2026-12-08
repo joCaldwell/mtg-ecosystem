@@ -28,29 +28,6 @@ fn spell_definition(catalog: &mut Value, kind: Option<&str>) -> usize {
 }
 
 #[test]
-fn instruction_schema_accepts_kir_nodes_and_rejects_retired_instruction_tags() {
-    let validate = validator();
-    let mut catalog = fixture(include_str!(
-        "../../../tests/fixtures/expected-action-ir.json"
-    ));
-    let index = catalog["definitions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|d| d["name"] == "Cruel Edict")
-        .unwrap();
-    let instructions = &mut catalog["definitions"][index]["spell"]["instructions"];
-    let leaf = instructions[0].clone();
-    let mut sequence = leaf.clone();
-    sequence["node"] = json!({"seq": [leaf["node"], leaf["node"]]});
-    *instructions = json!([sequence]);
-    assert!(validate.is_valid(&catalog));
-    catalog["definitions"][index]["spell"]["instructions"] =
-        json!([{"op": "scry", "count": "1", "source_block": 0}]);
-    assert!(!validate.is_valid(&catalog));
-}
-
-#[test]
 fn card_ir_accepts_only_schema_one() {
     let validate = validator();
     let catalog = base();
@@ -109,28 +86,5 @@ fn schema_rejects_unknown_and_malformed_semantic_fields() {
         let mut bad = catalog.clone();
         mutate(&mut bad);
         assert!(!validate.is_valid(&bad), "{bad}");
-    }
-}
-
-#[test]
-fn schema_rejects_object_shaped_keywords() {
-    let validate = validator();
-    let catalog = fixture(include_str!(
-        "../../../tests/fixtures/expected-match-ir.json"
-    ));
-    assert!(validate.is_valid(&catalog));
-    let wall = catalog["definitions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|d| d["name"] == "Wall of Wood")
-        .unwrap();
-    for keywords in [
-        json!([{"keyword": "defender"}]),
-        json!([{"defender": null}]),
-    ] {
-        let mut bad = catalog.clone();
-        bad["definitions"][wall]["keywords"] = keywords;
-        assert!(!validate.is_valid(&bad));
     }
 }

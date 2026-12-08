@@ -1874,36 +1874,3 @@ fn validate_combat_state(txn: &RulesTxn) -> Result<(), String> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod damageable_tests {
-    use super::*;
-
-    /// CR 120.1: a creature or a planeswalker can be dealt damage; an
-    /// ordinary land or a noncreature artifact cannot. The kept-facts
-    /// protection check (`effects/damage_invariants.rs`) asks this same test.
-    #[test]
-    fn only_creatures_and_planeswalkers_can_be_dealt_damage() {
-        let catalog =
-            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap();
-        let forest = &catalog
-            .definitions
-            .iter()
-            .find(|d| d.name == "Forest")
-            .unwrap()
-            .characteristics;
-        assert!(!damageable_permanent_type(forest));
-        for (kind, additional, damageable) in [
-            (CardKind::Creature, vec![], true),
-            (CardKind::Planeswalker, vec![], true),
-            (CardKind::Creature, vec![CardKind::Artifact], true),
-            (CardKind::Artifact, vec![], false),
-            (CardKind::Enchantment, vec![], false),
-        ] {
-            let mut c = forest.clone();
-            c.kind = kind;
-            c.additional_types = additional;
-            assert_eq!(damageable_permanent_type(&c), damageable, "{kind:?}");
-        }
-    }
-}

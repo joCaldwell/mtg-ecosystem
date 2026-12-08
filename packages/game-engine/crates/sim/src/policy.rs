@@ -6,8 +6,6 @@ use mtg_core::{
     Zone,
 };
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use std::collections::BTreeMap;
 mod entry_choice;
 mod generic_policy;
 use mtg_core::mana_advice as mana_policy;
