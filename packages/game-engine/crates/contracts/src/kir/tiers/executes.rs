@@ -340,11 +340,7 @@ fn validate_program(
     // trigger is put on the stack; those trigger-time reads (core
     // `api/decision/build.rs`, `divided_counters.rs`) have no admitted
     // consumer yet.
-    if matches!(
-        p.variable_target_count(),
-        Some(kir::VariableTargetCount::X)
-    ) && !announced_x
-    {
+    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
     validate_target_bindings(p, Some(context), modal)?;
@@ -575,14 +571,13 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
 }
 
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
-    if matches!(
-        p.variable_target_count(),
-        Some(kir::VariableTargetCount::X)
-    ) || p.targets.iter().any(|t| {
-        t.chooser != Chooser::Controller
-            || t.stage != EvaluationStage::Announcement
-            || t.mana_value_at_most_announced_x()
-    }) {
+    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X))
+        || p.targets.iter().any(|t| {
+            t.chooser != Chooser::Controller
+                || t.stage != EvaluationStage::Announcement
+                || t.mana_value_at_most_announced_x()
+        })
+    {
         return cell("target", "resolution_trigger_announcement");
     }
     validate_target_bindings(p, None, false)
