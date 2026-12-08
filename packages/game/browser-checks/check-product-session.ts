@@ -117,7 +117,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       if (!await page!.getByRole("heading", { name: title, exact: true }).isVisible()) return false;
       // Scope selection/inspection and stopping read-only discovery are not
       // game commands. Check every exposed dispatch control, not just opening.
-      const buttons = page!.getByRole("button", { name: /^(Confirm choice|Discover actions|Check or retry saved choice)$/ })
+      const buttons = page!.getByRole("button", { name: /^(Confirm choice|Discover actions|Check or retry saved choice|Retry)$/ })
         .or(page!.getByRole("region", { name: "Available actions", exact: true }).locator("ol > li > button"));
       controls = await buttons.count(); commandsBlocked = true;
       for (let i = 0; i < controls; i++) commandsBlocked &&= await buttons.nth(i).isDisabled() || await buttons.nth(i).getAttribute("aria-disabled") === "true";
@@ -335,7 +335,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       await untilRead(async () => {
         if (accepted.has(id) && consumed.has(id)) return true;
         const saved = submissions.records.get(id)!;
-        const retry = page!.getByRole("button", { name: "Check or retry saved choice", exact: true });
+        const retry = page!.getByRole("button", { name: /^(Check or retry saved choice|Retry)$/ });
         if (!retryUsed && saved.rateLimited && activeReads > saved.resumeAtRate && !recordPaused && !recordCompleted && !outcome
           && !readCooldownPending(readRateLimits, resumesAtRateLimit, activeReads) && await connected()
           && await retry.count() === 1 && await retry.isEnabled()) {
@@ -348,7 +348,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       await until(() => journal(page!), "journal_resolved");
       submissions.resolve(id);
       // Only observed consumption and exact journal resolution reach this UI wait.
-      await untilRead(() => page!.getByRole("region", { name: "Choice status" }).filter({ hasText: "The table used your choice." }).isVisible(), "choice_status");
+      await untilRead(async () => await page!.getByRole("region", { name: "Choice status" }).count() === 0, "choice_status");
     };
     const settle = async (action: () => Promise<unknown>, response: Answer, original = { revision, token: current().decision!.token }) => {
       await finishChoice(await sendChoice(action, response, original));
