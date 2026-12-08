@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "4f3a7d1e84088ea6b859ba971651f54898dabb0dd3a89a1717df33d9c718bb95",
+    "13b3b324e4c5fb7f62f5c58f7c902e22f6cb039aca87bb43524d5e68c67140da",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "c2e93e31f88b40e079c6aac87225c9cb667a1043f1c781f0473e500b5801af5d",
+    "c3368a06f23593ace03e9e38ff6fe7992eaffdf04d273d9037916aa0be013b79",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -320,7 +320,7 @@ fn granted_mana() -> Game {
     let answer = d
         .pick_one(&Candidate::ManaAbility {
             ability: ManaAbilityIdentity::Granted {
-                grant: mtg_core::GrantedAbilityId {
+                grant: mtg_core::GrantedAbilityId::Static {
                     grantor: Driver::object(&game, 0),
                     static_ability,
                     change: 0,

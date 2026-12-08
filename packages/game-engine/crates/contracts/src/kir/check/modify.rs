@@ -320,7 +320,8 @@ impl Walk<'_, '_> {
         what: &SetExpr,
         keywords: &[KeywordAbility],
     ) -> Result<Tiers, KirError> {
-        if !crate::supported_temporary_keywords(keywords) {
+        // An empty list is a grant of quoted abilities alone.
+        if !keywords.is_empty() && !crate::supported_temporary_keywords(keywords) {
             return unaudited("keyword grant targets");
         }
         match what {
@@ -810,7 +811,10 @@ impl<'a> Shape<'a> {
         match changes {
             [Change::Controller { player }] => Self::Control(player),
             [Change::PowerToughness { power, toughness }] => Self::Pump(power, toughness),
-            [Change::AddKeywords { keywords }] => Self::Grant(keywords),
+            [Change::AddKeywords { keywords }, ..] if ContinuousKind::grants(changes) => {
+                Self::Grant(keywords)
+            }
+            _ if ContinuousKind::grants(changes) => Self::Grant(&[]),
             _ => Self::Setter,
         }
     }
@@ -842,8 +846,15 @@ pub(super) fn capabilities(
     out: &mut BTreeSet<Capability>,
 ) {
     for change in changes {
-        if let Change::AddKeywords { keywords } = change {
-            grant_capabilities(keywords, out);
+        match change {
+            Change::AddKeywords { keywords } => grant_capabilities(keywords, out),
+            // CR 113.10a: the surface a static's activated grant names.
+            Change::GrantAbility {
+                ability: GrantedAbility::Activated(_),
+            } => {
+                out.insert(Capability::GrantedActivatedAbilitiesV1);
+            }
+            _ => {}
         }
     }
     match (Shape::of(changes), what) {

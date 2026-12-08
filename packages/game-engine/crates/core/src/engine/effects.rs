@@ -32,7 +32,7 @@ macro_rules! effect_id {
 effect_id!(EffectId, u64);
 effect_id!(DamageTransactionId, u64);
 effect_id!(DamageId, u32);
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectKey {
     Resolved {
@@ -89,6 +89,13 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
     pub source_block: u32,
+}
+impl EffectOrigin {
+    /// CR 113.7a, 113.10a: the face whose program created the effect: a
+    /// granted ability's grantor face, otherwise the source's.
+    pub(crate) fn face_key(&self) -> copiable_identity::ValuesKey {
+        self.granted.map_or(self.source_key, |granted| granted.key)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

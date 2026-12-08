@@ -266,9 +266,10 @@ fn validate_trigger_grantor(
 ) -> Result<(), String> {
     let valid = match (ability, grantor) {
         (EffectiveTriggerAbility::Granted { grant, key }, Some(record)) => {
-            record.facts.object == grant.grantor
-                && record.facts.zone == Zone::Battlefield
-                && record.handles.len() == 4
+            ability_layers::valid_grant_record(txn, Some(grant), Some(record))
+                && record
+                    .seen()
+                    .is_none_or(|seen| seen.facts.zone == Zone::Battlefield)
                 && txn.face_definition(key).is_ok()
         }
         (EffectiveTriggerAbility::Effect { effect }, None) => {
@@ -280,7 +281,9 @@ fn validate_trigger_grantor(
     if !valid {
         return Err("snapshot trigger grantor invariant".into());
     }
-    grantor.map_or(Ok(()), |record| txn.validate_fact_identity(&record.facts))
+    grantor
+        .and_then(actions::GrantorFacts::seen)
+        .map_or(Ok(()), |seen| txn.validate_fact_identity(seen.facts))
 }
 
 fn valid_entry_subject(

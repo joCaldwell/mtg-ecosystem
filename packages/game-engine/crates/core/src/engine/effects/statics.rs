@@ -21,6 +21,16 @@ impl RulesTxn {
         resolved_changes(self, object)
     }
 
+    /// `resolved_changes` with each change's effect and its position in
+    /// the effect's changes.
+    #[inline]
+    pub(in crate::engine) fn resolved_effect_changes(
+        &self,
+        object: ObjectId,
+    ) -> impl Iterator<Item = (&ResolvedEffect, u32, &ResolvedChange)> {
+        resolved_effect_changes(self, object)
+    }
+
     #[inline]
     pub(in crate::engine) fn static_player(
         &self,
@@ -541,14 +551,21 @@ impl RulesTxn {
     }
 }
 
-fn source_rank(txn: &RulesTxn, source: ObjectId) -> u8 {
-    txn.current(source).map_or(0, |o| o.keyword_rank)
-}
-
 fn resolved_changes(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> impl Iterator<Item = (u64, &ResolvedChange)> {
+    resolved_effect_changes(txn, object).map(|(effect, _, change)| (effect.timestamp, change))
+}
+
+fn source_rank(txn: &RulesTxn, source: ObjectId) -> u8 {
+    txn.current(source).map_or(0, |o| o.keyword_rank)
+}
+
+fn resolved_effect_changes(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> impl Iterator<Item = (&ResolvedEffect, u32, &ResolvedChange)> {
     // CR 611.2c, 400.7a: a resolved change reaches a spell it named.
     let present = txn
         .current(object)
@@ -560,10 +577,14 @@ fn resolved_changes(
         .filter_map(move |effect| match &effect.kind {
             ResolvedEffectKind::Continuous {
                 targets, changes, ..
-            } if present && targets.contains(&object) => Some((effect.timestamp, changes)),
+            } if present && targets.contains(&object) => Some((effect, changes)),
             _ => None,
         })
-        .flat_map(|(time, changes)| changes.iter().map(move |change| (time, change)))
+        .flat_map(|(effect, changes)| {
+            (0u32..)
+                .zip(changes)
+                .map(move |(index, change)| (effect, index, change))
+        })
 }
 
 fn static_player(

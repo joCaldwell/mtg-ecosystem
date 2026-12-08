@@ -861,6 +861,16 @@ fn valid_resolved_changes(
                 ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
+                // CR 113.10a, 611.2c: the saved step is this instruction
+                // on the effect's face.
+                (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn
+                    .face_definition(effect.origin.face_key())
+                    .is_ok_and(|face| {
+                        matches!(
+                            face.grant_steps().get(*step as usize),
+                            Some((_, Verb::Continuous { changes: own, .. })) if own == changes
+                        )
+                    }),
                 (change, saved) => RulesTxn::fixed_resolved_change(change, targets.len())
                     .is_ok_and(|c| c.as_ref() == Some(saved)),
             })

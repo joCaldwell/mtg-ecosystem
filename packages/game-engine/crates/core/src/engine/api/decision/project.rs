@@ -160,7 +160,7 @@ fn viewer_candidate(
     viewer: PlayerId,
     candidate: Candidate<Rules>,
 ) -> Result<Candidate<Viewer>, String> {
-    let handle = |o| txn.handle_for(viewer, o);
+    let mut handle = |o| txn.handle_for(viewer, o);
     Ok(match candidate {
         Candidate::Object { object } => Candidate::Object {
             object: handle(object)?,
@@ -212,11 +212,7 @@ fn viewer_candidate(
                 }
                 ManaAbilityIdentity::Printed { index } => ManaAbilityIdentity::Printed { index },
                 ManaAbilityIdentity::Granted { grant } => ManaAbilityIdentity::Granted {
-                    grant: mtg_view::GrantedAbilityId {
-                        grantor: handle(grant.grantor)?,
-                        static_ability: grant.static_ability,
-                        change: grant.change,
-                    },
+                    grant: grant.try_map_handles(&mut handle, |e| txn.effect_handle(viewer, &e))?,
                 },
             },
         },
@@ -269,7 +265,8 @@ fn viewer_candidate(
                 },
                 Action::ActivateAbility { object, ability } => Action::ActivateAbility {
                     object: handle(object)?,
-                    ability: ability.try_map_handles(handle)?,
+                    ability: ability
+                        .try_map_handles(&mut handle, |e| txn.effect_handle(viewer, &e))?,
                 },
             },
         },

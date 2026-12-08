@@ -202,7 +202,7 @@ pub trait GameTestkit {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
     ) -> Result<(), String>;
     fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String>;
 
@@ -291,12 +291,15 @@ pub trait GameTestkit {
     fn granted_mana_abilities(
         &self,
         object: ObjectId,
-    ) -> Vec<(crate::GrantedAbilityId<ObjectId>, ManaAbility)>;
+    ) -> Vec<(
+        crate::GrantedAbilityId<ObjectId, crate::EffectKey>,
+        ManaAbility,
+    )>;
     /// Each activated ability statics grant `object`, by its grant.
     fn granted_activated_abilities(
         &self,
         object: ObjectId,
-    ) -> Vec<crate::GrantedAbilityId<ObjectId>>;
+    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::EffectKey>>;
 
     fn damage_limit(&self) -> usize;
     fn pending_damage(&self) -> Result<&DamageGroup, String>;
@@ -381,7 +384,7 @@ pub trait GameTestkit {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String>;
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String>;
     fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String>;
     fn move_object_for(
         &mut self,
@@ -509,7 +512,7 @@ pub trait GameTestkit {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
     ) -> Result<(), String>;
     fn validate_attachment_state(&self) -> Result<(), String>;
     fn validate_cast_permission(&self, player: PlayerId) -> Result<(), String>;
@@ -590,7 +593,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
     ) -> Result<(), String> {
         RulesTxn::announce_ability(self, player, decision_id, object, ability)
     }
@@ -836,7 +839,10 @@ impl GameTestkit for Game {
     fn granted_mana_abilities(
         &self,
         object: ObjectId,
-    ) -> Vec<(crate::GrantedAbilityId<ObjectId>, ManaAbility)> {
+    ) -> Vec<(
+        crate::GrantedAbilityId<ObjectId, crate::EffectKey>,
+        ManaAbility,
+    )> {
         RulesTxn::granted_mana_abilities(self, object)
             .unwrap()
             .into_iter()
@@ -846,7 +852,7 @@ impl GameTestkit for Game {
     fn granted_activated_abilities(
         &self,
         object: ObjectId,
-    ) -> Vec<crate::GrantedAbilityId<ObjectId>> {
+    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::EffectKey>> {
         RulesTxn::granted_activated_abilities(self, object)
             .unwrap()
             .into_iter()
@@ -1020,7 +1026,7 @@ impl GameTestkit for Game {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
         RulesTxn::mixed_mana_choices(self, player, source)
     }
     fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String> {
@@ -1256,7 +1262,7 @@ impl GameTestkit for Game {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
     ) -> Result<(), String> {
         RulesTxn::validate_activation(self, player, object, ability)
     }

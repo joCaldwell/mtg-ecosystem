@@ -42,7 +42,7 @@ pub(in crate::engine) struct StaticKey {
 impl StaticKey {
     /// The grant this static's `change`th change makes.
     pub(in crate::engine) fn grant(self, change: u32) -> GrantKey {
-        GrantKey {
+        GrantKey::Static {
             grantor: self.source,
             static_ability: self.index,
             change,
@@ -51,9 +51,104 @@ impl StaticKey {
 }
 
 /// CR 113.10a, 613.1f: a granted ability, named by its granting
-/// incarnation, static ability and change, never by a position in the
-/// recipient's current list.
-pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId>;
+/// incarnation, static ability and change, or by the resolved effect, the
+/// grant step of its face and change (CR 611.2c), never by a position in
+/// the recipient's current list. An effect grant's key is always
+/// `EffectKey::Resolved`.
+pub(crate) type GrantKey = mtg_view::GrantedAbilityId<ObjectId, EffectKey>;
+
+/// The live resolved effect an effect grant names.
+fn grant_effect(txn: &RulesTxn, effect: EffectKey) -> Result<&ResolvedEffect, String> {
+    let EffectKey::Resolved { id } = effect else {
+        return Err("grant names no resolved effect".into());
+    };
+    txn.state
+        .rules
+        .effects
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| "missing granting effect".into())
+}
+
+/// CR 113.7a, 113.10a: what granted the live grant `grant`, as a stack item
+/// records it: a static's grantor's facts and handles, or each viewer's
+/// handle for the granting effect (it records no grantor, CR 113.7a).
+pub(in crate::engine) fn capture_grant(
+    txn: &mut RulesTxn,
+    grant: GrantKey,
+) -> Result<actions::GrantorFacts, String> {
+    Ok(match grant {
+        GrantKey::Static { grantor, .. } => actions::GrantorFacts::Object {
+            facts: txn.object_before(grantor)?,
+            handles: txn.capture_trigger_source_handles(grantor)?,
+        },
+        GrantKey::Effect { effect, .. } => actions::GrantorFacts::Effect {
+            handles: txn.capture_effect_handles(effect)?,
+        },
+    })
+}
+
+/// CR 113.7a, 113.10a: whether a saved grant and its record agree: exactly
+/// a granted ability records what granted it, a static's grant its
+/// grantor's facts and an effect's grant the effect's handles, each for
+/// every seat. An effect grant naming a live effect names one of its
+/// grant changes (CR 611.2c); a stacked one outlives it.
+pub(in crate::engine) fn valid_grant_record(
+    txn: &RulesTxn,
+    grant: Option<GrantKey>,
+    record: Option<&actions::GrantorFacts>,
+) -> bool {
+    match (grant, record) {
+        (None, None) => true,
+        (
+            Some(GrantKey::Static { grantor, .. }),
+            Some(actions::GrantorFacts::Object { facts, handles }),
+        ) => facts.object == grantor && handles.len() == 4,
+        (
+            Some(GrantKey::Effect {
+                effect,
+                step,
+                change,
+            }),
+            Some(actions::GrantorFacts::Effect { handles }),
+        ) => {
+            handles.len() == 4
+                && matches!(effect, EffectKey::Resolved { .. })
+                && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
+                    ResolvedEffectKind::Continuous { changes, .. } => matches!(
+                        changes.get(change as usize),
+                        Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
+                    ),
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
+/// A grant's place among its face's grants, apart from what granted it.
+pub(in crate::engine) fn grant_place(grant: GrantKey) -> (u8, u32, u32) {
+    match grant {
+        GrantKey::Static {
+            static_ability,
+            change,
+            ..
+        } => (0, static_ability, change),
+        GrantKey::Effect { step, change, .. } => (1, step, change),
+    }
+}
+
+/// CR 113.7a, 113.10a: the values of the face a live grant reads: the
+/// static grantor's now, or the face whose program created the effect.
+pub(in crate::engine) fn grant_face_key(
+    txn: &RulesTxn,
+    grant: GrantKey,
+) -> Result<copiable_identity::ValuesKey, String> {
+    match grant {
+        GrantKey::Static { grantor, .. } => txn.values_key(grantor),
+        GrantKey::Effect { effect, .. } => Ok(grant_effect(txn, effect)?.origin.face_key()),
+    }
+}
 
 /// Order a published list of grants that already survived layer 6. The
 /// timestamp and APNAP rank come from the rules layer. A seat's handle
@@ -68,16 +163,32 @@ pub(super) fn order_grant_offers<T, H: Ord>(
     }
     offers.sort_by_cached_key(|offer| {
         let (key, handle) = grant(offer)?;
-        let time = txn.current(key.grantor).map_or((0, 0), |source| {
-            (source.keyword_timestamp.unwrap_or(0), source.keyword_rank)
-        });
-        Some((time, handle, key.static_ability, key.change))
+        Some(match key {
+            GrantKey::Static {
+                grantor,
+                static_ability,
+                change,
+            } => {
+                let time = txn.current(grantor).map_or((0, 0), |source| {
+                    (source.keyword_timestamp.unwrap_or(0), source.keyword_rank)
+                });
+                (time, handle, (0, static_ability, change))
+            }
+            GrantKey::Effect {
+                effect,
+                step,
+                change,
+            } => {
+                let time = grant_effect(txn, effect).map_or(0, |e| e.timestamp);
+                ((time, 0), handle, (1, step, change))
+            }
+        })
     });
 }
 
 /// CR 602.1, 113.10a: an activated ability of an object, printed or
 /// granted, with the grantor named by its incarnation.
-pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId>;
+pub(crate) type ActivatedKey = mtg_view::ActivatedAbilityIdentity<ObjectId, EffectKey>;
 
 /// A static all-ability removal that exists after layer-6 ordering.
 #[derive(Clone, Copy)]
@@ -528,12 +639,12 @@ fn object_triggered_abilities(
     }
     for (grant, ability) in txn.granted_abilities(object, None)? {
         if let GrantedAbility::Triggered(ability) = ability {
-            let key = txn.values_key(grant.grantor)?;
+            let key = grant_face_key(txn, grant)?;
             abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
         }
     }
     for (grant, ability) in spell_granted_triggers(txn, object)? {
-        let key = txn.values_key(grant.grantor)?;
+        let key = grant_face_key(txn, grant)?;
         abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
     }
     for (effect, ability) in effect_granted_triggers(txn, object)? {
@@ -706,28 +817,53 @@ fn granted_abilities<'a>(
     Ok(granted)
 }
 
-/// CR 113.7a, 113.10a: the activated ability `grant` names in the
-/// grantor's face `definition`, read from the grant itself, so it exists
-/// after the grantor or its recipient leaves.
+/// CR 113.7a, 113.10a: the quoted ability `grant` names in the face
+/// `definition` it reads: a static's change, or the change of a resolving
+/// grant step (`Definition::grant_steps`). It is read from the grant
+/// itself, so it exists after the grantor, effect or recipient is gone.
+pub(in crate::engine) fn granted_ability(
+    definition: &Definition,
+    grant: GrantKey,
+) -> Result<&GrantedAbility, String> {
+    let change = match grant {
+        GrantKey::Static {
+            static_ability,
+            change,
+            ..
+        } => match &definition
+            .static_abilities
+            .get(static_ability as usize)
+            .ok_or("missing granting static")?
+            .effect
+        {
+            mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
+                changes.get(change as usize)
+            }
+            _ => None,
+        },
+        GrantKey::Effect { step, change, .. } => {
+            match definition.grant_steps().get(step as usize) {
+                Some((_, mtg_contracts::kir::Verb::Continuous { changes, .. })) => {
+                    changes.get(change as usize)
+                }
+                _ => return Err("missing resolving grant step".into()),
+            }
+        }
+    };
+    match change {
+        Some(Change::GrantAbility { ability }) => Ok(ability),
+        _ => Err("grant names no granted ability".into()),
+    }
+}
+
+/// CR 113.7a, 113.10a: the activated ability `grant` names in the face
+/// `definition` (`granted_ability`).
 pub(in crate::engine) fn granted_activated(
     definition: &Definition,
     grant: GrantKey,
 ) -> Result<&ActivatedAbility, String> {
-    let change = match &definition
-        .static_abilities
-        .get(grant.static_ability as usize)
-        .ok_or("missing granting static")?
-        .effect
-    {
-        mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-            changes.get(grant.change as usize)
-        }
-        _ => None,
-    };
-    match change {
-        Some(Change::GrantAbility {
-            ability: GrantedAbility::Activated(ability),
-        }) => Ok(ability),
+    match granted_ability(definition, grant)? {
+        GrantedAbility::Activated(ability) => Ok(ability),
         _ => Err("grant names no activated ability".into()),
     }
 }
@@ -765,17 +901,28 @@ pub(in crate::engine) fn effect_granted_triggered(
         .ok_or_else(|| "missing spell grant effect".into())
 }
 
-/// CR 113.7a, 113.10a: the triggered ability `grant` names in the
-/// grantor's face `definition`, as `granted_activated` reads an activation.
+/// CR 113.7a, 113.10a: the triggered ability `grant` names in the face
+/// `definition`, as `granted_activated` reads an activation.
 pub(in crate::engine) fn granted_triggered(
     definition: &Definition,
     grant: GrantKey,
 ) -> Result<&mtg_contracts::TriggeredAbility, String> {
+    let GrantKey::Static {
+        static_ability,
+        change,
+        ..
+    } = grant
+    else {
+        return match granted_ability(definition, grant)? {
+            GrantedAbility::Triggered(ability) => Ok(ability),
+            _ => Err("grant names no triggered ability".into()),
+        };
+    };
     let static_ability = definition
         .static_abilities
-        .get(grant.static_ability as usize)
+        .get(static_ability as usize)
         .ok_or("missing granting static")?;
-    static_granted_triggered(static_ability, grant.change)
+    static_granted_triggered(static_ability, change)
         .ok_or_else(|| "grant names no triggered ability".into())
 }
 
@@ -865,8 +1012,8 @@ fn ability_rows<'a>(
     // incarnation; source departure does not end an already resolved
     // EOT grant. In change order, so "loses all abilities and gains
     // flying" keeps its own grant (CR 613.7).
-    for (timestamp, change) in txn.resolved_changes(object) {
-        let order = (timestamp, 1, 0);
+    for (effect, index, change) in txn.resolved_effect_changes(object) {
+        let order = (effect.timestamp, 1, 0);
         match change {
             ResolvedChange::AddKeywords { keywords } => {
                 rows.push((order, AbilityRow::Grant(keywords)))
@@ -874,6 +1021,19 @@ fn ability_rows<'a>(
             // `except_own_grants` needs no reading here: the effect's
             // own grants follow its removal in change order.
             ResolvedChange::RemoveAllAbilities { .. } => rows.push((order, AbilityRow::RemoveAll)),
+            // CR 611.2c: the effect's grant, read from its face.
+            ResolvedChange::GrantAbility { step } => {
+                let grant = GrantKey::Effect {
+                    effect: EffectKey::Resolved { id: effect.id },
+                    step: *step,
+                    change: index,
+                };
+                let face = txn.face_definition(effect.origin.face_key())?;
+                rows.push((
+                    order,
+                    AbilityRow::GrantAbility(grant, granted_ability(face, grant)?),
+                ));
+            }
             _ => {}
         }
     }

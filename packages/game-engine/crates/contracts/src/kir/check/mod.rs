@@ -2564,7 +2564,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => kind("resolving type replacement"),
             // CR 613.1f: resolving keyword prohibition is not admitted.
             Change::ForbidKeywords { .. } => kind("resolving ability loss"),
-            // CR 113.10: resolving ability grants are not admitted.
+            // CR 113.10a, 611.2c: a resolving grant gives the captured
+            // recipients the quoted ability, checked as a static's grant is
+            // (`kir::statics`). Its recipients are fixed, so no filter
+            // re-reads them; it has no saved mana row.
+            Change::GrantAbility {
+                ability: GrantedAbility::Activated(a),
+            } if super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
+            Change::GrantAbility {
+                ability: GrantedAbility::Triggered(a),
+            } if super::statics::granted_triggered_supported(None, a) => Ok(()),
             Change::GrantAbility { .. } => kind("resolving ability grant"),
         }
     }

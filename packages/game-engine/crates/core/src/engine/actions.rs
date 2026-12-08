@@ -90,14 +90,10 @@ impl StackKind {
     /// handles as the ability was put on the stack.
     pub(super) fn grantor(&self) -> Option<GrantorSeen<'_>> {
         match self {
-            Self::Activated { grantor, .. } => grantor.as_deref().map(|record| GrantorSeen {
-                facts: &record.facts,
-                handles: &record.handles,
-            }),
-            Self::Triggered { grantor, .. } => grantor.as_deref().map(|record| GrantorSeen {
-                facts: &record.facts,
-                handles: &record.handles,
-            }),
+            Self::Activated { grantor, .. } => {
+                grantor.as_deref().and_then(|record| record.grantor.seen())
+            }
+            Self::Triggered { grantor, .. } => grantor.as_deref().and_then(GrantorFacts::seen),
             Self::Spell => None,
         }
     }
@@ -124,27 +120,57 @@ pub(super) struct GrantorSeen<'a> {
     pub handles: &'a [publish::StoredObjectHandle],
 }
 
-/// CR 113.7a, 113.10a: the object whose static granted a triggered ability,
-/// as the ability triggered: its facts, last known once it leaves (CR
-/// 608.2h), and each viewer's handle for it. The face it granted from is
-/// the trigger identity's (`EffectiveTriggerAbility::Granted`).
+/// CR 113.7a, 113.10a: what granted an ability, as the ability triggered or
+/// was activated. The face it granted from is the identity's
+/// (`EffectiveTriggerAbility::Granted`) or the record's key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GrantorFacts {
-    pub facts: ObjectBefore,
-    pub handles: Vec<publish::StoredObjectHandle>,
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GrantorFacts {
+    /// The object whose static granted it: its facts, last known once it
+    /// leaves (CR 608.2h), and each viewer's handle for it.
+    Object {
+        facts: ObjectBefore,
+        handles: Vec<publish::StoredObjectHandle>,
+    },
+    /// CR 611.2c: a resolved effect's grant, which has no grantor object
+    /// once its spell or source is gone: each viewer's handle for the
+    /// effect.
+    Effect {
+        handles: Vec<publish::HandleId<b'e'>>,
+    },
+}
+impl GrantorFacts {
+    /// CR 608.2h: the grantor object's facts, which its last-known facts
+    /// replace once it leaves.
+    pub(super) fn facts_mut(&mut self) -> Option<&mut ObjectBefore> {
+        match self {
+            Self::Object { facts, .. } => Some(facts),
+            Self::Effect { .. } => None,
+        }
+    }
+
+    /// The grantor object's facts as announced; none for a resolved
+    /// effect's grant.
+    pub fn facts(&self) -> Option<&ObjectBefore> {
+        self.seen().map(|seen| seen.facts)
+    }
+
+    pub(super) fn seen(&self) -> Option<GrantorSeen<'_>> {
+        match self {
+            Self::Object { facts, handles } => Some(GrantorSeen { facts, handles }),
+            Self::Effect { .. } => None,
+        }
+    }
 }
 
-/// CR 113.7a, 113.10a: the object that granted an activated ability on the
-/// stack: the values whose static granted it, fixed at activation (CR
-/// 113.7a, 712.18), its facts, last known once it leaves (CR 608.2h), and each
-/// viewer's handle for it as announced.
+/// CR 113.7a, 113.10a: what granted an activated ability on the stack: the
+/// values of the face that granted it, fixed at activation (CR 113.7a,
+/// 712.18), and its grantor or effect as announced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantorRecord {
     pub key: copiable_identity::ValuesKey,
-    pub facts: ObjectBefore,
-    pub handles: Vec<publish::StoredObjectHandle>,
+    pub grantor: GrantorFacts,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]

@@ -12,6 +12,7 @@ fn gap(code: &str) -> Failure {
 }
 
 /// The printed ability a quoted grant adds to each recipient (CR 113.10a).
+#[derive(Clone)]
 pub(crate) enum QuotedAbility {
     Mana(ManaAbility),
     Activated(mtg_contracts::ActivatedAbility),

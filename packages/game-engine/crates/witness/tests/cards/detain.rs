@@ -279,7 +279,7 @@ fn cast_at(g: &mut Game, card: u32, targets: Vec<ObjectId>, lands: &[u32]) {
     Driver::pay(g, lands);
 }
 
-fn printed(index: u32) -> ActivatedAbilityIdentity<ObjectId> {
+fn printed(index: u32) -> ActivatedAbilityIdentity<ObjectId, mtg_core::EffectKey> {
     ActivatedAbilityIdentity::Printed { index }
 }
 
