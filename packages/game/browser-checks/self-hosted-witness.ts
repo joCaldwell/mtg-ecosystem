@@ -25,11 +25,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { chromium, firefox, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { chromium, firefox, type Browser, type BrowserContext, type Page, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, repository, OBSERVATION_VERSION } from "./lib/product-session-fixture.ts";
-import { ObserverAudit } from "./lib/product-session-safety.ts";
+import { ObserverAudit, boundedRetryAfter } from "./lib/product-session-safety.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 
 const ORACLE_SOURCE = "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738"; // inputs.lock.json
@@ -43,6 +43,8 @@ const oracle = resolve(values["oracle-source"] ?? join(process.env.HOME!, ".loca
 const browsers = (values.browser ?? "both") === "both" ? ["chromium", "firefox"] as const : [values.browser as "chromium" | "firefox"];
 if (!browsers.every(name => name === "chromium" || name === "firefox")) throw new Error("--browser is chromium, firefox or both");
 const work = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "self-hosted-witness-"));
+const sameIdentity = (a: GameIdentity, b: GameIdentity) => a.profile === b.profile && a.catalog_sha256 === b.catalog_sha256
+  && a.engine_build_id === b.engine_build_id && a.server_build_id === b.server_build_id;
 const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const fileHash = (path: string) => sha256(readFileSync(path));
 const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -62,13 +64,16 @@ const until = async <T>(read: () => Promise<T | undefined> | T | undefined, what
 const treeDigest = (root: string) => sha256(readdirSync(root, { recursive: true, withFileTypes: true }).filter(e => e.isFile())
   .map(e => relative(root, join(e.parentPath, e.name))).sort().map(path => `${fileHash(join(root, path))}  ${path}\n`).join(""));
 
-// The site bundle under test: a fresh production build of this checkout.
+// The SDK and site bundle under test: fresh builds of this checkout, and the
+// protocol the bundle binds commands to is the SDK's.
+if (spawnSync(process.execPath, [join(repository, "packages/game-server/sdk/scripts/build.mjs")], { cwd: repository, stdio: ["ignore", "ignore", "inherit"] }).status !== 0) throw new Error("SDK build failed");
 const dist = join(work, "web");
 const built = spawnSync(join(repository, "packages/multiverse/node_modules/.bin/vite"), ["build", "--outDir", dist, "--emptyOutDir", "--logLevel", "warn"],
   { cwd: join(repository, "packages/multiverse"), stdio: "inherit" });
 if (built.status !== 0) throw new Error("web build failed");
 const sdkBuild = join(repository, "packages/game-server/sdk/dist/build.json");
 const PROTOCOL = JSON.parse(readFileSync(sdkBuild, "utf8")).schema_sha256 as string;
+check(readFileSync(join(repository, "packages/game/generated/sdk-identity.ts"), "utf8").includes(`'${PROTOCOL}'`), "web_sdk_protocol");
 const download = packaged ? JSON.parse(readFileSync(join(packaged, "../build.json"), "utf8")) as { build: string; release: number; identity: GameIdentity; payload_sha256: string } : undefined;
 
 // Hosted mode, as production: accounts sign in with session cookies. db.ts
@@ -104,7 +109,7 @@ const owner = await enroll(), foreign = await enroll();
 // The owner's deck is the engine profile's, from exact pinned Oracle records.
 const profile = JSON.parse(execFileSync(native, ["lifecycle-profile", "commander-foundations-v1"], { encoding: "utf8", maxBuffer: 64 << 20 }));
 const identity: GameIdentity = { profile: profile.profile, catalog_sha256: profile.catalog_sha256, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
-if (download) check(JSON.stringify(download.identity) === JSON.stringify(identity), "download_identity");
+if (download) check(sameIdentity(download.identity, identity), "download_identity");
 const selected = profile.decks[Number(values.deck ?? 0)] as { commander: string; cards: { oracle_id: string; count: number }[] };
 const wanted = new Set(selected.cards.map(c => c.oracle_id));
 const sources = (JSON.parse(readFileSync(oracle, "utf8")) as { oracle_id: string; name: string }[]).filter(c => wanted.has(c.oracle_id));
@@ -149,12 +154,25 @@ function runServer(): ChildProcess {
 const ownerHeaders = { Cookie: `better-auth.session_token=${owner.cookie}`, Origin: site };
 const api = async (path: string) => {
   for (;;) {
+    await breathe(); ownerRequests.push(Date.now());
     const response = await fetch(site + path, { headers: ownerHeaders });
     if (response.status === 429) { await delay(1000 * Number(response.headers.get("retry-after") ?? 2)); continue; }
     if (!response.ok) throw new Error(`${path} answered ${response.status}`);
     return response.json();
   }
 };
+// Pacing: the owner's site requests (pages, the table and this harness) stay
+// under the default hosted UI budget (240 a minute, deck-builder ratelimit.ts),
+// as a person's would; nothing raises the limit.
+const ownerRequests: number[] = [];
+let rateRetries = 0;
+async function breathe(limit = 120) {
+  for (;;) {
+    while (ownerRequests.length && ownerRequests[0]! < Date.now() - 60_000) ownerRequests.shift();
+    if (ownerRequests.length < limit) return;
+    await delay(1_000);
+  }
+}
 const shot = async (page: Page, name: string) => { await page.locator("#boot").waitFor({ state: "detached" }); await page.screenshot({ path: join(out, `${name}.png`), fullPage: true }); step(`screenshot ${name}.png`); };
 const SIZES = [[1440, 900], [1366, 768]] as const;
 const shots = async (page: Page, name: string) => {
@@ -170,10 +188,13 @@ class TableAudit {
   readonly grants = new Map<string, SeatBootstrap[]>(); readonly statuses: Record<string, number> = {};
   readonly responses = new Set<Promise<void>>();
   readonly outcomes = new Map<string, unknown>();
+  readonly faults: string[] = [];
+  /** Names the failed audit (never a value), then fails the observer job. */
+  fault(error: unknown): never { this.faults.push(error instanceof Error && error.message.startsWith("audit failed: ") ? error.message.slice(14) : "observer_exception"); throw error; }
   journalBeforeSend = 0; replays = 0; requests = 0; nativeRequests = 0; external = 0; presentations = 0; namedCards = 0; negatives = 0;
   lazyLoaded = false; humanOrigin = ""; artifactPath = ""; observation: Observation | null = null;
-  readonly name: string; readonly context: BrowserContext;
-  constructor(name: string, context: BrowserContext) { this.name = name; this.context = context; }
+  readonly name: string; readonly context: BrowserContext; readonly owner: boolean;
+  constructor(name: string, context: BrowserContext, owner: boolean) { this.name = name; this.context = context; this.owner = owner; }
   capabilities() { return [...this.grants.values()].flat().map(b => b.capability); }
   bootstrap(game: string) { return this.grants.get(game)?.at(-1); }
   count(key: string) { this.statuses[key] = (this.statuses[key] ?? 0) + 1; }
@@ -181,84 +202,98 @@ class TableAudit {
     const { context, observer } = this;
     context.on("page", page => page.on("pageerror", () => { observer.pageErrors++; }));
     context.on("response", response => {
-      const job = observer.track(async () => {
-        const url = new URL(response.url()), path = url.pathname, status = response.status();
-        if (url.origin !== site) return;
-        if (/\/assets\/live-game-[^/]+\.js$/.test(path)) this.lazyLoaded = true;
-        const seat = /^\/api\/games\/([a-f0-9]{32})\/seat$/.exec(path);
-        if (seat && status === 200) {
-          const next = sdk.parseSeatBootstrap((await observer.json(response)).bootstrap_file);
-          check(next.viewer === 0 && next.match_id === seat[1] && next.server_origin === this.humanOrigin && next.engine_build_id === identity.engine_build_id
-            && next.server_build_id === identity.server_build_id && next.catalog_sha256 === identity.catalog_sha256, "grant_identity");
-          const earlier = (this.grants.get(seat[1]!) ?? []).filter(b => (b as SeatBootstrap & { epoch?: number }).epoch === epoch);
-          if (earlier.length) check(earlier.every(b => b.capability === next.capability), "regrant_credentials");
-          this.grants.set(seat[1]!, [...this.grants.get(seat[1]!) ?? [], Object.assign(next, { epoch })]);
-          return;
-        }
-        const nativePath = /^\/api\/games\/([a-f0-9]{32})\/native\//.exec(path);
-        if (!nativePath) return;
-        const game = nativePath[1]!;
-        if (/\/presentation\/[a-f0-9]{64}\.json$/.test(path)) {
-          if (status !== 200) { this.count(`artifact_${status}`); return; }
-          const artifact = await observer.json(response);
-          check(artifact.catalog_sha256 === identity.catalog_sha256, "presentation_catalog");
-          for (const [oracle_id, name] of names) {
-            const found = artifact.cards.find((row: { oracle_id: string }) => row.oracle_id === oracle_id);
-            check(found && found.faces.map((f: { name: string }) => f.name).join(" // ") === name, "presentation_frozen_names");
-          }
-          this.artifactPath = path; this.presentations++;
-          return;
-        }
-        const operation = path.endsWith("/events") ? "events" : path.endsWith("/resume") ? "resume" : path.endsWith("/presentation") ? "presentation"
-          : path.endsWith("/manifest") ? "manifest" : path.endsWith("/commands") ? "submit" : path.endsWith("/client-config.json") ? "config" : "execution";
-        this.count(`${operation}_${status}`);
-        const method = response.request().method();
-        // Transport answers (rate limit, server away) never prove disposition;
-        // the table retries reads and resends identical command bytes.
-        if ([429, 502, 503, 504].includes(status)) {
-          if (status === 429) check(await response.headerValue("retry-after") !== null, "retry_after");
-          return;
-        }
-        if (operation === "presentation" && status === 404) return;
-        if (operation === "execution" && status === 404 && method === "GET") return;
-        check(status === 200, "native_browser_http");
-        if (operation === "config") return;
-        const value = await observer.json(response);
-        const see = (observation: Observation | null) => {
-          if (!observation) return;
-          check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
-          this.observation = observation;
-          if (observation.decision) this.tokens.add(observation.decision.token);
-        };
-        if (operation === "resume") {
-          check(value.viewer === 0 && value.match_id === game && value.engine_build_id === identity.engine_build_id
-            && value.server_build_id === identity.server_build_id && value.catalog_sha256 === identity.catalog_sha256, "resume_identity");
-          this.revisions.add(value.next);
-          if (value.outcome) this.outcomes.set(game, value.outcome);
-          if (value.state.status === "available") see(value.state.observation);
-        } else if (operation === "events") {
-          this.revisions.add(value.next);
-          for (const entry of value.entries) {
-            if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
-            if (entry.publication.kind === "outcome") this.outcomes.set(game, entry.publication.result);
-          }
-        } else if (operation === "submit") {
-          const id = sdk.parsePreparedCommand(response.request().postData()!).envelope.command_id;
-          check(this.sent.has(id) && value.command_id === id && value.status === "accepted", "human_command_rejected");
-          this.accepted.add(id);
-        } else if (operation === "execution") {
-          const id = decodeURIComponent(path.split("/").at(-1)!);
-          check(value.command_id === id, "execution_command_identity");
-          if (value.status.status === "consumed_by_rules") this.consumed.add(id);
-        }
-      });
+      const job = observer.track(async () => { try { await this.#response(response); } catch (error) { this.fault(error); } });
       this.responses.add(job); void job.finally(() => this.responses.delete(job));
     });
+    await this.#route();
+  }
+  async #response(response: Response) {
+    const { observer } = this;
+    const url = new URL(response.url()), path = url.pathname, status = response.status();
+    if (url.origin !== site) return;
+    if (/\/assets\/live-game-[^/]+\.js$/.test(path)) this.lazyLoaded = true;
+    const seat = /^\/api\/games\/([a-f0-9]{32})\/seat$/.exec(path);
+    if (seat && status === 200) {
+      const next = sdk.parseSeatBootstrap((await observer.json(response)).bootstrap_file);
+      check(next.viewer === 0 && next.match_id === seat[1] && next.server_origin === this.humanOrigin && next.engine_build_id === identity.engine_build_id
+        && next.server_build_id === identity.server_build_id && next.catalog_sha256 === identity.catalog_sha256, "grant_identity");
+      const earlier = (this.grants.get(seat[1]!) ?? []).filter(b => (b as SeatBootstrap & { epoch?: number }).epoch === epoch);
+      if (earlier.length) check(earlier.every(b => b.capability === next.capability), "regrant_credentials");
+      this.grants.set(seat[1]!, [...this.grants.get(seat[1]!) ?? [], Object.assign(next, { epoch })]);
+      return;
+    }
+    const nativePath = /^\/api\/games\/([a-f0-9]{32})\/native\//.exec(path);
+    if (!nativePath) return;
+    const game = nativePath[1]!;
+    if (/\/presentation\/[a-f0-9]{64}\.json$/.test(path)) {
+      if (status !== 200) { this.count(`artifact_${status}`); return; }
+      const artifact = await observer.json(response);
+      check(artifact.catalog_sha256 === identity.catalog_sha256, "presentation_catalog");
+      for (const [oracle_id, name] of names) {
+        const found = artifact.cards.find((row: { oracle_id: string }) => row.oracle_id === oracle_id);
+        check(found && found.faces.map((f: { name: string }) => f.name).join(" // ") === name, "presentation_frozen_names");
+      }
+      this.artifactPath = path; this.presentations++;
+      return;
+    }
+    const method = response.request().method();
+    const tail = /\/matches\/[a-f0-9]+\/(.+)$/.exec(path)?.[1] ?? path.split("/").at(-1)!;
+    const operation = ["events", "resume", "presentation", "manifest", "client-config.json"].includes(tail) ? tail.replace(".json", "")
+      : tail === "commands" && method === "POST" ? "submit" : /^commands\/[^/]+$/.test(tail) && method === "GET" ? "execution"
+      : `other_${method}_${tail.replace(/[a-f0-9]{16,}/g, "id")}`;
+    this.count(`${operation}_${status}`);
+    // Transport answers (rate limit, server away) never prove disposition;
+    // the table retries reads and resends identical command bytes.
+    if ([429, 502, 503, 504].includes(status)) {
+      if (status !== 429) return;
+      // As check-product-session: a refused submission must carry a bounded
+      // hint; reads only count whether they had one.
+      const hint = await response.headerValue("retry-after");
+      this.count(hint === null ? "retry_after_missing" : "retry_after_present");
+      if (operation === "submit") check(boundedRetryAfter(hint, Date.now()) !== null, "submit_retry_after_bounded");
+      return;
+    }
+    if (operation === "presentation" && status === 404) return;
+    if (operation === "execution" && status === 404 && method === "GET") return;
+    check(status === 200, "native_browser_http");
+    if (operation === "client-config" || operation.startsWith("other_")) return;
+    const value = await observer.json(response);
+    const see = (observation: Observation | null) => {
+      if (!observation) return;
+      check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
+      this.observation = observation;
+      if (observation.decision) this.tokens.add(observation.decision.token);
+    };
+    if (operation === "resume") {
+      check(value.viewer === 0 && value.match_id === game && value.engine_build_id === identity.engine_build_id
+        && value.server_build_id === identity.server_build_id && value.catalog_sha256 === identity.catalog_sha256, "resume_identity");
+      this.revisions.add(value.next);
+      if (value.outcome) this.outcomes.set(game, value.outcome);
+      if (value.state.status === "available") see(value.state.observation);
+    } else if (operation === "events") {
+      this.revisions.add(value.next);
+      for (const entry of value.entries) {
+        if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
+        if (entry.publication.kind === "outcome") this.outcomes.set(game, entry.publication.result);
+      }
+    } else if (operation === "submit") {
+      const id = sdk.parsePreparedCommand(response.request().postData()!).envelope.command_id;
+      check(this.sent.has(id) && value.command_id === id && value.status === "accepted", "human_command_rejected");
+      this.accepted.add(id);
+    } else if (operation === "execution") {
+      const id = decodeURIComponent(path.split("/").at(-1)!);
+      check(value.command_id === id, "execution_command_identity");
+      if (value.status.status === "consumed_by_rules") this.consumed.add(id);
+    }
+  }
+  async #route() {
+    const { context, observer } = this;
     await context.route("**/*", route => observer.track(async () => {
       const request = route.request(), url = new URL(request.url()); this.requests++;
       try {
         check(![owner.cookie, foreign.cookie, ...this.capabilities()].some(secret => url.href.includes(secret)), "secret_url");
         if (url.origin !== site) { this.external++; await route.abort(); return; }
+        if (this.owner) ownerRequests.push(Date.now());
         const nativePath = /^\/api\/games\/([a-f0-9]{32})\/native\//.exec(url.pathname);
         if (url.pathname.includes("/native/")) {
           check(nativePath, "native_path");
@@ -281,13 +316,14 @@ class TableAudit {
             else check([...this.sent.keys()].every(id => this.accepted.has(id) && this.consumed.has(id)), "new_intent_while_unresolved");
             const binding = { origin: bootstrap.server_origin, match: nativePath[1]!, seat: "0", engineBuild: identity.engine_build_id,
               serverBuild: identity.server_build_id, catalog: identity.catalog_sha256, protocol: PROTOCOL };
-            check(await journal(request.frame().page(), body, binding), "durable_exact_bytes");
+            const stored = await journalDiff(request.frame().page(), body, binding);
+            check(stored === true, `durable_exact_bytes_${stored}`);
             this.journalBeforeSend++; this.sent.set(envelope.command_id, body);
           }
         }
         try { await route.continue(); }
         catch (error) { if (!this.observer.expectedAbort(request.failure()?.errorText)) throw error; this.observer.expectedCancellations++; }
-      } catch { this.observer.protocolFailed = true; await route.abort().catch(() => {}); }
+      } catch (error) { this.observer.protocolFailed = true; await route.abort().catch(() => {}); this.fault(error); }
     }));
   }
   healthy(what: string) { check(!this.observer.protocolFailed && this.observer.pageErrors === 0, `${what}_protocol_or_page_error`); }
@@ -297,15 +333,16 @@ class TableAudit {
     await until(() => journal(page), "journal resolved", 30_000);
   }
   summary() {
-    return { browser: this.name, page_errors: this.observer.pageErrors, protocol_failed: this.observer.protocolFailed, requests: this.requests,
+    return { browser: this.name, page_errors: this.observer.pageErrors, protocol_failed: this.observer.protocolFailed, faults: this.faults, requests: this.requests,
       native_requests: this.nativeRequests, external_aborted: this.external, human_commands: this.sent.size, journal_before_send: this.journalBeforeSend,
       replays: this.replays, accepted: this.accepted.size, consumed: this.consumed.size, grants: Object.fromEntries([...this.grants].map(([g, b]) => [g, b.length])),
       presentation_artifacts: this.presentations, named_cards_verified: this.namedCards, negative_checks: this.negatives, native_status_counts: this.statuses };
   }
 }
 
-/** The browser's command journal (IndexedDB) holds exactly `body` with `binding`, or nothing. */
-async function journal(page: Page, exactBody?: string, binding?: Record<string, string>) {
+/** The browser's command journal (IndexedDB) holds exactly `body` with
+ * `binding` (or nothing): true, else the name of what differs. */
+async function journalDiff(page: Page, exactBody?: string, binding?: Record<string, string>) {
   return page.evaluate(async ({ body, binding }) => {
     const db = await new Promise<IDBDatabase>((done, fail) => {
       const open = indexedDB.open("multiverse-command-journal", 1);
@@ -313,23 +350,28 @@ async function journal(page: Page, exactBody?: string, binding?: Record<string, 
       open.onupgradeneeded = () => open.result.createObjectStore("commands");
     });
     try {
-      return await new Promise<boolean>((done, fail) => {
+      return await new Promise<true | string>((done, fail) => {
         const tx = db.transaction("commands", "readonly"), read = tx.objectStore("commands").getAll();
-        tx.oncomplete = () => done(body === undefined ? read.result.length === 0 : read.result.length === 1
-          && read.result[0].version === 1 && read.result[0].exactBody === body
-          && Object.keys(read.result[0]).sort().join() === "binding,exactBody,version"
-          && binding !== undefined && Object.keys(read.result[0].binding).length === Object.keys(binding).length
-          && Object.entries(binding).every(([key, value]) => read.result[0].binding[key] === value));
+        tx.oncomplete = () => {
+          const rows = read.result, row = rows[0];
+          if (body === undefined || binding === undefined) return done(rows.length === 0 || `records_${rows.length}`);
+          if (rows.length !== 1) return done(`records_${rows.length}`);
+          if (row.version !== 1 || Object.keys(row).sort().join() !== "binding,exactBody,version") return done("record_shape");
+          if (row.exactBody !== body) return done("exact_body");
+          if (Object.keys(row.binding).length !== Object.keys(binding).length) return done("binding_keys");
+          done(Object.entries(binding).find(([key, value]) => row.binding[key] !== value)?.[0] ?? true);
+        };
         tx.onerror = tx.onabort = () => fail(Error("journal_read"));
       });
     } finally { db.close(); }
   }, { body: exactBody, binding });
 }
+const journal = async (page: Page, exactBody?: string, binding?: Record<string, string>) => await journalDiff(page, exactBody, binding) === true;
 
 async function newContext(browser: Browser, name: string, cookie?: string) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: "block", reducedMotion: "reduce" });
   if (cookie) await context.addCookies([{ name: "better-auth.session_token", value: cookie, url: site, httpOnly: true, sameSite: "Lax" }]);
-  const audit = new TableAudit(name, context);
+  const audit = new TableAudit(name, context, cookie === owner.cookie);
   return audit;
 }
 
@@ -342,6 +384,10 @@ let landTurn = -1, castTurn = -1, casts = 0, picks = 0, taps = 0;
  * confirming, else pass with the bar's primary button (Space). False when
  * nothing was offered. */
 async function act(page: Page): Promise<boolean> {
+  await breathe(170);
+  // A rate-limited grant: the page's own Try again, after the budget recovers.
+  const retry = page.getByRole("button", { name: "Try again" });
+  if (await retry.count() && await retry.first().isVisible()) { rateRetries++; await breathe(60); await retry.first().click(); await page.waitForTimeout(2_000); return true; }
   const turn = await turnOf(page);
   const lit = (verb: string) => page.locator(`[role=button][aria-label^="Choosable: ${verb}"]:not([aria-disabled="true"])`);
   const click = async (target: ReturnType<Page["locator"]>) => { await target.first().click(); await page.waitForTimeout(600); return true; };
@@ -427,6 +473,7 @@ async function inactiveTable(page: Page, audit: TableAudit, state: "paused" | "i
  * denied the seat, the native routes even with the owner's bearer, the
  * presentation artifact and the page; the owner's cookie alone is not enough. */
 async function negatives(browser: Browser, audit: TableAudit, game: string) {
+  await breathe();
   const bootstrap = audit.bootstrap(game)!;
   for (const cookie of [foreign.cookie, undefined]) {
     const other = await newContext(browser, "negative", cookie);
@@ -462,7 +509,7 @@ async function noSecrets(page: Page, audit: TableAudit) {
 async function startGame(page: Page, audit: TableAudit) {
   const listed = await api("/api/decks") as { id: number; name: string }[] | { decks: { id: number; name: string }[] };
   const deck = (Array.isArray(listed) ? listed : listed.decks).find(d => d.name === "Self-hosted witness")!;
-  await page.goto(`${site}/play?deck=${deck.id}`);
+  await breathe(); await page.goto(`${site}/play?deck=${deck.id}`);
   const picker = page.getByRole("combobox", { name: "Server" });
   await until(async () => (await picker.textContent())?.includes("witness-box"), "picker chooses the online server");
   await page.getByRole("button", { name: "Check compatibility" }).click();
@@ -486,10 +533,10 @@ try {
   step(`server printed: ${output.join(" | ")}`);
   const a = await newContext(browserA, browsers[0], owner.cookie); audits.push(a); await a.attach();
   const page = await a.context.newPage();
-  await page.goto(`${site}/servers/connect`);
+  await breathe(); await page.goto(`${site}/servers/connect`);
   await page.getByLabel("Code").waitFor();
   await shot(page, "connect-code-entry");
-  await page.goto(`${site}/servers/connect#${code}`);
+  await breathe(); await page.goto(`${site}/servers/connect#${code}`);
   await page.getByRole("button", { name: "Connect" }).waitFor();
   await shot(page, "connect-approve");
   const phone = await a.context.newPage();
@@ -507,7 +554,7 @@ try {
   const humanOrigin = (JSON.parse(readFileSync(join(serverData, "config.json"), "utf8")) as { human_origin: string }).human_origin;
   a.humanOrigin = humanOrigin;
   // The site saw the download's own digest in hello.
-  check(hellos.length > 0 && hellos.every(h => JSON.stringify(h.identity) === JSON.stringify(identity) && h.payload_sha256 === (download?.payload_sha256 ?? null)), "hello_build");
+  check(hellos.length > 0 && hellos.every(h => sameIdentity(h.identity, identity) && h.payload_sha256 === (download?.payload_sha256 ?? null)), "hello_build");
   step(`hello: identity matches the engine profile; payload ${hellos[0]!.payload_sha256 ?? "null (checkout)"}`);
 
   const { servers } = await api("/api/servers") as { servers: { id: string; name: string }[] };
@@ -515,12 +562,12 @@ try {
   // A link naming a server that is gone shows it unavailable, never another host.
   const listed = await api("/api/decks") as { id: number; name: string }[] | { decks: { id: number; name: string }[] };
   const deckId = (Array.isArray(listed) ? listed : listed.decks).find(d => d.name === "Self-hosted witness")!.id;
-  await page.goto(`${site}/play?deck=${deckId}&server=${"e".repeat(32)}`);
+  await breathe(); await page.goto(`${site}/play?deck=${deckId}&server=${"e".repeat(32)}`);
   const picker = page.getByRole("combobox", { name: "Server" });
   await until(async () => (await picker.textContent())?.includes("Removed server"), "missing server stays picked");
   if (await page.getByRole("button", { name: "Start game" }).count()) throw new Error("A missing server offered a launch");
   step("a missing ?server= shows Removed server · Unavailable and offers no launch");
-  await page.goto(`${site}/play?deck=${deckId}`);
+  await breathe(); await page.goto(`${site}/play?deck=${deckId}`);
   await until(async () => (await picker.textContent())?.includes("witness-box"), "picker chooses the online server");
   await shots(page, "new-game-picker");
   await picker.click();
@@ -533,7 +580,7 @@ try {
   let last: GameRecord | undefined;
   await until(() => { last = record(id); return last?.state === "active" || undefined; }, "game active", 150_000)
     .catch(error => { console.error(JSON.stringify({ state: last?.state, pause: last?.pause })); throw error; });
-  check(last!.server === box.id && JSON.stringify(last!.identity) === JSON.stringify(identity), "game_on_picked_server");
+  check(last!.server === box.id && sameIdentity(last!.identity, identity), "game_on_picked_server");
   step(`game ${id} active on server ${box.id}, started from New game`);
 
   // The unchanged table loads its seat, artifact and observations through the relay.
@@ -549,15 +596,15 @@ try {
   // Recovery, unmount and remount, as check-product-session.ts: a reload
   // gets a fresh grant with the same capability; leaving the table stops
   // every native read; returning grants again.
-  await page.reload();
+  await breathe(); await page.reload();
   await until(() => a.grants.get(id)!.length === 2 || undefined, "fresh grant after reload");
   check(await journal(page), "recovery_journal_empty");
-  await page.getByRole("link", { name: "Back to Play" }).or(page.getByRole("button", { name: "Back to Play" })).first().click();
+  await breathe(); await page.getByRole("link", { name: "Back to Play" }).or(page.getByRole("button", { name: "Back to Play" })).first().click();
   await page.waitForURL(url => !url.pathname.startsWith("/play/games/"));
   await a.observer.drain(5_000); await delay(500);
   const readsAfterUnmount = a.nativeRequests; await delay(1_500);
   check(a.nativeRequests === readsAfterUnmount, "old_file_route_unmounted");
-  await page.goto(`${site}/play/games/${id}`);
+  await breathe(); await page.goto(`${site}/play/games/${id}`);
   await until(() => a.grants.get(id)!.length === 3 || undefined, "remount fresh grant");
   step("reload regrants the same capability; Back to Play stops native reads; returning regrants");
   await negatives(browserA, a, id);
@@ -576,12 +623,12 @@ try {
   step(`server restarted: ${output.join(" | ")}`);
   const resumed = await until(() => { const g = record(id); return g?.state === "active" ? g : undefined; }, "resume", 150_000);
   step(`game ${resumed.id} active again, absent ${resumed.absent_ms} ms, same match ${resumed.id === id}`);
-  await page.reload(); await page.waitForTimeout(4_000);
+  await breathe(); await page.reload(); await page.waitForTimeout(4_000);
   await shot(page, "table-after-reconnect");
 
   // Servers page: one online server running the game, one offline. Restart
   // from the page reconnects the server and the same match resumes.
-  await page.goto(`${site}/servers`);
+  await breathe(); await page.goto(`${site}/servers`);
   await page.getByRole("list", { name: "Games on witness-box" }).waitFor();
   await page.getByText(/Last seen/).waitFor();
   await shots(page, "servers");
@@ -595,7 +642,7 @@ try {
   const reconnected = Date.now();
   const restarted = await until(() => { const g = record(id); return g?.state === "active" && g.updated_at > reconnected ? g : undefined; }, "resume after restart", 150_000);
   step(`Servers page restart: ${output.join(" | ")}; game ${restarted.id} active again, absent ${restarted.absent_ms} ms`);
-  await page.goto(`${site}/play/games/${id}`); await page.waitForTimeout(4_000);
+  await breathe(); await page.goto(`${site}/play/games/${id}`); await page.waitForTimeout(4_000);
   await shot(page, "table-after-page-restart");
 
   // `--complete`: the same match is played to its end in the product browser.
@@ -650,7 +697,7 @@ try {
   await b.context.close();
 
   Object.assign(summary, { site_mode: "hosted", server: packaged ?? "checkout", download: download ? { build: download.build, release: download.release, payload_sha256: download.payload_sha256 } : null,
-    hello_payload_sha256: hellos[0]!.payload_sha256, native, oracle_source: ORACLE_SOURCE, identity, deck: Number(values.deck ?? 0),
+    hello_payload_sha256: hellos[0]!.payload_sha256, rate_limited_grant_retries: rateRetries, native, oracle_source: ORACLE_SOURCE, identity, deck: Number(values.deck ?? 0),
     web_dist_sha256: treeDigest(dist), web_manifest_sha256: fileHash(join(dist, ".vite/manifest.json")), sdk_build_sha256: fileHash(sdkBuild), protocol_schema_sha256: PROTOCOL,
     checker_sources: ["self-hosted-witness.ts", "lib/product-session-safety.ts", "lib/product-session-fixture.ts"].map(path => ({ path, sha256: fileHash(fileURLToPath(new URL(path, import.meta.url))) })),
     game: id, outcome: completed?.outcome ?? null, timeout_game: second.id, audits: audits.map(audit => audit.summary()), steps });

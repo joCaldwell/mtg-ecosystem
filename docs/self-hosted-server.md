@@ -65,27 +65,41 @@ logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
 is `packages/game/browser-checks/self-hosted-witness.ts`.
 
-**Download and updates.** The download is `multiverse-server-linux-x64.tar.gz`, a
-bundled runtime: the release `mtg-server` (catalog embedded), the pinned official
-Node (`inputs.lock.json`), the server and seat consumers bundled by esbuild, and
-`build.json` naming the commit, exact identity and file digests. Its version is
-that commit; nothing else labels it. Build it from a clean export of a commit and
-publish it as the GitHub release `server-<commit12>` with `SHA256SUMS`:
+**Download and updates.** The download is `multiverse-server-linux-x64.tar.gz`
+(ustar), a bundled runtime: the release `mtg-server` (catalog embedded), the
+pinned official Node (`inputs.lock.json`), the server and seat consumers bundled
+by esbuild, and `build.json`. That names the commit, its release number (the
+commit's committer time), the exact identity, every file's SHA-256 and the payload
+digest over every file but `mtg-server`. Releases come from merged main. The
+build exports the commit into the fixed root `/var/tmp/multiverse-server-build`
+with empty `RUSTFLAGS`, so two builds of one commit give the same bytes.
+
+Self-hosted builds qualify through this audited packaged run. Unpack the build's
+archive, run the witness on it with `--complete`, and add its exact identity and
+payload digest to `approvedServerBuilds` in `qualification.ts`, citing the
+receipt. Then publish that archive:
 
 ```sh
-sh scripts/engine-env.sh node scripts/server-release.mjs build --commit <rev> --out <dir>
+sh scripts/engine-env.sh node scripts/server-release.mjs build --commit <main sha> --out <dir>
+tar -xzf <dir>/multiverse-server-linux-x64.tar.gz -C <unpacked>
+sh scripts/engine-env.sh node packages/game/browser-checks/self-hosted-witness.ts \
+  --server <unpacked>/multiverse-server/multiverse-server --out <receipt> --complete
 sh scripts/engine-env.sh node scripts/server-release.mjs publish --out <dir>
 ```
 
-`publish` refuses an identity `qualification.ts` does not approve and writes
-`packages/game/server/release.json`; commit it and deploy the site. On connect the
-site sends a server whose identity it does not approve that release (or none); the
-server prints Update required and `multiverse-server update` installs it. The site
-names the URL (this repository's releases only), size and SHA-256 and GitHub
-supplies the bytes, so neither alone changes what runs; a mismatch installs
-nothing. Every engine or host change moves the identity, so approve and release
-from the same commit. The packaged witness with `--complete` is the hosted
-Foundations proof for approving that identity.
+`publish` reads `build.json` from the archive. It refuses a build
+`qualification.ts` does not approve or a release number not above the tracked
+one. It creates the GitHub release `server-<commit12>` with `SHA256SUMS` and
+writes `packages/game/server/release.json`; commit that and deploy the site.
+
+After every hello the site says whether it needs another build and offers that
+release. The server keeps the offer only while it is required and newer than
+itself, and `multiverse-server update` installs it. The site names the URL (this
+repository's releases only), size and SHA-256, and GitHub supplies the bytes, so
+neither alone changes what runs. `update` unpacks the bytes it hashed, accepting
+only regular files and directories under `multiverse-server/`. It checks every
+digest against `build.json` and swaps by rename. One install-level lock keeps an
+update apart from every server run from that install, whatever its `--data`.
 
 ## Phases
 
