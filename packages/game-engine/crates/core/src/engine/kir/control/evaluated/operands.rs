@@ -977,20 +977,25 @@ fn nested_continuous_kind(
     let Verb::Continuous { what, changes, .. } = verb else {
         return Err("unexpected nested continuous effect".into());
     };
+    let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
     let mut targets = match what {
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
+        // CR 611.3a: the spell arm of a checked target.
+        _ if spell.is_some() => spell.and_then(|spell| spell.source).into_iter().collect(),
         _ => match txn.evaluated_objects(task, what)? {
             Resolved::Present(objects) => objects,
             Resolved::Absent(_) => return Ok(None),
         },
     };
-    // CR 400.7, 611.2c, 702.26e: only battlefield incarnations present
-    // as the effect begins are captured. The set is fixed whatever the
-    // members are now: a creature-type addition applies to a member only
-    // while it is a creature (CR 205.3d, `layers/types.rs`).
+    // CR 400.7, 611.2c, 702.26e: only battlefield incarnations, or the
+    // spell a checked target names, present as the effect begins are
+    // captured. The set is fixed whatever the members are now: a
+    // creature-type addition applies to a member only while it is a
+    // creature (CR 205.3d, `layers/types.rs`).
     targets.retain(|target| {
         txn.current(*target)
             .is_ok_and(|o| o.present_on_battlefield())
+            || spell.is_some_and(|spell| spell.source == Some(*target))
     });
     // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
     // checker admits creature-type additions alone only from amass's bound

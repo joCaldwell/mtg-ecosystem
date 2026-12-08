@@ -30,6 +30,13 @@ const ERSATZ_GNOMES: &str = record!("ea016b84-7f77-42e7-bd14-2e62a1e35f3b");
 const CRIMSON_ACOLYTE: &str = record!("969626f0-19d9-47ae-8766-4d59269e389c");
 /// "Return target creature to its owner's hand."
 const UNSUMMON: &str = record!("837182db-1bf3-4a2c-bd01-1af9d9873561");
+/// "{T}: Target instant or sorcery spell becomes the color of your choice."
+const VODALIAN_MYSTIC: &str = record!("c7feecf0-5229-4c12-806a-16c9ab38e147");
+/// "Protection from blue"
+const GOBLIN_PILEDRIVER: &str = record!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9");
+/// "Counter target blue spell."
+const GAINSAY: &str = record!("5115eb6b-efae-4561-912a-f7909cc75775");
+const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
@@ -406,7 +413,9 @@ fn a_copied_mixed_slot_can_retarget_into_either_branch() {
 /// protection from it and it doesn't resolve (CR 702.16b, 608.2b). Ersatz
 /// Gnomes makes a creature spell and an enchantment spell colourless, and
 /// each permanent enters colourless (CR 400.7a). Other seats see the
-/// changed spell.
+/// changed spell. Vodalian Mystic makes a red instant blue, so a creature
+/// with protection from blue has protection from it, and a spell that
+/// counters a blue spell can target it.
 #[test]
 fn a_spell_keeps_a_colour_change() {
     let setup = board(&[CHAOSLACE, ERSATZ_GNOMES, CRIMSON_ACOLYTE, UNSUMMON])
@@ -469,4 +478,42 @@ fn a_spell_keeps_a_colour_change() {
         assert_eq!(colors(&g, card), []);
     }
     assert_recoverable((&g).into());
+
+    let setup = board(&[VODALIAN_MYSTIC, GOBLIN_PILEDRIVER, GAINSAY, BOLT])
+        .permanent_or_hand("Lightning Bolt", 0, 0, true)
+        .permanent_or_hand("Vodalian Mystic", 0, 0, false)
+        .permanent_or_hand("Goblin Piledriver", 1, 1, false)
+        .permanent_or_hand("Gainsay", 1, 1, true);
+    let setup = lands(setup, 0, &["Mountain"]);
+    let setup = lands(setup, 1, &["Island", "Island"]);
+    let mut g = game(setup);
+    let piledriver = Driver::object(&g, 2);
+    cast_target(&mut g, 0, Candidate::Object { object: piledriver }, &[4]);
+    let bolt = top(&g);
+    let mystic = Driver::object(&g, 1);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: mystic,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    let request = Driver::request(&mut g, 1);
+    pick(&mut g, &request, Candidate::Stack { stack: bolt });
+    let request = resolve_top(&mut g, 1);
+    pick(&mut g, &request, Candidate::Color { color: Color::U });
+    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+    assert_eq!(colors(&g, 0), [Color::U]);
+    let pending = g.snapshot().unwrap();
+    for counter in [false, true] {
+        let mut g = restore_snapshot(&g, &pending);
+        if counter {
+            priority(&mut g, P1);
+            cast_target(&mut g, 3, Candidate::Stack { stack: bolt }, &[5, 6]);
+        }
+        assert_eq!(resolve_top(&mut g, 1).reason, Reason::Priority);
+        assert!(g.state.rules.stack.is_empty());
+        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: P0 }));
+        assert_eq!(g.zone(piledriver), Some(Zone::Battlefield));
+    }
 }

@@ -148,6 +148,7 @@ fn continuous_kind(
         return Err("unexpected continuous effect".into());
     };
     let entry = txn.entry(frame.stack_id)?;
+    let spell = txn.stack_spell_target(frame, what)?;
     let mut targets = match what {
         SetExpr::One {
             object: Ref::Source,
@@ -160,7 +161,7 @@ fn continuous_kind(
             }
             // CR 611.3a: the spell arm of a checked target is a live stack
             // object.
-            if let Some(spell) = txn.stack_spell_target(frame, what)? {
+            if let Some(spell) = spell {
                 vec![spell.source.ok_or("missing continuous effect target")?]
             } else {
                 vec![
@@ -203,7 +204,8 @@ fn continuous_kind(
     // (CR 400.7) that the effect never affects (CR 611.2c).
     targets.retain(|&object| {
         txn.current(object)
-            .is_ok_and(|o| o.present_on_battlefield() || o.zone == Zone::Stack)
+            .is_ok_and(|o| o.present_on_battlefield())
+            || spell.is_some_and(|spell| spell.source == Some(object))
     });
     if targets.is_empty() {
         return Ok(None);
