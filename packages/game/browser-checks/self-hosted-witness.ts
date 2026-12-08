@@ -9,8 +9,8 @@
 //
 // `--server DIR/multiverse-server/multiverse-server` runs an unpacked download
 // (scripts/server-release.mjs) from its own directory instead of the checkout.
-// `--complete` then plays the resumed match to its end as a passive owner
-// (lands, required decisions, passes): the hosted Foundations proof that
+// `--complete` then plays the resumed match to its end through visible controls
+// (`--deck N` picks the profile deck): the hosted Foundations proof that
 // packages/game/web/src/session/qualification.ts asks for.
 //
 // The site composition below is the test-only browser qualification, like the
@@ -32,7 +32,7 @@ import type { GameRecord } from "../shared/contracts.ts";
 
 const ORACLE_SOURCE = "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738"; // inputs.lock.json
 const { values } = parseArgs({ options: { out: { type: "string" }, native: { type: "string" }, server: { type: "string" }, "oracle-source": { type: "string" },
-  complete: { type: "boolean" }, "complete-ms": { type: "string" } } });
+  complete: { type: "boolean" }, "complete-ms": { type: "string" }, deck: { type: "string" } } });
 if (!values.out) throw new Error("Pass --out DIR for screenshots and the summary");
 const out = resolve(values.out); mkdirSync(out, { recursive: true });
 const packaged = values.server ? resolve(values.server) : undefined;
@@ -53,7 +53,7 @@ const until = async <T>(read: () => Promise<T | undefined> | T | undefined, what
 // Seed a disposable local account with the engine profile's default deck,
 // ingesting exact pinned Oracle records for its cards.
 const profile = JSON.parse(execFileSync(native, ["lifecycle-profile", "commander-foundations-v1"], { encoding: "utf8", maxBuffer: 64 << 20 }));
-const selected = profile.decks[0] as { commander: string; cards: { oracle_id: string; count: number }[] };
+const selected = profile.decks[Number(values.deck ?? 0)] as { commander: string; cards: { oracle_id: string; count: number }[] };
 const wanted = new Set(selected.cards.map(c => c.oracle_id));
 const sources = (JSON.parse(readFileSync(oracle, "utf8")) as { oracle_id: string }[]).filter(c => wanted.has(c.oracle_id));
 if (sources.length !== wanted.size) throw new Error("Pinned Oracle source lacks the profile deck's cards");
@@ -91,23 +91,38 @@ const api = async (path: string, body?: unknown) => {
 const shot = async (page: Page, name: string) => { await page.locator("#boot").waitFor({ state: "detached" }); await page.screenshot({ path: join(out, `${name}.png`), fullPage: true }); step(`screenshot ${name}.png`); };
 
 const turnOf = async (page: Page) => Number(/Turn\s*(\d+)/.exec(await page.locator("body").innerText())?.[1] ?? 0);
-let landTurn = -1, waitingChoice = 0;
-/** One visible control, as a passive owner would: play a land once a turn
- * (clicking the hand card the table lights with "Play"), confirm a required
- * decision (attackers, blockers), make a forced pick such as a discard, else
- * pass with the bar's primary button (Space). False when nothing was offered. */
+let landTurn = -1, castTurn = -1, casts = 0, picks = 0, taps = 0;
+/** One visible control, as an owner who plays every offer would: play a land
+ * once a turn (the hand card the table lights with "Play"), cast what the
+ * table lights with "Cast", pay with Auto-pay or by tapping lit sources, in a
+ * decision (attackers, blockers, targets) pick each offered object before
+ * confirming, else pass with the bar's primary button (Space). False when
+ * nothing was offered. */
 async function act(page: Page): Promise<boolean> {
   const turn = await turnOf(page);
-  const play = page.locator('[role=button][aria-label^="Choosable: Play"]');
-  if (landTurn !== turn && await play.count()) {
-    await play.first().click(); landTurn = turn; await page.waitForTimeout(1_000); return true;
+  const lit = (verb: string) => page.locator(`[role=button][aria-label^="Choosable: ${verb}"]`);
+  const click = async (target: ReturnType<Page["locator"]>) => { await target.first().click(); await page.waitForTimeout(600); return true; };
+  if (landTurn !== turn && await lit("Play").count()) { landTurn = turn; return click(lit("Play")); }
+  if (castTurn !== turn) casts = 0;
+  if (casts < 3 && await lit("Cast").count()) { castTurn = turn; casts++; return click(lit("Cast")); }
+  // Mana: the table's Auto-pay when offered; else tap each source the table
+  // lights, then finish, undoing it if it fails.
+  const auto = page.getByRole("button", { name: /^Auto-pay/ });
+  if (await auto.count() && await auto.first().isEnabled()) return click(auto);
+  const pay = page.getByRole("button", { name: /^Finish payment and undo/ });
+  if (await pay.count() && await pay.first().isEnabled()) {
+    if (taps < 8 && await lit("Activate mana").count()) { taps++; return click(lit("Activate mana")); }
+    taps = 0; return click(pay);
   }
   const confirm = page.getByRole("button", { name: "Confirm choice" });
-  if (await confirm.count() && await confirm.first().isEnabled()) { await confirm.first().click(); waitingChoice = 0; await page.waitForTimeout(600); return true; }
+  if (await confirm.count()) {
+    const offered = page.locator('[role=button][aria-label^="Choosable:"]:not([aria-label^="Choosable: Play"]):not([aria-label^="Choosable: Cast"]):not([aria-label^="Choosable: Activate"])');
+    if (picks < 6 && await offered.count()) { picks++; return click(offered); }
+    if (await confirm.first().isEnabled()) { picks = 0; return click(confirm); }
+  }
+  picks = 0;
   const pass = page.locator('button[aria-keyshortcuts="Space"]:not([disabled])');
-  if (await pass.count() && await pass.first().isVisible()) { await pass.first().click(); await page.waitForTimeout(600); return true; }
-  const choosable = page.locator('[role=button][aria-label^="Choosable:"]:not([aria-label^="Choosable: Play"])');
-  if (await choosable.count() && ++waitingChoice > 4) { await choosable.first().click(); waitingChoice = 0; await page.waitForTimeout(600); return true; }
+  if (await pass.count() && await pass.first().isVisible()) return click(pass);
   return false;
 }
 
@@ -170,7 +185,7 @@ try {
   const keep = page.getByRole("button", { name: /^Keep/ });
   if (await keep.count()) { await keep.first().click(); step("human kept the opening hand"); await page.waitForTimeout(3_000); await shot(page, "table-after-keep"); }
   const firstTurn = await playUntil(page, async () => await turnOf(page) >= 2, "first-turn", 180_000);
-  step(`turn 2 began after ${firstTurn} actions${landTurn === 1 ? ", including a land" : ""}`);
+  step(`turn 2 began after ${firstTurn} owner actions`);
   await shot(page, "turn-2");
 
   // Stopping the server pauses the game without a result; restarting resumes it.
