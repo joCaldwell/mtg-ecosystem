@@ -100,9 +100,9 @@ pub(super) fn locked_activation_total(
 }
 
 /// The locked changes are, in printed order, a subsequence of the printed
-/// changes: each keeps its direction and colored symbols, and a counted one
-/// a nonnegative multiple of its generic mana (replay authenticates which
-/// applied and the count; CR 601.2f).
+/// changes: each keeps its direction, and a counted one is its printed
+/// change repeated a nonnegative number of times, colored symbols included
+/// (replay authenticates which applied and the count; CR 601.2f).
 fn activation_lock_consistent(
     printed: &[mtg_contracts::ActivationCostChange],
     locked: &[SpellCostChange],
@@ -112,13 +112,11 @@ fn activation_lock_consistent(
         printed.any(|p| match (&p.change, locked) {
             (SpellCostChange::Increase { mana: a }, SpellCostChange::Increase { mana: b })
             | (SpellCostChange::Reduce { mana: a }, SpellCostChange::Reduce { mana: b }) => {
-                a.colored == b.colored
-                    && !b.generic.is_negative()
-                    && if p.multiplier.is_some() {
-                        a.generic > Quantity::zero() && b.generic.is_multiple_of(&a.generic)
-                    } else {
-                        a.generic == b.generic
-                    }
+                if p.multiplier.is_some() {
+                    b.is_multiple_of(a)
+                } else {
+                    a == b
+                }
             }
             _ => false,
         })
@@ -137,14 +135,57 @@ impl RulesTxn {
         cost_lock_charge(self)
     }
 
+    /// CR 601.2f: the tax and static changes for `source`'s total cost
+    /// with `targets` announced target instances: the count the lock
+    /// reads after CR 601.2c, zero in every quote before it.
     #[inline]
     pub(super) fn cost_lock_inputs(
         &self,
         source: ObjectId,
         caster: PlayerId,
         from: Zone,
+        targets: u32,
     ) -> Result<CostLock, String> {
-        cost_lock_inputs(self, source, caster, from)
+        cost_lock_inputs(self, source, caster, from, targets)
+    }
+
+    /// CR 601.2c, 601.2f: whether a static reduction to `source`'s cost
+    /// counts its targets, so a quote before they are announced is the
+    /// highest the cost can be, not what it locks at.
+    #[inline]
+    pub(super) fn cost_reduced_by_targets(
+        &self,
+        source: ObjectId,
+        caster: PlayerId,
+    ) -> Result<bool, String> {
+        cost_reduced_by_targets(self, source, caster)
+    }
+
+    /// CR 601.2c, 601.2f: whether a static reduction to this cast counts
+    /// its targets. When it does, a cast quote made before targets are
+    /// announced is only the highest the total can lock at, so it must not
+    /// decide whether the cast is offered.
+    #[inline]
+    pub fn cast_cost_reduced_by_targets(
+        &self,
+        viewer: PlayerId,
+        card: &ObjectHandle,
+        face: CardFace,
+    ) -> Result<bool, String> {
+        cast_cost_reduced_by_targets(self, viewer, card, face)
+    }
+
+    /// CR 601.2c, 601.2f, 115.3: the total the top spell would lock at if
+    /// the open target choice adds `adding` targets to those already
+    /// announced. Only the spell's controller may ask, and only while one of
+    /// its target choices is open; target choices still to come read zero.
+    #[inline]
+    pub fn quote_announced_targets_cost(
+        &self,
+        viewer: PlayerId,
+        adding: u32,
+    ) -> Result<ManaCost, String> {
+        quote_announced_targets_cost(self, viewer, adding)
     }
 
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that
@@ -202,6 +243,25 @@ impl RulesTxn {
     }
 }
 
+#[inline]
+fn cost_reduced_by_targets(
+    txn: &RulesTxn,
+    source: ObjectId,
+    caster: PlayerId,
+) -> Result<bool, String> {
+    Ok(txn.static_cost_changes(source, caster, 0)?.1)
+}
+#[inline]
+fn cast_cost_reduced_by_targets(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    card: &ObjectHandle,
+    face: CardFace,
+) -> Result<bool, String> {
+    let object = txn.resolve_handle(viewer, card)?;
+    txn.cost_reduced_by_targets(ObjectId { face, ..object }, viewer)
+}
+
 fn cost_lock_charge(txn: &RulesTxn) -> usize {
     // Every invocation has one owner: its stack entry, or the detached
     // table while a frame still resolves it.
@@ -219,6 +279,7 @@ fn cost_lock_inputs(
     source: ObjectId,
     caster: PlayerId,
     from: Zone,
+    targets: u32,
 ) -> Result<CostLock, String> {
     let increases = if matches!(from, Zone::Command { .. }) {
         if from != (Zone::Command { owner: caster }) {
@@ -228,7 +289,7 @@ fn cost_lock_inputs(
     } else {
         Quantity::zero()
     };
-    let static_changes = txn.static_cost_changes(source, caster)?;
+    let (static_changes, _) = txn.static_cost_changes(source, caster, targets)?;
     Ok(CostLock {
         increases,
         static_changes,
@@ -253,12 +314,9 @@ fn activation_cost_lock(
             let count = txn
                 .cost_amount(object, amount)?
                 .ok_or("invalid activation cost multiplier")?;
-            if count.is_negative() {
-                return Err("negative activation cost multiplier".into());
-            }
             let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) =
                 &mut applied;
-            mana.generic.multiply(&count);
+            *mana = mana.times(&count)?;
         }
         locked.push(applied);
     }
@@ -472,7 +530,52 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     {
         txn.validate_hybrid_colors(entry.source_id()?, &entry.hybrid_colors)?;
     }
-    let lock = txn.cost_lock_inputs(entry.source_id()?, entry.controller, entry.cast_from)?;
+    // CR 601.2c, 601.2f: the targets are announced; the total reads them.
+    let targets = u32::try_from(txn.bound_target_count(entry)).map_err(|_| "target count")?;
+    let (lock, total) = spell_lock_at(txn, entry, targets)?;
+    let entry = txn
+        .rules_mut()
+        .stack
+        .last_mut()
+        .ok_or("missing lock entry")?;
+    entry.total_cost = total;
+    entry.cost_lock = Some(lock);
+    Ok(())
+}
+fn quote_announced_targets_cost(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    adding: u32,
+) -> Result<ManaCost, String> {
+    let open = matches!(
+        txn.state.rules.frame,
+        Frame::Targets { .. }
+            | Frame::PlayerTargets { .. }
+            | Frame::StackTargets { .. }
+            | Frame::EntityTargets { .. }
+    );
+    let entry = txn.top()?;
+    if !open || entry.controller != viewer || !entry.kind.is_spell() || entry.cost_lock.is_some() {
+        return Err("no spell of this player is announcing targets".into());
+    }
+    let targets = u32::try_from(txn.bound_target_count(entry))
+        .ok()
+        .and_then(|n| n.checked_add(adding))
+        .ok_or("target count")?;
+    Ok(spell_lock_at(txn, entry, targets)?.1)
+}
+/// CR 601.2f: the lock and total for `entry` with `targets` announced.
+fn spell_lock_at(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    targets: u32,
+) -> Result<(CostLock, ManaCost), String> {
+    let lock = txn.cost_lock_inputs(
+        entry.source_id()?,
+        entry.controller,
+        entry.cast_from,
+        targets,
+    )?;
     let total = txn.construct_spell_cost(
         entry.source_id()?,
         entry.cast_from,
@@ -486,14 +589,7 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
         (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
         &lock,
     )?;
-    let entry = txn
-        .rules_mut()
-        .stack
-        .last_mut()
-        .ok_or("missing lock entry")?;
-    entry.total_cost = total;
-    entry.cost_lock = Some(lock);
-    Ok(())
+    Ok((lock, total))
 }
 fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     if txn.is_spell_copy(entry) {

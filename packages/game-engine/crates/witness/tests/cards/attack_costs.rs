@@ -343,3 +343,54 @@ fn sphere_of_safety_counts_enchantments_and_adds_to_other_taxes() {
         checked(&g);
     }
 }
+
+/// CR 508.1d, 601.2f: a multiplied attack cost repeats its coloured
+/// symbols. Propaganda changed to {W} for each attacker, times two, quotes
+/// {W}{W}{W}{W} for two attackers, and four Plains pay it.
+#[test]
+fn a_multiplied_attack_cost_repeats_its_coloured_symbols() {
+    let mut definition = lowered(PROPAGANDA);
+    for ability in &mut definition.static_abilities {
+        if let StaticEffect::Rule {
+            rule: StaticRule::AttackCost {
+                mana, multiplier, ..
+            },
+            ..
+        } = &mut ability.effect
+        {
+            *mana = ManaCost {
+                generic: 0.into(),
+                colored: vec![Color::W],
+            };
+            *multiplier = Some(mtg_contracts::kir::Amount::Fixed { value: 2.into() });
+        }
+    }
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    let mut g = Game::new(
+        board_with(vec![definition])
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Propaganda", 1, 1, false)
+            .libraries("Plains", 4)
+            .prepare(),
+    );
+    let bears = [Driver::object(&g, 0), Driver::object(&g, 1)];
+    let d = attackers(&mut g);
+    let both = d.attack(bears.iter().map(|b| (*b, P1)).collect());
+    let four = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::W; 4],
+    };
+    assert_eq!(g.quote_attack_cost(P0, &both).unwrap(), four);
+    declare(&mut g, &d, both);
+    let d = Driver::request(&mut g, 1);
+    assert!(matches!(&d.shape, Shape::Pay { cost, .. } if *cost == four));
+    checked(&g);
+    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    assert_eq!(attacking(&g), bears.to_vec());
+    checked(&g);
+}

@@ -318,7 +318,14 @@ fn validate_characteristic_identity(
                         && !vocabulary().any(|change| matches!(change, Change::AddTypes { kinds } if kinds.contains(kind)))
                 })
                 || (base.colors != c.colors
-                    && !vocabulary().any(|change| matches!(change, Change::SetColors { colors } if colors.listed() == Some(c.colors.as_slice())))
+                    && !vocabulary().any(|change| match change {
+                        Change::SetColors { colors: mtg_contracts::kir::ColorsValue::SourceChosen {} } => {
+                            // CR 105.1: an entry choice names one color.
+                            matches!(c.colors.as_slice(), [color] if *color != mtg_contracts::Color::C)
+                        }
+                        Change::SetColors { colors } => colors.listed() == Some(c.colors.as_slice()),
+                        _ => false,
+                    })
                     && !txn.historical_chosen_colors(&c.colors)))
         {
             return Err("historical type or color outside admitted static changes".into());

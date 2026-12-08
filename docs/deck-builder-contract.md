@@ -173,3 +173,55 @@ Anonymous hosted endpoints: `GET /api/public/decks/:slug`, `/export`, `GET /api/
 ### 18.7 Agents
 
 `get_deck`, `compare_decks` (`other`) and `fork_deck` (`deck`) accept viewable slugs; all other tools reject slugs.
+
+## 19. Community safety
+
+Every social feature (playgroups, comments, invites, presence, public play) ships with these rules; none ships before them. Josh is the only moderator, so prevention and self-protection come first and the report queue stays small.
+
+### 19.1 Contact
+
+- Playgroups are invite-only and mutual; anyone may leave, and the creator may remove members.
+- No direct messages between users.
+- Online presence is visible only within shared playgroups.
+- Playgroup games may use free-text chat; games with strangers use preset messages only.
+- Playgroup posts follow the comment rules and are visible only to members.
+- Only members of a playgroup the deck owner belongs to can suggest changes to a deck.
+- No games between strangers until we run trusted servers and plan that play separately; a self-hosted server's owner sees every hidden zone.
+
+### 19.2 Blocking
+
+- Blocks are one-way and silent. A blocked user cannot comment on the blocker's decks, invite them or be seated with them, and their comments are hidden from the blocker everywhere.
+- Blocking cannot hide public decks, which anyone can read signed out; the block dialog says so.
+
+### 19.3 Comments
+
+- Plain text, at most 1,000 characters, flat with @-mentions; no images and no clickable links.
+- Deck owners may delete any comment on their deck and turn comments off per deck.
+- Anyone who can read a deck can read its comments; only signed-in users post.
+- Commenting, inviting, reporting and blocking are UI-only (`Actor.via = ui`); agents get no tools for them.
+
+### 19.4 Names and text
+
+- Reserved handles also cover staff and brand names (admin, mod, official, support, multiverse, wotc and similar).
+- Handles and display names reject a slur blocklist. Comments get no automatic word filter.
+
+### 19.5 Limits
+
+- Every account has per-hour caps on comments and invites; accounts under 24 hours old get lower caps.
+- Users must be 13 or older.
+
+### 19.6 Reports and moderation
+
+- Users can report a comment, a profile, a deck's name or text, or a player after a game.
+- Reports reach an admin-only queue. Admin actions are hide, suspend (read-only account) and ban; each is logged with actor, target, reason and time.
+- Content reported by several distinct users is hidden until reviewed.
+- Sign-in providers may grow beyond Discord; one account may link several identities, and a ban blocks every linked identity from signing in or creating a new account.
+- Appeals go to the operator contact address.
+
+### 19.7 Views
+
+Deck views count unique non-owner viewers per deck per day. A signed-out viewer is identified by a hash with a salt that rotates daily; raw IP addresses are never stored. Known crawlers and link-preview bots are not counted.
+
+### 19.8 Deletion
+
+Deleting an account deletes its comments; a comment others replied to leaves a user-0 "deleted account" placeholder.

@@ -1414,6 +1414,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn amount(&mut self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Fixed { .. } => Ok(()),
+            // CR 601.2f: read only as a spell cost change's multiplier.
+            Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
             // CR 701.38b: the tally of one of the vote's two words.
             Amount::Votes { var, word } => {
@@ -2432,6 +2434,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            // CR 607.2d: a source's entry choice is read only by its
+            // static (`kir::statics`).
+            Change::SetColors {
+                colors: ColorsValue::SourceChosen {},
+            } => scope("source-chosen colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
                     return kind("empty type change");

@@ -434,13 +434,17 @@ impl RulesTxn {
         has_uncounterable_static(self, target, caster)
     }
 
+    /// CR 601.2f: the static changes to `proposed`'s total cost, with
+    /// `targets` announced target instances (zero before 601.2c), and
+    /// whether a reduction among them reads that count.
     #[inline]
     pub(in crate::engine) fn static_cost_changes(
         &self,
         proposed: ObjectId,
         caster: PlayerId,
-    ) -> Result<Vec<SpellCostChange>, String> {
-        static_cost_changes(self, proposed, caster)
+        targets: u32,
+    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+        static_cost_changes(self, proposed, caster, targets)
     }
 
     #[inline]
@@ -1439,7 +1443,8 @@ fn static_cost_changes(
     txn: &RulesTxn,
     proposed: ObjectId,
     caster: PlayerId,
-) -> Result<Vec<SpellCostChange>, String> {
+    targets: u32,
+) -> Result<(Vec<SpellCostChange>, bool), String> {
     let object = txn
         .state
         .rules
@@ -1457,6 +1462,7 @@ fn static_cost_changes(
     let definition = txn.proposal_definition(proposed, face_down)?;
     let characteristics = &definition.characteristics;
     let mut changes = Vec::new();
+    let mut reduced_by_targets = false;
     for (source, rule) in txn.spell_static_rules(&object, definition)? {
         let StaticRule::SpellCost {
             affects,
@@ -1472,17 +1478,25 @@ fn static_cost_changes(
         {
             let mut change = change.clone();
             if let Some(amount) = multiplier {
-                let multiplier = txn
-                    .cost_amount(source, amount)?
-                    .ok_or("invalid static cost multiplier")?;
+                let multiplier = match amount {
+                    // CR 601.2c, 601.2f, 115.3: the spell being cast's
+                    // announced target instances, beyond the first few.
+                    Amount::SpellTargets { beyond } => {
+                        reduced_by_targets |= matches!(change, SpellCostChange::Reduce { .. });
+                        Quantity::from(i64::from(targets.saturating_sub(*beyond)))
+                    }
+                    _ => txn
+                        .cost_amount(source, amount)?
+                        .ok_or("invalid static cost multiplier")?,
+                };
                 let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) =
                     &mut change;
-                mana.generic.multiply(&multiplier);
+                *mana = mana.times(&multiplier)?;
             }
             changes.push(change);
         }
     }
-    Ok(changes)
+    Ok((changes, reduced_by_targets))
 }
 
 fn has_flash_permission(
