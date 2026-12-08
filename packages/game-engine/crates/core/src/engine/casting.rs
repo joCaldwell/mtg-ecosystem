@@ -1498,7 +1498,7 @@ fn play_permission_matches(
                 txn.spell_values(&object, player, definition, base.into_owned())
             })
             .is_ok_and(|(spell, characteristics)| {
-                txn.spell_scope_matches(scope, source, &spell, &characteristics)
+                txn.action_scope_matches(scope, source, &spell, &characteristics, &[])
             })
     };
     match permission.scope {
