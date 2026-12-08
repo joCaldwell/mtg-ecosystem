@@ -117,6 +117,43 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                 }))
 }
 
+/// CR 118.9, 119.4, 601.2h: the terms a printed alternative cost pays in
+/// place of the mana cost. A chosen object is the cast's only one, so the
+/// spell's own costs then choose none.
+fn printed_alternative_terms(terms: &[CostTerm], spell: Option<&SpellProgram>) -> bool {
+    let (mut chosen, mut mana) = (0, 0);
+    let terms_ok = terms.iter().all(|term| match term {
+        // The core pays only the first mana term (`OptionalCostDeclaration::mana_term`).
+        CostTerm::Mana { cost } => {
+            mana += 1;
+            !cost.generic.is_negative() && !cost.colored.contains(&Color::C)
+        }
+        CostTerm::PayLife { amount } => *amount > Quantity::zero(),
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } => {
+            chosen += 1;
+            matches!(
+                cost.action,
+                ChosenCostAction::Sacrifice | ChosenCostAction::Discard
+            ) && cost.minimum_power.is_none()
+                && !cost.another
+                && cost.valid()
+        }
+        _ => false,
+    });
+    terms_ok
+        && mana <= 1
+        && chosen <= 1
+        && (chosen == 0
+            || spell.is_some_and(|p| {
+                p.additional_costs.is_empty()
+                    && p.optional_additional_costs
+                        .iter()
+                        .all(|c| c.terms.iter().all(|t| matches!(t, CostTerm::Mana { .. })))
+            }))
+}
+
 fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
     match c {
         kir::Cond::Compare { .. } => {
@@ -2153,6 +2190,8 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         // under its printed condition. "Without paying its mana cost" pays
         // nothing in place of the mana cost; X would then be 0 (CR 107.3b)
         // and a hybrid symbol has nothing to choose, so neither is admitted.
+        // Its terms are fixed mana, life (CR 119.4) and at most one chosen
+        // sacrifice or discard (CR 601.2h), the cast's only chosen objects.
         Some(cost)
             if cost.identity == crate::PRINTED_ALTERNATIVE_COST
                 && !cost.repeatable
@@ -2161,7 +2200,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && d.spell.is_some()
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && cost.terms.is_empty()
+                && printed_alternative_terms(&cost.terms, d.spell.as_ref())
                 && cost.condition.as_ref().is_none_or(announced) => {}
         _ => return cell("keyword", "alternative-cost"),
     }
