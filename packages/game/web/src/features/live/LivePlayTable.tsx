@@ -885,7 +885,7 @@ function tableCards(model: PlayTableModel): Map<string, PlayCard> {
 const REASONS: Partial<Record<DecisionRequest['reason']['reason'], string>> = {
   priority: 'Your priority', targets: 'Choose targets', mana: 'Pay mana', attackers: 'Declare attackers',
   blockers: 'Declare blockers', opening_hand: 'Opening hand', bottom_opening: 'Put cards on the bottom',
-  opening_hand_action: 'Opening hand action',
+  opening_hand_action: 'Opening hand action', untap_step: 'Choose what untaps',
 };
 function reasonTitle(request: DecisionRequest): string {
   const reason = request.reason.reason;
