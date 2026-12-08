@@ -65,7 +65,7 @@ fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => (Route::Object, ANY),
         TargetDomain::Stack { .. } => (Route::Stack, ANY),
-        TargetDomain::StackOrBattlefield => (Route::StackOrBattlefield, SPELL | TRIGGERED),
+        TargetDomain::StackOrBattlefield => (Route::StackOrBattlefield, ANY),
         TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
         TargetDomain::PlayerGraveyardCards { .. } => return None,
     })
