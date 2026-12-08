@@ -503,8 +503,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             ) && stack.paid.is_none()
                 && !txn.is_spell_copy(stack)));
         // CR 601.2c, 601.2f: targets are bound before the cost locks, so
-        // a locked entry keeps them even when the game ends unpaid.
-        if stack.cost_lock.is_some() && !txn.announced_target_count_valid(program, stack)? {
+        // a locked entry keeps them even when the game ends unpaid. An
+        // activation still locks as it is put on the stack, before them.
+        if stack.kind.is_spell()
+            && stack.cost_lock.is_some()
+            && !txn.announced_target_count_valid(program, stack)?
+        {
             return Err("snapshot locked spell target invariant".into());
         }
         if !incomplete_top

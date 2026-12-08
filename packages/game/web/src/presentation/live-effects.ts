@@ -193,12 +193,12 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
       const casts = who === names.viewer ? 'you cast' : `${names.player(who)} casts`;
       const zone = castZone(effect.from, who, names);
       const said = { players: [who], affects: names.player(who) };
-      const gives = (one: boolean) => effect.gives.gift === 'cant_be_countered' ? "can't be countered"
-        : `${one ? 'gains' : 'gain'} an ability from ${source}`;
-      if (!effect.next) return { text: `Spells ${casts}${zone} ${gives(false)}`, ...said };
+      // Only a "next" rule makes a spell uncounterable (CR 101.2).
+      if (!effect.next) return { text: `Spells ${casts}${zone} gain an ability from ${source}`, ...said };
       const noun = nounPhrase(effect.spells ?? [], 'spell', names, effect.origin.controller);
       if (noun === null) return { text: fallback('Rule', source), ...said };
-      return { text: `The next ${noun} ${casts}${zone} ${gives(true)}`, ...said };
+      const gives = effect.gives.gift === 'cant_be_countered' ? "can't be countered" : `gains an ability from ${source}`;
+      return { text: `The next ${noun} ${casts}${zone} ${gives}`, ...said };
     }
     case 'play_permission': {
       const text = playPermission(effect, names);

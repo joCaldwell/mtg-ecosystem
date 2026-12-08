@@ -55,7 +55,7 @@ export function sharePlaygroup(db: Database, a: number, b: number): boolean {
 
 /** The one authority on who may suggest changes to a deck (§19.1): a fellow
  * member of one of the owner's playgroups whom the owner has not blocked.
- * Suggestions from other people (step 4) are created only past this check. */
+ * Suggestions (proposals.ts suggestChanges) are created only past this check. */
 export function requireSuggester(db: Database, actor: Actor, deckId: number): void {
   const deck = db.prepare("SELECT user_id FROM decks WHERE id = ?").get(deckId) as { user_id: number } | undefined;
   if (!deck || deck.user_id === actor.user_id || !sharePlaygroup(db, actor.user_id, deck.user_id) || isBlocked(db, deck.user_id, actor.user_id))
@@ -368,7 +368,6 @@ export type FeedItem =
   | { kind: "joined"; at: string; person: Person }
   | { kind: "shared"; at: string; person: Person; deck: DeckRef & { card_count: number } }
   | { kind: "changed"; at: string; person: Person; deck: DeckRef; added: string[]; cut: string[] }
-  // Step 4 adds deck comments; their feed line is typed here so the page renders it then.
   | { kind: "comment"; at: string; person: Person; deck: DeckRef; excerpt: string };
 
 /** Who the viewer sees in feeds: a block in either direction hides a person's
@@ -419,6 +418,18 @@ function feed(db: Database, viewer: number, group: GroupRow, members: number[], 
     const { card_count: _n, ...deck } = deckRef(db, c.deck_id);
     items.push({ kind: "changed", at: c.at, person: who.get(c.user_id)!, deck,
       added: [...new Set(cards.filter(x => x.action === "add").map(x => x.name))], cut: [...new Set(cards.filter(x => x.action === "cut").map(x => x.name))] });
+  }
+  // Comments members left on each other's group decks since joining, as the deck page shows them (§19.3).
+  const comments = db.prepare(`SELECT c.deck_id, c.user_id, c.body, c.created_at FROM deck_comments c JOIN decks d ON d.id = c.deck_id
+      JOIN users u ON u.id = d.user_id JOIN users a ON a.id = c.user_id JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = c.user_id
+    WHERE c.user_id IN (${marks}) AND d.user_id IN (${marks}) AND ${GROUP_DECKS} AND c.created_at >= m.joined_at AND a.standing != 'banned'
+      AND NOT EXISTS (SELECT 1 FROM comments_off o WHERE o.deck_id = d.id)
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = c.user_id AND b.blocked_id = d.user_id) OR (b.user_id = d.user_id AND b.blocked_id = c.user_id))
+      AND NOT EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'comment' AND t.ref = c.id AND t.hidden_at IS NOT NULL)
+    ORDER BY c.id DESC LIMIT ${FEED_LENGTH}`).all(group.id, ...shown, ...shown) as { deck_id: number; user_id: number; body: string; created_at: string }[];
+  for (const c of comments) {
+    const { card_count: _n, ...deck } = deckRef(db, c.deck_id);
+    items.push({ kind: "comment", at: c.created_at, person: who.get(c.user_id)!, deck, excerpt: c.body.length > 140 ? `${c.body.slice(0, 139)}…` : c.body });
   }
   return items.sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).slice(0, FEED_LENGTH);
 }

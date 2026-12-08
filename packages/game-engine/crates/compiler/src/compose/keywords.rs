@@ -120,6 +120,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
                         generic: 1.into(),
                         colored: vec![],
                     },
+                    floor: false,
                 },
                 multiplier: Some(multiplier),
             },

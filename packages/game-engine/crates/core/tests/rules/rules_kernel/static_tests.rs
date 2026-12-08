@@ -161,6 +161,7 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
                 generic: 10.into(),
                 colored: vec![Color::W],
             },
+            floor: false,
         },
         multiplier: None,
     });

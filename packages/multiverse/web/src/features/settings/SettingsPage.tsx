@@ -9,6 +9,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { ErrorPanel, Loading, Page, PageHeader } from "../../ui/index.ts";
 import { AgentConnectionCard } from "./AgentConnectionCard.tsx";
 import { AboutYouCard } from "./AboutYouCard.tsx";
+import { ProfileCard } from "./ProfileCard.tsx";
 import { PriceSourceCard } from "./PriceSourceCard.tsx";
 import { BudgetsCard } from "./BudgetsCard.tsx";
 import { CardDataCard } from "./CardDataCard.tsx";
@@ -34,6 +35,7 @@ export function SettingsPage() {
       {data && (
         <div className={styles.cards}>
           <AgentConnectionCard agent={data.agent} onChanged={settings.reload} />
+          {session.mode === "hosted" && session.user && <ProfileCard />}
           <AboutYouCard />
           <PriceSourceCard source={data.price_source} onSaved={settings.reload} />
           <BudgetsCard budgets={data.budgets} usage={data.memory_usage} onSaved={settings.reload} />

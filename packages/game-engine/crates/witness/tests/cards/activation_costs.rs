@@ -1,6 +1,8 @@
-//! An activated ability's own cost changes, from exact current-cut source on
-//! private boards (CR 601.2f, 602.2b): "This ability costs {N} less/more to
-//! activate for each [public count]" or "if [condition]". Each change is read
+//! An activated ability's cost changes, its own or a battlefield static's,
+//! from exact current-cut source on private boards (CR 601.2f, 602.2b):
+//! "This ability costs {N} less/more to activate for each [public count]" or
+//! "if [condition]", and "Activated abilities of [permanents] cost {N} less
+//! to activate". Each change is read
 //! from its source as a static ability reads it, once, as the activation
 //! begins, and locked into the total; increases apply before reductions and
 //! generic mana is never reduced below zero (CR 118.7d). Each board is checked
@@ -20,6 +22,28 @@ const ESQUIRE_OF_THE_KING: &str = record!("3ccaa78e-f3e5-4de4-b53c-cecd73a73b9c"
 const GHALTA_PRIMAL_HUNGER: &str = record!("b0b6be0c-41cf-4757-9f0e-87227b6ba6b3");
 const THE_GREAT_HENGE: &str = record!("78427103-9543-41fb-b6d4-72963fe87275");
 const LORESEEKERS_STONE: &str = record!("28a21e56-b97f-487d-9a89-61c248192cec");
+/// "Activated abilities of creatures you control cost {2} less to activate.
+/// This effect can't reduce the mana in that cost to less than one mana."
+const TRAINING_GROUNDS: &str = record!("8de3eabe-9a8f-4865-beef-a4888c081d39");
+/// "Activated abilities of creatures cost {1} less to activate. This effect
+/// can't reduce the mana in that cost to less than one mana."
+const HEARTSTONE: &str = record!("8f8ebf49-37c5-4da0-9cee-84ad22ab5d37");
+/// "... Activated abilities of lands you control cost {1} less to activate.
+/// ..."
+const BLOSSOMING_TORTOISE: &str = record!("5e1bf23b-7fb0-45ff-8544-fce9fa3eba00");
+/// "{T}: Add {C}. {2}: This land becomes a 2/2 Assembly-Worker artifact
+/// creature until end of turn. It's still a land. ..."
+const MISHRAS_FOUNDRY: &str = record!("b43e9772-6ad4-49c7-9557-b18ee1e4587d");
+/// "{2}{B}: This creature gets +3/+3 and gains deathtouch until end of turn."
+const KNIGHT_OF_THE_EBON_LEGION: &str = record!("3b4eaa50-dff6-4825-97da-42b2f5554218");
+/// "{2}, {T}: Create a 0/1 green Egg creature token with defender. ..."
+const ATLA_PALANI: &str = record!("b56cebe0-3752-4ce5-afbd-911543784015");
+/// "{2}{R}: Target creature attacks this turn if able."
+const HECKLING_FIENDS: &str = record!("4b8fb8dc-f1c5-4994-8a58-4849e7e85539");
+/// "{2}, {T}: Add {B} for each Swamp you control."
+const CABAL_COFFERS: &str = record!("7358e164-5704-4e78-9b21-6a9bf2a968ce");
+/// "Sacrifice a creature: Add {C}{C}."
+const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -259,4 +283,118 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
     Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
     resolve(&mut g);
     assert_eq!(hand(&g, 0), 5);
+}
+
+/// CR 601.2f, 602.2b, 605.1a: a battlefield static lowers every activated
+/// ability its scope reaches, joining the ability's cost lock. Each row is
+/// a board, the activations in order and each locked total.
+/// - Training Grounds takes Knight of the Ebon Legion's {2}{B} to {B}, but
+///   Atla Palani's {2} only to {1} (its floor), and Heckling Fiends' {2}{R}
+///   to {R} while its target is still open (the early lock recovers).
+/// - Heartstone under an opponent's control reaches your creature.
+/// - Blossoming Tortoise (no floor) takes Mishra's Foundry's {2} to {1};
+///   once the Foundry is a creature, Training Grounds' floored reduction
+///   applies first, so {2} becomes {1}, then {0}.
+/// - Without a static the printed cost stands.
+#[test]
+fn battlefield_statics_lower_activated_abilities() {
+    // (card id, printed index, locked total, lands that pay it)
+    type Activation<'a> = (u32, u32, ManaCost, &'a [u32]);
+    // (records, permanents and their controller, activations in order)
+    type Row<'a> = (&'a [&'a str], &'a [(&'a str, u8)], &'a [Activation<'a>]);
+    let rows: [Row; 5] = [
+        (
+            &[TRAINING_GROUNDS, KNIGHT_OF_THE_EBON_LEGION, ATLA_PALANI],
+            &[
+                ("Training Grounds", 0),
+                ("Knight of the Ebon Legion", 0),
+                ("Swamp", 0),
+                ("Atla Palani, Nest Tender", 0),
+            ],
+            &[
+                (1, 0, mana(0, &[Color::B]), &[2]),
+                (3, 0, mana(1, &[]), &[]),
+            ],
+        ),
+        (
+            &[TRAINING_GROUNDS, HECKLING_FIENDS],
+            &[("Training Grounds", 0), ("Heckling Fiends", 0)],
+            &[(1, 0, mana(0, &[Color::R]), &[])],
+        ),
+        (
+            &[HEARTSTONE, KNIGHT_OF_THE_EBON_LEGION],
+            &[("Heartstone", 1), ("Knight of the Ebon Legion", 0)],
+            &[(1, 0, mana(1, &[Color::B]), &[])],
+        ),
+        (
+            &[TRAINING_GROUNDS, BLOSSOMING_TORTOISE, MISHRAS_FOUNDRY],
+            &[
+                ("Training Grounds", 0),
+                ("Blossoming Tortoise", 0),
+                ("Mishra's Foundry", 0),
+                ("Forest", 0),
+            ],
+            &[(2, 0, mana(1, &[]), &[3]), (2, 0, mana(0, &[]), &[])],
+        ),
+        (
+            &[KNIGHT_OF_THE_EBON_LEGION],
+            &[("Knight of the Ebon Legion", 0)],
+            &[(0, 0, mana(2, &[Color::B]), &[])],
+        ),
+    ];
+    for (records, cards, activations) in rows {
+        let mut b = board(records);
+        for (name, controller) in cards {
+            b = b.permanent_or_hand(name, *controller, *controller, false);
+        }
+        let mut g = game(b);
+        for (id, ability, total, paid) in activations {
+            assert_eq!(&activate(&mut g, *id, *ability), total, "{cards:?}");
+            assert_recoverable((&g).into());
+            if !paid.is_empty() {
+                Driver::pay(&mut g, paid);
+                resolve(&mut g);
+            }
+        }
+    }
+    // CR 605.1a: a mana ability locks as it is activated. Tortoise takes
+    // Cabal Coffers' {2} to {1}; sacrificing the Tortoise to Ashnod's Altar
+    // mid-payment keeps {1}, so one {C} remains beside {B}{B}.
+    let mut g = game(
+        board(&[BLOSSOMING_TORTOISE, CABAL_COFFERS, ASHNODS_ALTAR])
+            .permanent_or_hand("Blossoming Tortoise", 0, 0, false)
+            .permanent_or_hand("Cabal Coffers", 0, 0, false)
+            .permanent_or_hand("Ashnod's Altar", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false),
+    );
+    Driver::request(&mut g, u64::MAX);
+    let coffers = Driver::object(&g, 1);
+    Driver::action(&mut g, Action::ActivateMana { object: coffers });
+    let d = Driver::request(&mut g, u64::MAX);
+    let altar = Driver::object(&g, 2);
+    let source = d
+        .index(&Candidate::Action {
+            action: Action::ActivateMana { object: altar },
+        })
+        .unwrap();
+    Driver::answer(
+        &mut g,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::Activate { source },
+        },
+    );
+    assert_eq!(
+        Driver::request(&mut g, u64::MAX).reason,
+        Reason::SacrificeCost
+    );
+    let tortoise = Driver::object(&g, 0);
+    Driver::pick_object(&mut g, tortoise);
+    Driver::pay(&mut g, &[]);
+    checked(&g);
+    assert_eq!(
+        g.state.rules.players[0].mana,
+        [(Color::B, Quantity::from(2)), (Color::C, Quantity::from(1))].into()
+    );
 }

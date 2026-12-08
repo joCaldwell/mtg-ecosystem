@@ -460,7 +460,7 @@ pub enum Capability {
     StackSpellTargetV1,
     StackAbilityTargetV1,
     CounterStackObjectV1,
-    RetargetSpellV1,
+    RetargetStackObjectV1,
     RegenerationShieldV1,
     ResolvedMoveReplacementV1,
     /// CR 705: a resolving coin flip settled by the match's seeded sampler.

@@ -2114,7 +2114,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.control_player(copier, true)?;
                 self.amount(count)
             }
-            Verb::RetargetSpell { what, .. } => self.stack_operand(what),
+            Verb::RetargetStackObject { what, .. } => self.stack_operand(what),
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
             Verb::Discard {
@@ -3947,14 +3947,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.audit_copy_count(count)
             }
-            Verb::RetargetSpell { what, mode } => {
+            // CR 115.7: a spell's effect changes the targets of a spell or
+            // ability on the stack; "with a single target" names ChangeAll.
+            Verb::RetargetStackObject { what, mode } => {
                 if self.env.context == Context::Spell
                     && matches!(what, Ref::Target { .. })
                     && matches!(
                         self.stack_operand_domain(what)?,
-                        Some(TargetDomain::Stack { classes, target_count, .. })
-                            if classes.as_slice() == [crate::StackTargetClass::Spell]
-                                && target_count == match mode {
+                        Some(TargetDomain::Stack { target_count, .. })
+                            if target_count == match mode {
                                     RetargetMode::ChooseNew => None,
                                     RetargetMode::ChangeAll => Some(1),
                                 }
@@ -3962,7 +3963,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     Ok(())
                 } else {
-                    unaudited("retarget:operand:spell_only")
+                    unaudited("retarget:operand")
                 }
             }
             Verb::ReturnFromLinkedExile
@@ -4572,8 +4573,8 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::Attach { .. } => {
             out.insert(Capability::AttachmentsV1);
         }
-        Verb::RetargetSpell { .. } => {
-            out.insert(Capability::RetargetSpellV1);
+        Verb::RetargetStackObject { .. } => {
+            out.insert(Capability::RetargetStackObjectV1);
         }
         Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }

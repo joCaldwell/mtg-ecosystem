@@ -225,6 +225,16 @@ pub enum StaticRule {
     /// CR 602.5, 101.2: activated abilities of the affected permanents
     /// can't be activated.
     ActivationProhibition(ActivationProhibition<Scope>),
+    /// CR 601.2f, 602.2b, 605.1a: activated abilities of the affected
+    /// permanents (`abilities` says whether mana abilities are in) cost
+    /// `change` less when `activator` activates them. The change joins the
+    /// ability's own changes in its cost lock.
+    ActivationCost {
+        affects: Scope,
+        abilities: ActivationBan,
+        activator: PlayerExpr,
+        change: SpellCostChange,
+    },
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
     /// CR 113.10, 601.2i: matching spells have a cast-trigger ability.
@@ -469,8 +479,9 @@ fn reads_mana_value(spells: &Pred) -> bool {
     })
 }
 
-/// CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
-/// wider ban orders greater, so several prohibitions combine by `max`.
+/// CR 602.5, 605.1a: the activated abilities a prohibition or an activation
+/// cost change reaches. The wider set orders greater, so several
+/// prohibitions combine by `max`.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -484,8 +495,8 @@ pub enum ActivationBan {
 }
 
 impl ActivationBan {
-    /// Whether this ban forbids an ability of the given kind.
-    pub fn forbids(self, mana_ability: bool) -> bool {
+    /// Whether the set holds an ability of the given kind.
+    pub fn covers(self, mana_ability: bool) -> bool {
         self == Self::All || !mana_ability
     }
 }
@@ -750,8 +761,33 @@ pub enum Allowance {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellCostChange {
-    Increase { mana: crate::ManaCost },
-    Reduce { mana: crate::ManaCost },
+    Increase {
+        mana: crate::ManaCost,
+    },
+    Reduce {
+        mana: crate::ManaCost,
+        /// CR 601.2f: "This effect can't reduce the mana in that cost to less
+        /// than one mana." Generic only; admitted on an activation static.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        floor: bool,
+    },
+}
+
+impl SpellCostChange {
+    /// The mana the change adds or removes.
+    pub fn mana_mut(&mut self) -> &mut crate::ManaCost {
+        let (Self::Increase { mana } | Self::Reduce { mana, .. }) = self;
+        mana
+    }
+
+    pub fn mana(&self) -> &crate::ManaCost {
+        let (Self::Increase { mana } | Self::Reduce { mana, .. }) = self;
+        mana
+    }
+
+    fn floored(&self) -> bool {
+        matches!(self, Self::Reduce { floor: true, .. })
+    }
 }
 
 impl StaticEffect {
@@ -884,6 +920,7 @@ impl StaticRule {
             | Self::Block { affects, .. }
             | Self::AttackRestriction { affects, .. }
             | Self::AttackCost { affects, .. }
+            | Self::ActivationCost { affects, .. }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects },
@@ -1362,8 +1399,9 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
 /// condition from its source as a static ability does; a counted change
 /// repeats every symbol it names.
 pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) -> bool {
-    let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) = &change.change;
-    !mana.generic.is_negative()
+    let mana = change.change.mana();
+    !change.change.floored()
+        && !mana.generic.is_negative()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
         && !mana.colored.contains(&Color::C)
         && change
@@ -2424,9 +2462,9 @@ impl crate::StaticAbility {
                         change,
                         multiplier,
                     } => {
-                        let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) =
-                            change;
-                        spell_scope(affects)
+                        let mana = change.mana();
+                        !change.floored()
+                            && spell_scope(affects)
                             && player_is_bound(caster)
                             && !mana.generic.is_negative()
                             && multiplier.as_ref().is_none_or(|m| {
@@ -2562,6 +2600,22 @@ impl crate::StaticAbility {
                     StaticRule::ActivationProhibition(ActivationProhibition {
                         affects, ..
                     }) => on_battlefield && scope_valid(affects, definition, Layer::Ability),
+                    // CR 601.2f, 118.7: a reduction of generic mana; a floor
+                    // keeps one mana of a cost that had any.
+                    StaticRule::ActivationCost {
+                        affects,
+                        activator,
+                        change: SpellCostChange::Reduce { mana, .. },
+                        ..
+                    } => {
+                        on_battlefield
+                            && condition.is_none()
+                            && scope_valid(affects, definition, Layer::Ability)
+                            && player_is_bound(activator)
+                            && mana.colored.is_empty()
+                            && mana.generic > Quantity::zero()
+                    }
+                    StaticRule::ActivationCost { .. } => false,
                     StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
                         on_battlefield && player_is_bound(player) && action.admitted()
                     }

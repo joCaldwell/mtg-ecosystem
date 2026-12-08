@@ -24,7 +24,8 @@ export type Route =
   | { page: "playgroup"; id: number }
   /** An invite link (contract §18.8): public, like a shared deck. */
   | { page: "join"; code: string }
-  | { page: "shared"; slug: string }
+  /** `comments` opens the deck page on its Comments tab (an Inbox comment links there). */
+  | { page: "shared"; slug: string; comments?: boolean }
   | { page: "user"; handle: string }
   | { page: "privacy" | "terms" }
   | { page: "missing" };
@@ -57,13 +58,15 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (deck) return { page: "deck", deckId: Number(deck[1]), review: deck[2] != null, ...(new URLSearchParams(search).get("import") === "1" ? { importing: true } : {}) };
   if (path === "/inbox") {
     const entry = new URLSearchParams(search).get("entry");
-    return { page: "inbox", ...(entry && /^(proposal|edit|invite|mention)-[1-9]\d*$/.test(entry) ? { entry } : {}) };
+    return { page: "inbox", ...(entry && /^(proposal|edit|invite|mention|comment)-[1-9]\d*$/.test(entry) ? { entry } : {}) };
   }
   // Both public paths share decoding and malformed-escape handling.
   const shared = path.match(/^\/([du])\/([^/]+)$/);
   if (shared) {
     const value = segment(shared[2]);
-    if (value != null) return shared[1] === "d" ? { page: "shared", slug: value } : { page: "user", handle: value };
+    if (value != null) return shared[1] === "d"
+      ? { page: "shared", slug: value, ...(new URLSearchParams(search).get("tab") === "comments" ? { comments: true } : {}) }
+      : { page: "user", handle: value };
   }
   const page = path.match(/^\/(decks|browse|playgroups|inbox|memories|activity|settings|moderation|design|privacy|terms)$/)?.[1];
   return { page: (page ?? "missing") as PageName | "privacy" | "terms" | "missing" };
@@ -86,7 +89,7 @@ export function href(route: Route): string {
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "playgroup": return `/playgroups/${route.id}`;
     case "join": return `/join/${route.code}`;
-    case "shared": return `/d/${encodeURIComponent(route.slug)}`;
+    case "shared": return `/d/${encodeURIComponent(route.slug)}${route.comments ? "?tab=comments" : ""}`;
     case "user": return `/u/${encodeURIComponent(route.handle)}`;
     case "missing": return "/";
     default: return `/${route.page}`;

@@ -578,9 +578,10 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
             Frame::TriggerTargets { stack_id, .. } => *stack_id == entry.id,
             _ => false,
         };
+    // An activation locks its cost before its modes; a spell after them.
     let stopped = matches!(frame, Frame::Finished { .. } | Frame::Fault { .. })
         && entry.paid.is_none()
-        && entry.cost_lock.is_none();
+        && (entry.cost_lock.is_none() || !entry.kind.is_spell());
     let announcing = matches!(frame, Frame::ChooseModes { cast } if cast.stack_id == entry.id);
     // A placed trigger's bound selection is still in its placement frame
     // only while that selection's target is chosen.

@@ -112,6 +112,16 @@ impl RulesTxn {
         entry_activated(self, entry)
     }
 
+    #[inline]
+    pub(crate) fn kind_activated(
+        &self,
+        kind: &StackKind,
+        source: CardId,
+        face: CardFace,
+    ) -> Result<&ActivatedAbility, String> {
+        kind_activated(self, kind, source, face)
+    }
+
     /// CR 113.7a, 712.18: an activated or triggered ability on the stack is
     /// the ability of the face it was activated or triggered from, even after
     /// its source transforms; a spell has the characteristics of its object.
@@ -399,19 +409,32 @@ fn entry_activated<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
 ) -> Result<&'txn ActivatedAbility, String> {
-    let StackKind::Activated { ability, .. } = entry.kind else {
+    kind_activated(
+        txn,
+        &entry.kind,
+        entry.source_id()?.card,
+        entry.program_face(),
+    )
+}
+/// CR 113.7a: the activated ability `kind` names, read from the face of
+/// `source` it was activated from, or from its grantor's face.
+fn kind_activated<'txn>(
+    txn: &'txn RulesTxn,
+    kind: &StackKind,
+    source: CardId,
+    face: CardFace,
+) -> Result<&'txn ActivatedAbility, String> {
+    let StackKind::Activated { ability, .. } = kind else {
         return Err("stack item is not an activated ability".into());
     };
-    match ability {
+    match *ability {
         ActivatedAbilityIdentity::Printed { index } => txn
-            .stack_definition(entry)?
+            .face_definition(source, face)?
             .activated
             .get(index as usize)
             .ok_or_else(|| "missing activated ability".into()),
-        // CR 113.7a: read from the grantor's face as it was activated.
         ActivatedAbilityIdentity::Granted { grant } => {
-            let face = entry
-                .kind
+            let face = kind
                 .grantor_face()
                 .ok_or("granted ability without its grantor")?;
             ability_layers::granted_activated(txn.face_definition(grant.grantor.card, face)?, grant)

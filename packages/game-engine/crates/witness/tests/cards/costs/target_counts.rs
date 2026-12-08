@@ -317,7 +317,10 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
     let mut definition = lowered(KIORAS_DISMISSAL);
     definition.characteristics.mana_cost = mana(3, &[U]);
     let (change, multiplier) = spell_cost(&mut definition);
-    *change = SpellCostChange::Reduce { mana: mana(1, &[]) };
+    *change = SpellCostChange::Reduce {
+        mana: mana(1, &[]),
+        floor: false,
+    };
     *multiplier = Some(Amount::SpellTargets { beyond: 0 });
     assert!(definition_tiers(&definition).is_ok());
     let mut g = Game::with_trace(

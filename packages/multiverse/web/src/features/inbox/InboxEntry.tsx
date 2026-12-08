@@ -28,6 +28,11 @@ function parts(entry: Entry) {
     const { mention } = entry;
     return { chip: "Mention", where: mention.playgroup, author: mention.author, title: mention.body, sub: "mentioned you" };
   }
+  if (entry.type === "comment") {
+    const { comment } = entry;
+    return { chip: comment.mention ? "Mention" : "Comment", where: comment.deck, author: comment.author, title: comment.body,
+      sub: comment.mention ? "mentioned you" : "commented on your deck" };
+  }
   const { edit } = entry;
   return {
     chip: edit.kind === "profile" ? "About you edit" : "Brief edit",
