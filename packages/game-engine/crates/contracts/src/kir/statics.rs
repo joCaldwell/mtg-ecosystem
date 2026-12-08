@@ -324,11 +324,11 @@ pub struct SpellAbilityGrant {
 }
 
 /// Whether a spell filter reads only what a spell's reader reads: the
-/// atoms of [`Pred::matches_characteristics`] and a fixed mana value, in
+/// atoms of [`Pred::matches_characteristics`] and a fixed, non-negative mana value, in
 /// any alternative. A granted cast trigger and a stack target share it.
 pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
     spells.0.iter().all(|atom| match atom {
-        Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        Atom::ManaValue { value, .. } => value.as_fixed().is_some_and(|value| !value.is_negative()),
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(cast_spell_filter_admitted)
         }
