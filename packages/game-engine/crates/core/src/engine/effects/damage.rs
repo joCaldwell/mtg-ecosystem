@@ -728,6 +728,7 @@ fn apply_effect_event(
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
+                    | ResolvedEffectKind::UntapSkip { .. }
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)
@@ -762,6 +763,7 @@ fn apply_effect_event(
                 ResolvedEffectKind::RegenerationShield { target }
                 | ResolvedEffectKind::MoveReplacement { target, .. }
                 | ResolvedEffectKind::ActivationProhibition { target, .. }
+                | ResolvedEffectKind::UntapSkip { target, .. }
                 | ResolvedEffectKind::CombatProhibition {
                     affects: CombatProhibitionScope::Target { target },
                     ..

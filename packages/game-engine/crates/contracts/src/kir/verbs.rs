@@ -895,13 +895,19 @@ pub enum InstallableRule {
     /// they gain cascade"; "the next noncreature spell you cast this turn
     /// has cascade").
     SpellRule(SpellRule),
+    /// CR 502.3, 400.7: the permanent `affects` names as the rule is
+    /// installed doesn't untap during its controller's untap step. A `next`
+    /// rule is spent by the first such step to begin (Vorinclex, Voice of
+    /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
+    UntapSkip { affects: Ref, next: bool },
 }
 
 impl InstallableRule {
     /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
     /// admitted with. A player or damage rule lasts until cleanup; an
     /// activation ban lasts until its controller's next turn begins (detain,
-    /// CR 701.35a). The checker, the stored-effect invariant and restore read
+    /// CR 701.35a); an untap skip has its `next` step or an "as long as"
+    /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
@@ -909,6 +915,9 @@ impl InstallableRule {
                 *until == Until::EndOfTurn
             }
             Self::Activation(_) => *until == Until::ControllerNextTurn,
+            // A `next` rule ends at its step or as its permanent leaves.
+            Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,
+            Self::UntapSkip { next: false, .. } => matches!(until, Until::AsLongAs { .. }),
         }
     }
 }

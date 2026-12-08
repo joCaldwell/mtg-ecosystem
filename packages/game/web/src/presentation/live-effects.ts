@@ -80,6 +80,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'regeneration_shield': return mark('shield', 'accent');
     case 'prevent_damage': return mark('shield', 'good');
     case 'activation_prohibition': return mark('lock', 'bad');
+    case 'untap_skip': return mark('lock', 'bad');
     case 'move_replacement': return mark('shift', 'accent');
     case 'additional_land_plays': return mark('plus', 'good');
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
@@ -145,6 +146,8 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'activation_prohibition':
       return { text: effect.abilities === 'all' ? 'Activated abilities can’t be activated' : 'Non-mana activated abilities can’t be activated',
         ...one(effect.target) };
+    case 'untap_skip':
+      return { text: `Doesn’t untap during its controller’s ${effect.next ? 'next ' : ''}untap step`, ...one(effect.target) };
     case 'move_replacement': {
       const text = moveReplacement(effect, source);
       return { text: text ?? fallback('Replacement', source), ...one(effect.target) };
@@ -238,6 +241,8 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
       return at('while', `While ${said ?? 'a condition holds'}`);
     }
     case 'indefinite':
+      // CR 502.3: a `next` untap skip is spent by that step.
+      if (effect.effect === 'untap_skip' && effect.next) return at('until', 'Through its controller’s next untap step');
       return at('ongoing', 'Ongoing');
     default: {
       const unknown: never = d;
@@ -261,7 +266,7 @@ function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']
  * affected set, not necessarily what was announced, so it names none. */
 function recipientOf(effect: VisibleEffect): Target | null {
   switch (effect.effect) {
-    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': return effect.target;
+    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': case 'untap_skip': return effect.target;
     case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
     default: return null;
   }

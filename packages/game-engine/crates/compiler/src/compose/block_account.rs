@@ -950,6 +950,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
                 | E::Become(_)
+                | E::UntapStepSuppression(_)
                 | E::Cant(_)
                 | E::CardType(_)
                 | E::Choice(_)
@@ -2714,10 +2715,13 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         // CR 502.3: "its controller's untap step" is fixed by the typed
-        // untap-step static and names no player of the block.
+        // untap-step static or effect and names no player of the block.
         if (field, word) == ("owner", "each-affected-objects-controller")
             && path.strip_suffix("/step/owner").is_some_and(|effect| {
-                self.tree.nodes(effect).any(|node| {
+                matches!(
+                    self.paths.effect(effect),
+                    Some(ast::Effect::UntapStepSuppression(_))
+                ) || self.tree.nodes(effect).any(|node| {
                     matches!(
                         node,
                         ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepSuppression(_))

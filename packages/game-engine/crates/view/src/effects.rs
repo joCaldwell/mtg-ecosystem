@@ -206,6 +206,14 @@ visible_effects! {
         abilities: mtg_contracts::kir::ActivationBan,
         duration: VisibleDuration,
     },
+    // CR 502.3, 400.7: the incarnation doesn't untap during its
+    // controller's untap step; a `next` skip is spent by the first one.
+    UntapSkip(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        next: bool,
+        duration: VisibleDuration,
+    },
     // CR 614.1a, 400.7: a move of the announced incarnation is redirected.
     MoveReplacement(handle) {
         origin: VisibleEffectSource<O> => nested,

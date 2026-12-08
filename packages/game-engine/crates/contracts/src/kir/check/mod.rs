@@ -2398,6 +2398,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
+                InstallableRule::UntapSkip { affects, .. } => self
+                    .expect(affects, &[RefKind::Object], "untap-skipped permanent")
+                    .map(drop),
                 InstallableRule::SpellRule(rule) => self.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
@@ -4527,7 +4530,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
                 InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                InstallableRule::SpellRule(_) => Capability::RuleStaticsV1,
+                InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
+                    Capability::RuleStaticsV1
+                }
             });
         }
         Verb::InstallReplacement {
