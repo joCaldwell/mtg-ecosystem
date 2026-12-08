@@ -42,10 +42,11 @@ function transport(pages, submit = body => json({ status: 'accepted', command_id
     },
   };
 }
+const untap = pick(2, { reason: 'untap_step', previous: [] }, ['a', 'b'].map(object => ({ candidate: 'object', object })), [slot([1, 0])]);
 test('drains pages before answering, preserves own view across lifecycle pages and never gives one token another ID', async () => {
   const t = transport([
     page(1, view(2, 'private-first-token'), true), page(2, lifecycle('waiting')),
-    page(3, lifecycle('running')), page(4, view(2, 'private-second-token')), page(5, outcome()),
+    page(3, lifecycle('running')), page(4, view(2, 'private-second-token', untap)), page(5, outcome()),
   ]);
   const report = await runFoundationsConsumer(bootstrap(2), { fetch: t.fetch });
   assert.equal(report.status, 'completed');
@@ -55,6 +56,8 @@ test('drains pages before answering, preserves own view across lifecycle pages a
   const [a, b] = t.bodies.map(JSON.parse);
   assert.equal(a.expected_revision, '2'); assert.equal(b.expected_revision, '4');
   assert.equal(a.command.token, 'private-first-token'); assert.equal(b.command.token, 'private-second-token');
+  // A reason the policy does not name answers its pick shape's first `min` allowed entries.
+  assert.deepEqual(b.command.answer, { answer: 'pick', picks: [[1]] });
   assert.equal(a.command_id, '00000000000000020000000000000001');
   assert.equal(b.command_id, '00000000000000020000000000000002');
   assert.deepEqual(t.polls, ['0', '1', '2', '3', '4']);

@@ -1,7 +1,7 @@
 /** A real seat consumer for the finite pass/draw policy; no trusted engine APIs. */
 import {
   GameClient, HttpError, ProtocolError, TransportError, PROTOCOL_VERSION,
-  type CommandEnvelope, type Observation, type Answer,
+  type CommandEnvelope, type Observation, type Answer, type Shape,
   type PublicManifest, type RulesResult,
 } from '../client.ts';
 
@@ -86,6 +86,33 @@ export function parseBootstrap(value: unknown): ConsumerBootstrap {
   };
 }
 
+/**
+ * The answer for a reason a policy does not name: each pick slot takes its first
+ * `min` allowed entries (so an optional choice, such as a CR 103.6 opening-hand
+ * action, is declined). The joint rules (Rust view/src/check.rs `check_picks`)
+ * can reject that pick; then this returns undefined and the caller fails closed.
+ * It never searches for another legal pick, and any non-pick shape is undefined.
+ */
+export function minimumPick(shape: Shape): Answer | undefined {
+  if (shape.shape !== 'pick') return undefined;
+  const picks = shape.slots.map(slot => slot.allowed.slice(0, slot.min));
+  if (picks.some((picked, i) => picked.length < shape.slots[i]!.min)) return undefined;
+  const times = (candidate: number): number => picks.flat().filter(i => i === candidate).length;
+  const legal = shape.rules.every(rule => {
+    switch (rule.rule) {
+      case 'distinct': {
+        const seen = rule.slots.flatMap(slot => picks[slot] ?? []);
+        return rule.slots.every(slot => slot < picks.length) && new Set(seen).size === seen.length;
+      }
+      case 'picked_at_least': return rule.candidates.every(c => times(c) === 0 || times(c) >= rule.count);
+      case 'picked_at_most': return rule.candidates.every(c => times(c) <= rule.count);
+      case 'total': { const n = picks.flat().length; return n >= rule.min && n <= rule.max; }
+      default: return false;
+    }
+  });
+  return legal ? {answer:'pick', picks} : undefined;
+}
+
 /** Only offered handles and counts enter responses. No cast, land or concession policy. */
 export function foundationsPolicy(observation: Observation, viewer: number): Answer | null {
   if (observation.view.viewer !== viewer) throw new ConsumerFailure('foreign_observation');
@@ -93,11 +120,12 @@ export function foundationsPolicy(observation: Observation, viewer: number): Ans
   if (request === null) return null;
   if (request.player !== viewer) throw new ConsumerFailure('foreign_observation');
   const shape = request.shape;
-  if (shape.shape !== 'pick') throw new ConsumerFailure('unexpected_request');
-  // CR 103.6: an opening-hand action is optional; this policy declines it.
-  if (['attackers', 'blockers', 'discard', 'opening_hand_action'].includes(request.reason.reason)) {
-    return {answer:'pick', picks:shape.slots.map(slot => slot.allowed.slice(0,slot.min))};
+  if (!['priority', 'commander_return', 'opening_hand'].includes(request.reason.reason)) {
+    const answer = minimumPick(shape);
+    if (answer === undefined) throw new ConsumerFailure('unexpected_request');
+    return answer;
   }
+  if (shape.shape !== 'pick') throw new ConsumerFailure('unexpected_request');
   const index = request.candidates.findIndex(candidate =>
     (request.reason.reason === 'priority' && candidate.candidate === 'action' && candidate.action.action === 'pass')
     || (candidate.candidate === 'flag' && ((request.reason.reason === 'commander_return' && candidate.flag === 'command_zone')
