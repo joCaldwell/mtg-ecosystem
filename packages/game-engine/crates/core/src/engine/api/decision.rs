@@ -115,7 +115,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 .iter()
                 .map(|c| Candidate::AdditionalCost {
                     id: c.identity.clone(),
-                    mana: c.mana_only().cloned().unwrap_or_else(zero_mana_cost),
+                    mana: c.mana_term().cloned().unwrap_or_else(zero_mana_cost),
                 })
                 .collect();
             let max = candidates.len() as u32;

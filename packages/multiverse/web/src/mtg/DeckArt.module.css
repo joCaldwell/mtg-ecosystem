@@ -11,11 +11,12 @@
 /* A failed or deferred picture takes its credit with it; the frame stays. */
 .crop[data-failed] > *, .crop:not(:has(img)) > .credit { visibility: hidden; }
 
-/* Small, quiet and inside its own crop: bottom-right of the band. */
+/* Small, quiet and inside its own crop: bottom-right of the band, on the
+   same lineless glass as every other control over art. */
 .credit {
   position: absolute; z-index: 1; right: var(--s-3); top: calc(var(--band) - var(--s-2)); transform: translateY(-100%);
-  max-width: calc(100% - var(--s-5)); overflow: hidden; padding: var(--s-1) var(--s-3); border-radius: var(--r-sm);
-  background: var(--art-overlay-text); color: var(--muted); font-size: var(--text-xs); line-height: var(--leading);
+  max-width: calc(100% - var(--s-5)); overflow: hidden; padding: var(--s-1) var(--s-3); border-radius: var(--r-pill);
+  background: var(--glass); backdrop-filter: var(--glass-filter); color: var(--text-soft); font-size: var(--text-xs); line-height: var(--leading);
   text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -34,7 +35,7 @@
   aspect-ratio: var(--art-aspect);
   padding-top: 0;
   border: 1px solid transparent;
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   border-radius: var(--r-lg);
   overflow: hidden;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 18%, transparent), transparent), var(--surface);
@@ -48,7 +49,7 @@
   padding-bottom: var(--s-8);
   background: var(--art-caption-gradient);
 }
-.strip:is(:hover, :focus-within) { box-shadow: 0 0 0 1px var(--art-gallery-line), var(--edge-highlight); }
+.strip:is(:hover, :focus-within) { box-shadow: 0 0 0 1px var(--art-gallery-line); }
 .strip .visual { height: 100%; z-index: auto; }
 .strip .visual::after { content: none; }
 .strip .crop { overflow: hidden; }
@@ -137,7 +138,7 @@
   display: grid;
   min-block-size: var(--art-feature-height, 16rem);
   border: 1px solid transparent;
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   border-radius: var(--r-lg);
   overflow: clip;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 14%, transparent), transparent), var(--surface);

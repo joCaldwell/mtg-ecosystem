@@ -363,6 +363,11 @@ impl Carriers {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 118.9, 601.2b: "you may [cost] rather than pay this spell's
+            // mana cost" prints the caster's choice of the alternative cost.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AlternativeCost(_)) = node {
+                clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
             // CR 103.6b: "You may reveal this card from your opening hand.
             // If you do, ..." prints the action's choice and its "if you do".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Reveal(_)) = node {

@@ -12,7 +12,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--agent-bg);
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
 }
 
 .units {

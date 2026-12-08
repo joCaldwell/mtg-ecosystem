@@ -304,6 +304,19 @@ impl RulesTxn {
 
 fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quantity, String> {
     let mut life = phyrexian_life(&stack.hybrid_colors);
+    // CR 119.4, 601.2b: the life an announced declaration pays.
+    if stack.kind.is_spell()
+        && !txn.is_spell_copy(stack)
+        && let Some(selected) = &stack.selected_additional_costs
+    {
+        for cost in txn.optional_cost_declarations(stack)? {
+            if selected.contains(&cost.identity) {
+                for amount in cost.terms.iter().filter_map(CostTerm::life) {
+                    life.add(amount);
+                }
+            }
+        }
+    }
     if stack.kind.is_spell()
         && stack.uses_printed_graveyard_route()
         && let Some(amount) = txn

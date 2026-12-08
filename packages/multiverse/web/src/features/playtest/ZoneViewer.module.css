@@ -11,7 +11,7 @@
   background: var(--overlay);
   border: 1px solid transparent;
   border-radius: var(--r-lg);
-  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
+  box-shadow: var(--edge), var(--elevation-1);
   overflow: hidden;
 }
 .viewer:focus { outline: none; }

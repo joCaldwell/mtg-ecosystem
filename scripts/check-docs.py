@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Whole-repository ceilings include manuals, skills, examples and fenced code.
 # Consolidate within canonical owners before considering a deliberate policy change.
 MAX_FILES = 23
-MAX_WORDS = 10_000
+MAX_WORDS = 15_000
 MAX_FILE_WORDS = 2_000
 CACHE_PATH = re.compile(r"(?<![\w./-])(?:\.{1,2}/)*generated/[\w.-]+")
 

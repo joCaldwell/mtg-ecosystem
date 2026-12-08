@@ -28,7 +28,7 @@
   --line-strong: rgba(255, 255, 255, 0.11);
   /* Text fields' edge: quiet like the deck search, with the surface fill and
      the placeholder marking the field (Josh found 3:1 borders popped). */
-  --control-line: rgba(255, 255, 255, 0.18);
+  --control-line: rgba(255, 255, 255, 0.12);
   --line-hover: rgba(255, 255, 255, 0.18);
   --scrollbar: #757575; /* 4.6:1 against the black scrollbar track. */
   /* Quiet diagonal texture for cards outside the deck's 100. */
@@ -304,9 +304,8 @@
   --public-wide: 1600px;
   --public-grow: 62.5vw;
   /* Art. Overlays derive from --bg, so a palette change carries them.
-     Showcase and backdrop bands reach --art-overlay-text where content starts; the
-     credit pill uses the same overlay. Over pure white art the pill and the
-     text below a band measure >= 6.97:1; muted credit 7.58:1
+     Showcase and backdrop bands reach --art-overlay-text where content starts.
+     Over pure white art the text below a band measures >= 6.97:1
      (WCAG 2.x sRGB, 94% black over white; DESIGN.md, Art). */
   --art-overlay-top: color-mix(in srgb, var(--bg) 30%, transparent);
   --art-overlay-text: color-mix(in srgb, var(--bg) 94%, transparent);
@@ -341,15 +340,19 @@
     color-mix(in srgb, var(--bg) 74%, transparent) 100%);
   /* Credits are intentionally barely visible at rest (owner direction). */
   --art-gallery-credit-opacity: 0.22;
-  /* Glass: every control that sits on card art. Over pure-white art with no
-     blur, --text measures 6.0:1 on --glass, 4.95:1 with --glass-item-hover
-     on top, and 5.9:1 on --glass-hover. Where backdrop-filter is missing or
-     transparency is reduced, the fill turns near-opaque (--glass-solid). */
-  --glass: rgba(10, 10, 10, 0.66);
-  --glass-hover: rgba(30, 30, 30, 0.74);
+  /* Glass: everything that sits on card art (controls, menus, artist
+     credits). No ring: blur and tint alone set it apart (owner direction,
+     2026-12-08, with more art showing through than before). Over pure-white
+     art with no blur, --text measures 4.1:1 on --glass, 3.5:1 with
+     --glass-item-hover on top, and 4.9:1 on --glass-hover (the credit's
+     --text-soft 3.0:1); real art behind the blur is far darker. Where
+     backdrop-filter is missing or transparency is reduced, the fill turns
+     near-opaque (--glass-solid). */
+  --glass: rgba(10, 10, 10, 0.55);
+  --glass-hover: rgba(30, 30, 30, 0.66);
   --glass-solid: rgba(10, 10, 10, 0.92);
-  --glass-filter: blur(12px) saturate(1.4);
-  --glass-edge: 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 4px 16px rgba(0, 0, 0, 0.35);
+  --glass-filter: blur(14px) saturate(1.4);
+  --glass-edge: 0 4px 16px rgba(0, 0, 0, 0.35);
   --glass-item-hover: rgba(255, 255, 255, 0.08);
   --glass-rule: rgba(255, 255, 255, 0.16);
   /* The gallery's feature caption scrim (not a control). */
@@ -450,14 +453,13 @@
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
   /* Raised surfaces (dialogs, popovers, toasts, deck tiles, secondary
-     buttons) take their edge from a ring and an inset top highlight, not a
+     buttons) take their edge from one hairline ring, not a
      border: a drop shadow is invisible on true black. They keep a 1px
      transparent border, which forced-colours mode paints. The ring alone
      is 1.27:1 on black; a raised surface's lighter fill carries the rest.
      Elevation is for surfaces over art or over other surfaces. */
   --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
-  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);
   --elevation-2: 0 4px 12px rgba(0, 0, 0, 0.6), 0 30px 90px rgba(0, 0, 0, 0.85);
   /* Dialogs and toasts sit a step above --surface's text table:

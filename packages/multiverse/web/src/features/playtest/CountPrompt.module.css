@@ -6,7 +6,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--overlay);
-  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
+  box-shadow: var(--edge), var(--elevation-1);
 }
 .quick { display: flex; gap: var(--s-2); }
 .number {
