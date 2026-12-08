@@ -15,7 +15,8 @@
 // packages/game/web/src/session/qualification.ts asks for.
 //
 // The site composition below is the test-only browser qualification, like the
-// product session fixture; the production composition stays unqualified.
+// product session fixture; production admits only identities qualification.ts
+// lists.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -122,12 +123,15 @@ async function act(page: Page): Promise<boolean> {
     if (taps < 8 && await lit("Activate mana").count()) { taps++; return click(lit("Activate mana")); }
     taps = 0; return click(pay);
   }
+  // A decision: the seat an armed attacker pairs with, else each object the
+  // table lights (an attacker, a blocker, a target; never "Done", which
+  // disarms), then confirm. Space may read "No attacks".
+  const seat = page.locator('button[aria-pressed="false"][aria-label*=": Seat "]');
+  if (picks < 6 && await seat.count()) { picks++; return click(seat); }
+  const offered = page.locator(['Play', 'Cast', 'Activate', 'Pass', 'Turn', 'Done'].reduce((css, verb) => `${css}:not([aria-label^="Choosable: ${verb}"])`, '[role=button][aria-label^="Choosable:"]'));
+  if (picks < 6 && await offered.count()) { picks++; return click(offered); }
   const confirm = page.getByRole("button", { name: "Confirm choice" });
-  if (await confirm.count()) {
-    const offered = page.locator('[role=button][aria-label^="Choosable:"]:not([aria-label^="Choosable: Play"]):not([aria-label^="Choosable: Cast"]):not([aria-label^="Choosable: Activate"])');
-    if (picks < 6 && await offered.count()) { picks++; return click(offered); }
-    if (await confirm.first().isEnabled()) { picks = 0; return click(confirm); }
-  }
+  if (await confirm.count() && await confirm.first().isEnabled()) { picks = 0; return click(confirm); }
   picks = 0;
   const pass = page.locator('button[aria-keyshortcuts="Space"]:not([disabled])');
   if (await pass.count() && await pass.first().isVisible()) return click(pass);
