@@ -498,17 +498,16 @@ fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Result<Frame
     Ok(match domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => Frame::PlayerTargets { cast },
         TargetDomain::Stack { .. } => Frame::StackTargets { cast },
+        // CR 602.2b, 601.2c: a spell or permanent is chosen as a spell's is.
         TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::BattlefieldPermanent
         | TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCard
-        | TargetDomain::OwnGraveyardCreatureCard => Frame::Targets { cast },
+        | TargetDomain::OwnGraveyardCreatureCard
+        | TargetDomain::StackOrBattlefield => Frame::Targets { cast },
         TargetDomain::AnyDamageTarget
         | TargetDomain::PlayerOrPlaneswalker
         | TargetDomain::PlayerGraveyardCards { .. } => Frame::EntityTargets { cast },
-        TargetDomain::StackOrBattlefield => {
-            return Err("mixed target outside spell or trigger".into());
-        }
     })
 }
 fn loyalty_after_cost(
