@@ -14,7 +14,7 @@ function fixture(diagnostic?: GameDiagnosticSink) {
   add(db, id, "id-atraxa", { role: "commander" }); add(db, id, "id-solring");
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const matches = new Set<string>(), ensured: GameRecord[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, outcome: null };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, outcome: null };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
   const adapter: NativeGameAdapter = {
@@ -91,7 +91,7 @@ test("uncertain create is durable and recovers the same key across coordinator r
     assert.equal(f.ensured.every(game => game.id === first.game!.id), true);
   } finally { await successor?.close(); await f.coordinator.close(); f.db.close(); }
 });
-test("native typed completion persists and stops consumers; malformed status fails closed", async () => {
+test("native typed completion persists and stops consumers; human clock expiry interrupts; malformed status fails closed", async () => {
   const f = fixture();
   try {
     const game = (await f.coordinator.launch(OWNER, f.id, f.revision(), key)).game!;
@@ -100,6 +100,16 @@ test("native typed completion persists and stops consumers; malformed status fai
     assert.deepEqual((await f.coordinator.get(OWNER, game.id)).outcome, { kind: "win", winner: 2 });
     assert.ok(f.stops.includes("completed"));
   } finally { await f.coordinator.close(); f.db.close(); }
+  // The native clock stops its seats; that is the human's timeout, not a bot fault.
+  const c = fixture();
+  try {
+    const game = (await c.coordinator.launch(OWNER, c.id, c.revision(), key)).game!;
+    c.setStatus({ human_clock_expired: true, consumers: ["failed", "failed", "failed"] });
+    await c.coordinator.tick();
+    const ended = await c.coordinator.get(OWNER, game.id);
+    assert.deepEqual([ended.state, ended.pause, ended.consumers_stopped], ["interrupted", "human_timeout", true]);
+    assert.deepEqual(c.stops, ["human_timeout"]);
+  } finally { await c.coordinator.close(); c.db.close(); }
   const g = fixture();
   try {
     g.setStatus({ consumers: ["running"] as unknown as NativeGameStatus["consumers"] });

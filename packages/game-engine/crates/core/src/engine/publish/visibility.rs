@@ -136,7 +136,35 @@ pub struct Knowledge {
     decision_key: Option<(u64, u8)>,
     pub(in crate::engine) decision_token: Option<DecisionToken>,
     next_decision: u64,
-    pub history: super::stored_history::StoredHistory,
+    /// Number of distinct permitted views published to this viewer so far.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub history_len: u64,
+    /// Domain-separated rolling SHA-256 chain over the canonical JSON bytes of
+    /// every distinct permitted view published to this viewer, in order.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub history_digest: String,
+    /// Most recently published permitted view for this viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_view: Option<StoredPermittedView>,
+}
+/// Domain separator for the per-viewer rolling SHA-256 view-history chain.
+pub const VIEW_HISTORY_DOMAIN: &[u8] = b"mtg-view-history\0";
+
+/// Advance a viewer's rolling view-history commitment with one canonical
+/// `StoredPermittedView`. `previous` is empty iff `history_len == 0` and a
+/// 64-char lowercase hex SHA-256 digest otherwise; `\0` never appears unescaped
+/// in JSON or hex, so `(previous, canonical_json(view))` is uniquely framed.
+pub fn next_history_digest(previous: &str, view: &StoredPermittedView) -> Result<String, String> {
+    use std::io::{BufWriter, Write};
+    let mut sink = Sha256Sink::new();
+    sink.update(VIEW_HISTORY_DOMAIN);
+    sink.update(previous.as_bytes());
+    sink.update(b"\0");
+    let mut writer = BufWriter::with_capacity(state_digest::HASH_BUFFER_BYTES, &mut sink);
+    view.write_canonical(&mut writer)?;
+    writer.flush().map_err(|e| e.to_string())?;
+    drop(writer);
+    Ok(sink.finalize_hex())
 }
 fn scoped(namespace: &Option<String>, handle: String) -> String {
     namespace.as_ref().map_or_else(
@@ -177,6 +205,40 @@ impl Knowledge {
             || handle.clone(),
             |namespace| format!("{namespace}:{handle}"),
         )
+    }
+    /// Commits a newly projected view when it differs from `last_view`,
+    /// advancing the rolling SHA-256 history chain.
+    pub fn record_view(&mut self, view: StoredPermittedView) -> Result<bool, String> {
+        if self
+            .last_view
+            .as_ref()
+            .is_some_and(|previous| *previous == view)
+        {
+            return Ok(false);
+        }
+        let next_digest = next_history_digest(&self.history_digest, &view)?;
+        self.history_len = self
+            .history_len
+            .checked_add(1)
+            .ok_or("visibility history count limit")?;
+        self.history_digest = next_digest;
+        self.last_view = Some(view);
+        Ok(true)
+    }
+    /// Commits a public view when it differs from `last_view`, reusing equal
+    /// rows from `last_view` before advancing the rolling history chain.
+    #[cfg(any(debug_assertions, test, feature = "testkit"))]
+    pub fn record_public_view(&mut self, view: PermittedView) -> Result<bool, String> {
+        if self
+            .last_view
+            .as_ref()
+            .is_some_and(|previous| previous.matches_public(&view))
+        {
+            return Ok(false);
+        }
+        let mut stored: StoredPermittedView = view.into();
+        stored.reuse_previous(self.last_view.as_ref());
+        self.record_view(stored)
     }
 }
 // Scratch for one publication or one query's Work. Rules are stable while the
@@ -678,8 +740,8 @@ fn disclosed_trigger_object(
         .is_ok_and(|object| txn.visible_to(viewer, object));
     let was_sent = || {
         knowledge
-            .history
-            .last()
+            .last_view
+            .as_ref()
             .is_some_and(|view| view.objects.iter().any(|row| row.handle == *handle))
     };
     // CR 400.7: an alias reserved for a never-disclosed object is
@@ -1895,8 +1957,8 @@ fn stored_view(
     // object, so walking it yields the rows already in view order.
     let mut objects = Vec::with_capacity(visible.len());
     let mut previous = knowledge
-        .history
-        .last()
+        .last_view
+        .as_ref()
         .into_iter()
         .flat_map(|view| view.objects.iter())
         .peekable();
@@ -1953,7 +2015,7 @@ fn stored_view(
         players,
         objects,
         stack,
-        knowledge.history.last(),
+        knowledge.last_view.as_ref(),
     ))
 }
 fn publish_full(
@@ -2157,13 +2219,7 @@ fn publish_full(
         #[cfg(debug_assertions)]
         if reference {
             let view = _txn.permitted_view(viewer, &projection, &effects, &current)?;
-            let history = &mut _txn.state.knowledge.visibility[v as usize].history;
-            if !history
-                .last()
-                .is_some_and(|previous| previous.matches_public(&view))
-            {
-                history.push_public(view);
-            }
+            _txn.state.knowledge.visibility[v as usize].record_public_view(view)?;
             continue;
         }
         #[cfg(not(debug_assertions))]
@@ -2175,10 +2231,7 @@ fn publish_full(
             &current,
             clean_except.filter(|_| reuse_viewer[v as usize]),
         )?;
-        let history = &mut _txn.state.knowledge.visibility[v as usize].history;
-        if history.last().is_none_or(|previous| *previous != view) {
-            history.push(view);
-        }
+        _txn.state.knowledge.visibility[v as usize].record_view(view)?;
     }
     Ok(ProjectionCache {
         layer_epoch,

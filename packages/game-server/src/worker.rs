@@ -1,10 +1,11 @@
 //! Single-owner durable core executor. These records are host-private, not wire
-//! DTOs. A candidate is visible only after its state/idempotency/outbox commit.
+//! DTOs. A candidate is visible only after its state, idempotency and latest-publication commit.
 use crate::codec::exact as strict_read;
 use crate::protocol::{
     CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus, Publication,
     RejectionReason, RulesResult, StreamPage, SubmissionResult, checked_publication,
 };
+use crate::recent::Recent;
 use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
 use crate::store::{
     CommandCommit, CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_RECORD_BYTES,
@@ -27,7 +28,8 @@ const VERSION: u32 = 3;
 const QUANTUM: u64 = 64;
 const QUERY_LIMIT: u64 = 100_000;
 const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
-const INITIAL_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
+/// Each new decision gets this budget; it matches the site's think time.
+const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
@@ -70,6 +72,8 @@ pub struct HostState {
     pub phase: WorkerPhase,
     pub remaining_ns: [u64; 4],
     pub ready: [bool; 4],
+    /// Each seat's last published decision; a different one refills its clock.
+    pub decisions: [Option<String>; 4],
     pub viewer_cursors: [u64; 4],
     pub observation_hashes: [Option<String>; 4],
     pub outstanding: Vec<PendingCommand>,
@@ -78,8 +82,9 @@ impl Default for HostState {
     fn default() -> Self {
         Self {
             phase: WorkerPhase::Running,
-            remaining_ns: [INITIAL_CLOCK_NS; 4],
+            remaining_ns: [DECISION_CLOCK_NS; 4],
             ready: [false; 4],
+            decisions: std::array::from_fn(|_| None),
             viewer_cursors: [0; 4],
             observation_hashes: std::array::from_fn(|_| None),
             outstanding: vec![],
@@ -222,7 +227,7 @@ struct Bootstrap {
     config: MatchConfig,
     checkpoint_sha256: String,
     initial_state_sha256: String,
-    initial_clock_ns: u64,
+    decision_clock_ns: u64,
 }
 
 struct CandidateState {
@@ -259,6 +264,7 @@ pub struct Worker {
     store: MatchStore,
     head: Head,
     host: HostState,
+    recent: Recent,
     last_sample: Option<Instant>,
     halted: bool,
 }
@@ -340,6 +346,18 @@ fn debit(host: &mut HostState, elapsed: u64) {
         };
     }
 }
+/// Whether a committed worker record paused the game because `seat`'s own
+/// clock ran out while it held a decision. Resume cannot refill that clock.
+pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<bool, String> {
+    let record: WorkerRecord = strict_read(&canonical(record)?)?;
+    let host = record.after_host;
+    Ok(host.phase
+        == (WorkerPhase::Paused {
+            reason: PauseReason::ClockExpired,
+        })
+        && host.ready.get(seat) == Some(&true)
+        && host.remaining_ns.get(seat) == Some(&0))
+}
 fn publications(
     game: &Game,
     before: &HostState,
@@ -354,6 +372,11 @@ fn publications(
             let view = observe(game, seat)?;
             let index = usize::from(seat);
             after.ready[index] = view.decision.is_some();
+            let decision = view.decision.as_ref().map(|d| d.id.0.clone());
+            if decision.is_some() && decision != after.decisions[index] {
+                after.remaining_ns[index] = DECISION_CLOCK_NS;
+            }
+            after.decisions[index] = decision;
             let hash = digest(&view)?;
             if before.observation_hashes[index].as_ref() != Some(&hash) {
                 after.observation_hashes[index] = Some(hash);
@@ -403,6 +426,28 @@ fn publications(
         }
     }
     Ok(output)
+}
+/// Cursor-stamped entries for one transition's publications, per seat.
+fn stream_entries(
+    before: &HostState,
+    pubs: &[Vec<Publication>; 4],
+) -> Result<Vec<(usize, crate::protocol::StreamEntry)>, String> {
+    let mut entries = vec![];
+    for (seat, row) in pubs.iter().enumerate() {
+        for (offset, publication) in row.iter().enumerate() {
+            let cursor = before.viewer_cursors[seat]
+                .checked_add(offset as u64 + 1)
+                .ok_or("private cursor exhausted")?;
+            entries.push((
+                seat,
+                crate::protocol::StreamEntry {
+                    cursor: Counter::new(cursor),
+                    publication: publication.clone(),
+                },
+            ));
+        }
+    }
+    Ok(entries)
 }
 fn finish_advance(host: &mut HostState, stop: &AdvanceStop) -> (bool, Option<RulesResult>) {
     match stop {
@@ -487,7 +532,7 @@ impl Worker {
             config,
             checkpoint_sha256: sha256(checkpoint.as_bytes()),
             initial_state_sha256: initial_state_sha256.clone(),
-            initial_clock_ns: INITIAL_CLOCK_NS,
+            decision_clock_ns: DECISION_CLOCK_NS,
         };
         let bootstrap_text = canonical(&bootstrap)?;
         if bootstrap_text.len() > MAX_RECORD_BYTES {
@@ -508,6 +553,7 @@ impl Worker {
             store,
             head,
             host: HostState::default(),
+            recent: Recent::default(),
             last_sample: Some(
                 now.checked_add(busy.elapsed())
                     .ok_or("clock anchor overflow")?,
@@ -537,7 +583,7 @@ impl Worker {
             || bootstrap.rules_sha256 != catalog.rules_sha256
             || bootstrap.commander_policy_sha256
                 != mtg_core::policy_digest(&bootstrap.config.profile)?
-            || bootstrap.initial_clock_ns != INITIAL_CLOCK_NS
+            || bootstrap.decision_clock_ns != DECISION_CLOCK_NS
         {
             return Err("worker bootstrap identity mismatch".into());
         }
@@ -571,6 +617,7 @@ impl Worker {
         let mut cursor = ReplayCursor {
             game,
             host: HostState::default(),
+            recent: Recent::default(),
             expected_head: Head {
                 sequence: 0,
                 boundary: 0,
@@ -621,15 +668,15 @@ impl Worker {
             {
                 return Err("orphan command idempotency rows".into());
             }
-            if !store
-                .stream_page(seat, cursor.host.viewer_cursors[usize::from(seat)], 1)?
-                .entries
-                .is_empty()
+            // The durable resume rows are exactly the replayed latest
+            // publications; replay already proved each one's recorded hash.
+            if store.latest_entries(seat)?
+                != (
+                    cursor.host.viewer_cursors[usize::from(seat)],
+                    cursor.recent.latest(usize::from(seat)),
+                )
             {
-                return Err("orphan private outbox rows".into());
-            }
-            if store.viewer_cursor(seat)? != cursor.host.viewer_cursors[usize::from(seat)] {
-                return Err("private outbox head mismatch".into());
+                return Err("latest private publications differ from replay".into());
             }
         }
         for pending in &cursor.host.outstanding {
@@ -655,6 +702,7 @@ impl Worker {
             store,
             head: cursor.expected_head,
             host: cursor.host,
+            recent: cursor.recent,
             last_sample,
             halted: false,
         })
@@ -677,7 +725,12 @@ impl Worker {
         self.last_sample.unwrap()
     }
     pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<StreamPage, String> {
-        self.store.stream_page(seat, after, limit)
+        let head = *self
+            .host
+            .viewer_cursors
+            .get(usize::from(seat))
+            .ok_or("invalid private page bound")?;
+        self.recent.page(seat, after, head, limit)
     }
     /// Committed writer-side snapshot for offline fixtures and parity tests.
     pub fn resume(&self, seat: u8) -> Result<crate::protocol::SeatResume, String> {
@@ -757,6 +810,7 @@ impl Worker {
         if canonical(&wrapped)?.len() > MAX_RECORD_BYTES {
             return Err("worker record resource bound".into());
         }
+        let entries = stream_entries(&self.host, &pubs)?;
         let transition = Transition {
             expected: self.head.clone(),
             next_boundary: candidate.rule_boundary(),
@@ -768,6 +822,9 @@ impl Worker {
         };
         match self.store.commit(self.store.generation(), transition) {
             Ok(CommitResult::Committed(head)) => {
+                for (seat, entry) in entries {
+                    self.recent.push(seat, entry);
+                }
                 self.game = candidate;
                 self.host = host;
                 self.head = head;
@@ -1089,7 +1146,7 @@ impl Worker {
         now: Instant,
     ) -> Result<ExecutionStatus, String> {
         let busy = Instant::now();
-        let result = self.clock_inner(control, now);
+        let result = self.clock_inner(control, now, false);
         let duration = busy.elapsed();
         if let Some(anchor) = self.last_sample {
             self.last_sample = Some(
@@ -1100,10 +1157,19 @@ impl Worker {
         }
         result
     }
+    /// A planned stop records the waiting time skipped ticks left uncharged;
+    /// only a crash refunds it.
+    pub fn flush_clock(&mut self, now: Instant) -> Result<(), String> {
+        if self.halted || self.host.phase != WorkerPhase::Waiting {
+            return Ok(());
+        }
+        self.clock_inner(ClockControl::Tick, now, true).map(|_| ())
+    }
     fn clock_inner(
         &mut self,
         control: ClockControl,
         now: Instant,
+        flush: bool,
     ) -> Result<ExecutionStatus, String> {
         if self.halted {
             return Err("worker is halted".into());
@@ -1112,6 +1178,15 @@ impl Worker {
         let mut host = self.host.clone();
         debit(&mut host, elapsed);
         apply_control(&mut host, control)?;
+        // A tick that changes no phase writes nothing: its elapsed time stays
+        // uncharged here and the next committed operation records it. A crash
+        // before then never charges that time.
+        if control == ClockControl::Tick
+            && host.phase == self.host.phase
+            && (!flush || host.remaining_ns == self.host.remaining_ns)
+        {
+            return Ok(self.host.phase.execution_status());
+        }
         let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
@@ -1295,6 +1370,7 @@ fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), Stri
 struct ReplayCursor {
     game: Game,
     host: HostState,
+    recent: Recent,
     expected_head: Head,
 }
 impl ReplayCursor {
@@ -1483,26 +1559,6 @@ impl ReplayCursor {
             if hashes != record.publication_hashes[index] {
                 return Err("private publication hash mismatch".into());
             }
-            if !pubs[index].is_empty() {
-                let page = store.stream_page(
-                    seat,
-                    before.viewer_cursors[index],
-                    u32::try_from(pubs[index].len()).map_err(|_| "publication count overflow")?,
-                )?;
-                if page.entries.len() != pubs[index].len() {
-                    return Err("private outbox lost committed publication".into());
-                }
-                for (offset, (actual, expected)) in
-                    page.entries.iter().zip(&pubs[index]).enumerate()
-                {
-                    let cursor = before.viewer_cursors[index]
-                        .checked_add(offset as u64 + 1)
-                        .ok_or("publication cursor overflow")?;
-                    if actual.cursor.get() != cursor || actual.publication != *expected {
-                        return Err("private outbox content/cursor mismatch".into());
-                    }
-                }
-            }
         }
         for update in &execution_updates {
             let expected = crate::protocol::CommandExecution {
@@ -1544,6 +1600,9 @@ impl ReplayCursor {
             expected: durable.head.clone(),
             game: candidate.fork(),
         };
+        for (seat, entry) in stream_entries(&before, &pubs)? {
+            self.recent.push(seat, entry);
+        }
         self.game = candidate;
         self.host = host;
         self.expected_head = durable.head;
@@ -1788,20 +1847,45 @@ mod tests {
         assert!(recovered.submit(seat, conflict, now(&recovered)).is_err());
     }
     #[test]
-    fn clock_debits_only_offered_ready_seat_and_expiry_is_not_a_magic_outcome() {
+    fn clock_debits_only_offered_ready_seat_per_decision_and_expiry_is_not_a_magic_outcome() {
         let (temp, mut worker) = create();
         settle(&mut worker);
+        // Every opening hand spends 10 s; the next decision starts a full budget.
+        for id in 1..=4 {
+            let (seat, input) = keep(&worker, id);
+            worker
+                .flush_clock(now(&worker) + Duration::from_secs(10))
+                .unwrap();
+            assert_eq!(
+                worker.host.remaining_ns[usize::from(seat)],
+                DECISION_CLOCK_NS - 10_000_000_000
+            );
+            worker.submit(seat, input, now(&worker)).unwrap();
+            settle(&mut worker);
+        }
         let (seat, _) = decision(&worker);
         let index = usize::from(seat);
+        assert_eq!(worker.host.remaining_ns[index], DECISION_CLOCK_NS);
         let before_sha = worker.state_sha256().unwrap();
         let before_cursor = worker.host.viewer_cursors;
+        let before_left = worker.host.remaining_ns;
+        let head = worker.head.clone();
+        // A tick that changes no phase writes nothing; the next committed
+        // operation, or a planned stop, records its elapsed time.
         worker
             .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(10))
             .unwrap();
-        for other in 0..4 {
+        assert_eq!(worker.head, head);
+        assert_eq!(worker.host.remaining_ns, before_left);
+        worker
+            .flush_clock(now(&worker) + Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(worker.head.sequence, head.sequence + 1);
+        for (other, (left, before)) in worker.host.remaining_ns.iter().zip(before_left).enumerate()
+        {
             assert_eq!(
-                worker.host.remaining_ns[other],
-                INITIAL_CLOCK_NS - if other == index { 10_000_000_000 } else { 0 }
+                *left,
+                before - if other == index { 10_000_000_000 } else { 0 }
             );
         }
         assert_eq!(worker.host.viewer_cursors, before_cursor);
@@ -1824,6 +1908,12 @@ mod tests {
             }
         ));
         assert_eq!(worker.state_sha256().unwrap(), before_sha);
+        // The lifecycle reads the expired seat from the committed head.
+        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+        let record = crate::store::head_record(&db).unwrap().unwrap();
+        assert!(clock_expired(&record, index).unwrap());
+        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
+        drop(db);
         for seat in 0..4u8 {
             assert!(
                 worker
@@ -1844,6 +1934,50 @@ mod tests {
                 .is_err()
         );
     }
+    #[test]
+    fn events_page_from_memory_and_an_old_cursor_gets_the_latest_publications() {
+        let (temp, mut worker) = create();
+        settle(&mut worker);
+        // Each pause and resume publishes a lifecycle entry to every seat.
+        for _ in 0..40 {
+            worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+            worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        }
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        let head = worker.host.viewer_cursors[0];
+        let (_, stored) = worker.store.latest_entries(0).unwrap();
+        assert!(matches!(
+            stored.as_slice(),
+            [
+                crate::protocol::StreamEntry {
+                    publication: Publication::ViewReplaced { .. },
+                    ..
+                },
+                crate::protocol::StreamEntry {
+                    cursor,
+                    publication: Publication::Lifecycle { .. },
+                },
+            ] if cursor.get() == head
+        ));
+        let pages = |worker: &Worker| {
+            [0, head - 65, head - 64, head - 3]
+                .map(|after| worker.stream_page(0, after, 32).unwrap())
+        };
+        let before = pages(&worker);
+        // Cursors older than the ring skip to the latest publication of each kind.
+        assert_eq!(before[0].entries, stored);
+        assert_eq!(before[1].entries, stored[1..]);
+        assert_eq!(before[2].entries.len(), 32);
+        assert!(before[2].has_more);
+        assert_eq!(before[3].entries.len(), 3);
+        for page in [&before[0], &before[1], &before[3]] {
+            assert_eq!(page.next.get(), head);
+            assert!(!page.has_more);
+        }
+        drop(worker);
+        let worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(pages(&worker), before);
+    }
     fn replay_history_fixture() -> (Temp, Worker, Game, HostState, Head) {
         let (temp, mut worker) = create();
         let initial_game = worker.game.fork();
@@ -1856,9 +1990,6 @@ mod tests {
             settle(&mut worker);
         }
         worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        worker
-            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(3))
-            .unwrap();
         worker.clock(ClockControl::Resume, now(&worker)).unwrap();
         let input = request(&worker, 3, 90, CommandBody::Concede);
         worker.submit(3, input, now(&worker)).unwrap();
@@ -1878,6 +2009,7 @@ mod tests {
             let mut cursor = ReplayCursor {
                 game: initial_game.fork(),
                 host: initial_host.clone(),
+                recent: Recent::default(),
                 expected_head: initial_head.clone(),
             };
             let mut pool = AfterHashPool::new().unwrap();
@@ -2046,7 +2178,7 @@ mod tests {
         for other in 0..4 {
             assert_eq!(
                 worker.host.remaining_ns[other],
-                INITIAL_CLOCK_NS
+                DECISION_CLOCK_NS
                     - if other == usize::from(seat) {
                         7_000_000_000
                     } else {

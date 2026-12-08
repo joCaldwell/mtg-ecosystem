@@ -19,15 +19,25 @@
 }
 
 .trigger .summary {
+  text-box: trim-both cap alphabetic;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.trigger.active {
-  border-color: var(--sel-line);
-  background: var(--sel-bg);
+/* A compact filter with a choice is "on", like a filter chip. */
+.trigger.active,
+.trigger.active:hover:not(:disabled) {
+  border-color: var(--on);
+  background: var(--on);
+  color: var(--on-ink);
+}
+
+/* Its border is already ivory, so focus keeps the outline. */
+.trigger.active:focus-visible {
+  outline: var(--focus-width) solid var(--sel);
+  outline-offset: var(--focus-width);
 }
 
 .selected {
@@ -37,7 +47,7 @@
   padding: var(--s-3);
   border: 1px solid var(--line-strong);
   border-top: 0;
-  border-radius: 0 0 var(--r-md) var(--r-md);
+  border-radius: 0 0 var(--r-xl) var(--r-xl);
   background: var(--surface);
 }
 
@@ -65,4 +75,13 @@
 
 .popover {
   width: min(var(--panel-w), calc(100vw - var(--s-8)));
+}
+
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .trigger.active {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
 }

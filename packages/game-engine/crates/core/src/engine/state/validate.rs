@@ -300,6 +300,30 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("snapshot seating/table invariant".into());
     }
+    for (seat, knowledge) in s.knowledge.visibility.iter().enumerate() {
+        if knowledge.history_len == 0 {
+            if knowledge.last_view.is_some() || !knowledge.history_digest.is_empty() {
+                return Err("snapshot empty visibility history invariant".into());
+            }
+        } else {
+            let Some(last) = &knowledge.last_view else {
+                return Err("snapshot missing last published view".into());
+            };
+            let valid_hex = knowledge.history_digest.len() == 64
+                && knowledge
+                    .history_digest
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            if last.viewer != PlayerId(seat as u8) || !valid_hex {
+                return Err("snapshot visibility history invariant".into());
+            }
+            if knowledge.history_len == 1
+                && visibility::next_history_digest("", last)? != knowledge.history_digest
+            {
+                return Err("snapshot initial visibility history digest mismatch".into());
+            }
+        }
+    }
     for setup in &txn.prepared.config.cards {
         let card = s
             .rules

@@ -135,7 +135,13 @@ fn history_charge(txn: &RulesTxn) -> Result<usize, String> {
             .saturating_add(txn.counter_placement_charge())
             .saturating_add(txn.trigger_payload_charge())
             .saturating_add(txn.state.rules.history.charge()),
-        |n, k| n.saturating_add(k.history.retention_charge()),
+        |n, k| {
+            n.saturating_add(
+                k.last_view
+                    .as_ref()
+                    .map_or(0, |view| view.standalone_retention_charge()),
+            )
+        },
     ))
 }
 fn check_history_capacity(txn: &mut RulesTxn) -> Result<(), RuleError> {

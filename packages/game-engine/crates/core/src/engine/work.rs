@@ -69,8 +69,172 @@ pub struct WorkCache {
     pub projection: Option<visibility::ProjectionIndex>,
     pub last_object: Option<CardId>,
     pub effects: Option<Vec<EffectKey>>,
+    history_replay: Option<Box<HistoryReplay>>,
+}
+/// Replays `Prepared` and `audit.journal` from boundary zero to reconstruct a
+/// viewer's complete `PermittedHistory`, verified against `(history_len,
+/// history_digest, last_view)`. Each Search history unit steps until the next
+/// distinct view appears, so a full Search query is O(game length).
+struct HistoryReplay {
+    viewer: PlayerId,
+    replay: Game,
+    journal: ReplayJournal,
+    target_boundary: u64,
+    decision_index: usize,
+    concession_index: usize,
+    emitted: u64,
+    verified: bool,
+}
+impl HistoryReplay {
+    fn new(txn: &RulesTxn, viewer: PlayerId) -> Self {
+        #[cfg_attr(not(feature = "testkit"), allow(unused_mut))]
+        let mut prepared = txn.prepared.as_ref().clone();
+        // Testkit's SearchWorldWitness attaches a profile match_source to a
+        // Scenario board; replaying that board must preserve its Scenario origin.
+        #[cfg(feature = "testkit")]
+        if prepared.config.mode != Mode::CommanderMatch {
+            prepared.match_source = None;
+        }
+        Self {
+            viewer,
+            replay: Game::with_trace(prepared, TraceMode::Off),
+            journal: txn.replay_journal(),
+            target_boundary: txn.state.rules.rule_steps,
+            decision_index: 0,
+            concession_index: 0,
+            emitted: 0,
+            verified: false,
+        }
+    }
+    fn take_new_view(
+        &mut self,
+    ) -> Result<Option<publish::stored_history::StoredPermittedView>, QueryRejection> {
+        let knowledge = &self.replay.state.knowledge.visibility[self.viewer.0 as usize];
+        if knowledge.history_len == self.emitted {
+            return Ok(None);
+        }
+        if knowledge.history_len != self.emitted + 1 {
+            return Err(QueryRejection::Invariant);
+        }
+        self.emitted = knowledge.history_len;
+        knowledge
+            .last_view
+            .clone()
+            .ok_or(QueryRejection::Invariant)
+            .map(Some)
+    }
+    /// Executes at most one rules step, concession or decision so each call
+    /// invokes `refresh_visibility` at most once (`history_len` grows by <= 1).
+    fn step_one(&mut self) -> Result<bool, QueryRejection> {
+        let decisions_done = self.decision_index;
+        if let Some(input) = self.journal.concessions.get(self.concession_index)
+            && input.after_decisions == decisions_done as u64
+        {
+            if input.boundary > self.target_boundary {
+                return Err(QueryRejection::Invariant);
+            }
+            let current = self.replay.rule_boundary();
+            if current < input.boundary {
+                let _ = self.replay.advance(Budget::new(1));
+                if self.replay.rule_boundary() <= current {
+                    return Err(QueryRejection::Invariant);
+                }
+                return Ok(true);
+            }
+            if current != input.boundary {
+                return Err(QueryRejection::Invariant);
+            }
+            self.replay
+                .concede(input.player)
+                .map_err(|_| QueryRejection::Invariant)?;
+            if self.replay.state.audit.external_inputs.last() != Some(input) {
+                return Err(QueryRejection::Invariant);
+            }
+            self.concession_index += 1;
+            return Ok(true);
+        }
+        if let Some(input) = self.journal.decisions.get(self.decision_index) {
+            // Probe with Budget(0) first so we never execute a rule step AND
+            // submit an input in one call (which could advance history_len by 2).
+            match self.replay.advance(Budget::new(0)) {
+                Advance::AwaitingDecision(request) => {
+                    if request.player != input.player || request.id != input.decision_id {
+                        return Err(QueryRejection::Invariant);
+                    }
+                    self.replay
+                        .respond(input.player, input.decision_id, input.answer.clone())
+                        .map_err(|_| QueryRejection::Invariant)?;
+                    self.decision_index += 1;
+                    return Ok(true);
+                }
+                Advance::Suspended { .. } => {
+                    let current = self.replay.rule_boundary();
+                    if current >= self.target_boundary {
+                        return Err(QueryRejection::Invariant);
+                    }
+                    let _ = self.replay.advance(Budget::new(1));
+                    if self.replay.rule_boundary() <= current {
+                        return Err(QueryRejection::Invariant);
+                    }
+                    return Ok(true);
+                }
+                _ => return Err(QueryRejection::Invariant),
+            }
+        }
+        if self.concession_index != self.journal.concessions.len() {
+            return Err(QueryRejection::Invariant);
+        }
+        let current = self.replay.rule_boundary();
+        if current < self.target_boundary {
+            let _ = self.replay.advance(Budget::new(1));
+            if self.replay.rule_boundary() <= current {
+                return Err(QueryRejection::Invariant);
+            }
+            return Ok(true);
+        }
+        if current != self.target_boundary {
+            return Err(QueryRejection::Invariant);
+        }
+        Ok(false)
+    }
+    fn next_view(
+        &mut self,
+    ) -> Result<publish::stored_history::StoredPermittedView, QueryRejection> {
+        loop {
+            if let Some(view) = self.take_new_view()? {
+                return Ok(view);
+            }
+            if !self.step_one()? {
+                return Err(QueryRejection::Invariant);
+            }
+        }
+    }
+    fn finish_and_verify(&mut self, txn: &RulesTxn) -> Result<(), QueryRejection> {
+        if self.verified {
+            return Ok(());
+        }
+        while self.step_one()? {
+            if self.take_new_view()?.is_some() {
+                return Err(QueryRejection::Invariant);
+            }
+        }
+        let expected = &txn.state.knowledge.visibility[self.viewer.0 as usize];
+        let actual = &self.replay.state.knowledge.visibility[self.viewer.0 as usize];
+        if actual.history_len != expected.history_len
+            || actual.history_digest != expected.history_digest
+            || actual.last_view != expected.last_view
+        {
+            return Err(QueryRejection::Invariant);
+        }
+        self.verified = true;
+        Ok(())
+    }
 }
 impl WorkCache {
+    fn history_replay(&mut self, game: &RulesTxn, viewer: PlayerId) -> &mut HistoryReplay {
+        self.history_replay
+            .get_or_insert_with(|| Box::new(HistoryReplay::new(game, viewer)))
+    }
     fn projection(&mut self, game: &RulesTxn) -> &visibility::ProjectionIndex {
         self.projection
             .get_or_insert_with(|| game.projection_index())
@@ -260,8 +424,8 @@ fn observe_committed(_txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Query
     };
     if _txn.published.is_some()
         && let Some(row) = _txn.state.knowledge.visibility[viewer.0 as usize]
-            .history
-            .last()
+            .last_view
+            .as_ref()
         && budget.remaining
             >= 5 + _txn.state.rules.objects.len() as u64
                 + _txn.state.rules.stack.len() as u64
@@ -345,6 +509,7 @@ fn start_work(txn: &RulesTxn, query: Query) -> Result<Work, QueryRejection> {
     if let Query::Search { sampling_seed, .. } = &query
         && (!matches!(txn.state.rules.frame, Frame::Priority)
             || txn.state.rules.pending.is_some()
+            || txn.sampled_history_origin.is_some()
             || !txn.is_live(viewer)
             || sampling_seed.is_empty()
             || sampling_seed.len() > 128)
@@ -548,10 +713,18 @@ fn query_unit(
                 }
                 return Ok(None);
             }
-            let permitted = &txn.state.knowledge.visibility[viewer.0 as usize].history;
-            if history.len() < permitted.len() {
-                history.push_stored(permitted[history.len()].clone());
+            let expected_len = txn.state.knowledge.visibility[viewer.0 as usize].history_len;
+            if (history.len() as u64) < expected_len {
+                let replay = cache.history_replay(txn, *viewer);
+                let view = replay.next_view()?;
+                history.push_stored(view);
+                if history.len() as u64 == expected_len {
+                    replay.finish_and_verify(txn)?;
+                }
                 return Ok(None);
+            }
+            if expected_len == 0 {
+                cache.history_replay(txn, *viewer).finish_and_verify(txn)?;
             }
             if decks.len() < 4 {
                 let player = PlayerId(decks.len() as u8);
@@ -663,8 +836,7 @@ fn query_work_units(txn: &RulesTxn, query: &Query) -> Result<u64, String> {
                     .visibility
                     .get(viewer.0 as usize)
                     .ok_or("invalid context viewer")?
-                    .history
-                    .len() as u64,
+                    .history_len,
             )
             .and_then(|n| n.checked_add(5))
             .ok_or_else(|| "context work resource limit".into()),

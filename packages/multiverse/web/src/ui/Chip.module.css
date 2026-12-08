@@ -52,22 +52,6 @@
   background: none;
 }
 
-.dashed.agent {
-  border-color: var(--agent-line);
-}
-
-.dashed.warn {
-  border-color: var(--warn-line);
-}
-
-.dashed.add {
-  border-color: var(--add-line);
-}
-
-.dashed.cut {
-  border-color: var(--cut-line);
-}
-
 /* A chip that does something is a tap target under 720 px. */
 @media (max-width: 719px), (pointer: coarse) {
   .interactive {

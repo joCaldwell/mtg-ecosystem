@@ -85,6 +85,15 @@ fn offered(worker: &Worker) -> Observation {
     }
     panic!("no actual offered decision")
 }
+/// Commits clock controls until the head ends a six-record proof batch
+/// (a no-op tick commits nothing).
+fn batch_boundary(worker: &mut Worker) {
+    worker.clock(ClockControl::Pause, Instant::now()).unwrap();
+    while worker.head().sequence % 6 != 5 {
+        worker.clock(ClockControl::Pause, Instant::now()).unwrap();
+    }
+    worker.clock(ClockControl::Resume, Instant::now()).unwrap();
+}
 fn submit(worker: &mut Worker, ordinal: u64, answer: Answer) -> (u8, String) {
     let observation = offered(worker);
     let seat = observation.view.viewer.0;
@@ -166,9 +175,7 @@ fn prefix() -> (Directory, Worker, u8, String) {
         worker.clock(ClockControl::Resume, Instant::now()).unwrap();
         assert_eq!(worker.state_sha256().unwrap(), state);
     }
-    while !worker.head().sequence.is_multiple_of(6) {
-        worker.clock(ClockControl::Tick, Instant::now()).unwrap();
-    }
+    batch_boundary(&mut worker);
     let (seat, id) = submit(
         &mut worker,
         9,
@@ -199,7 +206,7 @@ fn fingerprint(directory: &Path) -> BTreeMap<String, String> {
             "SELECT * FROM execution ORDER BY seat,command_id",
         ),
         ("viewer_heads", "SELECT * FROM viewer_heads ORDER BY seat"),
-        ("outbox", "SELECT * FROM outbox ORDER BY seat,cursor"),
+        ("latest", "SELECT * FROM latest ORDER BY seat,kind"),
         (
             "metadata",
             "SELECT * FROM metadata WHERE key!='generation' ORDER BY key",
@@ -281,9 +288,7 @@ fn full_and_partial_batches_restore_pending_input_and_exact_private_streams() {
             .status,
         CommandExecutionStatus::ConsumedByRules
     );
-    while !recovered.head().sequence.is_multiple_of(6) {
-        recovered.clock(ClockControl::Tick, Instant::now()).unwrap();
-    }
+    batch_boundary(&mut recovered);
     let head = recovered.head().clone();
     let host = recovered.host_state().clone();
     let state = recovered.state_sha256().unwrap();

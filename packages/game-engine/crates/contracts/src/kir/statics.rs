@@ -239,7 +239,7 @@ pub enum PlayerAction {
     WinGame,
     /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
     /// matches, by any permission; an empty filter is every spell. The
-    /// filter reads only what [`restriction_filter_matches`] reads.
+    /// filter reads only what [`Pred::matches_characteristics`] reads.
     Cast { spells: Pred },
     /// CR 602.5, 101.2: the player can't begin to activate an activated
     /// ability `abilities` covers (a mana ability is one, CR 605.1a).
@@ -248,7 +248,7 @@ pub enum PlayerAction {
     /// "can't activate abilities that aren't mana abilities"). `Some`
     /// describes the source by type with no zone, so it means a permanent
     /// on the battlefield (CR 109.2) whose current characteristics
-    /// [`restriction_filter_matches`] admits (Grand Abolisher: "abilities of
+    /// [`Pred::matches_characteristics`] admits (Grand Abolisher: "abilities of
     /// artifacts, creatures, or enchantments"). Triggered abilities and
     /// special actions are not activated (CR 603.2, 116.1).
     Activate {
@@ -257,77 +257,30 @@ pub enum PlayerAction {
     },
 }
 
-/// CR 601.3, 601.3e, 708.4, 109.2: whether a player rule's filter admits
-/// an object: for a cast, the characteristics of the proposal's chosen face
-/// (the half, face or Adventure) or its face-down characteristics; for an
-/// activation, the source permanent's current characteristics as the player
-/// begins to activate. `None` for an atom the filter may not read.
-///
-/// (D) The filter reads only values fixed once the face is chosen (CR
-/// 601.2a), so the cast is offered, begun and refused on one reading and
-/// no later proposal choice (X, a mode, a cost) changes it. Two cast
-/// choices would change these values and both are refused today: bestow
-/// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
-/// colour, CR 718.3b). Admitting either, or a characteristic change that
-/// reaches a spell off the battlefield (CR 601.3e), first moves the read
-/// after that choice (CR 601.3a, 601.2e). A split spell is its cast half
-/// (CR 709.3b); fuse, whose spell has both halves' characteristics (CR
-/// 702.102b), is rejected when the card compiles, and admitting it reads
-/// the combined halves here.
-pub fn restriction_filter_matches(spells: &Pred, spell: &crate::Characteristics) -> Option<bool> {
-    spells.0.iter().try_fold(true, |all, atom| {
-        let matched = match atom {
-            Atom::Type { kind } => spell.has_type(*kind),
-            Atom::NotType { kind } => !spell.has_type(*kind),
-            Atom::AnyType { kinds } => kinds.iter().any(|k| spell.has_type(*k)),
-            Atom::Subtype { subtype } => spell.has_subtype(subtype),
-            Atom::NotSubtype { subtype } => !spell.has_subtype(subtype),
-            Atom::Color { color } => spell.colors.contains(color),
-            Atom::NotColor { color } => !spell.colors.contains(color),
-            Atom::Legendary => spell.legendary,
-            Atom::NotLegendary => !spell.legendary,
-            Atom::Basic => spell.basic,
-            Atom::NotBasic => !spell.basic,
-            Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
-                alternatives.iter().try_fold(false, |any, alternative| {
-                    Some(restriction_filter_matches(alternative, spell)? || any)
-                })?
-            }
-            _ => return None,
-        };
-        Some(all && matched)
-    })
-}
-
-/// Whether [`restriction_filter_matches`] reads every atom of `spells`: the same
-/// arms, kept beside it.
-pub fn restriction_filter_admitted(spells: &Pred) -> bool {
-    spells.0.iter().all(|atom| match atom {
-        Atom::Type { .. }
-        | Atom::NotType { .. }
-        | Atom::AnyType { .. }
-        | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
-        | Atom::Color { .. }
-        | Atom::NotColor { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic => true,
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(restriction_filter_admitted)
-        }
-        _ => false,
-    })
-}
-
+// CR 601.3, 601.3e, 708.4, 109.2: a player rule's filter is read by
+// [`Pred::matches_characteristics`]: for a cast, the characteristics of
+// the proposal's chosen face (the half, face or Adventure) or its face-down characteristics; for an
+// activation, the source permanent's current characteristics as the player
+// begins to activate.
+//
+// (D) The filter reads only values fixed once the face is chosen (CR
+// 601.2a), so the cast is offered, begun and refused on one reading and
+// no later proposal choice (X, a mode, a cost) changes it. Two cast
+// choices would change these values and both are refused today: bestow
+// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
+// colour, CR 718.3b). Admitting either, or a characteristic change that
+// reaches a spell off the battlefield (CR 601.3e), first moves the read
+// after that choice (CR 601.3a, 601.2e). A split spell is its cast half
+// (CR 709.3b); fuse, whose spell has both halves' characteristics (CR
+// 702.102b), is rejected when the card compiles, and admitting it reads
+// the combined halves here.
 impl PlayerAction {
     /// Whether every operand of the action is one its reader reads.
     pub fn admitted(&self) -> bool {
         match self {
-            Self::Cast { spells } => restriction_filter_admitted(spells),
+            Self::Cast { spells } => spells.characteristics_only(),
             Self::Activate { sources, .. } => {
-                sources.as_ref().is_none_or(restriction_filter_admitted)
+                sources.as_ref().is_none_or(Pred::characteristics_only)
             }
             Self::GainLife | Self::LoseLife | Self::LoseGame | Self::WinGame => true,
         }
@@ -353,7 +306,7 @@ pub struct PlayerRestriction {
 ///
 /// (D) `spells` reads the spell's characteristics as it became cast, and
 /// its mana value with the announced X (CR 202.3e), so it admits only
-/// [`spell_grant_filter_admitted`] atoms. (D) `nth` counts the turn's
+/// [`cast_spell_filter_admitted`] atoms. (D) `nth` counts the turn's
 /// casts by zone alone, so it stands only with an empty `spells`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -370,16 +323,16 @@ pub struct SpellAbilityGrant {
     pub ability: crate::TriggeredAbility,
 }
 
-/// Whether a granted cast trigger's spell filter reads only what a cast
-/// spell's reader reads: the face-fixed atoms of [`restriction_filter_matches`]
-/// and a fixed mana value.
-pub fn spell_grant_filter_admitted(spells: &Pred) -> bool {
+/// Whether a spell filter reads only what a spell's reader reads: the
+/// atoms of [`Pred::matches_characteristics`] and a fixed, non-negative
+/// mana value, in any alternative. A granted cast trigger and a stack target share it.
+pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
     spells.0.iter().all(|atom| match atom {
-        Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        Atom::ManaValue { value, .. } => value.as_fixed().is_some_and(|value| !value.is_negative()),
         Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(spell_grant_filter_admitted)
+            !alternatives.is_empty() && alternatives.iter().all(cast_spell_filter_admitted)
         }
-        atom => restriction_filter_admitted(&Pred(vec![atom.clone()])),
+        atom => atom.is_characteristic(),
     })
 }
 
@@ -397,7 +350,7 @@ impl SpellAbilityGrant {
     /// installed arm share it; each checks its own caster.
     pub fn grant_admitted(&self) -> bool {
         let a = &self.ability;
-        spell_grant_filter_admitted(&self.spells)
+        cast_spell_filter_admitted(&self.spells)
             && !matches!(self.from, Some(HistoryZone::Any | HistoryZone::Battlefield))
             && self
                 .nth
