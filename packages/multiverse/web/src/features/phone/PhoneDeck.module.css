@@ -79,12 +79,12 @@
   border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--button-bg);
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   color: var(--text);
   font-weight: var(--weight-button);
   text-decoration: none;
 }
-.readDeck:hover, .reviewInbox:hover { background: var(--button-bg-hover); box-shadow: var(--edge-hover), var(--edge-highlight); }
+.readDeck:hover, .reviewInbox:hover { background: var(--button-bg-hover); box-shadow: var(--edge-hover); }
 .readDeck { width: 100%; }
 .proposals { scroll-margin-top: calc(var(--phone-bar-h) + var(--deck-scroll-heading-h)); }
 .reviewInbox { color: var(--agent); font-size: var(--text-sm); white-space: nowrap; }

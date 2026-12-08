@@ -18,7 +18,7 @@
   margin: 0;
   border-radius: var(--r-sm);
   background: var(--raised);
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   cursor: inherit;
   transition: background var(--base), box-shadow var(--base);
 }
@@ -34,7 +34,7 @@
 }
 
 .checkbox:hover .input:not(:checked) {
-  box-shadow: var(--edge-hover), var(--edge-highlight);
+  box-shadow: var(--edge-hover);
 }
 
 .input:checked {
