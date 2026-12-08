@@ -70,6 +70,7 @@ mod per_player;
 mod per_player_amounts;
 mod permanent_copies;
 mod permanents_mana;
+mod phase_out;
 mod planeswalker;
 mod player_condition_bindings;
 mod player_counts;

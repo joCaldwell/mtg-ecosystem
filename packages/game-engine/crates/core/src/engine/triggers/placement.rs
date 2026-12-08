@@ -491,6 +491,18 @@ fn begin_trigger_placement(
             order: vec![],
         },
     };
+    // CR 117.5, 800.4a: an input accepted for the resumed decision before a
+    // departure's stabilization (a pass, say) is stale once triggers are put
+    // on the stack first; its player decides again afterwards.
+    if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|p| txn.validate_pending(p).is_err())
+    {
+        txn.rules_mut().pending = None;
+    }
     Ok(true)
 }
 

@@ -90,7 +90,8 @@ impl Walk<'_, '_> {
                 ..
             } => self.audit_evaluated_tokens(controller, count, token),
             Evaluated::Move { what, to } => self.audit_move(what, to),
-            Evaluated::TapStatus { what, .. } => {
+            // CR 702.26b: the same battlefield permanent operands as a tap.
+            Evaluated::TapStatus { what, .. } | Evaluated::PhaseOut { what } => {
                 self.check_tap_status(what)?;
                 Ok(Tiers::EXECUTES)
             }

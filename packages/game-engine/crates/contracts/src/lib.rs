@@ -366,6 +366,8 @@ pub enum Capability {
     SplitV1,
     /// CR 701.27a,f: an ability of a permanent transforms that permanent.
     TransformSourceV1,
+    /// CR 702.26: a resolving instruction phases permanents out.
+    PhaseOutV1,
 
     BasicLandManaV1,
     LandPlayV1,

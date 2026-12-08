@@ -11,7 +11,7 @@ pub use board::*;
 mod driver;
 use crate::engine::{
     keywords::KeywordSource, object_facts::DerivedObject, payments::AnnouncementPayment,
-    phasing::PhaseSelection, stored_history::StoredPermittedView,
+    stored_history::StoredPermittedView,
 };
 pub use crate::{build_id, formats, query};
 pub use driver::{
@@ -416,7 +416,7 @@ pub trait GameTestkit {
         &mut self,
         previous_owner: PlayerId,
     ) -> Result<Vec<ObjectId>, String>;
-    fn phase_out_permanents(&mut self, selection: PhaseSelection) -> Result<EventFacts, String>;
+    fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String>;
     fn player_entity(
         &self,
         viewer: PlayerId,
@@ -1082,8 +1082,8 @@ impl GameTestkit for Game {
     ) -> Result<Vec<ObjectId>, String> {
         RulesTxn::phase_in_for_next_untap(self, previous_owner)
     }
-    fn phase_out_permanents(&mut self, selection: PhaseSelection) -> Result<EventFacts, String> {
-        RulesTxn::phase_out_permanents(self, selection)
+    fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String> {
+        RulesTxn::phase_out_permanents(self, objects)
     }
     fn player_entity(
         &self,

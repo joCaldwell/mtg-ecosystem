@@ -31,6 +31,7 @@ mod life;
 pub(crate) mod look;
 mod mill;
 mod move_zone;
+mod phasing;
 mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
@@ -1473,6 +1474,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             }
             ast::EffectVariant25Effect::Convert => Err(unlowered(s)),
         },
+        // CR 610.4: "phases out until ..." and phasing in stay refused.
+        E::Variant37(e) => match e.effect {
+            ast::EffectVariant37Effect::PhaseOut => {
+                reads_only(s, &["what"])?;
+                phasing::phase_out(cx, &e.what)
+            }
+            ast::EffectVariant37Effect::PhaseIn => Err(unlowered(s)),
+        },
         E::Destroy(e) => {
             reads_only(s, &["what", "optional", "regenerationForbidden"])?;
             destroy::lower(
@@ -1708,7 +1717,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::SetDayNight(_)
         | E::Attach(_)
         | E::Unattach(_)
-        | E::Variant37(_)
         | E::SelfReplacement(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)

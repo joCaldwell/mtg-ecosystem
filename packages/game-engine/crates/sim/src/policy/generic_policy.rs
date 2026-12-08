@@ -903,7 +903,7 @@ impl Strategy<'_> {
             r.player != v.viewer && v.live_turn_order.contains(&r.player) && r.life <= amount
         }) || v.objects.iter().any(|t| {
             t.controller != v.viewer
-                && t.zone == Zone::Battlefield
+                && super::in_play(t)
                 && self.targetable(v, t)
                 && self.value(t) > self.value(o)
                 && t.characteristics
@@ -1127,7 +1127,7 @@ impl Strategy<'_> {
                     // "Sacrifices all": every matching permanent goes.
                     if count.is_none() {
                         for o in &v.objects {
-                            if o.zone == Zone::Battlefield
+                            if super::in_play(o)
                                 && v.live_turn_order.contains(&o.controller)
                                 && query::matches_battlefield_pred(
                                     &query::in_view(v, o),
@@ -1270,7 +1270,7 @@ impl Strategy<'_> {
         let upper = v
             .objects
             .iter()
-            .filter(|o| o.zone == Zone::Battlefield && o.controller == v.viewer && !o.tapped)
+            .filter(|o| super::in_play(o) && o.controller == v.viewer && !o.tapped)
             .map(|o| {
                 definition(self.catalog, &o.oracle_id)
                     .ok()
@@ -2028,7 +2028,7 @@ impl Strategy<'_> {
     ) -> Option<Action<Viewer>> {
         let a = &d.activated[ability];
         let in_zone = match a.functioning_zone {
-            FunctioningZone::Battlefield => o.zone == Zone::Battlefield && !o.phased_out,
+            FunctioningZone::Battlefield => super::in_play(o),
             FunctioningZone::Hand => o.zone == (Zone::Hand { owner: v.viewer }),
             FunctioningZone::Graveyard => o.zone == (Zone::Graveyard { owner: v.viewer }),
             _ => false,
