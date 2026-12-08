@@ -107,6 +107,7 @@ export function minimumPick(shape: Shape): Answer | undefined {
       case 'picked_at_least': return rule.candidates.every(c => times(c) === 0 || times(c) >= rule.count);
       case 'picked_at_most': return rule.candidates.every(c => times(c) <= rule.count);
       case 'total': { const n = picks.flat().length; return n >= rule.min && n <= rule.max; }
+      case 'filled': { const n = rule.slots.filter(slot => (picks[slot]?.length ?? 0) > 0).length; return n >= rule.min && n <= rule.max; }
       default: return false;
     }
   });

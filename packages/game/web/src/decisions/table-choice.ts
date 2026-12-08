@@ -203,8 +203,8 @@ function lists(shape: PickShape, draft: TableDraft): (readonly number[])[] {
 }
 
 /** Whether adding the option keeps within its slot's room and repeat policy
- * and core's joint rules. A minimum (`picked_at_least`, slot or total min)
- * never blocks adding; confirming checks it. */
+ * and core's joint rules. A minimum (`picked_at_least`, slot, total or filled
+ * min) never blocks adding; confirming checks it. */
 export function admitsTablePick(request: Decision, draft: TableDraft, option: Pick<TableOption, 'index' | 'slot'>): boolean {
   const shape = tableShape(request);
   if (!shape) return false;
@@ -218,6 +218,11 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
     if (rule.rule === 'distinct') return !rule.slots.includes(option.slot) || !rule.slots.some((i) => all[i]?.includes(option.index));
     if (rule.rule === 'picked_at_most') return !rule.candidates.includes(option.index) || flat.filter((i) => i === option.index).length < rule.count;
     if (rule.rule === 'total') return flat.length < rule.max;
+    if (rule.rule === 'filled') {
+      // A slot listed n times counts n times once it holds a pick.
+      const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
+      return at.length > 0 || filled + rule.slots.filter((i) => i === option.slot).length <= rule.max;
+    }
     return true;
   });
 }
