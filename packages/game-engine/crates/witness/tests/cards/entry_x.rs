@@ -318,7 +318,7 @@ fn each_x_symbol_counts_the_announced_x() {
     choose_x(&mut game, 2);
     let d = Driver::request(&mut game, u64::MAX);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let forests = vec![Driver::object(&game, 11), Driver::object(&game, 12)];
+    let forests = [Driver::object(&game, 11), Driver::object(&game, 12)];
     let picks = forests
         .iter()
         .map(|object| d.index(&Candidate::Object { object: *object }).unwrap())

@@ -22,7 +22,7 @@ impl RulesTxn {
     /// CR 202.3e: the mana value of `object`, whose characteristics are `c`.
     #[inline]
     pub(crate) fn mana_value_of(&self, object: ObjectId, c: &Characteristics) -> Quantity {
-        c.stack_mana_value(self.spell_x_on_stack(object))
+        mana_value_of(self, object, c)
     }
 
     // Before X is bound, the shared legality check evaluates all the
@@ -52,6 +52,10 @@ impl RulesTxn {
     ) -> Result<(), String> {
         destroy_board_objects(self, frame, objects, block)
     }
+}
+
+fn mana_value_of(txn: &RulesTxn, object: ObjectId, c: &Characteristics) -> Quantity {
+    c.stack_mana_value(txn.spell_x_on_stack(object))
 }
 
 fn stack_mana_value(txn: &RulesTxn, entry: &StackInstance) -> Result<Quantity, String> {
