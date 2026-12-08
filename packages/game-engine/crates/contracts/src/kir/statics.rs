@@ -1799,26 +1799,25 @@ fn creature_scope(scope: &Scope, kind: CardKind) -> bool {
 /// own admission rows.
 /// CR 113.10a, 602.1, 613.1f: the admitted quoted activated abilities. Each
 /// recipient activates its own copy from the battlefield; the holder pays
-/// its costs and is the ability's source (CR 113.7, 602.2). Once activated
-/// the ability exists independently of the grant (CR 113.7a), so only the
-/// activation itself needs a stable grant: no condition, and a recipient
-/// filter that tapping cannot change. A restriction keyed by use rows,
-/// a cost change, X, hybrid symbols, modes and chosen or counter costs need
-/// their own admission rows.
-pub fn granted_activated_supported(
-    affects: &Scope,
-    condition: Option<&Cond>,
-    a: &crate::ActivatedAbility,
-) -> bool {
+/// its costs and is the ability's source (CR 113.7, 602.2). The grant is
+/// read once, as the activation is announced (CR 602.2a); from then on the
+/// ability on the stack is independent of the grant (CR 113.7a), so a
+/// condition that stops holding while costs are paid changes nothing, and
+/// only a recipient filter that tapping could change is refused. A chosen
+/// tap cost (crew, CR 702.122a) is paid from the stack entry. A restriction
+/// keyed by use rows, a cost change, X, hybrid symbols, modes and other
+/// chosen or counter costs need their own admission rows.
+pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility) -> bool {
     affects.filter().is_none_or(|filter| !untap_status(&filter))
-        && condition.is_none()
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.restriction.is_none()
         && a.cost_changes.is_empty()
         && !a.x_mana_cost
         && a.hybrid_mana.is_empty()
         && a.modal.is_none()
-        && a.cost.chosen().is_none()
+        && a.cost
+            .chosen()
+            .is_none_or(|c| c.action == crate::ChosenCostAction::Tap)
         && a.cost.removed_counters().is_none()
         && !a
             .cost
@@ -2198,7 +2197,7 @@ impl crate::StaticAbility {
                         } => granted_mana_supported(affects, condition.as_ref(), ability),
                         Change::GrantAbility {
                             ability: GrantedAbility::Activated(ability),
-                        } => granted_activated_supported(affects, condition.as_ref(), ability),
+                        } => granted_activated_supported(affects, ability),
                         Change::GrantAbility {
                             ability: GrantedAbility::Triggered(ability),
                         } => granted_triggered_supported(condition.as_ref(), ability),

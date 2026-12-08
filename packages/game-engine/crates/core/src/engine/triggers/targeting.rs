@@ -200,9 +200,11 @@ pub(in crate::engine) fn publish_updated_targets(
     txn: &mut RulesTxn,
     id: TargetOccurrenceId,
     actor: PlayerId,
+    is_spell: bool,
     newly_targeted: BTreeSet<ObjectId>,
 ) -> Result<(), String> {
-    let drafts = collect_target_drafts(txn, actor, true, newly_targeted)?;
+    // CR 702.21a: the changed spell or ability's own kind and controller.
+    let drafts = collect_target_drafts(txn, actor, is_spell, newly_targeted)?;
     publish_target_drafts(txn, id, drafts)
 }
 

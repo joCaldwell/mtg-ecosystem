@@ -10,7 +10,8 @@ import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, E
 import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
-import { Avatar, DeckTile, PostBody } from "./parts.tsx";
+import { DeckTile } from "./parts.tsx";
+import { Avatar, PostBody } from "./post.tsx";
 import styles from "./Playgroups.module.css";
 
 const POST_LENGTH = 1000;

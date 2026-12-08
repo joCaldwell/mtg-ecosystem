@@ -14,7 +14,9 @@ import { lintProse, requireCardById } from "../cards.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { type LogCardInput, decisionReason, writeLog } from "./log.ts";
 import { type Change, applyChanges } from "./membership.ts";
-import { copyLimit, findDeckCard, requireDeck, requireEditableDeck, requireRevision, listSlots, validateSlotAssignments } from "./service.ts";
+import { copyLimit, findDeckCard, requireDeck, requireEditableDeck, requireRevision, requireViewableDeck, listSlots, validateSlotAssignments } from "./service.ts";
+import { requireWritable, spendAction } from "../safety.ts";
+import { requireSuggester } from "../playgroups.ts";
 
 export interface ProposalItemInput {
   action: "add" | "cut";
@@ -41,95 +43,149 @@ export function createProposal(
   return withActivity(db, actor, "createProposal", () => {
     requireEditableDeck(db, actor, deckId);
     requireRevision(db, actor, deckId, input.expected_revision);
-    const items = input.items ?? [];
-    if (!items.length) throw new ServiceError("A proposal needs at least one item");
-
-    const seen = new Set<string>();
-    for (const item of items) {
-      const card = requireCardById(db, item.oracle_id);
-      if (item.action !== "add" && item.action !== "cut")
-        throw new ServiceError(`An item's action is 'add' or 'cut' (got '${item.action}')`);
-      if (!item.reason?.trim())
-        throw new ServiceError(`The ${item.action} of ${card.name} needs a reason`);
-      lintProse(db, item.reason);
-
-      const key = `${item.action}:${item.oracle_id}`;
-      if (seen.has(key))
-        throw new ServiceError(`${card.name} appears twice as '${item.action}' in this proposal`);
-      seen.add(key);
-
-      const row = findDeckCard(db, actor, deckId, item.oracle_id);
-      const inDeck = !!row && !row.maybe;
-      if (item.action === "cut" && !inDeck)
-        throw new ServiceError(`${card.name} is not in the deck, so it cannot be proposed as a cut`);
-      if (item.action === "add" && inDeck && row!.quantity >= copyLimit(card))
-        throw new ServiceError(
-          `${card.name} is already in the deck, and a Commander deck holds one copy of it`,
-        );
-      if (item.to_maybe) {
-        if (item.action !== "cut")
-          throw new ServiceError(
-            `Only a cut can move a card to the maybe list; to shortlist ${card.name} without adding it, use the maybe list directly`,
-          );
-        // The maybe list holds a card once, so parking takes every copy out.
-        if (row!.quantity > 1)
-          throw new ServiceError(
-            `${card.name} has ${row!.quantity} copies in the deck, and moving it to the maybe list would take all of them out. ` +
-              `Propose the cut without to_maybe.`,
-          );
-      }
-      if (item.slot_id != null) {
-        if (item.action !== "add")
-          throw new ServiceError("Only an add can name a slot; a cut leaves the card's slot as it is");
-        if (!db.prepare("SELECT 1 FROM slots WHERE id = ? AND deck_id = ?").get(item.slot_id, deckId))
-          throw new ServiceError(`Slot ${item.slot_id} not found in deck ${deckId}`, 404);
-      }
-      if (item.secondary_slot_ids !== undefined && item.action !== "add")
-        throw new ServiceError("Only an add can name secondary slots; a cut keeps the card's purposes");
-      if (item.action === "add") {
-        const primary = item.slot_id ?? (row?.maybe ? row.slot_id : null);
-        validateSlotAssignments(db, actor, deckId, primary, item.secondary_slot_ids !== undefined ? item.secondary_slot_ids : (row?.maybe ? row.secondary_slot_ids.filter(id => id !== primary) : []));
-      }
-
-      const pending = db
-        .prepare(
-          `SELECT p.id FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
-           WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`,
-        )
-        .get(deckId, item.oracle_id, item.action) as { id: number } | undefined;
-      if (pending)
-        throw new ServiceError(
-          `Proposal #${pending.id} already has a pending ${item.action} of ${card.name}. ` +
-            `Wait for the owner's decision on it.`,
-        );
-    }
-    if (input.summary) lintProse(db, input.summary);
-
-    return withTransaction(db, () => {
-      const r = db
-        .prepare("INSERT INTO proposals (deck_id, summary, author, base_revision, author_user_id, author_via, author_label, author_token_id, author_oauth_client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(deckId, (input.summary ?? "").trim(), authorOf(actor), requireDeck(db, actor, deckId).revision, actor.user_id, actor.via, actor.label, actor.token_id ?? null, actor.oauth_client_id ?? null);
-      const proposalId = Number(r.lastInsertRowid);
-      const ins = db.prepare(
-        `INSERT INTO proposal_items (proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json, to_maybe, reason, group_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      for (const item of items)
-        ins.run(
-          proposalId,
-          item.action,
-          item.oracle_id,
-          item.slot_id ?? null,
-          item.secondary_slot_ids === undefined ? null : JSON.stringify([...new Set(item.secondary_slot_ids)]),
-          item.to_maybe ? 1 : 0,
-          item.reason.trim(),
-          item.group?.trim() || null,
-        );
-      return proposalId;
-    });
-
+    return insertProposal(db, actor, actor, authorOf(actor), deckId, input, true);
   }, result => ({ deckId: deckId, summary: `Created proposal #${result}` }));
 }
+
+/** Check and store a proposal. `reader` reads the deck as its owner; `author`
+ * is who it is attributed to, the owner's agent or a suggester (§19.1). */
+function insertProposal(
+  db: Database,
+  reader: Actor,
+  author: Actor,
+  compactAuthor: string,
+  deckId: number,
+  input: { summary?: string; items: ProposalItemInput[] },
+  reasons: boolean,
+): number {
+  const actor = reader;
+  const items = input.items ?? [];
+  if (!items.length) throw new ServiceError("A proposal needs at least one item");
+
+  const seen = new Set<string>();
+  for (const item of items) {
+    const card = requireCardById(db, item.oracle_id);
+    if (item.action !== "add" && item.action !== "cut")
+      throw new ServiceError(`An item's action is 'add' or 'cut' (got '${item.action}')`);
+    if (reasons && !item.reason?.trim())
+      throw new ServiceError(`The ${item.action} of ${card.name} needs a reason`);
+    if (item.reason?.trim()) lintProse(db, item.reason);
+
+    const key = `${item.action}:${item.oracle_id}`;
+    if (seen.has(key))
+      throw new ServiceError(`${card.name} appears twice as '${item.action}' in this proposal`);
+    seen.add(key);
+
+    const row = findDeckCard(db, actor, deckId, item.oracle_id);
+    const inDeck = !!row && !row.maybe;
+    if (item.action === "cut" && !inDeck)
+      throw new ServiceError(`${card.name} is not in the deck, so it cannot be proposed as a cut`);
+    if (item.action === "add" && inDeck && row!.quantity >= copyLimit(card))
+      throw new ServiceError(
+        `${card.name} is already in the deck, and a Commander deck holds one copy of it`,
+      );
+    if (item.to_maybe) {
+      if (item.action !== "cut")
+        throw new ServiceError(
+          `Only a cut can move a card to the maybe list; to shortlist ${card.name} without adding it, use the maybe list directly`,
+        );
+      // The maybe list holds a card once, so parking takes every copy out.
+      if (row!.quantity > 1)
+        throw new ServiceError(
+          `${card.name} has ${row!.quantity} copies in the deck, and moving it to the maybe list would take all of them out. ` +
+            `Propose the cut without to_maybe.`,
+        );
+    }
+    if (item.slot_id != null) {
+      if (item.action !== "add")
+        throw new ServiceError("Only an add can name a slot; a cut leaves the card's slot as it is");
+      if (!db.prepare("SELECT 1 FROM slots WHERE id = ? AND deck_id = ?").get(item.slot_id, deckId))
+        throw new ServiceError(`Slot ${item.slot_id} not found in deck ${deckId}`, 404);
+    }
+    if (item.secondary_slot_ids !== undefined && item.action !== "add")
+      throw new ServiceError("Only an add can name secondary slots; a cut keeps the card's purposes");
+    if (item.action === "add") {
+      const primary = item.slot_id ?? (row?.maybe ? row.slot_id : null);
+      validateSlotAssignments(db, actor, deckId, primary, item.secondary_slot_ids !== undefined ? item.secondary_slot_ids : (row?.maybe ? row.secondary_slot_ids.filter(id => id !== primary) : []));
+    }
+
+    const pending = db
+      .prepare(
+        `SELECT p.id FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
+         WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`,
+      )
+      .get(deckId, item.oracle_id, item.action) as { id: number } | undefined;
+    if (pending)
+      throw new ServiceError(
+        `Proposal #${pending.id} already has a pending ${item.action} of ${card.name}. ` +
+          `Wait for the owner's decision on it.`,
+      );
+  }
+  if (input.summary) lintProse(db, input.summary);
+
+  return withTransaction(db, () => {
+    const r = db
+      .prepare("INSERT INTO proposals (deck_id, summary, author, base_revision, author_user_id, author_via, author_label, author_token_id, author_oauth_client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(deckId, (input.summary ?? "").trim(), compactAuthor, requireDeck(db, actor, deckId).revision, author.user_id, author.via, author.label, author.token_id ?? null, author.oauth_client_id ?? null);
+    const proposalId = Number(r.lastInsertRowid);
+    const ins = db.prepare(
+      `INSERT INTO proposal_items (proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json, to_maybe, reason, group_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const item of items)
+      ins.run(
+        proposalId,
+        item.action,
+        item.oracle_id,
+        item.slot_id ?? null,
+        item.secondary_slot_ids === undefined ? null : JSON.stringify([...new Set(item.secondary_slot_ids)]),
+        item.to_maybe ? 1 : 0,
+        (item.reason ?? "").trim(),
+        item.group?.trim() || null,
+      );
+    return proposalId;
+  });
+}
+
+/** "Suggest changes" (§19.1): a fellow playgroup member proposes adds and
+ * cuts to someone else's deck with one note. It lands in the owner's Review
+ * and Inbox as a proposal by the suggester; only the app sends one. */
+export function suggestChanges(db: Database, actor: Actor, slug: string, input: { note?: unknown; add?: unknown; cut?: unknown }): { id: number | null; owner: number; deck_id: number } {
+  requireUi(actor, "suggest changes");
+  requireWritable(db, actor);
+  const deck = requireViewableDeck(db, actor, slug);
+  requireSuggester(db, actor, deck.id);
+  if (deck.category === "archived") throw new ServiceError(`"${deck.name}" is archived, so it takes no suggestions`, 409);
+  const ids = (v: unknown) => Array.isArray(v) ? [...new Set(v.map(String))] : [];
+  // A change already waiting for the owner is left out: the owner's pending
+  // proposals are private, so a suggester is never told which ones exist.
+  const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
+    WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`);
+  const asked: ProposalItemInput[] = [
+    ...ids(input.add).map(oracle_id => ({ action: "add" as const, oracle_id, reason: "" })),
+    ...ids(input.cut).map(oracle_id => ({ action: "cut" as const, oracle_id, reason: "" })),
+  ];
+  if (!asked.length) throw new ServiceError("Suggest at least one card to add or cut");
+  const note = String(input.note ?? "").trim();
+  if (note.length > SUGGESTION_NOTE) throw new ServiceError(`Keep the note to ${SUGGESTION_NOTE} characters`);
+  if (asked.length > SUGGESTION_ITEMS) throw new ServiceError(`Suggest at most ${SUGGESTION_ITEMS} cards at once`);
+  // Adds stay within the deck's colour identity (§5.1, §19.1).
+  if (deck.ci_mask != null) for (const a of asked.filter(i => i.action === "add")) {
+    const card = db.prepare("SELECT name, ci_mask FROM cards WHERE oracle_id = ?").get(a.oracle_id) as { name: string; ci_mask: number } | undefined;
+    if (card && (card.ci_mask & ~deck.ci_mask)) throw new ServiceError(`${card.name} is outside the deck's colour identity`);
+  }
+  spendAction(db, actor, "suggestion");
+  // Everything already waiting: the answer looks like any other send, so
+  // pending proposals cannot be probed; the owner already has these changes.
+  const items = asked.filter(i => !waiting.get(deck.id, i.oracle_id, i.action));
+  if (!items.length) return { id: null, owner: deck.user_id, deck_id: deck.id };
+  const owner: Actor = { user_id: deck.user_id, via: "ui", label: "ui" };
+  const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(actor.user_id) as { handle: string }).handle;
+  const id = withTransaction(db, () => insertProposal(db, owner, actor, `@${handle}`, deck.id, { summary: note, items }, false));
+  return { id, owner: deck.user_id, deck_id: deck.id };
+}
+export const SUGGESTION_NOTE = 1000;
+const SUGGESTION_ITEMS = 30;
 
 // ---------- reading ----------
 

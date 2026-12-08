@@ -33,3 +33,4 @@ export type { Change, Resource } from "./changes.ts";
 export type { GameServerRecord, PairingDetails } from "./servers.ts";
 export type { listBlocked, moderationQueue, relations, ModerationAction, ReportKind } from "./safety.ts";
 export type { FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink } from "./playgroups.ts";
+export type { CommentRefusal, commentInbox, deckComments } from "./comments.ts";

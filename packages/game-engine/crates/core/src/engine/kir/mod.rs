@@ -154,7 +154,7 @@ fn execute_kernel(
     if matches!(node, Node::Do(Verb::CopyStackObject { .. })) {
         return txn.begin_spell_copies(frame);
     }
-    if matches!(node, Node::Do(Verb::RetargetSpell { .. })) {
+    if matches!(node, Node::Do(Verb::RetargetStackObject { .. })) {
         return txn.begin_retarget(frame);
     }
     if let Node::Delayed {

@@ -29,7 +29,7 @@ type KeywordHook<'a> =
 pub(crate) struct StaticSite<'a> {
     /// Lowers the quoted ability at a grant leaf.
     pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
-    /// Lowers a granted keyword that is a triggered ability for the
+    /// Lowers a granted keyword that is a triggered or activated ability for the
     /// recipients of a scope, as its printed instance lowers (CR 113.10);
     /// `None` when the keyword is no such ability.
     pub keyword: KeywordHook<'a>,

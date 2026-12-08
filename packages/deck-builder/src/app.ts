@@ -18,7 +18,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
-import { type Actor, requireAdmin, requireDeckOwner } from "./actor.ts";
+import { type Actor, PermissionError, requireAdmin, requireDeckOwner } from "./actor.ts";
+import { commentInbox, deckComments, deleteComment, markCommentsSeen, postComment, setCommentsOff } from "./comments.ts";
 import { readRequestBody } from "./http-body.ts";
 import { databaseGate } from "./auth-database.ts";
 import { consentHtml, consentScript } from "./consent.ts";
@@ -47,6 +48,7 @@ import {
   listProposals,
   pendingItemIds,
   rejectItems,
+  suggestChanges,
 } from "./deck/proposals.ts";
 import {
   createDeck,
@@ -164,11 +166,12 @@ function validateNumbers(body: Record<string, any>) {
 const PLAYTEST_PATH = /^\/api\/decks\/\d+\/playtest(?:\/|$)/;
 const PLAYTEST_WRITE = /^\/api\/decks\/\d+\/playtest\/(?:actions|ui)$/;
 /** What a suspended account may still write (§19.6): leave, cut off its
- * agents and servers, block people, leave a playgroup, mark mentions read,
- * report focus, and make a deck private. */
-const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|playgroups\/mentions\/seen)|(?:PUT|POST) \/api\/focus)$/;
+ * agents and servers, block people, leave a playgroup, mark mentions and
+ * comments read, delete comments, report focus, make a deck private and turn its comments off. */
+const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
 function stillWritable(method: string, path: string, body: Record<string, unknown>): boolean {
   if (SUSPENDED_WRITES.test(`${method} ${path}`)) return true;
+  if (method === "PATCH" && /^\/api\/public\/decks\/[0-9A-Za-z]+\/comments$/.test(path)) return body.off === true;
   return method === "PATCH" && /^\/api\/decks\/\d+\/sharing$/.test(path) && body.visibility === "private" && Object.keys(body).every(k => k === "visibility" || k === "expected_revision");
 }
 function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
@@ -278,6 +281,28 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   });
   route("DELETE", /^\/api\/playgroups\/posts\/(\d+)$/, (actor, [id]) => (tell(deletePost(db, actor, num(id)).members.filter(m => m !== actor.user_id)), { ok: true }));
   route("POST", /^\/api\/playgroups\/mentions\/seen$/, (actor, _p, body) => markMentionsSeen(db, actor, body));
+  // ---------- deck comments and suggestions (contract §19.1, §19.3); UI only, no MCP tool ----------
+  // Told: the deck's owner and people mentioned (their Inbox), and fellow members whose feed shows it.
+  const told = (inboxes: number[], feeds: number[]) => {
+    for (const id of new Set([...inboxes, ...feeds])) notify(id, { kind: "comments", resources: ["comments", "inbox", "playgroups"] });
+  };
+  publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)\/comments$/, (viewer, [slug]) => {
+    if (viewer?.via === "agent") throw new PermissionError("Comments are read in the app");
+    return deckComments(db, viewer, slug);
+  });
+  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/comments$/, (actor, [slug], body) => {
+    const { id, notify: inboxes, feed } = postComment(db, actor, slug, body.body);
+    told(inboxes, feed);
+    return { id };
+  });
+  route("PATCH", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/comments$/, (actor, [slug], body) => setCommentsOff(db, actor, slug, body.off));
+  route("DELETE", /^\/api\/comments\/(\d+)$/, (actor, [id]) => deleteComment(db, actor, num(id)));
+  route("POST", /^\/api\/comments\/seen$/, (actor, _p, body) => markCommentsSeen(db, actor, body));
+  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/suggestions$/, (actor, [slug], body) => {
+    const { id, owner, deck_id } = suggestChanges(db, actor, slug, body);
+    if (id != null) notify(owner, { kind: "proposal", deck_id, resources: ["deck", "decks", "inbox"] });
+    return { proposal_id: id };
+  });
   // The join page (§18.6): signed out too.
   publicRoute(/^\/api\/public\/playgroup-links\/([0-9A-Za-z]+)$/, (viewer, [code], _b, _u, req) => (guessed(code, req), previewLink(db, viewer, code)));
 
@@ -446,6 +471,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     document_edits: listDocumentEdits(db, actor, { status: "pending" }).filter(e => e.deck_id == null || requireDeck(db, actor, e.deck_id).category !== "archived"),
     unreviewed: unreviewedCount(db, actor),
     playgroups: actor.via === "ui" ? playgroupInbox(db, actor) : { member_of: 0, invites: [], mentions: [] },
+    comments: actor.via === "ui" ? commentInbox(db, actor) : [],
   });
   route("GET", /^\/api\/inbox$/, inbox);
   route("GET", /^\/api\/proposal-history$/, (actor) => ({

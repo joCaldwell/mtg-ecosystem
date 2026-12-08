@@ -4,7 +4,9 @@ import type { Actor } from "../src/actor.ts";
 import { createDeck, requireViewableDeck } from "../src/deck/service.ts";
 import { setVisibility } from "../src/sharing.ts";
 import { blockUser } from "../src/safety.ts";
-import { createLink, createPlaygroup, joinByLink, playgroupPage, previewLink, removeMember, requireSuggester } from "../src/playgroups.ts";
+import { createLink, createPlaygroup, joinByLink, playgroupPage, previewLink, removeMember } from "../src/playgroups.ts";
+import { suggestChanges } from "../src/deck/proposals.ts";
+import { postComment } from "../src/comments.ts";
 import { testDb } from "./helpers.ts";
 
 const person = (db: ReturnType<typeof testDb>, handle: string): Actor => ({
@@ -50,12 +52,24 @@ test("a Playgroups deck, suggestions and presence reach only fellow members the 
     const slug = setVisibility(db, owner, deck, "playgroups").slug!;
     blockUser(db, owner, "rival");
     const reads = (viewer: Actor | null) => { try { requireViewableDeck(db, viewer, slug); return true; } catch { return false; } };
-    const suggests = (actor: Actor) => { try { requireSuggester(db, actor, deck); return true; } catch { return false; } };
+    const suggests = (actor: Actor) => { try { return suggestChanges(db, actor, slug, { add: ["id-forest"], note: "Try this" }).owner === owner.user_id; } catch { return false; } };
     assert.deepEqual([owner, friend, rival, stranger, null].map(reads), [true, true, false, false, false]);
     assert.deepEqual([owner, friend, rival, stranger].map(suggests), [false, true, false, false]);
+    // A change already waiting for the owner answers like any send, so pending proposals cannot be probed.
+    assert.equal(suggestChanges(db, friend, slug, { add: ["id-forest"] }).id, null);
+    // A member's comment on a group deck is a line in the owner's feed.
+    postComment(db, friend, slug, "Nice deck");
+    assert.deepEqual(playgroupPage(db, owner, id, () => true).playgroup.feed.filter(f => f.kind === "comment").map(f => f.kind === "comment" && f.excerpt), ["Nice deck"]);
     const online = playgroupPage(db, friend, id, () => true).playgroup.members.map(m => [m.handle, m.online]);
     assert.deepEqual(online, [["owner1", true], ["friend", false], ["rival", true]]);
     assert.deepEqual(playgroupPage(db, owner, id, () => true).playgroup.members.find(m => m.handle === "rival")?.online, false);
     assert.throws(() => playgroupPage(db, stranger, id, () => true), { status: 404 });
+    // A block between commenter and owner takes the comment out of everyone's feed.
+    const pal = person(db, "pal");
+    joinByLink(db, pal, createLink(db, owner, id, {}).link.code);
+    const palSees = () => playgroupPage(db, pal, id, () => true).playgroup.feed.filter(f => f.kind === "comment").length;
+    assert.equal(palSees(), 1);
+    blockUser(db, friend, "owner1");
+    assert.equal(palSees(), 0);
   } finally { db.close(); }
 });

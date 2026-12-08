@@ -218,8 +218,8 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
         return Err(restricted());
     }
     let path = quoted_path(ability, site)?;
-    // A quoted ability records no chosen cost spans; its chosen costs reject
-    // (`kir::statics::granted_activated_supported`).
+    // A quoted ability records no chosen cost spans, so the printed-cost
+    // check below rejects its chosen costs (`costs::printed`).
     let printed = costs::PrintedCosts {
         text: quoted_text(path, site)?,
         recorded_costs: &BTreeMap::new(),
@@ -381,8 +381,8 @@ fn quoted_trigger(
     Ok(lowered)
 }
 
-/// CR 113.10, 702.1: a keyword a static grants that is a triggered
-/// ability, lowered as its printed instance is ([`keywords::granted`]) for
+/// CR 113.10, 702.1: a keyword a static grants that is a triggered or
+/// activated ability, lowered as its printed instance is ([`keywords::granted`]) for
 /// the recipients `affects` names, and spelled in the static's own line
 /// where the grant starts. A keyword that is also a marker keyword
 /// (flanking, CR 702.25a) keeps the marker's lowering.
@@ -439,7 +439,7 @@ fn granted_keyword(
             format!("static:modifier:grant:keyword:{}:printed", keyword.keyword),
         ));
     }
-    Ok(Some(kir::GrantedAbility::Triggered(ability)))
+    Ok(Some(ability))
 }
 
 fn quoted_unlocated() -> Failure {
@@ -1382,9 +1382,10 @@ fn compose_face(
                             }
                         }
                         [one] if one.keyword == "crew" => {
-                            definition
-                                .activated
-                                .push(keywords::crew(&card, one, label, text)?);
+                            if card.kind != CardKind::Artifact || card.subtypes != ["Vehicle"] {
+                                return Err(unsupported("keyword", "keyword:crew:parameters"));
+                            }
+                            definition.activated.push(keywords::crew(one, label, text)?);
                             labels.activated.push(label);
                         }
                         [one] if one.keyword == "equip" => {
@@ -1409,9 +1410,12 @@ fn compose_face(
                             labels.triggered.push(label);
                         }
                         [one] if one.keyword == "outlast" => {
-                            definition
-                                .activated
-                                .push(keywords::outlast(&card, one, label, text)?);
+                            definition.activated.push(keywords::outlast(
+                                keywords::Holder::of(&card),
+                                one,
+                                label,
+                                text,
+                            )?);
                             labels.activated.push(label);
                         }
                         [one] if one.keyword == "cycling" => {

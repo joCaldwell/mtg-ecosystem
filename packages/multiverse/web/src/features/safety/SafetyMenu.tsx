@@ -57,16 +57,17 @@ export function SafetyMenu({ handle, slug, deckName, size }: { handle: string; s
   </>;
 }
 
-/** What can be reported (§19.6). A post names its author; a playgroup's name names no one. */
+/** What can be reported (§19.6). A post or comment names its author; a playgroup's name names no one. */
 export type ReportTarget =
   | { kind: "deck"; slug: string; name?: string; handle: string }
   | { kind: "profile"; handle: string }
   | { kind: "post"; id: number; handle: string }
+  | { kind: "comment"; id: number; handle: string }
   | { kind: "playgroup"; id: number; name: string };
 
 const REPORT_TITLE = (t: ReportTarget) => t.kind === "deck" ? `Report ${t.name ?? "this deck"}` : t.kind === "profile" ? `Report @${t.handle}`
-  : t.kind === "post" ? `Report @${t.handle}'s post` : `Report the name ${t.name}`;
-const REPORT_FOR = { deck: "For the deck's name or its words.", profile: "For their handle or display name.", post: "For what the post says.", playgroup: "For the playgroup's name." };
+  : t.kind === "post" || t.kind === "comment" ? `Report @${t.handle}'s ${t.kind}` : `Report the name ${t.name}`;
+const REPORT_FOR = { deck: "For the deck's name or its words.", profile: "For their handle or display name.", post: "For what the post says.", comment: "For what the comment says.", playgroup: "For the playgroup's name." };
 
 export function ReportDialog({ target, onClose, onReported }: { target: ReportTarget; onClose: () => void; onReported: () => void }) {
   const phone = useIsPhone(), size = phone ? "touch" : "md";
