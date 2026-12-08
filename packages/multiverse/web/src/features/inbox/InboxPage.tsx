@@ -1,4 +1,4 @@
-import { usePreferences, useVoice } from "../../app/Preferences.tsx";
+import { useVoice } from "../../app/Preferences.tsx";
 import { useEffect, useRef, useState } from "react";
 import { href, navigate, useScrollRestore } from "../../app/routes.ts";
 import { useMediaQuery, PANEL_QUERY } from "../../app/breakpoints.ts";
@@ -18,7 +18,6 @@ import styles from "./InboxPage.module.css";
 export function InboxPage({ entryKey }: { entryKey?: string }) {
   const tablet = useMediaQuery(PANEL_QUERY);
   const voice = useVoice();
-  const { hasAgentActivity, loaded } = usePreferences();
   const { inbox, apply } = useInbox();
   const [history, setHistory] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -85,7 +84,6 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
         {history && <div className={styles.history}><ProposalHistory unreviewed={inbox.unreviewed} /></div>}
         {entries.length === 0 ? <EmptyState heading="h2" icon="inbox" title={detailOpen ? "This item is no longer waiting" : "Nothing is waiting on you"}
           action={detailOpen ? <ButtonLink href={href({ page: "inbox" })}>Back to inbox</ButtonLink>
-            : loaded && !hasAgentActivity ? <ButtonLink href={href({ page: "settings" })}>Connect an agent</ButtonLink>
             : undefined} /> :
         <SplitPane
           className={styles.panes}

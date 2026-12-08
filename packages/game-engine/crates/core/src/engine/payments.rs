@@ -653,7 +653,9 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
         txn.pick(
             entry.controller,
             Reason::ChosenObjectCost {
-                action: CostChoiceAction::ExileFromGraveyard,
+                action: CostChoiceAction::Exile {
+                    from: mtg_contracts::CostCardZone::Graveyard,
+                },
             },
             candidates
                 .into_iter()

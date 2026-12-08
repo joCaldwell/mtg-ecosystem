@@ -12,8 +12,8 @@ export function AccountCard() {
       const a=document.createElement("a"); a.href=url;a.download=`deck-builder-${user.handle}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     } catch(e){setError((e as Error).message);} finally{setBusy(false);}
   }
-  async function remove() {setBusy(true);try{await api.deleteAccount(handle);location.assign("/signin");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  async function signOut(){try{await api.signOut();location.assign("/signin");}catch(e){setError((e as Error).message);}}
+  async function remove() {setBusy(true);try{await api.deleteAccount(handle);location.assign("/");}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  async function signOut(){try{await api.signOut();location.assign("/");}catch(e){setError((e as Error).message);}}
   return <section><Stack gap={4}>
     <Text as="h2" size="lg" weight="bold">Account · @{user.handle}</Text>
     <Text tone="muted">{user.display_name}</Text>

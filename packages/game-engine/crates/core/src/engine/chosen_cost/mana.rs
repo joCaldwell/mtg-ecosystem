@@ -149,8 +149,9 @@ fn search_chosen_funding(
                         is_candidate
                             && match cost.action {
                                 Tap => true,
-                                Sacrifice => output.sacrifices_source,
-                                Discard | ExileFromGraveyard => false,
+                                // A tapped permanent can still be returned.
+                                Sacrifice | ReturnToHand => output.sacrifices_source,
+                                Discard | Exile { .. } => false,
                             },
                     );
                 if spent > can_spend {

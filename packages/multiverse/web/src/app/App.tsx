@@ -1,9 +1,9 @@
 import { lazy, Suspense } from "react";
 import { Loading, ToastProvider } from "../ui/index.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
-import { SessionProvider } from "./Session.tsx";
+import { SessionProvider, useSession } from "./Session.tsx";
 import { CardProviders } from "./CardProviders.tsx";
-import { isPublicRoute, parseRoute, useRoute } from "./routes.ts";
+import { isPublicRoute, parseRoute, useRoute, type Route } from "./routes.ts";
 import { useRouteAccessibility } from "./routeAccessibility.ts";
 const providers = () => import("./Providers.tsx"), signedIn = () => import("./SignedIn.tsx");
 const AppProviders = lazy(() => providers().then(m => ({ default: m.AppProviders })));
@@ -14,6 +14,7 @@ if (typeof location !== "undefined" && !isPublicRoute(parseRoute(location.pathna
 }
 const PublicDeckPage = lazy(() => import("../features/public/PublicDeckPage.tsx").then(m => ({ default: m.PublicDeckPage })));
 const PublicProfilePage = lazy(() => import("../features/public/PublicProfilePage.tsx").then(m => ({ default: m.PublicProfilePage })));
+const PublicBrowse = lazy(() => import("../features/browse/index.ts").then(m => ({ default: m.PublicBrowse })));
 export function App() {
   const route = useRoute();
   useRouteAccessibility(route);
@@ -23,8 +24,15 @@ export function App() {
       <SessionProvider open={open}>
         {route.page === "shared" ? <CardProviders><PublicDeckPage slug={route.slug} key={route.slug} /></CardProviders>
           : route.page === "user" ? <CardProviders><PublicProfilePage handle={route.handle} key={route.handle} /></CardProviders>
+          : route.page === "browse" ? <Browse route={route} />
           : <AppProviders><SignedIn route={route} /></AppProviders>}
       </SessionProvider>
     </Suspense></ToastProvider></ErrorBoundary>
   );
+}
+
+/** Browse is in the app when signed in and a shared page when not. */
+function Browse({ route }: { route: Route }) {
+  const { session } = useSession();
+  return session.mode === "local" || session.user ? <AppProviders><SignedIn route={route} /></AppProviders> : <CardProviders><PublicBrowse /></CardProviders>;
 }

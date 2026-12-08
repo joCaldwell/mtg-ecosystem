@@ -159,7 +159,7 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
         cx.program,
         cx.slots,
         what,
-        TargetRequirement::SpellOrPermanent,
+        TargetRequirement::SpellOrPermanent(cx.context),
     )?;
     Ok(SetExpr::target(slot))
 }

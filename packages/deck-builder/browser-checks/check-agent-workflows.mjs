@@ -101,6 +101,7 @@ try {
     return route.fulfill({ response });
   });
   await a.getByRole('button', { name: 'New deck', exact: true }).click();
+  await a.getByRole('button', { name: 'Start without a commander', exact: true }).click();
   await a.getByRole('textbox', { name: 'Deck name', exact: true }).fill('Browser retry audit');
   await a.getByRole('button', { name: 'Create deck', exact: true }).click();
   await a.waitForURL(url => created !== undefined && url.pathname === '/deck/' + created);

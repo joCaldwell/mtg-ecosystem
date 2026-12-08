@@ -1714,7 +1714,7 @@ pub fn granted_activated_supported(
         && a.cost.removed_counters().is_none()
         && !a
             .cost
-            .has_source_object_cost(crate::ChosenCostAction::ExileFromGraveyard)
+            .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD)
 }
 
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
@@ -1972,9 +1972,10 @@ impl crate::StaticAbility {
                     return invalid("continuous-scope");
                 }
                 // CR 109.2a-b, 611.3a: a scope reaching spells or cards off the
-                // battlefield is admitted for layer 4-5 changes only. They are
-                // idempotent, so an object matched by two members of one
-                // printed group is changed once (CR 613.1d-e).
+                // battlefield is admitted for layer-4 changes the off-battlefield
+                // readers apply (no Land: land play reads printed types). They
+                // are idempotent, so an object matched by two members of one
+                // printed group is changed once (CR 613.1d).
                 if affects.zone().is_some_and(|zone| !zone.is_battlefield())
                     && !(matches!(
                         affects.zone(),
@@ -1985,8 +1986,10 @@ impl crate::StaticAbility {
                         && changes.iter().all(|change| {
                             matches!(
                                 change,
-                                Change::AddTypes { .. }
-                                    | Change::AllCreatureTypes
+                                Change::AddTypes { kinds } if !kinds.contains(&CardKind::Land)
+                            ) || matches!(
+                                change,
+                                Change::AllCreatureTypes
                                     | Change::Colors { .. }
                                     | Change::Subtypes {
                                         op: ChangeOp::Add,

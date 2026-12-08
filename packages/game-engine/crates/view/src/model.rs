@@ -211,7 +211,10 @@ pub enum Action<S: Space> {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CostChoiceAction {
     Discard,
-    ExileFromGraveyard,
+    Exile {
+        from: mtg_contracts::CostCardZone,
+    },
+    ReturnToHand,
     Sacrifice,
     Tap,
     PlaceCounters {
@@ -225,7 +228,8 @@ impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
         use mtg_contracts::ChosenCostAction;
         match action {
             ChosenCostAction::Discard => Self::Discard,
-            ChosenCostAction::ExileFromGraveyard => Self::ExileFromGraveyard,
+            ChosenCostAction::Exile { from } => Self::Exile { from },
+            ChosenCostAction::ReturnToHand => Self::ReturnToHand,
             ChosenCostAction::Sacrifice => Self::Sacrifice,
             ChosenCostAction::Tap => Self::Tap,
         }

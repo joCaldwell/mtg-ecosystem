@@ -59,6 +59,7 @@ import {
   organizeCard,
   renameDeck,
   requireDeck,
+  requireViewableDeck,
   renameTag,
   setDeckCategory,
   setDeckParent,
@@ -82,6 +83,7 @@ import { priceStatus, priceResolver, getPriceSource, setPriceSource } from "./pr
 import type { Jobs } from "./jobs.ts";
 import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
+import { listPublicDecks, recordView, type PublicDeckSort } from "./discover.ts";
 import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
 import { linkPreview, withPreview } from "./preview.ts";
 import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
@@ -111,7 +113,7 @@ export interface AppOptions {
 
 type Handler = (actor: Actor, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
 /** A route anyone may call, signed in or not (contract §18.6); the capability takes the nullable viewer. */
-type PublicHandler = (viewer: Actor | null, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
+type PublicHandler = (viewer: Actor | null, params: string[], body: any, url: URL, req: IncomingMessage) => unknown | Promise<unknown>;
 
 /** The session seam preserves implicit user 1 in the local product. */
 /** A self-hosted server's key, only from the Authorization header. */
@@ -230,6 +232,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
     const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category });
     if (body.category !== undefined) setDeckCategory(db, actor, id, body.category);
+    // A deck started from its commander: one act, so a failed add leaves no deck.
+    if (body.commander != null) applyChanges(db, actor, id, [{ action: "add", oracle_id: String(body.commander), role: "commander" }], { kind: "edit" });
     return { state: state(actor, id) };
   }));
   route("GET", /^\/api\/decks\/(\d+)$/, (actor, [id]) => ({ state: state(actor, num(id)) }));
@@ -266,7 +270,20 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     hideLogEntry(db, actor, num(logId), body.hidden);
     return { state: state(actor, num(id)) };
   });
-  publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)$/, (viewer, [slug]) => ({ deck: publicDeckState(db, viewer, slug) }));
+  // Browse (§18.6): Public decks only, as tiles from the §18.3 allowlist.
+  publicRoute(/^\/api\/public\/decks$/, (viewer, _p, _b, url) => {
+    const q = url.searchParams, int = (key: string, min = 0) => q.get(key) ? num(q.get(key), key, min) : undefined;
+    return listPublicDecks(db, viewer, {
+      q: q.get("q") ?? undefined, colors: q.get("colors") ?? undefined, commander: q.get("commander") ?? undefined,
+      sort: (q.get("sort") ?? undefined) as PublicDeckSort | undefined,
+      max_cents: int("max_cents"), bracket: int("bracket", 1), page: int("page", 1), limit: int("limit", 1),
+    });
+  });
+  // Reading the page counts a view (§19.7); a HEAD probe or an export does not.
+  publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)$/, (viewer, [slug], _b, _u, req) => {
+    if (req.method === "GET") recordView(db, requireViewableDeck(db, viewer, slug), viewer, { address: clientIp(req), userAgent: req.headers["user-agent"] });
+    return { deck: publicDeckState(db, viewer, slug) };
+  });
   publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)\/export$/, (viewer, [slug], _b, url) =>
     exportPublicDeck(db, viewer, slug, { categories: url.searchParams.get("categories") !== "off", includeMaybe: url.searchParams.get("include_maybe") === "on" }));
   publicRoute(/^\/api\/public\/users\/([a-z0-9_-]+)$/i, (viewer, [handle]) => ({ profile: publicProfile(db, viewer, handle) }));
@@ -789,7 +806,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         logging.actor(sessionActor);
         const providers = [process.env.DISCORD_CLIENT_ID && process.env.DISCORD_CLIENT_SECRET ? "discord" : null, process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET ? "google" : null].filter(Boolean);
         if (mode === "hosted" && !sessionActor) rateLimit("unauthenticated",clientIp(req));
-        return json(200,{mode,providers,backdrop:visitBackdrop(db),legal:auth?.legal ?? null,invites_required:auth?.invitesRequired ?? true,
+        return json(200,{mode,providers,backdrop:visitBackdrop(db),legal:auth?.legal ?? null,invites_required:auth?.invitesRequired ?? true,claim_open:!sessionActor && !!auth?.claimsEnabled && !!db.prepare("SELECT 1 FROM users WHERE id=1 AND auth_id IS NULL").get(),
           user:sessionActor ? accountInfo(db,sessionActor) : null,
           ...(mode === "hosted" && sessionActor ? { ui_request_budget: { count: LIMITS.ui.count, window_ms: LIMITS.ui.window } } : {}),
         });
@@ -822,7 +839,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (url.pathname.startsWith("/api/") && !actor && !anonymous) return json(401, { error: "Sign in is required" });
 
       if (mode === "hosted" && req.method === "GET" && url.pathname === "/consent") {
-        if (!actor) { res.writeHead(302,{Location:`/signin${url.search}`});return void res.end(); }
+        if (!actor) { res.writeHead(302,{Location:`/${url.search}`});return void res.end(); }
         if (!auth) return json(503,{error:"Authentication is not configured"});
         const client = await auth.consentIdentity(url.search.slice(1));
         const index = join(opts.webDist ?? WEB_DIST,"index.html");
@@ -863,11 +880,11 @@ export function createApp(db: Database, opts: AppOptions = {}) {
           operation, input: body, idempotency_key: typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined,
           ...(target ? { deck: () => Number(target), expected_revision: body.expected_revision, expected_edit_version: body.expected_edit_version } : {}),
         }, () => {
-          const value = r.handler(actor!, m.slice(1), body, url);
+          const value = r.handler(actor!, m.slice(1), body, url, req);
           if (value instanceof Promise) throw new Error("Commands must finish synchronously inside the transaction");
           return value;
         }) : null;
-        const result = outcome ? { ...(outcome.value as object), command: outcome.command } : await r.handler(r.anonymous ? actor : actor!, m.slice(1), body, url);
+        const result = outcome ? { ...(outcome.value as object), command: outcome.command } : await r.handler(r.anonymous ? actor : actor!, m.slice(1), body, url, req);
         // Showing or hiding UI controls changes no data any view displays, so it
         // must not make every open view refetch (a price-source change still does).
         const preferenceOnly = url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");

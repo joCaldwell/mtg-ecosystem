@@ -24,7 +24,9 @@ Kind: Architecture.
 ## Responsive layout and navigation
 
 - Narrow screens and touch tablets use touch targets; the sheet is the touch form.
-- Nav order: Home, My decks, Play, Inbox, Memories, Activity, Profile, Settings, then decks.
+- Nav order: Home, My decks, Browse, Play, Inbox, Memories, Activity, Settings, then decks. Inbox shows while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, Browse, Play and Sign in.
+- Deck panel views follow the same rule: Review and Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
+- Sign-in is a pop-up over the page that asked for it, never a page of its own. Agents are reached only from Settings ▸ Connections and a deck's More ▸ Work with an AI agent.
 
 ## Components
 

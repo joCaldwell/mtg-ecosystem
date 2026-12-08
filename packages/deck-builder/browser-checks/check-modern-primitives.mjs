@@ -193,8 +193,8 @@ try {
 
     await check(`${mode}: combobox remains reachable above a native modal`, async () => {
       await page.goto("/decks");
-      await page.locator("main").getByRole("button", { name: "New deck", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "New deck", exact: true });
+      await page.locator("main").getByRole("button", { name: "Import deck", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Import deck", exact: true });
       await dialog.waitFor();
       const combo = dialog.getByRole("combobox");
       await combo.click();

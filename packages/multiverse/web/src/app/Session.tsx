@@ -1,8 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, lazy, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from "react";
 import { api } from "../api/reader.ts";
 import type { Session } from "../api/client.ts";
 import { useToast, Button, EmptyState, Loading, Page } from "../ui/index.ts";
-const SignInPage = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.SignInPage })));
+const signedOut = () => import("./SignedOut.tsx");
+const SignInHost = lazy(() => signedOut().then(m => ({ default: m.SignInHost })));
+const SignedOut = lazy(() => signedOut().then(m => ({ default: m.SignedOut })));
 const HandlePicker = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.HandlePicker })));
 const LegalPage = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.LegalPage })));
 
@@ -27,20 +29,21 @@ export function SessionProvider({ children, open = false }: { children: ReactNod
   useEffect(() => {
     const failed = (e: Event) => {
       const { status, retryAfter, message } = (e as CustomEvent).detail;
-      // A shared page never needs a session; nothing there should send a reader to sign in.
-      if (status === 401 && session?.mode === "hosted" && location.pathname !== "/signin" && !open) location.assign("/signin");
+      // A shared page never needs a session; elsewhere an expired one asks again.
+      if (status === 401 && session?.mode === "hosted" && session.user && !open) reload();
       if (status === 403) toast(message || "This action is read-only for your account.");
       if (status === 429) toast(`Slow down. Try again in ${retryAfter} seconds.`);
     };
     window.addEventListener("api-error",failed); return () => window.removeEventListener("api-error",failed);
-  },[session?.mode,toast,open]);
+  },[session?.mode,session?.user,toast,open,reload]);
   if (!session) return error ? <main id="main-content" tabIndex={-1}><Page><EmptyState heading="h1" icon="warning" title="Multiverse could not be reached"
     action={<Button variant="primary" onClick={reload}>Try again</Button>} /></Page></main> : <Loading />;
   const path = location.pathname;
   return <Context.Provider value={{session,reload}}>
+    {session.mode === "hosted" && !session.user && <Suspense fallback={null}><SignInHost /></Suspense>}
     {session.mode === "hosted" && (path === "/privacy" || path === "/terms") ? <LegalPage page={path.slice(1) as "privacy" | "terms"} /> :
       open && !session.user?.needs_handle ? children :
-      session.mode === "hosted" && !session.user ? <SignInPage /> :
+      session.mode === "hosted" && !session.user ? <SignedOut /> :
       session.mode === "hosted" && session.user?.needs_handle ? <HandlePicker /> : children}
   </Context.Provider>;
 }

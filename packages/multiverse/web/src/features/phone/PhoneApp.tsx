@@ -11,6 +11,7 @@ import { PhoneShell } from "./PhoneShell.tsx";
 const HomePage = lazy(() => import("../home/index.ts").then(module => ({ default: module.HomePage })));
 const NotFound = lazy(() => import("../home/index.ts").then(module => ({ default: module.NotFound })));
 const PlayPage = lazy(() => import("../play/index.ts").then(module => ({ default: module.PlayPage })));
+const BrowsePage = lazy(() => import("../browse/index.ts").then(module => ({ default: module.BrowsePage })));
 const ServersPage = lazy(() => import("../servers/index.ts").then(module => ({ default: module.ServersPage })));
 
 /** The signed-in app below 720 px (contract §11): read and rule. Only the
@@ -22,9 +23,10 @@ export function PhoneApp({ route }: { route: Route }) {
       <Suspense fallback={<Loading />}>{route.page === "home" ? <HomePage />
         : route.page === "play" ? <PlayPage deckId={route.deckId} server={route.server} />
         : route.page === "servers" ? <ServersPage />
-        : route.page === "decks" || route.page === "signin" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
+        : route.page === "decks" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
         : route.page === "deck" ? <PhoneDeck deckId={route.deckId} proposalId={route.proposal ?? (route.review && typeof location !== "undefined" ? proposalParam(location.search) : undefined)} />
         : route.page === "inbox" ? <PhoneInbox />
+        : route.page === "browse" ? <BrowsePage />
         : route.page === "missing" || route.page === "shared" || route.page === "user"
           ? <NotFound />
           : <LargerScreen route={route} />}</Suspense>
