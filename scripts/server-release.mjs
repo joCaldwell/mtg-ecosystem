@@ -198,6 +198,7 @@ async function ship() {
   const commit = text('git', ['-C', repo, 'rev-parse', '--verify', `${values.commit ?? 'origin/main'}^{commit}`]), short = commit.slice(0, 12);
   if (spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', commit, 'origin/main']).status !== 0) throw new Error(`${short} is not on origin/main; releases come from merged main`);
   const state = join(homedir(), '.local/share/mtg-ecosystem/agent-state/self-hosted-server', short), logs = join(state, 'logs');
+  if (existsSync(join(state, 'ship.json'))) throw new Error(`${short} already shipped (${join(state, 'ship.json')})`);
   mkdirSync(logs, { recursive: true });
   const say = line => console.log(`[ship ${short}] ${line}`);
   // Each step's output goes to its log; a failure names it and shows its tail.
@@ -223,10 +224,11 @@ async function ship() {
 
   // A detached worktree pinned to the commit; never the shared checkout.
   const tree = join(state, 'worktree');
+  run('git', ['-C', repo, 'worktree', 'prune']);
   if (existsSync(tree)) run('git', ['-C', tree, 'checkout', '--quiet', '--force', '--detach', commit]);
   else run('git', ['-C', repo, 'worktree', 'add', '--quiet', '--detach', tree, commit]);
   const bootstrapped = join(state, 'bootstrapped');
-  if (!existsSync(bootstrapped)) {
+  if (readFileSync(bootstrapped, { encoding: 'utf8', flag: 'a+' }) !== commit + '\n' || !existsSync(join(tree, 'packages/multiverse/node_modules/.bin/vite'))) {
     say('installing locked Node dependencies');
     for (const pkg of ['packages/game-server/sdk', 'packages/game-ui', 'packages/deck-builder', 'packages/game', 'packages/multiverse']) {
       logged('bootstrap', 'npm', ['--prefix', join(tree, pkg), 'ci', '--workspaces=false', '--ignore-scripts', '--no-audit', '--no-fund']);
@@ -238,8 +240,9 @@ async function ship() {
   if (!protocol) throw new Error(`No protocolSchemaHash in ${IDENTITY}`);
 
   // Build with the commit's own release script.
+  // release.json is the build's last write.
   const out = join(state, 'build'), archive = join(out, ASSET);
-  if (!existsSync(archive)) {
+  if (!existsSync(join(out, 'release.json'))) {
     say('building the release (engine, bundle, archive)');
     rmSync(out, { recursive: true, force: true });
     logged('build', process.execPath, [join(tree, 'scripts/server-release.mjs'), 'build', '--commit', commit, '--out', out], { cwd: tree });
@@ -250,8 +253,9 @@ async function ship() {
   if (built.build !== commit) throw new Error(`${archive} holds build ${built.build}, not ${commit}`);
 
   // The audited packaged run, on the unpacked archive.
-  const receipt = join(state, 'receipt'), witnessFile = join(receipt, 'witness.json');
-  if (!existsSync(witnessFile)) {
+  // Its receipt counts only for the archive it ran.
+  const receipt = join(state, 'receipt'), witnessFile = join(receipt, 'witness.json'), witnessed = join(receipt, 'archive.sha256');
+  if (!existsSync(witnessFile) || !existsSync(witnessed) || readFileSync(witnessed, 'utf8') !== sha256(bytes) + '\n') {
     say('running the self-hosted witness (about 10 minutes)');
     const unpacked = join(state, 'unpacked');
     rmSync(receipt, { recursive: true, force: true });
@@ -261,6 +265,7 @@ async function ship() {
       logged('witness', process.execPath, [join(tree, 'packages/game/browser-checks/self-hosted-witness.ts'),
         '--server', join(unpacked, 'multiverse-server/multiverse-server'), '--out', receipt], { cwd: tree });
     } finally { rmSync(unpacked, { recursive: true, force: true }); }
+    writeFileSync(witnessed, sha256(bytes) + '\n');
   }
   const witness = JSON.parse(readFileSync(witnessFile, 'utf8'));
   if (witness.download?.build !== commit || witness.download.payload_sha256 !== built.payload_sha256 || witness.hello_payload_sha256 !== built.payload_sha256) throw new Error(`${witnessFile} witnessed another build`);
@@ -312,7 +317,9 @@ async function ship() {
   })();
   say(`approval ${approval.slice(0, 12)}, ${pr.url}`);
 
-  // Promote: snapshot, then merge the approval into release.
+  // Promote: snapshot, then a merge into release whose tree is the approval's.
+  // Release holds earlier approval branches while main holds their squashes,
+  // so a textual merge would conflict.
   run('git', ['-C', repo, 'fetch', '--quiet', 'origin', 'release']);
   const approvalTree = text('git', ['-C', repo, 'rev-parse', `${approval}^{tree}`]);
   let releaseCommit;
@@ -327,28 +334,35 @@ async function ship() {
     const stored = taken.split('\n').map(line => { try { return JSON.parse(line); } catch { return undefined; } }).find(value => value?.key);
     if (!stored?.verified_bytes) throw new Error(`The pre-promotion snapshot did not report a stored copy:\n${taken}`);
     writeFileSync(join(state, 'snapshot.json'), JSON.stringify(stored, null, 2) + '\n');
-    const merge = join(state, 'release-merge');
-    rmSync(merge, { recursive: true, force: true }); run('git', ['-C', repo, 'worktree', 'prune']);
-    run('git', ['-C', repo, 'worktree', 'add', '--quiet', '--detach', merge, 'origin/release']);
-    try {
-      run('git', ['-C', merge, '-c', 'commit.gpgsign=false', 'merge', '--quiet', '--no-ff', '--no-edit', '-m', `Release ${approval.slice(0, 12)}: self-hosted server ${tag}`, approval]);
-      releaseCommit = text('git', ['-C', merge, 'rev-parse', 'HEAD']);
-      if (text('git', ['-C', merge, 'rev-parse', 'HEAD^{tree}']) !== approvalTree) throw new Error(`Merging into release does not give exactly ${approval.slice(0, 12)}'s tree`);
-      run('git', ['-C', merge, 'push', '--quiet', 'origin', `${releaseCommit}:refs/heads/release`]);
-    } finally { run('git', ['-C', repo, 'worktree', 'remove', '--force', merge]); }
+    releaseCommit = text('git', ['-C', repo, 'commit-tree', approvalTree, '-p', 'origin/release', '-p', approval, '-m', `Release ${approval.slice(0, 12)}: self-hosted server ${tag}`]);
+    run('git', ['-C', repo, 'push', '--quiet', 'origin', `${releaseCommit}:refs/heads/release`]);
     say(`pushed release ${releaseCommit.slice(0, 12)}`);
   }
 
-  // Follow that exact deployment; a skip is a failure.
-  const fallback = `deploy it with \`railway up --no-gitignore ${RAILWAY.join(' ')}\` from a clean checkout of ${releaseCommit}`;
-  let deployment;
-  for (const started = Date.now(); ;) {
+  // Follow that exact deployment. When Railway skips it or starts none, upload
+  // the release commit's tracked files instead (--no-gitignore keeps the
+  // tracked, ignored sdk-identity.ts); a rerun finds that upload by message.
+  let deployment, uploaded = false;
+  const upload = reason => {
+    if (uploaded) throw new Error(`Railway deployed neither the push nor the upload of ${releaseCommit}`);
+    uploaded = true;
+    say(`${reason}; uploading ${releaseCommit.slice(0, 12)} with railway up`);
+    const files = join(state, 'release-files');
+    rmSync(files, { recursive: true, force: true }); mkdirSync(files);
+    run('sh', ['-c', 'git -C "$1" archive --format=tar "$2" | tar -x -C "$3"', 'archive', repo, releaseCommit, files]);
+    try { logged('railway-up', 'railway', ['up', '--detach', '--no-gitignore', ...RAILWAY, '--message', `Release ${releaseCommit} (railway up: ${reason})`], { cwd: files }); }
+    finally { rmSync(files, { recursive: true, force: true }); }
+  };
+  for (let started = Date.now(); ;) {
     const list = JSON.parse(text('railway', ['deployment', 'list', ...RAILWAY, '--json']));
-    deployment = list.find(value => value.meta?.commitHash === releaseCommit);
+    // Newest first; after an upload only the upload counts.
+    deployment = list.find(value => (!uploaded && value.meta?.commitHash === releaseCommit) || value.meta?.cliMessage?.includes(releaseCommit));
     if (deployment?.status === 'SUCCESS') break;
-    if (['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED'].includes(deployment?.status)) throw new Error(`Railway deployment ${deployment.id} of ${releaseCommit} is ${deployment.status}; fix it, or ${fallback}`);
-    if (!deployment && Date.now() - started > 10 * 60_000) throw new Error(`Railway started no deployment of ${releaseCommit}; ${fallback}`);
-    if (Date.now() - started > 45 * 60_000) throw new Error(`Railway deployment ${deployment.id} is still ${deployment.status} after 45 minutes`);
+    if (deployment?.status === 'SKIPPED' || (!deployment && Date.now() - started > 10 * 60_000)) {
+      upload(deployment ? `Railway skipped deployment ${deployment.id}` : 'Railway started no deployment');
+      started = Date.now();
+    } else if (['FAILED', 'CRASHED', 'REMOVED'].includes(deployment?.status)) throw new Error(`Railway deployment ${deployment.id} of ${releaseCommit} is ${deployment.status}`);
+    else if (Date.now() - started > 45 * 60_000) throw new Error(`Railway deployment ${deployment.id} is still ${deployment.status} after 45 minutes`);
     await delay(20_000);
   }
   say(`deployment ${deployment.id} SUCCESS`);
@@ -374,7 +388,7 @@ async function ship() {
 
   if (pr.state !== 'MERGED') run('gh', ['pr', 'merge', String(pr.number), '--repo', REPOSITORY, '--squash', '--delete-branch']);
   const summary = { build: commit, release: release.release, github_release: `https://github.com/${REPOSITORY}/releases/tag/${tag}`, archive_sha256: release.sha256, payload_sha256, protocol_schema_sha256: protocol,
-    approval, pull_request: pr.url, release_commit: releaseCommit, deployment: deployment.id, health: JSON.parse(health.body), container: counts, request_errors: requestErrors.map(value => `${value.status} ${value.method} ${value.path}`),
+    approval, pull_request: pr.url, release_commit: releaseCommit, deployment: deployment.id, railway_up: deployment.meta?.commitHash !== releaseCommit, health: JSON.parse(health.body), container: counts, request_errors: requestErrors.map(value => `${value.status} ${value.method} ${value.path}`),
     snapshot: existsSync(join(state, 'snapshot.json')) ? JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) : null, receipt };
   writeFileSync(join(state, 'ship.json'), JSON.stringify(summary, null, 2) + '\n');
   // The archive lives on GitHub; the worktree and its dependencies are large.

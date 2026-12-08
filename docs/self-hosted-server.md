@@ -103,20 +103,21 @@ failure, it:
    `server-<commit12>` with `SHA256SUMS` and writes `server/release.json`;
 4. commits only those two files, pushes `server-release/<commit12>` and opens
    its PR;
-5. takes the pre-promotion snapshot (deck-builder `OPERATIONS.md`), merges the
-   approval commit `--no-ff` into `origin/release`, requires the merge tree to
-   equal the approval's, and pushes;
-6. follows that commit's Railway deployment to `SUCCESS` (`SKIPPED`, `FAILED`,
-   `CRASHED` or `REMOVED` fail), then requires `/api/health`, the protocol hash
-   in the running bundle, the approval and the offer in the container, and no
-   non-request error in the deployment's logs;
+5. takes the pre-promotion snapshot (deck-builder `OPERATIONS.md`) and pushes to
+   `release` a merge of the approval whose tree is exactly the approval's
+   (release holds approval branches, main their squashes, so it never merges
+   text);
+6. follows that commit's Railway deployment to `SUCCESS`. When Railway skips
+   it or starts none, it says so and uploads the commit's tracked files with
+   `railway up --no-gitignore` (without that flag the upload drops the tracked
+   SDK identity); `FAILED`, `CRASHED` or `REMOVED` fail. It then requires
+   `/api/health`, the protocol hash in the running bundle, the approval and the
+   offer in the container, and no non-request error in the deployment's logs;
 7. squash-merges the PR, deletes its branch and the worktree.
 
-A rerun resumes: a finished build or witness is kept, and an existing release,
-branch, PR or release merge is reused when it holds the same bytes. A
-deployment Railway skipped or never started is deployed with
-`railway up --no-gitignore` from a clean checkout of the release commit;
-without that flag the upload drops the tracked SDK identity.
+A rerun resumes: a build or witness receipt for the same archive is kept, and
+an existing release, branch, PR, release merge or upload is reused when it
+holds the same bytes. A shipped commit (`ship.json`) is refused.
 
 After every hello the site says whether it needs another build and offers that
 release. The server keeps the offer only while it is required and newer than
