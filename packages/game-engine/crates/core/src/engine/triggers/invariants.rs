@@ -1785,8 +1785,8 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .chain(txn.state.rules.detached.values())
     {
         let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
-            if entry.copy_of.is_some() {
-                return Err("snapshot copy of a non-triggered invocation".into());
+            if entry.copy_of.is_some() && entry.kind.is_spell() {
+                return Err("snapshot copy of a spell records an ability's controller".into());
             }
             continue;
         };

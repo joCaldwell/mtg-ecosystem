@@ -1,4 +1,5 @@
 import { withReadContext } from "../read-context.ts";
+import { requireWritable, spendAction } from "../safety.ts";
 import { executeCommand, type CommandMeta } from "../commands.ts";
 import { priceResolver, formatPrice } from "../prices.ts";
 import { priceSourceLine } from "./render.ts";
@@ -651,6 +652,7 @@ export const TOOLS: ToolDef[] = [
       const commanders = resolveCards(db, a.commanders ?? []);
       let thesisProposal: number | null = null;
       const id = withTransaction(db, () => {
+        if (process.env.DECKBUILDER_MODE === "hosted") spendAction(db, actor, "deck"); // §19.5, as over HTTP
         const deck = createDeck(db, actor, a.name);
         if (a.list?.trim()) fillFromList(db, actor, deck, a.list);
         const changes: Change[] = commanders.map((c) => {
@@ -682,6 +684,7 @@ export const TOOLS: ToolDef[] = [
     input: { deck: sharedRef, name: z.string().describe("The new deck's name.") },
     run: ({ db, actor }, a) => {
       const source = deckOrShared(db, actor, a.deck);
+      if (process.env.DECKBUILDER_MODE === "hosted") spendAction(db, actor, "deck"); // §19.5, as over HTTP
       const id = forkDeck(db, actor, typeof source === "number" ? requireDeckOwner(db, actor, source).id : source, a.name);
       const from = requireDeck(db, actor, id);
       if (typeof source !== "number" && from.parent_owner_handle) {
@@ -1300,6 +1303,7 @@ function executeTool(ctx: ToolContext, tool: ToolDef, args: unknown): ToolResult
   // The write, attribution and response computation form one operation. A
   // late validation/rendering failure must not leave an unreported mutation.
   if (tool.readOnly) return execute();
+  requireWritable(ctx.db, ctx.actor); // a suspended account's agents only read (§19.6)
   const a = args as Record<string, any>;
   const { idempotency_key, ...input } = a;
   const result = executeCommand(ctx.db, ctx.actor, {

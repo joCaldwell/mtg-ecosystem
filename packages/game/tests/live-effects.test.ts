@@ -191,11 +191,12 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   assert.equal(c({ change: 'remove_all_abilities', except_own_grants: false }), 'loses all abilities');
   const grant: Change = { change: 'add_keywords', keywords: ['flying'] }, strip: Change = { change: 'remove_all_abilities', except_own_grants: true };
   assert.equal(c(strip, [strip, grant]), 'loses all other abilities');
-  assert.equal(c({ change: 'set_colors', colors: ['U'] }), 'becomes blue');
-  assert.equal(c({ change: 'set_colors', colors: ['W', 'B'] }), 'becomes white and black');
-  assert.equal(c({ change: 'set_colors', colors: [] }), 'becomes colorless');
-  assert.equal(c({ change: 'set_colors', colors: ['C'] }), 'becomes colorless');
-  assert.equal(c({ change: 'set_colors', colors: ['C', 'G'] }), null);
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['U'] }), 'becomes blue');
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['W', 'B'] }), 'becomes white and black');
+  assert.equal(c({ change: 'colors', op: 'set', colors: [] }), 'becomes colorless');
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['C'] }), 'becomes colorless');
+  assert.equal(c({ change: 'colors', op: 'set', colors: ['C', 'G'] }), null);
+  assert.equal(c({ change: 'colors', op: 'add', colors: ['U'] }), 'is also blue');
   assert.equal(c({ change: 'add_types', kinds: ['artifact', 'creature'] }), 'is also an artifact and a creature');
   assert.equal(c({ change: 'add_types', kinds: [] }), null);
   assert.equal(c({ change: 'subtypes', op: 'add', family: 'creature', subtypes: ['Elf', 'Warrior'] }), 'is also an Elf Warrior');
@@ -209,8 +210,9 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
   const many = (change: Change) => changeText(change, names, [change], true);
   assert.equal(many({ change: 'add_keywords', keywords: ['flying'] }), 'gain flying');
   assert.equal(many({ change: 'remove_all_abilities', except_own_grants: false }), 'lose all abilities');
-  assert.equal(many({ change: 'set_colors', colors: ['U'] }), 'become blue');
-  assert.equal(many({ change: 'set_colors', colors: [] }), 'become colorless');
+  assert.equal(many({ change: 'colors', op: 'set', colors: ['U'] }), 'become blue');
+  assert.equal(many({ change: 'colors', op: 'set', colors: [] }), 'become colorless');
+  assert.equal(many({ change: 'colors', op: 'add', colors: ['U', 'R'] }), 'are also blue and red');
   assert.equal(many({ change: 'add_types', kinds: ['artifact', 'creature'] }), 'are also artifacts and creatures');
   assert.equal(many({ change: 'subtypes', op: 'add', family: 'creature', subtypes: ['Elf'] }), 'each is also an Elf');
   assert.equal(many({ change: 'all_creature_types' }), 'have all creature types');
@@ -253,7 +255,7 @@ test('unrenderable shapes read as a generic phrase naming the source', () => {
   assert.equal(say(effect('move_replacement', { target: target('a'), from: { zone: 'graveyards' }, to: { zone: 'anywhere' }, instead: { to: 'exile' } })).text,
     'Replacement from Source Card');
   assert.equal(say(effect('continuous', { targets: [target('a')], changes: [] })).text, 'Effect from Source Card');
-  assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', power: '1', toughness: '1' }, { change: 'set_colors', colors: ['C', 'R'] }] })).text,
+  assert.equal(say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', power: '1', toughness: '1' }, { change: 'colors', op: 'set', colors: ['C', 'R'] }] })).text,
     'Effect from Source Card');
   assert.equal(say(effect('prevent_damage', { kind: 'all', by_filter: [{ atom: 'is', object: { ref: 'source' } }] })).text, 'Prevention from Source Card');
   assert.equal(say(effect('prevent_damage', { kind: 'all', by_object: target(null) })).text, 'Prevention from Source Card');
@@ -375,7 +377,7 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   assert.equal(changes({ change: 'power_toughness', power: '2', toughness: '-1' }), 'shift/neutral');
   assert.equal(changes({ change: 'power_toughness', power: 'X', toughness: '1' }), 'shift/neutral');
   assert.equal(changes({ change: 'power_toughness', power: '1', toughness: '1' }, { change: 'remove_all_abilities', except_own_grants: false }), 'shift/neutral');
-  assert.equal(changes({ change: 'set_colors', colors: ['C'] }), 'shift/neutral');
+  assert.equal(changes({ change: 'colors', op: 'set', colors: ['C'] }), 'shift/neutral');
   assert.equal(changes(), 'shift/neutral');
 
   assert.equal(mark(effect('regeneration_shield', { target: target('a') })), 'shield/accent');

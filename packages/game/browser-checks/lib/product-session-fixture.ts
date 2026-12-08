@@ -263,7 +263,7 @@ export async function startHostedFixture(options: { directory: string; dist?: st
   for (const name of ["DECKBUILDER_CLAIM_CODE", "DECKBUILDER_TRUST_PROXY"]) delete process.env[name];
   // Resolve only after setting explicit disposable paths; db.ts reads env once.
   const { openDb } = await import("../../../deck-builder/src/db.ts");
-  const { createHostedAuth, provisionIdentity } = await import("../../../deck-builder/src/auth.ts");
+  const { beginSignup, createHostedAuth, provisionIdentity } = await import("../../../deck-builder/src/auth.ts");
   const { LIMITS } = await import("../../../deck-builder/src/ratelimit.ts");
   check(LIMITS.ui.count === 240 && LIMITS.ui.window === 60_000, "default_ui_budget");
   // Stress prefixes are explicit and cannot establish default-budget acceptance.
@@ -276,7 +276,7 @@ export async function startHostedFixture(options: { directory: string; dist?: st
     const auth = createHostedAuth(db), context = await auth.ready;
     async function enroll() {
       const id = randomUUID();
-      const user = provisionIdentity(db, { id, name: `Fixture ${randomUUID()}` }, "");
+      const user = provisionIdentity(db, { id, name: `Fixture ${randomUUID()}` }, beginSignup(db, "", true));
       db.prepare('INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES(?,?,?,1,?,?)')
         .run(id, "Disposable fixture", `${id}@example.invalid`, Date.now(), Date.now());
       const session = await context.internalAdapter.createSession(id); check(session, "fixture_session");

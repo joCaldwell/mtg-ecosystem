@@ -28,7 +28,8 @@ import type {
   Currency, Store, PriceSource, PriceStatus,
   SearchResult,
   PlayerStats,
-  GameServerRecord, PairingDetails
+  GameServerRecord, PairingDetails,
+  listBlocked, moderationQueue, relations, ModerationAction,
 } from "@mtg-ecosystem/deck-builder/contracts";
 export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
@@ -107,6 +108,12 @@ export interface Session {
   ui_request_budget?: { count: number; window_ms: number };
 }
 
+export type Blocked = ReturnType<typeof listBlocked>[number];
+export type Relations = ReturnType<typeof relations>;
+export type ModerationQueue = ReturnType<typeof moderationQueue>;
+export type { ModerationAction };
+export type ReportReason = "hate" | "harassment" | "sexual" | "spam" | "other";
+
 export interface Settings {
   has_agent_activity: boolean;
   memory_usage: Array<{ name: string; deck_id: number | null; budget: number; used: number; omitted: number }>;
@@ -161,7 +168,7 @@ export const api = {
   connectServer: (code: string, name: string) => request<{ server: GameServerRecord }>("POST", "/api/servers/connect", { code, name }),
   disconnectClient: (client_id:string) => request<{ok:boolean}>("DELETE","/api/account/oauth",{client_id}),
   session: () => request<Session>("GET","/api/session"),
-  signup: (code:string) => request("POST","/api/signup",{code}),
+  signup: (code:string, age_confirmed:boolean) => request("POST","/api/signup",{code,age_confirmed}),
   /** `next` must already be a same-origin path (routes.ts safeNext). */
   signIn: (provider:string, oauth_query:string, next = "/") => request<{url:string}>("POST","/api/auth/sign-in/social",{provider,callbackURL:location.origin + next,errorCallbackURL:location.origin + next,...(oauth_query && new URLSearchParams(oauth_query).has("sig") ? {oauth_query} : {})}),
   signOut: () => request("POST","/api/auth/sign-out",{}),
@@ -171,6 +178,14 @@ export const api = {
   admin: () => request<ReturnType<typeof adminInfo> & { jobs:Settings["jobs"] }>("GET","/api/admin"),
   createInvite: () => request<{code:string}>("POST","/api/admin/invites",{}),
   enqueueJob: (job:"refresh"|"backup") => request("POST","/api/admin/jobs",{job}),
+  // Community safety (contract §19): the browser only, never an agent.
+  blocked: () => request<{ blocked: Blocked[] }>("GET","/api/blocks"),
+  block: (handle:string) => request<{ blocked: Blocked[] }>("POST","/api/blocks",{handle}),
+  unblock: (handle:string) => request<{ blocked: Blocked[] }>("DELETE",`/api/blocks/${encodeURIComponent(handle)}`),
+  relations: (about: { slug: string } | { handle: string }) => request<Relations>("GET",`/api/relations?${new URLSearchParams(about)}`),
+  report: (input: { kind: "deck"; slug: string; reason: ReportReason; note: string } | { kind: "profile"; handle: string; reason: ReportReason; note: string }) => request<{ reported: true }>("POST","/api/reports",input),
+  moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
+  moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
   /** With the table this tab holds, an unchanged one is not sent again. */
   getPlaytest: (deckId: number, held?: { id: string; version: number }) =>

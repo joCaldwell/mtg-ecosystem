@@ -99,11 +99,11 @@ export function approvePairing(db: Database, actor: Actor, code: unknown, name: 
   });
 }
 
-/** Host key → principal. Deleted accounts and removed servers fail. */
+/** Host key → principal. Deleted or banned accounts and removed servers fail. */
 export function verifyServerKey(db: Database, key: string | undefined): GameServerPrincipal | null {
   if (!key || !SERVER_KEY.test(key)) return null;
   const row = db.prepare(`SELECT s.id, s.user_id FROM game_servers s JOIN users u ON u.id = s.user_id
-    WHERE s.key_hash = ? AND u.deleted_at IS NULL`).get(digest(key)) as { id: string; user_id: number } | undefined;
+    WHERE s.key_hash = ? AND u.deleted_at IS NULL AND u.standing != 'banned'`).get(digest(key)) as { id: string; user_id: number } | undefined;
   return row ? { server_id: row.id, user_id: row.user_id } : null;
 }
 /** The server machine polls with its key while the owner decides. */
