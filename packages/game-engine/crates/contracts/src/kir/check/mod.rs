@@ -3873,10 +3873,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 counter,
                 amount,
             } => match from {
+                // CR 113.6, 113.7: the source of an activated or triggered
+                // ability that functions on the battlefield.
                 Ref::Source
-                    if self.env.context == Context::Activated
+                    if self.env.context != Context::Spell
                         && self.env.source_zone == FunctioningZone::Battlefield
-                        && matches!(counter, CounterKind::Named { .. })
                         && counter.admitted()
                         && *amount > Quantity::zero() =>
                 {
