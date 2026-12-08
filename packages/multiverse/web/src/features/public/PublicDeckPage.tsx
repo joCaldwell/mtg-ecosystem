@@ -56,7 +56,9 @@ function SharedDeck({ shared }: { shared: PublicDeckState }) {
   // Local mode is one person, who owns every deck; hosted compares handles.
   const own = session.mode === "local" || session.user?.handle === shared.deck.owner.handle;
   const note = own
-    ? shared.deck.visibility === "private"
+    ? shared.deck.withheld
+      ? "Hidden while a report is reviewed."
+      : shared.deck.visibility === "private"
       ? "This is how viewers would see this deck. It is private: only you can open this link. Choose Share in the deck to change that."
       : `This is how viewers see your deck. It is ${shared.deck.visibility}${shared.deck.visibility === "public" ? " and listed on your profile" : ": anyone with the link can read it"}.`
     : null;

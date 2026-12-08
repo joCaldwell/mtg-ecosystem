@@ -1,0 +1,48 @@
+# Slurs refused in handles and display names (contract §19.4). Curated: the
+# entries of LDNOOBW's "en" list that are slurs against a group (ethnic,
+# homophobic, transphobic, ableist), not general profanity:
+# https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/blob/5faf2ba42d7b1c0977169ec3611df25a3c08eb13/en
+# plus chink, gook and wop from https://en.wikipedia.org/wiki/List_of_ethnic_slurs
+# and retard from https://en.wikipedia.org/wiki/List_of_disability-related_terms_with_negative_connotations
+# Omitted on purpose: "negro" and "mong" (ordinary words in Spanish and for
+# the Hmong) and "dyke" (a Dutch/English surname and word).
+#
+# A plain line matches anywhere in the normalized name. A line starting with
+# "=" matches only as a whole word (or its plural), because it hides inside
+# innocent words: raccoon, tycoon, spicy, Pakistan, fagioli. A line starting
+# with "!" is an innocent word that contains a plain line; it is removed
+# before matching.
+nigger
+nigga
+nignog
+faggot
+jigaboo
+jiggaboo
+jiggerboo
+wetback
+raghead
+towelhead
+slanteye
+shemale
+whitepower
+carpetmuncher
+fudgepacker
+bulldyke
+=fag
+=coon
+=spic
+=paki
+=kike
+=chink
+=gook
+=wop
+=darkie
+=honkey
+=beaner
+=pikey
+=tranny
+=spastic
+=poof
+=retard
+!snigger
+!niggard

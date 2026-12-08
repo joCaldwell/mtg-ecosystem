@@ -8,6 +8,7 @@ import type { Database } from "./sqlite.ts";
 import { type Actor, requireDeckOwner, requireUi } from "./actor.ts";
 import { withTransaction } from "./db.ts";
 import { isUniqueViolation, ServiceError } from "./errors.ts";
+import { isAdmin, profileWithheld, withheldSql } from "./safety.ts";
 import type { DeckCategory, Visibility } from "./deck/service.ts";
 
 const VISIBILITIES: readonly Visibility[] = ["private", "unlisted", "public"];
@@ -100,7 +101,7 @@ export interface PublicProfile {
  * forker's own deck keeps the full snapshot. */
 export function publicParent(db: Database, snapshot: { owner_handle: string; slug: string; name: string } | null): { owner_handle: string; slug: string | null; name: string } | null {
   if (!snapshot) return null;
-  const parent = db.prepare("SELECT d.name, d.visibility, u.handle FROM decks d JOIN users u ON u.id = d.user_id WHERE d.slug = ? AND u.deleted_at IS NULL")
+  const parent = db.prepare(`SELECT d.name, d.visibility, u.handle FROM decks d JOIN users u ON u.id = d.user_id WHERE d.slug = ? AND u.deleted_at IS NULL AND NOT ${withheldSql("d", "u")}`)
     .get(snapshot.slug) as { name: string; visibility: string; handle: string } | undefined;
   if (!parent || parent.visibility === "private") return null;
   return { owner_handle: parent.handle, slug: parent.visibility === "public" ? snapshot.slug : null, name: parent.name };
@@ -110,15 +111,20 @@ export function publicParent(db: Database, snapshot: { owner_handle: string; slu
  * Unlisted decks are reachable only by their link, so they are not listed,
  * and a person with no public deck has no public page: their display name
  * (often a provider's real name) is not shown to anyone who guesses a handle. */
-export function publicProfile(db: Database, _viewer: Actor | null, handle: string): PublicProfile {
-  const user = db.prepare(`SELECT u.id, u.handle, u.display_name FROM users u WHERE u.handle = ? AND u.deleted_at IS NULL AND u.id > 0
-      AND EXISTS (SELECT 1 FROM decks d WHERE d.user_id = u.id AND d.visibility = 'public' AND d.slug IS NOT NULL)`)
+export function publicProfile(db: Database, viewer: Actor | null, handle: string): PublicProfile {
+  // A profile hidden by moderation, its hidden decks and a banned person's page
+  // are withheld from everyone but them and admins (§19.6).
+  const insider = (id: number) => viewer?.user_id === id || isAdmin(db, viewer);
+  const listed = (id: number) => insider(id) ? "1" : `NOT ${withheldSql("d", "u")}`;
+  const user = db.prepare(`SELECT u.id, u.handle, u.display_name FROM users u WHERE u.handle = ? AND u.deleted_at IS NULL AND u.id > 0`)
     .get(String(handle)) as { id: number; handle: string; display_name: string } | undefined;
-  if (!user) throw new ServiceError("There is no one with that handle, or they have no public decks", 404);
+  const shown = user && (insider(user.id) || !profileWithheld(db, user.id))
+    && db.prepare(`SELECT 1 FROM decks d JOIN users u ON u.id = d.user_id WHERE d.user_id = ? AND d.visibility = 'public' AND d.slug IS NOT NULL AND ${listed(user.id)}`).get(user.id);
+  if (!user || !shown) throw new ServiceError("There is no one with that handle, or they have no public decks", 404);
   const decks = db.prepare(
     `SELECT d.id, d.slug, d.name, d.category, d.color_identity, d.parent_owner_handle, d.parent_slug, d.parent_name,
             COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count
-     FROM decks d WHERE d.user_id = ? AND d.visibility = 'public' AND d.slug IS NOT NULL ORDER BY d.name`,
+     FROM decks d JOIN users u ON u.id = d.user_id WHERE d.user_id = ? AND d.visibility = 'public' AND d.slug IS NOT NULL AND ${listed(user.id)} ORDER BY d.name`,
   ).all(user.id) as unknown as Array<{ id: number; slug: string; name: string; category: DeckCategory; color_identity: string; card_count: number; parent_owner_handle: string | null; parent_slug: string | null; parent_name: string | null }>;
   const commanders = db.prepare(
     `SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id

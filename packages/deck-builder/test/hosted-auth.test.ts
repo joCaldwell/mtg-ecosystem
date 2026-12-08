@@ -17,7 +17,7 @@ describe("safe owner claims and single-use invites",()=>{
       const deck=createDeck(db,OWNER,"Existing owner deck");
       assert.deepEqual(enroll(db,"owner-auth",env.DECKBUILDER_CLAIM_CODE,"Owner Identity"),{user_id:1,claimed:true});
       assert.equal(db.prepare("SELECT user_id FROM decks WHERE id=?").get(deck)!.user_id,1);
-      assert.throws(()=>beginSignup(db,env.DECKBUILDER_CLAIM_CODE,env),{status:403});
+      assert.throws(()=>beginSignup(db,env.DECKBUILDER_CLAIM_CODE,true,env),{status:403});
       assert.equal(db.prepare("SELECT auth_id FROM users WHERE id=1").get()!.auth_id,"owner-auth");
     }finally{db.close();}
   });
@@ -40,7 +40,7 @@ test("hosted HTTP session cookies scope UI data; metadata, headers, invite gate 
     assert.deepEqual(started.state.cards.map((c:any)=>[c.oracle_id,c.role]),[["id-atraxa","commander"]]);
     assert.equal((await post({name:"Nobody",commander:"id-missing"})).status>=400,true);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM decks WHERE name='Nobody'").get()!.n,0);
-    assert.equal((await f.call("/api/signup",{method:"POST",headers:{"Content-Type":"application/json"},body:'{"code":"wrong"}'})).status,403);
+    assert.equal((await f.call("/api/signup",{method:"POST",headers:{"Content-Type":"application/json"},body:'{"code":"wrong","age_confirmed":true}'})).status,403);
     const challenge=await f.call("/mcp",{method:"POST"});assert.equal(challenge.status,401);assert.match(challenge.headers.get("www-authenticate")!,/oauth-protected-resource\/mcp/);
     const prm=await f.call("/.well-known/oauth-protected-resource/mcp");assert.equal(prm.status,200);
     const metadata=await prm.json() as any;assert.equal(metadata.resource,f.base+"/mcp");assert.ok(metadata.scopes_supported.includes("deck-builder"));

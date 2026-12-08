@@ -13,6 +13,7 @@ import { getDeck, requireViewableDeck } from "./deck/service.ts";
 import { deckTokens } from "./deck/tokens.ts";
 export type { DeckToken, TokenProducer } from "./deck/tokens.ts";
 import { publicParent } from "./sharing.ts";
+import { deckWithheld } from "./safety.ts";
 import { viewsAndCopies } from "./discover.ts";
 import { listDocumentEdits } from "./documents.ts";
 import { loadScope } from "./memory.ts";
@@ -102,6 +103,8 @@ export function publicDeckState(db: Database, viewer: Actor | null, slug: string
       color_identity: view.deck.color_identity,
       category: view.deck.category,
       visibility: row.visibility,
+      // Only its owner and admins read a withheld deck; they see why (§19.6).
+      withheld: deckWithheld(db, row.id),
       parent: publicParent(db, view.deck.upstream),
       ...viewsAndCopies(db, row.id),
     },

@@ -41,7 +41,7 @@ export function verifyToken(db: Database, secret: string, now = Date.now()): Act
   if (!secret || secret.length > 256) return null;
   const digest = Buffer.from(hash(secret), "hex");
   const rows = db.prepare(`SELECT t.id, t.user_id, t.label, t.token_hash FROM agent_tokens t
-    JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND t.revoked_at IS NULL AND u.deleted_at IS NULL`)
+    JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND t.revoked_at IS NULL AND u.deleted_at IS NULL AND u.standing != 'banned'`)
     .all(prefixOf(secret)) as unknown as { id: number; user_id: number; label: string; token_hash: string }[];
   for (const row of rows) {
     const stored = Buffer.from(row.token_hash, "hex");
