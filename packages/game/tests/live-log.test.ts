@@ -76,8 +76,8 @@ test('a card revealed from an opening hand is logged for its owner by Oracle ide
     known_searched_hand: known,
     setup: { round: 0, phase: 'opening_actions', players: [{ player: 0, kept: true, mulligans_taken: 0 }, { player: 1, kept: true, mulligans_taken: 0 }] } as unknown as NonNullable<View['setup']>,
   });
-  const log = read(setup([]), setup([[1, 'bear']]), setup([[1, 'bear'], [1, 'relic']]), view({ turn: 1, step: 'upkeep', known_searched_hand: [[1, 'bear'], [1, 'relic']] }));
-  assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Revealed [Bear]', 'Seat 2: Revealed [Relic]']);
+  const log = read(setup([]), setup([[1, 'bear']]), setup([[1, 'bear'], [1, 'relic'], [0, 'bear']]), view({ turn: 1, step: 'upkeep', known_searched_hand: [[1, 'bear'], [1, 'relic'], [0, 'bear']] }));
+  assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Revealed [Bear]', 'Seat 2: Revealed [Relic]', 'You: Revealed [Bear]']);
 });
 
 test('a table opened mid-game says where the log starts and logs nothing before it', () => {
