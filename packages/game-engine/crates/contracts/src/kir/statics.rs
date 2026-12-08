@@ -149,6 +149,15 @@ pub enum StaticRule {
         player: PlayerExpr,
         allowance: Allowance,
     },
+    /// CR 603.2d: when `cause` causes a triggered ability of a permanent
+    /// in `affects` to trigger, that ability triggers `count` additional
+    /// times. `cause` is read as a trigger's event is, with "you" this
+    /// static's controller.
+    AdditionalTriggers {
+        affects: Scope,
+        cause: EventPattern,
+        count: u32,
+    },
     /// CR 113.6m, 611.3: permit playing cards in the stated zone.
     PlayPermission {
         zone: PlayZone,
@@ -987,6 +996,7 @@ impl StaticRule {
             Self::ActivationCost {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
+            Self::AdditionalTriggers { affects, .. } => vec![affects],
             Self::Replacement { effect } => match effect {
                 ReplacementRule::Move { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
@@ -2578,6 +2588,27 @@ impl crate::StaticAbility {
                         on_battlefield
                             && player_is_bound(player)
                             && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
+                    }
+                    // CR 603.2d: permanents' triggered abilities, counted
+                    // where they trigger.
+                    StaticRule::AdditionalTriggers {
+                        affects,
+                        cause,
+                        count,
+                    } => {
+                        on_battlefield
+                            && *count > 0
+                            && matches!(
+                                affects,
+                                Scope::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    member: None,
+                                    ..
+                                }
+                            )
+                            && affects.attachment().is_none()
+                            && scope_valid(affects, definition, Layer::Ability)
+                            && super::events::check_additional_trigger_cause(cause).is_ok()
                     }
                     StaticRule::PlayPermission {
                         zone,

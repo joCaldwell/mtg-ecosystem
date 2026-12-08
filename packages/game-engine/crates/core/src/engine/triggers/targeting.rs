@@ -254,6 +254,7 @@ fn publish_target_drafts(
                     TriggerOccurrenceId::Target(id.clone()),
                     draft.witness,
                     binding,
+                    0,
                 ),
             )?;
             // Enqueue with the announcement face, then supply any later
