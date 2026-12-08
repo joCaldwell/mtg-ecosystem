@@ -330,8 +330,6 @@
     color-mix(in srgb, var(--bg) 64%, transparent) calc(var(--art-caption-fade) + 24px),
     color-mix(in srgb, var(--bg) 74%, transparent) calc(var(--art-caption-fade) + 44px),
     color-mix(in srgb, var(--bg) 74%, transparent) 100%);
-  /* Credits are intentionally barely visible at rest (owner direction). */
-  --art-gallery-credit-opacity: 0.22;
   /* Glass: everything that sits on card art (controls, menus, artist
      credits). No ring: blur and tint alone set it apart (owner direction,
      2026-12-08, with more art showing through than before). Over pure-white
