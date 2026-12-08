@@ -2145,6 +2145,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::Destroy { what, .. }
             | Verb::Tap { what }
             | Verb::Untap { what }
+            | Verb::PhaseOut { what }
             | Verb::GrantPlay { what, .. }
             | Verb::Play { what, .. } => self.set(what),
             Verb::InstallReplacement {
@@ -3861,6 +3862,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Counter { .. }
             | Verb::Tap { .. }
             | Verb::Untap { .. }
+            | Verb::PhaseOut { .. }
             | Verb::Search { .. }
             | Verb::Shuffle { .. }
             | Verb::PartitionLibraryTop { .. }
@@ -4292,6 +4294,10 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             out.insert(Capability::TransformSourceV1);
         }
         Verb::Untap { what } => tap::untap_capabilities(what, out),
+        // CR 702.26.
+        Verb::PhaseOut { .. } => {
+            out.insert(Capability::PhaseOutV1);
+        }
         Verb::CreateTokens { token, .. } => tokens::capabilities(token, out),
         Verb::PutCounters { parts } => {
             for part in parts {

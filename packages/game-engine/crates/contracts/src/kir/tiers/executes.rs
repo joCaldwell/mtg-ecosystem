@@ -771,6 +771,7 @@ fn validate_target_bindings(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
                         | kir::Verb::Untap { what }
+                        | kir::Verb::PhaseOut { what }
                         | kir::Verb::Move { what, .. }
                     ) if *what == kir::SetExpr::target(slot))
                         && !matches!(node, kir::Node::Do(verb)

@@ -183,7 +183,7 @@ fn master_thief_phasing_out_ends_the_duration() {
     settle(&mut g, &[target(ring)]);
     assert_eq!(controller(&g, ring), PlayerId(0));
     let thief = object(&g, 0);
-    g.phase_out_permanents(phasing::PhaseSelection::Target(thief))
+    g.phase_out_permanents(&[thief])
         .unwrap();
     assert_eq!(controller(&g, ring), PlayerId(2));
     assert!(g.state.rules.effects.is_empty());

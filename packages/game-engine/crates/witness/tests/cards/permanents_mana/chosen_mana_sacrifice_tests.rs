@@ -353,7 +353,7 @@ fn sacrifice_rechecks_control_subtype_and_departure_during_selection() {
 
     let mut phased = game.fork();
     phased
-        .phase_out_permanents(phasing::PhaseSelection::Target(stolen))
+        .phase_out_permanents(&[stolen])
         .unwrap();
     // A choice cannot pay with an object that phased out after the offer.
     let recheck = Driver::request(&mut phased, u64::MAX);

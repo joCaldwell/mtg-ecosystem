@@ -593,6 +593,10 @@ fn facts(
             | ProposedEvent::Move { object, .. } => {
                 objects.insert(*object);
             }
+            // CR 702.26g: the attachments the closure adds change too.
+            ProposedEvent::PhaseOut { objects: selected } => {
+                objects.extend(txn.phase_out_members(selected)?.into_iter().map(|(id, _)| id));
+            }
             ProposedEvent::LeaveGame {
                 object,
                 departing_owner,
@@ -1331,6 +1335,13 @@ fn apply_leaf(
 ) -> Result<(), String> {
     // A procedure outside a batch (setup) records no lineage.
     txn.quantity_log.clear();
+    // CR 702.26: only a resolving instruction (or a test board) phases
+    // permanents out.
+    if matches!(proposed, ProposedEvent::PhaseOut { .. })
+        && !matches!(cause, BatchCause::Instruction { .. } | BatchCause::Fixture)
+    {
+        return Err("phase-out requires an instruction batch".into());
+    }
     let producer = if let ProposedEvent::AddMana {
         player,
         source,

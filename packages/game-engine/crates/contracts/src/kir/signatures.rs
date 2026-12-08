@@ -25,6 +25,8 @@ pub enum EvaluatedVerb {
     Move,
     AdditionalLandPlays,
     TapStatus,
+    /// CR 702.26b, d, g, h.
+    PhaseOut,
     Counter,
     Destroy,
     ChangeFace,
@@ -527,6 +529,11 @@ const TAP_STATUS: VerbSignature = VerbSignature {
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[],
 };
+/// CR 702.26b, d, g, h: the selected permanents phase out together.
+const PHASE_OUT: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::PhaseOut,
+    ..TAP_STATUS
+};
 const DESTROY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Destroy,
     slots: &[BATTLEFIELD_SUBJECTS],
@@ -684,6 +691,9 @@ pub enum Evaluated<'a> {
         what: &'a SetExpr,
         tap: bool,
     },
+    PhaseOut {
+        what: &'a SetExpr,
+    },
     Destroy {
         what: &'a SetExpr,
         regeneration_forbidden: bool,
@@ -734,6 +744,7 @@ impl<'a> Evaluated<'a> {
             Self::Search { search, .. } => Some(&search.maximum),
             Self::Move { .. }
             | Self::TapStatus { .. }
+            | Self::PhaseOut { .. }
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
@@ -776,7 +787,9 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. } | Self::Destroy { what, .. } => OperandClass::sets(what)
+            Self::TapStatus { what, .. }
+            | Self::PhaseOut { what }
+            | Self::Destroy { what, .. } => OperandClass::sets(what)
                 .into_iter()
                 .map(|class| (slot(0), class))
                 .collect(),
@@ -870,6 +883,7 @@ impl Verb {
                     tap: matches!(self, Self::Tap { .. }),
                 },
             )),
+            Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
             Self::Destroy {
                 what,
                 regeneration_forbidden,
@@ -1341,6 +1355,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::PutCounters
                     | V::Move
                     | V::TapStatus
+                    | V::PhaseOut
                     | V::Destroy
                     | V::Shuffle
                     | V::PartitionLibrary,
