@@ -1,8 +1,8 @@
-mod added_phases;
 mod ability_loss;
 mod activation_bans;
 mod activation_costs;
 mod actuals;
+mod added_phases;
 mod additional_triggers;
 mod antecedents;
 mod attachments;

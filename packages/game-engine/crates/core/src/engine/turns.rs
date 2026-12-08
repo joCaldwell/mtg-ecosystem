@@ -81,30 +81,15 @@ impl RulesTxn {
     }
 
     #[inline]
-    /// CR 500.8: the phases come directly after the current phase, before
-    /// any added to it earlier. With `during`, only in a phase of that kind.
     pub(super) fn add_phases(
         &mut self,
         during: Option<mtg_contracts::kir::AddedPhase>,
         phases: &[mtg_contracts::kir::AddedPhase],
     ) {
-        use mtg_contracts::kir::AddedPhase;
-        let phase = |added: AddedPhase| match added {
-            // CR 505.1a: an added main phase is a postcombat main phase.
-            AddedPhase::Main => Phase::PostcombatMain,
-            AddedPhase::Combat => Phase::Combat,
-        };
-        let current = self.state.rules.turn.step.phase();
-        let in_kind = during.is_none_or(|kind| match kind {
-            AddedPhase::Main => matches!(current, Phase::PrecombatMain | Phase::PostcombatMain),
-            AddedPhase::Combat => current == Phase::Combat,
-        });
-        if in_kind {
-            let to_come = &mut self.rules_mut().turn.schedule.to_come;
-            to_come.splice(0..0, phases.iter().copied().map(phase));
-        }
+        add_phases(self, during, phases)
     }
 
+    #[inline]
     pub(crate) fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String> {
         next_turn_state(self)
     }
@@ -126,6 +111,30 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn enter_turn_step(&mut self) -> Result<(), String> {
         enter_turn_step(self)
+    }
+}
+
+/// CR 500.8: the phases come directly after the current phase, before any
+/// added to it earlier. With `during`, only in a phase of that kind.
+fn add_phases(
+    txn: &mut RulesTxn,
+    during: Option<mtg_contracts::kir::AddedPhase>,
+    phases: &[mtg_contracts::kir::AddedPhase],
+) {
+    use mtg_contracts::kir::AddedPhase;
+    let phase = |added: AddedPhase| match added {
+        // CR 505.1a: an added main phase is a postcombat main phase.
+        AddedPhase::Main => Phase::PostcombatMain,
+        AddedPhase::Combat => Phase::Combat,
+    };
+    let current = txn.state.rules.turn.step.phase();
+    let in_kind = during.is_none_or(|kind| match kind {
+        AddedPhase::Main => matches!(current, Phase::PrecombatMain | Phase::PostcombatMain),
+        AddedPhase::Combat => current == Phase::Combat,
+    });
+    if in_kind {
+        let to_come = &mut txn.rules_mut().turn.schedule.to_come;
+        to_come.splice(0..0, phases.iter().copied().map(phase));
     }
 }
 

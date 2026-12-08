@@ -6,8 +6,8 @@
 use super::*;
 use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
-pub(crate) mod card_result;
 mod add_phases;
+pub(crate) mod card_result;
 mod choose_object;
 mod coin;
 mod combat;
