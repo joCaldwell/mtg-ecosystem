@@ -293,7 +293,7 @@ async function ship() {
   const { tag, release } = await publishFrom(tree, out);
 
   // The approval commit changes only these two files (never the protocol).
-  const changed = text('git', ['-C', tree, 'status', '--porcelain', '--untracked-files=all']).split('\n').filter(Boolean).sort();
+  const changed = execFileSync('git', ['-C', tree, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' }).split('\n').filter(Boolean).sort();
   const expected = [' M packages/game/server/release.json', ' M packages/game/web/src/session/qualification.ts'];
   if (changed.join('\n') !== expected.join('\n')) throw new Error(`The approval would change more than qualification.ts and release.json:\n${changed.join('\n')}`);
   run('git', ['-C', tree, 'add', ...expected.map(line => line.slice(3))]);
