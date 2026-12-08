@@ -34,7 +34,7 @@ impl RulesTxn {
         grantor: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
         match_condition: Option<ConditionEvidence>,
-        arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
+        arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding, u32),
     ) -> Result<TriggerId, String> {
         enqueue_trigger(
             self,
@@ -275,7 +275,12 @@ fn enqueue_trigger(
     grantor: Option<ObjectBefore>,
     death_controller: Option<PlayerId>,
     match_condition: Option<ConditionEvidence>,
-    (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
+    (occurrence, witness, binding, repeat): (
+        TriggerOccurrenceId,
+        TriggerEventWitness,
+        EventBinding,
+        u32,
+    ),
 ) -> Result<TriggerId, String> {
     // CR 113.7a, 113.10a: exactly a granted trigger records its grantor.
     if ability.granted().map(|grant| grant.grantor) != grantor.as_ref().map(|facts| facts.object) {
@@ -366,6 +371,7 @@ fn enqueue_trigger(
         witness: witness.clone(),
         binding,
         order_reads,
+        repeat,
     });
     txn.record_event(Event::TriggerCollected {
         trigger_id: id,
@@ -649,6 +655,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         event: trigger.event,
                         witness: trigger.witness,
                         binding: trigger.binding,
+                        repeat: trigger.repeat,
                     },
                     player_targets: vec![],
                     id: stack_id,

@@ -50,6 +50,10 @@ pub struct PendingTrigger {
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grantor: Option<Box<actions::GrantorFacts>>,
+    /// CR 603.2d: which additional time this ability triggered on its
+    /// occurrence (0 for the first).
+    #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]
+    pub(super) repeat: u32,
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
@@ -180,23 +184,30 @@ struct TriggerMember<'a> {
     group_player: Option<PlayerId>,
     group_source: Option<ObjectId>,
     attack_defender: Option<AttackDefenderKey>,
+    repeat: u32,
 }
+
+/// A committed trigger instance: occurrence, source, ability, member and
+/// its additional-trigger repeat (CR 603.2d).
+type CommittedTrigger<'a> = (
+    Option<&'a TriggerOccurrenceId>,
+    Option<ObjectId>,
+    EffectiveTriggerAbility,
+    WitnessMember,
+    u32,
+);
 
 #[derive(Default)]
 struct TriggerOccurrences<'a> {
     members: BTreeSet<TriggerMember<'a>>,
-    committed: BTreeSet<(
-        Option<&'a TriggerOccurrenceId>,
-        Option<ObjectId>,
-        EffectiveTriggerAbility,
-        WitnessMember,
-    )>,
+    committed: BTreeSet<CommittedTrigger<'a>>,
     movements: BTreeSet<(
         ObjectId,
         CardFace,
         EffectiveTriggerAbility,
         ObjectId,
         TriggerMovement,
+        u32,
     )>,
 }
 
@@ -207,11 +218,13 @@ impl<'a> TriggerOccurrences<'a> {
         source: Option<ObjectId>,
         ability: EffectiveTriggerAbility,
         member: WitnessMember,
+        repeat: u32,
     ) -> bool {
         // Actual members already name their exact occurrence, even when
         // their group starts at a different member of the same publication.
         let occurrence = matches!(member, WitnessMember::BlockPair(_)).then_some(event);
-        self.committed.insert((occurrence, source, ability, member))
+        self.committed
+            .insert((occurrence, source, ability, member, repeat))
     }
 }
 
@@ -1902,6 +1915,9 @@ fn entry_witness(
     let movement = match witness {
         TriggerEventWitness::ZoneChange { change, .. } => Some(change.clone()),
         TriggerEventWitness::TokenEntered { .. } => None,
+        // A matched or grouped entry, read again by an additional-triggers
+        // cause (CR 603.2d), is already its entrant's witness.
+        TriggerEventWitness::Entered { .. } => return Ok(witness.clone()),
         _ => return Err("missing actual entry movement".into()),
     };
     Ok(TriggerEventWitness::Entered {

@@ -611,6 +611,7 @@ fn static_interference(
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
+            | StaticRule::AdditionalTriggers { .. }
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }

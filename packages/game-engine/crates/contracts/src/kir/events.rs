@@ -915,6 +915,39 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
     Ok(())
 }
 
+/// CR 603.2d: the event of an additional-triggers static's "If [event]
+/// causes": entering, casting or copying, matched as a trigger's event is,
+/// with "you" the static's controller. A cause never names the static's
+/// source or host: the matcher binds those to the triggering permanent.
+/// A look-back cause (CR 603.10a) is not decided here.
+pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirError> {
+    check_event(cause, false)?;
+    let identity = |pred: &Pred| mentions(pred, Ref::Source) || mentions(pred, Ref::AttachedTo);
+    for event in cause.alternatives() {
+        let reads_identity = match event {
+            EventPattern::Enters { object } => identity(object),
+            EventPattern::Cast {
+                spell,
+                targets_source,
+                target,
+                ..
+            } => *targets_source || !target.is_empty() || identity(spell),
+            EventPattern::Copy { spell, .. } => identity(spell),
+            _ => {
+                return Err(KirError::Unaudited(
+                    "additional-triggers cause event".into(),
+                ));
+            }
+        };
+        if reads_identity {
+            return Err(KirError::Scope(
+                "additional-triggers cause names the source".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn check_event_branches(
     pattern: &EventPattern,
     attachment: bool,
@@ -1022,6 +1055,7 @@ fn check_event_branches(
     }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
+        EventPattern::Copy { copier, .. } => &[copier],
         EventPattern::BecomesTapped {
             activator: Some(player),
             ..
@@ -1153,7 +1187,7 @@ fn check_event_branches(
         // CR 601.2i: a spell is never this permanent or its host.
         if matches!(
             pattern,
-            EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
+            EventPattern::Cast { .. } | EventPattern::Copy { .. } | EventPattern::ManaSpent { .. }
         ) && !pattern.casts_source()
             && (mentions(object, Ref::Source) || mentions(object, Ref::AttachedTo))
         {
@@ -1165,6 +1199,7 @@ fn check_event_branches(
         if matches!(
             pattern,
             EventPattern::Cast { .. }
+                | EventPattern::Copy { .. }
                 | EventPattern::ManaSpent { .. }
                 | EventPattern::Attacks { .. }
                 | EventPattern::AttackDeclaration { .. }
