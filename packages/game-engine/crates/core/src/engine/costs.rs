@@ -535,11 +535,11 @@ fn construct_spell_cost(
                 Zone::Graveyard { .. }
                     if source.face == CardFace::Back
                         && txn
-                            .definition(source.card)?
+                            .card_definition(source.card)?
                             .transformed_cast_cost()
                             .is_some() =>
                 {
-                    txn.definition(source.card)?
+                    txn.card_definition(source.card)?
                         .transformed_cast_cost()
                         .ok_or("missing transforming cast cost")?
                         .clone()

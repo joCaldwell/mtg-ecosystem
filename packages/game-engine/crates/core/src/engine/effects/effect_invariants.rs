@@ -107,7 +107,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                 // CR 712.18: only a transforming card's program can come
                 // from a face other than the one its incarnation has.
                 || (e.origin.source_face != e.origin.source.face
-                    && !txn.definition(e.origin.source.card)?.transforms())
+                    && !txn.physical_definition(e.origin.source.card)?.transforms())
         {
             return Err("effect origin stack identity invariant".into());
         }
@@ -125,7 +125,9 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                     Some(ActivatedAbilityIdentity::Printed { .. })
                 )
                 || (granted.face != granted.grant.grantor.face
-                    && !txn.definition(granted.grant.grantor.card)?.transforms())
+                    && !txn
+                        .physical_definition(granted.grant.grantor.card)?
+                        .transforms())
             {
                 return Err("effect origin grant invariant".into());
             }

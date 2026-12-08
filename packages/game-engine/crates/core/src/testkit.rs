@@ -866,7 +866,7 @@ impl GameTestkit for Game {
         batch.commit_damage_fixture(self)
     }
     fn definition(&self, card: CardId) -> Result<&Definition, String> {
-        Ok(RulesTxn::definition(self, card)?)
+        RulesTxn::physical_definition(self, card)
     }
     fn derived_characteristics(&self, object: ObjectId) -> Result<Characteristics, String> {
         RulesTxn::derived_characteristics(self, object)

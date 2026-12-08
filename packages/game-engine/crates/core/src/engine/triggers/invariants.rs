@@ -217,7 +217,7 @@ fn validate_trigger_source(
     // can name a later controller; CR 603.3a fixes the trigger's
     // controller when it triggers (`enqueue_trigger`).
     if controller.0 >= 4
-        || (face != source.face && !txn.definition(source.card)?.transforms())
+        || (face != source.face && !txn.physical_definition(source.card)?.transforms())
         || fact.object != source
         || fact.owner
             != txn
@@ -275,7 +275,8 @@ fn validate_trigger_grantor(
             record.facts.object == grant.grantor
                 && record.facts.zone == Zone::Battlefield
                 && record.handles.len() == 4
-                && (face == grant.grantor.face || txn.definition(grant.grantor.card)?.transforms())
+                && (face == grant.grantor.face
+                    || txn.physical_definition(grant.grantor.card)?.transforms())
         }
         (EffectiveTriggerAbility::Effect { effect }, None) => {
             ability_layers::effect_granted_triggered(txn, effect).is_ok()
@@ -407,7 +408,7 @@ fn validate_trigger_witness(
     // CR 107.3m: a suspended entry trigger that may read the spell's X
     // keeps the exact entry row it reads; a token's entry has none.
     if txn
-        .face_definition(source.card, face)?
+        .face_definition(copiable_identity::ValuesKey::kept(source.card, face))?
         .entry_trigger_reads_x(&definition)
     {
         match evidence.0 {
@@ -2013,6 +2014,9 @@ fn bind_trigger_object_targets(
     Ok(())
 }
 
+/// CR 113.7a: a trigger's ability, read from the face it triggered from.
+/// `source` and `face` are the kept key of the saved trigger that names it
+/// (a pending trigger, a stack entry or a trigger use).
 fn effective_trigger(
     txn: &RulesTxn,
     source: ObjectId,
@@ -2021,15 +2025,20 @@ fn effective_trigger(
 ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { index } => txn
-            .face_definition(source.card, face)?
+            .face_definition(copiable_identity::ValuesKey::kept(source.card, face))?
             .triggered
             .get(index as usize)
             .map(std::borrow::Cow::Borrowed)
             .ok_or_else(|| "missing intrinsic triggered definition".into()),
-        EffectiveTriggerAbility::Granted { grant, face } => {
-            ability_layers::granted_triggered(txn.face_definition(grant.grantor.card, face)?, grant)
-                .map(std::borrow::Cow::Borrowed)
-        }
+        EffectiveTriggerAbility::Granted { grant, .. } => ability_layers::granted_triggered(
+            txn.face_definition(
+                ability
+                    .grantor_key()
+                    .ok_or("granted trigger without its grantor")?,
+            )?,
+            grant,
+        )
+        .map(std::borrow::Cow::Borrowed),
         EffectiveTriggerAbility::Effect { effect } => {
             ability_layers::effect_granted_triggered(txn, effect).map(std::borrow::Cow::Borrowed)
         }

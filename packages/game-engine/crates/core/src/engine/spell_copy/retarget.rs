@@ -45,6 +45,12 @@ pub struct StackAbility {
 }
 
 impl StackAbility {
+    /// CR 113.7a: the kept values key of the face this ability's program
+    /// is read from; `source` is its source's card.
+    fn key(&self, source: CardId) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(source, self.face)
+    }
+
     fn of(entry: &StackInstance) -> Option<Box<Self>> {
         (!entry.kind.is_spell()).then(|| {
             Box::new(Self {
@@ -479,8 +485,7 @@ pub(in crate::engine) fn valid_target_update(
         Some(ability) => match state::ability_program(
             txn,
             &ability.kind,
-            update.affected_fact.object.card,
-            ability.face,
+            ability.key(update.affected_fact.object.card),
             update.before.mode_mask,
         ) {
             Ok(program) => Some(program),

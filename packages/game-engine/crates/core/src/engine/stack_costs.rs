@@ -30,6 +30,14 @@ pub struct ActivationUse {
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
 }
+
+impl ActivationUse {
+    /// CR 113.7a: the kept values key of the face the ability was
+    /// activated from.
+    pub(super) fn key(&self) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(self.source.card, self.face)
+    }
+}
 fn is_zero_use(n: &u32) -> bool {
     *n == 0
 }
@@ -78,16 +86,16 @@ impl RulesTxn {
         validate_activation_condition_check(self, player, source, condition, check)
     }
 
-    /// The condition of printed stack ability `ability` of `source`'s
-    /// `face` (CR 113.7a: the face it was activated from).
+    /// The condition of stack ability `ability`, read from the values
+    /// `defining` keys: its source's for a printed ability, its grantor's
+    /// for a granted one (CR 113.7a: as it was activated).
     #[inline]
     pub(super) fn activated_condition(
         &self,
-        source: ObjectId,
-        face: CardFace,
+        defining: copiable_identity::ValuesKey,
         ability: ability_layers::ActivatedKey,
     ) -> Result<Option<KirCond>, String> {
-        activated_condition(self, source, face, ability)
+        activated_condition(self, defining, ability)
     }
 
     #[inline]
@@ -116,11 +124,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn activation_limit(
         &self,
-        source: ObjectId,
-        face: CardFace,
+        source: copiable_identity::ValuesKey,
         ability: u32,
     ) -> Result<Option<u32>, String> {
-        activation_limit(self, source, face, ability)
+        activation_limit(self, source, ability)
     }
 
     /// CR 601.2i, 602.2b, 602.5b: only a successfully completed activation
@@ -308,22 +315,18 @@ fn validate_activation_condition_check(
 }
 fn activated_condition(
     txn: &RulesTxn,
-    source: ObjectId,
-    face: CardFace,
+    defining: copiable_identity::ValuesKey,
     ability: ability_layers::ActivatedKey,
 ) -> Result<Option<KirCond>, String> {
-    // `face` is the face defining the ability: the source's for a printed
-    // ability, the grantor's for a granted one (CR 113.7a).
     let defined = match ability {
         ActivatedAbilityIdentity::Printed { index } => txn
-            .face_definition(source.card, face)?
+            .face_definition(defining)?
             .activated
             .get(index as usize)
             .ok_or("missing activated ability")?,
-        ActivatedAbilityIdentity::Granted { grant } => ability_layers::granted_activated(
-            txn.face_definition(grant.grantor.card, face)?,
-            grant,
-        )?,
+        ActivatedAbilityIdentity::Granted { grant } => {
+            ability_layers::granted_activated(txn.face_definition(defining)?, grant)?
+        }
     };
     Ok(defined
         .restriction
@@ -392,7 +395,7 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
         if txn.current(key.source)?.zone != Zone::Battlefield
             || !earlier
             || txn
-                .activation_limit(key.source, key.face, key.ability)?
+                .activation_limit(key.key(), key.ability)?
                 .is_none_or(|limit| key.nth >= limit)
         {
             return Err("snapshot activation use invariant".into());
@@ -402,12 +405,11 @@ fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
 }
 pub(super) fn activation_limit(
     txn: &RulesTxn,
-    source: ObjectId,
-    face: CardFace,
+    source: copiable_identity::ValuesKey,
     ability: u32,
 ) -> Result<Option<u32>, String> {
     Ok(txn
-        .face_definition(source.card, face)?
+        .face_definition(source)?
         .activated
         .get(ability as usize)
         .ok_or("missing limited activation slot")?
@@ -427,7 +429,7 @@ fn record_ability_activated(
     let face = entry.source_face;
     let from = entry.cast_from;
     if let Some(index) = ability.printed_index()
-        && let Some(limit) = txn.activation_limit(source, face, index)?
+        && let Some(limit) = txn.activation_limit(entry.program_key()?, index)?
         && txn.current(source).is_ok()
     {
         let nth = txn.activation_use_count(source, face, index);
@@ -583,13 +585,15 @@ fn announce_ability(
         return Err("ability proposal requires its ordinary priority owner".into());
     }
     txn.validate_activation(player, object, ability)?;
-    // CR 602.5: the condition is read once, as the activation begins.
-    let defining = match ability.granted() {
-        Some(grant) => txn.current(grant.grantor)?.face(),
-        None => txn.current(object)?.face(),
-    };
+    // CR 602.5: the condition is read once, as the activation begins,
+    // from the values of the object or grantor that defines the ability.
+    let defining = txn
+        .copiable_values(CopiableView::Live(
+            ability.granted().map_or(object, |grant| grant.grantor),
+        ))?
+        .key()?;
     let condition = txn
-        .activated_condition(object, defining, ability)?
+        .activated_condition(defining, ability)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
     let cost = txn.object_activated(object, ability)?.cost.clone();
@@ -598,7 +602,7 @@ fn announce_ability(
     // CR 113.7a: a granted ability keeps its grantor's face and facts.
     let grantor = match ability.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            face: defining,
+            face: txn.current(grant.grantor)?.face(),
             facts: txn.object_before(grant.grantor)?,
             handles: txn.capture_trigger_source_handles(grant.grantor)?,
         })),
@@ -1047,7 +1051,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
             .owner;
         let transformed_back = entry.source_id()?.face == CardFace::Back
             && txn
-                .definition(entry.source_id()?.card)?
+                .card_definition(entry.source_id()?.card)?
                 .transformed_cast_cost()
                 .is_some();
         // CR 608.2g: an effect cast it while resolving, under that
