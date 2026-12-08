@@ -489,7 +489,8 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
         || program.timing != SpellTiming::Instant
         || program.functioning_zone != FunctioningZone::Stack
         || !program.optional_additional_costs.is_empty()
-        || program.has_optional_targets()
+        // A variable occurrence's optional slot is its minimum (CR 115.6).
+        || (program.has_optional_targets() && program.variable_target_count().is_none())
         || !program.additional_costs.is_empty()
     {
         return unaudited("resolution trigger program shell");

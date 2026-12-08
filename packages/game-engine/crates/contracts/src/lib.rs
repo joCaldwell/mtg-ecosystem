@@ -3129,7 +3129,8 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
 // One primitive mapping for targeted and set grants, including schema closure.
 
 fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgram) {
-    if program.has_optional_targets() {
+    // A variable occurrence's optional slot is its minimum, read below.
+    if program.has_optional_targets() && program.variable_target_count().is_none() {
         set.insert(Capability::OptionalObjectTargetV1);
     }
     if program.target_group().is_some() {
@@ -3140,12 +3141,13 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         });
     }
     if let Some(count) = program.variable_target_count() {
-        set.insert(match count {
-            kir::VariableTargetCount::ExactlyX => Capability::CountedTargetGroupV1,
-            kir::VariableTargetCount::Any | kir::VariableTargetCount::UpToX => {
+        set.insert(
+            if count == kir::VariableTargetCount::X && program.minimum_target_count() > 0 {
+                Capability::CountedTargetGroupV1
+            } else {
                 Capability::OptionalTargetGroupV1
-            }
-        });
+            },
+        );
     }
     for target in &program.targets {
         if target

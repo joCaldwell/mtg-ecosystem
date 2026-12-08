@@ -1,8 +1,9 @@
 //! Counted target occurrences: "two target creatures", "up to three target
 //! cards from your graveyard" (CR 115.1d, 115.3, 601.2c, 608.2b).
 //!
-//! One printed occurrence announces `count` distinct objects, or any number
-//! up to it. It lowers to `count` slots with one domain and filter; slot `k`
+//! One printed occurrence announces `count` distinct objects, or at least
+//! `required` of them ("up to two": none; "one or two": one). It lowers to
+//! `count` slots with one domain and filter, the required ones first; slot `k`
 //! is the archive selection identity with `/k` appended for `k > 0`, the
 //! shape `SpellProgram::target_group` recognizes. A variable occurrence
 //! keeps one slot and records its cardinality on the program. A simultaneous
@@ -16,7 +17,7 @@ const MAX_GROUP: u32 = 7;
 
 struct Group {
     count: u32,
-    up_to: bool,
+    required: u32,
     selection: String,
 }
 
@@ -29,7 +30,11 @@ impl Group {
         }
     }
     fn code(&self) -> &'static str {
-        if self.up_to { "up_to" } else { "count" }
+        match self.required {
+            0 => "up_to",
+            r if r == self.count => "count",
+            _ => "minimum",
+        }
     }
 }
 
@@ -69,22 +74,32 @@ fn group(field: &ast::ObjectRef) -> Option<Group> {
     let ast::ObjectRef::Target(target) = field else {
         return None;
     };
-    let ast::Amount::Fixed(count) = &*target.count else {
-        return None;
+    let fixed = |amount: &ast::Amount| match amount {
+        ast::Amount::Fixed(count) => u32::try_from(count.value).ok(),
+        _ => None,
     };
-    let count = u32::try_from(count.value)
-        .ok()
-        .filter(|count| *count >= 2)?;
-    Some(Group {
+    // CR 601.2c: "one or two target creatures" announces one or two.
+    let (count, required) = match (&*target.count, target.up_to) {
+        (ast::Amount::Chosen(chosen), None) => {
+            let count = fixed(chosen.maximum.as_deref()?)?;
+            let required = u32::try_from(chosen.minimum).ok()?;
+            (count, required)
+        }
+        (count, up_to) => {
+            let count = fixed(count)?;
+            (count, if up_to == Some(true) { 0 } else { count })
+        }
+    };
+    (count >= 2 && required <= count).then_some(Group {
         count,
-        up_to: target.up_to == Some(true),
+        required,
         selection: target.selection_id.clone()?,
     })
 }
 
 /// CR 115.1d: a declared occurrence of a fixed number of objects.
 pub(super) fn counted(object: &ast::ObjectRef) -> bool {
-    group(object).is_some_and(|group| !group.up_to)
+    group(object).is_some_and(|group| group.required == group.count)
 }
 
 /// "The chosen cards": the contextual result of the block's declaration,
@@ -138,7 +153,7 @@ fn member(field: &mut ast::ObjectRef, group: &Group, index: u32) -> Result<(), F
 fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<ast::Effect>>)> {
     let mut probe = step.clone();
     let group = group(&*field(&mut probe)?)?;
-    if group.up_to && matches!(step, ast::Effect::Variant105(_)) {
+    if group.required == 0 && matches!(step, ast::Effect::Variant105(_)) {
         return None;
     }
     let steps = (0..group.count)
@@ -185,10 +200,14 @@ fn variable_batch(
         Some(ast::ObjectRef::Target(target)) => target.clone(),
         _ => return Ok(None),
     };
-    let variable = match (&*target.count, target.up_to) {
-        (ast::Amount::X(_), None) => ExactlyX,
-        (ast::Amount::X(_), Some(true)) => UpToX,
-        (ast::Amount::Chosen(count), None) if count.minimum == 0 && count.maximum.is_none() => Any,
+    // CR 601.2c, 115.6: the slot is optional when the occurrence may be
+    // empty ("any number", "up to X"); "one or more" needs one.
+    let (variable, optional) = match (&*target.count, target.up_to) {
+        (ast::Amount::X(_), None) => (X, false),
+        (ast::Amount::X(_), Some(true)) => (X, true),
+        (ast::Amount::Chosen(count), None) if count.maximum.is_none() && count.minimum <= 1 => {
+            (Any, count.minimum == 0)
+        }
         _ => return Ok(None),
     };
     if !cx.program.targets.is_empty() {
@@ -201,7 +220,7 @@ fn variable_batch(
         field(&mut step).ok_or_else(|| operand("target", "count"))?,
         &Group {
             count: 1,
-            up_to: false,
+            required: 1,
             selection,
         },
         0,
@@ -214,6 +233,10 @@ fn variable_batch(
         over_occurrence(leaf)
     }
     .ok_or_else(|| operand("target", "count"))?;
+    let [slot] = cx.program.targets.as_mut_slice() else {
+        return Err(operand("target", "count"));
+    };
+    slot.announcement.optional = optional;
     cx.program.variable_target_count = Some(variable);
     Ok(Some(vec![instruction]))
 }
@@ -281,7 +304,7 @@ pub(super) fn lower(
         .map(|t| &t.selection_id)
         .eq(identities.iter());
     if !(cx.program.targets.is_empty()
-        || rebound && cx.program.has_optional_targets() == group.up_to)
+        || rebound && cx.program.minimum_target_count() as u32 == group.required)
     {
         return Err(operand(
             "target",
@@ -324,8 +347,8 @@ pub(super) fn lower(
     if cx.program.targets.len() != group.count as usize || cx.program.target_group().is_none() {
         return Err(operand("target", format!("{}:shape", group.code())));
     }
-    for target in &mut cx.program.targets {
-        target.announcement.optional = group.up_to;
+    for (index, target) in cx.program.targets.iter_mut().enumerate() {
+        target.announcement.optional = index as u32 >= group.required;
     }
     if counters {
         return Ok(Some(vec![placement(cx, &out)?]));
