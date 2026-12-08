@@ -21,7 +21,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-toast);
   background: var(--toast-bg);
-  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
+  box-shadow: var(--edge), var(--elevation-1);
   pointer-events: auto;
 }
 
