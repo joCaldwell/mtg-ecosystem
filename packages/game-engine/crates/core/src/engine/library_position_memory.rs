@@ -491,7 +491,7 @@ fn remember_revealed_hand(
         if txn.zone(*id) != Some(Zone::Hand { owner }) {
             return Err("revealed hand memory outside its owner's hand".into());
         }
-        identities.push(txn.definition(id.card)?.oracle_id.clone());
+        identities.push(txn.card_definition(id.card)?.oracle_id.clone());
     }
     for knowledge in &mut txn.state.knowledge.visibility {
         let rows = knowledge.revealed_hand.entry(owner).or_default();
@@ -516,7 +516,7 @@ fn remember_looked_hand_cards(
             return Err("looked-at hand card outside its owner's hand".into());
         }
         *seen
-            .entry(txn.definition(id.card)?.oracle_id.clone())
+            .entry(txn.card_definition(id.card)?.oracle_id.clone())
             .or_default() += 1;
     }
     let rows = txn.state.knowledge.visibility[viewer.0 as usize]
@@ -557,7 +557,7 @@ fn remember_revealed_hand_cards(
             return Err("revealed hand card outside its owner's hand".into());
         }
         *revealed
-            .entry(txn.definition(id.card)?.oracle_id.clone())
+            .entry(txn.card_definition(id.card)?.oracle_id.clone())
             .or_default() += 1;
     }
     for knowledge in &mut txn.state.knowledge.visibility {

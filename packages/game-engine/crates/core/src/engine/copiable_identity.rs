@@ -27,6 +27,31 @@ pub(crate) enum CopiableView<'a> {
     Spell { original: ObjectId, face_down: bool },
 }
 
+/// CR 707.2, 113.7a: whose printed values a read takes, a card (or token)
+/// and one of its faces. Only the values reader ([`CopiableValues::key`])
+/// and the saved ability records ([`ValuesKey::kept`]) make one, so no
+/// reader reaches a printed face through a physical card id it holds; a
+/// card that is no object, or the physical card behind one, is read through
+/// [`RulesTxn::card_definition`] or [`RulesTxn::physical_definition`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ValuesKey {
+    card: CardId,
+    face: CardFace,
+}
+
+impl ValuesKey {
+    /// CR 113.7a, 603.2-3: the key a saved record of an activated or
+    /// triggered ability, or of what one made as it resolved, holds: its
+    /// source card and the face the ability came from. Called only from
+    /// those records' accessors and from the readers a record hands its
+    /// source and face to (`effective_trigger`, decision labels). CAP-73 1b
+    /// saves the key itself on those records and deletes this.
+    #[inline]
+    pub(crate) fn kept(card: CardId, face: CardFace) -> Self {
+        Self { card, face }
+    }
+}
+
 /// CR 707.2, 707.8a, 707.10g, 708.2: an object's copiable values.
 /// `definition.face(face)` is the face that is up. `definition` is the whole
 /// double-faced card when a copy of the object has both faces (a
@@ -44,9 +69,20 @@ pub(crate) struct CopiableValues<'d> {
     /// in layer 1 that changes the values must change this with them, so
     /// [`RulesTxn::copied_oracle_id`] names the card the values came from.
     pub(crate) card: Option<CardId>,
+    /// The card and the face whose printed values these are; `None` with
+    /// `card`.
+    key: Option<ValuesKey>,
 }
 
 impl<'d> CopiableValues<'d> {
+    /// The key of these values, for a reader that takes one; face-down
+    /// characteristics have none (CR 708.2).
+    #[inline]
+    pub(crate) fn key(&self) -> Result<ValuesKey, String> {
+        self.key
+            .ok_or_else(|| "face-down characteristics have no values key".into())
+    }
+
     /// The values of the face that is up.
     pub(crate) fn current(&self) -> Result<&'d Definition, String> {
         self.definition
@@ -116,10 +152,9 @@ impl RulesTxn {
     pub(crate) fn kind_activated(
         &self,
         kind: &StackKind,
-        source: CardId,
-        face: CardFace,
+        source: ValuesKey,
     ) -> Result<&ActivatedAbility, String> {
-        kind_activated(self, kind, source, face)
+        kind_activated(self, kind, source)
     }
 
     /// CR 113.7a, 712.18: an activated or triggered ability on the stack is
@@ -183,13 +218,29 @@ impl RulesTxn {
         object_names(self, object)
     }
 
+    /// The printed face `key` names.
     #[inline]
-    pub(super) fn face_definition(
-        &self,
-        card: CardId,
-        face: CardFace,
-    ) -> Result<&Definition, String> {
-        face_definition(self, card, face)
+    pub(crate) fn face_definition(&self, key: ValuesKey) -> Result<&Definition, String> {
+        face_definition(self, key)
+    }
+
+    /// CR 707.2: the printed definition of a card that is no object on the
+    /// battlefield or the stack, which no copy effect changes: a card in a
+    /// hand, library, graveyard, exile or the command zone, a card proposed
+    /// to be cast or played before it is a spell (CR 601.2a, 305.1), and the
+    /// setup configuration.
+    #[inline]
+    pub(crate) fn card_definition(&self, card: CardId) -> Result<&Definition, String> {
+        definition(self, card)
+    }
+
+    /// The physical card (or generated token) that represents an object,
+    /// whatever its copiable values: whether it can transform
+    /// (CR 701.27c, 712.8), the hidden card of a face-down object (CR 708.8),
+    /// layout gates, and invariants that a saved id names a card face.
+    #[inline]
+    pub(crate) fn physical_definition(&self, card: CardId) -> Result<&Definition, String> {
+        definition(self, card)
     }
 }
 
@@ -264,10 +315,12 @@ fn copiable_values<'txn>(
             let source = entry.source_id()?;
             if !entry.kind.is_spell() {
                 // CR 113.7a: an ability is read from the face it came from.
+                let key = entry.program_key()?;
                 return Ok(CopiableValues {
-                    definition: txn.face_definition(source.card, entry.program_face())?,
+                    definition: txn.face_definition(key)?,
                     face: CardFace::Front,
                     card: Some(source.card),
+                    key: Some(key),
                 });
             }
             (
@@ -287,9 +340,11 @@ fn copiable_values<'txn>(
             definition: face_down::face_down_definition(),
             face: CardFace::Front,
             card: None,
+            key: None,
         });
     }
-    let root = txn.definition(card)?;
+    let root = definition(txn, card)?;
+    let key = Some(ValuesKey { card, face });
     let selected = root.face(face).ok_or("card has no selected face")?;
     let keeps_faces = matches!(
         root.layout,
@@ -304,12 +359,14 @@ fn copiable_values<'txn>(
             definition: root,
             face,
             card: Some(card),
+            key,
         }
     } else {
         CopiableValues {
             definition: selected,
             face: CardFace::Front,
             card: Some(card),
+            key,
         }
     })
 }
@@ -354,7 +411,7 @@ fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn 
     if object.face_down || object.hideaway.is_some() {
         return Ok(vec![]);
     }
-    let card = txn.definition(object.id.card)?;
+    let card = definition(txn, object.id.card)?;
     let names: Vec<&str> = match object.zone {
         Zone::Stack | Zone::Battlefield if card.layout != FaceLayout::Split => {
             vec![&txn.copiable_definition(object.id)?.name]
@@ -409,35 +466,29 @@ fn entry_activated<'txn>(
     txn: &'txn RulesTxn,
     entry: &StackInstance,
 ) -> Result<&'txn ActivatedAbility, String> {
-    kind_activated(
-        txn,
-        &entry.kind,
-        entry.source_id()?.card,
-        entry.program_face(),
-    )
+    kind_activated(txn, &entry.kind, entry.program_key()?)
 }
 /// CR 113.7a: the activated ability `kind` names, read from the face of
-/// `source` it was activated from, or from its grantor's face.
+/// its source it was activated from (`source`), or from its grantor's face.
 fn kind_activated<'txn>(
     txn: &'txn RulesTxn,
     kind: &StackKind,
-    source: CardId,
-    face: CardFace,
+    source: ValuesKey,
 ) -> Result<&'txn ActivatedAbility, String> {
     let StackKind::Activated { ability, .. } = kind else {
         return Err("stack item is not an activated ability".into());
     };
     match *ability {
         ActivatedAbilityIdentity::Printed { index } => txn
-            .face_definition(source, face)?
+            .face_definition(source)?
             .activated
             .get(index as usize)
             .ok_or_else(|| "missing activated ability".into()),
         ActivatedAbilityIdentity::Granted { grant } => {
-            let face = kind
-                .grantor_face()
+            let grantor = kind
+                .grantor_key()
                 .ok_or("granted ability without its grantor")?;
-            ability_layers::granted_activated(txn.face_definition(grant.grantor.card, face)?, grant)
+            ability_layers::granted_activated(txn.face_definition(grantor)?, grant)
         }
     }
 }
@@ -463,8 +514,33 @@ fn fact_definition(
     )?
     .current()
 }
-fn face_definition(txn: &RulesTxn, card: CardId, face: CardFace) -> Result<&Definition, String> {
-    txn.definition(card)?
-        .face(face)
+/// The immutable physical card or generated token definition, which no
+/// copy effect changes. Read only through the doors above.
+fn definition(txn: &RulesTxn, card: CardId) -> Result<&Definition, String> {
+    if let Some(token) = txn.state.rules.tokens.get(&card) {
+        return Ok(&token.definition);
+    }
+    let physical = txn
+        .state
+        .rules
+        .cards
+        .get(&card)
+        .ok_or("unknown physical card")?;
+    if let Some(definition) = txn
+        .definition_index
+        .get(card.0 as usize)
+        .and_then(|row| txn.prepared.catalog.definitions.get(*row as usize))
+        && definition.oracle_id == physical.oracle_id
+    {
+        return Ok(definition);
+    }
+    txn.prepared
+        .catalog
+        .definition_by_oracle_id(&physical.oracle_id)
+        .ok_or_else(|| "missing admitted definition".into())
+}
+fn face_definition(txn: &RulesTxn, key: ValuesKey) -> Result<&Definition, String> {
+    definition(txn, key.card)?
+        .face(key.face)
         .ok_or_else(|| "card has no selected face".into())
 }

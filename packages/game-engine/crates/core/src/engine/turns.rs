@@ -172,7 +172,10 @@ fn playable_land_face(
         .objects
         .get(&card)
         .ok_or("invalid land source")?;
-    let definition = txn.face_definition(card, face)?;
+    let definition = txn
+        .card_definition(card)?
+        .face(face)
+        .ok_or("card has no selected face")?;
     Ok(definition.characteristics.kind == CardKind::Land
         && definition.capabilities.contains(&Capability::LandPlayV1)
         && txn.state.rules.cards[&card].owner == player

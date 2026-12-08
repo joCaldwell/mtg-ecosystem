@@ -517,7 +517,9 @@ pub(in crate::engine) fn paid_move_destination(
         }
         _ => return Ok(false),
     };
-    let source_definition = txn.definition(source.card)?;
+    // CAP-73 1b: `MoveReplacementKey::Static` keeps its source's values
+    // key, so a copied static's replacement is found.
+    let source_definition = txn.physical_definition(source.card)?;
     let faces = if source_definition.transforms() {
         &[CardFace::Front, CardFace::Back][..]
     } else {

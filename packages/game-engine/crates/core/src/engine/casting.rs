@@ -12,6 +12,20 @@ pub(in crate::engine) enum PlayPermissionId {
     Resolution(StackId),
 }
 
+impl PlayPermissionId {
+    /// The values key of a static permission's source: the face that
+    /// source entered with. CAP-73 1b keeps the key this permission was
+    /// granted under, since a copy may grant one its card does not print.
+    fn static_key(self) -> Option<copiable_identity::ValuesKey> {
+        match self {
+            Self::Static(source) => {
+                Some(copiable_identity::ValuesKey::kept(source.card, source.face))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayPermissionUse {
@@ -402,7 +416,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn static_permission_rule(&self, source: ObjectId) -> Option<&StaticRule> {
+    fn static_permission_rule(&self, source: copiable_identity::ValuesKey) -> Option<&StaticRule> {
         static_permission_rule(self, source)
     }
 
@@ -569,7 +583,7 @@ fn priority_spell_with_grant(
     if face_down {
         return txn.face_down_announcement(player, object);
     }
-    let root = txn.definition(card)?;
+    let root = txn.card_definition(card)?;
     if face == CardFace::Back && !root.faces().any(|candidate| candidate == face) {
         return Err(RuleError::illegal("card cannot be cast as that face"));
     }
@@ -763,7 +777,7 @@ fn face_down_announcement(
     object: &Object,
 ) -> Result<SpellAnnouncement, RuleError> {
     let card = object.id.card;
-    let printed = txn.face_definition(card, CardFace::Front)?;
+    let printed = txn.card_definition(card)?;
     if printed.face_down.is_none()
         || txn.state.rules.tokens.contains_key(&card)
         || txn.state.rules.cards[&card].owner != player
@@ -1100,7 +1114,7 @@ fn resolution_spell_announcement(
         }),
         use_limit: None,
     };
-    let root = txn.definition(object.card)?;
+    let root = txn.card_definition(object.card)?;
     // CR 709.3, 712.11b, 715.3: the caster chooses a split half, a modal
     // face or the Adventure. A transforming card is cast front face up
     // unless a rule casts it transformed (CR 712.11, 712.11a).
@@ -1458,10 +1472,13 @@ fn play_permission_matches(
             .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation)
     };
     let admits = |filter| {
-        txn.face_definition(object.id.card, face).is_ok_and(|def| {
-            crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
-                .is_yes()
-        })
+        txn.card_definition(object.id.card)
+            .ok()
+            .and_then(|root| root.face(face))
+            .is_some_and(|def| {
+                crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
+                    .is_yes()
+            })
     };
     match permission.scope {
         PlayScope::Exact(objects) => exact(objects),
@@ -1592,8 +1609,11 @@ fn permission_uses(txn: &RulesTxn, player: PlayerId, permission: PlayPermissionI
         .find(|used| used.permission == permission)
         .map_or(0, |used| used.count)
 }
-fn static_permission_rule(txn: &RulesTxn, source: ObjectId) -> Option<&StaticRule> {
-    txn.face_definition(source.card, source.face)
+fn static_permission_rule(
+    txn: &RulesTxn,
+    source: copiable_identity::ValuesKey,
+) -> Option<&StaticRule> {
+    txn.face_definition(source)
         .ok()?
         .static_abilities
         .iter()
@@ -1608,8 +1628,11 @@ fn static_permission_rule(txn: &RulesTxn, source: ObjectId) -> Option<&StaticRul
 fn play_permission_limit(txn: &RulesTxn, permission: PlayPermissionId) -> Option<TurnUseLimit> {
     match permission {
         PlayPermissionId::Static(source) => {
-            RulesTxn::static_play_permission(&source, txn.static_permission_rule(source)?)?
-                .use_limit
+            RulesTxn::static_play_permission(
+                &source,
+                txn.static_permission_rule(permission.static_key()?)?,
+            )?
+            .use_limit
         }
         _ => None,
     }
@@ -1701,11 +1724,12 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
             .iter()
             .find(|effect| effect.id == id && effect.origin.controller == entry.controller)
             .and_then(RulesTxn::resolved_permission),
-        PlayPermissionId::Static(ref source) => txn
-            .static_permission_rule(*source)
+        PlayPermissionId::Static(ref source) => id
+            .static_key()
+            .and_then(|key| txn.static_permission_rule(key))
             .and_then(|rule| RulesTxn::static_play_permission(source, rule)),
         PlayPermissionId::Adventure => txn
-            .definition(source.card)
+            .physical_definition(source.card)
             .ok()
             .filter(|def| def.layout == FaceLayout::Adventurer)
             .map(|_| RulesTxn::adventure_permission(&prior)),
@@ -1814,7 +1838,7 @@ fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Stri
     Ok(entry.kind.is_spell()
         && !txn.is_spell_copy(entry)
         && entry.source_id()?.face == CardFace::Back
-        && txn.definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
+        && txn.physical_definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
 }
 fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
     if entry.kind.is_spell()
