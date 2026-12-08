@@ -3,6 +3,7 @@ import { useSession } from "../../app/Session.tsx";
 import { LegalFooter } from "../auth/index.ts";
 import { AccountCard } from "./AccountCard.tsx";
 import { AdminCard } from "./AdminCard.tsx";
+import { BlockedCard } from "../safety/BlockedCard.tsx";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { ErrorPanel, Loading, Page, PageHeader } from "../../ui/index.ts";
@@ -38,6 +39,7 @@ export function SettingsPage() {
           <BudgetsCard budgets={data.budgets} usage={data.memory_usage} onSaved={settings.reload} />
           <CardDataCard cards={data.cards} jobs={data.jobs} onChanged={settings.reload} canRefresh={session.mode === "local" || !!session.user?.is_admin} />
           {session.mode === "hosted" && <AccountCard />}
+          {session.mode === "hosted" && <BlockedCard />}
           {session.mode === "hosted" && !!session.user?.is_admin && <AdminCard />}
           {session.mode === "hosted" && <LegalFooter asOf={data.cards.prices.as_of} />}
         </div>

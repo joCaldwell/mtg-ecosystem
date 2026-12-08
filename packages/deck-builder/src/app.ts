@@ -929,10 +929,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         res.setHeader("Retry-After",String(e.retryAfter));
         if (e.kind === "ui") res.setHeader("X-Multiverse-UI-Limit","1");
       }
-      if (e instanceof ActionLimitError) {
-        res.setHeader("Retry-After",String(e.retryAfter));
-        res.setHeader("X-Multiverse-Action-Limit","1");
-      }
+      if (e instanceof ActionLimitError) res.setHeader("Retry-After",String(e.retryAfter));
       if (e instanceof AppError) return json(e.status, { error: e.message });
       json(500, { error: "Something went wrong on our side. Try again in a moment." });
     }

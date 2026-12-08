@@ -46,7 +46,8 @@ export function provisionIdentity(db: Database, identity: { id: string; name: st
     const existing = db.prepare("SELECT id FROM users WHERE auth_id=? AND deleted_at IS NULL").get(identity.id) as { id: number } | undefined;
     if (existing) return { user_id: existing.id, claimed: false };
     const intent = db.prepare("DELETE FROM signup_intents WHERE id=? AND expires_at>? RETURNING kind,code_hash").get(digest(ticket).toString("hex"), now) as { kind: string; code_hash: string } | undefined;
-    if (!intent) throw new ServiceError("Sign in again with a valid invite or owner claim code", 403);
+    // Open sign-up still passed through beginSignup, so a missing ticket means no age confirmation.
+    if (!intent) throw new ServiceError(env.DECKBUILDER_INVITES_REQUIRED === "0" ? AGE_REQUIRED : "Sign in again with a valid invite or owner claim code", 403);
     const claimed = intent.kind === "claim";
     if (claimed && (!env.DECKBUILDER_CLAIM_CODE || !equalCode(intent.code_hash, digest(env.DECKBUILDER_CLAIM_CODE).toString("hex")) || !db.prepare("SELECT 1 FROM users WHERE id=1 AND auth_id IS NULL").get())) throw new ServiceError("The owner claim code is no longer valid", 403);
     const invite = intent.kind === "invite" ? (db.prepare("SELECT code FROM invites WHERE used_by IS NULL").all() as { code: string }[]).find(x => equalCode(digest(x.code).toString("hex"), intent.code_hash)) : undefined;
@@ -106,13 +107,13 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
     // A registration race/expired intent is recoverable in the sign-in pop-up;
     // do not strand the browser on a JSON callback error from a DB hook.
     if(new URL(request.url).pathname.startsWith("/api/auth/callback/") && response.status>=400 && response.status<500) {
-      let registration=false, banned=false;
+      let registration=false, banned=false, age=false;
       try {
         const error=await response.clone().json() as {message?:string};
-        banned=error.message===BANNED;
+        banned=error.message===BANNED; age=error.message===AGE_REQUIRED;
         registration=["Sign in again with a valid invite or owner claim code","The owner claim code is no longer valid","The invite has already been used","An invite is required"].includes(error.message ?? "");
       } catch { /* Provider/state failures need a fresh sign-in, not a new invite. */ }
-      return Response.redirect(`${origin}/?error=${banned?"account_banned":registration?"registration_failed":"provider_failed"}`,302);
+      return Response.redirect(`${origin}/?error=${banned?"account_banned":age?"age_required":registration?"registration_failed":"provider_failed"}`,302);
     }
     return response;
   } });

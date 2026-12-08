@@ -3,7 +3,7 @@
 // The art is the stored Scryfall CDN URL; without a stored artist the
 // picture is left out rather than shown uncredited.
 
-import { Fragment, useState, lazy, Suspense } from "react";
+import { Fragment, useState, lazy, Suspense, type LazyExoticComponent } from "react";
 import type { PublicDeckState } from "../../api/client.ts";
 import { href, requestSignIn } from "../../app/routes.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
@@ -12,9 +12,14 @@ import { bracketLabel } from "../../domain/power.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { CardRef, ColorIdentity, DeckArt } from "../../mtg/index.ts";
 import { Button, Chip, Icon, Toolbar, useToast } from "../../ui/index.ts";
-const CompareSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.CompareSharedDialog })));
-const ExportSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.ExportSharedDialog })));
-const ForkSharedDialog = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m.ForkSharedDialog })));
+// One import site keeps the public bundle's preload list to one copy.
+type Dialogs = typeof import("./SharedDialogs.tsx");
+const dialogs = <K extends keyof Dialogs>(name: K) =>
+  lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m[name] }))) as LazyExoticComponent<Dialogs[K]>;
+const CompareSharedDialog = dialogs("CompareSharedDialog");
+const ExportSharedDialog = dialogs("ExportSharedDialog");
+const ForkSharedDialog = dialogs("ForkSharedDialog");
+const SafetyMenu = dialogs("SafetyMenu");
 import styles from "./SharedDeckHeader.module.css";
 
 type Open = "fork" | "compare" | "export" | null;
@@ -87,6 +92,8 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
           {signedIn && <Button size={size} variant="ghost" onClick={() => setOpen("compare")}>Compare</Button>}
           <Button size={size} variant="ghost" onClick={() => setOpen("export")}>Export</Button>
           <Button size={size} variant="ghost" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>
+          {/* Report and block (§19): a signed-in reader on someone else's deck. */}
+          {signedIn && session.mode === "hosted" && <Suspense fallback={null}><SafetyMenu handle={deck.owner.handle} slug={deck.slug} deckName={deck.name} size={size} /></Suspense>}
         </Toolbar>
       </div>
       <Suspense fallback={null}>

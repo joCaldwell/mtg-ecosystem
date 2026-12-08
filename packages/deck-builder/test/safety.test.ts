@@ -103,7 +103,7 @@ test("a ban ends the session and refuses every linked sign-in and the email", as
     await assert.rejects(ctx.internalAdapter.createSession("banned-auth"), refused);
     // A new user with the same email (after the old row is gone), or the same Discord account linked to someone new.
     f.db.prepare('UPDATE "user" SET email = ? WHERE id = ?').run("renamed@test.invalid", "banned-auth");
-    await assert.rejects(ctx.internalAdapter.createUser({ name: "Again", email: "Banned-Auth@test.invalid", emailVerified: true }), refused);
+    await assert.rejects(ctx.internalAdapter.createUser({ name: "Again", email: "Banned-Auth@test.invalid", emailVerified: true }, { method: "oauth" }), refused);
     await assert.rejects(ctx.internalAdapter.linkAccount({ providerId: "discord", accountId: "discord-42", userId: "someone-else" }), refused);
   } finally { await f.close(); }
 });
