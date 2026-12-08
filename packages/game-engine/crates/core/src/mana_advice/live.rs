@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::{Planner, Source, Work, active_face, available_tap, granted_mana, production_colors};
 use mtg_contracts::kir::{
-    ActivationProhibition, Atom, Change, EventPattern, GrantedAbility, Pred, QuantityEvent, Ref,
-    Scope, StaticRule,
+    ActivationProhibition, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
+    PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
 };
 use mtg_contracts::{
     CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, KeywordAbility,
@@ -444,9 +444,27 @@ fn stable_production(
                     return Some(false);
                 }
             }
-            // CR 101.2, 119.8: a resolved player rule reads no object
-            // state a tap changes; each life payment it forbids is already
-            // unoffered. A resolved activation ban is fixed to one
+            // CR 602.5, 109.2: a resolved player rule that bans activating
+            // abilities of described permanents reads them live, as each
+            // activation begins; its ban is published on each source
+            // (`activation_ban`) and holds while the description reads only
+            // what a tap can't change.
+            VisibleEffect::PlayerRestriction {
+                action:
+                    PlayerAction::Activate {
+                        sources: Some(filter),
+                        ..
+                    },
+                ..
+            } => {
+                work.charge(filter.0.len())?;
+                if !tap_stable(filter) {
+                    return Some(false);
+                }
+            }
+            // CR 101.2, 119.8: any other resolved player rule reads no
+            // object state a tap changes; each life payment it forbids is
+            // already unoffered. A resolved activation ban is fixed to one
             // incarnation and published on it (`activation_ban`).
             VisibleEffect::RegenerationShield { .. }
             | VisibleEffect::ActivationProhibition { .. }
@@ -556,8 +574,23 @@ fn static_interference(
             }
             // CR 101.2, 119.8: a player rule reads no object state a tap
             // changes, so only a condition can switch it on mid-sequence.
-            // Each life payment it forbids is already unoffered.
-            StaticRule::PlayerRestriction(_) => condition.is_some(),
+            // Each life payment it forbids is already unoffered. CR 602.5,
+            // 109.2: a ban on activating abilities of described permanents
+            // reads them as the activation begins, so its description must
+            // read only what a tap can't change.
+            StaticRule::PlayerRestriction(PlayerRestriction { action, .. }) => {
+                condition.is_some()
+                    || match action {
+                        PlayerAction::Activate {
+                            sources: Some(filter),
+                            ..
+                        } => {
+                            work.charge(filter.0.len())?;
+                            !tap_stable(filter)
+                        }
+                        _ => false,
+                    }
+            }
             StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions

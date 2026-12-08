@@ -5,7 +5,7 @@
 //! instruction.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use crate::rules::statics::{cast_prohibition, restricted_action};
+use crate::rules::statics::{activate_prohibition, cast_prohibition, restricted_action};
 use kir::{DamageEvent, InstallableRule, PlayerRestriction, Until};
 
 /// CR 611.2a, 514.2: "this turn". Other durations reject by name.
@@ -66,8 +66,9 @@ fn membership(condition: &kir::Cond) -> bool {
 }
 
 /// CR 615.12: "damage can't be prevented this turn"; CR 101.2: "[players]
-/// can't cast spells this turn". A qualified damage event and every other
-/// prohibition reject by name.
+/// can't cast spells this turn" and "[players] can't activate abilities this
+/// turn". A qualified damage event and every other prohibition reject by
+/// name.
 pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
@@ -93,6 +94,21 @@ pub(super) fn prohibit(
         // window rejects by name; the players are fixed as it is installed.
         ast::GameProhibition::Variant0(x) => {
             let (who, action) = cast_prohibition(x)
+                .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
+            if let Some(window) = &x.when {
+                return Err(step("prohibit", &format!("window:{}", variant(&**window))));
+            }
+            let player = pilot_player(cx, who)?;
+            if reads_game_state(&player) {
+                return Err(step("prohibit", "conditional_players"));
+            }
+            InstallableRule::Player(PlayerRestriction { player, action })
+        }
+        // CR 602.5, 611.2c: "[players] can't activate [abilities] this
+        // turn". A ban with no player restricts one permanent's abilities
+        // (Trickbind, the object rule) and rejects by name below.
+        ast::GameProhibition::Activate(x) if x.who.is_some() => {
+            let (who, action) = activate_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
             if let Some(window) = &x.when {
                 return Err(step("prohibit", &format!("window:{}", variant(&**window))));

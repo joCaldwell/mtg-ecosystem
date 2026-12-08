@@ -73,6 +73,7 @@ mod permanent_copies;
 mod permanents_mana;
 mod phase_out;
 mod planeswalker;
+mod player_activation_bans;
 mod player_condition_bindings;
 mod player_counts;
 mod player_rules;

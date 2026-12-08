@@ -421,11 +421,18 @@ const PLURAL: Record<CardKind, string> = {
  * is the noun when no card type is named. */
 export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'cards', names: EffectNames, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
-  let either: string | null = null, token = false;
+  let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {
     switch (atom.atom) {
       case 'type': kinds.push(atom.kind); break;
-      case 'any_type': if (either !== null || !atom.kinds.length) return null; either = atom.kinds.join(' or '); break;
+      case 'any_type': if (either !== null || !atom.kinds.length) return null; either = atom.kinds; break;
+      case 'any_of': {
+        // "artifacts, creatures, or enchantments": each alternative one type.
+        const alternatives = atom.alternatives.map((alternative) => alternative.length === 1 && alternative[0]!.atom === 'type' ? alternative[0]!.kind : null);
+        if (either !== null || !alternatives.length || alternatives.includes(null)) return null;
+        either = alternatives as CardKind[];
+        break;
+      }
       case 'not_type': before.push(`non${atom.kind}`); break;
       case 'subtype': subtypes.push(atom.subtype); break;
       case 'not_subtype': before.push(`non-${atom.subtype}`); break;
@@ -451,19 +458,29 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'cards', nam
   // Several type atoms are one conjunction ("artifact creatures"); a
   // disjunction beside them would not read as one noun.
   if (either !== null && kinds.length) return null;
-  const head = [...subtypes, ...(either !== null ? [either] : []), ...kinds];
+  const head = [...subtypes, ...(either !== null ? [alternatives(either)] : []), ...kinds];
   const last = kinds.at(-1);
   const noun = token ? [...head, 'tokens'].join(' ')
     : base === 'sources' && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
+    : base === 'sources' && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
     : [...head, base].join(' ');
   return [...before, noun, ...after].join(' ');
 }
 
 function playerAction(action: Arm<'player_restriction'>['action'], names: EffectNames, controller: number): string | null {
-  if (typeof action === 'object') {
+  if (typeof action === 'object' && 'cast' in action) {
     // CR 601.3: an empty filter is every spell.
     const noun = nounPhrase(action.cast.spells, 'spells', names, controller);
     return noun === null ? null : `can’t cast ${noun}`;
+  }
+  if (typeof action === 'object') {
+    // CR 602.5, 605.1a: no sources is every activated ability; a mana
+    // ability is one unless the rule excepts it.
+    const { abilities, sources } = action.activate;
+    const except = abilities === 'non_mana' ? ' that aren’t mana abilities' : '';
+    if (sources === null) return `can’t activate abilities${except}`;
+    const noun = nounPhrase(sources, 'sources', names, controller);
+    return noun === null ? null : `can’t activate abilities of ${noun}${except}`;
   }
   switch (action) {
     case 'gain_life': return 'can’t gain life';
@@ -511,6 +528,11 @@ function signed(n: string): string {
 
 function article(noun: string): string {
   return `${/^[aeiou]/i.test(noun) ? 'an' : 'a'} ${noun}`;
+}
+
+/** "a or b", "a, b, or c". */
+function alternatives(items: readonly string[]): string {
+  return items.length <= 2 ? items.join(' or ') : `${items.slice(0, -1).join(', ')}, or ${items.at(-1)}`;
 }
 
 function list(items: readonly string[]): string {

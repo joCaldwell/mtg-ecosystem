@@ -296,6 +296,17 @@ fn contains_path(field: &str, path: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('/'))
 }
 
+/// The window of a prohibition, if it prints one ("during your turn").
+fn prohibition_window(x: &ast::GameProhibition) -> Option<&ast::ProhibitionWindow> {
+    match x {
+        ast::GameProhibition::Variant0(x) => x.when.as_deref(),
+        ast::GameProhibition::Activate(x) => x.when.as_deref(),
+        ast::GameProhibition::CausedAction(x) => x.when.as_deref(),
+        ast::GameProhibition::EnterBattlefield(x) => x.when.as_deref(),
+        ast::GameProhibition::PreventDamage(x) => x.when.as_deref(),
+    }
+}
+
 /// CR 611.3, 601.2i: this clause limits use of a static permission.
 fn own_turn_cast_limit(ability: &ast::Ability) -> bool {
     matches!(ability, ast::Ability::Static(block)
@@ -351,6 +362,31 @@ impl Carriers {
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::BeginOnBattlefield(_)) = node {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
+            // "During your turn, your opponents can't cast spells or
+            // activate abilities of ...": the parser repeats one fronted
+            // window on each prohibition of the group. It is printed once,
+            // so only the first carries it; windows that differ each count.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) = node {
+                let windows: Vec<_> = group
+                    .effects
+                    .iter()
+                    .map(|member| match member {
+                        ast::StaticEffect::Prohibit(x) => prohibition_window(&x.prohibition),
+                        _ => None,
+                    })
+                    .collect();
+                if let [Some(first), rest @ ..] = windows.as_slice()
+                    && !rest.is_empty()
+                    && rest.iter().all(|window| window == &Some(*first))
+                {
+                    let repeated: Vec<String> = (1..windows.len())
+                        .map(|i| format!("{path}/effects/{i}/prohibition/when"))
+                        .collect();
+                    clauses.retain(|(at, clause)| {
+                        !matches!(clause, PrintedClause::Condition) || !repeated.contains(at)
+                    });
+                }
             }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
                 && let ast::GameProhibition::Activate(x) = &*x.prohibition
@@ -829,6 +865,38 @@ mod tests {
             panic!("life fixture");
         };
         assert!(gain.decided_by.is_none());
+    }
+
+    /// CR 611.3a: "During your turn, your opponents can't cast spells or
+    /// activate abilities of creatures." The parser repeats the one fronted
+    /// window on both prohibitions, and it is printed once. Two different
+    /// windows still need two printed phrases.
+    #[test]
+    fn a_window_shared_by_a_prohibition_group_is_printed_once() {
+        let group = |second: Value| {
+            ability(
+                json!({"kind": "static", "effect": {"static": "group", "effects": [
+                    {"static": "prohibit", "prohibition": {"prohibition": "cast",
+                        "who": {"player": "each-opponent"},
+                        "what": {"ref": "each", "filter": {"cls": "spell"}},
+                        "when": {"during": "turn", "whose": {"player": "you"}}}},
+                    {"static": "prohibit", "prohibition": {"prohibition": "activate",
+                        "who": {"player": "each-opponent"},
+                        "abilities": {"ref": "each", "filter": {"cls": "ability",
+                            "abilityKind": "activated",
+                            "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
+                        "when": second}},
+                ]}}),
+            )
+        };
+        let whole = |line: &str| [(vec![String::new()], 0, line.len())];
+        let line = "During your turn, your opponents can't cast spells or activate abilities of creatures.";
+        let shared = group(json!({"during": "turn", "whose": {"player": "you"}}));
+        assert!(choices_printed(line, &shared, &whole(line), &BTreeMap::new()).is_ok());
+        let other = group(json!({"during": "combat"}));
+        assert!(choices_printed(line, &other, &whole(line), &BTreeMap::new()).is_err());
+        let unprinted = "Your opponents can't cast spells or activate abilities of creatures.";
+        assert!(choices_printed(unprinted, &shared, &whole(unprinted), &BTreeMap::new()).is_err());
     }
 
     /// CR 615.10, 611.3a: a per-event prevention's "if ... would" is its
