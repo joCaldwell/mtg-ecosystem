@@ -413,7 +413,14 @@ fn a_variable_target_set_changes_every_legal_member() {
     // The last column: a card is drawn.
     let rows: [(&str, &str, &[u32], Option<u32>, &[u32], bool); 4] = [
         ("Sway of Illusion", "Island", &[], None, &[], true),
-        ("Sway of Illusion", "Island", &[6, 7, 8], Some(7), &[6, 8], true),
+        (
+            "Sway of Illusion",
+            "Island",
+            &[6, 7, 8],
+            Some(7),
+            &[6, 8],
+            true,
+        ),
         ("Sway of Illusion", "Island", &[7], Some(7), &[], false),
         ("Phalanx Formation", "Plains", &[6, 8], None, &[6, 8], false),
     ];

@@ -311,9 +311,9 @@ impl Walk<'_, '_> {
             } => Ok(Tiers::EXECUTES),
             // CR 608.2b: each announced permanent still legal as the effect
             // begins ("each gain double strike").
-            SetExpr::Targets { slots } => self
-                .battlefield_target_set(slots)
-                .map(|()| Tiers::EXECUTES),
+            SetExpr::Targets { slots } => {
+                self.battlefield_target_set(slots).map(|()| Tiers::EXECUTES)
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
