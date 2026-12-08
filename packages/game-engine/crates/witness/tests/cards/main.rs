@@ -2,6 +2,7 @@ mod ability_loss;
 mod activation_bans;
 mod activation_costs;
 mod actuals;
+mod additional_triggers;
 mod antecedents;
 mod attachments;
 mod attack_costs;

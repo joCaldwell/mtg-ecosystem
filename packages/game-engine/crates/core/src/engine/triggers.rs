@@ -1911,6 +1911,9 @@ fn entry_witness(
     let movement = match witness {
         TriggerEventWitness::ZoneChange { change, .. } => Some(change.clone()),
         TriggerEventWitness::TokenEntered { .. } => None,
+        // A matched or grouped entry, read again by an additional-triggers
+        // cause (CR 603.2d), is already its entrant's witness.
+        TriggerEventWitness::Entered { .. } => return Ok(witness.clone()),
         _ => return Err("missing actual entry movement".into()),
     };
     Ok(TriggerEventWitness::Entered {

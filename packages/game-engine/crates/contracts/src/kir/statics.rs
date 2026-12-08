@@ -2559,11 +2559,14 @@ impl crate::StaticAbility {
                     } => {
                         on_battlefield
                             && *count > 0
-                            && matches!(affects, Scope::Matching {
-                                zone: ZoneExpr::Battlefield,
-                                member: None,
-                                ..
-                            })
+                            && matches!(
+                                affects,
+                                Scope::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    member: None,
+                                    ..
+                                }
+                            )
                             && affects.attachment().is_none()
                             && scope_valid(affects, definition, Layer::Ability)
                             && super::events::check_additional_trigger_cause(cause).is_ok()

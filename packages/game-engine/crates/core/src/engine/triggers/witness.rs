@@ -549,14 +549,11 @@ fn pattern_holds(
         EventPattern::Enters { object: pred } => {
             enters && {
                 let subject = subject.ok_or("missing entrant identity")?;
-                if pred.reads_characteristics()
-                    || entered_role
-                {
+                if pred.reads_characteristics() || entered_role {
                     if reads.entry_facts.is_none() {
                         reads.entry_facts = Some(observers.object_before(subject)?);
                     }
-                    let entrant =
-                        reads.entry_facts.as_ref().ok_or("missing entrant facts")?;
+                    let entrant = reads.entry_facts.as_ref().ok_or("missing entrant facts")?;
                     let facts = observers.frozen_event_fact(entrant);
                     let found = entrant.zone == Zone::Battlefield
                         && holds(pred, Some(&facts), you, subject, &identity);
@@ -587,8 +584,7 @@ fn pattern_holds(
             matches!(witness, TriggerEventWitness::ManaProduced { .. })
                 && player_in(
                     activator,
-                    witness
-                        .player_for_role(kir::EventPlayerRole::ActivatingPlayer, None),
+                    witness.player_for_role(kir::EventPlayerRole::ActivatingPlayer, None),
                     you,
                 )
                 && witness.bound_facts().is_some_and(|producer| {
@@ -625,12 +621,8 @@ fn pattern_holds(
                 && holds(pred, Some(&observers.frozen_event_fact(attacker)),
                     you, attacker.object, &identity))
         }
-        EventPattern::AttackDeclaration { .. } => attack_declaration_holds(
-            pattern,
-            &witness,
-            you,
-            attached_player,
-            |attacker, pred| {
+        EventPattern::AttackDeclaration { .. } => {
+            attack_declaration_holds(pattern, &witness, you, attached_player, |attacker, pred| {
                 holds(
                     pred,
                     Some(&observers.frozen_event_fact(attacker)),
@@ -638,8 +630,8 @@ fn pattern_holds(
                     attacker.object,
                     &identity,
                 )
-            },
-        ),
+            })
+        }
         // CR 506.5, 702.83a: "attacks alone"; CR 702.149a: with a
         // greater-power attacker.
         EventPattern::AttacksAlone { attacker: pred }
@@ -700,8 +692,7 @@ fn pattern_holds(
                     && reads.damage_match_recipient.is_none()
                     && let DamageRecipient::Permanent { object } = damage.recipient
                 {
-                    reads.damage_match_recipient =
-                        Some(Box::new(observers.object_before(object)?));
+                    reads.damage_match_recipient = Some(Box::new(observers.object_before(object)?));
                 }
                 grouping::damage_holds(
                     pattern,
@@ -711,7 +702,8 @@ fn pattern_holds(
                         match_source
                             .as_deref()
                             .map(|facts| observers.frozen_event_fact(facts)),
-                        reads.damage_match_recipient
+                        reads
+                            .damage_match_recipient
                             .as_deref()
                             .map(|facts| observers.frozen_event_fact(facts)),
                     ),
@@ -723,8 +715,7 @@ fn pattern_holds(
             }
         }
         EventPattern::Grouped { pattern, by }
-            if (enters
-                || matches!(witness, TriggerEventWitness::DamageDealt { .. }))
+            if (enters || matches!(witness, TriggerEventWitness::DamageDealt { .. }))
                 && before.is_some() =>
         {
             entry_witness = observers.grouped_match(
@@ -870,7 +861,10 @@ fn additional_triggers<'a>(
             ability,
             EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
         )
-        || !matches!(event, TriggerOccurrenceId::Batch(_))
+        || matches!(
+            event,
+            TriggerOccurrenceId::Target(_) | TriggerOccurrenceId::ManaSpent(_)
+        )
     {
         return Ok(0);
     }
@@ -925,7 +919,8 @@ fn additional_triggers<'a>(
             };
             let mut reads = EventReads::default();
             for alternative in cause.alternatives() {
-                caused |= pattern_holds(&seen, &mut reads, None, alternative, &observer, &|_| None)?.0;
+                caused |=
+                    pattern_holds(&seen, &mut reads, None, alternative, &observer, &|_| None)?.0;
             }
         }
         if caused {

@@ -1672,11 +1672,13 @@ fn compose_face(
                             granted_keyword(grant, affects, label, &site)
                         };
                         // CR 603.2d: the cause is a trigger event, lowered as one.
-                        let cause = |trigger: &ast::Trigger| match events::pattern(&card, trigger)? {
+                        let cause = |trigger: &ast::Trigger| match events::pattern(&card, trigger)?
+                        {
                             (event, None) => Ok(event),
-                            (_, Some(_)) => {
-                                Err(unsupported("static", "static:additional-triggers:gated-cause"))
-                            }
+                            (_, Some(_)) => Err(unsupported(
+                                "static",
+                                "static:additional-triggers:gated-cause",
+                            )),
                         };
                         let abilities = lower_static(
                             effect,
