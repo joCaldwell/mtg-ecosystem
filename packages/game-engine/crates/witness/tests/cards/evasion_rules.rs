@@ -367,3 +367,114 @@ fn unlimited_blocking_allows_joint_lethal_assignments_from_two_tramplers() {
     assert_eq!(g.state.rules.players[1].life, 30.into());
     checked(&g);
 }
+
+/// "Creatures without flying can't attack."
+const MOAT: &str = record!("42208fea-8c24-451f-861d-6d70c0a7a502");
+/// "Creatures you control with power or toughness 1 or less can't be
+/// blocked."
+const TETSUKO_UMEZAWA: &str = record!("ceeeacbc-01b0-4421-aaca-2ce6cdbe45d7");
+/// "Creatures your opponents control with counters on them can't attack or
+/// block."
+const KULRATH_KNIGHT: &str = record!("f3d1b2e9-6ede-416d-937b-2063ea278d2f");
+
+/// What a row reads at the declaration.
+enum Declared {
+    /// The board ids seat 0 is offered as attackers.
+    Attackers(Vec<u32>),
+    /// Seat 0 attacks with these; each blocker seat 1 is offered with the
+    /// attackers it may block.
+    Blocks(Vec<u32>, BTreeMap<u32, Vec<u32>>),
+}
+
+/// CR 506.4, 508.1c, 509.1b: a combat rule reads each creature as it is
+/// when attackers or blockers are declared: its keywords (Moat), power or
+/// toughness (Tetsuko Umezawa), and counters of any kind (Kulrath Knight,
+/// whose controller's creatures it leaves alone). Kulrath's rows give card
+/// 1 a +1/+1 counter and card 2 a -1/-1 counter directly rather than by
+/// combat, so those boards are not replayed.
+#[test]
+fn a_combat_rule_reads_each_creature_as_it_is_declared() {
+    use mtg_contracts::kir::CounterKind;
+    // (cards, whether Kulrath's counters are placed, the read)
+    type Row = (&'static [(&'static str, u8, Zone)], bool, Declared);
+    let rows: [Row; 4] = [
+        (
+            &[
+                ("Moat", 1, B),
+                ("Storm Crow", 0, B),
+                ("Grizzly Bears", 0, B),
+            ],
+            false,
+            Declared::Attackers(vec![1]),
+        ),
+        (
+            &[
+                ("Tetsuko Umezawa, Fugitive", 0, B),
+                ("Grizzly Bears", 0, B),
+                ("Grizzly Bears", 1, B),
+            ],
+            false,
+            Declared::Blocks(vec![0, 1], BTreeMap::from([(2, vec![1])])),
+        ),
+        (
+            &[
+                ("Kulrath Knight", 1, B),
+                ("Grizzly Bears", 0, B),
+                ("Grizzly Bears", 0, B),
+                ("Grizzly Bears", 0, B),
+            ],
+            true,
+            Declared::Attackers(vec![3]),
+        ),
+        (
+            &[
+                ("Kulrath Knight", 0, B),
+                ("Grizzly Bears", 1, B),
+                ("Grizzly Bears", 0, B),
+                ("Grizzly Bears", 1, B),
+            ],
+            true,
+            Declared::Blocks(vec![2], BTreeMap::from([(3, vec![2])])),
+        ),
+    ];
+    for (cards, counters, declared) in rows {
+        let mut g = game(&[MOAT, TETSUKO_UMEZAWA, KULRATH_KNIGHT], cards);
+        if counters {
+            let timestamp = g.state.rules.timestamps.test_allocate();
+            let rules = &mut g.state.rules;
+            rules.objects.get_mut(&CardId(1)).unwrap().plus_one_counters = Quantity::from(1);
+            rules
+                .objects
+                .get_mut(&CardId(2))
+                .unwrap()
+                .counters
+                .push(CounterStack {
+                    kind: CounterKind::MinusOneMinusOne,
+                    count: Quantity::from(1),
+                    timestamp,
+                });
+            g.refresh_visibility().unwrap();
+        }
+        let d = until(&mut g, &Reason::Attackers);
+        match declared {
+            Declared::Attackers(expected) => {
+                let offer: Vec<_> = attack_offer(&g, &d).into_keys().collect();
+                assert_eq!(offer, expected, "{cards:?}");
+            }
+            Declared::Blocks(attackers, expected) => {
+                let attacks = attackers
+                    .iter()
+                    .map(|id| (Driver::object(&g, *id), PlayerId(1)))
+                    .collect();
+                g.respond(d.player, d.id, d.attack(attacks)).unwrap();
+                let d = until(&mut g, &Reason::Blockers);
+                let mut offer = offered(&g, &d);
+                offer.retain(|_, attackers| !attackers.is_empty());
+                assert_eq!(offer, expected, "{cards:?}");
+            }
+        }
+        if !counters {
+            checked(&g);
+        }
+    }
+}
