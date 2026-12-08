@@ -49,7 +49,7 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
               {controller.error}
               <span className={styles.emptyActions}>
                 <Button onClick={() => { dealt.current = false; void controller.reload(); }}>Retry</Button>
-                <Button variant="reject" onClick={() => void controller.start("commander", true)}>New game</Button>
+                <Button onClick={() => void controller.start("commander", true)}>New game</Button>
               </span>
             </EmptyState>
           )}

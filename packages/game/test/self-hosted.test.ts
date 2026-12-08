@@ -37,7 +37,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   };
   const { key, server } = pair();
   const calls: string[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, outcome: null };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, outcome: null };
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(d) { calls.push("admit"); return { state: "supported", identity, deck_sha256: d.sha256, launch_ready: true }; },

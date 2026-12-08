@@ -6,12 +6,14 @@ import { useRef, useState } from "react";
 import { api } from "../../../api/client.ts";
 import { href } from "../../../app/routes.ts";
 import { Button, ButtonLink, Checkbox, Dialog, ErrorNote, Eyebrow, Icon, Segmented, Stack, Text, TextField } from "../../../ui/index.ts";
+import { creditedArt } from "../../../domain/art.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
 import styles from "./ShareDialog.module.css";
 
 export function ShareDialog({ onClose }: { onClose: () => void }) {
-  const { deck } = useDeckState();
+  const state = useDeckState();
+  const { deck } = state;
   const { error, busy, mutate } = useAttempt();
   const [copyStatus, setCopyStatus] = useState("");
   const copyVersion = useRef(0);
@@ -36,7 +38,7 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title="Share this deck" busy={busy} onClose={onClose} footer={<Button onClick={onClose} disabled={busy}>Done</Button>}>
+    <Dialog title="Share this deck" art={creditedArt(state.cards.filter((c) => c.role === "commander" && !c.maybe))[0]} busy={busy} onClose={onClose} footer={<Button onClick={onClose} disabled={busy}>Done</Button>}>
       <Stack gap={6}>
         <Stack gap={3}>
           <Segmented

@@ -96,14 +96,16 @@
   justify-content: center;
   min-height: var(--tap);
   padding: 0 var(--s-5);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
-  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: var(--r-lg);
+  background: var(--button-bg);
+  box-shadow: var(--edge), var(--edge-highlight);
   color: var(--text);
+  font-weight: var(--weight-button);
   text-decoration: none;
 }
+.readDeck:hover, .reviewInbox:hover { background: var(--button-bg-hover); box-shadow: var(--edge-hover), var(--edge-highlight); }
 .readDeck { width: 100%; }
-.readDeck:hover { background: linear-gradient(var(--hover), var(--hover)), var(--surface); border-color: var(--line-hover); }
 .proposals { scroll-margin-top: calc(var(--phone-bar-h) + var(--deck-scroll-heading-h)); }
-.reviewInbox { border-color: var(--agent-line); background: var(--agent-bg); color: var(--agent); font-size: var(--text-sm); white-space: nowrap; }
+.reviewInbox { color: var(--agent); font-size: var(--text-sm); white-space: nowrap; }
 .reviewInbox:hover { border-color: var(--agent); }

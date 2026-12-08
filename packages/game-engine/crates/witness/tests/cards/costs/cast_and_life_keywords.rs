@@ -25,6 +25,7 @@ const BEGGAR: &str = r7!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
 const WAKE_THE_REFLECTIONS: &str = r7!("211868ca-662b-4054-bf50-c9e16bb58c49");
 const LANTERN: &str = r7!("67a025eb-6e65-435c-becb-b51085175292");
 const INFANTRY: &str = r7!("389bcb9f-4e66-4704-9968-a1c1574ec2c8");
+const LIGHT_UP_THE_STAGE: &str = r7!("8d286376-f386-43ab-a9bd-8478fb9e2497");
 const MURDER: &str =
     include_str!("../../../../../tests/fixtures/cards/938b4e2c-88d9-4637-bc00-e228920c9a78.json");
 
@@ -134,37 +135,52 @@ fn extort_offers_either_color_and_counts_each_actual_loss() {
     }
 }
 
+/// The spectacle condition is the declaration's data (CR 702.137a), read
+/// the same from the hand and from an exile play permission (Light Up the
+/// Stage, CR 118.9).
 #[test]
 fn spectacle_requires_an_opponent_to_have_lost_life() {
     let mut game = game(
-        fixture(&[SKEWER, JUGGLER, BOLT])
+        fixture(&[SKEWER, JUGGLER, BOLT, LIGHT_UP_THE_STAGE])
             .permanent_or_hand("Skewer the Critics", 0, 0, true)
             .permanent_or_hand("Blade Juggler", 0, 0, true)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Lightning Bolt", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Light Up the Stage", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .library_card("Skewer the Critics", 0),
     );
+    Driver::cast(&mut game, CardId(7));
+    Driver::pay(&mut game, &[8, 9, 10]);
+    settle(&mut game);
+    assert_eq!(game.zone(Driver::object(&game, 11)), Some(Zone::Exile));
     cast_to(&mut game, 2, 0);
     Driver::pay(&mut game, &[4]);
     settle(&mut game);
-    let quote = |game: &Game| {
+    let quote = |game: &Game, zone: Zone| {
         let o = observation(game, 0);
         let card = o
             .view
             .objects
             .iter()
-            .find(|o| o.oracle_id == "c43b616e-ef87-4c12-810b-a1a3260168fa")
+            .find(|o| o.oracle_id == "c43b616e-ef87-4c12-810b-a1a3260168fa" && o.zone == zone)
             .unwrap();
         game.quote_alternative_cast_cost(PlayerId(0), &card.handle)
             .unwrap()
     };
-    assert!(quote(&game).is_none());
+    let hand = Zone::Hand { owner: PlayerId(0) };
+    assert!(quote(&game, hand).is_none());
+    assert!(quote(&game, Zone::Exile).is_none());
     cast_to(&mut game, 3, 1);
     Driver::pay(&mut game, &[5]);
     settle(&mut game);
-    assert_eq!(quote(&game).unwrap().0, "spectacle");
+    assert_eq!(quote(&game, hand).unwrap().0, "spectacle");
+    assert_eq!(quote(&game, Zone::Exile).unwrap().0, "spectacle");
     Driver::cast(&mut game, CardId(0));
     let d = expect(&mut game, 0, Reason::AdditionalCosts);
     let candidate = d

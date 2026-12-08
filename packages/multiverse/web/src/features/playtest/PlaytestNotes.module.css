@@ -29,7 +29,7 @@
 }
 button.check { cursor: pointer; }
 button.check:hover { background: var(--line-hover); }
-button.check:focus-visible { outline: var(--focus-width) solid var(--game-accent); outline-offset: 2px; }
+button.check:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 2px; }
 .checkTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .checkCount { color: var(--faint); font-size: var(--game-panel-meta); font-variant-numeric: tabular-nums; }
 .chevron { flex: none; color: var(--faint); transform: rotate(-90deg); transition: transform var(--fast); }
@@ -82,7 +82,7 @@ button.check:focus-visible { outline: var(--focus-width) solid var(--game-accent
   cursor: pointer;
 }
 .go:hover { background: var(--text); }
-.go:focus-visible { outline: var(--focus-width) solid var(--game-accent); outline-offset: 2px; }
+.go:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 2px; }
 .go:disabled { opacity: .45; cursor: default; background: var(--playtest-go); }
 
 .memory {

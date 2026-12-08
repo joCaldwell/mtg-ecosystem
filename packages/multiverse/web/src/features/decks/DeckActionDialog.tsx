@@ -2,7 +2,8 @@ import { useVoice } from "../../app/Preferences.tsx";
 import { useId, useState, type FormEvent } from "react";
 import { api, type DeckCategory, type DeckSummary } from "../../api/client.ts";
 import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
-import { Button, Dialog, ErrorNote, Field, Select, Stack, Text, TextField, useToast } from "../../ui/index.ts";
+import { creditedArt } from "../../domain/art.ts";
+import { Button, ConfirmDialog, Dialog, ErrorNote, Field, Select, Stack, TextField, useToast } from "../../ui/index.ts";
 import type { DeckAction } from "./DeckActions.tsx";
 
 export function DeckActionDialog({ deck, action, onClose, onSaved }: {
@@ -18,24 +19,24 @@ export function DeckActionDialog({ deck, action, onClose, onSaved }: {
   const [category, setCategory] = useState<DeckCategory>(deck.category);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const title = action === "rename" ? "Rename deck" : action === "category" ? "Change lifecycle" : "Delete deck";
+  const art = creditedArt(deck.commander_art)[0];
   const unchanged = action === "rename" ? name.trim() === deck.name : action === "category" ? category === deck.category : false;
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function submit(e?: FormEvent) {
+    e?.preventDefault();
     if (busy || unchanged || (action === "rename" && !name.trim())) return;
     setBusy(true);
     setError(null);
     try {
       if (action === "rename") {
         await api.renameDeck(deck.id, name.trim());
-        toast(`Renamed "${deck.name}" to "${name.trim()}".`);
+        toast(`Renamed "${deck.name}" to "${name.trim()}".`, { art });
       } else if (action === "category") {
         await api.setDeckCategory(deck.id, category);
-        toast(`"${deck.name}" is now ${DECK_CATEGORY_LABELS[category]}.`);
+        toast(`"${deck.name}" is now ${DECK_CATEGORY_LABELS[category]}.`, { art });
       } else {
         await api.deleteDeck(deck.id);
-        toast(`Deleted "${deck.name}".`);
+        toast(`Deleted "${deck.name}".`, { art });
       }
       onSaved();
       onClose();
@@ -45,20 +46,32 @@ export function DeckActionDialog({ deck, action, onClose, onSaved }: {
     }
   }
 
+  if (action === "delete")
+    return (
+      <ConfirmDialog
+        title={`Delete ${deck.name}?`}
+        confirmLabel={busy ? "Deleting…" : "Delete deck"}
+        cancelLabel="Keep deck"
+        tone="danger"
+        busy={busy}
+        onConfirm={() => void submit()}
+        onClose={onClose}
+      >
+        The deck, its brief and its history are removed for good; forks stay.
+        {error && <ErrorNote>{error}</ErrorNote>}
+      </ConfirmDialog>
+    );
+
   return (
     <Dialog
-      title={title}
+      title={action === "rename" ? "Rename deck" : "Change lifecycle"}
+      art={art}
       onClose={() => { if (!busy) onClose(); }}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={busy} data-autofocus={action === "delete" ? "" : undefined}>Cancel</Button>
-          <Button
-            type="submit"
-            form={formId}
-            variant={action === "delete" ? "reject" : "primary"}
-            disabled={busy || unchanged}
-          >
-            {busy ? "Saving…" : action === "delete" ? "Delete deck" : "Save changes"}
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" form={formId} variant="primary" disabled={busy || unchanged}>
+            {busy ? "Saving…" : "Save changes"}
           </Button>
         </>
       }
@@ -69,15 +82,10 @@ export function DeckActionDialog({ deck, action, onClose, onSaved }: {
             <Field label="Deck name">
               <TextField name="name" required pattern={".*\\S.*"} data-autofocus value={name} disabled={busy} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setName(e.target.value)} autoComplete="off" />
             </Field>
-          ) : action === "category" ? (
+          ) : (
             <Field label={`Lifecycle for ${deck.name}`} hint={voice("Paper is a deck you play. Theorycrafted is a work in progress. Archived is read-only. Only you can change this.", "Paper requires agent card proposals; Theorycrafted allows direct agent card edits; Archived is read-only. Only you can change lifecycle.")}>
               <Select data-autofocus options={DECK_CATEGORY_OPTIONS.map(({ value, label }) => ({ value, label }))} value={category} disabled={busy} onChange={(value) => setCategory(value as DeckCategory)} />
             </Field>
-          ) : (
-            <>
-              <Text as="p">Delete <strong>{deck.name}</strong>? This permanently removes its list, slots, tags, brief, proposals, decisions and deck-scoped memories. This cannot be undone.</Text>
-              <Text as="p" tone="muted">Global memories, fork decks and activity entries remain. Forks lose their link to this deck.</Text>
-            </>
           )}
           {error && <ErrorNote>{error}</ErrorNote>}
         </Stack>

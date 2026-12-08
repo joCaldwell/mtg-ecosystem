@@ -1,6 +1,6 @@
 import { api } from "../../../api/client.ts";
 import { navigate } from "../../../app/routes.ts";
-import { ConfirmDialog, ErrorNote, Stack, Text } from "../../../ui/index.ts";
+import { ConfirmDialog, ErrorNote, Text } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
 
@@ -23,28 +23,17 @@ export function DeleteDeckDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <ConfirmDialog
-      title="Delete this deck"
+      title={`Delete ${deck.name}?`}
       confirmLabel={busy ? "Deleting…" : "Delete deck"}
+      cancelLabel="Keep deck"
       tone="danger"
       onConfirm={confirm}
       onClose={onClose}
       busy={busy}
     >
-      <Stack gap={5}>
-        <Text as="p">
-          Delete <strong>{deck.name}</strong>? This removes its list and maybe list, its slots and tags,
-          its brief, its proposals, and its decisions log with every import and undo recorded in it. Memories
-          written for this deck only are deleted too.
-        </Text>
-        <Text as="p" tone="muted">
-          Global memories stay. Forks of this deck stay as decks of their own and lose the link to it. Entries
-          about it stay in the activity feed. This cannot be undone.
-        </Text>
-        <Text role="status" tone="muted" as="p">
-          {busy ? "Deleting this deck. This dialog will stay open until the request finishes." : ""}
-        </Text>
-        {error ? <ErrorNote>{error}</ErrorNote> : null}
-      </Stack>
+      The deck, its brief and its history are removed for good; forks stay.
+      <Text role="status" tone="muted" as="span" className="visually-hidden">{busy ? "Deleting the deck." : ""}</Text>
+      {error ? <ErrorNote>{error}</ErrorNote> : null}
     </ConfirmDialog>
   );
 }

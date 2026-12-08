@@ -6,39 +6,66 @@
   width: var(--h-md);
   height: var(--h-md);
   border-radius: var(--r-md);
-  color: var(--muted);
-  transition: background var(--fast), color var(--fast);
+  color: var(--ghost-ink, var(--muted));
+  transition: background var(--fast), color var(--fast), transform var(--fast);
 }
 
 .iconButton:hover:not(:disabled) {
-  background: var(--hover);
+  background: var(--ghost-hover, var(--hover));
   color: var(--text);
 }
 
-.danger {
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
+.iconButton[data-tone="add"] { --tone: var(--add); --tone-bg: var(--add-hover-bg); }
+.iconButton[data-tone="cut"] { --tone: var(--cut); --tone-bg: var(--cut-hover-bg); }
+
+/* A square row action turns its colour on hover or focus, as a tint, never
+   an outline. */
+.iconButton[data-tone]:not([data-shape]):is(:hover, :focus-visible):not(:disabled) {
+  background: var(--tone-bg);
+  color: var(--tone);
 }
 
-.danger:hover:not(:disabled),
-.danger:focus-visible {
-  border-color: var(--cut);
-  background: var(--cut-bg);
-  color: var(--cut);
+.iconButton[data-shape="round"] {
+  width: var(--h-round);
+  height: var(--h-round);
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--button-bg);
+  box-shadow: var(--edge), var(--edge-highlight);
+  color: var(--text);
 }
 
-.danger:disabled {
-  color: var(--disabled-ink);
-  border-color: var(--disabled-line);
+.iconButton[data-shape="round"][data-tone] {
+  color: var(--tone);
+}
+
+.iconButton[data-shape="round"]:hover:not(:disabled) {
+  background: var(--button-bg-hover);
+  color: var(--text);
+}
+
+.iconButton[data-shape="round"][data-tone]:hover:not(:disabled) {
+  background: var(--tone-bg);
+  color: var(--tone);
+}
+
+.iconButton[data-shape="round"]:active:not(:disabled, [aria-disabled="true"]) {
+  transform: var(--press);
+}
+
+.iconButton[data-shape="round"]:disabled {
   background: none;
+  box-shadow: 0 0 0 1px var(--disabled-line);
+  color: var(--disabled-ink);
 }
 
-.sm {
+/* After the round shape, so a size still wins. */
+.iconButton.sm {
   width: var(--h-sm);
   height: var(--h-sm);
 }
 
-.touch {
+.iconButton.touch {
   width: var(--tap);
   height: var(--tap);
 }

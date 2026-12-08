@@ -1221,6 +1221,10 @@ pub const OVERLOAD_COST: &str = "overload";
 pub const SPECTACLE_COST: &str = "spectacle";
 /// CR 702.146a: the cost to cast a transforming card's back face from its owner's graveyard.
 pub const DISTURB_COST: &str = "disturb";
+/// CR 118.9: a spell's own alternative cost printed as rules text ("you may
+/// cast this spell without paying its mana cost", "you may [cost] rather
+/// than pay this spell's mana cost") rather than as a keyword.
+pub const PRINTED_ALTERNATIVE_COST: &str = "printed";
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your graveyard":
 /// an alternative cost of a cast from its owner's graveyard.
@@ -1245,6 +1249,10 @@ pub struct OptionalCostDeclaration {
     /// An effect of resolving a permanent spell whose alternative cost was paid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permanent_completion: Option<PermanentCompletion>,
+    /// CR 601.2b: an alternative cost is offered only if this holds as the
+    /// caster announces it, read once at [`kir::CondSite::SpellAnnouncement`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<kir::Cond>,
 }
 
 impl OptionalCostDeclaration {

@@ -35,19 +35,20 @@
 .actions button {
   width: var(--h-lg);
   height: var(--h-lg);
-  background: var(--art-control-bg);
-  backdrop-filter: blur(var(--art-control-blur));
-  color: var(--text-soft);
-  border: 1px solid var(--line-hover);
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-edge);
+  color: var(--text);
 }
 /* Match the primitive's :not(:disabled) specificity so its translucent
    white hover cannot replace the tile's dark glass surface. */
 .actions button:is(:hover, :focus-visible, :active, [aria-expanded="true"]):not(:disabled) {
-  background: var(--art-control-hover);
+  background: var(--glass-hover);
   color: var(--text);
-  border-color: var(--text-soft);
 }
-.actions button:active:not(:disabled) { background: var(--art-control-pressed); }
+.actions button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 @media (hover: hover) and (pointer: fine) {
   .actions { opacity: 0; pointer-events: none; }
   .card:is(:hover, :focus-within) .actions,

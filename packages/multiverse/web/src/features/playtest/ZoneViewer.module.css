@@ -9,9 +9,9 @@
   display: flex;
   flex-direction: column;
   background: var(--overlay);
-  border: 1px solid var(--line-strong);
+  border: 1px solid transparent;
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
   overflow: hidden;
 }
 .viewer:focus { outline: none; }
@@ -58,7 +58,7 @@
   color: var(--faint);
   transition: border-color var(--fast), box-shadow var(--fast);
 }
-.search:focus-within { border-color: var(--sel); box-shadow: 0 0 0 3px var(--sel-bg); color: var(--muted); }
+.search:focus-within { border-color: var(--sel); box-shadow: 0 0 0 3px var(--focus-halo); color: var(--muted); }
 .search svg { flex: none; inline-size: .875rem; block-size: .875rem; }
 .search input {
   flex: 1;

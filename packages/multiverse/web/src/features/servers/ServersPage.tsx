@@ -78,7 +78,7 @@ export function ServersPage() {
         {error && <ErrorNote>{error}</ErrorNote>}
       </form>
     </Dialog>}
-    {removing && <ConfirmDialog title={`Remove ${removing.name}?`} tone="danger" confirmLabel="Remove server" busy={busy} sheet={phone} onClose={close}
+    {removing && <ConfirmDialog title={`Remove ${removing.name}?`} tone="danger" confirmLabel="Remove server" cancelLabel="Keep server" busy={busy} sheet={phone} onClose={close}
       onConfirm={() => void act(() => api.removeServer(removing.id), `Removed ${removing.name}`).then(ok => { if (ok) close(); })}>
       {removing.games.some(game => !ended(game)) ? "Its games end without a result, and it disconnects." : "It disconnects from your account."}
       {error && <ErrorNote>{error}</ErrorNote>}

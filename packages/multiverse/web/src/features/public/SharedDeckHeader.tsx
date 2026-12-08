@@ -80,15 +80,15 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
           {power.target && <span className={styles.bracket}> · target {bracketLabel(power.target.mapping)}{power.target.mapping.name ? ` ${power.target.mapping.name}` : ""}</span>}
         </p>
         <div className={styles.actions}>
-          <Button size={size} onClick={() => void copyLink()}><Icon name="link" /> Copy link</Button>
-          <Button size={size} onClick={() => setOpen("export")}>Export</Button>
+          <Button size={size} variant="glass" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>
+          <Button size={size} variant="glass" onClick={() => setOpen("export")}>Export</Button>
           {signedIn ? (
             <>
               <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Fork</Button>
-              <Button size={size} onClick={() => setOpen("compare")}>Compare with one of my decks</Button>
+              <Button size={size} variant="glass" onClick={() => setOpen("compare")}>Compare with one of my decks</Button>
             </>
           ) : offerSignIn && (
-            <ButtonLink size={size} href={signInHref(href({ page: "shared", slug: deck.slug }))}>Sign in to fork or compare</ButtonLink>
+            <ButtonLink size={size} variant="glass" href={signInHref(href({ page: "shared", slug: deck.slug }))}>Sign in to fork or compare</ButtonLink>
           )}
         </div>
       </div>

@@ -132,6 +132,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   function statusValid(status: NativeGameStatus, remote: boolean): boolean {
     // A server's clock is its own, so only the site's host is held to `now()`.
     return !!status && validIdentity(status.identity) && Array.isArray(status.consumers) && status.consumers.length === 3 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
+      typeof status.human_clock_expired === "boolean" &&
       (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
       (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && [0, 1, 2, 3].includes(status.outcome.winner));
   }
@@ -172,6 +173,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         record.state = "completed"; record.pause = null;
         await pause(native, record, "completed"); return record;
       }
+      // The native clock is the human's decision limit; its seats stop on it,
+      // so read it before their exit looks like a consumer failure.
+      if (status.human_clock_expired) { await pause(native, record, "human_timeout"); return record; }
       if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
       if (!record.server) record.human_waiting_since = status.human_waiting_since;
       else if (status.human_waiting_since === null) { record.human_waiting_since = null; record.host_waiting_since = null; }

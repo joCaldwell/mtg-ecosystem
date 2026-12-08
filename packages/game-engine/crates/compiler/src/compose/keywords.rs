@@ -1166,6 +1166,7 @@ pub(super) fn evoke(
         }],
         repeatable: false,
         permanent_completion: None,
+        condition: None,
     })
 }
 
@@ -1195,6 +1196,7 @@ pub(super) fn dash(
                 mtg_contracts::kir::Destination::OwnerHand,
             ),
         }),
+        condition: None,
     })
 }
 
@@ -1397,6 +1399,7 @@ pub(super) fn overload(
         }],
         repeatable: false,
         permanent_completion: None,
+        condition: None,
     })
 }
 
@@ -1405,9 +1408,27 @@ pub(super) fn alternative_mana(
     block: u32,
     text: &str,
 ) -> Result<OptionalCostDeclaration, Failure> {
-    let name = match keyword.keyword.as_str() {
-        mtg_contracts::SPECTACLE_COST => "Spectacle",
-        mtg_contracts::DISTURB_COST => "Disturb",
+    use mtg_contracts::kir::{
+        Cmp, HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow,
+    };
+    let (name, condition) = match keyword.keyword.as_str() {
+        // CR 702.137a: "if an opponent lost life this turn", counting an
+        // opponent who has since left the game (CR 800.4).
+        mtg_contracts::SPECTACLE_COST => (
+            "Spectacle",
+            Some(
+                HistoryQuery {
+                    aggregate: HistoryAggregate::Exists {},
+                    ..HistoryQuery::count(
+                        HistoryWindow::Turn,
+                        HistoryEvent::Life { gain: false },
+                        HistoryPlayer::Opponents,
+                    )
+                }
+                .compare(Cmp::AtLeast, 1.into()),
+            ),
+        ),
+        mtg_contracts::DISTURB_COST => ("Disturb", None),
         _ => return Err(invalid("keyword", "missing alternative mana keyword name")),
     };
     Ok(OptionalCostDeclaration {
@@ -1418,6 +1439,7 @@ pub(super) fn alternative_mana(
         }],
         repeatable: false,
         permanent_completion: None,
+        condition,
     })
 }
 
@@ -1576,6 +1598,7 @@ pub(super) fn kicker(
         }],
         repeatable,
         permanent_completion: None,
+        condition: None,
     })
 }
 
@@ -1593,6 +1616,7 @@ pub(super) fn buyback(
         }],
         repeatable: false,
         permanent_completion: None,
+        condition: None,
     })
 }
 
