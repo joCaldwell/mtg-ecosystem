@@ -1,7 +1,7 @@
 import { useWindowScroll } from "../../app/windowScroll.ts";
 import styles from "./StandalonePage.module.css";
 import { useState, type FormEvent } from "react";
-import { api } from "../../api/client.ts";
+import { api, errorWords } from "../../api/client.ts";
 import { useSession } from "../../app/Session.tsx";
 import { Box, Button, ErrorLine, Field, Page, PageHeader, Stack, Text, TextField } from "../../ui/index.ts";
 
@@ -21,7 +21,7 @@ export function HandlePicker() {
       await api.chooseHandle(handle);
       reload();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(`Couldn't save that handle. ${errorWords(error)}`);
     } finally {
       setBusy(false);
     }

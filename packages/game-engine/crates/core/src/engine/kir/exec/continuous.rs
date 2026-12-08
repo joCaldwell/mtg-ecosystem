@@ -185,16 +185,9 @@ fn continuous_kind(
         // invocation's live captured incarnation as the effect begins.
         SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
-        // CR 608.2b: only the announced objects still legal.
-        SetExpr::Targets { slots } => slots
-            .iter()
-            .filter(|slot| frame.legal_targets.get(**slot as usize) == Some(&true))
-            .map(|slot| {
-                txn.bound_object_target(entry, *slot as usize)
-                    .copied()
-                    .ok_or("missing continuous effect target")
-            })
-            .collect::<Result<_, _>>()?,
+        // CR 608.2b: only the announced objects still legal, every member
+        // of a variable occurrence included.
+        SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         _ => return Err("unexpected continuous effect operand".into()),
     };
     // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.

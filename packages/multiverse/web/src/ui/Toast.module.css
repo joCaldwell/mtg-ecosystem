@@ -9,8 +9,8 @@
   pointer-events: none;
 }
 
-/* A pill on one line. The message keeps a readable width beside one action;
-   two actions wrap below it where the toast is narrow (the desktop corner). */
+/* A pill on one line: mark, message, action. The message runs on one line up
+   to its cap, then wraps; actions wrap below it only where the screen is narrow. */
 .toast {
   display: flex;
   flex-wrap: wrap;
@@ -43,7 +43,7 @@
   color: var(--cut);
 }
 
-.message { flex: 1 1 0; min-width: var(--toast-message-min); }
+.message { flex: 0 1 auto; min-width: var(--toast-message-min); max-width: var(--toast-message-max); }
 .credit { display: block; color: var(--faint); font-size: var(--text-xs); }
 
 .actions {
@@ -52,19 +52,12 @@
   gap: var(--s-3);
 }
 
-/* Desktop: the bottom-left corner, over the sidebar's footer (passive agent
-   status), so a toast never covers the deck list's rows or the side panel's
-   Accept and Reject. Narrower screens keep the bottom centre, above their
-   single scrolling column. */
+/* Desktop: the bottom centre of the main column, clear of the sidebar.
+   Narrower screens have no sidebar and keep the screen's bottom centre. */
 @media not all and (max-width: 1099px) {
   .region {
-    right: auto;
-    left: var(--s-4);
+    left: var(--sidebar-w);
     bottom: var(--s-6);
-    justify-content: flex-start;
-  }
-  .toast {
-    max-width: calc(var(--sidebar-w) - 2 * var(--s-4));
   }
 }
 

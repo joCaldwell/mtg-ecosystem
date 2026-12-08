@@ -8,21 +8,18 @@ export function setGameRequestDispatch(send: typeof fetch) {
 // One HTTP boundary, shared by the small reader client and the editor.
 // The server's errors also serve agents over MCP, so some name IDs, fields or
 // enums. The page shows only plain words: those become a sentence per status.
-const TECHNICAL = /\b[a-z]+_[a-z_]+\b|\b(?:IDs?|ids?)\b|not found|not configured|\b(?:memory|edit|proposal|token|slot|tag|game|server|item|card|deck) \d+\b|[<>]=|must be (?:an array|a boolean|true or false|')|\n|#\d+|revision \d+|idempotency|\bHTTP\b|\b(?:GET|POST|PUT|PATCH|DELETE) \//;
+const TECHNICAL = /\b[a-z]+_[a-z_]+\b|\b(?:IDs?|ids?)\b|not found|not configured|\b(?:memory|edit|proposal|token|slot|tag|game|server|item|card|deck) \d+\b|[<>]=|must be (?:an array|a boolean|true or false|')|\n|#\d+|revision|idempotency|\bHTTP\b|\b(?:GET|POST|PUT|PATCH|DELETE) \//;
+const STATUS_WORDS: Record<number, string> = {
+  401: "You're signed out. Sign in again to continue.",
+  403: "Your account can't do that here.",
+  404: "This is no longer here. It may have been deleted.",
+  409: "This changed since you opened it. Reload and try again.",
+  429: "Too many requests at once. Wait a moment and try again.",
+};
 function statusWords(status: number): string {
-  if (status === 401) return "You're signed out. Sign in again to continue.";
-  if (status === 403) return "Your account can't do that here.";
-  if (status === 404) return "This is no longer here. It may have been deleted.";
-  if (status === 409) return "This changed since you opened it. Reload and try again.";
-  if (status === 429) return "Too many requests at once. Wait a moment and try again.";
-  if (status >= 500) return "Something went wrong on our side. Try again in a moment.";
-  return "That didn't go through. Check what you entered and try again.";
+  return STATUS_WORDS[status] ?? (status >= 500 ? "Something went wrong on our side. Try again in a moment." : "That didn't go through. Check what you entered and try again.");
 }
 function browserError(status: number, error: string): string {
-  if (status === 409 && /^Deck revision changed: expected \d+, current \d+\. Read the deck again\.$/.test(error))
-    return "The deck changed. Open the current deck and try again.";
-  if (status === 409 && /^The deck is now at revision \d+; re-read it and assess that revision\. Nothing was recorded\.$/.test(error))
-    return "The deck changed. Review the current deck and try the assessment again.";
   return TECHNICAL.test(error) ? statusWords(status) : error;
 }
 export class ApiError extends Error {

@@ -23,7 +23,7 @@ export function PhoneApp({ route }: { route: Route }) {
       <Suspense fallback={<Loading />}>{route.page === "home" ? <HomePage />
         : route.page === "play" ? <PlayPage deckId={route.deckId} server={route.server} />
         : route.page === "servers" ? <ServersPage />
-        : route.page === "decks" || route.page === "signin" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
+        : route.page === "decks" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
         : route.page === "deck" ? <PhoneDeck deckId={route.deckId} proposalId={route.proposal ?? (route.review && typeof location !== "undefined" ? proposalParam(location.search) : undefined)} />
         : route.page === "inbox" ? <PhoneInbox />
         : route.page === "browse" ? <BrowsePage />

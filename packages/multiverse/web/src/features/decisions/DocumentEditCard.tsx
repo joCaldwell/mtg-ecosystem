@@ -82,8 +82,8 @@ export function DocumentEditCard({
       <Stack gap={2}>
         <ProposalEyebrow
           proposal={edit}
-          label={edit.kind === "profile" ? "Profile edit" : edit.kind === "power_target" ? "Power target edit" : "Brief edit"}
-          deck={showDeck ? edit.deck_name ?? "Your profile" : undefined}
+          label={edit.kind === "profile" ? "About you edit" : edit.kind === "power_target" ? "Power target edit" : "Brief edit"}
+          deck={showDeck ? edit.deck_name ?? "About you" : undefined}
         />
         <div className={styles.title}>{editTitle(edit)}</div>
       </Stack>

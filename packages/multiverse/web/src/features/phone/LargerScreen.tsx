@@ -9,9 +9,8 @@ const PAGES: Partial<Record<Route["page"], { title: string; task: string }>> = {
   "live-game": { title: "Game", task: "play your saved game" },
   playtest: { title: "Playtest", task: "use the playtester" },
   memories: { title: "Memories", task: "read and edit memories" },
-  profile: { title: "Profile", task: "edit your profile" },
   activity: { title: "Activity", task: "read the activity feed" },
-  settings: { title: "Settings", task: "manage settings, connections and tokens" },
+  settings: { title: "Settings", task: "manage settings, connections and About you" },
   design: { title: "Design reference", task: "browse the design reference" },
 };
 

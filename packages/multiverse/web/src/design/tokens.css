@@ -116,15 +116,6 @@
   /* The selected tab: a soft filled pill (text 12.75:1 over --raised). */
   --tab-on-bg: rgba(255, 255, 255, 0.08);
 
-  /* Deck lifecycle is a state, not one of the meanings above, so its sidebar
-     labels and roster pills are grey and the word carries it (DESIGN.md). */
-  --lifecycle-paper: var(--muted);
-  --lifecycle-paper-bg: var(--raised);
-  --lifecycle-theorycrafted: var(--muted);
-  --lifecycle-theorycrafted-bg: var(--raised);
-  --lifecycle-archived: var(--muted);
-  --lifecycle-archived-bg: var(--raised);
-
   /* Mana: the pip chart, and the plain disc a symbol shows until Scryfall's
      SVG loads (or when it cannot). Black is a dark disc with a pale ring so
      it cannot be mistaken for the grey generic pip. */
@@ -286,6 +277,7 @@
   --share-link-min: 240px;
   /* A toast's message beside its actions before they wrap below it. */
   --toast-message-min: 10ch;
+  --toast-message-max: 440px;
   --toolbar-add-w: 300px;
   /* The add field's results: wide enough for the key hints and the colour
      scope on one footer line. */

@@ -40,8 +40,8 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     finally { setBusy(false); }
   }
 
-  return <section><Stack gap={5}>
-    <Text as="h2" size="lg" weight="bold">Connect an agent</Text>
+  return <section id="connections" aria-labelledby="connections-title"><Stack gap={5}>
+    <Text as="h2" size="lg" weight="bold" id="connections-title">Connections</Text>
     <KeyValue items={[
       ["Endpoint", <Row key="url" gap={4}><Text className={styles.value}>{agent.url}</Text><CopyButton text={agent.url} label="endpoint" /></Row>],
       ["Reachable from", agent.mode === "local" ? "This computer only" : "Your hosted address"],

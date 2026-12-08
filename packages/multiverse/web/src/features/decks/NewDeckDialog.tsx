@@ -1,58 +1,76 @@
-import { useVoice } from "../../app/Preferences.tsx";
-import { useId, useState, type FormEvent } from "react";
-import { api, type DeckCategory } from "../../api/client.ts";
-import { navigate } from "../../app/routes.ts";
-import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
-import { Button, Dialog, ErrorLine, Field, Select, TextField } from "../../ui/index.ts";
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { errorWords, type CardData } from "../../api/client.ts";
+import { Button, Dialog, ErrorLine, Eyebrow, Field, Text, TextField } from "../../ui/index.ts";
+import { CommanderSearch } from "./CommanderSearch.tsx";
+import { nextFreeName, startDeck, takenDeckNames } from "./startDeck.ts";
 import styles from "./NewDeckDialog.module.css";
 
-/** Creates a deck and opens it. The lifecycle defaults to Theorycrafted, with no slots. */
+/** Creates a deck and opens it. The commander comes first and names the deck;
+ *  the name stays editable, and a deck can start without one. */
 export function NewDeckDialog({ onClose }: { onClose: () => void }) {
-  const voice = useVoice();
   const formId = useId();
+  const [commander, setCommander] = useState<CardData | null>(null);
+  const [withoutCommander, setWithoutCommander] = useState(false);
   const [name, setName] = useState("");
-  const [category, setCategory] = useState<DeckCategory>("theorycrafted");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The owner's deck names, so a taken one is caught before Create.
+  const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => { void takenDeckNames().then(setTaken, () => {}); }, []);
+  // A commander's name gets a suffix, unless the owner has already typed their own.
+  useEffect(() => { if (commander) setName(current => current === commander.name ? nextFreeName(current, taken) : current); }, [commander, taken]);
+  const clash = taken.has(name.trim().toLocaleLowerCase());
 
+  function pick(card: CardData) {
+    setCommander(card);
+    setError(null);
+    setName(card.name);
+  }
   async function create(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim() || busy) return;
+    if (!name.trim() || clash || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const { state } = await api.createDeck(name.trim(), category);
+      await startDeck(name.trim(), commander?.oracle_id);
       onClose();
-      navigate({ page: "deck", deckId: state.deck.id });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(`Couldn't create this deck. ${errorWords(err)}`);
       setBusy(false);
     }
   }
+  const naming = commander !== null || withoutCommander;
 
   return (
     <Dialog
       title="New deck"
+      busy={busy}
       onClose={() => { if (!busy) onClose(); }}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" form={formId} variant="primary" disabled={busy}>
+          {!naming && <Button variant="ghost" onClick={() => setWithoutCommander(true)}>Start without a commander</Button>}
+          {naming && <Button type="submit" form={formId} variant="primary" disabled={busy || clash}>
             {busy ? "Creating…" : "Create deck"}
-          </Button>
+          </Button>}
         </>
       }
     >
       <form id={formId} method="post" onSubmit={create} className={styles.form}>
-        <Field label="Deck name">
-          <TextField name="name" required pattern={".*\\S.*"} data-autofocus disabled={busy} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
-        </Field>
-        <Field label="Lifecycle" hint={voice("Theorycrafted is a work in progress. Paper is a deck you play. You can archive either later.", "Paper requires agent card proposals; Theorycrafted allows direct agent card edits. Brief changes always need approval. You can archive either later.")}>
-          <Select options={DECK_CATEGORY_OPTIONS.filter(o => o.value !== "archived").map(({ value, label }) => ({ value, label }))} value={category} onChange={(value) => setCategory(value as DeckCategory)} disabled={busy} />
-        </Field>
-        {error && <ErrorLine>{error}</ErrorLine>}
+        {!naming && <CommanderSearch autoFocus onPick={pick} />}
+        {commander && <div className={styles.picked}>
+          <div className={styles.pickedCard}>
+            <Eyebrow>Commander</Eyebrow>
+            <strong>{commander.name}</strong>
+            <Text size="sm" tone="muted" as="div">{commander.type_line}</Text>
+          </div>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setCommander(null); setName(""); }}>Change</Button>
+        </div>}
+        {naming && <Field label="Deck name">
+          <TextField name="name" required pattern={".*\\S.*"} autoFocus disabled={busy} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+        </Field>}
+        {clash ? <ErrorLine action={{ label: `Use “${nextFreeName(name.trim(), taken)}”`, onAction: () => setName(nextFreeName(name.trim(), taken)) }}>
+          You already have a deck with this name.</ErrorLine>
+          : error && <ErrorLine>{error}</ErrorLine>}
       </form>
     </Dialog>
   );

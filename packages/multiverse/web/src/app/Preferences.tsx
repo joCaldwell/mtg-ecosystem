@@ -4,7 +4,7 @@ import { useQuery } from "../api/useQuery.ts";
 import { useToast } from "../ui/index.ts";
 
 const Context = createContext({
-  hasAgentActivity: false,
+  hasAgent: false, hasAgentActivity: false, hasMemories: false,
   sidebarCollapsed: false, sidebarBusy: false,
   setSidebarCollapsed: (_collapsed: boolean) => {},
   loaded: false,
@@ -25,7 +25,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       toast(`Couldn't save the sidebar setting. ${errorWords(e)}`, { tone: "error" });
     } finally { setSidebarBusy(false); }
   }
-  return <Context.Provider value={{ sidebarCollapsed: sidebarSaved ?? settings.data?.sidebar_collapsed ?? false, sidebarBusy, setSidebarCollapsed, hasAgentActivity: settings.data?.has_agent_activity ?? false, loaded: sidebarSaved !== null || settings.data !== null || settings.error !== null }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ sidebarCollapsed: sidebarSaved ?? settings.data?.sidebar_collapsed ?? false, sidebarBusy, setSidebarCollapsed, hasAgent: settings.data?.has_agent ?? false, hasAgentActivity: settings.data?.has_agent_activity ?? false, hasMemories: settings.data?.has_memories ?? false, loaded: sidebarSaved !== null || settings.data !== null || settings.error !== null }}>{children}</Context.Provider>;
 }
 export function usePreferences() { return useContext(Context); }
 /** Both voices live together so copy reviews can assess the same state. */

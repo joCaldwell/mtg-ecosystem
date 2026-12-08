@@ -50,7 +50,7 @@ export function authConfiguration(db: Database, origin: string, env = process.en
     }) },
     rateLimit: { enabled: false }, // app-owned, single-instance limits in ratelimit.ts
     plugins: [jwt(), mcp({
-      resource: `${origin}/mcp`, loginPage: "/signin", consentPage: "/consent",
+      resource: `${origin}/mcp`, loginPage: "/", consentPage: "/consent",
       scopes: ["deck-builder", "offline_access"],
       grantTypes: ["authorization_code", "refresh_token"],
       allowDynamicClientRegistration: true, allowUnauthenticatedClientRegistration: true,

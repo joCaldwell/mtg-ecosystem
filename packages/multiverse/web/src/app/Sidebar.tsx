@@ -10,6 +10,8 @@ import { waitingByDeck } from "../domain/inbox.ts";
 import { api } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { DECK_CATEGORY_LABELS } from "../domain/deckCategory.ts";
+import { usePreferences } from "./Preferences.tsx";
+import { useSession } from "./Session.tsx";
 import { ago, parseServerTime } from "../domain/time.ts";
 import { Badge, Dot, Icon, IconButton, TextField } from "../ui/index.ts";
 import { useFocus } from "./Focus.tsx";
@@ -17,7 +19,7 @@ import { useInbox } from "./Inbox.tsx";
 import { href, type PageName, type Route } from "./routes.ts";
 import styles from "./Sidebar.module.css";
 
-const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe" | "play" | "inbox" | "decks" | "memories" | "activity" | "profile" | "settings" }> = [
+const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe" | "play" | "inbox" | "decks" | "memories" | "activity" | "settings" }> = [
   { page: "home", label: "Home", icon: "home" },
   { page: "decks", label: "My decks", icon: "decks" },
   { page: "browse", label: "Browse", icon: "globe" },
@@ -25,7 +27,6 @@ const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe
   { page: "inbox", label: "Inbox", icon: "inbox" },
   { page: "memories", label: "Memories", icon: "memories" },
   { page: "activity", label: "Activity", icon: "activity" },
-  { page: "profile", label: "Profile", icon: "profile" },
   { page: "settings", label: "Settings", icon: "settings" },
 ];
 
@@ -37,6 +38,8 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   const { waiting, inbox } = useInbox();
   const deckWaiting = useMemo(() => inbox ? waitingByDeck(inbox) : new Map<number, number>(), [inbox]);
   const { focus } = useFocus();
+  const { session } = useSession();
+  const { hasAgentActivity, hasMemories } = usePreferences();
   const decks = useQuery(() => api.listDecks(), [], "decks");
   const connections = useQuery(() => api.agentConnections(), [], "agents");
   const [now, setNow] = useState(Date.now);
@@ -76,9 +79,19 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   const recent = !!last?.last_used_at && now - parseServerTime(last.last_used_at) < 5 * 60_000;
   const contact = last?.last_used_at
     ? `Last request: ${last.label} · ${ago(last.last_used_at, now)}`
-    : connections.data === null ? (connections.error ? "Agent status unavailable" : "Agent status") : connections.data.length ? "No agent requests yet" : "Connect an agent";
+    : "No agent requests yet";
   // Servers are reached from New game and belong to Play.
   const section = route.page === "live-game" || route.page === "servers" ? "play" : route.page;
+  // Agent pages appear once they are relevant (DESIGN.md, Navigation): Inbox while it
+  // holds something, Memories and Activity once an agent is connected or they hold
+  // something. The page being viewed always keeps its item.
+  const connected = (connections.data?.length ?? 0) > 0;
+  const shownNav = NAV.filter(item => item.page === section
+    || (item.page === "inbox" ? waiting > 0
+      : item.page === "memories" ? connected || hasMemories
+      : item.page === "activity" ? connected || hasAgentActivity : true));
+  const user = session.user;
+  const publicPage = !!user && !!decks.data?.some(deck => deck.visibility === "public");
 
   const context = focus
     ? `${focus.stale ? "Last-viewed agent context (stale)" : "Current agent context"}, reported ${focus.ageMinutes} min ago: ${focus.deckName}${focus.selectedCount > 0 ? ` · ${focus.selectedCount} selected` : ""}`
@@ -95,7 +108,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
       </div>}
 
       <nav className={styles.nav} aria-label="Sections">
-        {NAV.map((item) => (
+        {shownNav.map((item) => (
           <a
             key={item.page}
             href={href({ page: item.page })}
@@ -134,7 +147,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
             <a
               key={deck.id}
               href={href({ page: "deck", deckId: deck.id })}
-              className={[open ? styles.current : "", fork ? styles.fork : ""].join(" ")}
+              className={[open ? styles.current : "", fork ? styles.fork : "", deck.category === "archived" ? styles.archived : ""].join(" ")}
               aria-current={open ? "page" : undefined}
               aria-label={collapsed ? `${deck.name}${pending ? `, ${waitingText}` : ""}${deck.category !== "paper" ? `, ${DECK_CATEGORY_LABELS[deck.category]}` : ""}${deck.visibility !== "private" ? `, ${deck.visibility}` : ""}` : undefined}
               title={`${deck.name}${deck.category !== "paper" ? ` — ${DECK_CATEGORY_LABELS[deck.category]}` : ""}${pending ? ` — ${waitingText}` : ""}`}
@@ -155,10 +168,6 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
                   <Icon name={deck.visibility === "public" ? "globe" : "link"} size={12} />
                 </span>
               )}
-              {/* Every row names its lifecycle, Paper too, so the rows stay even. */}
-              <span className={styles.lifecycle} data-lifecycle={deck.category}>
-                {DECK_CATEGORY_LABELS[deck.category]}
-              </span>
             </a>
           );
         })}
@@ -168,9 +177,10 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
         </div>}
       </nav>
 
-      {/* Both status rows share one full-size Settings target. The accessible
-          name and tooltip retain context even when names or the rail clip. */}
-      <a href={href({ page: "settings" })} className={styles.presence}
+      {/* With an agent connected, both status rows share one full-size Settings
+          target; the accessible name and tooltip retain context even when names or
+          the rail clip. Without one, the footer is the account. */}
+      {connected ? <a href={`${href({ page: "settings" })}#connections`} className={styles.presence}
         title={`${presence} Recent requests do not mean an agent is still connected.`}>
         <span className={styles.who} aria-hidden="true">
           <Dot tone={recent ? "agent" : "neutral"} />
@@ -189,7 +199,11 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
             {focus.selectedCount > 0 && <span>· {focus.selectedCount} selected</span>}
           </> : "No deck in agent context"}
         </span>}
-      </a>
+      </a> : user && <a href={publicPage ? href({ page: "user", handle: user.handle }) : href({ page: "settings" })} className={styles.account}
+        aria-label={collapsed ? `@${user.handle}` : undefined} title={publicPage ? "Your public profile" : "Settings"}>
+        <Icon name="profile" />
+        <span className={styles.label}>@{user.handle}</span>
+      </a>}
     </aside>
   );
 }
