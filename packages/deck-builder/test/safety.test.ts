@@ -143,10 +143,13 @@ test("a profile shows public decks and comments on Public decks only, never play
   } finally { db.close(); }
 });
 
-test("a banner is one printing Scryfall offered for that card, stored with its artist", async () => {
+test("a banner is one printing Scryfall offered for that card, stored with its artist; a chosen name replaces the handle publicly", async () => {
   const db = testDb();
   try {
     const me = person(db, "painter");
+    // A provider's name stays off the profile of someone with no Public deck until they choose one (§18.5).
+    db.prepare("UPDATE users SET display_name = 'Jane Q. Doe' WHERE handle = 'painter'").run();
+    assert.equal(publicProfile(db, null, "painter").display_name, "painter");
     // Scryfall oracle ids are UUIDs; the fixture's are not.
     db.exec("PRAGMA foreign_keys = OFF");
     const oracle = "44444444-4444-4444-8444-444444444444", { name } = db.prepare("UPDATE cards SET oracle_id = ? WHERE oracle_id = 'id-forest' RETURNING name").get(oracle) as { name: string };
@@ -158,7 +161,7 @@ test("a banner is one printing Scryfall offered for that card, stored with its a
     assert.throws(() => updateProfile(db, me, { banner: { oracle_id: oracle, printing_id: uncredited } }, lookups.cached), { status: 409 });
     const saved = updateProfile(db, me, { display_name: "  The   Painter ", banner: { oracle_id: oracle, printing_id: offered } }, lookups.cached);
     assert.deepEqual([saved.display_name, saved.banner], ["The Painter", { oracle_id: oracle, name, image_art_crop: `https://cards.scryfall.io/art_crop/front/${offered}.jpg`, artist: "Ann Artist" }]);
-    assert.deepEqual(publicProfile(db, null, "painter").banner, saved.banner);
+    assert.deepEqual([publicProfile(db, null, "painter").display_name, publicProfile(db, null, "painter").banner], ["The Painter", saved.banner]);
     assert.throws(() => updateProfile(db, agent("bot", me.user_id), { banner: null }, lookups.cached), { status: 403 });
   } finally { db.close(); }
 });

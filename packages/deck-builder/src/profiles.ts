@@ -48,9 +48,9 @@ const PUBLIC_DECK = (d: string, u: string) => `${d}.visibility = 'public' AND ${
 /** `/u/<handle>`, signed out too. Unknown, deleted, hidden and banned people
  * answer 404, except a hidden one to themselves and anyone to an admin (§19.6). */
 export function publicProfile(db: Database, viewer: Actor | null, handle: string): PublicProfile {
-  const user = db.prepare(`SELECT id, handle, display_name, created_at, banner_oracle_id, banner_art_crop, banner_artist FROM users
+  const user = db.prepare(`SELECT id, handle, display_name, name_chosen, created_at, banner_oracle_id, banner_art_crop, banner_artist FROM users
     WHERE handle = ? AND deleted_at IS NULL AND id > 0`).get(String(handle)) as
-    { id: number; handle: string; display_name: string; created_at: string; banner_oracle_id: string | null; banner_art_crop: string | null; banner_artist: string | null } | undefined;
+    { id: number; handle: string; display_name: string; name_chosen: number; created_at: string; banner_oracle_id: string | null; banner_art_crop: string | null; banner_artist: string | null } | undefined;
   const insider = !!user && (viewer?.user_id === user.id || isAdmin(db, viewer));
   if (!user || (!insider && profileWithheld(db, user.id))) throw new ServiceError("There is no one with that handle", 404);
   const listed = insider ? "1" : `NOT ${withheldSql("d", "u")}`;
@@ -66,7 +66,9 @@ export function publicProfile(db: Database, viewer: Actor | null, handle: string
   const art = (deckId: number) => (commanders.all(deckId) as unknown as CardArt[]);
   return {
     handle: user.handle,
-    display_name: user.display_name,
+    // A provider's name (often a real one) shows only where the person already
+    // shows it, on a Public deck's byline, or once they choose a name (§18.5).
+    display_name: insider || user.name_chosen || decks.length ? user.display_name : user.handle,
     joined: user.created_at.slice(0, 7),
     banner: bannerArt(db, user),
     avatar: avatar(db, user.id),
@@ -185,7 +187,7 @@ export function updateProfile(db: Database, actor: Actor, input: { display_name?
     const name = String(input.display_name ?? "").trim().replace(/\s+/g, " ");
     const problem = displayNameProblem(name);
     if (problem) throw new ServiceError(problem);
-    db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(name, actor.user_id);
+    db.prepare("UPDATE users SET display_name = ?, name_chosen = 1 WHERE id = ?").run(name, actor.user_id);
   }
   if (input.banner === null) db.prepare("UPDATE users SET banner_oracle_id = NULL, banner_printing_id = NULL, banner_art_crop = NULL, banner_artist = NULL WHERE id = ?").run(actor.user_id);
   else if (input.banner !== undefined) {

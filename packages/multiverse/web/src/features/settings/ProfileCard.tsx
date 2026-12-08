@@ -28,12 +28,14 @@ export function ProfileCard() {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   const trimmed = name.trim().replace(/\s+/g, " ");
   const shown = banner === undefined ? user.banner : banner?.art ?? null;
-  const changed = trimmed !== user.display_name || banner !== undefined;
+  // A sign-in provider's name is public only once saved here (or shown on a Public deck).
+  const nameNew = trimmed !== user.display_name || !user.name_chosen;
+  const changed = nameNew || banner !== undefined;
   async function save() {
     setBusy(true); setError(null);
     try {
       await api.updateProfile({
-        ...(trimmed !== user.display_name ? { display_name: trimmed } : {}),
+        ...(nameNew ? { display_name: trimmed } : {}),
         ...(banner !== undefined ? { banner: banner && { oracle_id: banner.oracle_id, printing_id: banner.printing_id } } : {}),
       });
       await reload();
@@ -46,7 +48,7 @@ export function ProfileCard() {
       <Text as="h2" size="lg" weight="bold">Public profile</Text>
       <a href={href({ page: "user", handle: user.handle })}>View profile</a>
     </Row>
-    <Field label="Display name">
+    <Field label="Display name" hint={user.name_chosen ? undefined : `Until you save a name, your profile shows @${user.handle} unless you have a Public deck.`}>
       <TextField value={name} maxLength={NAME_LENGTH} disabled={busy} autoComplete="nickname"
         aria-invalid={!trimmed || undefined} onChange={e => setName(e.target.value)} />
     </Field>
@@ -61,7 +63,7 @@ export function ProfileCard() {
     </Stack>
     <Row gap={2} wrap>
       <Button size={size} variant="primary" disabled={!changed || !trimmed || busy} onClick={() => void save()}>Save profile</Button>
-      {changed && <Button size={size} variant="ghost" disabled={busy} onClick={() => { setName(user.display_name); setBanner(undefined); setError(null); }}>Discard</Button>}
+      {(trimmed !== user.display_name || banner !== undefined) && <Button size={size} variant="ghost" disabled={busy} onClick={() => { setName(user.display_name); setBanner(undefined); setError(null); }}>Discard</Button>}
     </Row>
     {error && <ErrorLine>{error}</ErrorLine>}
   </Stack>

@@ -165,8 +165,8 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 ### 18.5 Pages
 
-- `/u/<handle>` (any active account): name, handle, join month, banner, avatar, Public decks and the newest 100 comments on visible Public decks with comments on; never playgroups or presence. Agents and the user's blockers get no comments. No Public decks means `noindex`.
-- Banners are credited Scryfall printing art the server offered.
+- `/u/<handle>`: name (the handle until saved or on a Public deck), handle, join month, banner, avatar, Public decks and the newest 100 comments on visible, comments-on Public decks; never playgroups or presence. Agents and blockers get no comments. No Public decks means `noindex`.
+- Banners are credited Scryfall printings the server offered.
 
 ### 18.6 Without an account
 

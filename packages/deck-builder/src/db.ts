@@ -478,7 +478,7 @@ CREATE TABLE users (
     display_name TEXT NOT NULL, auth_id TEXT UNIQUE,
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
-  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT, banner_oracle_id TEXT, banner_printing_id TEXT, banner_art_crop TEXT, banner_artist TEXT);
+  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT, banner_oracle_id TEXT, banner_printing_id TEXT, banner_art_crop TEXT, banner_artist TEXT, name_chosen INTEGER NOT NULL DEFAULT 0);
 
 -- The player profile (contract §6): one row, the owner's document.
 CREATE TABLE "profile" (
@@ -923,10 +923,13 @@ function addComments(db: Database) {
 }
 
 // Step 27, from 26: a profile banner is one printing's art, stored with its
-// artist so the credit never depends on the card's current printing (§18.5).
+// artist so the credit never depends on the card's current printing, and
+// whether the person chose their display name, since a sign-in provider's
+// name (often a real one) shows publicly only once they do (§18.5).
 const BANNER_COLUMNS = ["banner_oracle_id", "banner_printing_id", "banner_art_crop", "banner_artist"];
 function addProfileBanner(db: Database) {
   for (const column of BANNER_COLUMNS) db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT`);
+  db.exec("ALTER TABLE users ADD COLUMN name_chosen INTEGER NOT NULL DEFAULT 0");
 }
 
 export function openDb(path: string = DEFAULT_DB_PATH): Database {

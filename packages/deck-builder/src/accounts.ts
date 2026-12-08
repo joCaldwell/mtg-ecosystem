@@ -11,7 +11,7 @@ import { tombstoneComments } from "./comments.ts";
 
 export function accountInfo(db: Database, actor: Actor) {
   requireUi(actor, "manage your account");
-  const { banner_oracle_id, banner_art_crop, banner_artist, ...row } = (db.prepare("SELECT id,handle,display_name,is_admin,needs_handle,standing,created_at,banner_oracle_id,banner_art_crop,banner_artist FROM users WHERE id=? AND deleted_at IS NULL").get(actor.user_id) ?? {}) as { id: number; handle: string; display_name: string; is_admin: number; needs_handle: number; standing: "active" | "suspended" | "banned"; created_at: string; banner_oracle_id: string | null; banner_art_crop: string | null; banner_artist: string | null };
+  const { banner_oracle_id, banner_art_crop, banner_artist, ...row } = (db.prepare("SELECT id,handle,display_name,name_chosen,is_admin,needs_handle,standing,created_at,banner_oracle_id,banner_art_crop,banner_artist FROM users WHERE id=? AND deleted_at IS NULL").get(actor.user_id) ?? {}) as { id: number; handle: string; display_name: string; name_chosen: number; is_admin: number; needs_handle: number; standing: "active" | "suspended" | "banned"; created_at: string; banner_oracle_id: string | null; banner_art_crop: string | null; banner_artist: string | null };
   if (!row.id) throw new ServiceError("Account not found", 404);
   const admins = (db.prepare("SELECT count(*) n FROM users WHERE is_admin=1 AND deleted_at IS NULL").get() as { n: number }).n;
   return { ...row, banner: bannerArt(db, { banner_oracle_id, banner_art_crop, banner_artist }), can_delete: !row.is_admin || admins > 1, deletion_reason: row.is_admin && admins === 1 ? "The last administrator cannot delete their account: someone must remain to manage invites and jobs." : null };
