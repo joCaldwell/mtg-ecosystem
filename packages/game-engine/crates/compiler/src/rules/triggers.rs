@@ -31,15 +31,7 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
 /// CR 601.2i: the event of a reviewed `cast` trigger.
 pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
     let spell = cast_operands(cast)?;
-    if selector(&cast.who) == Some(true) {
-        return Err(unsupported("trigger.who", "unsupported caster qualifier"));
-    }
-    let caster = match cast.who.as_ref() {
-        ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
-        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents(Context::Triggered),
-        _ => return Err(unsupported("trigger.who", "unsupported caster relation")),
-    };
+    let caster = event_caster(&cast.who)?;
     if cast.not_from.is_some() {
         return Err(unsupported(
             "trigger.cast.origin",
@@ -52,6 +44,29 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
         targets_source: false,
         target: Pred::default(),
     })
+}
+
+/// CR 707.10: the event of a reviewed `copy` trigger: a player puts a copy
+/// of a spell matching the cast filter onto the stack.
+pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Failure> {
+    Ok(EventPattern::Copy {
+        copier: event_caster(&copy.who)?,
+        spell: lower_cast_filter(&copy.what)?,
+    })
+}
+
+/// CR 601.2, 707.10: "you", "a player" or "an opponent" who casts or copies
+/// the spell.
+fn event_caster(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    if selector(who) == Some(true) {
+        return Err(unsupported("trigger.who", "unsupported caster qualifier"));
+    }
+    match who {
+        ast::PlayerRef::You(_) => Ok(PlayerExpr::you(Context::Triggered)),
+        ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
+        ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(Context::Triggered)),
+        _ => Err(unsupported("trigger.who", "unsupported caster relation")),
+    }
 }
 
 /// CR 201.5, 700.7, 603.2: the trigger's event roles, and whether its event
