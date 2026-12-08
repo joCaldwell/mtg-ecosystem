@@ -1125,7 +1125,7 @@ impl Worker {
         now: Instant,
     ) -> Result<ExecutionStatus, String> {
         let busy = Instant::now();
-        let result = self.clock_inner(control, now);
+        let result = self.clock_inner(control, now, false);
         let duration = busy.elapsed();
         if let Some(anchor) = self.last_sample {
             self.last_sample = Some(
@@ -1136,10 +1136,19 @@ impl Worker {
         }
         result
     }
+    /// A planned stop records the waiting time skipped ticks left uncharged;
+    /// only a crash refunds it.
+    pub fn flush_clock(&mut self, now: Instant) -> Result<(), String> {
+        if self.halted || self.host.phase != WorkerPhase::Waiting {
+            return Ok(());
+        }
+        self.clock_inner(ClockControl::Tick, now, true).map(|_| ())
+    }
     fn clock_inner(
         &mut self,
         control: ClockControl,
         now: Instant,
+        flush: bool,
     ) -> Result<ExecutionStatus, String> {
         if self.halted {
             return Err("worker is halted".into());
@@ -1151,7 +1160,10 @@ impl Worker {
         // A tick that changes no phase writes nothing: its elapsed time stays
         // uncharged here and the next committed operation records it. A crash
         // before then never charges that time.
-        if control == ClockControl::Tick && host.phase == self.host.phase {
+        if control == ClockControl::Tick
+            && host.phase == self.host.phase
+            && (!flush || host.remaining_ns == self.host.remaining_ns)
+        {
             return Ok(self.host.phase.execution_status());
         }
         let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
@@ -1830,9 +1842,12 @@ mod tests {
         assert_eq!(worker.head, head);
         assert_eq!(worker.host.viewer_cursors, before_cursor);
         assert_eq!(worker.host.remaining_ns, [INITIAL_CLOCK_NS; 4]);
+        // A planned stop records it.
         worker
-            .clock(ClockControl::Pause, now(&worker) + Duration::from_secs(10))
+            .flush_clock(now(&worker) + Duration::from_secs(10))
             .unwrap();
+        assert_eq!(worker.head.sequence, head.sequence + 1);
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
         for other in 0..4 {
             assert_eq!(
                 worker.host.remaining_ns[other],
@@ -1933,9 +1948,6 @@ mod tests {
             settle(&mut worker);
         }
         worker.clock(ClockControl::Pause, now(&worker)).unwrap();
-        worker
-            .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(3))
-            .unwrap();
         worker.clock(ClockControl::Resume, now(&worker)).unwrap();
         let input = request(&worker, 3, 90, CommandBody::Concede);
         worker.submit(3, input, now(&worker)).unwrap();

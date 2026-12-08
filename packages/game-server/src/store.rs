@@ -308,9 +308,7 @@ impl MatchStore {
             .busy_timeout(Duration::from_millis(100))
             .map_err(error)?;
         // WAL with NORMAL: a commit is atomic and survives a process crash with
-        // no per-commit fsync; an OS crash or power loss may roll back the most
-        // recent commits to an earlier exact head, never corrupt the ledger
-        // (`commit` syncs a game result fully).
+        // no fsync; `commit` syncs fully whenever the commit is observable.
         // https://www.sqlite.org/wal.html; https://www.sqlite.org/pragma.html#pragma_synchronous
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA max_page_count=262144; PRAGMA wal_autocheckpoint=1000;
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -551,15 +549,19 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
                 ))
             })
             .transpose()?;
-        // The commit that publishes a game result syncs fully, so power loss
-        // can never take back a result players saw; every other commit is NORMAL.
-        let result = transition
-            .publications
-            .iter()
-            .flatten()
-            .any(|publication| matches!(publication, Publication::Outcome { .. }));
+        // A commit anyone can observe (a command result, an execution status or
+        // a publication) syncs fully before it is visible, so power loss never
+        // takes back what a client saw. A silent rules step stays NORMAL; the
+        // next observable commit syncs it too.
+        let observable = command.is_some()
+            || !transition.execution_updates.is_empty()
+            || transition.publications.iter().any(|row| !row.is_empty());
         self.connection
-            .pragma_update(None, "synchronous", if result { "FULL" } else { "NORMAL" })
+            .pragma_update(
+                None,
+                "synchronous",
+                if observable { "FULL" } else { "NORMAL" },
+            )
             .map_err(error)?;
         let tx = self
             .connection
