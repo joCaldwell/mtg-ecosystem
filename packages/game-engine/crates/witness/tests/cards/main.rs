@@ -9,6 +9,7 @@ mod card_movement;
 mod cast_prohibitions;
 mod changeling;
 mod characteristic_pt;
+mod chosen_colour;
 mod coin_flips;
 mod colour_counts;
 mod combat_history;

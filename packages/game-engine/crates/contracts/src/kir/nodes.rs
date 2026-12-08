@@ -240,6 +240,10 @@ pub enum ValueDomain {
     /// [`Amount::Var`]: the CR 706.2 result, which is the natural result
     /// while no modifier is admitted. Only a random chooser rolls.
     Die { sides: u32 },
+    /// CR 105.4: between `minimum` and `maximum` distinct colors among the
+    /// five; colorless is not a color and is never offered. Its binding is
+    /// read only through [`ColorsValue::Chosen`].
+    Colors { minimum: u32, maximum: u32 },
 }
 
 impl ValueDomain {
@@ -248,6 +252,7 @@ impl ValueDomain {
         match self {
             Self::CreatureType => Some(ValueKind::CreatureType),
             Self::CardType { .. } => Some(ValueKind::CardType),
+            Self::Colors { .. } => Some(ValueKind::Colors),
             Self::Coin { .. } | Self::Die { .. } => None,
         }
     }
@@ -261,6 +266,8 @@ impl ValueDomain {
 pub enum ValueKind {
     CreatureType,
     CardType,
+    /// CR 105.4: one or more of the five colors.
+    Colors,
     /// CR 608.2d: one instruction of a [`ChoiceDomain::Instructions`].
     Instruction,
     /// CR 701.38a-b: one voter's ballot over a [`ChoiceDomain::Words`].
@@ -345,20 +352,29 @@ impl CardTypeName {
 }
 
 /// A value a player chose (CR 608.2d, 614.12): what an object must have
-/// to be "of the chosen type".
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// to be "of the chosen type", or the colors an effect sets.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenValue {
-    CreatureType { kind: CreatureType },
-    CardType { kind: CardTypeName },
+    CreatureType {
+        kind: CreatureType,
+    },
+    CardType {
+        kind: CardTypeName,
+    },
+    /// CR 105.4: distinct colors, in the order chosen.
+    Colors {
+        colors: Vec<Color>,
+    },
 }
 
 impl ChosenValue {
     /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
     /// satisfies, whichever carrier holds the answer. A type no admitted
-    /// object has matches nothing.
-    pub fn atom(self) -> Atom {
-        match self {
+    /// object has matches nothing. Chosen colors have no such reading:
+    /// they are read only through [`ColorsValue::Chosen`].
+    pub fn atom(&self) -> Option<Atom> {
+        Some(match self {
             Self::CreatureType { kind } => Atom::Subtype {
                 subtype: kind.name().to_owned(),
             },
@@ -366,24 +382,40 @@ impl ChosenValue {
                 Some(kind) => Atom::Type { kind },
                 None => Atom::AnyType { kinds: vec![] },
             },
-        }
+            Self::Colors { .. } => return None,
+        })
     }
 
-    pub fn kind(self) -> ValueKind {
+    pub fn kind(&self) -> ValueKind {
         match self {
             Self::CreatureType { .. } => ValueKind::CreatureType,
             Self::CardType { .. } => ValueKind::CardType,
+            Self::Colors { .. } => ValueKind::Colors,
         }
     }
 
     /// Whether the answer is in `domain`.
-    pub fn within(self, domain: &ValueDomain) -> bool {
+    pub fn within(&self, domain: &ValueDomain) -> bool {
         match (self, domain) {
             (Self::CreatureType { .. }, ValueDomain::CreatureType) => true,
-            (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(&kind),
+            (Self::CardType { kind }, ValueDomain::CardType { among }) => among.contains(kind),
+            (Self::Colors { colors }, &ValueDomain::Colors { minimum, maximum }) => {
+                colors_within(colors, minimum, maximum)
+            }
             _ => false,
         }
     }
+}
+
+/// CR 105.4: `colors` are between `minimum` and `maximum` distinct colors,
+/// none of them colorless.
+pub fn colors_within(colors: &[Color], minimum: u32, maximum: u32) -> bool {
+    let count = colors.len() as u32;
+    (minimum..=maximum).contains(&count)
+        && colors
+            .iter()
+            .enumerate()
+            .all(|(i, c)| *c != Color::C && !colors[..i].contains(c))
 }
 
 /// CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
@@ -671,8 +703,9 @@ impl Node {
     /// most once per performance of this root: a `Seq` member, an `If`
     /// branch, or the body of an optional or paid action. The root may
     /// also be a player-distributing `ForEach`, which the kernel performs
-    /// as one action across its members (CR 608.2e), or a coin flip's or
-    /// die roll's body, performed once (CR 705.1, 706.1). Other iterating
+    /// as one action across its members (CR 608.2e), or a coin flip's,
+    /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
+    /// 608.2d). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
@@ -685,9 +718,10 @@ impl Node {
                 | Self::Optional { .. }
                 | Self::UnlessPays { .. }
                 | Self::IfPays { .. } => true,
-                // CR 705.1, 706.1: one flip or roll performs its body once.
+                // CR 705.1, 706.1: one flip or roll performs its body once;
+                // CR 608.2d: so does one decided value.
                 Self::Choose {
-                    chooser: ChoiceBy::Random { .. },
+                    chooser: ChoiceBy::Random { .. } | ChoiceBy::Decision { .. },
                     domain: ChoiceDomain::Value { .. },
                     ..
                 } => true,

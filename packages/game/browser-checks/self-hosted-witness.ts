@@ -694,6 +694,12 @@ try {
   output.length = 0;
   await startSite(10_000);
   await until(() => output.some(l => l === "Connected."), "server reconnects to the restarted site", 120_000);
+  // Without --complete the first game is still live, and an owner may hold one
+  // live game. Nobody is at its table, so the 10 s limit interrupts it.
+  if (!values.complete) {
+    await until(() => { const g = record(id); return g?.state === "interrupted" && g.consumers_stopped || undefined; }, "first game interrupted by the human time limit", 120_000);
+    step(`game ${id} interrupted by the human time limit (${record(id)!.pause}); the owner may start another`);
+  }
   const b = await newContext(browserB, browsers[1] ?? browsers[0], owner.cookie); audits.push(b); b.humanOrigin = humanOrigin; await b.attach();
   const pausePage = await b.context.newPage();
   const second = await startGame(pausePage, b);

@@ -437,10 +437,21 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             }
             Node::Choose {
                 var,
-                domain: ChoiceDomain::Value { .. },
+                domain: ChoiceDomain::Value { kind },
                 ..
             } => {
-                scope.insert(*var, kir::RefKind::ChosenValue);
+                // CR 608.2d: a restored value is one the choice offers.
+                if let Some(Binding::Value(value)) = task.bindings.get(var)
+                    && !value.within(kind)
+                {
+                    return Err("invalid chosen value binding".into());
+                }
+                let bound = if matches!(kind, kir::ValueDomain::Colors { .. }) {
+                    kir::RefKind::ChosenColors
+                } else {
+                    kir::RefKind::ChosenValue
+                };
+                scope.insert(*var, bound);
             }
             Node::Choose {
                 var,
@@ -506,7 +517,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 kind == kir::RefKind::Inspected
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
-            Some(Binding::Value(_)) => kind == kir::RefKind::ChosenValue,
+            Some(Binding::Value(value)) => {
+                kind == if matches!(value, kir::ChosenValue::Colors { .. }) {
+                    kir::RefKind::ChosenColors
+                } else {
+                    kir::RefKind::ChosenValue
+                }
+            }
             Some(Binding::Coin(_) | Binding::Die { .. }) => kind == kir::RefKind::Number,
             Some(Binding::Ballots { .. }) => kind == kir::RefKind::Votes,
             None => false,
