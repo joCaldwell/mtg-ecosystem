@@ -911,6 +911,8 @@ fn apply_occurrence_leaf(
                     PlayerLossReason::FailedDraw => {
                         !_txn.state.rules.players[player.0 as usize].failed_draw
                     }
+                    // The batch boundary admits it only from an instruction.
+                    PlayerLossReason::Effect => false,
                 }
             {
                 return Err("invalid state-based player loss".into());
