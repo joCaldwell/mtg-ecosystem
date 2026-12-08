@@ -4,8 +4,8 @@ use super::*;
 fn public_fixture() -> PermittedView {
     let game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
     game.state.knowledge.visibility[0]
-        .history
-        .last()
+        .last_view
+        .as_ref()
         .unwrap()
         .to_public()
 }
@@ -262,20 +262,85 @@ fn real_state_wire_hash_and_owned_search_export_stay_complete_after_sharing() {
             QueryResult::Complete(_) => panic!("context returned wrong query variant"),
         }
     };
-    let public = game.state.knowledge.visibility[0]
-        .history
-        .iter()
-        .map(StoredPermittedView::to_public)
-        .collect::<Vec<_>>();
+    let knowledge = &game.state.knowledge.visibility[0];
     assert_eq!(
-        context.permitted_history.iter().collect::<Vec<_>>(),
-        public,
-        "explicit owned iteration still returns EVERY complete view; cost not hidden"
+        context.permitted_history.len() as u64,
+        knowledge.history_len
     );
     assert_eq!(
-        canonical(&context.permitted_history).unwrap(),
-        canonical(&game.state.knowledge.visibility[0].history).unwrap()
+        context.permitted_history.iter().last(),
+        knowledge
+            .last_view
+            .as_ref()
+            .map(StoredPermittedView::to_public)
     );
+    let mut chain = String::new();
+    for view in context.permitted_history.iter() {
+        let mut sink = Sha256Sink::new();
+        sink.update(mtg_core::testkit::VIEW_HISTORY_DOMAIN);
+        sink.update(chain.as_bytes());
+        sink.update(b"\0");
+        sink.update(canonical(&view).unwrap().as_bytes());
+        chain = sink.finalize_hex();
+    }
+    assert_eq!(chain, knowledge.history_digest);
+    let QueryResult::Complete(QueryValue::SearchContext(restored_context)) = restored
+        .search_context(
+            PlayerId(0),
+            "full-owned-history".into(),
+            Budget::unlimited(),
+        )
+    else {
+        panic!("restored context must match");
+    };
+    assert_eq!(restored_context, context);
+    // Mid-game concession followed by Search replay must reconstruct and verify
+    // the exact history chain across the departure boundary.
+    let mut after_concede = game.fork();
+    after_concede.concede(PlayerId(3)).unwrap();
+    loop {
+        match after_concede.advance(Budget::new(1)) {
+            Advance::Suspended { .. } => continue,
+            Advance::AwaitingDecision(request) if request.reason == Reason::Priority => break,
+            other => panic!("unexpected boundary after mid-game concession: {other:?}"),
+        }
+    }
+    let QueryResult::Complete(QueryValue::SearchContext(conceded_context)) = after_concede
+        .search_context(
+            PlayerId(0),
+            "mid-game-concession-history".into(),
+            Budget::unlimited(),
+        )
+    else {
+        panic!("context after mid-game concession must complete");
+    };
+    let conceded_knowledge = &after_concede.state.knowledge.visibility[0];
+    assert_eq!(
+        conceded_context.permitted_history.len() as u64,
+        conceded_knowledge.history_len
+    );
+    assert_eq!(
+        conceded_context.permitted_history.iter().last(),
+        conceded_knowledge
+            .last_view
+            .as_ref()
+            .map(StoredPermittedView::to_public)
+    );
+    let restored_conceded = Game::restore(
+        after_concede.prepared.as_ref().clone(),
+        &after_concede.snapshot().unwrap(),
+    )
+    .unwrap();
+    let QueryResult::Complete(QueryValue::SearchContext(restored_conceded_context)) =
+        restored_conceded.search_context(
+            PlayerId(0),
+            "mid-game-concession-history".into(),
+            Budget::unlimited(),
+        )
+    else {
+        panic!("restored context after mid-game concession must complete");
+    };
+    assert_eq!(restored_conceded_context, conceded_context);
 }
 
 // Normal structural mechanism checks only. Runtime sizeof/capacity facts are
