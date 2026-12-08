@@ -13,7 +13,7 @@
 // and reused while every file it was built from is unchanged.
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -58,8 +58,9 @@ check(readFileSync(join(repository, "packages/game/generated/sdk-identity.ts"), 
 const download = JSON.parse(readFileSync(join(packaged, "../build.json"), "utf8")) as { build: string; release: number; identity: GameIdentity; payload_sha256: string };
 
 // The site bundle: the cached build when every input (each module Vite read,
-// web/, the config and the lock) hashes the same, else a fresh build in the
-// background that becomes the cache.
+// the CSS they @import, web/, the config and the lock) hashes the same, else a
+// fresh build in the background that becomes the cache unless an input changed
+// while it built.
 const multiverse = join(repository, "packages/multiverse");
 const cache = join(process.env.XDG_CACHE_HOME ?? join(process.env.HOME!, ".cache"), "mtg-ecosystem/witness-site");
 const inputHashes = (paths: string[]) => paths.map(path => [path, existsSync(join(repository, path)) ? fileHash(join(repository, path)) : null]);
@@ -72,8 +73,15 @@ const cached = (() => {
 })();
 const dist = cached ?? join(work, "web");
 mkdirSync(cache, { recursive: true });
+/** A CSS file and every relative @import under it (PostCSS inlines those, so Vite never lists them). */
+const withImports = (file: string, seen = new Set<string>()): Set<string> => {
+  if (seen.has(file) || !existsSync(file)) return seen;
+  seen.add(file);
+  if (file.endsWith(".css")) for (const [, path] of readFileSync(file, "utf8").matchAll(/@import\s+(?:url\()?["']([./][^"']+)["']/g)) withImports(resolve(file, "..", path!), seen);
+  return seen;
+};
 const bundled = cached ? Promise.resolve() : new Promise<void>((done, fail) => {
-  const modules = join(work, "modules.json");
+  const modules = join(work, "modules.json"), buildStarted = Date.now();
   const build = `import { build } from "vite"; import { writeFileSync } from "node:fs";
     await build({ configFile: "vite.config.ts", logLevel: "warn", build: { outDir: process.env.WITNESS_DIST, emptyOutDir: true },
       plugins: [{ name: "witness-inputs", generateBundle() { writeFileSync(process.env.WITNESS_MODULES, JSON.stringify([...this.getModuleIds()])); } }] });`;
@@ -81,13 +89,16 @@ const bundled = cached ? Promise.resolve() : new Promise<void>((done, fail) => {
     .once("error", fail).once("exit", code => {
       if (code !== 0) return fail(new Error("web build failed"));
       const web = readdirSync(join(multiverse, "web"), { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => join(e.parentPath, e.name));
-      const files = [...JSON.parse(readFileSync(modules, "utf8")) as string[]].map(id => id.split("?")[0]!).filter(id => id.startsWith("/") && existsSync(id));
+      const files = [...JSON.parse(readFileSync(modules, "utf8")) as string[]].map(id => id.split("?")[0]!).filter(id => id.startsWith("/")).flatMap(id => [...withImports(id)]);
       const paths = [...new Set([...files, ...web, join(multiverse, "vite.config.ts"), join(multiverse, "package-lock.json")].map(path => relative(repository, path)))].sort();
       const inputs = inputHashes(paths), digest = sha256(JSON.stringify(inputs));
       try {
+        if (paths.some(path => existsSync(join(repository, path)) && statSync(join(repository, path)).mtimeMs >= buildStarted)) throw new Error("an input changed during the build");
         if (!existsSync(join(cache, digest))) { const temp = join(cache, `${digest}.${randomUUID()}`); cpSync(dist, temp, { recursive: true }); renameSync(temp, join(cache, digest)); }
-        writeFileSync(join(cache, "latest.tmp"), JSON.stringify({ digest, inputs })); renameSync(join(cache, "latest.tmp"), join(cache, "latest.json"));
-        for (const entry of readdirSync(cache)) if (entry !== digest && entry !== "latest.json") rmSync(join(cache, entry), { recursive: true, force: true });
+        const latest = join(cache, `latest.${randomUUID()}`);
+        writeFileSync(latest, JSON.stringify({ digest, inputs })); renameSync(latest, join(cache, "latest.json"));
+        // Older bundles go after a day, never one a concurrent run may be serving.
+        for (const entry of readdirSync(cache)) if (entry !== digest && entry !== "latest.json" && statSync(join(cache, entry)).mtimeMs < Date.now() - 86_400_000) rmSync(join(cache, entry), { recursive: true, force: true });
       } catch (error) { console.error(`site bundle not cached: ${error}`); }
       done();
     });
@@ -278,7 +289,7 @@ try {
   throw error;
 } finally {
   await browser.close();
-  if (server && server.exitCode === null) { const exited = new Promise(r => server!.once("exit", r)); server.kill("SIGTERM"); await exited; }
+  if (server && server.exitCode === null && server.signalCode === null) { const exited = new Promise(r => server!.once("exit", r)); server.kill("SIGTERM"); await exited; }
   await host.close(); db.close();
   if (process.env.WITNESS_KEEP !== "1") execFileSync("rm", ["-rf", work]);
 }
