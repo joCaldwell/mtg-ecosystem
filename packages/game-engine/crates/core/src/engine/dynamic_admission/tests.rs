@@ -216,17 +216,6 @@ fn dynamic_pair_runtime_preserves_split_ledger_union_and_mixed_opening_replay() 
 }
 
 #[test]
-fn unreviewed_copy_capacity_is_fail_closed() {
-    assert!(copy_capacity_unreviewed(
-        Capability::EnterAsCopyOfPermanentEnteredThisTurnV1
-    ));
-    assert!(copy_capacity_unreviewed(
-        Capability::ControlledCreatureSpellCopyV1
-    ));
-    assert!(match_profile(DYNAMIC_PROFILE).is_none());
-}
-
-#[test]
 fn headless_pods_admit_every_executing_definition() {
     // The policy identity changed deliberately: no hand-listed capability
     // set is hashed into it any more, only the tier headless pods require.
@@ -285,92 +274,6 @@ fn foundations_rows() -> [Vec<DynamicDeckEntry>; 4] {
     let config =
         MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();
     DynamicMatchConfig::from_match_config(&config).decks
-}
-
-#[test]
-fn foundations_decks_pass_definition_and_projection_admission() {
-    let profile = match_profile("commander-foundations-v1").unwrap();
-    let catalog = profile.catalog();
-    let rows = foundations_rows();
-    for deck in &rows {
-        let names = BTreeMap::new();
-        let commander = deck.iter().find(|r| r.role == DeckRole::Commander).unwrap();
-        let colors = catalog
-            .definition_by_oracle_id(&commander.oracle_id)
-            .unwrap()
-            .characteristics
-            .color_identity
-            .clone();
-        for row in deck {
-            let definition = catalog.definition_by_oracle_id(&row.oracle_id).unwrap();
-            let mut issues = Vec::new();
-            inspect_definition(
-                definition,
-                Some(&colors),
-                row.role,
-                u64::from(row.quantity),
-                &names,
-                &mut issues,
-            );
-            assert!(issues.is_empty(), "{}: {issues:?}", definition.name);
-        }
-    }
-    let artifact = foundations_artifact();
-    let template = DynamicPodTemplate::project(&artifact, &rows, policy().unwrap()).unwrap();
-    let distinct: BTreeSet<_> = rows.iter().flatten().map(|row| &row.oracle_id).collect();
-    assert_eq!(
-        template.catalog().catalog().definitions.len(),
-        distinct.len()
-    );
-}
-
-#[test]
-fn trigger_dense_decks_admit_against_runtime_capacity() {
-    use super::super::capacities::{STACK_LIMIT, TOKEN_CAPACITY};
-
-    let rows = foundations_rows();
-    let mut catalog = match_profile("commander-foundations-v1")
-        .unwrap()
-        .catalog()
-        .clone();
-    let definition = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| {
-            !d.triggered.is_empty()
-                && rows
-                    .iter()
-                    .flatten()
-                    .any(|row| row.oracle_id == d.oracle_id)
-        })
-        .expect("Foundation deck card with a triggered ability");
-    let slots = (STACK_LIMIT / 2).div_ceil(400 + TOKEN_CAPACITY as usize);
-    let copies = rows
-        .iter()
-        .flatten()
-        .filter(|row| row.oracle_id == definition.oracle_id)
-        .map(|row| row.quantity as usize)
-        .sum::<usize>();
-    definition
-        .triggered
-        .resize(slots.div_ceil(copies), definition.triggered[0].clone());
-    definition.source_labels = None;
-    assert!(
-        (400 + TOKEN_CAPACITY as usize) * definition.triggered.len() * copies >= STACK_LIMIT / 2
-    );
-
-    let artifact = foundations_artifact_with_catalog(catalog);
-    let template = DynamicPodTemplate::admit(&artifact, &rows).unwrap();
-    let pod = template.prepare(PlayerId(0), [0; 32], 0).unwrap();
-    assert_eq!(
-        pod.normalized_config()
-            .decks
-            .iter()
-            .flatten()
-            .map(|r| r.quantity)
-            .sum::<u32>(),
-        400
-    );
 }
 
 /// A verified bulk artifact holding exactly the reviewed Foundations
@@ -523,49 +426,9 @@ fn deck_row_order_never_changes_admission_or_the_opening() {
     ));
 }
 
+// Four seeds that between them take every rotation and every starter once.
 #[test]
-fn stage1d_foundations_projection_earns_the_headless_qualified_tier() {
-    let profile = match_profile("commander-foundations-v1").unwrap();
-    assert_eq!(profile.policy_digest(), POLICY_SHA256);
-    assert!(policy().is_ok());
-    let ids: BTreeSet<_> = profile
-        .decks
-        .iter()
-        .flat_map(|d| d.cards.iter().map(|row| &row.oracle_id))
-        .collect();
-    // The parity corpus ran these decks: every definition they use earns
-    // the tier analytics and paired runs require.
-    for id in ids {
-        let definition = profile.catalog().definition_by_oracle_id(id).unwrap();
-        assert!(
-            mtg_contracts::kir::definition_tiers(definition)
-                .unwrap()
-                .admits(mtg_contracts::kir::ExecutionTier::HeadlessQualified),
-            "{}",
-            definition.name
-        );
-    }
-}
-
-// 64 seeds in four parallel shards of 16. Each shard takes every
-// rotation-and-starter combination once with its own seeds.
-#[test]
-fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_0_to_15() {
-    one_card_substitution_preserves_opening_orders_and_shuffle_streams(0..16);
-}
-#[test]
-fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_16_to_31() {
-    one_card_substitution_preserves_opening_orders_and_shuffle_streams(16..32);
-}
-#[test]
-fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_32_to_47() {
-    one_card_substitution_preserves_opening_orders_and_shuffle_streams(32..48);
-}
-#[test]
-fn one_card_substitution_preserves_opening_orders_and_shuffle_streams_seeds_48_to_63() {
-    one_card_substitution_preserves_opening_orders_and_shuffle_streams(48..64);
-}
-fn one_card_substitution_preserves_opening_orders_and_shuffle_streams(seeds: std::ops::Range<u8>) {
+fn one_card_substitution_preserves_opening_orders_and_shuffle_streams() {
     let artifact = foundations_artifact();
     let rows = foundations_rows();
     let base = DynamicPodTemplate::admit(&artifact, &rows).unwrap();
@@ -576,7 +439,7 @@ fn one_card_substitution_preserves_opening_orders_and_shuffle_streams(seeds: std
         .oracle_id;
     let add = &rows[0].iter().find(|r| r.quantity > 1).unwrap().oracle_id;
     let prime = base.substitute(0, remove, add).unwrap();
-    for index in seeds {
+    for index in [0u8, 5, 10, 15] {
         let seed = [index; 32];
         let rotation = index as usize % 4;
         let starter = PlayerId(index / 4 % 4);

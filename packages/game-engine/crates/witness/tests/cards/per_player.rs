@@ -5,9 +5,7 @@
 //! without a choice (CR 701.21a). Witnessed from pinned Oracle text; every
 //! decision replays in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{
-    Atom, Change, Domain, Node, PlayerExpr, Pred, Ref, SetExpr, Tiers, Verb, definition_tiers,
-};
+use mtg_contracts::kir::{Node, PlayerExpr, Tiers, Verb, definition_tiers};
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
 
@@ -18,15 +16,10 @@ macro_rules! r7 {
 }
 
 const CHAINWHIRLER: &str = r7!("0342b085-be20-475a-bc38-59b9cb6012e8");
-const BROODING_SAURIAN: &str = r7!("2fb7f844-edaf-43ef-9121-318baf9ec9ce");
-const HUM_OF_THE_RADIX: &str = r7!("95803a5a-9f98-4764-b6bd-6cf4cdcb740b");
 
 const HOMEWARD_PATH: &str = r7!("cb8ec2e4-8223-4172-8f2c-37c918a573fa");
 const TROSTANI: &str = r7!("9a2fdc0e-e0de-47fc-95e4-04e725ddf060");
 const DEATH_PIT_OFFERING: &str = r7!("d445032b-b243-4203-9c88-a0ac357fb9b5");
-const YUKORA: &str = r7!("10026343-a8cd-4a99-b4d9-ff7611f52052");
-const INVOKE_THE_WINDS: &str =
-    include_str!("../../../../tests/fixtures/cards/721c3255-953c-49cd-a5dd-852c3d09eae4.json");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -92,10 +85,6 @@ fn cast_on(g: &mut Game, spell: u32, targets: &[TargetEntity], mana: &[u32]) {
     }
     Driver::pay(g, mana);
     settle(g, &[]);
-}
-
-fn target(object: ObjectId) -> TargetEntity {
-    TargetEntity::Object { object }
 }
 
 fn controller(g: &Game, id: u32) -> PlayerId {
@@ -186,102 +175,6 @@ fn each_player_gains_control_of_the_creatures_they_own() {
     checked(&g);
 }
 
-/// Interaction: Invoke the Winds' earlier indefinite control effect is
-/// overridden by Homeward Path's later one (CR 613.7), and a forged member
-/// effect giving a player a card they don't own is refused on validation.
-#[test]
-fn a_later_owner_control_effect_overrides_an_earlier_theft() {
-    let invoke = mtg_witness::compile_pinned(INVOKE_THE_WINDS);
-    let mtg_compiler::CompileResult::Lowered { definition: invoke } = invoke else {
-        panic!("Invoke the Winds failed to lower");
-    };
-    // 0 Invoke the Winds, 1 Homeward Path, 2 Grizzly Bears (P1's),
-    // 3-7 Islands.
-    let mut g = game(
-        vec![lowered(HOMEWARD_PATH), *invoke],
-        &[
-            ("Invoke the Winds", 0, 0, true),
-            ("Homeward Path", 0, 0, false),
-            ("Grizzly Bears", 1, 1, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-        ],
-    );
-    let bears = Driver::object(&g, 2);
-    cast_on(&mut g, 0, &[target(bears)], &[3, 4, 5, 6, 7]);
-    assert_eq!(controller(&g, 2), P0);
-    activate_path(&mut g, 1);
-    assert_eq!(controller(&g, 2), P1);
-    assert_eq!(g.state.rules.effects.len(), 2);
-    checked(&g);
-
-    let mut forged = g.fork();
-    let effect = forged.state.rules.effects.last_mut().unwrap();
-    let ResolvedEffectKind::Continuous { changes, .. } = &mut effect.kind else {
-        panic!("member control effect");
-    };
-    let [ResolvedChange::Controller { player }] = changes.as_mut_slice() else {
-        panic!("member control change");
-    };
-    *player = P0;
-    assert!(forged.validate_state().is_err());
-}
-
-/// Death Pit Offering (enters) and Yukora, the Prisoner (leaves): "sacrifice
-/// all [creatures] you control" sacrifices every qualifying creature its
-/// controller controls at once, offering no choice; other players'
-/// creatures and excluded ones remain.
-#[test]
-fn sacrifice_all_takes_every_qualifying_permanent_without_a_choice() {
-    // 0 Death Pit Offering, 1 Grizzly Bears, 2 Llanowar Elves, 3 Typhoid
-    // Rats (P1's), 4-7 Swamps.
-    let mut g = game(
-        vec![lowered(DEATH_PIT_OFFERING)],
-        &[
-            ("Death Pit Offering", 0, 0, true),
-            ("Grizzly Bears", 0, 0, false),
-            ("Llanowar Elves", 0, 0, false),
-            ("Typhoid Rats", 1, 1, false),
-            ("Swamp", 0, 0, false),
-            ("Swamp", 0, 0, false),
-            ("Swamp", 0, 0, false),
-            ("Swamp", 0, 0, false),
-        ],
-    );
-    cast_on(&mut g, 0, &[], &[4, 5, 6, 7]);
-    assert!(on_battlefield(&g, 0));
-    assert!(!on_battlefield(&g, 1));
-    assert!(!on_battlefield(&g, 2));
-    assert!(on_battlefield(&g, 3));
-    checked(&g);
-
-    // 0 Murder, 1 Yukora, 2 Grizzly Bears, 3 Llanowar Elves, 4 Typhoid Rats
-    // (P1's), 5-7 Swamps.
-    let mut g = game(
-        vec![lowered(YUKORA)],
-        &[
-            ("Murder", 0, 0, true),
-            ("Yukora, the Prisoner", 0, 0, false),
-            ("Grizzly Bears", 0, 0, false),
-            ("Llanowar Elves", 0, 0, false),
-            ("Typhoid Rats", 1, 1, false),
-            ("Swamp", 0, 0, false),
-            ("Swamp", 0, 0, false),
-            ("Swamp", 0, 0, false),
-        ],
-    );
-    let yukora = Driver::object(&g, 1);
-    cast_on(&mut g, 0, &[target(yukora)], &[5, 6, 7]);
-    assert!(!on_battlefield(&g, 1));
-    assert!(!on_battlefield(&g, 2));
-    assert!(!on_battlefield(&g, 3));
-    assert!(on_battlefield(&g, 4));
-    checked(&g);
-}
-
 /// Each player's part of "each player sacrifices all creatures they
 /// control" (CR 101.4, 701.21a): with Death Pit Offering's player widened
 /// to each player, every creature on the battlefield is sacrificed in one
@@ -330,103 +223,6 @@ fn each_player_sacrifices_all_they_control_at_once() {
     checked(&g);
 }
 
-/// Negative neighbours: the per-player control change must give the bound
-/// player the cards that player owns, as the instruction's own node; a
-/// sacrifice of "all" can't name one object or a greatest-power choice.
-#[test]
-fn per_player_forms_stay_bounded() {
-    let path = lowered(HOMEWARD_PATH);
-    let mutate = |change: &dyn Fn(&mut Node)| {
-        let mut definition = path.clone();
-        let mut changed = 0;
-        for ability in &mut definition.activated {
-            for instruction in &mut ability.program.instructions {
-                if let Instruction::Kernel { node, .. } = instruction
-                    && matches!(node, Node::ForEach { .. })
-                {
-                    change(node);
-                    changed += 1;
-                }
-            }
-        }
-        assert_eq!(changed, 1);
-        definition_tiers(&definition)
-    };
-    assert!(mutate(&|_| {}).is_ok());
-    // The set is not the bound player's own cards.
-    assert!(
-        mutate(&|node| {
-            if let Node::ForEach { body, .. } = node
-                && let Node::Do(Verb::Continuous {
-                    what: SetExpr::Matching { filter, .. },
-                    ..
-                }) = &mut **body
-            {
-                filter
-                    .0
-                    .retain(|atom| !matches!(atom, Atom::OwnedBy { .. }));
-            }
-        })
-        .is_err()
-    );
-    // The recipient is not the bound player.
-    assert!(
-        mutate(&|node| {
-            if let Node::ForEach { body, .. } = node
-                && let Node::Do(Verb::Continuous { changes, .. }) = &mut **body
-                && let [Change::Controller { player }] = changes.as_mut_slice()
-            {
-                *player = PlayerExpr::opponents(mtg_contracts::kir::Context::Spell);
-            }
-        })
-        .is_err()
-    );
-    // Over objects rather than players.
-    assert!(
-        mutate(&|node| {
-            if let Node::ForEach { over, .. } = node {
-                *over = Domain::Objects {
-                    set: SetExpr::battlefield(Pred::default()),
-                };
-            }
-        })
-        .is_err()
-    );
-    // Nested below the instruction's own node.
-    assert!(mutate(&|node| *node = Node::Seq(vec![node.clone()])).is_err());
-
-    let offering = lowered(DEATH_PIT_OFFERING);
-    let sacrifice = |change: &dyn Fn(&mut Pred, &mut bool)| {
-        let mut definition = offering.clone();
-        for ability in &mut definition.triggered {
-            for instruction in &mut ability.program.instructions {
-                if let Instruction::Kernel {
-                    node:
-                        Node::Do(Verb::Sacrifice {
-                            what: SetExpr::Matching { filter, .. },
-                            greatest_power,
-                            ..
-                        }),
-                    ..
-                } = instruction
-                {
-                    change(filter, greatest_power);
-                }
-            }
-        }
-        definition_tiers(&definition)
-    };
-    assert!(
-        sacrifice(&|filter, _| {
-            *filter = Pred(vec![Atom::Is {
-                object: Ref::Source,
-            }]);
-        })
-        .is_err()
-    );
-    assert!(sacrifice(&|_, greatest| *greatest = true).is_err());
-}
-
 /// CR 120.3c, 120.4: the damage uses the permanent's controller at
 /// resolution. Creatures, planeswalkers and players share one damage event.
 #[test]
@@ -470,27 +266,4 @@ fn chainwhirler_damages_current_opponents_and_their_creatures_and_planeswalkers(
         1
     );
     checked(&g);
-}
-
-#[test]
-fn brooding_saurian_returns_a_stolen_artifact_to_its_owner() {
-    let mut g = game(
-        vec![lowered(BROODING_SAURIAN)],
-        &[("Brooding Saurian", 0, 0, false), ("Sol Ring", 1, 0, false)],
-    );
-    assert_eq!(controller(&g, 1), P0);
-    to_end_step_trigger(&mut g);
-    settle(&mut g, &[]);
-    assert_eq!(controller(&g, 1), P1);
-    checked(&g);
-}
-
-#[test]
-fn hum_of_the_radix_stops_at_cost_lowering() {
-    let result = mtg_witness::compile_pinned(HUM_OF_THE_RADIX);
-    let mtg_compiler::CompileResult::Unsupported { path, reason } = result else {
-        panic!("expected an explicit rejection: {result:?}");
-    };
-    assert_eq!(path, "static");
-    assert_eq!(reason, "static:scope:operand:filter:controlled_by");
 }

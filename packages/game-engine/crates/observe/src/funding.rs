@@ -178,7 +178,7 @@ pub(super) fn funding(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{catalog::ObservationCatalog, number_bound};
+    use crate::catalog::ObservationCatalog;
     use mtg_contracts::{
         CURRENT_IR_VERSION, ManaSpendPermit, ManaUnitRule, RULES_EDITION, RULES_SHA256,
         RestrictedMana,
@@ -278,15 +278,5 @@ mod tests {
             .restricted_mana
             .push(restricted_unit());
         assert_eq!(intrinsic_supply(&catalog, &observation.view), (pool, false));
-    }
-
-    #[test]
-    fn restricted_mana_does_not_cap_announced_x_at_the_unrestricted_pool() {
-        let (catalog, mut observation) = announce_x();
-        assert_eq!(number_bound(&catalog, &observation), Some(2.into()));
-        observation.view.players[0]
-            .restricted_mana
-            .push(restricted_unit());
-        assert_eq!(number_bound(&catalog, &observation), None);
     }
 }

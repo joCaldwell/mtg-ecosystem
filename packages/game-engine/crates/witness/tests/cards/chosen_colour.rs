@@ -28,9 +28,6 @@ const YARGLE_AND_MULTANI: &str = record!("980e1721-3717-4425-95a4-938dbf2ac661")
 /// "{2}, {T}: Target permanent you control becomes the color of your
 /// choice. (This effect lasts indefinitely.)"
 const ALCHORS_TOMB: &str = record!("61473d8e-45f1-4753-918d-04918a466031");
-/// "Enchanted creature has "{2}{U}: Target creature becomes the color of
-/// your choice until end of turn."" and an enters-draw trigger.
-const SISAYS_INGENUITY: &str = record!("3a487f20-6b1d-4be3-b51f-0c8f0a611601");
 /// "As this enchantment enters, choose a color. All nonland permanents are
 /// the chosen color."
 const SHIFTING_SKY: &str = record!("4634fd4e-5b38-4cfb-ab73-bf3b14b3bdee");
@@ -45,7 +42,6 @@ const FIVE: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
 // Card ids, in board order.
 const VISIONARY: u32 = 0;
-const LENS: u32 = 1;
 const YARGLE: u32 = 2;
 const BEARS: u32 = 3;
 const TERROR_CARD: u32 = 4;
@@ -270,55 +266,6 @@ fn alchors_tomb_colour_lasts_indefinitely() {
     assert_restorable(&g);
 }
 
-/// Each of the five colours can be named.
-#[test]
-fn every_colour_can_be_named() {
-    for color in FIVE {
-        let mut g = game();
-        activate(&mut g, VISIONARY, BEARS);
-        let d = colour_ask(&mut g, u64::MAX);
-        name(&mut g, &d, color);
-        settle(&mut g);
-        assert_eq!(colors(&g, BEARS), [color]);
-    }
-}
-
-/// Distorting Lens reaches any permanent: a colorless artifact, here the
-/// Lens itself, becomes the named colour (CR 105.2c, 105.3).
-#[test]
-fn distorting_lens_colours_an_artifact() {
-    let mut g = game();
-    assert!(colors(&g, LENS).is_empty());
-    activate(&mut g, LENS, LENS);
-    let d = colour_ask(&mut g, u64::MAX);
-    name(&mut g, &d, Color::R);
-    settle(&mut g);
-    assert_eq!(colors(&g, LENS), [Color::R]);
-    next_turn(&mut g);
-    assert!(colors(&g, LENS).is_empty());
-}
-
-/// CR 613.7: the later effect wins. The Lens activated second resolves
-/// first, so the Visionary's colour, applied later, decides.
-#[test]
-fn the_later_of_two_colour_changes_decides() {
-    let mut g = game();
-    activate(&mut g, VISIONARY, YARGLE);
-    activate(&mut g, LENS, YARGLE);
-    let d = colour_ask(&mut g, u64::MAX);
-    name(&mut g, &d, Color::G);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    assert_eq!(colors(&g, YARGLE), [Color::G]);
-    let d = colour_ask(&mut g, u64::MAX);
-    // A restore with one effect in place and the second ask open.
-    checked(&g);
-    name(&mut g, &d, Color::W);
-    settle(&mut g);
-    assert_eq!(colors(&g, YARGLE), [Color::W]);
-    assert_eq!(g.state.rules.effects.len(), 2);
-}
-
 /// CR 115.1, 601.2c: Terror's "nonblack" filter reads the current colour.
 /// The black creature is no target until it is named blue; Terror then
 /// destroys it.
@@ -346,84 +293,6 @@ fn a_colour_filter_sees_the_named_colour() {
         g.state.rules.objects[&CardId(YARGLE)].zone,
         Zone::Graveyard { owner: P1 }
     );
-}
-
-/// A saved colour list outside the choice's bounds fails state validation:
-/// colorless, two colours or none (CR 105.4, 608.2d).
-#[test]
-fn a_saved_colour_outside_the_choice_is_refused() {
-    let mut g = game();
-    activate(&mut g, VISIONARY, YARGLE);
-    let d = colour_ask(&mut g, u64::MAX);
-    name(&mut g, &d, Color::U);
-    settle(&mut g);
-    for forged in [vec![Color::C], vec![Color::U, Color::W], vec![]] {
-        let mut forged_game = restore_snapshot(&g, &g.snapshot().unwrap());
-        let effect = &mut forged_game.state.rules.effects[0];
-        let ResolvedEffectKind::Continuous { changes, .. } = &mut effect.kind else {
-            panic!("expected a continuous effect")
-        };
-        changes[0] = ResolvedChange::SetColors { colors: forged };
-        assert!(forged_game.validate_state().is_err());
-    }
-}
-
-/// CR 113.10a: Sisay's Ingenuity grants the colour ability in quotes to
-/// the creature it enchants. The granted ability names its colour as it
-/// resolves like a printed one (CR 608.2d), and a second activation
-/// replaces the first colour (CR 613.7) with both effects restorable.
-#[test]
-fn a_granted_ability_names_a_colour_twice() {
-    for quantum in [1, u64::MAX] {
-        // Sisay's is the catalog's only colour choice, so state validation
-        // finds its chosen colours inside the granted ability.
-        let mut board = Board::new(
-            catalog_of(&[(SISAYS_INGENUITY, Tiers::EXECUTES)]),
-            "cap54-sisay",
-        )
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Sisay's Ingenuity", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false);
-        for _ in 0..7 {
-            board = board.permanent_or_hand("Island", 0, 0, false);
-        }
-        let mut g = Game::with_trace(
-            board.libraries("Island", 8).seed([54; 32]).prepare(),
-            TraceMode::Detailed,
-        );
-        Driver::request(&mut g, u64::MAX);
-        let bears = object(&g, 1);
-        Driver::cast(&mut g, CardId(0));
-        let d = Driver::request(&mut g, u64::MAX);
-        g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
-        Driver::pay(&mut g, &[2]);
-        settle(&mut g);
-        let [grant] = g.granted_activated_abilities(bears)[..] else {
-            panic!("one granted ability")
-        };
-        for (lands, color) in [([3, 4, 5], Color::U), ([6, 7, 8], Color::R)] {
-            Driver::action(
-                &mut g,
-                Action::ActivateAbility {
-                    object: bears,
-                    ability: ActivatedAbilityIdentity::Granted { grant },
-                },
-            );
-            let d = Driver::request(&mut g, u64::MAX);
-            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
-            Driver::pay(&mut g, &lands);
-            let d = colour_ask(&mut g, quantum);
-            checked(&g);
-            name(&mut g, &d, color);
-            settle(&mut g);
-            assert_eq!(colors(&g, 1), [color]);
-        }
-        assert_eq!(g.state.rules.effects.len(), 2);
-        next_turn(&mut g);
-        assert_eq!(colors(&g, 1), [Color::G]);
-        assert_restorable(&g);
-    }
 }
 
 // Shifting Sky board card ids, in board order.

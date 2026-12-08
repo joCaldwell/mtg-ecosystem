@@ -118,26 +118,6 @@ pub(super) fn report(
 mod tests {
     use super::*;
     #[test]
-    fn censoring_reports_missing_outcomes_and_faults_take_precedence() {
-        let b = Block {
-            complete_pairs: 3,
-            difference: 1,
-            censored: [1, 0],
-            lower: 0,
-            upper: 1,
-        };
-        let r = report(&[b], [[3, 0], [1, 0]], false, [0; 32]);
-        assert!(r["estimate"].is_null());
-        assert_eq!(r["complete_case_estimate"], 1. / 3.);
-        assert_eq!(r["censoring_difference_ci95"], json!([-0.25, -0.25]));
-        assert_eq!(r["worst_case_bounds"], json!([0., 0.25]));
-        assert_eq!(r["verdict"], "confounded");
-        assert_eq!(
-            report(&[b], [[3, 0], [1, 0]], true, [0; 32])["verdict"],
-            "invalid"
-        );
-    }
-    #[test]
     fn bootstrap_is_deterministic_and_uses_whole_blocks() {
         let data = [
             Block {

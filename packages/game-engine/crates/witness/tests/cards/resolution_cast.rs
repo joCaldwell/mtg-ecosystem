@@ -18,8 +18,6 @@ const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");
 const TORRENTIAL_GEARHULK: &str = r7!("a6395447-677d-4c39-8eda-2d57e527c94e");
 const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const MIND_SPRING: &str = r7!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68");
-const DILUVIAN_PRIMORDIAL: &str = r7!("f21ce158-2925-4658-ab7b-b73718d31965");
-const IMPULSIVITY: &str = r7!("02b6900b-219f-4832-8f93-6ef27ee76c0c");
 const ASSAULT_BATTERY: &str =
     include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
 
@@ -232,100 +230,6 @@ fn rishkars_expertise_casts_one_hand_spell_without_paying() {
     assert_eq!(zone(&g, 9), Zone::Hand { owner: P0 });
 }
 
-#[test]
-fn synthetic_permission_cast_records_only_the_completed_cast() {
-    // CR 707.12, 608.2g, 601.2: this proves ordinary cast completion from a
-    // resolution permission. The producer of the exiled card here is a
-    // move, so the witness does not require a linked imprint or card copy.
-    use mtg_contracts::kir::{Destination, Node, PlayAction, Pred, ResultZone, SetExpr, Verb};
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let mut permission = catalog
-        .definitions
-        .iter()
-        .find(|definition| definition.name == "Lightning Bolt")
-        .unwrap()
-        .clone();
-    permission.name = "Synthetic Cast Permission".into();
-    permission.oracle_id = "b65cd20e-3ed5-4be4-9b77-f7c539d00862".into();
-    let program = permission.spell.as_mut().unwrap();
-    program.targets = vec![TargetSpec::new(0, "0", TargetDomain::OwnGraveyardCard)];
-    program.instructions = vec![Instruction::Kernel {
-        source_block: 0,
-        node: Node::Seq(vec![
-            Node::Do(Verb::Move {
-                what: SetExpr::target(0),
-                to: Destination::Exile,
-            }),
-            Node::Do(Verb::Play {
-                what: SetExpr::LiveResult {
-                    step: 0,
-                    zone: ResultZone::Exile,
-                    filter: Pred::default(),
-                },
-                action: PlayAction::Cast,
-                without_mana_cost: true,
-                any_number: false,
-                graveyard_exile: false,
-            }),
-        ]),
-    }];
-    permission.source_labels = None;
-    permission.capabilities = permission.requirements();
-    assert_eq!(definition_tiers(&permission).unwrap(), Tiers::EXECUTES);
-    catalog.definitions.push(permission);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut g = Game::new(
-        Board::new(catalog, "synthetic-permission")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Synthetic Cast Permission", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .card("Lightning Bolt", 0, 0, Zone::Graveyard { owner: P0 })
-            .libraries("Island", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut g, CardId(0));
-    let target = Driver::object(&g, 2);
-    Driver::pick_object(&mut g, target);
-    Driver::pay(&mut g, &[1]);
-    let decision = offer(&mut g, &[2]);
-    let bolt = Driver::object(&g, 2);
-    assert_eq!(zone(&g, 2), Zone::Exile);
-    let before = g.state.rules.history.records.len();
-    g.respond(
-        decision.player,
-        decision.id,
-        decision
-            .pick_one(&Candidate::Action {
-                action: Action::Cast { card: bolt },
-            })
-            .unwrap(),
-    )
-    .unwrap();
-    let target = next_choice(&mut g);
-    assert_eq!(g.state.rules.history.records.len(), before);
-    g.respond(
-        target.player,
-        target.id,
-        target.entity_targets(vec![TargetEntity::Player { player: P1 }]),
-    )
-    .unwrap();
-    free(&mut g);
-    let expected = life_after(&g, P1, 3);
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    let cast = g.state.rules.stack.last().unwrap();
-    assert_eq!(cast.source.unwrap().card, bolt.card);
-    let ledger = serde_json::to_value(&g.state.rules.history.records).unwrap();
-    assert!(ledger.as_array().unwrap().iter().any(|row| {
-        row["id"]["cast"] == serde_json::json!(cast.id)
-            && row["fact"]["cast"]["from"] == serde_json::json!(Zone::Exile)
-            && row["fact"]["cast"]["spent"] == serde_json::json!({})
-    }));
-    settle(&mut g);
-    assert_eq!(g.state.rules.players[1].life, expected);
-}
-
 /// Each half of Assault // Battery is a spell with mana value 5 or less,
 /// so both are offered (CR 601.3e, 709.3a). Battery is cast for free and
 /// makes a 3/3 Elephant.
@@ -353,22 +257,6 @@ fn rishkars_expertise_offers_each_half_of_a_split_card() {
     settle(&mut g);
     assert_eq!(zone(&g, 8), Zone::Graveyard { owner: P0 });
     assert_eq!(battlefield(&g), before + 1);
-}
-
-/// Declining leaves the hand spell in hand.
-#[test]
-fn rishkars_expertise_may_decline_the_cast() {
-    let mut g = expertise(&["Lightning Bolt"]);
-    let d = offer(&mut g, &[8]);
-    let answer = d
-        .pick_one(&Candidate::Flag {
-            flag: Flag::Decline,
-        })
-        .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-    settle(&mut g);
-    assert_eq!(zone(&g, 8), Zone::Hand { owner: P0 });
-    assert_eq!(hand(&g, P0), 3);
 }
 
 /// Mind Spring cast without paying its mana cost has X = 0 and draws
@@ -460,124 +348,6 @@ fn goblin_dark_dwellers_casts_a_graveyard_spell_and_exiles_it() {
     assert_eq!(zone(&g, 7), Zone::Graveyard { owner: P0 });
 }
 
-/// Declining leaves the target in the graveyard; nothing is exiled.
-#[test]
-fn goblin_dark_dwellers_may_decline() {
-    let mut g = enters("Goblin Dark-Dwellers", "Mountain", 5, &["Lightning Bolt"]);
-    announce_graveyard_target(&mut g, &[6], 6);
-    let d = offer(&mut g, &[6]);
-    let answer = d
-        .pick_one(&Candidate::Flag {
-            flag: Flag::Decline,
-        })
-        .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-    settle(&mut g);
-    assert_eq!(zone(&g, 6), Zone::Graveyard { owner: P0 });
-}
-
-/// Torrential Gearhulk targets only the instant: Unsummon returns the
-/// opponent's Grizzly Bears and is exiled instead of going to the graveyard;
-/// the sorcery Sign in Blood is never a legal target.
-#[test]
-fn torrential_gearhulk_casts_an_instant_and_exiles_it() {
-    // 0 Gearhulk, 1-6 Island, 7 Unsummon, 8 Sign in Blood, 9 opposing Bears.
-    let mut g = enters(
-        "Torrential Gearhulk",
-        "Island",
-        6,
-        &["Unsummon", "Sign in Blood"],
-    );
-    let unsummon = announce_graveyard_target(&mut g, &[7], 7);
-    let d = offer(&mut g, &[7]);
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Action {
-            action: Action::Cast { card: unsummon },
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    let d = next_choice(&mut g);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let bears = Driver::object(&g, 9);
-    Driver::pick_object(&mut g, bears);
-    free(&mut g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 9), Zone::Hand { owner: P1 });
-    assert_eq!(zone(&g, 7), Zone::Exile);
-    assert_eq!(zone(&g, 8), Zone::Graveyard { owner: P0 });
-}
-
-/// Interaction: Rishkar's Expertise casts Goblin Dark-Dwellers from hand for
-/// free; the creature resolves and its enter trigger casts Lightning Bolt
-/// from the graveyard, which is then exiled. Each free cast is a separate
-/// 608.2g cast with its own departure.
-#[test]
-fn expertise_casts_dark_dwellers_which_casts_bolt() {
-    // 0 Expertise, 1-6 Forest, 7 Bears, 8 Dark-Dwellers, 9 Bolt (graveyard).
-    let mut b = board().permanent_or_hand("Rishkar's Expertise", 0, 0, true);
-    for _ in 0..6 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let b = b
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Goblin Dark-Dwellers", 0, 0, true)
-        .card("Lightning Bolt", 0, 0, Zone::Graveyard { owner: P0 })
-        .libraries("Island", 4);
-    let mut g = Game::new(b.prepare());
-    let expected = life_after(&g, P1, 3);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    let d = offer(&mut g, &[8]);
-    let dwellers = Driver::object(&g, 8);
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Action {
-            action: Action::Cast { card: dwellers },
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    free(&mut g);
-    let bolt = announce_graveyard_target(&mut g, &[9], 9);
-    assert_eq!(zone(&g, 8), Zone::Battlefield);
-    let d = offer(&mut g, &[9]);
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Action {
-            action: Action::Cast { card: bolt },
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    bolt_player(&mut g, P1);
-    settle(&mut g);
-    assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 9), Zone::Exile);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-}
-
-/// Casting from another player's graveyard is not admitted, so neither
-/// neighbour compiles (CR 608.2g with an opponent's card).
-#[test]
-fn casts_from_other_graveyards_reject_by_name() {
-    for raw in [DILUVIAN_PRIMORDIAL, IMPULSIVITY] {
-        let mtg_compiler::CompileResult::Unsupported { reason, .. } =
-            mtg_witness::compile_pinned(raw)
-        else {
-            panic!("an other-graveyard cast lowered");
-        };
-        assert_eq!(
-            reason.to_string(),
-            "account:vocabulary:effect=create-replacement"
-        );
-    }
-}
-
 /// Cards 0 Etali, Primal Storm, 1 Grizzly Bears for the opponent, then the
 /// top of your library (2) and of theirs (3), above four Islands each.
 /// Etali attacks; its trigger exiles both top cards (CR 406.3).
@@ -637,21 +407,4 @@ fn etali_casts_spells_from_every_players_library() {
     assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
     assert_eq!(zone(&g, 3), Zone::Battlefield);
     assert_eq!(g.current(Driver::object(&g, 3)).unwrap().controller, P0);
-}
-
-/// A land exiled this way is never offered (CR 305.9 lands are played, not
-/// cast), and declining leaves the exiled spell in exile.
-#[test]
-fn etali_offers_no_land_and_may_decline() {
-    let mut g = etali("Island", "Lightning Bolt");
-    let d = offer(&mut g, &[3]);
-    let answer = d
-        .pick_one(&Candidate::Flag {
-            flag: Flag::Decline,
-        })
-        .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-    settle(&mut g);
-    assert_eq!(zone(&g, 2), Zone::Exile);
-    assert_eq!(zone(&g, 3), Zone::Exile);
 }

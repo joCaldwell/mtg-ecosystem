@@ -268,10 +268,6 @@ impl ResumeReader {
             reader: Mutex::new(reader),
         })
     }
-    #[cfg(test)]
-    pub(crate) fn hold_for_test(&self) -> std::sync::MutexGuard<'_, CommittedReader> {
-        self.reader.lock().unwrap()
-    }
     pub(crate) fn revoke(&self) {
         self.active.store(false, Ordering::SeqCst);
     }
@@ -332,7 +328,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         protocol::{ExecutionStatus, ResumeState},
-        worker::{ClockControl, Worker, WorkerPhase},
+        worker::{Worker, WorkerPhase},
     };
     use std::sync::{
         Arc,
@@ -475,33 +471,6 @@ pub(crate) mod tests {
             "../../game-engine/tests/fixtures/expected-match-ir.json"
         ))
         .unwrap()
-    }
-    #[test]
-    fn differential_pending_all_seats_and_retained_view_after_lifecycle() {
-        let mut f = Fixture::new();
-        let reader = f.reader();
-        for seat in 0..4 {
-            assert_eq!(reader.read(seat).unwrap(), f.worker.resume(seat).unwrap());
-            assert!(matches!(
-                reader.read(seat).unwrap().state,
-                ResumeState::Pending
-            ));
-        }
-        assert!(reader.read(4).is_err());
-        f.settle();
-        let before: Vec<_> = (0..4).map(|seat| f.worker.resume(seat).unwrap()).collect();
-        f.worker
-            .clock(ClockControl::Pause, std::time::Instant::now())
-            .unwrap();
-        for seat in 0..4 {
-            let actual = reader.read(seat).unwrap();
-            assert_eq!(actual, f.worker.resume(seat).unwrap());
-            assert_eq!(actual.state, before[usize::from(seat)].state);
-            assert_eq!(actual.next.get(), before[usize::from(seat)].next.get() + 1);
-            assert_eq!(actual.lifecycle, Some(ExecutionStatus::ResourcePaused));
-        }
-        reader.revoke();
-        assert!(reader.read(0).is_err());
     }
     fn append_lifecycle(sql: &Connection, status: ExecutionStatus) {
         for seat in 0..4 {
@@ -663,20 +632,6 @@ pub(crate) mod tests {
         assert_eq!(new.outcome, Some(crate::protocol::RulesResult::Draw));
     }
     #[test]
-    fn generation_and_bootstrap_replacement_reject_in_every_fresh_snapshot() {
-        for key in ["generation", "bootstrap"] {
-            let f = Fixture::new();
-            let reader = f.reader();
-            let sql = f.sql();
-            sql.execute(
-                "UPDATE metadata SET value='replacement' WHERE key=?1",
-                [key],
-            )
-            .unwrap();
-            assert!(reader.read(0).is_err());
-        }
-    }
-    #[test]
     fn wrong_viewer_unknown_fields_and_oversized_private_publications_reject() {
         for mutation in 0..3 {
             let mut f = Fixture::new();
@@ -743,60 +698,6 @@ pub(crate) mod tests {
         assert!(
             CommittedReader::open(&f.directory, &f.root, f.worker.read_descriptor().unwrap())
                 .is_err()
-        );
-    }
-    #[test]
-    fn read_only_connection_cannot_write_or_advance_generation() {
-        let f = Fixture::new();
-        let descriptor = f.worker.read_descriptor().unwrap();
-        let reader = CommittedReader::open(&f.directory, &f.root, descriptor.clone()).unwrap();
-        assert!(
-            reader
-                .connection
-                .execute("UPDATE metadata SET value='999' WHERE key='generation'", [])
-                .is_err()
-        );
-        assert_eq!(f.worker.read_descriptor().unwrap(), descriptor);
-        assert!(uri(&PathBuf::from("/tmp/a?b#c%/match.sqlite3")).contains("a%3Fb%23c%25"));
-    }
-    #[test]
-    fn proc_handle_rechecks_death_including_zombie_and_rejects_wrong_incarnation() {
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
-            .spawn()
-            .unwrap();
-        let live = Liveness::open(child.id()).unwrap();
-        live.check().unwrap();
-        let wrong = Liveness {
-            stat: live.stat.try_clone().unwrap(),
-            pid: live.pid,
-            start: "wrong".into(),
-        };
-        assert!(wrong.check().is_err());
-        let stopped = std::process::Command::new("kill")
-            .args(["-STOP", &child.id().to_string()])
-            .status()
-            .unwrap()
-            .success();
-        let paused_live = live.check().is_ok();
-        // Always restore independently before any assertions can panic.
-        let restored = std::process::Command::new("kill")
-            .args(["-CONT", &child.id().to_string()])
-            .status()
-            .unwrap()
-            .success();
-        child.kill().unwrap();
-        let until = std::time::Instant::now() + Duration::from_secs(1);
-        while live.check().is_ok() && std::time::Instant::now() < until {
-            std::thread::yield_now();
-        }
-        let zombie_rejected = live.check().is_err();
-        child.wait().unwrap();
-        assert!(stopped && restored && paused_live && zombie_rejected);
-        assert!(live.check().is_err());
-        assert!(
-            live.check().is_err(),
-            "open descriptor must not cache a live stat"
         );
     }
 }

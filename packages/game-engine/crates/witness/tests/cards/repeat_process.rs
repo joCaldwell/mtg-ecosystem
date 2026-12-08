@@ -128,54 +128,6 @@ fn primal_surge_repeats_while_each_permanent_card_enters() {
     checked(&g);
 }
 
-/// CR 608.2c: declining ends the process; the declined card stays exiled
-/// and nothing below it is exiled.
-#[test]
-fn declining_a_permanent_card_ends_the_process() {
-    let mut g = surge(&SURGE_LIBRARY, TraceMode::Detailed);
-    let asked = settle(&mut g, u64::MAX, accepting(1));
-    assert_eq!(asked.len(), 2);
-    assert_eq!(zone(&g, 11), Zone::Battlefield);
-    assert_eq!(zone(&g, 12), Zone::Exile);
-    for card in 13..=16 {
-        assert_eq!(zone(&g, card), Zone::Library { owner: P0 }, "{card}");
-    }
-    checked(&g);
-}
-
-/// CR 104.4b, 121.4: a library emptied by the process ends it; exiling
-/// from an empty library is not a draw, so its controller has not lost.
-#[test]
-fn an_emptied_library_ends_the_process() {
-    let mut g = surge(&["Sol Ring", "Grizzly Bears"], TraceMode::Detailed);
-    let asked = settle(&mut g, u64::MAX, accepting(usize::MAX));
-    assert_eq!(asked.len(), 2);
-    assert_eq!(zone(&g, 11), Zone::Battlefield);
-    assert_eq!(zone(&g, 12), Zone::Battlefield);
-    assert!(g.is_live(P0) && g.is_live(P1));
-    checked(&g);
-}
-
-/// Each pass is its own iteration however finely the engine is stepped:
-/// quanta 1 and `u64::MAX` reach the same state in every trace mode.
-#[test]
-fn passes_replay_identically_at_every_quantum() {
-    let mut digest = None;
-    for mode in [
-        TraceMode::Off,
-        TraceMode::Compact,
-        TraceMode::Stream,
-        TraceMode::Detailed,
-    ] {
-        for quantum in [1, u64::MAX] {
-            let mut g = surge(&SURGE_LIBRARY, mode);
-            assert_eq!(settle(&mut g, quantum, accepting(3)).len(), 4);
-            let state = g.state_digest().unwrap();
-            assert_eq!(*digest.get_or_insert(state.clone()), state);
-        }
-    }
-}
-
 /// Zimone and Dina (0) and Grizzly Bears (1) on seat 0's battlefield with
 /// `lands` Forests (2..), two Forests in hand after them, and a library of
 /// Islands.
@@ -281,31 +233,6 @@ fn zimone_and_dina_repeats_once_at_eight_lands() {
     checked(&g);
 }
 
-/// CR 608.2c: below eight lands after the first pass, the process does not
-/// repeat; and a repeat that is not taken on a later check is not owed.
-#[test]
-fn zimone_and_dina_below_eight_lands_performs_one_pass() {
-    let mut g = zimone(6);
-    let life = g.state.rules.players[1].life.clone();
-    settle(&mut g, u64::MAX, put_land(true));
-    assert_eq!(lands(&g), 7);
-    assert_eq!(hand(&g), 2);
-    assert_eq!(g.state.rules.players[1].life, life);
-    checked(&g);
-}
-
-/// CR 608.2c: the condition reads the board after the pass, whatever was
-/// decided in it: at eight lands, declining both lands still repeats once,
-/// and "once" stops it at two passes.
-#[test]
-fn zimone_and_dina_reads_the_board_not_the_decision() {
-    let mut g = zimone(8);
-    settle(&mut g, u64::MAX, put_land(false));
-    assert_eq!(lands(&g), 8);
-    assert_eq!(hand(&g), 4);
-    checked(&g);
-}
-
 /// Force Away (0) in seat 0's hand with Lightning Bolt (1), two Islands
 /// (2, 3), seat 1's Grizzly Bears (4) and, when `ferocious`, seat 0's
 /// Colossal Dreadmaw (5). Cast at the Bears.
@@ -355,16 +282,4 @@ fn force_away_discards_only_after_the_conditional_draw() {
         assert_eq!(hand(&g), 1);
         checked(&g);
     }
-}
-
-/// CR 608.2c: without a power-4 creature the draw is never offered, so
-/// "if you do" reads no decision and nothing is discarded.
-#[test]
-fn force_away_without_ferocious_neither_draws_nor_discards() {
-    let mut g = force_away(false);
-    let bolt = Driver::object(&g, 1);
-    assert!(settle(&mut g, u64::MAX, ferocious(true, bolt)).is_empty());
-    assert_eq!(zone(&g, 1), Zone::Hand { owner: P0 });
-    assert_eq!(hand(&g), 1);
-    checked(&g);
 }

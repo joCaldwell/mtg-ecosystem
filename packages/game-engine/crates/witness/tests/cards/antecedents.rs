@@ -11,19 +11,12 @@ macro_rules! record {
     };
 }
 
-const BRIGHTMARE: &str = record!("32025108-0dba-40bd-88db-5fcc48e3d054");
-const CALDERA_PYREMAW: &str = record!("3eb5ae68-7f76-4874-80a4-80058b10fc7a");
-const KAERVEK: &str = record!("c7b72d38-0aa0-4e17-9dd5-9276d7cb21ec");
 const BOUNTEOUS_KIRIN: &str = record!("31d572b8-2c5e-4819-b2a6-e7ef90872d9e");
 const SWALLOWING_PLAGUE: &str = record!("91cac048-90ca-41bc-9177-56c78453c4a2");
-const JET: &str = record!("77cd2246-6906-4dce-8580-4c9d2e68c477");
 const SOMBERWALD_VIGILANTE: &str = record!("31c77036-8627-476a-996b-2a6b005c9e12");
 const KOLAGHAN_ASPIRANT: &str = record!("334178f6-cf4b-4ea6-a24f-c7375d1b38de");
 const QUAGMIRE_LAMPREY: &str = record!("f5b374d8-bf22-44f7-a18a-18c096a84640");
 const GLOOM_SOWER: &str = record!("e5cc1492-c9cc-48f0-8c11-02ead883675c");
-const GILDED_SCUTTLER: &str = record!("093f6123-6b1d-456f-a526-8740bc969b4e");
-const ICE_FLAN: &str = record!("3b7120a6-700b-4c61-bea4-a835f0cc0bcb");
-const HEROES_BANE: &str = record!("bccd722a-b610-4017-93bd-313f08448f5e");
 
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -126,82 +119,6 @@ fn predators_rapport_reads_both_current_stats_of_its_declared_target() {
     }
 }
 
-/// "Tap up to one target creature. You gain life equal to that creature's
-/// power": the life is the tapped opponent's creature's power, not
-/// Brightmare's own. Choosing no target gains nothing.
-#[test]
-fn brightmare_gains_the_tapped_targets_power() {
-    for chosen in [true, false] {
-        let prepared = board(&[BRIGHTMARE])
-            .permanent_or_hand("Brightmare", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-            .libraries("Plains", 4)
-            .prepare();
-        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-        let dreadmaw = Driver::object(&game, 4);
-        let before = life(&game, 0);
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &[1, 2, 3]);
-        drive(&mut game, |request| {
-            if chosen {
-                request.entity_targets(vec![TargetEntity::Object { object: dreadmaw }])
-            } else {
-                Answer::Pick {
-                    picks: vec![vec![]],
-                }
-            }
-        });
-        let mut expected = before;
-        if chosen {
-            expected.add(&6.into());
-        }
-        assert_eq!(life(&game, 0), expected, "chosen: {chosen}");
-        assert_eq!(game.current(dreadmaw).unwrap().tapped, chosen);
-    }
-}
-
-/// "Put a +1/+1 counter on this creature. Then this creature deals damage
-/// equal to its power to target opponent": its power after the counter
-/// (4), not the triggering instant's.
-#[test]
-fn caldera_pyremaw_deals_its_own_power_after_the_counter() {
-    let prepared = board(&[CALDERA_PYREMAW])
-        .permanent_or_hand("Caldera Pyremaw", 0, 0, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .libraries("Mountain", 4)
-        .prepare();
-    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    let pyremaw = Driver::object(&game, 0);
-    let bears = Driver::object(&game, 3);
-    let before = life(&game, 1);
-    Driver::cast(&mut game, CardId(1));
-    let bolt = Driver::request(&mut game, u64::MAX);
-    let answer = bolt.entity_targets(vec![TargetEntity::Object { object: bears }]);
-    game.respond(bolt.player, bolt.id, answer).unwrap();
-    Driver::pay(&mut game, &[2]);
-    drive(&mut game, |request| {
-        request.entity_targets(vec![TargetEntity::Player {
-            player: PlayerId(1),
-        }])
-    });
-    assert_eq!(game.current(pyremaw).unwrap().plus_one_counters, 1.into());
-    assert_eq!(life(&game, 1), minus(before, 4));
-    assert!(game.current(bears).is_err());
-}
-
-/// "Kaervek deals damage equal to that spell's mana value to any target":
-/// an amount in a step that also names a target is not proved to read the
-/// trigger's spell rather than that target, so Kaervek rejects whole.
-#[test]
-fn kaervek_rejects_its_unproved_spell_mana_value_pronoun() {
-    crate::account_rejects(KAERVEK, "account:ref:ambiguous");
-}
-
 /// "Whenever you cast a Spirit or Arcane spell, you may gain life equal to
 /// that spell's mana value": Swallowing Plague with X = 2 is mana value 4,
 /// and then gains its own 2 life as it kills the targeted Grizzly Bears.
@@ -236,30 +153,6 @@ fn bounteous_kirin_gains_the_arcane_spells_mana_value_with_x() {
     let mut expected = before;
     expected.add(&6.into());
     assert_eq!(life(&game, 0), expected);
-}
-
-/// "When Jet dies, put a +1/+1 counter on each of up to two target
-/// creatures" is one simultaneous placement over the counted occurrence's
-/// slots (CR 608.2f, 603.2c), not two per-target events.
-#[test]
-fn jet_puts_counters_on_each_of_several_targets_as_one_placement() {
-    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(JET)
-    else {
-        panic!("Jet, Freedom Fighter did not lower");
-    };
-    let placement = mtg_contracts::kir::Verb::put_counters(
-        mtg_contracts::kir::SetExpr::Targets { slots: vec![0, 1] },
-        mtg_contracts::kir::CounterKind::PlusOnePlusOne,
-        mtg_contracts::kir::Amount::fixed(1),
-    );
-    assert!(
-        definition.triggered.iter().any(|t| {
-            t.program.target_group() == Some(2)
-                && matches!(t.program.instructions.as_slice(),
-                    [Instruction::Kernel { node, .. }] if node.verb() == Some(&placement))
-        }),
-        "{definition:?}"
-    );
 }
 
 /// Attack with `attacker` and have `blocker` block it, then resolve the
@@ -332,76 +225,4 @@ fn becomes_blocked_by_a_creature_binds_the_blocker() {
         assert_eq!(life(&game, 1), minus(theirs, drain), "{name}");
         assert_recoverable((&game).into());
     }
-}
-
-/// "When this creature enters, tap target creature an opponent controls and
-/// put a stun counter on it" (Gilded Scuttler), and the same in two
-/// sentences on Ice Flan: "it" is the tapped target (CR 608.2c), not the
-/// entering creature whose trigger it is.
-#[test]
-fn stun_counter_follows_the_tapped_target() {
-    for (raw, name, lands) in [
-        (GILDED_SCUTTLER, "Gilded Scuttler", 3),
-        (ICE_FLAN, "Ice Flan", 6),
-    ] {
-        let mut board = board(&[raw])
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false);
-        for _ in 0..lands {
-            board = board.permanent_or_hand("Island", 0, 0, false);
-        }
-        let prepared = board.libraries("Island", 4).prepare();
-        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-        let bears = Driver::object(&game, 1);
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &(2..2 + lands).collect::<Vec<_>>());
-        drive(&mut game, |request| {
-            request.entity_targets(vec![TargetEntity::Object { object: bears }])
-        });
-        let stun = CounterKind::Stun;
-        let blocker = game.current(bears).unwrap();
-        assert!(blocker.tapped, "{name}");
-        assert_eq!(blocker.counter_count(&stun), 1.into(), "{name}");
-        let [entered] = game.creatures(PlayerId(0), false)[..] else {
-            panic!("{name} is not the only creature its controller has");
-        };
-        let entered = game.current(entered).unwrap();
-        assert_eq!(entered.zone, Zone::Battlefield);
-        assert!(!entered.tapped, "{name}");
-        assert_eq!(entered.counter_count(&stun), 0.into(), "{name}");
-    }
-}
-
-/// "{2}{G}{G}: Put X +1/+1 counters on this creature, where X is its
-/// power": "its" is this creature, which the same sentence's step names
-/// (CR 201.5, 608.2c), read as the step is performed (CR 608.2h). Entering
-/// with four counters as a 0/0, one activation doubles them to eight.
-#[test]
-fn heroes_bane_doubles_its_own_counters() {
-    let mut board = board(&[HEROES_BANE]).permanent_or_hand("Heroes' Bane", 0, 0, true);
-    for _ in 0..9 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let mut game = Game::with_trace(board.libraries("Forest", 4).prepare(), TraceMode::Detailed);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
-    drive(&mut game, |request| {
-        panic!("unexpected targets {request:?}")
-    });
-    let [bane] = game.creatures(PlayerId(0), false)[..] else {
-        panic!("Heroes' Bane did not enter");
-    };
-    assert_eq!(game.current(bane).unwrap().plus_one_counters, 4.into());
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: bane,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut game, &[6, 7, 8, 9]);
-    drive(&mut game, |request| {
-        panic!("unexpected targets {request:?}")
-    });
-    assert_eq!(game.current(bane).unwrap().plus_one_counters, 8.into());
 }

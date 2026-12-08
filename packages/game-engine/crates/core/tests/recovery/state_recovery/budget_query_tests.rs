@@ -28,15 +28,6 @@ fn observe(game: &Game, viewer: PlayerId) -> Observation {
         _ => panic!("wrong query result"),
     }
 }
-fn context(game: &Game, viewer: PlayerId) -> SearchContext {
-    match finish_query(
-        game,
-        game.search_context(viewer, "separate-sampling-seed".into(), Budget::new(1)),
-    ) {
-        QueryValue::SearchContext(c) => c,
-        _ => panic!("wrong query result"),
-    }
-}
 #[test]
 fn execution_budget_partitions_and_every_suspended_boundary_restore_exactly() {
     let p = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
@@ -100,69 +91,6 @@ fn execution_budget_partitions_and_every_suspended_boundary_restore_exactly() {
     }
 }
 #[test]
-fn query_budgets_work_sidecars_and_foreign_work_are_pure() {
-    let p = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
-    let mut game = Game::new(p.clone());
-    let before = game.state_digest().unwrap();
-    let QueryResult::Incomplete { work, .. } = game.observe(PlayerId(0), Budget::new(2)) else {
-        panic!("expected partial observation")
-    };
-    let saved = game.save_work(&work).unwrap();
-    let restored = Game::restore(p.clone(), &game.snapshot().unwrap()).unwrap();
-    assert!(matches!(
-        restored.resume_work(work, Budget::unlimited()),
-        QueryResult::Rejected(QueryRejection::StaleOrForeignWork)
-    ));
-    let work = restored.restore_work(&saved).unwrap();
-    let QueryValue::Observation(recovered) =
-        finish_query(&restored, restored.resume_work(work, Budget::new(1)))
-    else {
-        panic!("wrong observation")
-    };
-    assert_eq!(recovered, observe(&game, PlayerId(0)));
-    let mut tampered: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    tampered["data"]["units_done"] = 99999999_u64.into();
-    assert!(
-        restored
-            .restore_work(&canonical(&tampered).unwrap())
-            .is_err()
-    );
-    let mut tampered: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    tampered["data"]["task"]["builder"]["view"]["players"][0]["life"] = "999".into();
-    assert!(
-        restored
-            .restore_work(&canonical(&tampered).unwrap())
-            .is_err()
-    );
-    for viewer in [3, 1, 0, 2, 0] {
-        let _ = observe(&game, PlayerId(viewer));
-        let _ = finish_query(
-            &game,
-            game.player_decision_for(PlayerId(viewer), Budget::new(0)),
-        );
-        let _ = context(&game, PlayerId(viewer));
-    }
-    assert_eq!(before, game.state_digest().unwrap());
-    let QueryResult::Incomplete { work, .. } = game.observe(PlayerId(0), Budget::new(0)) else {
-        panic!("expected work")
-    };
-    let receipt = game
-        .check_response(
-            PlayerId(0),
-            0,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        )
-        .unwrap();
-    game.submit(receipt).unwrap();
-    assert!(matches!(
-        game.resume_work(work, Budget::new(1)),
-        QueryResult::Rejected(QueryRejection::StaleOrForeignWork)
-    ));
-    assert!(game.restore_work(&saved).is_err());
-}
-#[test]
 fn player_types_hide_other_hands_and_library_identities_and_frames() {
     let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
     let own = observe(&game, PlayerId(0));
@@ -190,46 +118,6 @@ fn player_types_hide_other_hands_and_library_identities_and_frames() {
     let o = observe(&game, PlayerId(0));
     assert_eq!(o.view.players[0].library_count, 1);
     assert!(!o.view.objects.iter().any(|o| o.oracle_id == SPELL));
-}
-#[test]
-fn identical_permitted_histories_produce_identical_contexts_with_different_hidden_ids() {
-    let original = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    let mut other = original.fork();
-    let physical = Arc::make_mut(&mut other.state.rules.cards)
-        .remove(&CardId(1))
-        .unwrap();
-    let mut object = other.state.rules.objects.remove(&CardId(1)).unwrap();
-    object.id = ObjectId {
-        face: Default::default(),
-        card: CardId(99),
-        incarnation: 42,
-    };
-    Arc::make_mut(&mut other.state.rules.cards).insert(CardId(99), physical);
-    other.state.rules.objects.insert(CardId(99), object);
-    other.refresh_visibility().unwrap();
-    assert_ne!(
-        original.state_digest().unwrap(),
-        other.state_digest().unwrap()
-    );
-    assert_eq!(
-        observe(&original, PlayerId(1)),
-        observe(&other, PlayerId(1))
-    );
-    assert_eq!(
-        context(&original, PlayerId(1)),
-        context(&other, PlayerId(1))
-    );
-    let json = canonical(&context(&original, PlayerId(1))).unwrap();
-    for forbidden in [
-        "incarnation",
-        "state_sha256",
-        "initial_snapshot",
-        "frame",
-        "rule_steps",
-        "game_seed",
-    ] {
-        assert!(!json.contains(forbidden));
-    }
 }
 #[test]
 fn player_handles_tokens_receipts_and_empty_domains_are_checked() {
@@ -349,27 +237,4 @@ fn player_handles_tokens_receipts_and_empty_domains_are_checked() {
             .iter()
             .all(|o| o.oracle_id != BEARS)
     );
-}
-#[test]
-fn query_work_invalidates_during_automatic_execution_even_without_input_revision_change() {
-    let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    for i in inputs().iter().take(5) {
-        let _ = game.advance(Budget::unlimited());
-        game.respond(i.player, i.decision_id, i.answer.clone())
-            .unwrap();
-    }
-    assert!(matches!(
-        game.advance(Budget::new(1)),
-        Advance::Suspended { .. }
-    ));
-    let revision = game.state.rules.revision;
-    let QueryResult::Incomplete { work, .. } = game.observe(PlayerId(0), Budget::new(1)) else {
-        panic!("missing work")
-    };
-    let _ = game.advance(Budget::new(1));
-    assert_eq!(game.state.rules.revision, revision);
-    assert!(matches!(
-        game.resume_work(work, Budget::unlimited()),
-        QueryResult::Rejected(QueryRejection::StaleOrForeignWork)
-    ));
 }

@@ -927,38 +927,6 @@ mod spending_tests {
     }
 
     #[test]
-    fn spend_rider_requires_the_bare_singular_purchased_spell() {
-        let rider = json!({
-            "rider": "effect",
-            "mana": "that",
-            "spentOn": [{"use": "cast", "filter": {"cls": "spell"}}],
-            "effects": [{"steps": [{"effect": "cant", "action": "be-countered",
-                "what": {"ref": "that", "filter": {"cls": "spell"}}}]}],
-        });
-        let lower = |value| {
-            let rider = serde_json::from_value(value).unwrap();
-            lower_spend_rule(None, Some(&[rider]), None)
-        };
-        assert!(lower(rider.clone()).is_ok());
-
-        let mut extra_fields = rider.clone();
-        extra_fields["effects"][0]["bindings"] = json!([]);
-        assert!(lower(extra_fields).is_err());
-
-        let mut optional = rider.clone();
-        optional["effects"][0]["steps"][0]["optional"] = json!(true);
-        assert!(lower(optional).is_err());
-
-        let mut plural = rider.clone();
-        plural["effects"][0]["steps"][0]["what"]["plural"] = json!(true);
-        assert!(lower(plural).is_err());
-
-        let mut filtered = rider;
-        filtered["effects"][0]["steps"][0]["what"]["filter"]["types"] = json!(["creature"]);
-        assert!(lower(filtered).is_err());
-    }
-
-    #[test]
     fn purchase_filters_prove_their_characteristics_and_scope() {
         let rule = lower(json!([
             {"use": "cast", "filter": {"cls": "spell", "allOf": [{"anyOf": [

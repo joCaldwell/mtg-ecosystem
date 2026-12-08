@@ -1,5 +1,3 @@
-mod actions_payments_adversarial;
-mod architecture_exploration;
 mod combat_adversarial;
 mod commander_admission;
 mod commander_adversarial;

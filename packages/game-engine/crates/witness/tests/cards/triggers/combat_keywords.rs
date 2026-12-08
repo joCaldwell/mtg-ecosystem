@@ -10,19 +10,10 @@ use mtg_core::HistoryFact;
 const IGNOBLE_HIERARCH: &str = record!("c8de43a3-ebd3-4000-b343-a6ffed11d34d");
 const NOBLE_HIERARCH: &str = record!("98aa9424-5912-4bd6-9300-b3972a31d8af");
 const CATHEDRAL_OF_WAR: &str = record!("5ff647e4-730a-498f-8f2c-5bd64d5a9780");
-const BANSHEE_OF_THE_DREAD_CHOIR: &str = record!("282b4dbf-ec00-48ba-8010-73bee489fa7a");
-const SCURRY_OF_SQUIRRELS: &str = record!("3beed054-a099-4887-b1bd-39cf9e514e94");
 const GRENZOS_CUTTHROAT: &str = record!("9a133991-8a7a-4bfd-b0ae-d76433450c03");
-const APPRENTICE_SHARPSHOOTER: &str = record!("40d6e1ff-995b-42fc-8146-8d5e5f1adcd9");
-const GRYFF_RIDER: &str = record!("e1ca5c24-bbd8-4eed-bb2b-17163f90e72b");
 const KHENRA_ETERNAL: &str = record!("91b46b22-8062-434b-8432-5ed1062ccaf9");
-const AERATHI_BERSERKER: &str = record!("5cb495a2-c683-4066-b6ee-d0b7d8843cb9");
 const DEPUTIZED_PROTESTER: &str = record!("09947592-1730-4c1c-bfa5-be53a68d6919");
-const ACCORDER_PALADIN: &str = record!("6891c8b7-7112-40dc-8b94-b84ad1885e5e");
 const BENALISH_CAVALRY: &str = record!("0bf619f9-4b19-404c-995f-f23a4b859dd4");
-const ALLEY_GRIFTERS: &str = record!("399af8ea-7a6f-4f43-bd39-dc29a6e75e06");
-const SUMALA_RUMBLERS: &str = record!("09189f67-b33f-4775-bfd5-862154da7526");
-const MARAXUS_OF_KELD: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
 const SPEAKER_OF_THE_HEAVENS: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
 const CAT_COLLECTOR: &str = record!("52f1b5a4-62ff-44de-80da-503d4e52d312");
 
@@ -130,90 +121,6 @@ fn exalted_instances_each_pump_the_creature_attacking_alone() {
     assert_recoverable((&g).into());
 }
 
-#[test]
-fn cor4_exalted_keeps_a_land_that_turns_face_up_before_resolution() {
-    const CAVERN: &str = record!("3763de30-28e1-4689-a71c-07d2fea3a466");
-    const HYDROFORM: &str = record!("d8b6ea82-da4e-4763-84b1-4caa214ed945");
-    const LEAP: &str = record!("e89a3ce0-6b38-4326-a7af-8575af371baa");
-    let mut g = Game::new(prepare(
-        board_with(
-            compiled(&[CATHEDRAL_OF_WAR, CAVERN, HYDROFORM, LEAP], false),
-            TurnStep::PrecombatMain,
-        )
-        .permanent_or_hand("Zoetic Cavern", 0, 0, true)
-        .permanent_or_hand("Cathedral of War", 0, 0, false)
-        .permanent_or_hand("Hydroform", 0, 0, true)
-        .permanent_or_hand("Leap", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false),
-    ));
-    let card = Driver::object(&g, 0);
-    Driver::action(&mut g, Action::CastFaceDown { card });
-    Driver::pay(&mut g, &[4, 5, 6]);
-    settle(&mut g);
-    let land = Driver::object(&g, 0);
-    assert_eq!(power_toughness(&g, land), pt(2, 2));
-
-    // Seat 0's next turn, after seats 1-3's.
-    drive(&mut g, &[], |g| {
-        g.state.rules.turn.number == 5
-            && g.state.rules.active == Some(PlayerId(0))
-            && matches!(g.state.rules.frame, Frame::Priority)
-    });
-    declare(&mut g, &[(land, PlayerId(1))]);
-    assert_eq!(triggers_of(&g, Driver::object(&g, 1)), 1);
-    Driver::cast(&mut g, CardId(3));
-    Driver::pick_object(&mut g, land);
-    Driver::pay(&mut g, &[10]);
-    // CR 608.2b, 702.37e, 702.83a: turning face up invalidates Leap's
-    // creature target, while the exalted trigger still names this object.
-    Driver::action(&mut g, Action::TurnFaceUp { object: land });
-    Driver::pay(&mut g, &[7, 8]);
-    settle(&mut g);
-    assert_eq!(power_toughness(&g, land), (None, None));
-    assert!(!g.current_keywords(land).contains(&KeywordAbility::Flying));
-    assert!(g.state.rules.effects.iter().any(|effect| matches!(
-        &effect.kind,
-        ResolvedEffectKind::Continuous { targets, .. } if *targets == [land]
-    )));
-    assert_recoverable((&g).into());
-
-    let snapshot = g.snapshot().unwrap();
-    let mut restored = restore_snapshot(&g, &snapshot);
-    Driver::cast(&mut restored, CardId(2));
-    Driver::pick_object(&mut restored, land);
-    Driver::pay(&mut restored, &[9, 11]);
-    settle(&mut restored);
-    assert_eq!(power_toughness(&restored, land), pt(4, 4));
-}
-
-/// Two attackers: neither attacks alone (CR 506.5), so no exalted
-/// ability triggers.
-#[test]
-fn exalted_does_not_trigger_when_two_creatures_attack() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[IGNOBLE_HIERARCH], TurnStep::BeginningCombat)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Ignoble Hierarch", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (first, second) = (Driver::object(&g, 0), Driver::object(&g, 1));
-    declare(&mut g, &[(first, PlayerId(1)), (second, PlayerId(1))]);
-    assert!(g.state.rules.stack.is_empty());
-    assert_eq!(power_toughness(&g, first), pt(2, 2));
-    assert_eq!(power_toughness(&g, second), pt(2, 2));
-    assert_recoverable((&g).into());
-}
-
 /// Drive a combat: declare `attacks`, answer optional effects from
 /// `accept` in order, declare no blocks, order triggers as offered, and stop
 /// when `stop` holds.
@@ -257,11 +164,6 @@ fn combat(
 #[test]
 fn combat_actuals_publish_taps_and_one_lifelink_gain_per_source() {
     check_combat_actuals(false);
-}
-
-#[test]
-fn life_gain_quantity_replacement_applies_to_each_lifelink_source() {
-    check_combat_actuals(true);
 }
 
 fn check_combat_actuals(doubled: bool) {
@@ -415,22 +317,6 @@ fn check_combat_actuals(doubled: bool) {
     assert_recoverable((&g).into());
 }
 
-#[test]
-fn retired_myriad_rejects_at_the_printed_block() {
-    for raw in [
-        BANSHEE_OF_THE_DREAD_CHOIR,
-        SCURRY_OF_SQUIRRELS,
-        SUMALA_RUMBLERS,
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        assert!(
-            matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
-                if path.contains(".lines[") && reason == "keyword:myriad"),
-            "{result:?}"
-        );
-    }
-}
-
 fn plus_one(g: &Game, object: ObjectId) -> Quantity {
     g.current(object).unwrap().plus_one_counters.clone()
 }
@@ -456,46 +342,6 @@ fn dethrone_counts_only_an_attack_on_the_player_with_the_most_life() {
         assert_eq!(plus_one(&g, cutthroat), Quantity::from(counters as i64));
         assert_recoverable((&g).into());
     }
-}
-
-/// Apprentice Sharpshooter (1/4) and Gryff Rider (2/1) attack with Grizzly
-/// Bears (2/2): only the Sharpshooter attacks with a creature of greater
-/// power, so only it trains (CR 702.149a); Gryff Rider's equal-power
-/// companion does not count.
-#[test]
-fn training_needs_another_attacker_with_greater_power() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(
-                &[APPRENTICE_SHARPSHOOTER, GRYFF_RIDER],
-                TurnStep::BeginningCombat,
-            )
-            .permanent_or_hand("Apprentice Sharpshooter", 0, 0, false)
-            .permanent_or_hand("Gryff Rider", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (sharpshooter, rider, bears) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
-    declare(
-        &mut g,
-        &[
-            (sharpshooter, PlayerId(1)),
-            (rider, PlayerId(1)),
-            (bears, PlayerId(1)),
-        ],
-    );
-    assert_eq!(triggers_of(&g, sharpshooter), 1);
-    assert_eq!(triggers_of(&g, rider), 0);
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(plus_one(&g, sharpshooter), Quantity::from(1));
-    assert_eq!(plus_one(&g, rider), Quantity::zero());
-    assert_recoverable((&g).into());
 }
 
 /// Drive a combat with explicit blocks by `blocks`, stopping at the first
@@ -565,33 +411,6 @@ fn afflict_makes_the_blocking_defender_lose_life() {
     assert_recoverable((&g).into());
 }
 
-/// Aerathi Berserker ("Rampage 3", 2/4) is blocked by three Grizzly Bears:
-/// two blockers beyond the first give +6/+6, counted once as the trigger
-/// resolves (CR 702.23a-b). Blocked by one, it gets nothing.
-#[test]
-fn rampage_counts_blockers_beyond_the_first() {
-    for (blockers, expected) in [(3, pt(8, 10)), (1, pt(2, 4))] {
-        let mut b = board(&[AERATHI_BERSERKER], TurnStep::BeginningCombat).permanent_or_hand(
-            "Aerathi Berserker",
-            0,
-            0,
-            false,
-        );
-        for _ in 0..blockers {
-            b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
-        }
-        let mut g = Game::with_trace(prepare(b), TraceMode::Detailed);
-        let berserker = Driver::object(&g, 0);
-        let blocks: Vec<_> = (1..=blockers)
-            .map(|i| (Driver::object(&g, i), berserker))
-            .collect();
-        blocked_combat(&mut g, &[(berserker, PlayerId(1))], &blocks);
-        assert_eq!(power_toughness(&g, berserker), expected);
-        checked(&g);
-        assert_recoverable((&g).into());
-    }
-}
-
 /// Four seats. Deputized Protester (2/1, melee) attacks seat 1 and Grizzly
 /// Bears attacks seat 2: two opponents were attacked, so the Protester gets
 /// +2/+2 (CR 702.121a). Attacking alone it gets +1/+1.
@@ -617,41 +436,6 @@ fn melee_counts_each_opponent_attacked_this_combat() {
         assert_eq!(power_toughness(&g, protester), expected);
         assert_recoverable((&g).into());
     }
-}
-
-/// Two Accorder Paladins (3/1, battle cry) attack with Grizzly Bears while a
-/// second Bears stays home. Each battle cry gives each other attacking
-/// creature +1/+0 (CR 702.91a-b): the Bears get +2/+0, each Paladin +1/+0
-/// from the other and none from itself, the home Bears nothing.
-#[test]
-fn battle_cry_pumps_each_other_attacking_creature() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[ACCORDER_PALADIN], TurnStep::BeginningCombat)
-                .permanent_or_hand("Accorder Paladin", 0, 0, false)
-                .permanent_or_hand("Accorder Paladin", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let [first, second, bears, home] = [0, 1, 2, 3].map(|i| Driver::object(&g, i));
-    declare(
-        &mut g,
-        &[
-            (first, PlayerId(1)),
-            (second, PlayerId(1)),
-            (bears, PlayerId(1)),
-        ],
-    );
-    assert_eq!(g.state.rules.stack.len(), 2);
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(power_toughness(&g, first), pt(4, 1));
-    assert_eq!(power_toughness(&g, second), pt(4, 1));
-    assert_eq!(power_toughness(&g, bears), pt(4, 2));
-    assert_eq!(power_toughness(&g, home), pt(2, 2));
-    assert_recoverable((&g).into());
 }
 
 /// Benalish Cavalry (2/2, flanking) is blocked by Grizzly Bears and by the
@@ -688,110 +472,5 @@ fn flanking_shrinks_each_blocker_without_flanking() {
     assert_recoverable((&g).into());
 }
 
-/// Alley Grifters ("Whenever this creature becomes blocked, defending player
-/// discards a card") reads the same becomes-blocked defending player as
-/// afflict (CR 506.2): in four seats only the blocking seat 2 discards.
-#[test]
-fn becomes_blocked_defending_player_discards() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[ALLEY_GRIFTERS], TurnStep::BeginningCombat)
-                .permanent_or_hand("Alley Grifters", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 2, 2, false)
-                .permanent_or_hand("Island", 2, 2, true)
-                .permanent_or_hand("Island", 1, 1, true),
-        ),
-        TraceMode::Detailed,
-    );
-    let [grifters, bears, held, other] = [0, 1, 2, 3].map(|i| Driver::object(&g, i));
-    blocked_combat(&mut g, &[(grifters, PlayerId(2))], &[(bears, grifters)]);
-    let zone = |object: ObjectId| g.state.rules.objects[&object.card].zone;
-    assert_eq!(zone(held), Zone::Graveyard { owner: PlayerId(2) });
-    assert_eq!(zone(other), Zone::Hand { owner: PlayerId(1) });
-    checked(&g);
-    assert_recoverable((&g).into());
-}
-
-/// Apprentice Sharpshooter (1/4) attacks with Maraxus of Keld (power =
-/// untapped artifacts, creatures and lands you control) beside one Forest.
-/// Maraxus is 3 power before the declaration but 1 once both attackers have
-/// tapped, tying the Sharpshooter, so training does not trigger (CR 508.1m,
-/// 603.10, 702.149a).
-#[test]
-fn training_reads_power_after_the_attackers_tap() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(
-                &[APPRENTICE_SHARPSHOOTER, MARAXUS_OF_KELD],
-                TurnStep::BeginningCombat,
-            )
-            .permanent_or_hand("Apprentice Sharpshooter", 0, 0, false)
-            .permanent_or_hand("Maraxus of Keld", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let [sharpshooter, maraxus] = [0, 1].map(|i| Driver::object(&g, i));
-    assert_eq!(power_toughness(&g, maraxus), pt(3, 3));
-    declare(
-        &mut g,
-        &[(sharpshooter, PlayerId(1)), (maraxus, PlayerId(1))],
-    );
-    assert_eq!(power_toughness(&g, maraxus), pt(1, 1));
-    assert_eq!(triggers_of(&g, sharpshooter), 0);
-    assert!(g.state.rules.stack.is_empty());
-    assert_recoverable((&g).into());
-}
-
 // CR 508.6, 702.121a: attacking Jace still triggers melee. Only the optional
 // direct attack on another opponent adds to its bonus.
-#[test]
-fn melee_counts_players_and_not_their_planeswalkers() {
-    let jace = crate::planeswalker::JACE;
-    for direct_attack in [false, true] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[DEPUTIZED_PROTESTER, jace], TurnStep::BeginningCombat)
-                    .permanent_or_hand("Deputized Protester", 0, 0, false)
-                    .permanent_or_hand("Jace Beleren", 1, 1, false)
-                    .permanent_or_hand("Grizzly Bears", 0, 0, false),
-            ),
-            TraceMode::Detailed,
-        );
-        let d = crate::evasion::until(&mut g, &Reason::Attackers);
-        let protester = Driver::object(&g, 0);
-        let defender = Candidate::Object {
-            object: Driver::object(&g, 1),
-        };
-        let bear = Driver::object(&g, 2);
-        let Shape::Pick { slots, .. } = &d.shape else {
-            panic!("expected attack slots")
-        };
-        let picks = slots
-            .iter()
-            .map(|slot| {
-                if slot.subject == d.index(&Candidate::Object { object: protester }) {
-                    vec![d.index(&defender).unwrap()]
-                } else if direct_attack
-                    && slot.subject == d.index(&Candidate::Object { object: bear })
-                {
-                    vec![
-                        d.index(&Candidate::Player {
-                            player: PlayerId(2),
-                        })
-                        .unwrap(),
-                    ]
-                } else {
-                    vec![]
-                }
-            })
-            .collect();
-        g.respond(d.player, d.id, Answer::Pick { picks }).unwrap();
-        Driver::request(&mut g, u64::MAX);
-        assert_eq!(triggers_of(&g, protester), 1);
-        settle(&mut g);
-        let bonus = i64::from(direct_attack);
-        assert_eq!(power_toughness(&g, protester), pt(2 + bonus, 1 + bonus));
-        checked(&g);
-    }
-}

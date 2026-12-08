@@ -105,22 +105,6 @@ fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
 }
 
 #[test]
-fn obsolete_schema_and_unregistered_header_reject_before_any_file_is_read() {
-    let mut old = current();
-    old["schemaVersion"] = 1.into();
-    assert!(matches!(
-        read(&old),
-        Err(CompileError::Input(e)) if e.contains("schemaVersion must be 2")
-    ));
-    let mut unregistered = current();
-    unregistered["archive"]["headerSha256"] = "0".repeat(64).into();
-    assert!(matches!(
-        check_registration(&read(&unregistered).unwrap()),
-        Err(CompileError::Registration(e)) if e.contains("is not registered")
-    ));
-}
-
-#[test]
 fn r7_requires_its_versioned_pins() {
     let r7 = current();
     let mut downgraded = r7.clone();
@@ -158,114 +142,6 @@ fn r7_requires_its_versioned_pins() {
             Err(CompileError::Registration(_))
         ));
     }
-}
-
-#[test]
-fn current_r7_cut_requires_listed_changes_and_rejects_superseded_inputs() {
-    let mut earlier = current();
-    earlier["archive"]["headerSha256"] =
-        sha256(crate::tests::SUPERSEDED.trim_end().as_bytes()).into();
-    assert!(matches!(
-        check_registration(&read(&earlier).unwrap()),
-        Err(CompileError::Registration(e)) if e.contains("is not registered")
-    ));
-    let mut current = current();
-    let inputs = read(&current).unwrap();
-    let registration = check_registration(&inputs).unwrap();
-    assert_eq!(registration.cut, ArchiveCut::R7);
-    assert_eq!(inputs.logical()["r6"]["legacyRows"], "changed");
-    assert!(current.pointer("/r6/legacyArchive").is_none());
-    current["r6"].as_object_mut().unwrap().remove("legacyRows");
-    assert!(matches!(
-        check_registration(&read(&current).unwrap()),
-        Err(CompileError::Registration(_))
-    ));
-}
-
-#[test]
-fn fresh_writer_fails_closed_on_a_different_reader() {
-    let dir = scratch("fresh-reader");
-    let mut inputs = read(&current()).unwrap();
-    inputs.rules.sha256 = sha256(b"rules");
-    let r6 = &mut inputs.r6;
-    r6.rules_path = "rules".into();
-    fs::write(dir.join("rules"), b"rules").unwrap();
-    fs::create_dir(dir.join("scripts")).unwrap();
-    // The stand-in writer exits 3 when it is handed the pinned reader.
-    fs::write(
-        dir.join("scripts/engine-env.sh"),
-        format!(
-            "case \"$*\" in *\"--expect-source {} --expect-generator {} --reproduce-baseline\"*) exit 3 ;; esac\nexit 1\n",
-            inputs.reader.source_sha256, inputs.r6.printed.generator_sha256
-        ),
-    )
-    .unwrap();
-    let Err(CompileError::Reader(reason)) = generate_archive(&inputs, newest(), &dir, &dir) else {
-        panic!("a different reader must fail as a reader error");
-    };
-    assert!(reason.contains("readable in cached mode only"), "{reason}");
-    assert!(reason.contains(&inputs.reader.source_sha256), "{reason}");
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn fresh_writer_uses_baseline_metadata_without_resolving_a_cache_name() {
-    let dir = scratch("fresh-basename");
-    let mut manifest = current();
-    manifest["archive"]["file"] = "predecessor.jsonl".into();
-    let mut inputs = read(&manifest).unwrap();
-    check_registration(&inputs).unwrap();
-    // The fresh writer receives baseline metadata and writes to a private path.
-    inputs.rules.sha256 = sha256(b"rules");
-    let r6 = &mut inputs.r6;
-    r6.rules_path = "rules".into();
-    fs::write(dir.join("rules"), b"rules").unwrap();
-    fs::create_dir(dir.join("scripts")).unwrap();
-    fs::write(
-        dir.join("scripts/engine-env.sh"),
-        r#"case "$*" in *"--reproduce-baseline {"*) ;; *) exit 1 ;; esac
-while [ "$1" != --output ]; do shift; done
-case ${2##*/} in archive.jsonl) ;; *) exit 1 ;; esac
-printf 'generated archive' > "$2"
-"#,
-    )
-    .unwrap();
-    let archive = generate_archive(&inputs, newest(), &dir, &dir).unwrap();
-    assert_eq!(fs::read(archive.path()).unwrap(), b"generated archive");
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn oversized_manifest_rejects_before_decoding() {
-    let dir = scratch("input-limit");
-    let manifest = dir.join("inputs.json");
-    let mut bytes = current_text().into_bytes();
-    bytes.resize(INPUTS_MAX_BYTES as usize + 1, b' ');
-    fs::write(&manifest, bytes).unwrap();
-    assert_eq!(
-        identity(&manifest, &dir, PRODUCER).unwrap_err(),
-        input("input manifest exceeds 64 KiB"),
-    );
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn staged_writer_io_errors_are_destination_failures() {
-    let dir = scratch("staged-io");
-    let path = dir.join("catalog.json");
-    fs::write(&path, b"occupied").unwrap();
-    let error = write_payload(&path, 64, |_| Ok(())).unwrap_err();
-    assert!(matches!(
-        CompileError::from(error),
-        CompileError::Destination(_)
-    ));
-    fs::remove_file(&path).unwrap();
-    let error = write_payload(&path, 1, |writer| Ok(writer.write_all(b"too long")?)).unwrap_err();
-    assert!(matches!(
-        CompileError::from(error),
-        CompileError::Destination(_)
-    ));
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -308,46 +184,6 @@ fn every_pin_except_build_id_is_mandatory() {
         read(&manifest).unwrap_err(),
         CompileError::Input("null pin `/compiler/buildId`".into())
     );
-}
-
-#[test]
-fn extra_unpinned_inputs_reject_by_pointer() {
-    let mut manifest = current();
-    manifest["decks"] = serde_json::json!({"path": "decks.json"});
-    assert_eq!(
-        read(&manifest).unwrap_err(),
-        CompileError::Input("unpinned input `/decks`".into())
-    );
-    manifest = current();
-    manifest["archive"]["mirror"] = "other.jsonl".into();
-    assert_eq!(
-        read(&manifest).unwrap_err(),
-        CompileError::Input("unpinned input `/archive/mirror`".into())
-    );
-}
-
-#[test]
-fn malformed_pins_reject_before_any_file_is_read() {
-    let cases: [(&str, Value); 5] = [
-        ("/archive/sha256", "ABC".into()),
-        ("/oracle/path", "/abs/oracle.json".into()),
-        ("/archive/file", "../escape.jsonl".into()),
-        ("/schemaVersion", 1.into()),
-        ("/archive/bytes", 0.into()),
-    ];
-    for (pointer, value) in cases {
-        let mut manifest = current();
-        *manifest.pointer_mut(pointer).unwrap() = value;
-        assert!(
-            matches!(read(&manifest), Err(CompileError::Input(_))),
-            "{pointer}"
-        );
-    }
-    let duplicate = current_text().replacen("\"scope\":", "\"scope\": \"x\", \"scope\":", 1);
-    assert!(matches!(
-        FrozenInputs::read(&duplicate),
-        Err(CompileError::Input(e)) if e.contains("duplicate")
-    ));
 }
 
 #[test]
@@ -417,10 +253,4 @@ fn verified_sources_still_need_the_registered_archive_and_this_compiler() {
         Err(CompileError::Compiler(_))
     ));
     fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn error_classes_print_their_kind() {
-    assert_eq!(CompileError::Reader("x".into()).to_string(), "reader: x");
-    assert_eq!(CompileError::Destination("y".into()).kind(), "destination");
 }

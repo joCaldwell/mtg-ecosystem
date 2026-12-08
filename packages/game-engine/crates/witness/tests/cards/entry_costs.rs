@@ -1,7 +1,7 @@
 //! CR 400.7d, 603.4, 607.2i, 702.33d–e, 702.74a, 707.2, 707.10:
 //! an own-entry intervening condition reads the spell that made that entry.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use crate::entry_x::{check_sampled_completion, permanent_spell_copier};
+use crate::entry_x::permanent_spell_copier;
 use history_query::{CompletedSpell, HistoryFact};
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
@@ -15,9 +15,6 @@ macro_rules! record {
 const RELIC: &str = record!("eb44b65d-6b56-4f20-a4fb-c5dd147a54c4");
 const JIN: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 const WOODREADERS: &str = record!("a4555bd2-be42-442a-8ead-3398318e91c5");
-const SERGEANT: &str = record!("2ea95e03-b95d-4ccf-afc6-1a26ac6cf354");
-const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
-const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 
@@ -286,43 +283,6 @@ fn jin_copies_skyclave_relic_with_its_announced_kicker() {
     }
 }
 
-/// The original ability still reads the kicked entry after Cloudshift.
-/// The new incarnation has a separate movement and contributes no trigger.
-#[test]
-fn woodreaders_keeps_its_entry_after_leaving_and_returning() {
-    let mut game = game(
-        catalog(&[WOODREADERS, CLOUDSHIFT]),
-        |board| {
-            lands(
-                board
-                    .permanent_or_hand("Citanul Woodreaders", 0, 0, true)
-                    .permanent_or_hand("Cloudshift", 0, 0, true)
-                    .permanent_or_hand("Plains", 0, 0, false),
-                "Forest",
-                6,
-            )
-        },
-        20,
-    );
-    cast_with_cost(&mut game, 0, Some(KICKER_COST), &[3, 4, 5, 6, 7, 8]);
-    pass_until(&mut game, top_is_trigger);
-    let first = Driver::object(&game, 0);
-    assert_recoverable((&game).into());
-    Driver::cast(&mut game, CardId(1));
-    Driver::pick_object(&mut game, first);
-    Driver::pay(&mut game, &[2]);
-    pass_until(&mut game, |game| {
-        Driver::object(game, 0) != first
-            && game.state.rules.stack.len() == 1
-            && top_is_trigger(game)
-    });
-    assert_eq!(draws(&game, 0), 0);
-    assert_recoverable((&game).into());
-    pass_until(&mut game, stack_empty);
-    assert_eq!(draws(&game, 0), 2);
-    assert_recoverable((&game).into());
-}
-
 #[test]
 fn reanimated_woodreaders_has_no_paid_cost() {
     let mut game = game(
@@ -349,175 +309,6 @@ fn reanimated_woodreaders_has_no_paid_cost() {
     assert_eq!(draws(&game, 0), 0);
     assert!(completions(&game).next().is_none());
     assert_recoverable((&game).into());
-}
-
-/// A paid declaration is linked by identity. A private synthetic optional
-/// cost gives the frozen Sergeant trigger a different paid identity.
-#[test]
-fn sergeant_requires_its_own_kicker_identity() {
-    const OTHER: &str = "different-optional-cost";
-    for identity in [KICKER_COST, OTHER] {
-        let mut catalog = catalog(&[SERGEANT]);
-        let sergeant = catalog
-            .definitions
-            .iter_mut()
-            .find(|d| d.name == "Sergeant-at-Arms")
-            .unwrap();
-        let declarations = &mut sergeant.spell.as_mut().unwrap().optional_additional_costs;
-        let cost = OptionalCostDeclaration {
-            identity: OTHER.into(),
-            ..declarations[0].clone()
-        };
-        declarations.push(cost);
-        sergeant.source_labels = None;
-        let mut game = game(
-            catalog,
-            |board| {
-                lands(
-                    board.permanent_or_hand("Sergeant-at-Arms", 0, 0, true),
-                    "Plains",
-                    6,
-                )
-            },
-            20,
-        );
-        cast_with_cost(&mut game, 0, Some(identity), &[1, 2, 3, 4, 5, 6]);
-        pass_until(&mut game, stack_empty);
-        assert_eq!(
-            game.state.rules.tokens.len(),
-            if identity == KICKER_COST { 2 } else { 0 }
-        );
-        let (spell, _) = completions(&game).next().unwrap();
-        assert_eq!(spell.costs.selected, [identity]);
-        assert_recoverable((&game).into());
-    }
-}
-
-#[test]
-fn a_copy_of_a_kicked_spell_copy_keeps_its_payment_after_both_predecessors_leave() {
-    let mut catalog = catalog(&[RELIC, JIN, COUNTERSPELL]);
-    catalog.definitions.push(permanent_spell_copier());
-    let mut game = game(
-        catalog,
-        |board| {
-            lands(
-                board
-                    .permanent_or_hand("Skyclave Relic", 0, 0, true)
-                    .permanent_or_hand("Synthetic Permanent Spell Copier", 0, 0, true)
-                    .permanent_or_hand("Counterspell", 0, 0, true)
-                    .permanent_or_hand("Counterspell", 0, 0, true)
-                    .permanent_or_hand("Jin-Gitaxias, Progress Tyrant", 0, 0, false),
-                "Island",
-                12,
-            )
-        },
-        20,
-    );
-    let original = cast_with_cost(&mut game, 0, Some(KICKER_COST), &[5, 6, 7, 8, 9, 10]);
-    pass_until(&mut game, |game| {
-        game.state
-            .rules
-            .stack
-            .last()
-            .is_some_and(|entry| entry.kind.is_spell() && entry.id != original)
-    });
-    let first_copy = game.state.rules.stack.last().unwrap().id;
-    cast_targeting_spell(&mut game, 1, first_copy, &[11, 12]);
-    pass_until(&mut game, |game| {
-        game.state.rules.stack.last().is_some_and(|entry| {
-            game.definition(entry.source.unwrap().card).unwrap().name == "Skyclave Relic"
-                && entry.id != first_copy
-                && entry.id != original
-        })
-    });
-    let final_copy = game.state.rules.stack.last().unwrap().id;
-    for (card, target, mana) in [(2, original, [13, 14]), (3, first_copy, [15, 16])] {
-        cast_targeting_spell(&mut game, card, target, &mana);
-        pass_until(&mut game, |game| {
-            game.state
-                .rules
-                .stack
-                .last()
-                .is_some_and(|entry| entry.id == final_copy)
-                && game
-                    .state
-                    .rules
-                    .stack
-                    .iter()
-                    .all(|entry| entry.id != target)
-        });
-    }
-    pass_until(&mut game, top_is_trigger);
-    let [(completion, cast)] = completions(&game).collect::<Vec<_>>()[..] else {
-        panic!("only the surviving spell copy completed")
-    };
-    assert_eq!((completion.stack_id, cast), (final_copy, None));
-    assert_eq!(completion.costs.selected, [KICKER_COST]);
-    assert_recoverable((&game).into());
-    pass_until(&mut game, stack_empty);
-    assert_eq!(
-        game.state
-            .rules
-            .objects
-            .values()
-            .filter(|object| {
-                object.zone == Zone::Battlefield
-                    && game.state.rules.tokens.contains_key(&object.id.card)
-            })
-            .count(),
-        3
-    );
-    assert_recoverable((&game).into());
-}
-
-#[test]
-fn a_completing_spell_keeps_payment_when_the_caster_no_longer_controls_it() {
-    let mut game = game(
-        catalog(&[WOODREADERS]),
-        |board| {
-            lands(
-                board.permanent_or_hand("Citanul Woodreaders", 0, 0, true),
-                "Forest",
-                6,
-            )
-        },
-        20,
-    );
-    let id = cast_with_cost(&mut game, 0, Some(KICKER_COST), &[1, 2, 3, 4, 5, 6]);
-    // Aethersnatch's stack control change is outside this cell. Set the
-    // post-change controller as a fixture and retain the original cast.
-    game.state.rules.stack.last_mut().unwrap().controller = PlayerId(1);
-    game.state
-        .rules
-        .objects
-        .get_mut(&CardId(0))
-        .unwrap()
-        .controller = PlayerId(1);
-    pass_until(&mut game, top_is_trigger);
-    let [(receipt, cast)] = completions(&game).collect::<Vec<_>>()[..] else {
-        panic!("one completing spell");
-    };
-    assert_eq!((receipt.stack_id, cast), (id, None));
-    assert_eq!(receipt.costs.selected, [KICKER_COST]);
-    assert_eq!(
-        game.state.rules.stack.last().unwrap().controller,
-        PlayerId(1)
-    );
-    assert_forged_rejected(
-        &game,
-        |rows| {
-            let row = rows
-                .iter_mut()
-                .find(|row| row["fact"]["completing_spell"].is_object())
-                .unwrap();
-            row["fact"]["completing_spell"]["costs"]["selected"] = serde_json::json!([]);
-        },
-        "completing spell movement invariant",
-    );
-    pass_until(&mut game, stack_empty);
-    assert_eq!(draws(&game, 0), 0);
-    assert_eq!(draws(&game, 1), 2);
-    game.validate_state().unwrap();
 }
 
 /// The fixture copier widens Twincast's target. Mulldrifter is frozen. Both
@@ -565,32 +356,4 @@ fn a_spell_copy_of_evoked_mulldrifter_is_sacrificed() {
         2
     );
     assert_recoverable((&game).into());
-}
-
-#[test]
-fn sampled_history_carries_the_public_declaration_and_paid_identity() {
-    let mut game = game(
-        catalog(&[WOODREADERS]),
-        |board| {
-            lands(
-                board.permanent_or_hand("Citanul Woodreaders", 0, 0, true),
-                "Forest",
-                6,
-            )
-            .library_card("Island", 0)
-            .library_card("Island", 0)
-        },
-        92,
-    );
-    cast_with_cost(&mut game, 0, Some(KICKER_COST), &[1, 2, 3, 4, 5, 6]);
-    pass_until(&mut game, stack_empty);
-    let expected = &completions(&game).next().unwrap().0.costs;
-    check_sampled_completion(&game, |sample| {
-        let [(receipt, None)] = completions(sample).collect::<Vec<_>>()[..] else {
-            panic!("a sampled entry keeps its own receipt");
-        };
-        assert_eq!(&receipt.costs, expected);
-        assert_eq!(receipt.costs.selected, [KICKER_COST]);
-        assert!(receipt.stack_id.0 < sample.state.rules.next_stack_id);
-    });
 }

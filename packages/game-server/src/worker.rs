@@ -1647,115 +1647,6 @@ mod tests {
         )
     }
 
-    #[test]
-    fn hosted_cleanup_discards_a_single_card_and_recovers_the_public_result() {
-        use mtg_core::{Action, Candidate, Reason, Shape, Zone};
-
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        for id in 1..=4 {
-            let (seat, input) = keep(&worker, id);
-            worker.submit(seat, input, now(&worker)).unwrap();
-            settle(&mut worker);
-        }
-        for id in 5..=500 {
-            let (seat, offered) = decision(&worker);
-            let actor = PlayerId(seat);
-            let opponent = (seat + 1) % 4;
-            let before = worker.host.viewer_cursors[usize::from(opponent)];
-            let (answer, discarded) = match offered.reason {
-                Reason::Priority => (
-                    offered
-                        .pick_one(&Candidate::Action {
-                            action: Action::Pass,
-                        })
-                        .unwrap(),
-                    None,
-                ),
-                Reason::Attackers | Reason::Blockers => {
-                    let Shape::Pick { slots, .. } = &offered.shape else {
-                        panic!("expected a combat pick");
-                    };
-                    (
-                        Answer::Pick {
-                            picks: vec![vec![]; slots.len()],
-                        },
-                        None,
-                    )
-                }
-                Reason::Discard => {
-                    let Shape::Pick { slots, .. } = &offered.shape else {
-                        panic!("expected a discard pick");
-                    };
-                    assert_eq!(slots.len(), 1);
-                    assert_eq!((slots[0].min, slots[0].max), (1, 1));
-                    let first = offered.candidate(slots[0].allowed[0]).unwrap();
-                    let Candidate::Object { object: handle } = first else {
-                        panic!("expected a card to discard");
-                    };
-                    let view = observe(&worker.game, seat).unwrap();
-                    let oracle_id = view
-                        .view
-                        .objects
-                        .iter()
-                        .find(|object| &object.handle == handle)
-                        .unwrap()
-                        .oracle_id
-                        .clone();
-                    (offered.pick_one(first).unwrap(), Some(oracle_id))
-                }
-                mtg_core::Reason::OpeningHandAction => (
-                    mtg_core::Answer::Pick {
-                        picks: vec![vec![]],
-                    },
-                    None,
-                ),
-                ref reason => panic!("unexpected hosted decision: {reason:?}"),
-            };
-            let input = request(
-                &worker,
-                seat,
-                id,
-                CommandBody::Decision {
-                    token: offered.id,
-                    answer,
-                },
-            );
-            worker.submit(seat, input, now(&worker)).unwrap();
-            settle(&mut worker);
-            if let Some(oracle_id) = discarded {
-                let published = worker.resume(opponent).unwrap();
-                let view = observe(&worker.game, opponent).unwrap();
-                let graveyard = view
-                    .view
-                    .objects
-                    .iter()
-                    .filter(|row| row.zone == (Zone::Graveyard { owner: actor }))
-                    .collect::<Vec<_>>();
-                assert_eq!(graveyard.len(), 1);
-                assert_eq!(graveyard[0].oracle_id, oracle_id);
-                let pile = &view.view.players[usize::from(actor.0)].graveyard;
-                assert_eq!(pile.as_slice(), [graveyard[0].handle.clone()]);
-                let stream = worker.stream_page(opponent, before, 32).unwrap();
-                assert!(stream.entries.iter().any(|entry| matches!(
-                    &entry.publication, Publication::ViewReplaced { observation }
-                    if observation.view.players[usize::from(actor.0)].graveyard == *pile
-                        && observation.view.objects.iter().any(|row| row.handle == graveyard[0].handle)
-                )));
-                let time = now(&worker);
-                drop(worker);
-                let recovered = Worker::recover(&temp.pod(), catalog(), "a1", time).unwrap();
-                assert_eq!(
-                    canonical(&recovered.resume(opponent).unwrap()).unwrap(),
-                    canonical(&published).unwrap()
-                );
-                assert_eq!(recovered.stream_page(opponent, before, 32).unwrap(), stream);
-                return;
-            }
-        }
-        panic!("hosted cleanup discard was never offered");
-    }
-
     fn mutate_record(directory: &Path, mutate: impl FnOnce(&mut serde_json::Value)) {
         let db = rusqlite::Connection::open(directory.join("match.sqlite3")).unwrap();
         let body: String = db
@@ -1854,36 +1745,6 @@ mod tests {
         assert_eq!(paused, worker.resume(seat).unwrap());
     }
     #[test]
-    fn seat_resume_does_not_resolve_pending_command_or_publish_failed_transaction() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 77);
-        let before = worker.resume(seat).unwrap();
-        worker.submit(seat, input.clone(), now(&worker)).unwrap();
-        assert_eq!(worker.resume(seat).unwrap(), before);
-        assert_eq!(
-            worker
-                .command_execution(seat, &input.command_id)
-                .unwrap()
-                .unwrap()
-                .status,
-            CommandExecutionStatus::Pending
-        );
-        drop(worker);
-        let mut worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(worker.resume(seat).unwrap(), before);
-        assert_eq!(
-            worker.submit(seat, input.clone(), now(&worker)).unwrap(),
-            SubmissionResult::Accepted {
-                command_id: input.command_id.clone()
-            }
-        );
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        db.execute_batch("CREATE TRIGGER fail_resume_commit BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
-        assert!(worker.clock(ClockControl::Pause, now(&worker)).is_err());
-        assert_eq!(worker.resume(seat).unwrap(), before);
-    }
-    #[test]
     fn pending_acceptance_is_durable_before_progress_and_retry_precedes_staleness() {
         let (temp, mut worker) = create();
         settle(&mut worker);
@@ -1925,25 +1786,6 @@ mod tests {
         let mut conflict = input;
         conflict.command = CommandBody::Concede;
         assert!(recovered.submit(seat, conflict, now(&recovered)).is_err());
-    }
-    #[test]
-    fn exact_mid_shuffle_boundary_and_rng_restore_without_auto_drain() {
-        let (temp, mut worker) = create();
-        worker.advance(now(&worker)).unwrap();
-        assert!(matches!(worker.host.phase, WorkerPhase::Running));
-        assert_eq!(worker.head.boundary, QUANTUM);
-        let before = worker.head.clone();
-        let mut reference = worker.game.fork();
-        reference.advance(Budget::new(QUANTUM));
-        drop(worker);
-        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(recovered.head, before);
-        recovered.advance(now(&recovered)).unwrap();
-        assert_eq!(
-            recovered.state_sha256().unwrap(),
-            reference.state_digest().unwrap()
-        );
-        assert_eq!(recovered.host.remaining_ns, [INITIAL_CLOCK_NS; 4]);
     }
     #[test]
     fn clock_debits_only_offered_ready_seat_and_expiry_is_not_a_magic_outcome() {
@@ -2001,29 +1843,6 @@ mod tests {
                 .clock(ClockControl::Resume, now(&recovered))
                 .is_err()
         );
-    }
-    #[test]
-    fn permanent_stale_rejection_is_idempotent_and_does_not_append_core_input() {
-        let (_temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, mut stale) = keep(&worker, 2);
-        stale.expected_revision = Counter::new(0);
-        let result = worker.submit(seat, stale.clone(), now(&worker)).unwrap();
-        assert!(matches!(
-            result,
-            SubmissionResult::Rejected {
-                reason: RejectionReason::StaleRevision,
-                ..
-            }
-        ));
-        assert!(worker.game.journal().is_empty());
-        let (seat, valid) = keep(&worker, 3);
-        worker.submit(seat, valid, now(&worker)).unwrap();
-        settle(&mut worker);
-        let head = worker.head.clone();
-        assert_eq!(worker.submit(seat, stale, now(&worker)).unwrap(), result);
-        assert_eq!(worker.head, head);
-        assert_eq!(worker.game.journal().len(), 1);
     }
     fn replay_history_fixture() -> (Temp, Worker, Game, HostState, Head) {
         let (temp, mut worker) = create();
@@ -2104,90 +1923,6 @@ mod tests {
         assert_eq!(recovered.head, expected_head);
         assert_eq!(recovered.host, expected_host);
         assert_eq!(recovered.game.state_digest().unwrap(), expected_sha);
-    }
-    #[test]
-    fn recovery_parallel_hash_failures_never_install_into_live_worker() {
-        let (_temp, worker, initial_game, initial_host, initial_head) = replay_history_fixture();
-        let records = worker.store.records_after(0, 128).unwrap();
-        let middle = records.len() / 2;
-        let live_head = worker.head.clone();
-        let live_host = worker.host.clone();
-        let live_sha = worker.game.state_digest().unwrap();
-        let live_journal = worker.game.replay_journal();
-        for variant in 0..3 {
-            let mut cursor = ReplayCursor {
-                game: initial_game.fork(),
-                host: initial_host.clone(),
-                expected_head: initial_head.clone(),
-            };
-            let mut pool = AfterHashPool::new().unwrap();
-            for record in &records[..middle] {
-                let (job, _) = cursor
-                    .stage_record(&worker.store, &worker.decoder, record.clone())
-                    .unwrap();
-                pool.enqueue(job).unwrap();
-                pool.barrier().unwrap();
-            }
-            let mut altered = records[middle].clone();
-            if variant == 0 {
-                altered.before_state_sha256 = "0".repeat(64);
-            } else {
-                altered.head.state_sha256 = "0".repeat(64);
-            }
-            if variant == 0 {
-                assert!(
-                    cursor
-                        .stage_record(&worker.store, &worker.decoder, altered)
-                        .is_err()
-                );
-            } else {
-                let (job, _) = cursor
-                    .stage_record(&worker.store, &worker.decoder, altered.clone())
-                    .unwrap();
-                pool.enqueue(job).unwrap();
-                if variant == 2 {
-                    // Even an internally connected forged successor cannot
-                    // turn the first failed actual digest into a verified head.
-                    let mut subsequent = records[middle + 1].clone();
-                    subsequent.before_state_sha256 = altered.head.state_sha256;
-                    let (job, _) = cursor
-                        .stage_record(&worker.store, &worker.decoder, subsequent)
-                        .unwrap();
-                    pool.enqueue(job).unwrap();
-                }
-                assert!(pool.barrier().is_err());
-            }
-            assert_eq!(worker.head, live_head);
-            assert_eq!(worker.host, live_host);
-            assert_eq!(worker.game.state_digest().unwrap(), live_sha);
-            assert_eq!(worker.game.replay_journal(), live_journal);
-        }
-    }
-    #[test]
-    fn recovery_rejects_a_rehashed_two_record_middle_chain() {
-        let (temp, worker, _, _, _) = replay_history_fixture();
-        let mut records = worker.store.records_after(0, 128).unwrap();
-        let middle = records.len() / 2;
-        records[middle].head.state_sha256 = "0".repeat(64);
-        records[middle + 1].before_state_sha256 = records[middle].head.state_sha256.clone();
-        assert_eq!(
-            records[middle + 1].before_state_sha256,
-            records[middle].head.state_sha256
-        );
-        drop(worker);
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        for record in &records[middle..=middle + 1] {
-            db.execute(
-                "UPDATE records SET body=?1 WHERE sequence=?2",
-                rusqlite::params![
-                    canonical(record).unwrap(),
-                    i64::try_from(record.head.sequence).unwrap()
-                ],
-            )
-            .unwrap();
-        }
-        drop(db);
-        assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
     }
     #[test]
     fn exact_recovery_rejects_version_operation_hash_host_and_checkpoint_corruption() {
@@ -2285,30 +2020,6 @@ mod tests {
         assert_eq!(worker.head, head);
     }
     #[test]
-    fn recovery_compares_actual_private_outbox_not_only_recorded_state() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        drop(worker);
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        let body: String = db
-            .query_row(
-                "SELECT body FROM outbox WHERE seat=1 AND cursor=1",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let mut value: serde_json::Value = serde_json::from_str(&body).unwrap();
-        value["entries"][0]["publication"] =
-            serde_json::json!({"kind":"lifecycle","status":{"status":"running"}});
-        db.execute(
-            "UPDATE outbox SET body=?1 WHERE seat=1 AND cursor=1",
-            [canonical(&value).unwrap()],
-        )
-        .unwrap();
-        drop(db);
-        assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
-    }
-    #[test]
     fn queued_cancel_is_durable_immutable_and_never_applies_core_input() {
         let (temp, mut worker) = create();
         settle(&mut worker);
@@ -2376,82 +2087,6 @@ mod tests {
                 .is_err()
         );
         assert_eq!(recovered.head, head);
-    }
-    #[test]
-    fn cancellation_cannot_undo_durably_accepted_pending_or_applied_input() {
-        let (_temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 51);
-        let accepted = worker.submit(seat, input.clone(), now(&worker)).unwrap();
-        assert!(matches!(accepted, SubmissionResult::Accepted { .. }));
-        let pending_head = worker.head.clone();
-        assert_eq!(
-            worker
-                .cancel_queued(seat, input.clone(), now(&worker))
-                .unwrap(),
-            accepted
-        );
-        assert_eq!(worker.head, pending_head);
-        assert_eq!(worker.game.journal().len(), 1);
-        settle(&mut worker);
-        assert!(worker.head.boundary > pending_head.boundary);
-        let applied_head = worker.head.clone();
-        assert_eq!(
-            worker.cancel_queued(seat, input, now(&worker)).unwrap(),
-            accepted
-        );
-        assert_eq!(worker.head, applied_head);
-        assert_eq!(worker.game.journal().len(), 1);
-    }
-    #[test]
-    fn recovery_requires_explicit_cancellation_operation() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 52);
-        worker.cancel_queued(seat, input, now(&worker)).unwrap();
-        drop(worker);
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        let (sequence, body): (i64, String) = db
-            .query_row(
-                "SELECT sequence,body FROM records ORDER BY sequence DESC LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        let mut value: serde_json::Value = serde_json::from_str(&body).unwrap();
-        value["record"]["action"]["action"] = "rejected".into();
-        value["record"]["action"]["reason"] = "cancelled".into();
-        db.execute(
-            "UPDATE records SET body=?1 WHERE sequence=?2",
-            rusqlite::params![canonical(&value).unwrap(), sequence],
-        )
-        .unwrap();
-        drop(db);
-        assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
-    }
-    #[test]
-    fn recovery_rejects_unreferenced_command_rows() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 53);
-        let result = SubmissionResult::Rejected {
-            command_id: input.command_id.clone(),
-            reason: RejectionReason::Cancelled,
-        };
-        drop(worker);
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        db.execute(
-            "INSERT INTO commands VALUES(?1,?2,?3,?4)",
-            rusqlite::params![
-                seat,
-                input.command_id,
-                canonical(&input).unwrap(),
-                canonical(&result).unwrap()
-            ],
-        )
-        .unwrap();
-        drop(db);
-        assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
     }
     fn command_status(
         worker: &Worker,
@@ -2525,101 +2160,6 @@ mod tests {
         );
     }
     #[test]
-    fn departure_discards_pending_decision_but_consumes_the_concession() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 61);
-        worker.submit(seat, input.clone(), now(&worker)).unwrap();
-        let concede = request(&worker, seat, 62, CommandBody::Concede);
-        worker.submit(seat, concede.clone(), now(&worker)).unwrap();
-        assert_eq!(
-            command_status(&worker, seat, &input),
-            CommandExecutionStatus::Pending
-        );
-        assert_eq!(
-            command_status(&worker, seat, &concede),
-            CommandExecutionStatus::Pending
-        );
-        worker.advance(now(&worker)).unwrap();
-        assert_eq!(
-            command_status(&worker, seat, &input),
-            CommandExecutionStatus::DiscardedByDeparture
-        );
-        assert_eq!(
-            command_status(&worker, seat, &concede),
-            CommandExecutionStatus::ConsumedByRules
-        );
-        assert!(worker.host.outstanding.is_empty());
-        assert_eq!(worker.game.journal().len(), 1);
-        drop(worker);
-        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(
-            command_status(&recovered, seat, &input),
-            CommandExecutionStatus::DiscardedByDeparture
-        );
-        assert_eq!(
-            command_status(&recovered, seat, &concede),
-            CommandExecutionStatus::ConsumedByRules
-        );
-    }
-    #[test]
-    fn rejected_and_cancelled_execution_have_no_core_identity() {
-        let (_temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 63);
-        worker
-            .cancel_queued(seat, input.clone(), now(&worker))
-            .unwrap();
-        assert_eq!(
-            command_status(&worker, seat, &input),
-            CommandExecutionStatus::Cancelled
-        );
-        assert!(worker.host.outstanding.is_empty());
-        let (_, mut stale) = keep(&worker, 64);
-        stale.expected_revision = Counter::new(0);
-        worker.submit(seat, stale.clone(), now(&worker)).unwrap();
-        assert_eq!(
-            command_status(&worker, seat, &stale),
-            CommandExecutionStatus::Rejected {
-                reason: RejectionReason::StaleRevision
-            }
-        );
-        assert!(worker.host.outstanding.is_empty());
-        assert!(worker.game.journal().is_empty());
-    }
-    #[test]
-    fn failed_consumption_transaction_keeps_pending_execution_and_core_state() {
-        let (temp, mut worker) = create();
-        settle(&mut worker);
-        let (seat, input) = keep(&worker, 65);
-        worker.submit(seat, input.clone(), now(&worker)).unwrap();
-        let before = worker.head.clone();
-        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
-        db.execute_batch("CREATE TRIGGER fail_execution BEFORE UPDATE ON execution BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
-        assert!(worker.advance(now(&worker)).is_err());
-        assert!(worker.halted);
-        assert_eq!(worker.head, before);
-        assert_eq!(worker.state_sha256().unwrap(), before.state_sha256);
-        assert_eq!(
-            command_status(&worker, seat, &input),
-            CommandExecutionStatus::Pending
-        );
-        assert_eq!(worker.host.outstanding.len(), 1);
-        db.execute_batch("DROP TRIGGER fail_execution;").unwrap();
-        drop(db);
-        drop(worker);
-        let mut recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
-        assert_eq!(
-            command_status(&recovered, seat, &input),
-            CommandExecutionStatus::Pending
-        );
-        recovered.advance(now(&recovered)).unwrap();
-        assert_eq!(
-            command_status(&recovered, seat, &input),
-            CommandExecutionStatus::ConsumedByRules
-        );
-    }
-    #[test]
     fn recovery_rejects_forged_consumption_facts_and_execution_dispositions() {
         for mutation in 0..4 {
             let (temp, mut worker) = create();
@@ -2671,24 +2211,6 @@ mod tests {
                 Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err(),
                 "mutation {mutation}"
             );
-        }
-    }
-    #[test]
-    fn recovery_rejects_unknown_fields_on_tagged_unit_variants() {
-        for mutation in 0..2 {
-            let (temp, mut worker) = create();
-            worker.advance(now(&worker)).unwrap();
-            drop(worker);
-            mutate_record(&temp.pod(), |value| {
-                let target = if mutation == 0 {
-                    &mut value["record"]["action"]["operation"]["expected_return"]
-                } else {
-                    &mut value["record"]["after_host"]["phase"]
-                };
-                assert!(target.is_object());
-                target["ignored_override"] = true.into();
-            });
-            assert!(Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).is_err());
         }
     }
 

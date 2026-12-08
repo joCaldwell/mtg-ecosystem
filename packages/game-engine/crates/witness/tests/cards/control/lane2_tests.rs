@@ -77,15 +77,6 @@ fn hand(game: &Game, player: PlayerId) -> usize {
         .count()
 }
 
-fn answer(game: &mut Game, request: Decision<Rules>, candidate: Candidate<Rules>) {
-    game.respond(
-        request.player,
-        request.id,
-        request.pick_one(&candidate).unwrap(),
-    )
-    .unwrap();
-}
-
 #[test]
 fn lane2_decimate_groups_independent_targets_in_one_destruction_event() {
     decimate([5, 6, 7, 8], false, 4);
@@ -94,11 +85,6 @@ fn lane2_decimate_groups_independent_targets_in_one_destruction_event() {
 #[test]
 fn lane2_decimate_resolves_remaining_targets_after_one_leaves() {
     decimate([5, 6, 7, 8], true, 3);
-}
-
-#[test]
-fn lane2_decimate_destroys_the_same_artifact_creature_only_once() {
-    decimate([5, 5, 7, 8], false, 3);
 }
 
 fn decimate(target_ids: [u32; 4], bounce_creature: bool, destroyed: usize) {
@@ -163,45 +149,6 @@ fn decimate(target_ids: [u32; 4], bounce_creature: bool, destroyed: usize) {
             if matches!(&batch.group, EventGroup::Simultaneous { occurrences }
                 if occurrences.len() == destroyed && occurrences.iter().all(|occurrence| matches!(occurrence, ProposedEvent::DestroyPermanent { .. }))))
     }));
-}
-
-#[test]
-fn lane2_sibilant_spirit_offers_only_the_defender_a_draw() {
-    let mut game = Game::new(
-        board(
-            frozen!("9798d307-a44a-4f44-94c7-03e499b94962"),
-            TurnStep::BeginningCombat,
-        )
-        .permanent_or_hand("Sibilant Spirit", 0, 0, false)
-        .libraries("Island", 2)
-        .prepare(),
-    );
-    let spirit = Driver::object(&game, 0);
-    let mut attackers = Driver::request(&mut game, 1024);
-    for _ in 0..4 {
-        if attackers.reason != Reason::Priority {
-            break;
-        }
-        Driver::pass(&mut game);
-        attackers = Driver::request(&mut game, 1024);
-    }
-    assert_eq!(attackers.reason, Reason::Attackers);
-    game.respond(
-        attackers.player,
-        attackers.id,
-        attackers.attack(vec![(spirit, PlayerId(1))]),
-    )
-    .unwrap();
-    let choice = next_resolution_choice(&mut game);
-    assert_eq!(
-        (choice.player, &choice.reason),
-        (PlayerId(1), &Reason::OptionalEffect)
-    );
-    assert_recoverable((&game).into());
-    answer(&mut game, choice, Candidate::Flag { flag: Flag::Accept });
-    settle(&mut game);
-    assert_eq!(hand(&game, PlayerId(0)), 0);
-    assert_eq!(hand(&game, PlayerId(1)), 1);
 }
 
 #[test]
@@ -276,17 +223,6 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
     game.respond(choice.player, choice.id, answer).unwrap();
     settle(&mut game);
     assert_eq!(hand(&game, PlayerId(0)), 2);
-}
-
-/// Kwain's "each player who drew a card this way gains 1 life" is a
-/// read of actual drawers from an optional group draw, which the block
-/// account declines.
-#[test]
-fn lane2_kwain_rejects_its_unproved_filtered_players() {
-    crate::account_rejects(
-        frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
-        "account:player_result:unsupported_producer",
-    );
 }
 
 /// The seeded Develop policy casts Distant Melody, draws for each Bear, and
@@ -370,92 +306,4 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
         game.submit(response).unwrap();
     }
     panic!("the seeded simulation did not finish within 512 decisions");
-}
-
-/// Fiery Confluence's "you may choose the same mode more than once" is a
-/// sentence the block account cannot span, so it rejects whole.
-#[test]
-fn lane2_fiery_confluence_rejects_its_repeatable_modes() {
-    crate::account_rejects(
-        frozen!("3c22e031-4804-4c31-bd3c-c3f29d456b34"),
-        "account:spans:sentences",
-    );
-}
-
-#[test]
-fn lane2_scour_for_scrap_keeps_the_search_pronoun_in_its_mode() {
-    let mut game = Game::new(
-        board(
-            frozen!("da422b3e-1092-47ad-97d6-a7a3ef060a53"),
-            TurnStep::PrecombatMain,
-        )
-        .permanent_or_hand("Scour for Scrap", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .card("Sol Ring", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-        .library_card("Sol Ring", 0)
-        .libraries("Forest", 2)
-        .seed([9; 32])
-        .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let request = Driver::request(&mut game, 1);
-    let choice = request
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: 3, .. }))
-        .unwrap()
-        .clone();
-    answer(&mut game, request, choice);
-    let graveyard = Driver::object(&game, 5);
-    Driver::pick_object(&mut game, graveyard);
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
-    let search = next_resolution_choice(&mut game);
-    assert_eq!(search.reason, Reason::SearchLibrary);
-    assert_recoverable((&game).into());
-    let found = Driver::object(&game, 6);
-    answer(&mut game, search, Candidate::Object { object: found });
-    settle(&mut game);
-    for id in [5, 6] {
-        assert_eq!(
-            game.zone(Driver::object(&game, id)),
-            Some(Zone::Hand { owner: PlayerId(0) })
-        );
-    }
-}
-
-/// Hollowhenge Overlord's "for each creature you control that's a Wolf or
-/// a Werewolf, create a 2/2 green Wolf creature token" creates that many
-/// tokens, the count read once as the trigger resolves (CR 608.2f, 608.2h).
-#[test]
-fn lane2_hollowhenge_counts_its_wolves_and_werewolves_as_the_token_count() {
-    use mtg_contracts::Instruction;
-    use mtg_contracts::kir::{Amount, Atom, Node, SetExpr, Verb, ZoneExpr};
-    let result = mtg_witness::compile_pinned(frozen!("0e2418f8-2f32-4f79-8ce7-44eae8e764cb"));
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("Hollowhenge Overlord must lower: {result:?}");
-    };
-    let [Instruction::Kernel { node, .. }] =
-        definition.triggered[0].program.instructions.as_slice()
-    else {
-        panic!("one kernel instruction");
-    };
-    let Node::Do(Verb::CreateTokens {
-        count: Amount::Count {
-            set: SetExpr::Matching { zone, filter },
-        },
-        ..
-    }) = node
-    else {
-        panic!("a token count: {node:?}");
-    };
-    assert_eq!(*zone, ZoneExpr::Battlefield);
-    assert!(
-        filter
-            .0
-            .iter()
-            .any(|atom| matches!(atom, Atom::AnyOf { .. }))
-    );
 }

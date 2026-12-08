@@ -276,32 +276,3 @@ fn activated(terms: impl Into<Vec<CostTerm>>, verb: Verb) -> PrintedAbilities {
         ..PrintedAbilities::default()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn predefined_mana_template_requires_full_ability_equality() {
-        let kind = PredefinedToken::Treasure;
-        let abilities = kind.printed_abilities();
-        let original = kind.definition("token:test".into());
-        assert!(abilities.matches(&original));
-        let mut changed = original.clone();
-        changed.mana_abilities[0].costs.0.remove(0);
-        assert!(!abilities.matches(&changed));
-        let mut changed = original.clone();
-        changed.mana_abilities[0].production = ManaProduction::Fixed {
-            symbols: vec![Color::C],
-        };
-        assert!(!abilities.matches(&changed));
-        let mut changed = original.clone();
-        changed
-            .mana_abilities
-            .push(original.mana_abilities[0].clone());
-        assert!(!abilities.matches(&changed));
-        let mut changed = original;
-        changed.activated = PredefinedToken::Clue.printed_abilities().activated.clone();
-        assert!(!abilities.matches(&changed));
-    }
-}

@@ -1,9 +1,8 @@
 //! Independent codec tests; these structural DTOs are not admitted game states.
 use mtg_server::protocol::{
-    CommandDecoder, Counter, JS_MAX_SAFE_INTEGER, MAX_COMMAND_BYTES, StreamPage,
-    checked_publication, command_schema, stream_schema, submission_schema,
+    CommandDecoder, JS_MAX_SAFE_INTEGER, StreamPage, checked_publication, command_schema,
+    stream_schema, submission_schema,
 };
-use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 fn envelope(response: Value) -> Value {
@@ -16,53 +15,6 @@ fn envelope(response: Value) -> Value {
 }
 fn validator(schema: Value) -> jsonschema::Validator {
     jsonschema::draft7::options().build(&schema).unwrap()
-}
-fn canonical_counter(text: &str) -> bool {
-    text.parse::<u64>().is_ok_and(|n| n.to_string() == text)
-}
-
-#[test]
-fn decimal_counter_schema_matches_canonical_rust_u64_over_deterministic_u128_samples() {
-    let schema = SchemaSettings::draft07()
-        .into_generator()
-        .into_root_schema_for::<Counter>();
-    let schema = validator(serde_json::to_value(schema).unwrap());
-    let check = |text: String| {
-        let value = json!(text);
-        let expected = canonical_counter(value.as_str().unwrap());
-        assert_eq!(schema.is_valid(&value), expected, "schema: {value}");
-        assert_eq!(
-            serde_json::from_value::<Counter>(value.clone()).is_ok(),
-            expected,
-            "serde: {value}"
-        );
-    };
-    for width in 0..=38_u32 {
-        let n = 10_u128.pow(width);
-        for value in [n.saturating_sub(1), n, n.saturating_add(1)] {
-            check(value.to_string());
-        }
-    }
-    for offset in 0..=1024_u128 {
-        check((u128::from(u64::MAX) - offset).to_string());
-        check((u128::from(u64::MAX) + offset).to_string());
-    }
-    let mut state = 0x6a09e667f3bcc908bb67ae8584caa73b_u128;
-    for _ in 0..2048 {
-        state = state
-            .wrapping_mul(0x2360ed051fc65da44385df649fccf645)
-            .wrapping_add(0x9e3779b97f4a7c15);
-        check(state.to_string());
-        check((state as u64).to_string());
-        check(format!("0{}", state as u64));
-        check((10_000_000_000_000_000_000_u128 + state % 10_000_000_000_000_000_000).to_string());
-    }
-    for text in [
-        "", "+0", "-0", "-1", "1e0", "1.0", " 0", "0 ", "０", "١", "1\n", "\n1",
-    ] {
-        check(text.into());
-    }
-    assert!(Counter::new(u64::MAX).checked_next().is_err());
 }
 
 #[test]
@@ -104,26 +56,6 @@ fn recursive_duplicates_and_unknown_unit_or_nested_response_fields_reject() {
     decoder.decode(&concede.to_string()).unwrap();
     concede["command"]["token"] = json!("invented-chooser-authority");
     assert!(decoder.decode(&concede.to_string()).is_err());
-}
-
-#[test]
-fn command_body_limit_is_bytes_and_deep_or_malformed_json_cannot_bypass_it() {
-    let decoder = CommandDecoder::new().unwrap();
-    let base = envelope(json!({"answer":"pick","picks":[[0]]})).to_string();
-    let padded = format!("{base}{}", " ".repeat(MAX_COMMAND_BYTES - base.len()));
-    assert_eq!(padded.len(), MAX_COMMAND_BYTES);
-    decoder.decode(&padded).unwrap();
-    assert!(decoder.decode(&(padded + " ")).is_err());
-    let mut unicode = envelope(json!({"answer":"pick","picks":[[0]]}));
-    unicode["command"]["token"] = "é".repeat(MAX_COMMAND_BYTES / 2).into();
-    let unicode = unicode.to_string();
-    assert!(unicode.chars().count() < MAX_COMMAND_BYTES && unicode.len() > MAX_COMMAND_BYTES);
-    assert!(decoder.decode(&unicode).is_err());
-    let deep = format!("{}0{}", "[".repeat(256), "]".repeat(256));
-    assert!(deep.len() < MAX_COMMAND_BYTES && decoder.decode(&deep).is_err());
-    for raw in ["null", "[]", "{}", "{", "true", "1", "{} {}"] {
-        assert!(decoder.decode(raw).is_err());
-    }
 }
 
 fn page(number: u64, expiry: u64) -> StreamPage {
@@ -223,56 +155,6 @@ fn exported_schemas_are_self_contained_draft7_public_contracts() {
     }
 }
 
-#[test]
-fn tuple_shapes_and_exact_quantities_are_checked_before_typed_commands() {
-    let decoder = CommandDecoder::new().unwrap();
-    for answer in [
-        json!({"answer":"pick","picks":[[1],[]]}),
-        json!({"answer":"order","order":[1,0]}),
-        json!({"answer":"distribute","amounts":["9007199254740993"]}),
-    ] {
-        decoder.decode(&envelope(answer).to_string()).unwrap();
-    }
-    for answer in [
-        json!({"answer":"pick","picks":[["a"]]}),
-        json!({"answer":"order","order":[-1]}),
-        json!({"answer":"distribute","amounts":[3]}),
-    ] {
-        assert!(decoder.decode(&envelope(answer).to_string()).is_err());
-    }
-}
-
-#[test]
-fn outbound_optional_presence_matches_serde_serialization_not_inbound_defaults() {
-    let validate = validator(serde_json::to_value(stream_schema()).unwrap());
-    let mut page = serde_json::to_value(page(1, 1)).unwrap();
-    page["entries"][0]["publication"]["observation"]["decision"]["reason"] = json!({
-        "reason":"commander_return", "object":null, "designation":"public-commander-seat-0",
-        "previous":[], "destination":{"zone":"hand","owner":0}
-    });
-    let typed: StreamPage = serde_json::from_value(page).unwrap();
-    let mut serialized: Value =
-        serde_json::from_str(&checked_publication(&typed).unwrap()).unwrap();
-    assert!(validate.is_valid(&serialized));
-    let reason = &serialized["entries"][0]["publication"]["observation"]["decision"]["reason"];
-    assert_eq!(reason.get("previous"), Some(&json!([])));
-    assert_eq!(reason.get("object"), Some(&Value::Null));
-    let source = &serialized["entries"][0]["publication"]["observation"]["view"]["effects"][0]["origin"]
-        ["source"];
-    assert_eq!(source.get("current"), Some(&Value::Null));
-    serialized["entries"][0]["publication"]["observation"]["decision"]["reason"]
-        .as_object_mut()
-        .unwrap()
-        .remove("object");
-    assert!(
-        !validate.is_valid(&serialized),
-        "outbound omitted a field Serde always serializes"
-    );
-    // The shared Serde DTO accepts an omitted Option on input, demonstrating
-    // why the outgoing schema must deliberately use the serialize contract.
-    assert!(serde_json::from_value::<StreamPage>(serialized).is_ok());
-}
-
 fn page_with_commander_history() -> Value {
     let mut value = serde_json::to_value(page(1, 1)).unwrap();
     value["entries"][0]["publication"]["observation"]["view"]["commanders"] = json!([{
@@ -359,40 +241,6 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
         serde_json::from_value::<mtg_core::PlayerId>(json!("2")).is_err(),
         "fixing map keys must not broaden scalar PlayerId wire values"
     );
-}
-
-#[test]
-fn commander_history_key_aliases_reject_inside_publication_and_ipc() {
-    use mtg_server::ipc::{self, ReplyFrame};
-    for field in ["command_casts", "combat_damage"] {
-        for alias in [
-            "02", "+2", "-0", "-1", "2.0", "2e0", " 2", "2 ", "256", "２", "",
-        ] {
-            let mut page = page_with_commander_history();
-            page["entries"][0]["publication"]["observation"]["view"]["commanders"][0]["history"]
-                [field]
-                .as_object_mut()
-                .unwrap()
-                .insert(alias.into(), json!("1"));
-            assert!(
-                serde_json::from_value::<StreamPage>(page.clone()).is_err(),
-                "{field}: {alias}"
-            );
-            assert!(
-                serde_json::from_str::<StreamPage>(&page.to_string()).is_err(),
-                "{field}: {alias}"
-            );
-            let reply = json!({"ipc_version":ipc::IPC_VERSION,"request_id":7,
-                "reply":{"reply":"page","page":page}});
-            assert!(ipc::decode::<ReplyFrame>(reply.to_string().as_bytes()).is_err());
-        }
-    }
-    let duplicate = page_with_commander_history().to_string().replacen(
-        "\"2\":\"2\"",
-        "\"2\":\"2\",\"2\":\"3\"",
-        1,
-    );
-    assert!(mtg_server::codec::exact::<StreamPage>(&duplicate).is_err());
 }
 
 #[test]

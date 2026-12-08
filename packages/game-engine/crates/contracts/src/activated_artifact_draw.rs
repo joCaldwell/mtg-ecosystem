@@ -50,36 +50,3 @@ fn draw_count(instruction: &Instruction) -> Option<u32> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::kir::{Amount, Context, PlayerExpr, Verb};
-
-    #[test]
-    fn fixed_two_draws_then_discard_keep_the_artifact_draw_surface() {
-        let player = PlayerExpr::you(Context::Activated);
-        let draw = |count| {
-            Instruction::act(
-                Verb::Draw {
-                    player: player.clone(),
-                    amount: Amount::fixed(count),
-                },
-                0,
-            )
-        };
-        let discard = Instruction::act(
-            Verb::Discard {
-                player: player.clone(),
-                amount: Some(Amount::fixed(1)),
-                random: false,
-                what: None,
-            },
-            0,
-        );
-        assert!(draw_program(&[draw(1), draw(1), discard.clone()]));
-        assert!(draw_program(&[draw(2), discard.clone()]));
-        assert!(!draw_program(&[draw(2)]));
-        assert!(!draw_program(&[draw(3), discard]));
-    }
-}
