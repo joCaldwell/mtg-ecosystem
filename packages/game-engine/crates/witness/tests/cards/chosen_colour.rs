@@ -24,6 +24,9 @@ const YARGLE_AND_MULTANI: &str = record!("980e1721-3717-4425-95a4-938dbf2ac661")
 /// "{2}, {T}: Target permanent you control becomes the color of your
 /// choice. (This effect lasts indefinitely.)"
 const ALCHORS_TOMB: &str = record!("61473d8e-45f1-4753-918d-04918a466031");
+/// "Enchanted creature has "{2}{U}: Target creature becomes the color of
+/// your choice until end of turn."" and an enters-draw trigger.
+const SISAYS_INGENUITY: &str = record!("3a487f20-6b1d-4be3-b51f-0c8f0a611601");
 /// "Destroy target nonartifact, nonblack creature. It can't be regenerated."
 const TERROR: &str = record!("b81f041d-98db-4408-9472-c483e4a502bc");
 
@@ -41,14 +44,19 @@ const SWAMPS: [u32; 2] = [5, 6];
 const TOMB: u32 = 7;
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (raw, tiers) in [
+    catalog_of(&[
         (TIDAL_VISIONARY, Tiers::EXECUTES),
         (DISTORTING_LENS, Tiers::EXECUTES),
         (YARGLE_AND_MULTANI, Tiers::ALL),
         (TERROR, Tiers::EXECUTES),
         (ALCHORS_TOMB, Tiers::EXECUTES),
-    ] {
+    ])
+}
+
+/// The witness catalog plus `cards`, each lowered at its expected tiers.
+fn catalog_of(cards: &[(&str, Tiers)]) -> Catalog {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for &(raw, tiers) in cards {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("chosen colour witness did not lower: {result:?}")
@@ -348,5 +356,63 @@ fn a_saved_colour_outside_the_choice_is_refused() {
         };
         changes[0] = ResolvedChange::SetColors { colors: forged };
         assert!(forged_game.validate_state().is_err());
+    }
+}
+
+/// CR 113.10a: Sisay's Ingenuity grants the colour ability in quotes to
+/// the creature it enchants. The granted ability names its colour as it
+/// resolves like a printed one (CR 608.2d), and a second activation
+/// replaces the first colour (CR 613.7) with both effects restorable.
+#[test]
+fn a_granted_ability_names_a_colour_twice() {
+    for quantum in [1, u64::MAX] {
+        // Sisay's is the catalog's only colour choice, so state validation
+        // finds its chosen colours inside the granted ability.
+        let mut board = Board::new(
+            catalog_of(&[(SISAYS_INGENUITY, Tiers::EXECUTES)]),
+            "cap54-sisay",
+        )
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Sisay's Ingenuity", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false);
+        for _ in 0..7 {
+            board = board.permanent_or_hand("Island", 0, 0, false);
+        }
+        let mut g = Game::with_trace(
+            board.libraries("Island", 8).seed([54; 32]).prepare(),
+            TraceMode::Detailed,
+        );
+        Driver::request(&mut g, u64::MAX);
+        let bears = object(&g, 1);
+        Driver::cast(&mut g, CardId(0));
+        let d = Driver::request(&mut g, u64::MAX);
+        g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
+        Driver::pay(&mut g, &[2]);
+        settle(&mut g);
+        let [grant] = g.granted_activated_abilities(bears)[..] else {
+            panic!("one granted ability")
+        };
+        for (lands, color) in [([3, 4, 5], Color::U), ([6, 7, 8], Color::R)] {
+            Driver::action(
+                &mut g,
+                Action::ActivateAbility {
+                    object: bears,
+                    ability: ActivatedAbilityIdentity::Granted { grant },
+                },
+            );
+            let d = Driver::request(&mut g, u64::MAX);
+            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+            g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
+            Driver::pay(&mut g, &lands);
+            let d = colour_ask(&mut g, quantum);
+            checked(&g);
+            name(&mut g, &d, color);
+            settle(&mut g);
+            assert_eq!(colors(&g, 1), [color]);
+        }
+        assert_eq!(g.state.rules.effects.len(), 2);
+        next_turn(&mut g);
+        assert_eq!(colors(&g, 1), [Color::G]);
+        assert_restorable(&g);
     }
 }
