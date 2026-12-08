@@ -410,8 +410,9 @@ fn a_variable_target_set_changes_every_legal_member() {
     let p = PlayerId;
     // Spell, its five lands, then Bears (0), Elves (1), Crow (2), Bears (3),
     // and seat 1's Unsummon with an Island.
-    // The last column: a card is drawn.
-    let rows: [(&str, &str, &[u32], Option<u32>, &[u32], bool); 4] = [
+    // Spell, land, targets, Unsummoned, changed, a card is drawn.
+    type Row<'a> = (&'a str, &'a str, &'a [u32], Option<u32>, &'a [u32], bool);
+    let rows: [Row; 4] = [
         ("Sway of Illusion", "Island", &[], None, &[], true),
         (
             "Sway of Illusion",
