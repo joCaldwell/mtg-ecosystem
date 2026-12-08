@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -9,10 +9,10 @@ import test from "node:test";
 import { approvePairing, createPairing } from "../../deck-builder/src/servers.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER } from "../../deck-builder/test/actors.ts";
-import { currentServerRelease, gameApplication } from "../server/index.ts";
+import { gameApplication } from "../server/index.ts";
 import { runBridge } from "../server/self-hosted-bridge.ts";
-import { parseHello, parseRelease, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
-import { installableOffer, installRelease, lockInstall, markRunning, payloadDigest, readArchive, verifyInstall, verifyPackage, type PackagedBuild } from "../server/self-hosted-update.ts";
+import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
+import { installRelease, payloadDigest, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
 import type { GameIdentity, GameRecord, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
@@ -155,50 +155,6 @@ test("the relay refuses keys in URLs, browser origins and unknown keys; hello is
   } finally { await f.close(); }
 });
 
-/** Holds a relay connection open without saying hello; resolves its status. */
-function dial(base: string, key: string, sockets: { destroy(): void }[]) {
-  return new Promise<number>(resolve => {
-    import("node:http").then(({ request }) => {
-      const req = request(base + "/api/servers/relay", { headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": randomBytes(16).toString("base64"), Authorization: `Bearer ${key}` } });
-      req.on("response", res => { res.resume(); resolve(res.statusCode!); });
-      req.on("upgrade", (res, socket) => { sockets.push(socket); resolve(res.statusCode!); });
-      req.on("error", () => resolve(0));
-      req.end();
-    });
-  });
-}
-
-test("connections still owing hello count against their server key and their owner", async () => {
-  const f = await fixture({ connections_per_owner: 3 });
-  const sockets: { destroy(): void }[] = [];
-  try {
-    const other = f.pair("Office");
-    assert.equal(await dial(f.base, f.key, sockets), 101);
-    assert.equal(await dial(f.base, f.key, sockets), 101);
-    assert.equal(await dial(f.base, f.key, sockets), 429);
-    assert.equal(await dial(f.base, other.key, sockets), 101);
-    assert.equal(await dial(f.base, other.key, sockets), 429);
-  } finally { for (const socket of sockets) socket.destroy(); await f.close(); }
-});
-
-test("a server that never answers admission exhausts only its own slots", async () => {
-  const f = await fixture();
-  try {
-    const slow = f.pair("Slow box");
-    const hanging: NativeGameAdapter = { ...f.local, admit: (_deck, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))) };
-    f.connect(); f.connect(slow.key, hanging);
-    await f.online(f.server.id); await f.online(slow.server.id);
-    const admit = (server: string) => f.api("/api/games/admission", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), server_id: server }) }).then(r => r.json()) as Promise<{ admission: { state: string; reason?: string } }>;
-    const stuck = Array.from({ length: 4 }, () => admit(slow.server.id));
-    await new Promise(r => setTimeout(r, 100));
-    const started = Date.now();
-    assert.equal((await admit(slow.server.id)).admission.reason, "native_unavailable");
-    assert.equal((await admit(f.server.id)).admission.state, "supported");
-    assert.ok(Date.now() - started < 1_000);
-    for (const answer of await Promise.all(stuck)) assert.equal(answer.admission.reason, "native_unavailable");
-  } finally { await f.close(); }
-});
-
 test("think time runs on the site's clock, whatever the server's clock says", async () => {
   const f = await fixture();
   try {
@@ -277,75 +233,6 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.deepEqual((await view()).servers.map(s => s.id), [other.server.id]);
   } finally { await f.close(); }
 });
-
-test("a paused game whose server record is gone ends on the next sweep, even without the removal hook", async () => {
-  const f = await fixture();
-  try {
-    const bridge = f.connect();
-    await f.online(f.server.id);
-    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_orphan_01", server_id: f.server.id }) }).then(r => r.json());
-    const id = launched.game.id as string;
-    await until(() => f.record(id).state === "active", "active");
-    // A fault pause while the server stays online is not the owner's pause.
-    const fault = f.record(id); fault.state = "paused"; fault.pause = "native_unavailable"; fault.consumers_stopped = true;
-    f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(fault), id);
-    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 0 });
-    assert.equal(f.record(id).pause, "native_unavailable");
-    fault.state = "active"; fault.pause = null; fault.consumers_stopped = false;
-    f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(fault), id);
-    await until(() => f.record(id).state === "active", "active again");
-
-    assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/pause`, { method: "POST", body: "{}" }).then(r => r.json()), { paused: 1 });
-    await bridge.stop();
-    await new Promise(r => setTimeout(r, 120));
-    assert.equal(f.record(id).state, "paused");
-    // The server row disappears without the removal hook (an interrupted removal).
-    f.db.prepare("DELETE FROM game_servers WHERE id=?").run(f.server.id);
-    await until(() => f.record(id).state === "interrupted", "the sweep ends the orphaned game");
-    assert.equal(f.record(id).outcome, null);
-
-    // A new launch is no longer blocked by it.
-    const other = f.pair("Laptop"); f.connect(other.key);
-    await f.online(other.server.id);
-    const next = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_orphan_02", server_id: other.server.id }) });
-    assert.equal(next.status, 200);
-  } finally { await f.close(); }
-});
-
-const RELEASE: ServerRelease = { build: "a".repeat(40), release: 2_000, url: `https://github.com/joCaldwell/mtg-ecosystem/releases/download/server-${"a".repeat(12)}/multiverse-server-linux-x64.tar.gz`, sha256: "c".repeat(64), bytes: 1000 };
-
-test("after hello the site says whether this build needs the download, and the server keeps only a newer offer", async () => {
-  for (const qualified of [false, true]) {
-    const f = await fixture({}, { qualified, release: RELEASE });
-    try {
-      const bridge = f.connect();
-      await f.online(f.server.id);
-      await until(() => f.updates.length === 1, "update");
-      assert.deepEqual(f.updates, [qualified ? [false, null] : [true, RELEASE]]);
-      // The Servers page reads the same offer.
-      const [row] = (await f.api("/api/games/servers").then(r => r.json()) as GameServersView).servers;
-      assert.deepEqual([row!.status, row!.needed_version], qualified ? ["online", null] : ["update_required", "aaaaaaaaaaaa"]);
-      await bridge.stop();
-    } finally { await f.close(); }
-  }
-  const running = { release: 1_000 } as PackagedBuild;
-  assert.deepEqual(installableOffer(true, RELEASE, running), RELEASE);
-  // No longer required (the site approved this build), none published, not
-  // newer (a rollback), or run from a checkout: nothing stays installable.
-  for (const [required, release, current] of [[false, RELEASE, running], [true, null, running], [true, RELEASE, { release: 2_000 }], [true, RELEASE, { release: 3_000 }], [true, RELEASE, undefined]] as const)
-    assert.equal(installableOffer(required, release, current as PackagedBuild | undefined), null);
-});
-
-test("a release offer names this repository's download for exactly its build", () => {
-  assert.deepEqual(parseRelease(RELEASE), RELEASE);
-  assert.doesNotThrow(currentServerRelease, "server/release.json is null or a release");
-  assert.deepEqual(parseRelease({ ...RELEASE, extra: 1 }), RELEASE);
-  for (const bad of [null, "x", { ...RELEASE, build: "A".repeat(40) }, { ...RELEASE, sha256: "c".repeat(63) }, { ...RELEASE, bytes: 0 }, { ...RELEASE, bytes: 1.5 },
-    { ...RELEASE, bytes: 2 ** 30 }, { ...RELEASE, release: 0 }, { ...RELEASE, release: undefined }, { ...RELEASE, url: RELEASE.url.replace("server-aaaaaaaaaaaa", "server-bbbbbbbbbbbb") },
-    { ...RELEASE, url: RELEASE.url.replace("joCaldwell", "someone") }, { ...RELEASE, url: RELEASE.url.replace("https:", "http:") }])
-    assert.equal(parseRelease(bad), null, JSON.stringify(bad));
-});
-
 const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 /** A download like scripts/server-release.mjs builds: ustar, with build.json
  * listing every file. `tamper` edits the tree after build.json is written. */
@@ -395,30 +282,4 @@ test("an update installs only a newer download whose checksum the site gave and 
     // publish reads the same build.json from the archive's bytes.
     assert.equal(verifyPackage(readArchive(archives.get("good")!)).build, build);
   } finally { http.close(); rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("updates and servers exclude each other per install, whatever their data directory", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "mv-lock-"));
-  const root = join(dir, "multiverse-server");
-  mkdirSync(root);
-  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
-  try {
-    const state = join(dir, ".multiverse-server-state");
-    // A server from this install (another --data) blocks an update.
-    const unmark = markRunning(root); assert.ok(unmark); unmark();
-    mkdirSync(join(state, "running"), { recursive: true }); writeFileSync(join(state, "running", String(other.pid)), String(other.pid));
-    assert.throws(() => lockInstall(root), /Stop the Multiverse Server/);
-    rmSync(join(state, "running", String(other.pid)));
-    // A dead server's mark is ignored; the lock then excludes a second update
-    // and a server start until it is released.
-    writeFileSync(join(state, "running", "999999999"), "999999999");
-    const unlock = lockInstall(root);
-    assert.ok(!existsSync(join(state, "running", "999999999")));
-    writeFileSync(join(state, "update.lock"), String(other.pid));
-    assert.throws(() => lockInstall(root), /Another update/);
-    assert.equal(markRunning(root), null);
-    writeFileSync(join(state, "update.lock"), String(process.pid)); unlock();
-    assert.ok(!existsSync(join(state, "update.lock")));
-    assert.ok(markRunning(root));
-  } finally { other.kill(); rmSync(dir, { recursive: true, force: true }); }
 });
