@@ -35,6 +35,9 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Target { slot },
             } => match self.domain(*slot)? {
+                // CR 109.5, 701.8: "you control" narrows only which
+                // permanent is announced; destroying it is the same event.
+                TargetDomain::ControlledBattlefieldPermanent => Ok(Tiers::EXECUTES),
                 TargetDomain::BattlefieldPermanent => Ok(
                     if self.unqualified_creature_target(*slot)? && !regeneration_forbidden {
                         Tiers::HOSTING
