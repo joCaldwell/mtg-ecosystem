@@ -474,8 +474,10 @@ fn stable_production(
             // object state a tap changes; each life payment it forbids is
             // already unoffered. A resolved activation ban is fixed to one
             // incarnation and published on it (`activation_ban`). A spell
-            // grant reads each spell as it is cast, not a tapped object.
+            // grant reads each spell as it is cast, not a tapped object. An
+            // untap skip is read only at the untap step (CR 502.3).
             VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::UntapSkip { .. }
             | VisibleEffect::SpellRule { .. }
             | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
@@ -617,6 +619,7 @@ fn static_interference(
             | StaticRule::Block { .. }
             | StaticRule::AttackRestriction { .. }
             | StaticRule::AttackCost { .. }
+            | StaticRule::DeclarationLimit { .. }
             | StaticRule::PreventDamage { .. }
             | StaticRule::RedirectDamage { .. }
             | StaticRule::ModifyDamage { .. }

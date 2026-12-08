@@ -817,10 +817,19 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
     let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
         matches!(r, StaticRule::UntapStep { .. })
     })?;
+    // CR 502.3, 611.2a: a resolved skip names the incarnation it bound.
+    let skipped = |object: ObjectId| {
+        txn.state.rules.effects.iter().any(|effect| {
+            matches!(effect.kind, ResolvedEffectKind::UntapSkip { target, .. } if target == object)
+        })
+    };
     let mut set = Vec::new();
     // CR 502.3: a Skip names the controller's own untap step, and every
     // permanent here is the active player's.
     'base: for object in tapped().filter(|o| o.controller == active) {
+        if skipped(object.id) {
+            continue;
+        }
         for (source, rule) in &rules {
             if let StaticRule::UntapStep {
                 step: UntapStepRule::Skip { affects },

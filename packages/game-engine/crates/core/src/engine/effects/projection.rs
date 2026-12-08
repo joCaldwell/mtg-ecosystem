@@ -419,6 +419,13 @@ fn project_effect<
                 duration,
             }
         }
+        ResolvedEffectKind::UntapSkip { target, next } => VisibleEffect::UntapSkip {
+            handle,
+            origin,
+            target: target_view(*target)?,
+            next: *next,
+            duration,
+        },
 
         ResolvedEffectKind::PreventDamage {
             kind,

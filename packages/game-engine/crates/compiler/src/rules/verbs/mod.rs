@@ -1466,6 +1466,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["duration", "scope", "modifiers"])?;
             install::modify_spells_cast(cx, e)
         }
+        E::UntapStepSuppression(e) => {
+            reads_only(s, &["what", "step", "duration"])?;
+            install::untap_skip(cx, e)
+        }
         E::Choice(e) => {
             reads_only(s, &["who", "options"])?;
             instruction_choice(cx, e)
@@ -1778,7 +1782,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
         | E::RemoveFromCombat(_)
-        | E::UntapStepSuppression(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::DoubleCounters(_)

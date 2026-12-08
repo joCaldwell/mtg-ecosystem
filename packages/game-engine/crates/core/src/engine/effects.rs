@@ -215,6 +215,13 @@ pub enum ResolvedEffectKind {
         target: ObjectId,
         abilities: mtg_contracts::kir::ActivationBan,
     },
+    /// CR 502.3, 400.7: this captured incarnation doesn't untap during its
+    /// controller's untap step (`Verb::InstallRule`). A `next` rule is spent
+    /// as that step's untap commits; either ends as the permanent leaves.
+    UntapSkip {
+        target: ObjectId,
+        next: bool,
+    },
     /// CR 113.10, 611.2a, 611.2f, 601.2i: a rule over the spells `caster`
     /// casts from `from` while the effect lasts (`Verb::InstallRule`). A
     /// `next` rule is spent by the first matching spell put on the stack

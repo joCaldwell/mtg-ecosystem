@@ -574,7 +574,8 @@ impl Walk<'_, '_> {
     /// CR 701.35a); no resolving producer forbids only nonmana abilities.
     /// An installed spell grant names one caster, read as it is installed,
     /// and neither a spell filter nor an ordinal: the turn's casts before it
-    /// was installed are not its to count.
+    /// was installed are not its to count. An untap skip names one
+    /// battlefield permanent.
     pub(super) fn audit_installed_rule(
         &self,
         rule: &InstallableRule,
@@ -608,6 +609,23 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
+            // CR 400.7, 502.3: one announced permanent, or the battlefield
+            // object its trigger event names.
+            InstallableRule::UntapSkip {
+                affects: Ref::Target { slot },
+                ..
+            } if self.permanent_target(*slot)? => Ok(()),
+            InstallableRule::UntapSkip {
+                affects: Ref::EventObject { role },
+                ..
+            } if self
+                .env
+                .event
+                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
+            InstallableRule::UntapSkip { .. } => unaudited("installed untap skip scope"),
         }
     }
 
