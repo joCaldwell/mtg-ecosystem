@@ -39,7 +39,7 @@ async function host(page: Page, effects = true) {
   const now = view.turn.number;
   view.effects = [
     { effect: 'continuous', handle: 'fx-pump', origin: by(theirs), targets: [{ announced: mine, current: mine }],
-      changes: [{ change: 'power_toughness', power: '2', toughness: '2' }, { change: 'add_keywords', keywords: ['flying'] }],
+      changes: [{ change: 'power_toughness', deltas: [{ power: '2', toughness: '2' }] }, { change: 'add_keywords', keywords: ['flying'] }],
       duration: { duration: 'end_of_turn', turn: now } },
     { effect: 'damage_cant_be_prevented', handle: 'fx-unpreventable', origin: by(theirs), kind: 'all', duration: { duration: 'end_of_turn', turn: now } },
     { effect: 'prevent_damage', handle: 'fx-fog', origin: by(land), kind: 'combat', duration: { duration: 'end_of_combat', turn: now } },

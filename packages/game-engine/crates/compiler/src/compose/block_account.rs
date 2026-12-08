@@ -995,6 +995,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PlayerRule(_)
                 | E::PreventDamage(_)
                 | E::Prohibit(_)
+                | E::MultiplyPt(_)
                 | E::Pump(_)
                 | E::PutCounters(_)
                 | E::Regenerate(_)

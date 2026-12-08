@@ -1395,6 +1395,7 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
         | Amount::History { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
+        | Amount::SignedStatOf { .. }
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
         | Amount::Distinct {

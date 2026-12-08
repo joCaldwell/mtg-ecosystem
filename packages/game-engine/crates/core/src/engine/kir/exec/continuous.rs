@@ -24,16 +24,17 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change};
+use mtg_contracts::kir::{Amount, Change, Stat};
 
 impl RulesTxn {
-    /// A change with nothing to read, as it resolves; `None` when it reads
-    /// an amount or a player.
+    /// A change with nothing to read, as it resolves for `members`
+    /// captured objects; `None` when it reads an amount or a player.
     #[inline]
     pub(in crate::engine) fn fixed_resolved_change(
         change: &Change,
+        members: usize,
     ) -> Result<Option<ResolvedChange>, String> {
-        fixed_resolved_change(change)
+        fixed_resolved_change(change, members)
     }
 
     /// Whether any amount of `change` reads the announced X.
@@ -68,14 +69,19 @@ impl RulesTxn {
     }
 }
 
-fn fixed_resolved_change(change: &Change) -> Result<Option<ResolvedChange>, String> {
+fn fixed_resolved_change(
+    change: &Change,
+    members: usize,
+) -> Result<Option<ResolvedChange>, String> {
     let fixed = |amount: &Amount| amount.as_fixed().cloned();
     Ok(Some(match change {
         Change::PowerToughness { power, toughness } => {
             let (Some(power), Some(toughness)) = (fixed(power), fixed(toughness)) else {
                 return Ok(None);
             };
-            ResolvedChange::PowerToughness { power, toughness }
+            ResolvedChange::PowerToughness {
+                deltas: vec![VisiblePtDelta { power, toughness }; members],
+            }
         }
         Change::SetPowerToughness { power, toughness } => {
             let stat = |amount: &Option<Amount>| match amount {
@@ -227,11 +233,35 @@ fn continuous_kind(
                 ResolvedChange::Controller { player: *player }
             }
             // CR 608.2h, 611.2c: a count or X is read once, as the
-            // effect begins; the delta keeps that value.
-            Change::PowerToughness { power, toughness } => ResolvedChange::PowerToughness {
-                power: txn.continuous_amount(frame, power)?,
-                toughness: txn.continuous_amount(frame, toughness)?,
-            },
+            // effect begins; the delta keeps that value. CR 107.1b,
+            // 701.10b: a member's own stat is read for each member, sign
+            // kept, before any member changes.
+            Change::PowerToughness { power, toughness } => {
+                let shared = |delta: &Amount, axis| -> Result<Option<Quantity>, String> {
+                    if delta.is_recipient_signed_stat(axis) {
+                        return Ok(None);
+                    }
+                    txn.continuous_amount(frame, delta).map(Some)
+                };
+                let power = shared(power, Stat::Power)?;
+                let toughness = shared(toughness, Stat::Toughness)?;
+                let deltas = targets
+                    .iter()
+                    .map(|&member| {
+                        let c = txn.characteristics(member)?;
+                        let own = |shared: &Option<Quantity>, stat: Option<&Quantity>| {
+                            shared
+                                .clone()
+                                .unwrap_or_else(|| stat.cloned().unwrap_or_default())
+                        };
+                        Ok(VisiblePtDelta {
+                            power: own(&power, c.power.as_ref()),
+                            toughness: own(&toughness, c.toughness.as_ref()),
+                        })
+                    })
+                    .collect::<Result<_, String>>()?;
+                ResolvedChange::PowerToughness { deltas }
+            }
             // CR 611.2d: a shared base stat is read once; it can't be
             // negative (CR 107.1b).
             Change::SetPowerToughness { power, toughness } => {
@@ -250,7 +280,7 @@ fn continuous_kind(
                     toughness: stat(toughness)?,
                 }
             }
-            change => RulesTxn::fixed_resolved_change(change)?
+            change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("unexpected continuous change operand")?,
         });
     }
