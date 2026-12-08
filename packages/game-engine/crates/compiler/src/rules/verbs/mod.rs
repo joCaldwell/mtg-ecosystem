@@ -21,6 +21,7 @@ mod draw;
 mod exile;
 mod referent;
 mod retarget;
+pub(crate) use continuous::change_op;
 pub(crate) use exile::exile_until_cast;
 pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
 mod for_each;
@@ -1062,7 +1063,7 @@ pub(crate) fn append_spell_effects(
                                 kir::Node::Do(continuous::effect(
                                     chosen,
                                     vec![kir::Change::Subtypes {
-                                        op: kir::SubtypeOp::Add,
+                                        op: kir::ChangeOp::Add,
                                         family: kir::SubtypeFamily::Creature,
                                         subtypes: vec![subtype.name().into()],
                                     }],

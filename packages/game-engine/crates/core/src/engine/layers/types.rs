@@ -13,7 +13,7 @@
 use super::super::ability_layers::{StaticKey, first_layer};
 use super::super::condition::CondCtx;
 use super::super::*;
-use mtg_contracts::kir::{Change, Cond, Layer, Scope, SubtypeFamily, SubtypeOp, ZoneExpr};
+use mtg_contracts::kir::{Change, ChangeOp, Cond, Layer, Scope, SubtypeFamily, ZoneExpr};
 use std::borrow::Cow;
 
 /// The layer-4 result of one object.
@@ -129,7 +129,7 @@ pub(in crate::engine) fn apply_type_change(
         }
         // CR 205.3d: only a creature can gain a creature type.
         Change::Subtypes {
-            op: SubtypeOp::Add,
+            op: ChangeOp::Add,
             family: SubtypeFamily::Creature,
             subtypes,
         } if facts.has_type(CardKind::Creature) => {
@@ -142,7 +142,7 @@ pub(in crate::engine) fn apply_type_change(
         // CR 205.1b, 205.3d, 305.6: a land gains land types in addition to
         // its others and keeps its abilities (unlike CR 305.7).
         Change::Subtypes {
-            op: SubtypeOp::Add,
+            op: ChangeOp::Add,
             family: SubtypeFamily::Land,
             subtypes,
         } if facts.has_type(CardKind::Land) => {
@@ -168,7 +168,7 @@ pub(in crate::engine) fn apply_type_change(
         }
         // CR 205.1a, 205.3d: only a creature can have a creature type.
         Change::Subtypes {
-            op: SubtypeOp::Set,
+            op: ChangeOp::Set,
             family: SubtypeFamily::Creature,
             subtypes,
         } if facts.has_type(CardKind::Creature) => {
@@ -179,7 +179,7 @@ pub(in crate::engine) fn apply_type_change(
             facts.subtypes.extend(subtypes.iter().cloned());
         }
         Change::Subtypes {
-            op: SubtypeOp::Set,
+            op: ChangeOp::Set,
             family: SubtypeFamily::Land,
             subtypes,
         } if facts.has_type(CardKind::Land) => {
@@ -796,12 +796,12 @@ mod tests {
             front_face_mana_value: None,
         };
         let mountain = Change::Subtypes {
-            op: SubtypeOp::Set,
+            op: ChangeOp::Set,
             family: SubtypeFamily::Land,
             subtypes: vec!["Mountain".into()],
         };
         let elk = Change::Subtypes {
-            op: SubtypeOp::Set,
+            op: ChangeOp::Set,
             family: SubtypeFamily::Creature,
             subtypes: vec!["Elk".into()],
         };
