@@ -58,7 +58,9 @@ fn combat_prohibition_kinds(
                 .collect());
         }
         Scope::Creatures {} => return Ok(vec![kind(Scope::Creatures {})]),
-        Scope::CreaturesWithoutFlying {} => return Ok(vec![kind(Scope::CreaturesWithoutFlying {})]),
+        Scope::CreaturesWithoutFlying {} => {
+            return Ok(vec![kind(Scope::CreaturesWithoutFlying {})]);
+        }
         Scope::Target { .. } => return Err("unaudited combat prohibition target".into()),
     };
     let object = match object {
@@ -111,7 +113,8 @@ fn kernel_restrict_combat(
         _ => {
             let mut outcomes = Vec::with_capacity(kinds.len());
             for kind in kinds {
-                let actual = txn.create_resolved_effect((&frame, &[]), kind, until, source_block)?;
+                let actual =
+                    txn.create_resolved_effect((&frame, &[]), kind, until, source_block)?;
                 outcomes.push(InstructionOutcome::Effect {
                     actual: Some(actual),
                 });
