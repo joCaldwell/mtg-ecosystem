@@ -27,7 +27,8 @@ const VERSION: u32 = 3;
 const QUANTUM: u64 = 64;
 const QUERY_LIMIT: u64 = 100_000;
 const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
-const INITIAL_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
+/// Each new decision gets this budget; it matches the site's think time.
+const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
@@ -70,6 +71,8 @@ pub struct HostState {
     pub phase: WorkerPhase,
     pub remaining_ns: [u64; 4],
     pub ready: [bool; 4],
+    /// Each seat's last published decision; a different one refills its clock.
+    pub decisions: [Option<String>; 4],
     pub viewer_cursors: [u64; 4],
     pub observation_hashes: [Option<String>; 4],
     pub outstanding: Vec<PendingCommand>,
@@ -78,8 +81,9 @@ impl Default for HostState {
     fn default() -> Self {
         Self {
             phase: WorkerPhase::Running,
-            remaining_ns: [INITIAL_CLOCK_NS; 4],
+            remaining_ns: [DECISION_CLOCK_NS; 4],
             ready: [false; 4],
+            decisions: std::array::from_fn(|_| None),
             viewer_cursors: [0; 4],
             observation_hashes: std::array::from_fn(|_| None),
             outstanding: vec![],
@@ -222,7 +226,7 @@ struct Bootstrap {
     config: MatchConfig,
     checkpoint_sha256: String,
     initial_state_sha256: String,
-    initial_clock_ns: u64,
+    decision_clock_ns: u64,
 }
 
 struct CandidateState {
@@ -366,6 +370,11 @@ fn publications(
             let view = observe(game, seat)?;
             let index = usize::from(seat);
             after.ready[index] = view.decision.is_some();
+            let decision = view.decision.as_ref().map(|d| d.id.0.clone());
+            if decision.is_some() && decision != after.decisions[index] {
+                after.remaining_ns[index] = DECISION_CLOCK_NS;
+            }
+            after.decisions[index] = decision;
             let hash = digest(&view)?;
             if before.observation_hashes[index].as_ref() != Some(&hash) {
                 after.observation_hashes[index] = Some(hash);
@@ -499,7 +508,7 @@ impl Worker {
             config,
             checkpoint_sha256: sha256(checkpoint.as_bytes()),
             initial_state_sha256: initial_state_sha256.clone(),
-            initial_clock_ns: INITIAL_CLOCK_NS,
+            decision_clock_ns: DECISION_CLOCK_NS,
         };
         let bootstrap_text = canonical(&bootstrap)?;
         if bootstrap_text.len() > MAX_RECORD_BYTES {
@@ -549,7 +558,7 @@ impl Worker {
             || bootstrap.rules_sha256 != catalog.rules_sha256
             || bootstrap.commander_policy_sha256
                 != mtg_core::policy_digest(&bootstrap.config.profile)?
-            || bootstrap.initial_clock_ns != INITIAL_CLOCK_NS
+            || bootstrap.decision_clock_ns != DECISION_CLOCK_NS
         {
             return Err("worker bootstrap identity mismatch".into());
         }
@@ -1800,20 +1809,36 @@ mod tests {
         assert!(recovered.submit(seat, conflict, now(&recovered)).is_err());
     }
     #[test]
-    fn clock_debits_only_offered_ready_seat_and_expiry_is_not_a_magic_outcome() {
+    fn clock_debits_only_offered_ready_seat_per_decision_and_expiry_is_not_a_magic_outcome() {
         let (temp, mut worker) = create();
         settle(&mut worker);
+        // Every opening hand spends 10 s; the next decision starts a full budget.
+        for id in 1..=4 {
+            let (seat, input) = keep(&worker, id);
+            worker
+                .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(10))
+                .unwrap();
+            assert_eq!(
+                worker.host.remaining_ns[usize::from(seat)],
+                DECISION_CLOCK_NS - 10_000_000_000
+            );
+            worker.submit(seat, input, now(&worker)).unwrap();
+            settle(&mut worker);
+        }
         let (seat, _) = decision(&worker);
         let index = usize::from(seat);
+        assert_eq!(worker.host.remaining_ns[index], DECISION_CLOCK_NS);
         let before_sha = worker.state_sha256().unwrap();
         let before_cursor = worker.host.viewer_cursors;
+        let before_left = worker.host.remaining_ns;
         worker
             .clock(ClockControl::Tick, now(&worker) + Duration::from_secs(10))
             .unwrap();
-        for other in 0..4 {
+        for (other, (left, before)) in worker.host.remaining_ns.iter().zip(before_left).enumerate()
+        {
             assert_eq!(
-                worker.host.remaining_ns[other],
-                INITIAL_CLOCK_NS - if other == index { 10_000_000_000 } else { 0 }
+                *left,
+                before - if other == index { 10_000_000_000 } else { 0 }
             );
         }
         assert_eq!(worker.host.viewer_cursors, before_cursor);
@@ -2064,7 +2089,7 @@ mod tests {
         for other in 0..4 {
             assert_eq!(
                 worker.host.remaining_ns[other],
-                INITIAL_CLOCK_NS
+                DECISION_CLOCK_NS
                     - if other == usize::from(seat) {
                         7_000_000_000
                     } else {
