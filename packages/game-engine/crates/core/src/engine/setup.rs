@@ -224,7 +224,6 @@ pub enum SetupAction {
         objects: Vec<ObjectId>,
     },
     /// CR 103.6: take `object`'s opening-hand action, or none to finish.
-    /// A player with no eligible card commits none without being asked.
     OpeningAction {
         player: PlayerId,
         object: Option<ObjectId>,
@@ -356,9 +355,7 @@ fn setup_automatic(txn: &RulesTxn) -> bool {
             .iter()
             .any(|p| txn.is_live(*p) && !setup.players[p.0 as usize].kept),
         SetupPhase::Bottom { players } => !players.iter().any(|p| txn.is_live(*p)),
-        SetupPhase::OpeningActions { players } => players
-            .first()
-            .is_none_or(|p| opening_action_cards(txn, *p).is_empty()),
+        SetupPhase::OpeningActions { players } => players.is_empty(),
         _ => true,
     }
 }
@@ -445,16 +442,15 @@ fn setup_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 })
         }
         // CR 103.6: one card at a time, in any order, until the player
-        // picks none. A player with no eligible card is never asked.
-        SetupPhase::OpeningActions { players } => players.first().and_then(|player| {
-            let cards = opening_action_cards(txn, *player);
-            (!cards.is_empty()).then(|| {
-                let candidates = cards
-                    .into_iter()
-                    .map(|object| Candidate::Object { object })
-                    .collect();
-                txn.pick(*player, Reason::OpeningHandAction, candidates, 0, 1)
-            })
+        // picks none. Every live player is asked, with no cards when they
+        // hold none, so no other seat learns who holds one.
+        SetupPhase::OpeningActions { players } => players.first().map(|player| {
+            let candidates: Vec<_> = opening_action_cards(txn, *player)
+                .into_iter()
+                .map(|object| Candidate::Object { object })
+                .collect();
+            let max = candidates.len().min(1) as u32;
+            txn.pick(*player, Reason::OpeningHandAction, candidates, 0, max)
         }),
         _ => None,
     })
@@ -588,12 +584,6 @@ fn setup_step(txn: &mut RulesTxn) -> Result<(), String> {
         },
         SetupPhase::Draw { players, .. } => SetupAction::Draw { player: players[0] },
         SetupPhase::Return { players } => SetupAction::Return { player: players[0] },
-        SetupPhase::OpeningActions { players } if opening_action_cards(txn, players[0]).is_empty() => {
-            SetupAction::OpeningAction {
-                player: players[0],
-                object: None,
-            }
-        }
         SetupPhase::OpeningActions { .. } => {
             let input = txn
                 .rules_mut()
@@ -842,9 +832,11 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
         {
             let Some(object) = object else {
                 players.remove(0);
-                return finish_opening_action(txn, s, SetupOutcome::OpeningActionsDone {
-                    player: *player,
-                });
+                return finish_opening_action(
+                    txn,
+                    s,
+                    SetupOutcome::OpeningActionsDone { player: *player },
+                );
             };
             if !opening_action_cards(txn, *player).contains(object) {
                 return Err("invalid opening-hand action".into());
@@ -885,11 +877,12 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             // CR 103.6a, 302.6: a permanent begun on the battlefield has been
             // under its controller's control since before the first turn
             // began, and no turn has begun yet (CR 103.8), so nothing setup
-            // did happened "this turn".
+            // did happened "this turn": its entry turn is 0, before turn 1.
             txn.rules_mut().history.records.clear();
             for o in txn.rules_mut().objects.values_mut() {
-                if o.zone == Zone::Battlefield && o.controller == player {
-                    o.attack_ready = true;
+                if o.zone == Zone::Battlefield {
+                    o.battlefield_entry_turn = Some(0);
+                    o.attack_ready |= o.controller == player;
                 }
             }
             txn.rules_mut().active = Some(player);

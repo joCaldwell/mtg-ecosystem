@@ -26,12 +26,14 @@ const MOUNTAIN: &str =
     include_str!("../../../../tests/fixtures/cards/a3fb7228-e76b-4e96-a40e-20b5fed75685.json");
 pub(crate) const SEED_DOMAIN: &str = "cor5-krenko";
 
-/// A verified staged artifact holding `catalog`, and four mirrored decks of its
-/// commander and 99 copies of `basic`.
+/// One deck row: a card name, its role and its quantity.
+pub(crate) type DeckRow<'a> = (&'a str, DeckRole, u32);
+
+/// A verified staged artifact holding `catalog`, and four decks of its cards
+/// by name.
 pub(crate) fn bulk_artifact(
     catalog: Catalog,
-    commander: &str,
-    basic: &str,
+    decks: [&[DeckRow<'_>]; 4],
 ) -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
     let index = BulkIndex {
         rows: catalog
@@ -56,23 +58,6 @@ pub(crate) fn bulk_artifact(
             })
             .collect(),
     };
-    let deck: Vec<_> = index
-        .rows
-        .iter()
-        .map(|row| {
-            let (role, quantity) = if row.facts.name == commander {
-                (DeckRole::Commander, 1)
-            } else {
-                assert_eq!(row.facts.name, basic);
-                (DeckRole::Main, 99)
-            };
-            DynamicDeckEntry {
-                oracle_id: row.oracle_id.clone(),
-                quantity,
-                role,
-            }
-        })
-        .collect();
     let archive = accepted_archives()
         .unwrap()
         .iter()
@@ -111,31 +96,57 @@ pub(crate) fn bulk_artifact(
         (index, index_proof),
     )
     .unwrap();
-    (artifact, std::array::from_fn(|_| deck.clone()))
+    let decks = decks.map(|rows| {
+        rows.iter()
+            .map(|&(name, role, quantity)| DynamicDeckEntry {
+                oracle_id: artifact
+                    .catalog()
+                    .catalog()
+                    .definitions
+                    .iter()
+                    .find(|definition| definition.name == name)
+                    .unwrap_or_else(|| panic!("{name} is not in the staged catalog"))
+                    .oracle_id
+                    .clone(),
+                quantity,
+                role,
+            })
+            .collect()
+    });
+    (artifact, decks)
 }
 
-/// The Krenko mirror, lowered from exact pinned source.
-pub(crate) fn krenko_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
-    let mut definitions: Vec<_> = [KRENKO_MOB_BOSS, MOUNTAIN]
-        .into_iter()
+/// Exact pinned card source lowered whole into one catalog.
+pub(crate) fn witness_catalog(raws: &[&str]) -> Catalog {
+    let mut definitions: Vec<_> = raws
+        .iter()
         .map(|raw| {
             match mtg_compiler::catalog::compile_frozen_witness(
                 mtg_compiler::fixtures::CURRENT_HEADER,
                 raw,
             ) {
                 mtg_compiler::CompileResult::Lowered { definition } => *definition,
-                other => panic!("pinned capacity witness failed to lower: {other:?}"),
+                other => panic!("pinned witness card failed to lower: {other:?}"),
             }
         })
         .collect();
     definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let catalog = Catalog {
+    Catalog {
         schema_version: CURRENT_IR_VERSION,
         rules_edition: RULES_EDITION.into(),
         rules_sha256: RULES_SHA256.into(),
         definitions,
-    };
-    bulk_artifact(catalog, "Krenko, Mob Boss", "Mountain")
+    }
+}
+
+/// The Krenko mirror, lowered from exact pinned source.
+pub(crate) fn krenko_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
+    let catalog = witness_catalog(&[KRENKO_MOB_BOSS, MOUNTAIN]);
+    let deck: &[DeckRow] = &[
+        ("Krenko, Mob Boss", DeckRole::Commander, 1),
+        ("Mountain", DeckRole::Main, 99),
+    ];
+    bulk_artifact(catalog, [deck; 4])
 }
 
 /// One driven witness game: the game at its end, its retained evidence and its

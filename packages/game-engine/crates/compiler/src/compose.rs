@@ -34,6 +34,8 @@ pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
 mod opening_hand;
+#[cfg(test)]
+mod opening_hand_tests;
 mod printed;
 mod printed_keywords;
 pub(crate) mod probe;

@@ -12,19 +12,17 @@ fn refuse(code: &str) -> Failure {
 }
 
 /// CR 103.6a: "If this card is in your opening hand, you may begin the game
-/// with it on the battlefield." Only the card itself, from its owner's hand.
+/// with it on the battlefield." Only the card itself, from its owner's hand;
+/// the grammar names no other object, and `~` resolves to this card.
 pub(super) fn begin(
     begin: &ast::StaticEffectBeginOnBattlefield,
     definition: &Definition,
 ) -> Result<OpeningHandAction, Failure> {
     let ast::StaticEffectBeginOnBattlefield {
         r#static: ast::LitOpeningHandAction::OpeningHandAction,
-        what,
+        what: _,
         who,
     } = begin;
-    if !matches!(**what, ast::StaticEffectCastRestrictionWhat::This(_)) {
-        return Err(refuse("what"));
-    }
     if !matches!(**who, ast::PlayerRef::You(_)) {
         return Err(refuse("who"));
     }

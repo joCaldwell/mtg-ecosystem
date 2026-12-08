@@ -138,6 +138,24 @@ fn prefix() -> (Directory, Worker, u8, String) {
         );
         settle(&mut worker);
     }
+    // CR 103.6: every live seat is asked once; none acts here.
+    for ordinal in 5..=8 {
+        assert!(matches!(
+            offered(&worker).decision,
+            Some(Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            })
+        ));
+        submit(
+            &mut worker,
+            ordinal,
+            Answer::Pick {
+                picks: vec![vec![]],
+            },
+        );
+        settle(&mut worker);
+    }
     assert!(matches!(
         offered(&worker).decision,
         Some(Decision {
@@ -156,7 +174,7 @@ fn prefix() -> (Directory, Worker, u8, String) {
     }
     let (seat, id) = submit(
         &mut worker,
-        5,
+        9,
         Answer::Pick {
             picks: vec![vec![0]],
         },

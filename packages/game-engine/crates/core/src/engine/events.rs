@@ -131,7 +131,9 @@ pub enum BatchCause {
 impl BatchCause {
     fn rules(&self) -> Vec<String> {
         let rules: &[&str] = match self {
-            Self::Setup => &["103.5", "103.5c", "103.8c", "903.6", "903.7"],
+            Self::Setup => &[
+                "103.5", "103.5c", "103.6", "103.6a", "103.8c", "903.6", "903.7",
+            ],
             Self::AbilityActivation { .. } => &["602.2", "701.17", "113.7a"],
             Self::CommanderReturn => &["903.9a", "903.9b"],
             Self::LinkedReturn => &["303.4f", "400.7", "610.3c", "610.3d"],
