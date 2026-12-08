@@ -254,6 +254,7 @@ fn publish_target_drafts(
                     TriggerOccurrenceId::Target(id.clone()),
                     draft.witness,
                     binding,
+                    0,
                 ),
             )?;
             // Enqueue with the announcement face, then supply any later
@@ -375,10 +376,9 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             }
             txn.validate_fact_identity(last_known)?;
         }
-        let source_face = face_after(draft.source.object.face, draft.source.transforms);
         txn.validate_trigger_witness(
             draft.source.object,
-            source_face,
+            txn.fact_key(&draft.source)?,
             draft.ability,
             draft.controller,
             None,

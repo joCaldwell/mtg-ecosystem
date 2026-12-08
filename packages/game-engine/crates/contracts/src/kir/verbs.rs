@@ -952,6 +952,12 @@ pub enum Verb {
         player: PlayerExpr,
         amount: Amount,
     },
+    /// CR 104.2b, 104.3e: an effect states that `player` wins or loses the
+    /// game. A player who can't win or can't lose doesn't (CR 101.2).
+    GameResult {
+        player: PlayerExpr,
+        result: PlayerResult,
+    },
     Fight {
         first: Ref,
         second: Ref,
@@ -1169,6 +1175,16 @@ pub enum Verb {
 #[serde(rename_all = "snake_case")]
 pub enum PlayerDesignation {
     Monarch,
+}
+
+/// What [`Verb::GameResult`] does to its player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerResult {
+    /// CR 104.2b: the game ends at once with this winner (CR 104.1).
+    Wins,
+    /// CR 104.3e, 104.5: the player leaves the game (CR 800.4a).
+    Loses,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

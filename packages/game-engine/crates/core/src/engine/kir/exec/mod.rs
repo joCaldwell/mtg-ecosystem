@@ -5,6 +5,7 @@ mod attach;
 mod combat;
 mod continuous;
 mod fight;
+mod game_result;
 mod install;
 pub(super) mod library;
 mod single_move;

@@ -360,16 +360,31 @@ fn damage_fact_matches(
             .and_then(|holder| holder.attached_to)
             .and_then(AttachmentHost::object)
             .is_some_and(|host| same_incarnation(host, fact.object)),
+        // CR 903.3: commander designation belongs to the card.
+        Atom::CommanderOf { player } => txn
+            .state
+            .rules
+            .commanders
+            .history(fact.object.card)
+            .is_some_and(|history| txn.static_player(player, you, history.owner)),
+        // CR 122.1, 608.2h: the counters it had when the damage was dealt.
+        Atom::Counters {
+            counter,
+            cmp,
+            value,
+        } => compare(
+            &fact.restored_object().counters_of(counter.as_ref()),
+            *cmp,
+            value,
+        ),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.damage_fact_matches(p, you, holder, fact)),
         Atom::Is { .. }
         | Atom::AttachedTo { .. }
-        | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
-        | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::History { .. } => false,
         // The checker admits no name in a damage filter (CR 609.7a: the

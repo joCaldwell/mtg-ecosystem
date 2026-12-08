@@ -20,6 +20,10 @@ pub enum StackKind {
         /// triggered. Its face is the one `ability` names.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grantor: Option<Box<GrantorFacts>>,
+        /// CR 603.2d: which additional time the ability triggered on its
+        /// occurrence (0 for the first).
+        #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]
+        repeat: u32,
     },
     Activated {
         ability: ability_layers::ActivatedKey,
@@ -78,7 +82,7 @@ impl StackKind {
         };
         Some(effects::GrantedOrigin {
             grant,
-            face: self.grantor_face()?,
+            key: self.grantor_key()?,
         })
     }
 
@@ -98,22 +102,16 @@ impl StackKind {
         }
     }
 
-    /// CR 113.7a: the grantor's kept values key, for a granted ability.
+    /// CR 113.7a, 712.18: the grantor values a granted ability reads. An
+    /// activation records them; a trigger's identity names them, so they
+    /// have one authority.
     pub(crate) fn grantor_key(&self) -> Option<copiable_identity::ValuesKey> {
-        self.granted_origin()
-            .as_ref()
-            .map(effects::GrantedOrigin::key)
-    }
-
-    /// CR 712.18: the grantor face a granted ability reads. An activation
-    /// records it; a trigger's identity names it, so it has one authority.
-    pub(super) fn grantor_face(&self) -> Option<CardFace> {
         match self {
-            Self::Activated { grantor, .. } => grantor.as_deref().map(|record| record.face),
+            Self::Activated { grantor, .. } => grantor.as_deref().map(|record| record.key),
             Self::Triggered {
-                ability: EffectiveTriggerAbility::Granted { face, .. },
+                ability: EffectiveTriggerAbility::Granted { key, .. },
                 ..
-            } => Some(*face),
+            } => Some(*key),
             Self::Triggered { .. } | Self::Spell => None,
         }
     }
@@ -138,13 +136,13 @@ pub struct GrantorFacts {
 }
 
 /// CR 113.7a, 113.10a: the object that granted an activated ability on the
-/// stack: the face whose static granted it, fixed at activation (CR
-/// 712.18), its facts, last known once it leaves (CR 608.2h), and each
+/// stack: the values whose static granted it, fixed at activation (CR
+/// 113.7a, 712.18), its facts, last known once it leaves (CR 608.2h), and each
 /// viewer's handle for it as announced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantorRecord {
-    pub face: CardFace,
+    pub key: copiable_identity::ValuesKey,
     pub facts: ObjectBefore,
     pub handles: Vec<publish::StoredObjectHandle>,
 }

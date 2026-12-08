@@ -35,6 +35,9 @@ pub(crate) struct StaticSite<'a> {
     pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
+    /// Lowers the event an additional-triggers static names (CR 603.2d),
+    /// through the one trigger-event lowering.
+    pub cause: &'a dyn Fn(&ast::Trigger) -> Result<kir::EventPattern, Failure>,
 }
 
 /// CR 205.3m: "is every creature type" (archived as setting or adding all
@@ -449,7 +452,8 @@ pub(crate) fn lower_static(
                     }
                     StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
-                    | StaticEffect::ChooseOnEntry { .. } => {
+                    | StaticEffect::ChooseOnEntry { .. }
+                    | StaticEffect::EnterAsCopy { .. } => {
                         return Err(gap("entry-choice:conditional"));
                     }
                     StaticEffect::EntersWithCounters { .. }
@@ -536,7 +540,7 @@ pub(crate) fn lower_static(
         S::KeywordActivationLimit(_) => return Err(gap("keyword-activation-limit")),
         S::Group(_) => return Err(gap("group")),
         S::AsCascade(_) => return Err(gap("as-cascade")),
-        S::EntryCopy(_) => return Err(gap("entry-copy")),
+        S::EntryCopy(x) => ability(Battlefield, entry_copy(x)?),
         S::SkipTime(_) => return Err(gap("skip-time")),
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
@@ -599,7 +603,7 @@ pub(crate) fn lower_static(
         S::Prohibit(x) => game_prohibition(&x.prohibition)?,
         S::CastLimit(_) => return Err(gap("cast-limit")),
         S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
-        S::AdditionalTriggers(_) => return Err(gap("additional-triggers")),
+        S::AdditionalTriggers(x) => additional_triggers(x, site)?,
         S::TriggerSuppression(_) => return Err(gap("trigger-suppression")),
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::PlayPermission(x) => cast_permission(&x.permission)?,
@@ -963,6 +967,74 @@ pub(super) fn activate_prohibition(
     Ok((who, PlayerAction::Activate { abilities, sources }))
 }
 
+/// CR 603.2d: "If [event] causes a triggered ability of a permanent you
+/// control to trigger, that ability triggers an additional time." The
+/// count is read where the event's triggers are collected, from the
+/// statics just after the event (CR 603.10). A printed static with no
+/// cause reaches look-back triggers and targets chosen before costs
+/// (CR 603.10a, 601.2c, 601.2h), and is refused.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+fn additional_triggers(
+    effect: &ast::StaticEffectAdditionalTriggers,
+    site: &StaticSite<'_>,
+) -> Result<StaticAbility, Failure> {
+    let ast::StaticEffectAdditionalTriggers {
+        abilities,
+        cause,
+        additional,
+        condition,
+    } = effect;
+    let Some(cause) = cause else {
+        return Err(gap("additional-triggers:no-cause"));
+    };
+    if condition.is_some() {
+        return Err(gap("additional-triggers:condition"));
+    }
+    if abilities.cls != Some(ast::ObjectFilterCls::Ability)
+        || abilities.ability_kind != Some(ast::ObjectFilterAbilityKind::Triggered)
+        || present_fields(abilities) != ["cls", "ability_kind", "ability_source"]
+    {
+        return Err(gap("additional-triggers:abilities"));
+    }
+    let Some(source) = abilities.ability_source.as_deref() else {
+        return Err(gap("additional-triggers:abilities"));
+    };
+    let ast::ObjectRef::Filter(source) = source else {
+        return Err(gap("additional-triggers:ability-source"));
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = &**source
+    else {
+        return Err(gap("additional-triggers:ability-source"));
+    };
+    if !matches!(&**count, ast::Amount::Fixed(one) if one.value == 1) {
+        return Err(gap("additional-triggers:ability-source"));
+    }
+    let affects = matching(filter, false)?;
+    let cause = (site.cause)(cause)?;
+    if kir::check_additional_trigger_cause(&cause).is_err() {
+        return Err(gap("additional-triggers:cause"));
+    }
+    let count = u32::try_from(*additional)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| gap("additional-triggers:count"))?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::AdditionalTriggers {
+            affects,
+            cause,
+            count,
+        },
+        None,
+    ))
+}
+
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
     use ast::ObjectRef as R;
     match what {
@@ -1012,12 +1084,30 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
 
 fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
     let mut filter = filter.clone();
-    if spell && filter.cls == Some(ast::ObjectFilterCls::Spell) {
-        filter.cls = None;
-    } else if spell && filter.cls.is_some() {
-        return Err(gap("scope:spell-class"));
+    if spell {
+        spell_class(&mut filter)?;
     }
     Ok(Scope::matching(static_filter(&filter)?))
+}
+
+/// CR 109.2: a spell rule's subject and each of its alternatives at any
+/// depth ("Treefolk spells and Shaman spells") are spells. The class is
+/// dropped; any other class ("artifact permanents") is refused.
+fn spell_class(filter: &mut ast::ObjectFilter) -> Result<(), Failure> {
+    match filter.cls {
+        Some(ast::ObjectFilterCls::Spell) => filter.cls = None,
+        Some(_) => return Err(gap("scope:spell-class")),
+        None => {}
+    }
+    for child in filter
+        .any_of
+        .iter_mut()
+        .chain(filter.all_of.iter_mut())
+        .flatten()
+    {
+        spell_class(child)?;
+    }
+    Ok(())
 }
 
 /// CR 611.3a: a set named as alternatives of different classes ("cards
@@ -1084,6 +1174,80 @@ fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
         member: None,
         zone,
     }))
+}
+
+/// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]".
+/// Copy exceptions, extra entry instructions and durations are refused by
+/// field until they lower.
+fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
+    let ast::StaticEffectEntryCopy {
+        what,
+        model,
+        optional,
+        changes,
+        entry,
+        entry_exceptions,
+        duration,
+    } = x;
+    if !crate::references::names_source(what) {
+        return Err(gap("entry-copy:source"));
+    }
+    for (present, field) in [
+        (changes.is_some(), "changes"),
+        (entry_exceptions.is_some(), "entryExceptions"),
+        (entry.is_some(), "entry"),
+        (duration.is_some(), "duration"),
+    ] {
+        if present {
+            return Err(gap(&format!("entry-copy:{field}")));
+        }
+    }
+    let ast::StaticEffectEntryCopyModel::Choose(choose) = &**model else {
+        return Err(gap("entry-copy:reference"));
+    };
+    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+    if !you(&choose.who) || optional.as_ref().is_some_and(|o| !you(&o.who)) {
+        return Err(gap("entry-copy:who"));
+    }
+    let mut filter = (*choose.filter).clone();
+    // CR 707.5: the choice is among permanents, as the AST's zone says.
+    if filter
+        .zone
+        .take()
+        .is_some_and(|zone| zone.zone != ast::Zone::Battlefield)
+    {
+        return Err(gap("entry-copy:zone"));
+    }
+    let choices = static_filter(&filter)?;
+    if !admits_no_aura(&choices) {
+        return Err(gap("entry-copy:aura"));
+    }
+    Ok(StaticEffect::EnterAsCopy {
+        choices,
+        optional: optional.is_some(),
+    })
+}
+
+/// CR 303.4f: a permanent that enters as a copy of an Aura chooses what
+/// it enchants as it enters. That question isn't asked after an entry copy
+/// yet, so the choices must require a card type or subtype no Aura has. A
+/// printed Aura's other card type is at most kindred, which carries creature
+/// subtypes (CR 205.3d; Lignify), so a creature subtype alone admits one. A
+/// type-changing effect is not a copiable value (CR 707.2).
+fn admits_no_aura(choices: &Pred) -> bool {
+    let not_enchantment = |kind: &CardKind| *kind != CardKind::Enchantment;
+    choices.0.iter().any(|atom| match atom {
+        kir::Atom::Type { kind } => not_enchantment(kind),
+        kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(not_enchantment),
+        kir::Atom::NotType { kind } => !not_enchantment(kind),
+        kir::Atom::Subtype { subtype } => kir::subtype_card_type(subtype)
+            .is_some_and(|kind| not_enchantment(&kind) && kind != CardKind::Creature),
+        kir::Atom::NotSubtype { subtype } => subtype == "Aura",
+        kir::Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(admits_no_aura)
+        }
+        _ => false,
+    })
 }
 
 fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
@@ -4014,6 +4178,7 @@ mod tests {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
             keyword: &|_, _| Ok(None),
             block: 0,
+            cause: &|_| unreachable!("no additional-triggers cause"),
         };
         lower_static(&effect, &site).map_err(|error| error.reason)
     }
@@ -4077,6 +4242,7 @@ mod tests {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
             keyword: &|_, _| Ok(None),
             block: 0,
+            cause: &|_| unreachable!("no additional-triggers cause"),
         };
         assert_eq!(
             lower_static(&conditional, &site).unwrap_err().reason,
@@ -4104,6 +4270,7 @@ mod tests {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
             keyword: &|_, _| Ok(None),
             block: 0,
+            cause: &|_| unreachable!("no additional-triggers cause"),
         };
         lower_static(&effect, &site).map_err(|error| error.reason)
     }

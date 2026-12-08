@@ -269,6 +269,7 @@ fn collect_designation_trigger(
             TriggerOccurrenceId::Batch(occurrence.clone()),
             witness,
             binding,
+            0,
         ),
     )?;
     Ok(())

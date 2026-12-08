@@ -64,13 +64,8 @@ pub enum DamageKind {
 #[serde(deny_unknown_fields)]
 pub struct GrantedOrigin {
     pub grant: ability_layers::GrantKey,
-    pub face: CardFace,
-}
-impl GrantedOrigin {
-    /// The grantor's kept values key (CR 113.7a).
-    pub(crate) fn key(&self) -> copiable_identity::ValuesKey {
-        copiable_identity::ValuesKey::kept(self.grant.grantor.card, self.face)
-    }
+    /// The grantor's values as the ability was used (CR 113.7a).
+    pub key: copiable_identity::ValuesKey,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,9 +76,8 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
-    /// CR 113.7a, 712.18: the face whose program created the effect.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub source_face: CardFace,
+    /// CR 113.7a, 712.18: the values whose program created the effect.
+    pub source_key: copiable_identity::ValuesKey,
     pub stack_id: StackId,
     pub source: ObjectId,
     pub controller: PlayerId,
@@ -95,13 +89,6 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
     pub source_block: u32,
-}
-impl EffectOrigin {
-    /// The source's kept values key (CR 113.7a): the face whose program
-    /// created the effect.
-    pub(crate) fn source_key(&self) -> copiable_identity::ValuesKey {
-        copiable_identity::ValuesKey::kept(self.source.card, self.source_face)
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

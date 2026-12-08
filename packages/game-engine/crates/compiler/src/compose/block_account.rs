@@ -1013,6 +1013,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Simultaneous(_)
                 | E::Variant52(_)
                 | E::Variant99(_)
+                | E::Variant104(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
@@ -1064,6 +1065,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
     matches!(
         effect,
         S::AdditionalLandPlays(_)
+            | S::AdditionalTriggers(_)
             | S::AlternativeCost(_)
             | S::AsEnters(_)
             | S::BeginOnBattlefield(_)
@@ -1078,6 +1080,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntersTapped(_)
             | S::EntersWithCounters(_)
             | S::EntryChoice(_)
+            | S::EntryCopy(_)
             | S::Group(_)
             | S::Modify(_)
             | S::PlayPermission(_)
@@ -1329,6 +1332,7 @@ fn enters_replacement(effect: &ast::StaticEffect) -> bool {
             | ast::StaticEffect::EntersTapped(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)
+            | ast::StaticEffect::EntryCopy(_)
     )
 }
 

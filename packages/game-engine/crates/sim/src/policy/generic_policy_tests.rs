@@ -54,6 +54,7 @@ mod board {
             attack_ready: true,
             handle: ObjectHandle(name.into()),
             oracle_id: d.oracle_id.clone(),
+            copied_oracle_id: None,
             owner: PlayerId(owner),
             controller: PlayerId(owner),
             zone,

@@ -37,7 +37,7 @@ fn selected_program<'a>(
             .objects
             .iter()
             .find(|o| Some(&o.handle) == entry.spell.as_ref())?;
-        search_candidates::definition(catalog, &object.oracle_id)
+        search_candidates::definition(catalog, object.values_oracle_id())
             .ok()?
             .spell
             .as_ref()?

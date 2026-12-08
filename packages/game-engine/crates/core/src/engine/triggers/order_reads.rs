@@ -85,7 +85,11 @@ impl OrderReads {
 
     pub(super) fn capture(
         txn: &RulesTxn,
-        (ability, source, face): (EffectiveTriggerAbility, Option<ObjectId>, CardFace),
+        (ability, source, key): (
+            EffectiveTriggerAbility,
+            Option<ObjectId>,
+            Option<copiable_identity::ValuesKey>,
+        ),
         (event, witness, binding): (&TriggerOccurrenceId, &TriggerEventWitness, &EventBinding),
     ) -> Result<Self, String> {
         let mut reads = kir::EventReads::default();
@@ -102,8 +106,7 @@ impl OrderReads {
             EffectiveTriggerAbility::Intrinsic { .. }
             | EffectiveTriggerAbility::Granted { .. }
             | EffectiveTriggerAbility::Effect { .. } => {
-                let definition =
-                    txn.effective_trigger(source.ok_or("missing trigger bearer")?, face, ability)?;
+                let definition = txn.effective_trigger(key, ability)?;
                 for program in definition.programs() {
                     add(program)?;
                 }
@@ -239,7 +242,7 @@ impl OrderReads {
     pub(super) fn validate(txn: &RulesTxn, trigger: &PendingTrigger) -> Result<(), String> {
         let mut expected = Self::capture(
             txn,
-            (trigger.ability, trigger.source, trigger.source_face),
+            (trigger.ability, trigger.source, trigger.source_key),
             (&trigger.event, &trigger.witness, &trigger.binding),
         )?;
         let mut saved = trigger.order_reads.clone();

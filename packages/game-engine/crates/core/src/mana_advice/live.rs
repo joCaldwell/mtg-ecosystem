@@ -611,6 +611,7 @@ fn static_interference(
             | StaticRule::SpellCost { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::AdditionalLandPlays { .. }
+            | StaticRule::AdditionalTriggers { .. }
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::Block { .. }
@@ -626,6 +627,7 @@ fn static_interference(
             StaticRule::UntapStep { .. } => false,
         },
         StaticEffect::ChooseOnEntry { .. }
+        | StaticEffect::EnterAsCopy { .. }
         | StaticEffect::EntersTapped { .. }
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }

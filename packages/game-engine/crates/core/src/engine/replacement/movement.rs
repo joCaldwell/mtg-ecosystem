@@ -139,6 +139,16 @@ pub(in crate::engine) fn settle_token_entry(
     Ok(())
 }
 
+/// CR 614.1c, 707.5: whether `draft`, after it chose to enter as a copy,
+/// enters tapped by its copied values or another rule.
+pub(in crate::engine) fn copy_enters_tapped(
+    txn: &RulesTxn,
+    draft: &mut Object,
+    token: Option<&TokenIdentity>,
+) -> Result<bool, String> {
+    EntryProposal { txn, draft, token }.enters_tapped()
+}
+
 struct EntryProposal<'a> {
     txn: &'a RulesTxn,
     draft: &'a mut Object,

@@ -1359,6 +1359,17 @@ fn apply_leaf(
     {
         return Err("phase-out requires an instruction batch".into());
     }
+    // CR 104.3e: only a resolving instruction makes a player lose by effect.
+    if matches!(
+        proposed,
+        ProposedEvent::Lose {
+            reason: PlayerLossReason::Effect,
+            ..
+        }
+    ) && !matches!(cause, BatchCause::Instruction { .. })
+    {
+        return Err("an effect loss requires an instruction batch".into());
+    }
     let producer = if let ProposedEvent::AddMana {
         player,
         source,
