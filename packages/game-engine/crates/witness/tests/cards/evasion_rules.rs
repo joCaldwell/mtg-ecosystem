@@ -73,20 +73,21 @@ fn blocker_filters_read_current_blockers() {
             ("Royal Assassin", 1, B),
             ("Colossal Dreadmaw", 1, B),
             ("Cloud Elemental", 1, B),
+            ("Storm Crow", 0, B),
         ],
     );
-    let d = attack(&mut g, &[0, 1, 2, 3]);
+    let d = attack(&mut g, &[0, 1, 2, 3, 9]);
     let offered = offered(&g, &d);
-    assert_eq!(offered[&4], vec![0, 2, 3]);
+    assert_eq!(offered[&4], vec![0, 2, 3, 9]);
     assert_eq!(offered[&5], vec![2]);
     assert_eq!(offered[&6], Vec::<u32>::new());
     assert_eq!(offered[&7], vec![1, 2]);
-    assert_eq!(offered[&8], Vec::<u32>::new());
+    assert_eq!(offered[&8], vec![9]);
     refuses(&mut g, &d, &[(5, 0)]);
     refuses(&mut g, &d, &[(5, 1)]);
     refuses(&mut g, &d, &[(6, 2)]);
     refuses(&mut g, &d, &[(8, 2)]);
-    accepts(&mut g, &d, &[(4, 0), (5, 2), (7, 1)]);
+    accepts(&mut g, &d, &[(4, 0), (5, 2), (7, 1), (8, 9)]);
 }
 
 /// CR 509.1b, 702.111b: "more than one" and "three or more" bound each
