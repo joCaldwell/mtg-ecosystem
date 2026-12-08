@@ -1710,6 +1710,30 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     if (linked_exiles, linked_returns) != (0, 0) && (linked_exiles, linked_returns) != (1, 1) {
         return cell("trigger", "linked_exile_pair");
     }
+    // CR 103.6b, 603.7: a reveal creates exactly its one delayed step
+    // trigger, before the first turn, from its owner's hand.
+    if let Some(crate::OpeningHandAction::Reveal { program: p }) = &d.opening_hand_action {
+        let delayed_step = matches!(
+            p.instructions.as_slice(),
+            [Instruction::Kernel {
+                node: kir::Node::Delayed {
+                    event: kir::DelayedEvent {
+                        pattern: kir::EventPattern::StepBegins { .. },
+                        next_turn_only: false,
+                        this_turn: false,
+                    },
+                    capture_from: None,
+                    capture_event_object: None,
+                    ..
+                },
+                ..
+            }]
+        );
+        if !delayed_step || !p.targets.is_empty() {
+            return cell("opening_hand", "reveal_program");
+        }
+        program(p, Context::Triggered, FunctioningZone::Hand, None, false)?;
+    }
     // A spell's X and hybrid or
     // Phyrexian symbols are announced while casting (CR 107.3, 107.4e-f,
     // 601.2b/f); a land has no mana cost to announce (CR 305.1).
