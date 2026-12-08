@@ -179,17 +179,17 @@ Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slu
 
 ### 18.8 Playgroups
 
-- At most 20 members. The owner renames, sets the banner, removes members and turns links off; an owner who leaves hands over to the longest-standing member, and the last to leave deletes it. Leaving or removal deletes that member's posts, links, sent invites and mentions there. A removed member rejoins only through the owner's handle invite; links read as expired to them.
+- At most 20 members. The owner renames, sets the banner, removes members and turns links off; a leaving owner hands over to the longest-standing member; the last to leave deletes it. Leaving or removal deletes that member's posts, links, sent invites and mentions there. Only the owner's handle invite readmits a removed member.
 - Invite links: any member makes one (default 7 days and 5 uses, at most 30 and 20); it replaces their last. A dead link shows only the name and banner.
 - The feed: posts, joins, decks shared after their owner joined, and their later daily adds and cuts.
 
 ## 19. Community safety
 
-Every social feature (playgroups, comments, invites, presence, public play) ships with these rules; none ships before them. Josh is the only moderator, so prevention and self-protection come first and the report queue stays small.
+Every social feature ships with these rules. Josh is the only moderator, so prevention and self-protection come first.
 
 ### 19.1 Contact
 
-- Playgroups are invite-only and mutual; anyone may leave, and the creator may remove members.
+- Playgroups are invite-only and mutual (§18.8).
 - No direct messages between users.
 - Online presence is visible only within shared playgroups.
 - Playgroup games may use free-text chat; games with strangers use preset messages only.
@@ -200,7 +200,7 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 ### 19.2 Blocking
 
 - Blocks are one-way and silent. A blocked user cannot comment on the blocker's decks, invite them or be seated with them, and their comments are hidden from the blocker everywhere.
-- In playgroups a block either way hides each one's posts, feed events and presence from the other and silently drops a handle invite. A link reads as expired to someone a member blocked; someone who blocked a member must unblock to join. A pending invite a later block or ban undoes disappears; a banned member's links read as expired. A signed-out preview cannot apply blocks.
+- In playgroups a block either way hides each one's posts, feed events and presence from the other and silently drops a handle invite. A link reads as expired to someone a member blocked; someone who blocked a member must unblock to join. A later block or ban voids pending invites; a banned member's links read as expired. Signed-out previews ignore blocks.
 - Blocking cannot hide public decks, which anyone can read signed out; the block dialog says so.
 
 ### 19.3 Comments
