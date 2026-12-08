@@ -728,7 +728,7 @@ fn apply_effect_event(
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
-                    | ResolvedEffectKind::SpellAbility { .. }),
+                    | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)
                         && *source_block == effect.origin.source_block
@@ -792,7 +792,7 @@ fn apply_effect_event(
                 }
                 | ResolvedEffectKind::AdditionalLandPlays { .. }
                 | ResolvedEffectKind::PlayerRestriction { .. }
-                | ResolvedEffectKind::SpellAbility { .. }
+                | ResolvedEffectKind::SpellRule { .. }
                 | ResolvedEffectKind::DamageCantBePrevented { .. } => {
                     effect.target_handles.is_empty()
                 }

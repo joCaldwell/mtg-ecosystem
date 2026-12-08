@@ -1851,7 +1851,7 @@ pub enum EffectiveTriggerAbility {
         face: CardFace,
     },
     /// CR 113.10, 611.2a: a cast trigger a resolved effect grants to the
-    /// spell (`ResolvedEffectKind::SpellAbility`). Its ability is the one
+    /// spell (`ResolvedEffectKind::SpellRule`). Its ability is the one
     /// the effect saved; the effect lasts until cleanup, so it outlives the
     /// trigger it grants (CR 514.2).
     Effect {

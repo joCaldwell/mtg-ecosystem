@@ -120,11 +120,14 @@ test('every effect arm is said from its structure', () => {
     'You may cast instant or sorcery spells from your graveyard');
   assert.equal(say(effect('play_permission', { targets: [], action: 'play', filter: [{ atom: 'type', kind: 'land' }] })).text,
     'You may play land cards from exile');
-  const cascade = say(effect('spell_ability', { caster: 0, from: 'own_hand' }));
+  const gift = { gift: 'trigger', ability: {} } as unknown as Arm<'spell_rule'>['gives'];
+  const cascade = say(effect('spell_rule', { caster: 0, from: 'own_hand', next: false, gives: gift }));
   assert.equal(cascade.text, `Spells you cast from your hand gain an ability from Source Card`);
   assert.deepEqual(cascade.seats, ['seat:0']);
-  const theirs = say(effect('spell_ability', { caster: 1 }, thisTurn, 1));
+  const theirs = say(effect('spell_rule', { caster: 1, next: false, gives: gift }, thisTurn, 1));
   assert.equal(theirs.text, `Spells Seat 2 casts gain an ability from Source Card`);
+  const next = say(effect('spell_rule', { caster: 0, spells: [{ atom: 'not_type', kind: 'creature' }], next: true, gives: gift }));
+  assert.equal(next.text, `The next noncreature spell you cast gains an ability from Source Card`);
 });
 
 test('every duration is said, with the current turn as "this"', () => {
@@ -380,7 +383,7 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   assert.equal(mark(effect('additional_land_plays', { count: '1' })), 'plus/good');
   assert.equal(mark(effect('damage_cant_be_prevented', { kind: 'all' })), 'bolt/bad');
   assert.equal(mark(effect('play_permission', { targets: [target('c')], action: 'play' })), 'play/accent');
-  assert.equal(mark(effect('spell_ability', { caster: 0 })), 'plus/good');
+  assert.equal(mark(effect('spell_rule', { caster: 0, next: true, gives: { gift: 'trigger', ability: {} } as unknown as Arm<'spell_rule'>['gives'] })), 'plus/good');
   const restricted = (action: Arm<'player_restriction'>['action']) => mark(effect('player_restriction', { players: [1], action }));
   assert.deepEqual(['gain_life', 'win_game', 'lose_life', 'lose_game'].map((a) => restricted(a as Arm<'player_restriction'>['action'])),
     ['nolife/bad', 'close/bad', 'shield/good', 'shield/good']);
