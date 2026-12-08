@@ -2585,21 +2585,15 @@ pub(crate) fn granted_cast_triggers(
 /// CR 601.2a: the zone a granted spell was cast from. "Your hand" is the
 /// caster's own hand, so it is read only for spells you cast.
 fn cast_zone(zone: &ast::ZoneRef, caster: &PlayerExpr) -> Result<HistoryZone, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    if zone.position.is_some() || zone.depth.is_some() {
-        return Err(gap("spell-grant:from"));
-    }
-    let owner = zone.owner.as_deref();
-    Ok(match (zone.zone, owner) {
-        (ast::Zone::Hand, Some(Owner::Your)) if *caster == PlayerExpr::static_controller() => {
-            HistoryZone::OwnHand
+    match super::triggers::cast_origin(zone) {
+        Some(HistoryZone::OwnHand) if *caster == PlayerExpr::static_controller() => {
+            Ok(HistoryZone::OwnHand)
         }
-        (ast::Zone::Hand, None | Some(Owner::Any)) => HistoryZone::Hand,
-        (ast::Zone::Graveyard, None | Some(Owner::Any)) => HistoryZone::Graveyard,
-        (ast::Zone::Exile, None) => HistoryZone::Exile,
-        (ast::Zone::Command, None) => HistoryZone::Command,
-        _ => return Err(gap("spell-grant:from")),
-    })
+        Some(HistoryZone::OwnHand | HistoryZone::OwnGraveyard) | None => {
+            Err(gap("spell-grant:from"))
+        }
+        Some(zone) => Ok(zone),
+    }
 }
 
 /// CR 702.40a: whether `spells` admits only instant and sorcery spells.

@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "0c30b7b3cd317b95d21e12e2911f003f28eaaf9a18d231cb6467f149aa9fe6bc",
+    "d89e0236e83c9cde345fe92ac4894d963ef35cb0a37ce0d860d4ae5c22504da5",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -3534,6 +3534,8 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
                 spell: Pred::source(),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             },
             intervening_if: None,
             match_if: None,

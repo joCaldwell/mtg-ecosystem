@@ -1426,7 +1426,8 @@ pub(super) fn zone_matches(zone: HistoryZone, actual: Option<Zone>, actor: Playe
         | (HistoryZone::Graveyard, Some(Zone::Graveyard { .. }))
         | (HistoryZone::Exile, Some(Zone::Exile))
         | (HistoryZone::Command, Some(Zone::Command { .. })) => true,
-        (HistoryZone::OwnHand, Some(Zone::Hand { owner })) => owner == actor,
+        (HistoryZone::OwnHand, Some(Zone::Hand { owner }))
+        | (HistoryZone::OwnGraveyard, Some(Zone::Graveyard { owner })) => owner == actor,
         _ => false,
     }
 }

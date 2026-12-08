@@ -154,6 +154,14 @@ pub enum EventPattern {
         /// some permanent the spell targets as it becomes cast matches.
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         target: Pred,
+        /// CR 601.2a: the zone the spell was cast from matches, "your"
+        /// zones read against the ability's controller. (D) At most one of
+        /// `from` and `not_from` is set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
+        /// CR 601.2a: "from anywhere other than": the zone doesn't match.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_from: Option<HistoryZone>,
     },
     /// CR 707.10: a player puts a copy of a spell onto the stack. A copy isn't
     /// cast, so no [`Self::Cast`] matches it; each copy is one occurrence
@@ -285,7 +293,7 @@ impl EventPattern {
         match self {
             Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),
             event => {
-                matches!(event, Self::Cast { caster, spell, targets_source: false, target }
+                matches!(event, Self::Cast { caster, spell, targets_source: false, target, .. }
                 if *caster == PlayerExpr::you(Context::Triggered)
                     && *spell == Pred::source() && target.is_empty())
             }
@@ -949,6 +957,14 @@ fn check_event_branches(
             return Err(KirError::Scope(
                 "competing damage recipient selectors".into(),
             ));
+        }
+        // CR 601.2a: one zone match, or its negation.
+        EventPattern::Cast {
+            from: Some(_),
+            not_from: Some(_),
+            ..
+        } => {
+            return Err(KirError::Scope("competing cast-origin zones".into()));
         }
         EventPattern::DealsDamage {
             permanent_recipient: Some(_),

@@ -45,8 +45,22 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
         spell: Pred::source(),
         targets_source: false,
         target: Pred::default(),
+        from: None,
+        not_from: None,
     };
     assert!(check_event(&pair(entry, own_cast), false).is_err());
+    // CR 601.2a: one cast-origin zone match, or its negation, never both.
+    let zoned = |from, not_from| EventPattern::Cast {
+        caster: PlayerExpr::you(Context::Triggered),
+        spell: Pred::default(),
+        targets_source: false,
+        target: Pred::default(),
+        from,
+        not_from,
+    };
+    check_event(&zoned(None, Some(HistoryZone::OwnHand)), false).unwrap();
+    let both = zoned(Some(HistoryZone::OwnGraveyard), Some(HistoryZone::OwnHand));
+    assert!(check_event(&both, false).is_err());
 }
 use crate::{BeginningStep, PermanentFilter};
 
@@ -969,6 +983,8 @@ fn event_patterns_admit_only_what_collection_and_recovery_agree_on() {
                 spell: Pred(vec![status.clone()]),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             },
             false,
         );
@@ -1827,6 +1843,8 @@ fn name_atoms_are_admitted_only_where_a_name_is_read() {
                 spell: filter.clone(),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             },
         ] {
             assert!(

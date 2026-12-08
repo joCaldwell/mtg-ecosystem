@@ -1044,8 +1044,9 @@ fn validate_trigger_branch(
                     }
                     _ => {
                         cast.comparison_types.is_empty()
-                            && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, .. }
+                            && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, from, not_from }
                         if player_in(caster, Some(cast.caster), controller)
+                            && cast_zone_holds(*from, *not_from, cast, controller)
                             && (!*targets_source || cast.targets.contains(&source))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
