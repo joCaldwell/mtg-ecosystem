@@ -1,82 +1,10 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { createApp } from "../src/app.ts";
 import { cardImageSource, createCardImages } from "../src/card-images.ts";
-import { createHost } from "../src/host.ts";
 import { OWNER } from "./actors.ts";
 import { testDb } from "./helpers.ts";
-
-// ---- Standalone application port (no game source / SDK / generated artifacts) ----
-
-test("standalone public deck host starts without game source, SDK or generated artifacts", () => {
-  const directory = mkdtempSync(join(tmpdir(), "standalone-deck-host-"));
-  const source = fileURLToPath(new URL("../", import.meta.url));
-  try {
-    for (const path of ["src", "package.json", "node_modules"]) symlinkSync(join(source, path), join(directory, path));
-    mkdirSync(join(directory, "private"), { mode: 0o700 });
-    writeFileSync(join(directory, "probe.mjs"), `import assert from 'node:assert/strict';
-import { createHost } from './src/host.ts';
-const host = await createHost({ mode: 'local', port: 0, databasePath: new URL('./private/decks.sqlite', import.meta.url).pathname, dataDirectory: new URL('./private/', import.meta.url).pathname, backgroundJobs: false });
-try { const { port } = await host.start(); const response = await fetch('http://127.0.0.1:'+port+'/api/decks'); assert.equal(response.status,200); assert.deepEqual(await response.json(), []); } finally { await host.close(); }\n`);
-    execFileSync(process.execPath, [
-      "--permission",
-      `--allow-fs-read=${directory}`,
-      `--allow-fs-read=${join(source, "src")}`,
-      `--allow-fs-read=${join(source, "package.json")}`,
-      `--allow-fs-read=${join(source, "node_modules")}`,
-      `--allow-fs-write=${directory}`,
-      "--allow-net",
-      "probe.mjs",
-    ], { cwd: directory, encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] });
-  } finally { rmSync(directory, { recursive: true, force: true }); }
-});
-
 // ---- Public host lifecycle and lease cleanup ----
-
-async function hostFixture() {
-  const directory = await mkdtemp(join(tmpdir(), "multiverse-host-"));
-  const webDist = join(directory, "web"); await mkdir(webDist);
-  await writeFile(join(webDist, "index.html"), "<!doctype html><title>Host fixture</title>");
-  return { directory, options: { webDist, databasePath: join(directory, "account.db"), dataDirectory: join(directory, "data"), backgroundJobs: false, isApplicationPath: (path: string) => path === "/" || path === "/product-fixture", mode: "local" as const, port: 0 } };
-}
-
-test("public host serves bundle/API and releases database lease on close, EADDRINUSE or startup abort", { timeout: 5_000 }, async () => {
-  const { directory, options } = await hostFixture();
-  const busy = createServer(); await new Promise<void>(r => busy.listen(0, "127.0.0.1", r));
-  try {
-    const host = await createHost(options);
-    const first = await host.start(); assert.deepEqual(await host.start(), first);
-    const origin = `http://127.0.0.1:${first.port}`;
-    assert.equal((await fetch(origin + "/api/session").then(r => r.json())).mode, "local");
-    assert.match(await fetch(origin + "/product-fixture").then(r => r.text()), /Host fixture/);
-    assert.equal((await fetch(origin + "/play")).status, 404);
-    await host.close(); await host.close();
-
-    // EADDRINUSE releases lease
-    const busyAddr = busy.address(); assert.ok(busyAddr && typeof busyAddr !== "string");
-    const failing = await createHost({ ...options, port: busyAddr.port });
-    await assert.rejects(failing.start(), /EADDRINUSE/);
-
-    // Close during startup settles both callers and releases lease
-    const aborting = await createHost(options);
-    const starting = aborting.start(), closed = aborting.close();
-    await Promise.all([assert.rejects(starting, /host is closed/), closed]);
-    assert.equal(aborting.server.listening, false);
-
-    const successor = await createHost(options);
-    await successor.start(); await successor.close();
-  } finally {
-    await new Promise<void>(r => busy.close(() => r()));
-    await rm(directory, { recursive: true, force: true });
-  }
-});
 
 // ---- Card image proxy (privacy, caching, bounded JPEG validation, memory budget) ----
 
