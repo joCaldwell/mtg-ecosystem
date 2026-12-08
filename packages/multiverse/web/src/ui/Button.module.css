@@ -9,7 +9,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--button-bg);
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   color: var(--text);
   font-weight: var(--weight-button);
   white-space: nowrap;
@@ -18,7 +18,7 @@
 
 .button:hover:not(:disabled) {
   background: var(--button-bg-hover);
-  box-shadow: var(--edge-hover), var(--edge-highlight);
+  box-shadow: var(--edge-hover);
 }
 
 .button:active:not(:disabled, [aria-disabled="true"]) {
