@@ -301,9 +301,11 @@ pub enum PlayerAction {
     LoseLife,
     /// CR 104.3: the player doesn't lose the game, except by conceding.
     LoseGame,
-    /// CR 104.2b: the player doesn't win the game by an effect. No verb
-    /// makes a player win (guarded by `no_verb_makes_a_player_win_the_game`),
-    /// and CR 104.2a's last-player win overrides this rule.
+    /// CR 104.2b: the player doesn't win the game by an effect. The only
+    /// verb that makes a player win, `Verb::GameResult`, reads this rule
+    /// where it lands in the core, as its loss arm reads `LoseGame`; a new
+    /// win must read it there too. CR 104.2a's last-player win overrides
+    /// this rule.
     WinGame,
     /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
     /// matches, by any permission; an empty filter is every spell. The
