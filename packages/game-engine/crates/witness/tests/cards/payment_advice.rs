@@ -498,18 +498,19 @@ fn payment_advice_declines_a_copy_with_a_public_oracle_id() {
         },
     );
     mutation(&mut game, 0, 1, [Color::G, Color::U]);
-    let view = read(&mut game, 0);
+    let mut view = read(&mut game, 0);
     let token = view
         .view
         .objects
-        .iter()
+        .iter_mut()
         .find(|row| row.token.is_some())
         .unwrap();
-    assert_eq!(
-        token.oracle_id,
-        oracle_id(&game.prepared.catalog, "Gilded Lotus")
-    );
-    assert!(source_index(view.decision.as_ref().unwrap(), &token.handle).is_some());
+    // Core leaves a token row's `oracle_id` empty; advice must still decline
+    // a token row that names a printed card there.
+    assert_eq!(token.oracle_id, "");
+    token.oracle_id = oracle_id(&game.prepared.catalog, "Gilded Lotus").to_owned();
+    let handle = token.handle.clone();
+    assert!(source_index(view.decision.as_ref().unwrap(), &handle).is_some());
     assert_eq!(advice(&game, &view), None);
 }
 

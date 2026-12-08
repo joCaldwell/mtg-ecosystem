@@ -120,6 +120,18 @@ test('deaths, discards, mills and tokens read by where a card came from', () => 
   assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
 });
 
+test('a copy of a spell names its original card but never pairs with that card\'s move', () => {
+  // Core names the card a copy of a spell has the values of (CR 707.2); the
+  // copy ceases to exist off the stack (CR 707.10a), so the card arriving in
+  // the graveyard is the original's.
+  const copied = { spell_copy: true };
+  const a = view({ objects: [card('s1', 'bolt', stack)], stack: [spell('s1')] });
+  const b = view({ objects: [card('c1', 'bolt', stack), card('c2', 'bolt', stack), card('s1', 'bolt', stack)],
+    stack: [spell('s1'), spell('c1', 0, copied), spell('c2', 0, copied)] });
+  const c = view({ objects: [card('c1', 'bolt', stack), card('g1', 'bolt', yard())], stack: [spell('c1', 0, copied)] });
+  assert.deepEqual(lines(read(a, b, c)), ['You: Copied [Zap]', 'You: Copied [Zap]', 'You: Resolved [Zap]']);
+});
+
 test('a created token copy is shown with the art of the card core names; a recipe token has none', () => {
   // Core names the printed card a copy shows (CR 707.2); the log draws it like the table.
   const url = 'https://cards.scryfall.io/normal/front/0/0/00000000-0000-0000-0000-000000000000.jpg';
