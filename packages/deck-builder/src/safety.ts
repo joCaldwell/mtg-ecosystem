@@ -29,6 +29,10 @@ export const ACTION_LIMITS = {
   block: { name: "blocks", caps: [30, 10] },
   deck: { name: "new decks", caps: [100, 20] },
   publish: { name: "decks shared", caps: [60, 10] },
+  playgroup: { name: "new playgroups", caps: [10, 2] },
+  post: { name: "posts", caps: [60, 10] },
+  invite: { name: "invites", caps: [30, 5] },
+  link: { name: "invite links", caps: [20, 3] },
 } as const;
 export type ActionKind = keyof typeof ACTION_LIMITS;
 
@@ -101,7 +105,7 @@ export function listBlocked(db: Database, actor: Actor): Array<{ handle: string;
 
 /** What a report can name. The kind is checked here, not by the schema, so
  * comment, player (after a game) and post add a line, not a migration. */
-export const REPORT_KINDS = ["deck", "profile"] as const;
+export const REPORT_KINDS = ["deck", "profile", "post", "playgroup"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 export const REPORT_REASONS = ["hate", "harassment", "sexual", "spam", "other"] as const;
 /** Distinct reporters whose open reports hide content until an admin reviews it. */
@@ -121,16 +125,29 @@ export function profileWithheld(db: Database, userId: number): boolean {
 export function deckWithheld(db: Database, deckId: number): boolean {
   return !!db.prepare(`SELECT 1 FROM decks d JOIN users u ON u.id = d.user_id WHERE d.id = ? AND ${withheldSql("d", "u")}`).get(deckId);
 }
+/** SQL true when users `a` and `b` (SQL expressions) share a playgroup. */
+export function sharedGroupSql(a: string, b: string): string {
+  return `EXISTS (SELECT 1 FROM playgroup_members x JOIN playgroup_members y ON y.playgroup_id = x.playgroup_id WHERE x.user_id = ${a} AND y.user_id = ${b})`;
+}
+/** SQL true when someone other than the owner may read deck `deck` by its
+ * link (§18.2): Unlisted and Public decks, and Playgroups decks for a viewer
+ * who shares a playgroup with the owner and whom the owner has not blocked.
+ * `viewer` is a user id expression, or NULL when signed out. */
+export function linkReadableSql(deck: string, viewer: string): string {
+  return `(${deck}.visibility IN ('unlisted','public') OR (${deck}.visibility = 'playgroups' AND ${sharedGroupSql(viewer, `${deck}.user_id`)}
+    AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.user_id = ${deck}.user_id AND k.blocked_id = ${viewer})))`;
+}
 export function isAdmin(db: Database, actor: Actor | null): boolean {
   return !!actor && !!db.prepare("SELECT 1 FROM users WHERE id = ? AND is_admin = 1 AND deleted_at IS NULL").get(actor.user_id);
 }
 
 type Target = { kind: ReportKind; ref: number; user_id: number };
-/** A report names a deck by its link or a person by handle; both must be someone else's and readable. */
-function resolveTarget(db: Database, actor: Actor, input: { kind?: unknown; slug?: unknown; handle?: unknown }): Target {
+/** A report names a deck by its link, a person by handle, or a playgroup or
+ * one of its posts by id; each must be someone else's and readable by the reporter. */
+function resolveTarget(db: Database, actor: Actor, input: { kind?: unknown; slug?: unknown; handle?: unknown; id?: unknown }): Target {
   if (input.kind === "deck") {
     const deck = db.prepare(`SELECT d.id, d.user_id FROM decks d JOIN users u ON u.id = d.user_id
-      WHERE d.slug = ? AND d.visibility != 'private' AND u.deleted_at IS NULL AND NOT ${withheldSql("d", "u")}`).get(String(input.slug ?? "")) as { id: number; user_id: number } | undefined;
+      WHERE d.slug = :slug AND ${linkReadableSql("d", ":viewer")} AND u.deleted_at IS NULL AND NOT ${withheldSql("d", "u")}`).get({ slug: String(input.slug ?? ""), viewer: actor.user_id }) as { id: number; user_id: number } | undefined;
     if (!deck) throw new ServiceError("There is no shared deck at that link", 404);
     return { kind: "deck", ref: deck.id, user_id: deck.user_id };
   }
@@ -138,15 +155,28 @@ function resolveTarget(db: Database, actor: Actor, input: { kind?: unknown; slug
     const user = personByHandle(db, String(input.handle ?? ""));
     return { kind: "profile", ref: user.id, user_id: user.id };
   }
+  // Only members read a playgroup's name and posts, so only they report them.
+  if (input.kind === "playgroup") {
+    const group = db.prepare(`SELECT g.id, g.user_id FROM playgroups g JOIN playgroup_members m ON m.playgroup_id = g.id AND m.user_id = ?
+      WHERE g.id = ?`).get(actor.user_id, Number(input.id)) as { id: number; user_id: number } | undefined;
+    if (!group) throw new ServiceError("There is no playgroup of yours with that id", 404);
+    return { kind: "playgroup", ref: group.id, user_id: group.user_id };
+  }
+  if (input.kind === "post") {
+    const post = db.prepare(`SELECT p.id, p.user_id FROM playgroup_posts p JOIN playgroup_members m ON m.playgroup_id = p.playgroup_id AND m.user_id = ?
+      WHERE p.id = ?`).get(actor.user_id, Number(input.id)) as { id: number; user_id: number } | undefined;
+    if (!post) throw new ServiceError("There is no post with that id in your playgroups", 404);
+    return { kind: "post", ref: post.id, user_id: post.user_id };
+  }
   throw new ServiceError(`A report names a ${REPORT_KINDS.join(" or ")}`);
 }
 
 /** One report per person per target. Reports from HIDE_THRESHOLD different
  * people hide the target until an admin reviews it. */
-export function report(db: Database, actor: Actor, input: { kind?: unknown; slug?: unknown; handle?: unknown; reason?: unknown; note?: unknown }) {
+export function report(db: Database, actor: Actor, input: { kind?: unknown; slug?: unknown; handle?: unknown; id?: unknown; reason?: unknown; note?: unknown }) {
   requireUi(actor, "report something");
   const target = resolveTarget(db, actor, input);
-  if (target.user_id === actor.user_id) throw new ServiceError("You can't report your own deck or profile");
+  if (target.user_id === actor.user_id) throw new ServiceError("You can't report your own deck, profile, playgroup or post");
   if (!REPORT_REASONS.includes(input.reason as never)) throw new ServiceError(`Choose a reason: ${REPORT_REASONS.join(", ")}`);
   const note = String(input.note ?? "").trim();
   if (note.length > 500) throw new ServiceError("Keep the note under 500 characters");
@@ -168,7 +198,7 @@ export function relations(db: Database, actor: Actor, input: { slug?: string | n
   requireUi(actor, "see who you blocked or reported");
   // A deck reads here as it does everywhere: private or withheld ones only for their owner.
   const deck = input.slug ? db.prepare(`SELECT d.id, d.user_id FROM decks d JOIN users u ON u.id = d.user_id
-    WHERE d.slug = ? AND (d.user_id = ? OR (d.visibility != 'private' AND NOT ${withheldSql("d", "u")}))`).get(input.slug, actor.user_id) as { id: number; user_id: number } | undefined : undefined;
+    WHERE d.slug = :slug AND (d.user_id = :viewer OR (${linkReadableSql("d", ":viewer")} AND NOT ${withheldSql("d", "u")}))`).get({ slug: input.slug, viewer: actor.user_id }) as { id: number; user_id: number } | undefined : undefined;
   const person = deck ? deck.user_id : input.handle ? (db.prepare("SELECT id FROM users WHERE handle = ? AND deleted_at IS NULL").get(input.handle) as { id: number } | undefined)?.id : undefined;
   if (person === undefined) throw new ServiceError("There is no one there", 404);
   const reported = (kind: ReportKind, ref: number) => !!db.prepare(`SELECT 1 FROM reports r JOIN moderation_targets m ON m.id = r.target_id
@@ -196,6 +226,8 @@ export function moderationQueue(db: Database, actor: Actor) {
   const reports = db.prepare(`SELECT r.reason, r.note, r.created_at, COALESCE(u.handle, 'name filter') AS reporter FROM reports r LEFT JOIN users u ON u.id = r.user_id
     WHERE r.target_id = ? AND r.resolved_at IS NULL ORDER BY r.created_at DESC`);
   const deck = db.prepare("SELECT d.name, d.slug, d.visibility, b.thesis FROM decks d LEFT JOIN briefs b ON b.deck_id = d.id WHERE d.id = ?");
+  const post = db.prepare("SELECT p.body, g.name AS playgroup FROM playgroup_posts p JOIN playgroups g ON g.id = p.playgroup_id WHERE p.id = ?");
+  const group = db.prepare("SELECT name FROM playgroups WHERE id = ?");
   return {
     threshold: HIDE_THRESHOLD,
     targets: targets.map(t => {
@@ -204,7 +236,10 @@ export function moderationQueue(db: Database, actor: Actor) {
         id: t.id, kind: t.kind, hidden: t.hidden_at !== null,
         owner: { handle: t.handle, display_name: t.display_name, standing: t.standing },
         // The reported words; a deleted deck has none left to act on.
-        deck: t.kind === "deck" ? d ? { name: d.name, slug: d.visibility === "private" ? null : d.slug, thesis: d.thesis ?? "" } : null : undefined,
+        deck: t.kind === "deck" ? d ? { name: d.name, slug: ["unlisted", "public"].includes(d.visibility) ? d.slug : null, thesis: d.thesis ?? "" } : null : undefined,
+        // A deleted post or playgroup has none left to act on.
+        post: t.kind === "post" ? (post.get(t.ref) as { body: string; playgroup: string } | undefined) ?? null : undefined,
+        playgroup: t.kind === "playgroup" ? (group.get(t.ref) as { name: string } | undefined) ?? null : undefined,
         reports: reports.all(t.id) as Array<{ reason: string; note: string; created_at: string; reporter: string }>,
       };
     }),

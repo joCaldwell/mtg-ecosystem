@@ -2196,8 +2196,9 @@ pub(super) fn triggered_instances_printed(
     for (block, ability) in abilities.iter().enumerate() {
         let keywords: Vec<&ast::KeywordInstance> = match ability {
             ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
-            // CR 113.10: a keyword a static grants to spells as they are cast.
-            ast::Ability::Static(ability) => crate::rules::spell_grant_keywords(&ability.effect),
+            // CR 113.10: a keyword a static grants to permanents, or to
+            // spells as they are cast.
+            ast::Ability::Static(ability) => crate::rules::static_grant_keywords(&ability.effect),
             // CR 113.10, 611.2a, 611.2f: a keyword a resolving instruction
             // grants to spells as they are cast, or to the next spell cast.
             ast::Ability::Triggered(ability) => {
@@ -2264,12 +2265,12 @@ fn instruction_grant_keywords(
 /// ability unless that player pays [cost]." One fixed mana cost or "Pay N
 /// life" lowers; any other cost rejects under `keyword:ward:cost`.
 pub(super) fn ward(
-    card: &Card<'_>,
+    holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
     use kir::{Node, PlayerExpr, Pred, Ref, TargetingKind, Verb};
-    if matches!(card.kind, CardKind::Instant | CardKind::Sorcery) {
+    if !holder.permanent {
         return Err(unsupported("keyword", "keyword:ward:source"));
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
@@ -2401,6 +2402,63 @@ pub(super) fn ward_printed(
         return Err(reject());
     }
     Ok(())
+}
+
+/// What a keyword's lowering asks of the permanent that has the ability
+/// (CR 113.10): the printed card's own kinds, or what a static's scope
+/// says of every recipient. A recipient is a battlefield permanent, so
+/// "this permanent" always holds of it; "this creature" holds only when
+/// the scope names creatures alone.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Holder {
+    pub creature: bool,
+    pub permanent: bool,
+}
+
+impl Holder {
+    pub(super) fn of(card: &Card<'_>) -> Self {
+        Self {
+            creature: card.has_type(CardKind::Creature),
+            permanent: !matches!(card.kind, CardKind::Instant | CardKind::Sorcery),
+        }
+    }
+
+    /// The recipients of a static whose source is `card`.
+    pub(super) fn recipients(scope: &kir::Scope, card: &Card<'_>) -> Self {
+        Self {
+            creature: match scope {
+                kir::Scope::Source => card.has_type(CardKind::Creature),
+                kir::Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_creatures()),
+            },
+            permanent: true,
+        }
+    }
+}
+
+/// CR 113.10, 702.21a, 702.1: the triggered ability a keyword of a
+/// permanent is, and the keyword's spelling, for a static that grants it:
+/// the same lowering a printed instance uses. `None` when the keyword is
+/// no such triggered ability.
+pub(super) fn granted(
+    holder: Holder,
+    keyword: &ast::KeywordInstance,
+    block: u32,
+) -> Result<Option<(TriggeredAbility, String)>, Failure> {
+    if keyword.keyword == "ward" {
+        let (_, spelling) = ward_cost(keyword)?;
+        return Ok(Some((
+            ward(holder, keyword, block)?,
+            format!("ward{spelling}"),
+        )));
+    }
+    if !is_triggered(keyword) {
+        return Ok(None);
+    }
+    let spelling = match amount(keyword) {
+        Some(n) => format!("{} {n}", keyword.keyword),
+        None => keyword.keyword.clone(),
+    };
+    Ok(Some((triggered(holder, keyword, block)?, spelling)))
 }
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
@@ -2546,14 +2604,16 @@ pub(crate) fn cast_keyword_trigger(
 /// forms to permanent cards. Pinned rules text:
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn triggered(
-    card: &Card<'_>,
+    holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
     let source = || unsupported("keyword", format!("keyword:{}:source", keyword.keyword));
-    let creature = card.has_type(CardKind::Creature);
-    let permanent = !matches!(card.kind, CardKind::Instant | CardKind::Sorcery);
+    let Holder {
+        creature,
+        permanent,
+    } = holder;
     let n = amount(keyword).unwrap_or(1);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let this = SetExpr::One {

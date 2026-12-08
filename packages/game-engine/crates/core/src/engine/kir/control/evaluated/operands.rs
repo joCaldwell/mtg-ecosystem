@@ -1114,10 +1114,15 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             affects,
             restriction,
             until,
-        } => (
-            txn.combat_prohibition_kind(&frame, affects, *restriction)?,
-            until,
-        ),
+        } => {
+            // CR 611.2c: a nested restriction names one object or a class;
+            // a variable member set is a top-level instruction only.
+            let mut kinds = txn.combat_prohibition_kinds(&frame, affects, *restriction)?;
+            if kinds.len() > 1 {
+                return Err("nested combat restriction over a target set".into());
+            }
+            (kinds.pop(), until)
+        }
         Verb::InstallReplacement { rule, until } => {
             (txn.instruction_replacement(&frame, rule)?, until)
         }

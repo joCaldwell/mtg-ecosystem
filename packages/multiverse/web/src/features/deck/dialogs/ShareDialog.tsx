@@ -11,6 +11,7 @@ import { useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
 import styles from "./ShareDialog.module.css";
 
+
 export function ShareDialog({ onClose }: { onClose: () => void }) {
   const state = useDeckState();
   const { deck } = state;
@@ -48,6 +49,7 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
             onChange={(visibility) => { if (visibility !== deck.visibility) updateSharing({ visibility }); }}
             options={[
               { value: "private", label: "Private" },
+              { value: "playgroups", label: <><Icon name="people" /> Playgroups</>, title: "Everyone in your playgroups" },
               { value: "unlisted", label: <><Icon name="link" /> Unlisted</> },
               { value: "public", label: <><Icon name="globe" /> Public</> },
             ]}
@@ -60,11 +62,12 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
             <div className={styles.link}>
               <TextField readOnly value={link} aria-label="Link to this deck" onFocus={(e) => e.currentTarget.select()} />
               <Button onClick={() => void copy()} disabled={busy || deck.visibility === "private"}>Copy link</Button>
-              <ButtonLink href={href({ page: "shared", slug: deck.slug! })} target="_blank" rel="noreferrer">Preview public page</ButtonLink>
+              <ButtonLink href={href({ page: "shared", slug: deck.slug! })} target="_blank" rel="noreferrer">Preview {deck.visibility === "playgroups" ? "shared" : "public"} page</ButtonLink>
             </div>
           ) : (
-            <Text tone="muted" as="p">Choose Unlisted or Public to create a link.</Text>
+            <Text tone="muted" as="p">Choose Playgroups, Unlisted or Public to create a link.</Text>
           )}
+          {deck.visibility === "playgroups" && <Text tone="muted" as="p" size="sm">Only members of your playgroups can open it.</Text>}
           <Text role="status" as="p" size="sm" className={styles.status}>{copyStatus}</Text>
         </Stack>
 
