@@ -13,24 +13,17 @@ const BURNING_SUN_CAVALRY: &str = record!("9da7e8b5-887d-4174-b7aa-982fd052fcd1"
 const PUGNACIOUS_HAMMERSKULL: &str = record!("da989677-3647-46b8-aa56-b2cfb60f7a2a");
 const AUTARCH_MAMMOTH: &str = record!("eb50b5f2-4840-4f90-9c85-40fc581be9c7");
 const FURIOUS_FOREBEAR: &str = record!("4fb1d33f-a87d-46cf-a73e-882c3dbcb26f");
-const RELUCTANT_DOUNGUARD: &str = record!("162dcfa0-36e4-41cd-8322-08e810ff04d4");
 const BRIGHTFIELD_MUSTANG: &str = record!("1b05e355-38a5-4307-9d8b-e99ec30f8ed3");
 
 /// One located rejection per gate class the reader doesn't read. The cast
 /// class has no archive card that reaches it (each rejects earlier, at the
 /// account or the block kind); the compiler shows it
-/// (`event_gates_read_designations_on_supported_events`). Reluctant
-/// Dounguard's source-counter gate now lowers, and the card stops at its
-/// effect.
+/// (`event_gates_read_designations_on_supported_events`).
 #[test]
 fn unread_gates_reject_by_class() {
     for (raw, reason) in [
         (AUTARCH_MAMMOTH, "trigger:event_gated:branch"),
         (FURIOUS_FOREBEAR, "trigger:event_gated:look_back"),
-        (
-            RELUCTANT_DOUNGUARD,
-            "verb:remove-counters:counter_kind_or_amount",
-        ),
         (
             BRIGHTFIELD_MUSTANG,
             "trigger:event_gated:subject_status:saddled",
