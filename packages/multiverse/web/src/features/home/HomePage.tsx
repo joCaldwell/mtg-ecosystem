@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useSession } from "../../app/Session.tsx";
@@ -10,6 +10,8 @@ import { CommanderSearch, freeDeckName, NewDeckDialog, startDeck } from "../deck
 import { ImportDialog } from "../import/index.ts";
 import { HomeBanner } from "./HomeBanner.tsx";
 import styles from "./HomePage.module.css";
+
+const RecentlyShared = lazy(() => import("../browse/index.ts").then(m => ({ default: m.RecentlyShared })));
 
 /** The deck to pick up again: the newest edit among live decks. */
 function lastEdited(decks: readonly DeckSummary[]): DeckSummary | null {
@@ -35,6 +37,7 @@ export function HomePage() {
         </HomeBanner>
         <YourDecks decks={decks.data} />
       </>}
+    {decks.data && <Suspense fallback={null}><RecentlyShared /></Suspense>}
     {dialog === "new" && <NewDeckDialog onClose={() => setDialog(null)} />}
     {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} />}
   </Page>;

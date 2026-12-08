@@ -27,9 +27,11 @@ const LEGEND: MarkKind[] = ["memory", "decision"];
 const NONE = new Set<string>();
 const NO_ADDS = new Map<string, ProposalItem[]>();
 
-export function DeckList({ view, emptyAction, EditorEffects }: {
+export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   view: DeckViewModel;
   emptyAction?: ReactNode;
+  /** A fresh deck's quiet way to other players' decks, under the list. */
+  starter?: ReactNode;
   EditorEffects?: ComponentType<DeckListEditorEffectsProps>;
 }) {
   const { state, readOnly, viewer } = useDeckList();
@@ -147,6 +149,7 @@ export function DeckList({ view, emptyAction, EditorEffects }: {
             {/* Only the commander so far: the rest of the deck is the next step. */}
             {emptyAction && !filter && layout.groups.length === 0 && layout.maybe.length === 0 && layout.companions.length === 0 &&
               <EmptyState title={`Fill the other ${Math.max(0, 100 - layout.commanders.length)}`} action={emptyAction} />}
+            {starter && !filter && <div className={styles.starter}>{starter}</div>}
             <MaybeList cards={layout.maybe} filter={filter} />
             <TokenList filter={filter} />
           </>

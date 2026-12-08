@@ -59,6 +59,10 @@ function DeckGate({ startInReview }: { startInReview: boolean }) {
   return <DeckScreen startInReview={startInReview} />;
 }
 
+// Below this many cards (commanders included) a deck is fresh: it offers other
+// players' Public decks with its first commander as a starting point.
+const FRESH_DECK = 20;
+
 function DeckScreen({ startInReview }: { startInReview: boolean }) {
   const page = useDeckHeaderScroll();
   const state = useDeckState();
@@ -164,6 +168,14 @@ function DeckScreen({ startInReview }: { startInReview: boolean }) {
     "shift+a": (event) => canReview(event) && setConfirmingAll(true),
   });
 
+  const { commanders: [leader], groups, maybe, companions } = view.layout;
+  const starter = leader && state.deck.category !== "archived" && state.computed.card_count < FRESH_DECK
+    ? <ButtonLink variant="ghost" href={`${href({ page: "browse" })}?commander=${encodeURIComponent(leader.oracle_id)}`}>See public {leader.name} decks</ButtonLink>
+    : undefined;
+  // Beside Import while the commander is alone (the list's empty state), else under the list.
+  const alone = groups.length === 0 && maybe.length === 0 && companions.length === 0;
+  const importList = <Button onClick={() => ui.openDialog("import")} aria-haspopup="dialog">Import a list</Button>;
+
   return (
     <CardOpenProvider onOpen={openByName}>
       <DeckViewProvider value={view}>
@@ -179,7 +191,8 @@ function DeckScreen({ startInReview }: { startInReview: boolean }) {
               list={
                 <>
                   <DeckFilterSummary />
-                  <DeckList view={view} EditorEffects={DeckListEditorEffects} emptyAction={state.deck.category === "archived" ? undefined : <Button onClick={() => ui.openDialog("import")} aria-haspopup="dialog">Import a list</Button>} />
+                  <DeckList view={view} EditorEffects={DeckListEditorEffects} starter={alone ? undefined : starter}
+                    emptyAction={state.deck.category === "archived" ? undefined : <>{importList}{starter}</>} />
                   {state.deck.category !== "archived" && <SelectionBar />}
                 </>
               }
