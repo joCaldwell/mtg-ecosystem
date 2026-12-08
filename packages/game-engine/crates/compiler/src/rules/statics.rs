@@ -1648,16 +1648,6 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
                 qualified_condition(x.condition.as_deref(), x.condition_kind)?,
             )
         }
-        C::BlockingFilter(x)
-            if x.mode == ast::CombatRuleBlockerFilterMode::Only
-                && matches!(scope(&x.attackers, false)?, Scope::Matching { filter, .. }
-                if filter.0 == [Atom::Type { kind: CardKind::Creature }, Atom::Keyword { keyword: KeywordAbility::Flying }]) =>
-        {
-            (
-                CombatRequirement::CanBlockOnlyFlying,
-                qualified_condition(x.condition.as_deref(), x.condition_kind)?,
-            )
-        }
         C::AsThough(x)
             if x.defenders.is_none() && x.attackers.is_none() && lacks_defender_to_attack(x) =>
         {
