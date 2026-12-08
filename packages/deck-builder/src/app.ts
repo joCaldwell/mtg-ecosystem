@@ -906,7 +906,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (e.kind === "ui") res.setHeader("X-Multiverse-UI-Limit","1");
       }
       if (e instanceof AppError) return json(e.status, { error: e.message });
-      json(500, { error: "Internal error" });
+      json(500, { error: "Something went wrong on our side. Try again in a moment." });
     }
   }));
 
