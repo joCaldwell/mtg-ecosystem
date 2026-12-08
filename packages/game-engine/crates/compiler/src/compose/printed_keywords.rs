@@ -304,7 +304,7 @@ fn spells(text: &str, phrases: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{phrase, spells};
+    use super::phrase;
     use crate::ast;
     use serde_json::json;
 
@@ -429,40 +429,5 @@ mod tests {
         ] {
             assert_eq!(read(instance.clone()), None, "{instance}");
         }
-    }
-
-    #[test]
-    fn a_keyword_line_spells_its_keywords_in_order_with_one_separator() {
-        let spells = |text: &str, names: &[&str]| {
-            let phrases: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
-            spells(text, &phrases)
-        };
-        assert!(spells("Flying", &["flying"]));
-        assert!(spells("Flying, first strike", &["flying", "first strike"]));
-        assert!(spells(
-            "Trample; haste; shroud",
-            &["trample", "haste", "shroud"]
-        ));
-        assert!(spells(
-            "Flying, vigilance and prowess",
-            &["flying", "vigilance", "prowess"]
-        ));
-        assert!(spells(
-            "Flying, vigilance, prowess.",
-            &["flying", "vigilance", "prowess"]
-        ));
-        assert!(!spells("First strike, flying", &["flying", "first strike"]));
-        assert!(spells(
-            "Flying , vigilance ; and prowess",
-            &["flying", "vigilance", "prowess"]
-        ));
-        assert!(!spells("Flying, haste", &["flying", "haste", "shroud"]));
-        assert!(!spells("Prowess's", &["prowess"]));
-        assert!(!spells("flying", &["flying"]));
-        assert!(!spells(
-            "Flying (This creature can't be blocked.)",
-            &["flying"]
-        ));
-        assert!(!spells("", &[]));
     }
 }

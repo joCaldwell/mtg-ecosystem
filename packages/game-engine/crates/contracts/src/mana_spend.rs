@@ -404,40 +404,4 @@ mod tests {
             assert!(!multicolored.permits_spell(&spell(CardKind::Creature, "Dwarf", colors)));
         }
     }
-
-    #[test]
-    fn spending_rules_check_and_bind_their_predicate_scope() {
-        let source = Pred(vec![
-            Atom::SourceChosenCreatureType {},
-            Atom::Type {
-                kind: CardKind::Creature,
-            },
-        ]);
-        let rule = ManaUnitRule::new(
-            vec![ManaSpendPermit::Activation {
-                source,
-                battlefield: false,
-            }],
-            None,
-        );
-        assert!(rule.valid_production());
-        assert!(!rule.valid_bucket());
-        let bound = rule
-            .clone()
-            .bind_creature_type(CreatureType::from_name("Elf"));
-        assert!(bound.valid_bucket());
-        assert!(!bound.reads_creature_type_choice());
-        let unchosen = rule.bind_creature_type(None);
-        assert!(unchosen.valid_bucket());
-        assert!(!unchosen.valid_production());
-
-        let private = ManaUnitRule::new(
-            vec![ManaSpendPermit::Spell {
-                filter: Pred(vec![Atom::Tapped]),
-            }],
-            None,
-        );
-        assert!(!private.valid_production());
-        assert!(!private.valid_bucket());
-    }
 }

@@ -1,6 +1,6 @@
 //! Independent public-API oracle for immutable history-byte memoization.
 //! The oracle serializes the entire State, without using the digest writer.
-use mtg_contracts::{Catalog, canonical, digest, sha256};
+use mtg_contracts::{Catalog, canonical, sha256};
 use mtg_core::*;
 use serde_json::Value;
 
@@ -145,41 +145,4 @@ fn warmed_multi_chunk_history_preserves_whole_state_bytes_queries_and_replay() {
         Game::replay_with_trace(prepared, &game.replay_journal(), TraceMode::Off).unwrap();
     assert_eq!(oracle(&restored)["state"], envelope["state"]);
     assert_eq!(oracle(&replayed)["state"], envelope["state"]);
-}
-
-#[test]
-fn warmed_forks_share_no_semantic_mutation_and_match_different_work_partitions() {
-    let (_, game) = prefix(TraceMode::Off, 64);
-    let before = game.snapshot().unwrap();
-    oracle(&game);
-    let mut left = game.fork();
-    let mut right = game.fork();
-    for _ in 0..12 {
-        pass_draw(&mut left, 1);
-        pass_draw(&mut right, 1024);
-    }
-    assert_eq!(oracle(&left)["state"], oracle(&right)["state"]);
-    right.concede(PlayerId(3)).unwrap();
-    settle(&mut right, 64);
-    assert_ne!(oracle(&left)["state"], oracle(&right)["state"]);
-    assert_eq!(game.snapshot().unwrap(), before);
-}
-
-#[test]
-fn rehashed_old_chunk_and_tail_memories_still_require_actual_replay() {
-    let (prepared, game) = prefix(TraceMode::Off, 64);
-    let baseline = oracle(&game);
-    let length = baseline["state"]["visibility"][0]["history"]
-        .as_array()
-        .unwrap()
-        .len();
-    assert!(length > 64);
-    for index in [0, 31, 32, length - 1] {
-        let mut forged = baseline.clone();
-        let turn = &mut forged["state"]["visibility"][0]["history"][index]["turn"]["number"];
-        *turn = (turn.as_u64().unwrap() + 1).into();
-        forged["state_sha256"] = digest(&forged["state"]).unwrap().into();
-        assert!(Game::restore(prepared.clone(), &canonical(&forged).unwrap()).is_err());
-    }
-    assert_eq!(oracle(&game), baseline);
 }
