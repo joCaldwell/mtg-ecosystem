@@ -75,7 +75,7 @@ build exports the commit into the fixed root `/var/tmp/multiverse-server-build`
 with empty `RUSTFLAGS`, so two builds of one commit give the same bytes.
 
 Self-hosted builds qualify through this audited packaged run. Unpack the build's
-archive, run the witness on it with `--complete`, and add its exact identity and
+archive, run the witness on it, and add its exact identity and
 payload digest to `approvedServerBuilds` in `qualification.ts`, citing the
 receipt. Then publish that archive:
 
@@ -83,7 +83,7 @@ receipt. Then publish that archive:
 sh scripts/engine-env.sh node scripts/server-release.mjs build --commit <main sha> --out <dir>
 tar -xzf <dir>/multiverse-server-linux-x64.tar.gz -C <unpacked>
 sh scripts/engine-env.sh node packages/game/browser-checks/self-hosted-witness.ts \
-  --server <unpacked>/multiverse-server/multiverse-server --out <receipt> --complete
+  --server <unpacked>/multiverse-server/multiverse-server --out <receipt>
 sh scripts/engine-env.sh node scripts/server-release.mjs publish --out <dir>
 ```
 

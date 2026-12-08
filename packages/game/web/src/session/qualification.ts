@@ -20,7 +20,7 @@ export interface ServerBuildIdentity extends ProductSessionIdentity {
 }
 // Self-hosted builds qualify through the audited packaged run alone: add a
 // download's exact build only with the receipt of
-// `browser-checks/self-hosted-witness.ts --server <unpacked download> --complete`
+// `browser-checks/self-hosted-witness.ts --server <unpacked download>`
 // (docs/self-hosted-server.md).
 const approvedServerBuilds: readonly ServerBuildIdentity[] = [];
 

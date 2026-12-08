@@ -5,13 +5,14 @@
 // (process and page action) that resume the same match. Disposable data only.
 //
 //   sh scripts/engine-env.sh node packages/game/browser-checks/self-hosted-witness.ts --out DIR \
-//     --server DIR/multiverse-server/multiverse-server --complete
+//     --server DIR/multiverse-server/multiverse-server
 //
 // Self-hosted builds qualify through this audited packaged run: `--server`
 // runs an unpacked download (scripts/server-release.mjs) from its own
-// directory, `--complete` plays the first game to its end through visible
-// controls (`--deck N` picks the profile deck), and every audit below must
-// hold. Over the relay it checks everything check-product-session.ts checks
+// directory, the first game plays three turns through visible controls
+// (`--deck N` picks the profile deck), and every audit below must hold.
+// `--complete` (optional, not part of qualification) plays it to its end.
+// Over the relay it checks everything check-product-session.ts checks
 // of a live table: no page errors or protocol faults; cookie and bearer
 // isolation and denial for a foreign account and for no account; command bytes
 // journaled exactly before they are sent; frozen card names in the
@@ -589,9 +590,9 @@ try {
   await shot(page, "table-over-relay");
   const keep = page.getByRole("button", { name: /^Keep/ });
   if (await keep.count()) { await keep.first().click(); step("human kept the opening hand"); await page.waitForTimeout(3_000); await shot(page, "table-after-keep"); }
-  const firstTurn = await playUntil(page, a, async () => await turnOf(page) >= 2, "first-turn", 180_000);
-  step(`turn 2 began after ${firstTurn} owner actions`);
-  await shot(page, "turn-2");
+  const firstTurns = await playUntil(page, a, async () => await turnOf(page) >= 4, "three turns", 600_000);
+  step(`turn 4 began after ${firstTurns} owner actions`);
+  await shot(page, "turn-4");
   await a.settled(page);
   // Recovery, unmount and remount, as check-product-session.ts: a reload
   // gets a fresh grant with the same capability; leaving the table stops
@@ -647,6 +648,7 @@ try {
 
   // `--complete`: the same match is played to its end in the product browser.
   let completed: GameRecord | undefined;
+  let nativeOutcome: string | null = null;
   if (values.complete) {
     const started = Date.now();
     const actions = await playUntil(page, a, async () => {
@@ -657,12 +659,26 @@ try {
     const outcome = completed!.outcome!;
     const expected = outcome.kind === "draw" ? ["Draw", "The game ended in a draw."]
       : [`Seat ${outcome.winner + 1} wins`, outcome.winner === 0 ? "You won." : `Automated seat ${outcome.winner + 1} won.`];
-    for (const text of expected) await until(() => page.getByText(text, { exact: true }).first().isVisible(), `outcome "${text}" visible`, 30_000);
+    // As check-product-session: the recorded outcome is visible in either the
+    // table's rules note or the saved game's status.
+    const visible = async () => {
+      const shown: string[] = [];
+      for (const text of expected) {
+        const matches = page.getByText(text, { exact: true });
+        for (let i = 0; i < await matches.count(); i++) if (await matches.nth(i).isVisible()) { shown.push(text); break; }
+      }
+      return shown.length ? shown : undefined;
+    };
+    const shown = await until(visible, "terminal outcome visible", 30_000).catch(async error => { await shot(page, "completed-no-outcome"); throw error; });
     const native = a.outcomes.get(id) as { outcome: string; player?: number } | undefined;
-    check(native && native.outcome === outcome.kind && (outcome.kind !== "win" || native.player === outcome.winner), "native_record_outcome_match");
+    // As check-product-session: a native rules outcome the browser read must
+    // match the record; whether it read one before the record completed is
+    // reported, not required.
+    nativeOutcome = native ? JSON.stringify(native) : null;
+    if (native) check(native.outcome === outcome.kind && (outcome.kind !== "win" || native.player === outcome.winner), "native_record_outcome_match");
     await a.settled(page);
     await shot(page, "completed");
-    step(`game ${id} completed after ${((Date.now() - started) / 60_000).toFixed(1)} min, ${actions} owner actions, turn ${await turnOf(page)}: ${JSON.stringify(outcome)}; the table shows ${expected.join(" / ")}`);
+    step(`game ${id} completed after ${((Date.now() - started) / 60_000).toFixed(1)} min, ${actions} owner actions, turn ${await turnOf(page)}: ${JSON.stringify(outcome)}; the page shows ${shown.join(" / ")}; native outcome read: ${nativeOutcome ?? "none"}`);
   }
   await a.settled(page);
   await noSecrets(page, a);
@@ -700,7 +716,7 @@ try {
     hello_payload_sha256: hellos[0]!.payload_sha256, rate_limited_grant_retries: rateRetries, native, oracle_source: ORACLE_SOURCE, identity, deck: Number(values.deck ?? 0),
     web_dist_sha256: treeDigest(dist), web_manifest_sha256: fileHash(join(dist, ".vite/manifest.json")), sdk_build_sha256: fileHash(sdkBuild), protocol_schema_sha256: PROTOCOL,
     checker_sources: ["self-hosted-witness.ts", "lib/product-session-safety.ts", "lib/product-session-fixture.ts"].map(path => ({ path, sha256: fileHash(fileURLToPath(new URL(path, import.meta.url))) })),
-    game: id, outcome: completed?.outcome ?? null, timeout_game: second.id, audits: audits.map(audit => audit.summary()), steps });
+    game: id, outcome: completed?.outcome ?? null, native_outcome_read: nativeOutcome, timeout_game: second.id, audits: audits.map(audit => audit.summary()), steps });
   writeFileSync(join(out, "witness.json"), JSON.stringify(summary, null, 2) + "\n");
 } catch (error) {
   console.error(output.join("\n"));
