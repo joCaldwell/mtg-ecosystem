@@ -1273,9 +1273,12 @@ impl GameTestkit for Game {
     ) -> Result<(), String> {
         RulesTxn::validate_characteristic_identity(
             self,
-            source,
-            0,
-            false,
+            crate::engine::copiable_identity::CopiableView::Fact {
+                source,
+                transforms: 0,
+                face_down: false,
+                copy: None,
+            },
             self.current(source)?.zone,
             c,
         )

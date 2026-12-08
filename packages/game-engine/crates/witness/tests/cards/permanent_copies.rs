@@ -202,8 +202,8 @@ fn restore(g: &Game) -> Game {
     restore_snapshot(g, &g.snapshot().unwrap())
 }
 
-/// The printed card (`VisibleToken::copied_oracle_id`) each seat's view
-/// shows for its token rows, sorted.
+/// The printed card (`VisibleObject::copied_oracle_id`) each seat's view
+/// shows for its token and copy rows, sorted.
 pub(crate) fn shown(g: &Game) -> [Vec<Option<String>>; 4] {
     std::array::from_fn(|seat| {
         let QueryResult::Complete(QueryValue::Observation(view)) =
@@ -215,7 +215,8 @@ pub(crate) fn shown(g: &Game) -> [Vec<Option<String>>; 4] {
             .view
             .objects
             .iter()
-            .filter_map(|row| row.token.as_ref().map(|t| t.copied_oracle_id.clone()))
+            .filter(|row| row.token.is_some() || row.copied_oracle_id.is_some())
+            .map(|row| row.copied_oracle_id.clone())
             .collect();
         shown.sort();
         shown

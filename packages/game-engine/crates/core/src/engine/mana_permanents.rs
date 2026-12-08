@@ -440,7 +440,7 @@ fn mana_receipt_printed_ability(
 ) -> Option<ManaAbility> {
     let before = &receipt.source;
     let index = receipt.printed_index()?;
-    txn.fact_definition(before.object, before.transforms, before.face_down)
+    txn.fact_definition(before)
         .ok()?
         .mana_abilities
         .get(index as usize)
@@ -474,7 +474,7 @@ fn validate_mana_receipt_ability(
         }
         ManaAbilityIdentity::Printed { index } => {
             let before = &receipt.source;
-            match txn.fact_definition(before.object, before.transforms, before.face_down) {
+            match txn.fact_definition(before) {
                 Ok(definition) => {
                     definition
                         .mana_abilities

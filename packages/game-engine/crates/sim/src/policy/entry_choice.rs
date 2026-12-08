@@ -74,7 +74,7 @@ pub(super) fn pick<'a>(
     };
     let filter = subject.and_then(|subject| {
         let object = view.objects.iter().find(|o| &o.handle == subject)?;
-        let printed = definition(catalog, &object.oracle_id).ok()?;
+        let printed = definition(catalog, object.values_oracle_id()).ok()?;
         let printed = match object.faces.as_ref().and_then(|f| f.active_face) {
             Some(face) => printed.face(face)?,
             None => printed,

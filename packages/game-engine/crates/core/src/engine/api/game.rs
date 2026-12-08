@@ -146,6 +146,7 @@ impl RulesTxn {
                         transforms: 0,
                         adventure_player: None,
                         face_down: false,
+                        copy: None,
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
                         exile_on_leave: false,

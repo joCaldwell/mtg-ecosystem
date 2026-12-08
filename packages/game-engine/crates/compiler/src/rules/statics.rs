@@ -449,7 +449,8 @@ pub(crate) fn lower_static(
                     }
                     StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
-                    | StaticEffect::ChooseOnEntry { .. } => {
+                    | StaticEffect::ChooseOnEntry { .. }
+                    | StaticEffect::EnterAsCopy { .. } => {
                         return Err(gap("entry-choice:conditional"));
                     }
                     StaticEffect::EntersWithCounters { .. }
@@ -536,7 +537,7 @@ pub(crate) fn lower_static(
         S::KeywordActivationLimit(_) => return Err(gap("keyword-activation-limit")),
         S::Group(_) => return Err(gap("group")),
         S::AsCascade(_) => return Err(gap("as-cascade")),
-        S::EntryCopy(_) => return Err(gap("entry-copy")),
+        S::EntryCopy(x) => ability(Battlefield, entry_copy(x)?),
         S::SkipTime(_) => return Err(gap("skip-time")),
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
@@ -1084,6 +1085,54 @@ fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
         member: None,
         zone,
     }))
+}
+
+/// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]".
+/// Copy exceptions, extra entry instructions and durations are refused by
+/// field until they lower.
+fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
+    let ast::StaticEffectEntryCopy {
+        what,
+        model,
+        optional,
+        changes,
+        entry,
+        entry_exceptions,
+        duration,
+    } = x;
+    if !crate::references::names_source(what) {
+        return Err(gap("entry-copy:source"));
+    }
+    for (present, field) in [
+        (changes.is_some(), "changes"),
+        (entry_exceptions.is_some(), "entryExceptions"),
+        (entry.is_some(), "entry"),
+        (duration.is_some(), "duration"),
+    ] {
+        if present {
+            return Err(gap(&format!("entry-copy:{field}")));
+        }
+    }
+    let ast::StaticEffectEntryCopyModel::Choose(choose) = &**model else {
+        return Err(gap("entry-copy:reference"));
+    };
+    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+    if !you(&choose.who) || optional.as_ref().is_some_and(|o| !you(&o.who)) {
+        return Err(gap("entry-copy:who"));
+    }
+    let mut filter = (*choose.filter).clone();
+    // CR 707.5: the choice is among permanents, as the AST's zone says.
+    if filter
+        .zone
+        .take()
+        .is_some_and(|zone| zone.zone != ast::Zone::Battlefield)
+    {
+        return Err(gap("entry-copy:zone"));
+    }
+    Ok(StaticEffect::EnterAsCopy {
+        choices: static_filter(&filter)?,
+        optional: optional.is_some(),
+    })
 }
 
 fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {

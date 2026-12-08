@@ -58,13 +58,11 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn validate_characteristic_identity(
         &self,
-        source: ObjectId,
-        transforms: u32,
-        face_down: bool,
+        view: CopiableView<'_>,
         zone: Zone,
         c: &Characteristics,
     ) -> Result<(), String> {
-        validate_characteristic_identity(self, source, transforms, face_down, zone, c)
+        validate_characteristic_identity(self, view, zone, c)
     }
 
     // CR 104.3a/800.4a, 510.2, 608.2h: from attachments-v1 an Aura owned by
@@ -204,9 +202,12 @@ fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
 fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), String> {
     RulesTxn::validate_fact_counters(fact)?;
     txn.validate_characteristic_identity(
-        fact.object,
-        fact.transforms,
-        fact.face_down,
+        CopiableView::Fact {
+            source: fact.object,
+            transforms: fact.transforms,
+            face_down: fact.face_down,
+            copy: fact.copy,
+        },
         fact.zone,
         &fact.characteristics,
     )
@@ -214,12 +215,23 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
 
 fn validate_characteristic_identity(
     txn: &RulesTxn,
-    source: ObjectId,
-    transforms: u32,
-    face_down: bool,
+    view: CopiableView<'_>,
     zone: Zone,
     c: &Characteristics,
 ) -> Result<(), String> {
+    let CopiableView::Fact {
+        source,
+        transforms,
+        face_down,
+        copy,
+    } = view
+    else {
+        return Err("characteristic identity reads captured facts".into());
+    };
+    // CR 707.5: an entry copy exists only on the battlefield.
+    if copy.is_some() && zone != Zone::Battlefield {
+        return Err("captured copy facts off the battlefield".into());
+    }
     let definition = txn.physical_definition(source.card)?;
     if transforms > 0 && !definition.transforms() {
         return Err("captured facts transformed a card that does not transform".into());
@@ -228,8 +240,11 @@ fn validate_characteristic_identity(
     if face_down && (transforms > 0 || definition.face_down.is_none()) {
         return Err("captured face-down facts for a card that cannot be face down".into());
     }
-    let face = txn.fact_definition(source, transforms, face_down)?;
-    let mut base = if definition.layout == FaceLayout::Split && zone != Zone::Stack {
+    let face = txn.copiable_values(view)?.current()?;
+    let mut base = if copy.is_none()
+        && definition.layout == FaceLayout::Split
+        && zone != Zone::Stack
+    {
         if source.face != CardFace::Front {
             return Err("captured split half outside the stack".into());
         }
@@ -538,7 +553,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         // CR 712.18: the face the damage source had when its facts were
         // captured.
         let source_definition =
-            txn.fact_definition(d.source.object, d.source.transforms, d.source.face_down)?;
+            txn.fact_definition(&d.source)?;
         let expected_keywords = source_definition.keywords.as_slice();
         let battlefield_creature = d.source.zone == Zone::Battlefield
             && d.source.characteristics.has_type(CardKind::Creature);
@@ -654,11 +669,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 txn.validate_source_appearance(&d, &qualification.damage_source)?;
                 if !kept_protector(txn, &d, *source, protector)
                     || !txn
-                        .fact_definition(
-                            protector.object,
-                            protector.transforms,
-                            protector.face_down,
-                        )?
+                        .fact_definition(protector)?
                         .keywords
                         .contains(&KeywordAbility::ProtectionFromEverything)
                     || !protector
@@ -755,14 +766,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 }
                 // CR 712.18: the face the holder had up when its
                 // ability applied, even after it departed (CR 800.4a).
-                let definition = txn.fact_definition(
-                    ObjectId {
-                        card: source.card,
-                        ..holder.object
-                    },
-                    holder.transforms,
-                    holder.face_down,
-                )?;
+                let definition = txn.fact_definition(holder)?;
                 let Some(StaticEffect::Rule { rule, .. }) = definition
                     .static_abilities
                     .get(*ability as usize)

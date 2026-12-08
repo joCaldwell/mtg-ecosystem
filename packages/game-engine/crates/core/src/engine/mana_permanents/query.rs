@@ -673,7 +673,7 @@ fn validate_mana_condition_receipt(
     // receipt kept (CR 113.7a). A token that ceased to exist after its
     // activation keeps no definition to compare with; any other source does.
     let before = &receipt.source;
-    let definition = match txn.fact_definition(before.object, before.transforms, before.face_down) {
+    let definition = match txn.fact_definition(before) {
         Ok(definition) => definition,
         Err(_) if txn.current(source).is_err() => return Ok(()),
         Err(e) => return Err(e),

@@ -3386,6 +3386,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: true,
+                original_copy: None,
                 copied_oracle_id: None,
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
@@ -3396,6 +3397,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: false,
+                original_copy: None,
                 copied_oracle_id: Some(printed.clone()),
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),

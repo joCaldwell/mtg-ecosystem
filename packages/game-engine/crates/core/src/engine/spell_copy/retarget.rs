@@ -569,7 +569,7 @@ fn receipt_program<'a>(
     costs: Option<&[String]>,
 ) -> Result<Option<&'a SpellProgram>, String> {
     let Some(ability) = ability else {
-        let definition = txn.fact_definition(fact.object, fact.transforms, fact.face_down)?;
+        let definition = txn.fact_definition(fact)?;
         return state::spell_program(definition, modes, costs).map(Some);
     };
     match state::ability_program(

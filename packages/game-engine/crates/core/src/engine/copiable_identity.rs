@@ -18,6 +18,7 @@ pub(crate) enum CopiableView<'a> {
         source: ObjectId,
         transforms: u32,
         face_down: bool,
+        copy: Option<CopiedValues>,
     },
     /// A stack item: a spell's object, or the face an ability came from
     /// (CR 113.7a, 712.18).
@@ -42,6 +43,26 @@ pub struct ValuesKey {
     card: CardId,
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     face: CardFace,
+}
+
+/// CR 707.2, 707.3, 708.2: the copiable values a permanent entered as a
+/// copy of: a card's face (a copy of a copy names the original's), or the
+/// face-down characteristics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CopiedValues {
+    Card { key: ValuesKey },
+    FaceDown,
+}
+
+impl CopiedValues {
+    /// CR 707.2: the values `original` has now, which a copy of it takes.
+    pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
+        Ok(match txn.copiable_values(CopiableView::Live(original))?.key {
+            Some(key) => Self::Card { key },
+            None => Self::FaceDown,
+        })
+    }
 }
 
 impl ValuesKey {
@@ -130,6 +151,7 @@ impl RulesTxn {
                 source: fact.object,
                 transforms: fact.transforms,
                 face_down: fact.face_down,
+                copy: fact.copy,
             })?
             .key)
     }
@@ -219,8 +241,9 @@ impl RulesTxn {
         &self,
         original: ObjectId,
         face_down: bool,
+        copy: Option<CopiedValues>,
     ) -> Result<CopiableValues<'_>, String> {
-        copied_definition(self, original, face_down)
+        copied_definition(self, original, face_down, copy)
     }
 
     /// CR 707.2, 707.3, 708.2: the Oracle ID of the printed card a copy made
@@ -240,13 +263,8 @@ impl RulesTxn {
     /// The definition captured facts were taken from: the face-down
     /// characteristics, or the face a transforming permanent had up.
     #[inline]
-    pub(crate) fn fact_definition(
-        &self,
-        source: ObjectId,
-        transforms: u32,
-        face_down: bool,
-    ) -> Result<&Definition, String> {
-        fact_definition(self, source, transforms, face_down)
+    pub(crate) fn fact_definition(&self, fact: &ObjectBefore) -> Result<&Definition, String> {
+        fact_definition(self, fact)
     }
 
     /// CR 201.2: the names of `object`, the one reader every name
@@ -309,6 +327,7 @@ fn copied_definition(
     txn: &RulesTxn,
     original: ObjectId,
     face_down: bool,
+    copy: Option<CopiedValues>,
 ) -> Result<CopiableValues<'_>, String> {
     copiable_values(
         txn,
@@ -316,6 +335,7 @@ fn copied_definition(
             source: original,
             transforms: 0,
             face_down,
+            copy,
         },
     )
 }
@@ -327,7 +347,8 @@ fn copiable_values<'txn>(
     // `permanent`: the object is not a spell, so a two-faced card keeps both
     // faces (CR 707.8a); a spell keeps them only as a permanent spell
     // (CR 707.10g).
-    let (card, face, face_down, permanent) = match view {
+    // `copy`: the values a permanent entered as a copy of (CR 707.5).
+    let (card, face, face_down, permanent, copy) = match view {
         CopiableView::Live(id) => {
             let live = txn
                 .state
@@ -341,17 +362,20 @@ fn copiable_values<'txn>(
                 live.face(),
                 live.face_down,
                 live.zone != Zone::Stack,
+                live.copy,
             )
         }
         CopiableView::Fact {
             source,
             transforms,
             face_down,
+            copy,
         } => (
             source.card,
             face_after(source.face, transforms),
             face_down,
             true,
+            copy,
         ),
         CopiableView::Stack(entry) => {
             let source = entry.source_id()?;
@@ -370,19 +394,31 @@ fn copiable_values<'txn>(
                 entry.program_face(),
                 txn.is_face_down(source),
                 false,
+                None,
             )
         }
         CopiableView::Spell {
             original,
             face_down,
-        } => (original.card, original.face, face_down, false),
+        } => (original.card, original.face, face_down, false, None),
     };
-    if face_down {
+    if face_down || copy == Some(CopiedValues::FaceDown) {
         return Ok(CopiableValues {
             definition: face_down::face_down_definition(),
             face: CardFace::Front,
             card: None,
             key: None,
+        });
+    }
+    // CR 707.8: a copy of a permanent has the values of the face that was
+    // up; only a token copy, made by `create_tokens`, keeps both faces
+    // (CR 707.8a).
+    if let Some(CopiedValues::Card { key }) = copy {
+        return Ok(CopiableValues {
+            definition: face_definition(txn, key)?,
+            face: CardFace::Front,
+            card: Some(key.card),
+            key: Some(key),
         });
     }
     let root = definition(txn, card)?;
@@ -477,6 +513,16 @@ fn copiable_characteristics<'txn>(
     object: &Object,
 ) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
     let definition = txn.copiable_definition(object.id)?;
+    // CR 202.3b, 712.8e: a copy of a transforming card's back face has mana
+    // value 0; only that back face carries its front face's mana value.
+    if !object.face_down
+        && matches!(object.copy, Some(CopiedValues::Card { .. }))
+        && definition.characteristics.front_face_mana_value.is_some()
+    {
+        let mut characteristics = definition.characteristics.clone();
+        characteristics.front_face_mana_value = Some(Quantity::zero());
+        return Ok(std::borrow::Cow::Owned(characteristics));
+    }
     Ok(
         if object.zone != Zone::Stack && definition.layout == FaceLayout::Split {
             definition.card_characteristics()
@@ -540,18 +586,14 @@ fn stack_definition<'txn>(
 ) -> Result<&'txn Definition, String> {
     copiable_values(txn, CopiableView::Stack(entry))?.current()
 }
-fn fact_definition(
-    txn: &RulesTxn,
-    source: ObjectId,
-    transforms: u32,
-    face_down: bool,
-) -> Result<&Definition, String> {
+fn fact_definition<'txn>(txn: &'txn RulesTxn, fact: &ObjectBefore) -> Result<&'txn Definition, String> {
     copiable_values(
         txn,
         CopiableView::Fact {
-            source,
-            transforms,
-            face_down,
+            source: fact.object,
+            transforms: fact.transforms,
+            face_down: fact.face_down,
+            copy: fact.copy,
         },
     )?
     .current()

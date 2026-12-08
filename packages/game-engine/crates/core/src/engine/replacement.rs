@@ -27,7 +27,7 @@ use mtg_contracts::kir::{
 };
 mod movement;
 pub use movement::MoveOffer;
-pub(super) use movement::{paid_move_destination, settle_move, settle_token_entry};
+pub(super) use movement::{copy_enters_tapped, paid_move_destination, settle_move, settle_token_entry};
 
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
@@ -200,6 +200,13 @@ pub enum ReplacementChoice {
     Entry {
         spec: EntryChoiceSpec,
     },
+    /// CR 707.5, 614.1c: which permanent the entrant enters as a copy of,
+    /// among `candidates` (the matching permanents on the battlefield before
+    /// the entry); with `optional`, none.
+    EntryCopy {
+        candidates: Vec<ObjectId>,
+        optional: bool,
+    },
     Move {
         offer: MoveOffer,
     },
@@ -215,6 +222,7 @@ pub enum ReplacementChoice {
 pub enum ReplacementAnswer {
     Order { key: ReplacementKey },
     Entry { selection: EntrySelection },
+    EntryCopy { original: Option<ObjectId> },
     Move { key: Option<MoveReplacementKey> },
     EntryQuestion { given: kir::EntryAnswer },
 }
@@ -384,6 +392,19 @@ impl RulesTxn {
         result: Result<T, RuleError>,
     ) -> Result<T, String> {
         defer_replacement(self, result)
+    }
+
+    /// CR 707.5: the permanent `holder` enters as a copy of, or a request
+    /// to suspend for the choice.
+    #[inline]
+    pub(super) fn entry_copy(
+        &self,
+        holder: ObjectId,
+        chooser: PlayerId,
+        candidates: Vec<ObjectId>,
+        optional: bool,
+    ) -> Result<Option<ObjectId>, RuleError> {
+        entry_copy(self, holder, chooser, candidates, optional)
     }
 
     #[inline]
@@ -704,6 +725,27 @@ fn entry_value(
     };
     Ok(selection)
 }
+fn entry_copy(
+    txn: &RulesTxn,
+    holder: ObjectId,
+    chooser: PlayerId,
+    candidates: Vec<ObjectId>,
+    optional: bool,
+) -> Result<Option<ObjectId>, RuleError> {
+    let request = OrderRequest {
+        chooser,
+        holder,
+        shown: None,
+        choice: ReplacementChoice::EntryCopy {
+            candidates,
+            optional,
+        },
+    };
+    let ReplacementAnswer::EntryCopy { original } = txn.replacement_answer(request)? else {
+        return Err("expected an entry copy answer".into());
+    };
+    Ok(original)
+}
 fn token_entry_request(
     holder: ObjectId,
     chooser: PlayerId,
@@ -781,6 +823,10 @@ fn replacement_candidates(
             .filter(|&p| txn.is_live(p) && (!opponent || request.chooser != p))
             .map(|player| Candidate::Player { player })
             .collect(),
+        ReplacementChoice::EntryCopy { candidates, .. } => candidates
+            .iter()
+            .map(|&object| Candidate::Object { object })
+            .collect(),
         ReplacementChoice::EntryQuestion { question } => {
             txn.unshown_entry_question_decision(request.chooser, question.clone())
                 .candidates
@@ -826,6 +872,11 @@ fn replacement_order_request(
     }
     let mut candidates = txn.replacement_candidates(request)?;
     let allowed = (0..candidates.len() as u32).collect();
+    // CR 707.5: "you may" lets the chooser pick no original.
+    let min = match request.choice {
+        ReplacementChoice::EntryCopy { optional: true, .. } => 0,
+        _ => 1,
+    };
     let subject = request.shown.map(|object| {
         candidates.push(Candidate::Object { object });
         candidates.len() as u32 - 1
@@ -841,7 +892,7 @@ fn replacement_order_request(
                 role: SlotRole::Choice,
                 subject,
                 allowed,
-                min: 1,
+                min,
                 max: 1,
                 repeat: false,
             }],
@@ -869,6 +920,21 @@ pub(super) fn commander_answers(order: &PendingOrder) -> Vec<(ObjectId, bool)> {
 fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAnswer, String> {
     if input.player != request.chooser {
         return Err("wrong replacement order chooser".into());
+    }
+    if let ReplacementChoice::EntryCopy {
+        candidates,
+        optional,
+    } = &request.choice
+    {
+        let original = match input.objects()?.as_slice() {
+            [] if *optional => None,
+            [object] if candidates.contains(object) => Some(*object),
+            _ => return Err("entry copy answer outside its offer".into()),
+        };
+        return Ok(OrderAnswer {
+            request: request.clone(),
+            chosen: ReplacementAnswer::EntryCopy { original },
+        });
     }
     let chosen = match (&request.choice, input.one()?) {
         (
@@ -996,6 +1062,10 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                     applied.iter().all(live) && offered.contains(key)
                 }
                 (ReplacementChoice::Entry { .. }, ReplacementAnswer::Entry { .. }) => true,
+                // CR 707.5: an original that left is asked about again.
+                (ReplacementChoice::EntryCopy { .. }, ReplacementAnswer::EntryCopy { original }) => {
+                    original.is_none_or(|object| txn.current(object).is_ok())
+                }
                 (ReplacementChoice::Move { .. }, ReplacementAnswer::Move { .. }) => {
                     txn.current(request.holder).is_ok()
                 }
@@ -1180,6 +1250,13 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                 txn.state.rules.players.get(player.0 as usize).is_some()
                     && (!opponent || *player != answer.request.chooser)
             }
+            (
+                ReplacementChoice::EntryCopy {
+                    candidates,
+                    optional,
+                },
+                ReplacementAnswer::EntryCopy { original },
+            ) => original.map_or(*optional, |object| candidates.contains(&object)),
             (
                 ReplacementChoice::EntryQuestion { question },
                 ReplacementAnswer::EntryQuestion { given: answer },

@@ -119,6 +119,10 @@ pub struct Object {
     /// other than resolving onto the battlefield turns it face up (CR 708.9).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 707.2, 707.5: the copiable values this permanent entered as a
+    /// copy of, fixed for as long as it stays on the battlefield.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopiedValues>,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
@@ -504,6 +508,7 @@ mod tests {
             transforms: 0,
             adventure_player: None,
             face_down: false,
+            copy: None,
             marked_damage: Quantity::zero(),
             deathtouch_damage: false,
             exile_on_leave: false,
@@ -547,6 +552,7 @@ mod tests {
             entry_selection: None,
             transforms: o.transforms,
             face_down: o.face_down,
+            copy: o.copy,
             keyword_timestamp: o.keyword_timestamp,
             keyword_rank: o.keyword_rank,
             battlefield_entry_turn: o.battlefield_entry_turn,

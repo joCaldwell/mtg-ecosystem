@@ -462,11 +462,7 @@ fn validate_frozen_announcement(
             .unwrap_or_else(|| txn.freeze_spell_announcement(live))?;
         return Ok(live.source == Some(cast.spell.object) && original == *announcement);
     }
-    let definition = txn.fact_definition(
-        cast.spell.object,
-        cast.spell.transforms,
-        cast.spell.face_down,
-    )?;
+    let definition = txn.fact_definition(&cast.spell)?;
     let program = state::spell_program(
         definition,
         announcement.mode_mask,
@@ -627,11 +623,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             Copied::Spell {
                 original: cast.spell.object,
                 face_down: cast.spell.face_down,
-                definition: txn.fact_definition(
-                    cast.spell.object,
-                    cast.spell.transforms,
-                    cast.spell.face_down,
-                )?,
+                definition: txn.fact_definition(&cast.spell)?,
             },
             announcement,
         )

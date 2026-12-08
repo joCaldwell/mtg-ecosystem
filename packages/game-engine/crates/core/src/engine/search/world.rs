@@ -439,6 +439,7 @@ impl SampleBuildWork {
                     transforms: 0,
                     adventure_player: None,
                     face_down: false,
+                    copy: None,
                     deathtouch_damage: false,
                     exile_on_leave: false,
                     entry_haste: false,

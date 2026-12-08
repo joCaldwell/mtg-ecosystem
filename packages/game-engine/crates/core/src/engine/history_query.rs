@@ -44,6 +44,9 @@ pub struct HistoryAppearance {
     pub transforms: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 707.2: `ObjectBefore::copy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopiedValues>,
     pub characteristics: Characteristics,
 }
 
@@ -55,6 +58,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             controller: facts.controller,
             transforms: facts.transforms,
             face_down: facts.face_down,
+            copy: facts.copy,
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -496,9 +500,12 @@ fn validate_history_appearance(
         };
     };
     txn.validate_characteristic_identity(
-        object,
-        fact.transforms,
-        fact.face_down,
+        CopiableView::Fact {
+            source: object,
+            transforms: fact.transforms,
+            face_down: fact.face_down,
+            copy: fact.copy,
+        },
         fact.zone,
         &fact.characteristics,
     )

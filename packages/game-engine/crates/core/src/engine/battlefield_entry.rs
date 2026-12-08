@@ -334,6 +334,7 @@ fn new_zone_object(
         default_controller: controller,
         zone,
         face_down,
+        copy: None,
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
@@ -399,8 +400,11 @@ pub(super) fn entry_definition<'a>(
     entrant: &Object,
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
-    Ok(if entrant.face_down {
+    Ok(if entrant.face_down || entrant.copy == Some(CopiedValues::FaceDown) {
         face_down::face_down_definition()
+    } else if let Some(CopiedValues::Card { key }) = entrant.copy {
+        // CR 707.5: the values it enters as a copy of.
+        txn.face_definition(key)?
     } else if let Some(token) = token {
         &token.definition
     } else {
@@ -415,7 +419,29 @@ fn apply_entry_replacements(
     modifiers: &EntryModifiers,
     token: Option<&tokens::TokenIdentity>,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
-    let definition = entry_definition(txn, entrant, token)?;
+    let mut definition = entry_definition(txn, entrant, token)?;
+    // CR 616.1c, 707.5: entering as a copy is applied before any other
+    // entry replacement, and the copied values bring their own (CR 707.6).
+    if let Some((choices, optional)) = definition.static_abilities.iter().find_map(|ability| {
+        match &ability.effect {
+            StaticEffect::EnterAsCopy { choices, optional } => Some((choices, *optional)),
+            _ => None,
+        }
+    }) && !txn.prospective_entry(entrant, token)?.printed_abilities_lost
+    {
+        let candidates = txn.entry_candidates(entrant, choices)?;
+        if !candidates.is_empty()
+            && let Some(original) =
+                txn.entry_copy(previous, entrant.controller, candidates, optional)?
+        {
+            entrant.copy = Some(CopiedValues::of(txn, original)?);
+            definition = entry_definition(txn, entrant, token)?;
+            if !entrant.tapped {
+                entrant.tapped =
+                    replacement::copy_enters_tapped(txn, entrant, token)?;
+            }
+        }
+    }
     let mut applied = vec![];
     // CR 306.5b: existing intrinsic loyalty placement uses the face's
     // printed starting loyalty.

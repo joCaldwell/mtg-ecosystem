@@ -975,7 +975,7 @@ fn frame_context(
             // described as its paid receipt kept it.
             let kept = match activation.paid_source() {
                 Some(before) if txn.current(activation.source).is_err() => Some(
-                    txn.fact_definition(before.object, before.transforms, before.face_down)
+                    txn.fact_definition(before)
                         .ok()?,
                 ),
                 _ => None,
