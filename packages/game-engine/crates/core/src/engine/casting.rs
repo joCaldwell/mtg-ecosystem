@@ -931,7 +931,7 @@ fn quote_optional_cast_cost(
         return Err("optional cost quote requires a complete nonhybrid announcement".into());
     }
     optional_costs::validate_cost_selections(&program.optional_additional_costs, selected)?;
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, x)?;
     txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -977,7 +977,7 @@ fn quote_hybrid_face_cast_cost(
     if symbols.is_empty() != hybrid.is_empty() {
         return Err("hybrid quote requires one choice per printed symbol".into());
     }
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, x)?;
     txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -1022,7 +1022,7 @@ fn quote_face_alternative_cast_cost(
     if !optional_costs::payable_in_full(txn, viewer, source, alternative, true)? {
         return Ok(None);
     }
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, None)?;
     let cost = txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -1488,7 +1488,7 @@ fn play_permission_matches(
         txn.proposal_definition(object.id, false)
             .and_then(|definition| {
                 let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
-                txn.spell_values(&object, player, definition, base.into_owned())
+                txn.spell_values(&object, player, definition, base.into_owned(), None)
             })
             .is_ok_and(|(spell, characteristics)| {
                 txn.action_scope_matches(scope, source, &spell, &characteristics, &[])

@@ -298,7 +298,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     if txn.cost_reduced_by_targets(source, entry.controller)? {
         return Ok(true);
     }
-    let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from, 0)?;
+    let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from, 0, None)?;
     let mana = txn.construct_spell_cost(
         source,
         entry.cast_from,

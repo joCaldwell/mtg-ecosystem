@@ -550,8 +550,7 @@ fn validate_completion(
             .zip(appearance.object)
             .ok_or_else(invalid)?;
         let (owner, face) = completion_owner(txn, previous, cast.spell.face_down)?;
-        let mut mana_value = cast.spell.characteristics.printed_mana_value();
-        mana_value.add(&spell.x);
+        let mana_value = cast.spell.characteristics.stack_mana_value(Some(&spell.x));
         if cast_turn != turn
             || previous.card != entrant.card
             || previous.incarnation.checked_add(1) != Some(entrant.incarnation)

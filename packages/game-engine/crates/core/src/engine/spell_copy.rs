@@ -468,10 +468,9 @@ fn validate_frozen_announcement(
         announcement.mode_mask,
         announcement.costs.as_deref(),
     )?;
-    let mut mana_value = definition.characteristics.printed_mana_value();
-    if let Some(x) = &announcement.x {
-        mana_value.add(x);
-    }
+    let mana_value = definition
+        .characteristics
+        .stack_mana_value(announcement.x.as_ref());
     if mana_value != receipt.mana_value
         || announcement.x.is_some() != definition.announces_x()
         || announcement.mode_mask.is_some() != definition.modal_spell.is_some()

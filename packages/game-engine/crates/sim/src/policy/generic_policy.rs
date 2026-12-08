@@ -1463,7 +1463,8 @@ impl Strategy<'_> {
                     .ok()?,
                 None => {
                     let mut cost = d.characteristics.mana_cost.clone();
-                    cost.generic.add(&x);
+                    cost.generic
+                        .add(&mtg_contracts::x_part(d.characteristics.mana_cost_x, Some(&x)));
                     cost
                 }
             };
@@ -1715,9 +1716,8 @@ impl Strategy<'_> {
                     (None, true) => return None,
                     _ => d.characteristics.mana_cost.clone(),
                 };
-                if let Some(x) = &x {
-                    cost.generic.add(x);
-                }
+                cost.generic
+                    .add(&mtg_contracts::x_part(d.characteristics.mana_cost_x, x.as_ref()));
                 if o.zone == (Zone::Command { owner: v.viewer })
                     && let Some(c) = v
                         .commanders
