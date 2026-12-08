@@ -168,7 +168,7 @@ impl RulesTxn {
         &self,
         objects: &[ObjectId],
     ) -> Result<Vec<(ObjectId, PhaseReturn)>, String> {
-        self.installed_phasing().phase_out(self, objects)
+        phase_out_members(self, objects)
     }
 
     /// CR 702.26g, 702.26k: `host`, a phased-out permanent, is leaving the
@@ -178,24 +178,7 @@ impl RulesTxn {
     /// leaving the game, call this.
     #[inline]
     pub(super) fn strand_indirect_members(&mut self, host: ObjectId) {
-        let stranded: Vec<CardId> = self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.phased_out == Some(PhaseReturn::Indirect { attached_to: host }))
-            .map(|o| o.id.card)
-            .collect();
-        for card in stranded {
-            let o = self
-                .rules_mut()
-                .objects
-                .get_mut(&card)
-                .expect("stranded member");
-            o.phased_out = Some(PhaseReturn::Stranded);
-            o.attached_to = None;
-            o.attachment_timestamp = None;
-        }
+        strand_indirect_members(self, host)
     }
 
     #[inline]
@@ -211,14 +194,7 @@ impl RulesTxn {
         &mut self,
         objects: &[ObjectId],
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch(
-            BatchCause::Fixture,
-            EventGroup::Simultaneous {
-                occurrences: vec![ProposedEvent::PhaseOut {
-                    objects: objects.to_vec(),
-                }],
-            },
-        )
+        phase_out_permanents(self, objects)
     }
 
     #[inline]
@@ -228,6 +204,50 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         phase_in_for_next_untap(self, previous_owner)
     }
+}
+
+#[inline]
+fn phase_out_members(
+    txn: &RulesTxn,
+    objects: &[ObjectId],
+) -> Result<Vec<(ObjectId, PhaseReturn)>, String> {
+    txn.installed_phasing().phase_out(txn, objects)
+}
+#[inline]
+fn strand_indirect_members(txn: &mut RulesTxn, host: ObjectId) {
+    let stranded: Vec<CardId> = txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.phased_out == Some(PhaseReturn::Indirect { attached_to: host }))
+        .map(|o| o.id.card)
+        .collect();
+    for card in stranded {
+        let o = txn
+            .rules_mut()
+            .objects
+            .get_mut(&card)
+            .expect("stranded member");
+        o.phased_out = Some(PhaseReturn::Stranded);
+        o.attached_to = None;
+        o.attachment_timestamp = None;
+    }
+}
+#[cfg(feature = "testkit")]
+#[inline]
+fn phase_out_permanents(
+    txn: &mut RulesTxn,
+    objects: &[ObjectId],
+) -> Result<CommittedBatch, String> {
+    txn.commit_batch(
+        BatchCause::Fixture,
+        EventGroup::Simultaneous {
+            occurrences: vec![ProposedEvent::PhaseOut {
+                objects: objects.to_vec(),
+            }],
+        },
+    )
 }
 
 fn installed_phasing(txn: &RulesTxn) -> PhasingSchedule {
