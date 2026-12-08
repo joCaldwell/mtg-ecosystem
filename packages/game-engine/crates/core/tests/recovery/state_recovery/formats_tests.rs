@@ -44,19 +44,19 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "382c4b7d0353e60d76263dd43ffe65623286d0cb248d7733b7f0bd08c67dfd94",
+    "440e09ae2e55ce1b3ab47fd97c589f17003d60cc2cf573df2c3fd426c7c7268f",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "42bede432584506a9faa0cc62d375471b33d421f5eedf152d207e03f81165825",
+    "1255ee877678ea6e165738c323e7dfb8f67dfcbad49aa1e75543714bf33d66b2",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "fd804fb9ec1e57e768a6c2bc4550c0a1cf8e1e51dab2b189d2b2b1e1827d823e",
+    "99c711c3f23fcbfb775fc8f04492c6fe13a4e92465ad3547f6da242edf8296b0",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "213bc32cc194a69f1a460831d315a85a99e8b7dee48cb63a04ea0dc553675f07",
+    "df04df2635d31dd1b74b94e0a73310122cbbdd4aa6bae2798bfaf89312a8be8b",
 );
 
 #[test]
@@ -525,7 +525,10 @@ fn suspended_land_play_rejects_rehashed_tampering() {
             "cause" => frame["entry"]["cause"] = serde_json::json!(BatchCause::Fixture),
             "decision_id" => frame["entry"]["cause"]["decision_id"] = u64::MAX.into(),
             "resume" => forged.state.rules.frames[0] = Frame::Transition,
-            "timing" => forged.state.rules.turn.step = TurnStep::Upkeep,
+            "timing" => {
+                forged.state.rules.turn.step = TurnStep::Upkeep;
+                forged.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
+            }
             "allowance" => forged.state.rules.turn.lands_played = 1,
             _ => unreachable!(),
         }

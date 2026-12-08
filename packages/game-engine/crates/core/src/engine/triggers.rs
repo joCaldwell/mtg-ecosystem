@@ -1792,8 +1792,16 @@ pub(super) fn beginning_step(step: BeginningStep) -> TurnStep {
         BeginningStep::End => TurnStep::End,
         BeginningStep::BeginningOfCombat => TurnStep::BeginningCombat,
         BeginningStep::EndOfCombat => TurnStep::EndCombat,
-        BeginningStep::PostcombatMain => TurnStep::PostcombatMain,
+        BeginningStep::PostcombatMain | BeginningStep::SecondMain => TurnStep::PostcombatMain,
     }
+}
+
+/// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
+/// main phase is the turn's second main phase, which an added main phase
+/// can be (CR 500.8).
+pub(super) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
+    beginning_step(step) == turn.step
+        && (step != BeginningStep::SecondMain || turn.schedule.main_phases() == 2)
 }
 
 pub(super) fn step_pattern_holds(
@@ -1804,7 +1812,7 @@ pub(super) fn step_pattern_holds(
     matches!((pattern, witness), (
         EventPattern::StepBegins { step, active: player },
         TriggerEventWitness::StepBegan { turn, active, .. },
-    ) if beginning_step(*step) == turn.step && player_in(player, *active, controller))
+    ) if step_begins(*step, turn) && player_in(player, *active, controller))
 }
 
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's

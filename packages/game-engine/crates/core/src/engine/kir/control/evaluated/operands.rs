@@ -183,6 +183,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_add_phases(
+        &mut self,
+        task: Task,
+        during: Option<mtg_contracts::kir::AddedPhase>,
+        phases: &[mtg_contracts::kir::AddedPhase],
+    ) -> Result<(), String> {
+        nested_add_phases(self, task, during, phases)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -1142,6 +1152,18 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
 /// CR 701.3a-b: attach the source to the object an enclosing choice
 /// named. A source or host that is gone or can no longer legally be
 /// attached stays where it is (`resolution_attachment_legal`).
+/// CR 500.8: "if you do, ... after this phase, there is an additional
+/// combat phase".
+fn nested_add_phases(
+    txn: &mut RulesTxn,
+    task: Task,
+    during: Option<mtg_contracts::kir::AddedPhase>,
+    phases: &[mtg_contracts::kir::AddedPhase],
+) -> Result<(), String> {
+    txn.add_phases(during, phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
 fn nested_attach(txn: &mut RulesTxn, task: Task, target: &Ref, block: u32) -> Result<(), String> {
     let target = match txn.evaluated_object(&task, target)? {
         Resolved::Present(target) => Some(target),

@@ -683,7 +683,7 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         _ => Ok(None),
     };
     // CR 500.5a, 511.2: an effect "until end of combat" exists only inside
-    // the one combat phase of its turn; the checker admits it only from a
+    // the combat phase that made it; the checker admits it only from a
     // program that runs there, and the phase's end removes it.
     let in_combat = rules.turn.step.phase() == Phase::Combat;
     for effect in rules.effects.iter().chain(&rules.pending_effects) {

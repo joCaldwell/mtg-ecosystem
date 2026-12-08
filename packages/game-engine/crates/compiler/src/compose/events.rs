@@ -718,12 +718,11 @@ pub(super) fn pattern(
                 // CR 507.1, 511.1: the beginning and end of combat steps.
                 ast::PhaseName::Combat => Ok(BeginningStep::BeginningOfCombat),
                 ast::PhaseName::EndOfCombat => Ok(BeginningStep::EndOfCombat),
-                // CR 505.1a: the main phase before combat, and the one after
-                // the turn's only combat phase.
+                // CR 505.1a: the main phase before combat, and every main
+                // phase after it. CR 505.1b: the turn's second main phase.
                 ast::PhaseName::PrecombatMain => Ok(BeginningStep::PrecombatMain),
-                ast::PhaseName::PostcombatMain | ast::PhaseName::SecondMain => {
-                    Ok(BeginningStep::PostcombatMain)
-                }
+                ast::PhaseName::PostcombatMain => Ok(BeginningStep::PostcombatMain),
+                ast::PhaseName::SecondMain => Ok(BeginningStep::SecondMain),
                 _ => Err(unsupported(
                     "abilities.trigger.phase",
                     "unsupported beginning step",

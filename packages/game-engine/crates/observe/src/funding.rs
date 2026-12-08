@@ -207,11 +207,7 @@ mod tests {
             viewer: player,
             active: Some(player),
             turn_owner: player,
-            turn: TurnState {
-                number: 1,
-                step: TurnStep::PrecombatMain,
-                lands_played: 0,
-            },
+            turn: TurnState::new(1, TurnStep::PrecombatMain),
             live_turn_order: vec![player],
             commanders: vec![],
             priority: Some(player),
