@@ -373,7 +373,7 @@ fn play(
             Advance::Suspended { .. } => continue,
             Advance::Finished { winner: player } => {
                 winner = Some(player);
-                placements.ranks[player.0 as usize] = Some(1);
+                placements.finish(player);
                 break Outcome::Win;
             }
             Advance::Draw => break Outcome::Draw,
@@ -569,6 +569,15 @@ impl Placements {
             }
             self.living = mask;
         }
+    }
+
+    /// CR 104.2b: an effect can end the game with opponents still in it;
+    /// they share the place after the winner.
+    fn finish(&mut self, winner: PlayerId) {
+        for placement in self.ranks.iter_mut().filter(|p| p.is_none()) {
+            *placement = Some(2);
+        }
+        self.ranks[winner.0 as usize] = Some(1);
     }
 }
 
