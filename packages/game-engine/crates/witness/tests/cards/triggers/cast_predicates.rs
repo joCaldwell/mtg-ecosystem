@@ -13,6 +13,18 @@ const LEGENDARY_ARTIFACT: &str = record!("2ffb38ec-5852-4e91-85a5-cfccd1f23556")
 
 const DISCIPLE: &str = record!("0f052d9f-5a40-4eb9-9d8a-e01dec1db191");
 const JHOIRA: &str = record!("c803b788-4213-4fab-b841-7e5bbf66088e");
+const FIREBOLT: &str = record!("7aa31280-12c3-479d-a6dd-f1c669043083");
+const WASTES: &str = record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4");
+const OPUS: [&str; 8] = [
+    record!("2e80d632-cf84-4562-8c93-5850cceb5bec"),
+    record!("31f3d37f-e613-427f-b34c-cc87611ea078"),
+    record!("416c70ab-f136-43e0-b5d5-9af8d4211c01"),
+    record!("43b5794a-4ed6-471d-bc45-22fac486895d"),
+    record!("47ee6837-2e2f-4344-ab9f-6b8887874f77"),
+    record!("6a6b19db-cdeb-4922-8642-5d872f90e7a1"),
+    record!("d32c9439-4c97-412b-83cc-6d9acb48be3c"),
+    record!("f1812d69-c016-4bc3-b899-ed47f5e893e5"),
+];
 
 fn stacked_triggers(game: &Game) -> usize {
     game.state
@@ -142,5 +154,166 @@ fn cast_predicates_handle_the_historic_union_once_per_ability() {
             assert_eq!(choice.candidates.len(), expected);
         }
         assert_recoverable((&game).into());
+    }
+}
+
+/// Answer each decision until seat 0 has priority (with an empty stack
+/// when `empty`): pass priority, aim every target at seat 1, discard the
+/// first allowed card, keep the offered trigger order.
+fn answer_until(g: &mut Game, empty: bool) {
+    for _ in 0..64 {
+        let d = Driver::request(g, u64::MAX);
+        if d.reason == Reason::Priority
+            && d.player == PlayerId(0)
+            && (!empty || g.state.rules.stack.is_empty())
+        {
+            return;
+        }
+        let answer = match &d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Player {
+                player: PlayerId(1),
+            }]),
+            Reason::ResolveDiscard => {
+                let object = d.allowed_objects()[0];
+                d.pick_one(&Candidate::Object { object }).unwrap()
+            }
+            Reason::OrderTriggers => Answer::Order {
+                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+            },
+            other => panic!("unexpected decision {other:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("seat 0 never regained priority");
+}
+
+/// The Opus cast triggers read the total mana spent on their event spell
+/// at resolution (CR 601.2h, 608.2c, 608.2h). Firebolt ({R}; flashback
+/// {4}{R}, CR 702.34a) is cast from hand for one mana, then by flashback paid with red
+/// and colorless mana, a second receipt for the same card; the flashback
+/// spell is countered while the trigger waits and its receipt still reads
+/// five. Each row reads its card's result after the hand cast and after the
+/// flashback cast.
+#[test]
+fn opus_triggers_read_the_mana_spent_on_their_spell() {
+    type Read = fn(&Game, ObjectId) -> Vec<u32>;
+    fn power(g: &Game, o: ObjectId) -> u32 {
+        g.characteristics(o)
+            .unwrap()
+            .power
+            .unwrap()
+            .to_u32()
+            .unwrap()
+    }
+    let rows: [(&str, Read, [Vec<u32>; 3]); 8] = [
+        (
+            "Tackle Artist",
+            |g, o| vec![power(g, o)],
+            [vec![4], vec![5], vec![7]],
+        ),
+        (
+            "Muse Seeker",
+            |g, _| vec![hand(g, 0) as u32],
+            [vec![1], vec![0], vec![1]],
+        ),
+        (
+            "Deluge Virtuoso",
+            |g, o| vec![power(g, o)],
+            [vec![2], vec![3], vec![5]],
+        ),
+        (
+            "Thunderdrum Soloist",
+            |g, _| vec![life(g, 2).to_u32().unwrap()],
+            [vec![40], vec![39], vec![36]],
+        ),
+        (
+            "Colorstorm Stallion",
+            |g, o| {
+                let creatures = g.state.rules.objects.values().filter(|x| {
+                    x.zone == Zone::Battlefield && g.characteristics(x.id).unwrap().power.is_some()
+                });
+                vec![power(g, o), creatures.count() as u32]
+            },
+            [vec![3, 1], vec![4, 1], vec![5, 2]],
+        ),
+        (
+            "Spectacular Skywhale",
+            |g, o| vec![power(g, o)],
+            [vec![1], vec![4], vec![7]],
+        ),
+        (
+            "Exhibition Tidecaller",
+            |g, _| vec![g.state.rules.libraries[&PlayerId(1)].len() as u32],
+            [vec![20], vec![17], vec![7]],
+        ),
+        (
+            "Expressive Firedancer",
+            |g, o| {
+                let seen = g
+                    .visible_object(PlayerId(0), g.current(o).unwrap())
+                    .unwrap()
+                    .unwrap();
+                vec![
+                    power(g, o),
+                    u32::from(seen.keywords.contains(&KeywordAbility::DoubleStrike)),
+                ]
+            },
+            [vec![2, 0], vec![3, 0], vec![4, 1]],
+        ),
+    ];
+    for (card, read, [before, from_hand, flashback]) in rows {
+        let mut cards = OPUS.to_vec();
+        cards.extend([FIREBOLT, COUNTERSPELL]);
+        let mut definitions = compiled(&cards, true);
+        definitions.extend(compiled(&[WASTES], false));
+        let mut setup = board_with(definitions, TurnStep::PrecombatMain)
+            .permanent_or_hand(card, 0, 0, false)
+            .permanent_or_hand("Firebolt", 0, 0, true)
+            .permanent_or_hand("Counterspell", 1, 1, true);
+        for land in [
+            "Mountain", "Mountain", "Mountain", "Mountain", "Wastes", "Wastes",
+        ] {
+            setup = setup.permanent_or_hand(land, 0, 0, false);
+        }
+        for _ in 0..2 {
+            setup = setup.permanent_or_hand("Island", 1, 1, false);
+        }
+        let mut g = Game::new(setup.libraries("Island", 20).prepare());
+        let source = Driver::object(&g, 0);
+        assert_eq!(read(&g, source), before, "{card}");
+
+        Driver::cast(&mut g, CardId(1));
+        let d = Driver::request(&mut g, u64::MAX);
+        let seat = TargetEntity::Player {
+            player: PlayerId(1),
+        };
+        g.respond(d.player, d.id, d.entity_targets(vec![seat]))
+            .unwrap();
+        Driver::pay(&mut g, &[3]);
+        answer_until(&mut g, true);
+        assert_eq!(read(&g, source), from_hand, "{card} from hand");
+
+        Driver::cast(&mut g, CardId(1));
+        let d = Driver::request(&mut g, u64::MAX);
+        let seat = TargetEntity::Player {
+            player: PlayerId(1),
+        };
+        g.respond(d.player, d.id, d.entity_targets(vec![seat]))
+            .unwrap();
+        Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
+        answer_until(&mut g, false);
+        let spell = g.state.rules.stack[0].id;
+        assert_eq!(stacked_triggers(&g), 1);
+        Driver::pass(&mut g);
+        Driver::cast(&mut g, CardId(2));
+        let d = Driver::request(&mut g, u64::MAX);
+        let answer = d.pick_one(&Candidate::Stack { stack: spell }).unwrap();
+        g.respond(d.player, d.id, answer).unwrap();
+        Driver::pay(&mut g, &[9, 10]);
+        answer_until(&mut g, true);
+        assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile), "{card}");
+        assert_eq!(read(&g, source), flashback, "{card} by flashback");
+        checked(&g);
     }
 }

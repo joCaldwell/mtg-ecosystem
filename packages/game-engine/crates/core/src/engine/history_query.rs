@@ -1294,9 +1294,16 @@ impl HistoryRecord {
                 HistoryFact::Life { amount, .. } | HistoryFact::Damaged { amount, .. },
             ) => Ok(amount.clone()),
             (HistoryField::ManaValue {}, HistoryFact::Cast { cast }) => Ok(cast.mana_value.clone()),
-            (HistoryField::ManaSpent { color }, HistoryFact::Cast { cast }) => {
+            (HistoryField::ManaSpent { color: Some(color) }, HistoryFact::Cast { cast }) => {
                 Ok(cast.spent.get(&color).cloned().unwrap_or_default())
             }
+            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => Ok(cast
+                .spent
+                .values()
+                .fold(Quantity::zero(), |mut total, paid| {
+                    total.add(paid);
+                    total
+                })),
             _ => Err("history occurrence has no selected numeric field".into()),
         }
     }
