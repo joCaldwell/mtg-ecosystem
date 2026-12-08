@@ -186,6 +186,8 @@ pub mod payments;
 pub use commander::CommanderContinuation;
 pub mod combat;
 pub mod legend;
+mod untap_step;
+pub use untap_step::{UntapChoice, UntapLimit};
 pub mod scenarios;
 pub use combat::*;
 pub mod turns;

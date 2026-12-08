@@ -241,10 +241,8 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
     const openingContext = { revision, token: current().decision!.token };
     await page.getByRole('radio', { name: 'Keep', exact: true }).check();
     await settle(() => page.getByRole('button', { name: 'Confirm choice', exact: true }).click(), { answer:'pick',picks:[[current().decision!.candidates.findIndex(c=>c.candidate==='flag' && c.flag==='keep')]] }, openingContext);
-    // CR 103.6: every live seat is asked for opening-hand actions; seat 0 confirms none.
-    await expect.poll(() => current().decision?.reason.reason).toBe('opening_hand_action');
-    const actionContext = { revision, token: current().decision!.token };
-    await settle(() => page.getByRole('button', { name: 'Confirm choice', exact: true }).click(), { answer:'pick',picks:[[]] }, actionContext);
+    // CR 103.6: every live seat is asked for opening-hand actions; with none in
+    // hand the client answers none itself and shows no step.
     for (let attempts = 0; attempts < 12; attempts++) {
       await expect.poll(() => current().decision?.reason.reason === 'priority').toBe(true);
       if (current().view.turn.step === 'precombat_main') break;
