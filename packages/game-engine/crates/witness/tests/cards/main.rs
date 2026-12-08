@@ -65,6 +65,7 @@ mod nested_results;
 mod next_step_permissions;
 mod next_turn_durations;
 mod noncreature_counters;
+mod noncreature_recipients;
 mod payment_advice;
 mod per_part_counters;
 mod per_part_damage;
