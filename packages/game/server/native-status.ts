@@ -67,13 +67,13 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
       const statusBytes = input.readStatus(detail => { fileDetail = { ...detail, file_scope: "status" }; });
       timing.timing_phase = "status_decode"; mark("timing_decode_ms");
       cause = "status_decode";
-      const row = JSON.parse(statusBytes) as { version: number; human_waiting_since: number | null; human_decision_token: string | null };
-      if (row.version !== 1 || (row.human_waiting_since !== null && (!Number.isSafeInteger(row.human_waiting_since) || row.human_waiting_since < 0))) throw new Error("Native lifecycle unavailable");
+      const row = JSON.parse(statusBytes) as { version: number; human_waiting_since: number | null; human_decision_token: string | null; human_clock_expired: boolean };
+      if (row.version !== 1 || typeof row.human_clock_expired !== "boolean" || (row.human_waiting_since !== null && (!Number.isSafeInteger(row.human_waiting_since) || row.human_waiting_since < 0))) throw new Error("Native lifecycle unavailable");
       const token = resume.state.status === "available" ? resume.state.observation.decision?.token ?? null : null;
       timing.timing_phase = "compare"; mark("timing_compare_ms");
       // Timestamp is still bound to the exact human decision. Diagnostics do
       // not change the four attempts, 100ms waits or final fail-closed rejection.
-      if (row.human_decision_token === token) return { identity: { ...input.identity }, consumers: state.bots.status(), human_waiting_since: row.human_waiting_since, outcome: resume.outcome ? resume.outcome.outcome === "win" ? { kind: "win", winner: resume.outcome.player as 0 | 1 | 2 | 3 } : { kind: "draw" } : null };
+      if (row.human_decision_token === token) return { identity: { ...input.identity }, consumers: state.bots.status(), human_waiting_since: row.human_waiting_since, human_clock_expired: row.human_clock_expired, outcome: resume.outcome ? resume.outcome.outcome === "win" ? { kind: "win", winner: resume.outcome.player as 0 | 1 | 2 | 3 } : { kind: "draw" } : null };
       input.diagnostic(game.id, "status", "token_mismatch", (attempt + 1) as 1 | 2 | 3 | 4, undefined, summary());
       timing.timing_phase = "retry_wait";
       await delay(100, undefined, { signal });

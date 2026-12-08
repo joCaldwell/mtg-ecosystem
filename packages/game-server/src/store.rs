@@ -79,6 +79,24 @@ pub(crate) struct ReadDescriptor {
     pub bootstrap_sha256: String,
 }
 
+/// The committed head's worker record, from one caller-owned snapshot; None
+/// before the first commit.
+pub(crate) fn head_record(connection: &Connection) -> Result<Option<Value>, String> {
+    let sequence = head(connection)?.sequence;
+    if sequence == 0 {
+        return Ok(None);
+    }
+    let body: Option<String> = connection
+        .query_row(
+            "SELECT CASE WHEN typeof(body)='text' AND length(CAST(body AS BLOB))<=?2 THEN body ELSE NULL END FROM records WHERE sequence=?1",
+            params![integer(sequence)?, MAX_RECORD_BYTES as i64],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let durable: DurableRecord = strict_read(&body.ok_or("head record type or byte bound")?)?;
+    Ok(Some(durable.record))
+}
+
 /// Assemble from one caller-owned snapshot; never open a second transaction.
 pub(crate) fn resume_publications(
     connection: &Connection,

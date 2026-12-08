@@ -61,6 +61,8 @@ export interface NativeGameStatus {
   /** Stable across native recovery for the current human decision; a new
    * decision starts a new wait, polling/heartbeats never reset it. */
   human_waiting_since: number | null;
+  /** The native host paused because the human seat's own clock ran out. */
+  human_clock_expired: boolean;
   outcome: GameOutcome | null;
 }
 /** Only reviewed human-seat HTTP. Authorization stays in memory. Body retains

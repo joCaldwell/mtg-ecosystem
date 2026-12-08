@@ -340,6 +340,18 @@ fn debit(host: &mut HostState, elapsed: u64) {
         };
     }
 }
+/// Whether a committed worker record paused the game because `seat`'s own
+/// clock ran out while it held a decision. Resume cannot refill that clock.
+pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<bool, String> {
+    let record: WorkerRecord = strict_read(&canonical(record)?)?;
+    let host = record.after_host;
+    Ok(host.phase
+        == (WorkerPhase::Paused {
+            reason: PauseReason::ClockExpired,
+        })
+        && host.ready.get(seat) == Some(&true)
+        && host.remaining_ns.get(seat) == Some(&0))
+}
 fn publications(
     game: &Game,
     before: &HostState,
@@ -1824,6 +1836,12 @@ mod tests {
             }
         ));
         assert_eq!(worker.state_sha256().unwrap(), before_sha);
+        // The lifecycle reads the expired seat from the committed head.
+        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+        let record = crate::store::head_record(&db).unwrap().unwrap();
+        assert!(clock_expired(&record, index).unwrap());
+        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
+        drop(db);
         for seat in 0..4u8 {
             assert!(
                 worker
