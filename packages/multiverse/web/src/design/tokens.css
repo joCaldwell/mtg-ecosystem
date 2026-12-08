@@ -330,8 +330,6 @@
     color-mix(in srgb, var(--bg) 64%, transparent) calc(var(--art-caption-fade) + 24px),
     color-mix(in srgb, var(--bg) 74%, transparent) calc(var(--art-caption-fade) + 44px),
     color-mix(in srgb, var(--bg) 74%, transparent) 100%);
-  /* Credits are intentionally barely visible at rest (owner direction). */
-  --art-gallery-credit-opacity: 0.22;
   /* Glass: everything that sits on card art (controls, menus, artist
      credits). No ring: blur and tint alone set it apart (owner direction,
      2026-12-08, with more art showing through than before). Over pure-white
@@ -513,10 +511,6 @@
   --playtest-go-ink: #0b0b0b;
   /* A save that failed. */
   --playtest-fail: #ffc2c2;
-  /* A mulligan sets aside a card back like the library's. */
-  --playtest-back: #2a2016;
-  --playtest-back-stripe: #241b12;
-  --playtest-back-edge: #120d08;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

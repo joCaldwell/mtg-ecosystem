@@ -25,6 +25,9 @@ function browserError(status: number, error: string): string {
 export class ApiError extends Error {
   status: number;
   error: string;
+  /** Set once a caller puts the failure in words (`errorWords`); the session's
+   * fallback toast then stays quiet, so the user sees exactly one error. */
+  shown = false;
   constructor(status: number, error: string) { super(error); this.status = status; this.error = error; }
 }
 
@@ -52,8 +55,10 @@ export async function request<T>(method: string, path: string, body?: unknown, s
     if (!res.ok) {
       const data = json ? await res.json().catch(() => null) : null;
       const message = typeof data?.error === "string" ? browserError(res.status, data.error) : undefined;
-      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("api-error", { detail: { status: res.status, message } }));
-      throw new ApiError(res.status, message ?? statusWords(res.status));
+      const error = new ApiError(res.status, message ?? statusWords(res.status));
+      // After the caller's catch has run, so `shown` says whether it showed this failure.
+      if (typeof window !== "undefined") setTimeout(() => window.dispatchEvent(new CustomEvent("api-error", { detail: { status: res.status, message, shown: error.shown } })));
+      throw error;
     }
     if (!json) throw new ApiError(res.status, statusWords(500));
     const data = await res.json();
@@ -78,5 +83,6 @@ export async function request<T>(method: string, path: string, body?: unknown, s
  * (already plain, see `browserError`), otherwise a generic sentence. Code
  * errors never show their own text. */
 export function errorWords(error: unknown): string {
-  return error instanceof ApiError ? error.message : "Something went wrong. Try again.";
+  if (error instanceof ApiError) { error.shown = true; return error.message; }
+  return "Something went wrong. Try again.";
 }

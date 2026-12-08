@@ -46,7 +46,7 @@ export function seatTones(view: Pick<View, 'players' | 'viewer'>): ReadonlyMap<n
 export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): PlayTableModel | null {
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
-  const { view, decision } = read.state.observation;
+  const { view } = read.state.observation;
   const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
   const others = view.players.filter((player) => player.player !== view.viewer);
   const tones = seatTones(view);
@@ -198,7 +198,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       { id: 'exile', label: 'Exile', count: exile.length, top: exile.length === 1 ? card(exile[0]!) : null },
     ],
     stack,
-    ...(decision?.reason.reason === 'opening_hand' || decision?.reason.reason === 'opening_hand_action' ? { handReveal: 'full' as const } : {}),
+    // The whole mulligan process (CR 103.5) and opening-hand actions (CR
+    // 103.6) keep the opening layout, so answering or waiting on another
+    // seat never shows the table between two opening choices.
+    ...(view.setup ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
   };
 }

@@ -1,7 +1,7 @@
 .status { margin-block: var(--space-3); padding: var(--space-3); border: 1px solid var(--selection-line); border-radius: var(--radius); background: var(--selection); }
 .status p { margin: 0; color: var(--soft); font-size: var(--text-small); }.status p + p { margin-top: var(--space-2); }.status button { margin-top: var(--space-2); }
 /* One line of the row above the hand. */
-.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-inline-size: 40rem; }
+.inline { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; white-space: nowrap; }
 .inline p { margin: 0; color: var(--game-muted); font: 500 .8125rem/1.35 var(--game-sans); }
 .inline button {
   padding: 6px 12px;

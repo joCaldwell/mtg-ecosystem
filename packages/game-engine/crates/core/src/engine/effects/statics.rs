@@ -80,6 +80,37 @@ impl RulesTxn {
         declaration_predicate(self, filter, source, target, characteristics, keywords)
     }
 
+    /// CR 601.2a, 601.2f, 208.2a: `object` as the spell `caster` casts or
+    /// has cast: on the stack under its caster, with `base`'s types and
+    /// colours and the power and toughness `definition`'s
+    /// characteristic-defining ability sets. A face-down spell's definition
+    /// has none (CR 708.2). Every spell rule reads these values.
+    #[inline]
+    pub(in crate::engine) fn spell_values(
+        &self,
+        object: &Object,
+        caster: PlayerId,
+        definition: &Definition,
+        base: Characteristics,
+    ) -> Result<(Object, Characteristics), String> {
+        spell_values(self, object, caster, definition, base)
+    }
+
+    /// CR 509.1b, 601.2f, 602.2b: whether a rule read at an action takes
+    /// `target` with these values and keywords. A spell passes no keywords;
+    /// the checker admits none in a spell scope.
+    #[inline]
+    pub(in crate::engine) fn action_scope_matches(
+        &self,
+        scope: &Scope,
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+        keywords: &[KeywordAbility],
+    ) -> bool {
+        action_scope_matches(self, scope, source, target, characteristics, keywords)
+    }
+
     /// The objects a combat restriction affects, read like its filters.
     #[inline]
     pub(in crate::engine) fn declaration_scope(
@@ -639,10 +670,10 @@ fn static_atom(
             static_compare(&characteristics.printed_mana_value(), *cmp, bound)
         }),
         Atom::Counters {
-            counter: Some(kind),
+            counter,
             cmp,
             value,
-        } => static_compare(&target.counter_count(kind), *cmp, value),
+        } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
         Atom::IsNot { object } => *object == Ref::Source && source.id != target.id,
         // CR 301.5, 303.4: the object the source is attached to.
         Atom::Is {
@@ -672,8 +703,7 @@ fn static_atom(
         // CR 611.2b: any other host is read only by a duration's set.
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
-        | Atom::SharesCreatureTypeWith { .. }
-        | Atom::Counters { counter: None, .. } => false,
+        | Atom::SharesCreatureTypeWith { .. } => false,
     }
 }
 
@@ -718,6 +748,40 @@ fn declaration_predicate(
             .any(|p| txn.declaration_predicate(p, source, target, characteristics, keywords)),
         other => txn.static_atom(other, source, target, characteristics, target.controller),
     })
+}
+
+fn spell_values(
+    txn: &RulesTxn,
+    object: &Object,
+    caster: PlayerId,
+    definition: &Definition,
+    base: Characteristics,
+) -> Result<(Object, Characteristics), String> {
+    let spell = Object {
+        entry_selection: None,
+        controller: caster,
+        zone: Zone::Stack,
+        ..object.clone()
+    };
+    let mut characteristics = base;
+    txn.defined_power_toughness(&spell, definition, &mut characteristics)?;
+    Ok((spell, characteristics))
+}
+
+fn action_scope_matches(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    keywords: &[KeywordAbility],
+) -> bool {
+    match scope {
+        Scope::Source => source.id == target.id,
+        Scope::Matching { filter, .. } => {
+            txn.declaration_predicate(filter, source, target, characteristics, keywords)
+        }
+    }
 }
 
 fn declaration_scope(
@@ -1310,10 +1374,14 @@ fn combat_statics(
     if rules.peek().is_none() {
         return Ok(vec![]);
     }
-    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    // CR 508.1c, 509.1b, 510.1: read when attackers or blockers are
+    // declared or combat damage is assigned, on the creature's values then.
+    // No layer application reads a combat rule.
+    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
+    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     Ok(rules
         .filter_map(|(source, affects, requirement)| {
-            txn.static_matches(affects, source, target, &facts, target.controller)
+            txn.action_scope_matches(affects, source, target, &facts, &keywords)
                 .then_some(requirement)
         })
         .collect())
@@ -1423,10 +1491,12 @@ fn object_activation_ban(
     if rules.peek().is_none() {
         return Ok(resolved);
     }
-    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    // CR 602.5: read as an activation begins, on the object's values then.
+    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
+    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     Ok(rules
         .filter(|(source, affects, _)| {
-            txn.static_matches(affects, source, target, &facts, target.controller)
+            txn.action_scope_matches(affects, source, target, &facts, &keywords)
         })
         .map(|(_, _, ban)| ban)
         .chain(resolved)
@@ -1615,17 +1685,21 @@ fn has_uncounterable_static(
     target: ObjectId,
     caster: PlayerId,
 ) -> Result<bool, String> {
-    let object = txn.current(target)?;
     let definition = txn.copiable_definition(target)?;
     // CR 611.3a: the spell's values on the stack.
-    let characteristics = txn.color_layer(target)?;
+    let (object, characteristics) = txn.spell_values(
+        txn.current(target)?,
+        caster,
+        definition,
+        txn.color_layer(target)?.into_owned(),
+    )?;
     Ok(txn
-        .spell_static_rules(object, definition, |r| {
+        .spell_static_rules(&object, definition, |r| {
             matches!(r, StaticRule::CantBeCountered { .. })
         })?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.static_matches(affects, source, object, &characteristics, caster))
+                if txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
         }))
 }
 
@@ -1643,7 +1717,6 @@ fn static_cost_changes(
         .ok_or("missing spell object")?;
     let face_down = txn.is_face_down(proposed);
     let object = Object {
-        entry_selection: None,
         id: proposed,
         controller: caster,
         face_down,
@@ -1651,7 +1724,13 @@ fn static_cost_changes(
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
     // CR 601.2f, 601.3e: the spell's values as it is cast.
-    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
+    let (object, characteristics) = txn.spell_values(
+        &object,
+        caster,
+        definition,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
+    )?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
@@ -1667,7 +1746,7 @@ fn static_cost_changes(
             continue;
         };
         if txn.static_player(who, source.controller, caster)
-            && txn.static_matches(affects, source, &object, characteristics, caster)
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])
         {
             let mut change = change.clone();
             if let Some(amount) = multiplier {
@@ -1731,11 +1810,14 @@ fn static_activation_changes(
     if rules.peek().is_none() {
         return Ok((vec![], false));
     }
-    let facts = txn.color_layer(target.id)?;
+    // CR 601.2f, 602.2b: read as the cost is determined, on the source's
+    // values then, in whatever zone the ability functions.
+    let facts = txn.derived_characteristics_with_sources(target.id, None)?;
+    let keywords = txn.current_keywords(target.id)?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (static_source, affects, change, chosen) in rules {
-        if !txn.static_matches(affects, static_source, target, &facts, target.controller) {
+        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords) {
             continue;
         }
         if let Some(chosen) = chosen {
@@ -1768,15 +1850,21 @@ fn has_flash_permission(
     caster: PlayerId,
 ) -> Result<bool, String> {
     let object = Object {
-        entry_selection: None,
         id: ObjectId { face, ..object.id },
+        controller: caster,
         face_down,
         ..object.clone()
     };
     // CR 708.4: a face-down cast reads the face-down spell's values, its
     // statics included.
     let definition = txn.proposal_definition(object.id, face_down)?;
-    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
+    let (object, characteristics) = txn.spell_values(
+        &object,
+        caster,
+        definition,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
+    )?;
     Ok(txn
         .spell_static_rules(&object, definition, |r| {
             matches!(r, StaticRule::CastAsThoughFlash { .. })
@@ -1784,6 +1872,6 @@ fn has_flash_permission(
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
                 if txn.static_player(who, source.controller, caster)
-                    && txn.static_matches(affects, source, &object, characteristics, caster))
+                    && txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
         }))
 }

@@ -28,12 +28,13 @@ export function SessionProvider({ children, open = false }: { children: ReactNod
   useEffect(() => { reload(); return () => pending.current?.abort(); }, [reload]);
   useEffect(() => {
     const failed = (e: Event) => {
-      const { status, message } = (e as CustomEvent).detail;
+      const { status, message, shown } = (e as CustomEvent).detail;
       // A shared page never needs a session; elsewhere an expired one asks again.
       if (status === 401 && session?.mode === "hosted" && session.user && !open) reload();
-      if (status === 403) toast(message || "Your account can't do that here.", { tone: "error" });
+      // A refusal the page already showed (ErrorLine, its own toast) is not shown twice.
+      if (status === 403 && !shown) toast(message || "Your account can't do that here.", { tone: "error" });
       // Both limits (burst and hourly, §19.5) say how long to wait.
-      if (status === 429) toast(message || "Too many requests at once. Wait a moment and try again.", { tone: "error" });
+      if (status === 429 && !shown) toast(message || "Too many requests at once. Wait a moment and try again.", { tone: "error" });
     };
     window.addEventListener("api-error",failed); return () => window.removeEventListener("api-error",failed);
   },[session?.mode,session?.user,toast,open,reload]);

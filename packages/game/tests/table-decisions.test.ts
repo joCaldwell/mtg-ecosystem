@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayMove, costText, loadAdvice, paymentSources, paymentStack, poolText, samePool, startAutoPay, type AdviceRead, type AutoPayMove, type AutoPayNow, type AutoPayRun, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, dropRule, expireYields, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
@@ -194,6 +194,20 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   const blkPair = tablePairing(blk, labels, null)!;
   assert.equal(blkPair.role, 'block');
   assert.equal(pairTablePick(blk, pairTablePick(blk, emptyTableDraft(blk), 0, 0)!, 0, 1), null);
+
+  // The client declares nothing when nothing can, with no own combat stop or under a turn yield; Full control and a forced attack ask.
+  const stops = STOP_PRESETS, none = { own: [] };
+  for (const [request, own, yields, full, why] of [
+    [combat('attack_with', []), stops.full, [], true, 'none'],
+    [combat('block_with', []), stops.full, [], false, 'none'],
+    [atk, stops.standard, [], false, null],
+    [atk, stops.minimal, [], false, null],
+    [atk, none, [], false, 'stops'],
+    [atk, none, [], true, null],
+    [atk, stops.standard, [{ kind: 'next', turn: 3 }], false, 'yield'],
+    [blk, none, [{ kind: 'next', turn: 3 }], false, null],
+    [{ ...atk, shape: { ...atk.shape, slots: [{ role: { role: 'attack_with' }, subject: 0, allowed: [2], min: 1, max: 1, repeat: false }] } } as Decision, none, [], false, null],
+  ] as const) assert.equal(declareNothing(request, own, yields, full), why);
 });
 
 // ---- Priority stops and yields ----

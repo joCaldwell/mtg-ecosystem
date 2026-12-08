@@ -71,8 +71,8 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
             <h1 id="playgroup-title">{group.name}</h1>
           </div>
           <div className={styles.acts}>
-            {/* The game browser seats one person against bots, so this opens Play; it can't invite the group yet. */}
-            <ButtonLink size={size} variant="primary" href={href({ page: "play" })}>Start a game</ButtonLink>
+            {/* Play seats one person against bots; it can't seat the group yet, so the label says so. */}
+            <ButtonLink size={size} variant="primary" href={href({ page: "play" })}>Play vs bots</ButtonLink>
             <Button size={size} variant="glass" onClick={() => setOpen("invite")}>Invite</Button>
             <Menu icon="more" label="More" variant="glass" size={size} align="end" items={menu} />
           </div>

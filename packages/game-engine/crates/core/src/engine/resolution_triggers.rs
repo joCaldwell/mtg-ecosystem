@@ -1144,7 +1144,7 @@ fn fire_resolution_trigger(
         None,
         None,
         None,
-        (occurrence.clone(), witness.clone(), binding),
+        (occurrence.clone(), witness.clone(), binding, 0),
     )?;
     txn.rules_mut()
         .resolution_triggers

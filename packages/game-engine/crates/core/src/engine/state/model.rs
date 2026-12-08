@@ -185,6 +185,18 @@ impl Object {
             .find(|stack| stack.kind == *kind)
             .map_or_else(Quantity::zero, |stack| stack.count.clone())
     }
+    /// CR 122.1: how many counters of `kind` this object has, or of every
+    /// kind when `kind` is `None` ("with counters on it").
+    pub fn counters_of(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Quantity {
+        let Some(kind) = kind else {
+            let mut total = Quantity::zero();
+            for kind in self.counter_kinds() {
+                total.add(&self.counter_count(&kind));
+            }
+            return total;
+        };
+        self.counter_count(kind)
+    }
     /// CR 122.1: the kinds of counters this object has, in kind order.
     pub fn counter_kinds(&self) -> impl Iterator<Item = mtg_contracts::kir::CounterKind> + '_ {
         (self.plus_one_counters > Quantity::zero())

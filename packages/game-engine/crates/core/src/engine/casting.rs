@@ -33,6 +33,9 @@ enum PlayScope<'a> {
     /// cascade's and discover's "if the resulting spell's mana value"
     /// (CR 702.85a, 701.57a).
     ExactSpell(&'a [ObjectId], &'a Pred),
+    /// A static rule's scope, read on the spell as it would be cast like
+    /// every spell rule's (CR 601.2f, 601.3e).
+    Rule(&'a ObjectId, &'a Scope),
 }
 
 /// Where a permission's cards are (CR 400.1). A resolving instruction names
@@ -1473,10 +1476,29 @@ fn play_permission_matches(
                     .is_yes()
             })
     };
+    let rule_admits = |source: &ObjectId, scope: &Scope| {
+        let Ok(source) = txn.current(*source) else {
+            return false;
+        };
+        let object = Object {
+            id: ObjectId { face, ..object.id },
+            controller: player,
+            ..object.clone()
+        };
+        txn.proposal_definition(object.id, false)
+            .and_then(|definition| {
+                let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
+                txn.spell_values(&object, player, definition, base.into_owned())
+            })
+            .is_ok_and(|(spell, characteristics)| {
+                txn.action_scope_matches(scope, source, &spell, &characteristics, &[])
+            })
+    };
     match permission.scope {
         PlayScope::Exact(objects) => exact(objects),
         PlayScope::Filter(filter) => admits(filter),
         PlayScope::ExactSpell(objects, filter) => exact(objects) && admits(filter),
+        PlayScope::Rule(source, scope) => rule_admits(source, scope),
     }
 }
 fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
@@ -1517,7 +1539,7 @@ fn static_play_permission<'a>(
     let scope = match affects {
         Scope::Source => PlayScope::Exact(std::slice::from_ref(source)),
         Scope::Matching { .. } if affects.attachment().is_some() => return None,
-        Scope::Matching { filter, .. } => PlayScope::Filter(filter),
+        Scope::Matching { .. } => PlayScope::Rule(source, affects),
     };
     Some(PlayPermission {
         id: PlayPermissionId::Static {
@@ -1752,6 +1774,18 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
             })
         }
     };
+    // CR 601.2i, 601.3: a completed cast is not proposed again. Once a
+    // static permission's source has left, nothing reads it as a source,
+    // so its filter is read on the spell alone.
+    let permission = permission.map(|mut permission| {
+        if let PlayScope::Rule(rule_source, Scope::Matching { filter, .. }) = permission.scope
+            && txn.current(*rule_source).is_err()
+            && txn.stack_entry_complete(entry)
+        {
+            permission.scope = PlayScope::Filter(filter);
+        }
+        permission
+    });
     permission.is_some_and(|permission| {
         txn.play_permission_matches(&permission, entry.controller, &prior, source.face, false)
             && permission.use_limit.is_none_or(|limit| {

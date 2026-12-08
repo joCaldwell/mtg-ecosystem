@@ -26,6 +26,7 @@ pub(crate) use exile::exile_until_cast;
 pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
 mod for_each;
 mod gain_abilities;
+mod game_result;
 mod install;
 mod keyword_actions;
 mod library;
@@ -1554,6 +1555,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::Mill(action) => mill::lower(cx, action),
         E::Discard(action) => discard::lower(cx, action),
         E::Variant99(life) => life::lower(cx, life),
+        E::Variant104(result) => game_result::lower(cx, result),
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
         E::PutCounters(action) => counters::lower(cx, action),
@@ -1774,7 +1776,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::SetLifeTotal(_)
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
-        | E::Variant104(_)
         | E::RemoveFromCombat(_)
         | E::UntapStepSuppression(_)
         | E::Fateseal(_)

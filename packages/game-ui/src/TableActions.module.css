@@ -120,3 +120,20 @@
   .action, .chip { border: 1px solid ButtonText; }
   .action[aria-pressed="true"] { border-width: 2px; }
 }
+/* Each mulligan sets a face-down card aside; three show the pile (TableSetAside). */
+.setAside { display: inline-flex; align-items: center; gap: 8px; margin-inline-end: 6px; }
+.backs { position: relative; inline-size: 3.25rem; block-size: 3.25rem; }
+.backs > span {
+  position: absolute;
+  inset-block-start: .25rem;
+  inset-inline-start: calc(var(--game-back-i) * .5rem);
+  inline-size: 2rem;
+  block-size: 2.8125rem;
+  rotate: calc(-6deg + var(--game-back-i) * 5deg);
+  border: 3px solid #120d08;
+  border-radius: .375rem;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(140 110 60 / .35), transparent 55%),
+    repeating-linear-gradient(45deg, #2a2016 0 6px, #241b12 6px 12px);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .5);
+}

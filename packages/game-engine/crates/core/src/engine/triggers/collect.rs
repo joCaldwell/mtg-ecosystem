@@ -728,7 +728,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
                 None,
                 None,
                 None,
-                (occurrence, witness, binding),
+                (occurrence, witness, binding, 0),
             )?;
         }
     }
