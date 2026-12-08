@@ -96,18 +96,19 @@ impl RulesTxn {
         spell_values(self, object, caster, definition, base)
     }
 
-    /// CR 601.2f: whether a spell rule's scope takes the spell with these
-    /// values, its filter read as at any action. A spell's keywords are not
-    /// read; the checker admits none in a spell scope.
+    /// CR 509.1b, 601.2f, 602.2b: whether a rule read at an action takes
+    /// `target` with these values and keywords. A spell passes no keywords;
+    /// the checker admits none in a spell scope.
     #[inline]
-    pub(in crate::engine) fn spell_scope_matches(
+    pub(in crate::engine) fn action_scope_matches(
         &self,
         scope: &Scope,
         source: &Object,
-        spell: &Object,
+        target: &Object,
         characteristics: &Characteristics,
+        keywords: &[KeywordAbility],
     ) -> bool {
-        spell_scope_matches(self, scope, source, spell, characteristics)
+        action_scope_matches(self, scope, source, target, characteristics, keywords)
     }
 
     /// The objects a combat restriction affects, read like its filters.
@@ -658,10 +659,10 @@ fn static_atom(
             static_compare(&characteristics.printed_mana_value(), *cmp, bound)
         }),
         Atom::Counters {
-            counter: Some(kind),
+            counter,
             cmp,
             value,
-        } => static_compare(&target.counter_count(kind), *cmp, value),
+        } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
         Atom::IsNot { object } => *object == Ref::Source && source.id != target.id,
         // CR 301.5, 303.4: the object the source is attached to.
         Atom::Is {
@@ -691,8 +692,7 @@ fn static_atom(
         // CR 611.2b: any other host is read only by a duration's set.
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
-        | Atom::SharesCreatureTypeWith { .. }
-        | Atom::Counters { counter: None, .. } => false,
+        | Atom::SharesCreatureTypeWith { .. } => false,
     }
 }
 
@@ -757,17 +757,18 @@ fn spell_values(
     Ok((spell, characteristics))
 }
 
-fn spell_scope_matches(
+fn action_scope_matches(
     txn: &RulesTxn,
     scope: &Scope,
     source: &Object,
-    spell: &Object,
+    target: &Object,
     characteristics: &Characteristics,
+    keywords: &[KeywordAbility],
 ) -> bool {
     match scope {
-        Scope::Source => source.id == spell.id,
+        Scope::Source => source.id == target.id,
         Scope::Matching { filter, .. } => {
-            txn.declaration_predicate(filter, source, spell, characteristics, &[])
+            txn.declaration_predicate(filter, source, target, characteristics, keywords)
         }
     }
 }
@@ -1344,10 +1345,14 @@ fn combat_statics(
     if rules.peek().is_none() {
         return Ok(vec![]);
     }
-    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    // CR 508.1c, 509.1b, 510.1: read when attackers or blockers are
+    // declared or combat damage is assigned, on the creature's values then.
+    // No layer application reads a combat rule.
+    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
+    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     Ok(rules
         .filter_map(|(source, affects, requirement)| {
-            txn.static_matches(affects, source, target, &facts, target.controller)
+            txn.action_scope_matches(affects, source, target, &facts, &keywords)
                 .then_some(requirement)
         })
         .collect())
@@ -1457,10 +1462,12 @@ fn object_activation_ban(
     if rules.peek().is_none() {
         return Ok(resolved);
     }
-    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    // CR 602.5: read as an activation begins, on the object's values then.
+    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
+    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     Ok(rules
         .filter(|(source, affects, _)| {
-            txn.static_matches(affects, source, target, &facts, target.controller)
+            txn.action_scope_matches(affects, source, target, &facts, &keywords)
         })
         .map(|(_, _, ban)| ban)
         .chain(resolved)
@@ -1663,7 +1670,7 @@ fn has_uncounterable_static(
         })?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.spell_scope_matches(affects, source, &object, &characteristics))
+                if txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
         }))
 }
 
@@ -1710,7 +1717,7 @@ fn static_cost_changes(
             continue;
         };
         if txn.static_player(who, source.controller, caster)
-            && txn.spell_scope_matches(affects, source, &object, &characteristics)
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])
         {
             let mut change = change.clone();
             if let Some(amount) = multiplier {
@@ -1774,11 +1781,14 @@ fn static_activation_changes(
     if rules.peek().is_none() {
         return Ok((vec![], false));
     }
-    let facts = txn.color_layer(target.id)?;
+    // CR 601.2f, 602.2b: read as the cost is determined, on the source's
+    // values then, in whatever zone the ability functions.
+    let facts = txn.derived_characteristics_with_sources(target.id, None)?;
+    let keywords = txn.current_keywords(target.id)?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (static_source, affects, change, chosen) in rules {
-        if !txn.static_matches(affects, static_source, target, &facts, target.controller) {
+        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords) {
             continue;
         }
         if let Some(chosen) = chosen {
@@ -1833,6 +1843,6 @@ fn has_flash_permission(
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
                 if txn.static_player(who, source.controller, caster)
-                    && txn.spell_scope_matches(affects, source, &object, &characteristics))
+                    && txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
         }))
 }

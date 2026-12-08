@@ -2184,6 +2184,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(player)?;
                 self.amount(amount)
             }
+            // CR 104.2a: a game has one winner, so "wins the game" names one player.
+            Verb::GameResult {
+                player,
+                result: PlayerResult::Wins,
+            } => self.single_player(player),
+            Verb::GameResult { player, .. } => self.player(player),
             Verb::Fight { first, second } => {
                 self.expect(first, &[RefKind::Object], "first fighter")?;
                 self.expect(second, &[RefKind::Object], "second fighter")
@@ -4016,6 +4022,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::ReturnFromLinkedExile => unaudited("linked exile return event"),
             Verb::SetDesignation { holder, .. } if holder.is_you() => Ok(()),
             Verb::SetDesignation { .. } => unaudited("designation holder"),
+            // CR 104.2b, 104.3e: any denoted player; the core reads "can't
+            // win" and "can't lose" where the result lands.
+            Verb::GameResult { .. } => Ok(()),
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
             | Verb::Draw { .. }
@@ -4618,6 +4627,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
         | Verb::CopyStackObject { .. }
+        | Verb::GameResult { .. }
         | Verb::Shuffle { .. } => {}
     }
 }

@@ -301,9 +301,11 @@ pub enum PlayerAction {
     LoseLife,
     /// CR 104.3: the player doesn't lose the game, except by conceding.
     LoseGame,
-    /// CR 104.2b: the player doesn't win the game by an effect. No verb
-    /// makes a player win (guarded by `no_verb_makes_a_player_win_the_game`),
-    /// and CR 104.2a's last-player win overrides this rule.
+    /// CR 104.2b: the player doesn't win the game by an effect. The only
+    /// verb that makes a player win, `Verb::GameResult`, reads this rule
+    /// where it lands in the core, as its loss arm reads `LoseGame`; a new
+    /// win must read it there too. CR 104.2a's last-player win overrides
+    /// this rule.
     WinGame,
     /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
     /// matches, by any permission; an empty filter is every spell. The
@@ -1552,9 +1554,9 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
-        // CR 122.1: the count of a named counter kind.
+        // CR 122.1: the count of a named counter kind, or of every counter.
         Atom::Counters { counter, value, .. } => {
-            counter.as_ref().is_some_and(CounterKind::admitted) && !value.is_negative()
+            counter.as_ref().is_none_or(CounterKind::admitted) && !value.is_negative()
         }
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
@@ -2510,9 +2512,7 @@ impl crate::StaticAbility {
                 };
                 let supported = match rule {
                     StaticRule::Combat { affects, .. } => {
-                        on_battlefield
-                            && scope_valid(affects, definition, Layer::Ability)
-                            && creature_scope(affects, kind)
+                        on_battlefield && declaration_scope_valid(affects, definition, kind)
                     }
                     StaticRule::CantBeCountered { affects } => {
                         spell_scope(affects)
@@ -2723,7 +2723,7 @@ impl crate::StaticAbility {
                     }
                     StaticRule::ActivationProhibition(ActivationProhibition {
                         affects, ..
-                    }) => on_battlefield && scope_valid(affects, definition, Layer::Ability),
+                    }) => on_battlefield && action_scope_valid(affects, definition),
                     // CR 601.2f, 118.7: a reduction of generic mana; a floor
                     // keeps one mana of a cost that had any.
                     StaticRule::ActivationCost {
@@ -2736,7 +2736,7 @@ impl crate::StaticAbility {
                     } => {
                         on_battlefield
                             && condition.is_none()
-                            && scope_valid(affects, definition, Layer::Ability)
+                            && action_scope_valid(affects, definition)
                             // "[Keyword] abilities you activate" names no
                             // permanent; any other scope names permanents.
                             && match affects {

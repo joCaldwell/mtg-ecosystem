@@ -369,16 +369,19 @@ fn damage_fact_matches(
             .is_some_and(|history| txn.static_player(player, you, history.owner)),
         // CR 122.1, 608.2h: the counters it had when the damage was dealt.
         Atom::Counters {
-            counter: Some(kind),
+            counter,
             cmp,
             value,
-        } => compare(&fact.restored_object().counter_count(kind), *cmp, value),
+        } => compare(
+            &fact.restored_object().counters_of(counter.as_ref()),
+            *cmp,
+            value,
+        ),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.damage_fact_matches(p, you, holder, fact)),
         Atom::Is { .. }
         | Atom::AttachedTo { .. }
-        | Atom::Counters { counter: None, .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }

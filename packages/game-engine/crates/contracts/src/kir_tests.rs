@@ -325,6 +325,18 @@ fn control_rejects_unsupported_operands_and_children() {
         ),
         Err(KirError::Type(_))
     ));
+    // CR 104.2a: one player wins; a group may lose.
+    let result = |result| {
+        Node::Do(Verb::GameResult {
+            player: PlayerExpr::opponents(Context::Spell),
+            result,
+        })
+    };
+    assert!(check(&result(PlayerResult::Loses), &spell(&[])).is_ok());
+    assert!(matches!(
+        check(&result(PlayerResult::Wins), &spell(&[])),
+        Err(KirError::Type(_))
+    ));
     for node in [
         Node::Delayed {
             event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
@@ -1868,45 +1880,6 @@ fn name_atoms_are_admitted_only_where_a_name_is_read() {
             assert!(check_cond(site, &source).is_err(), "{filter:?}");
         }
     }
-}
-
-/// CR 104.2b, 101.2: `PlayerAction::WinGame` has no enforcement site because
-/// no verb makes a player win the game; CR 104.2a's last-player win overrides
-/// "can't win". A verb that adds a win must check `PlayerAction::WinGame`
-/// before it lands, and then update this guard.
-#[test]
-fn no_verb_makes_a_player_win_the_game() {
-    fn walk(value: &serde_json::Value, out: &mut Vec<String>) {
-        match value {
-            serde_json::Value::Object(map) => {
-                if let Some(tag) = map.get("properties").and_then(|p| p.get("verb")) {
-                    out.extend(tag.get("const").and_then(|c| c.as_str()).map(String::from));
-                    out.extend(
-                        tag.get("enum")
-                            .and_then(|e| e.as_array())
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|e| e.as_str().map(String::from)),
-                    );
-                }
-                map.values().for_each(|v| walk(v, out));
-            }
-            serde_json::Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
-            _ => {}
-        }
-    }
-    let mut verbs = vec![];
-    walk(
-        &serde_json::to_value(schemars::schema_for!(Verb)).unwrap(),
-        &mut verbs,
-    );
-    assert!(verbs.len() > 20, "{verbs:?}");
-    assert!(verbs.iter().any(|v| v == "gain_life"), "{verbs:?}");
-    let wins: Vec<_> = verbs
-        .iter()
-        .filter(|v| v.split('_').any(|w| w == "win" || w == "wins"))
-        .collect();
-    assert!(wins.is_empty(), "{wins:?}");
 }
 
 /// CR 603.12: "When you do" reads the controller's own action immediately

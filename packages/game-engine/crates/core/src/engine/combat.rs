@@ -60,6 +60,8 @@ pub enum PlayerLossReason {
     CommanderDamage,
     Life,
     FailedDraw,
+    /// CR 104.3e: an effect states that the player loses the game.
+    Effect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +357,11 @@ impl RulesTxn {
     #[inline]
     pub(super) fn finish_if_ended(&mut self) -> Result<bool, String> {
         finish_if_ended(self)
+    }
+
+    #[inline]
+    pub(super) fn finish_game(&mut self, winner: PlayerId) -> Result<(), String> {
+        finish_game(self, winner)
     }
 
     #[inline]
@@ -1763,15 +1770,18 @@ fn finish_if_ended(txn: &mut RulesTxn) -> Result<bool, String> {
             Ok(true)
         }
         [winner] => {
-            let winner = *winner;
-            txn.rules_mut().pending = None;
-            txn.rules_mut().frame = Frame::Finished { winner };
-            txn.rules_mut().priority = winner;
-            txn.record_event(Event::GameWon { winner })?;
+            finish_game(txn, *winner)?;
             Ok(true)
         }
         _ => Ok(false),
     }
+}
+/// CR 104.1, 104.2: the game ends at once with `winner` as its winner.
+fn finish_game(txn: &mut RulesTxn, winner: PlayerId) -> Result<(), String> {
+    txn.rules_mut().pending = None;
+    txn.rules_mut().frame = Frame::Finished { winner };
+    txn.rules_mut().priority = winner;
+    txn.record_event(Event::GameWon { winner })
 }
 fn revalidate_combat_departure(txn: &mut RulesTxn) -> Result<(), String> {
     match &txn.state.rules.frame {

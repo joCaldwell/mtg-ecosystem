@@ -12,8 +12,12 @@ export function admissionMessage(admission: GameAdmission): string {
 }
 
 /** The server's reason when a 4xx answer refused the request before any game
- * existed; null when the response was lost or failed and the outcome is unknown. */
+ * existed; null when the response was lost or failed and the outcome is unknown.
+ * The caller shows the reason, so it marks the host's error `shown` and the
+ * host's fallback toast stays quiet (multiverse api/transport.ts ApiError). */
 export function refusalMessage(failure: unknown): string | null {
   const status = (failure as { status?: unknown } | null)?.status;
-  return failure instanceof Error && typeof status === "number" && status >= 400 && status < 500 ? failure.message : null;
+  if (!(failure instanceof Error && typeof status === "number" && status >= 400 && status < 500)) return null;
+  if ("shown" in failure) failure.shown = true;
+  return failure.message;
 }
