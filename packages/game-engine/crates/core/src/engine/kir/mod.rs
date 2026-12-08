@@ -166,6 +166,13 @@ fn execute_kernel(
     {
         return txn.execute_delayed_trigger(frame, event, *capture_from, *capture_event_object);
     }
+    // CR 608.2n: a spell's own departure is not an evaluated movement; a
+    // permanent's "exile this" is evaluated below.
+    if let Some(to) = node.verb().and_then(Verb::spell_departure)
+        && txn.entry(frame.stack_id)?.kind.is_spell()
+    {
+        return txn.move_resolving_spell(frame, source_block, to);
+    }
     if node.verb().is_some_and(Verb::is_evaluated) {
         return txn.begin_kernel_control(frame);
     }
@@ -204,6 +211,13 @@ fn execute_kernel(
             txn.designate_player(&frame, designation, &holder)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
+        Verb::GameResult { player, result } => {
+            txn.kernel_game_result(frame, &player, result, source_block)
+        }
+        Verb::AddPhases { during, phases } => {
+            txn.add_phases(during, &phases);
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Verb::GiveCounters {
             player,
             counter,
@@ -227,7 +241,7 @@ fn execute_kernel(
             let entry = txn.entry(frame.stack_id)?;
             let player = entry.controller;
             let source = entry.source_id()?;
-            let units = txn.mana_production_units(player, &production, None, |count| {
+            let units = txn.mana_production_units(player, None, &production, None, |count| {
                 txn.kernel_amount(&frame, count)
             })?;
             let cause = txn.instruction_cause(&frame, source_block)?;
@@ -242,13 +256,6 @@ fn execute_kernel(
             },
             to: Destination::BattlefieldWithEffects { .. },
         } => txn.move_graveyard_source_to_battlefield(frame, source_block),
-        // CR 608.2n: the resolving spell shuffles itself as it leaves.
-        Verb::Move {
-            what: SetExpr::One {
-                object: Ref::Source,
-            },
-            to: Destination::OwnerLibraryShuffled,
-        } => txn.shuffle_resolving_spell(frame, source_block),
         _ => Err("kernel verb has no audited executor".into()),
     }
 }
@@ -358,6 +365,7 @@ fn kernel_set(
                 query,
                 HistoryContext {
                     source: entry.source,
+                    candidate: Some(object.id),
                     candidate_controller: Some(object.controller),
                     ..HistoryContext::for_controller(you)
                 },
@@ -630,7 +638,9 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => {
             let facts = txn.source_facts(txn.entry(frame.stack_id)?)?;
             let value = match stat {
-                mtg_contracts::kir::Stat::ManaValue => facts.characteristics.printed_mana_value(),
+                mtg_contracts::kir::Stat::ManaValue => {
+                    txn.mana_value_of(facts.object, &facts.characteristics)
+                }
                 mtg_contracts::kir::Stat::Power => facts.characteristics.power.unwrap_or_default(),
                 mtg_contracts::kir::Stat::Toughness => {
                     facts.characteristics.toughness.unwrap_or_default()

@@ -196,6 +196,7 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         entry_selection: o.entry_selection,
         transforms: o.transforms,
         face_down: o.face_down,
+        copy: o.copy,
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,

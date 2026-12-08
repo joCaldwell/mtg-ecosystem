@@ -108,7 +108,7 @@ fn graveyard_target_legal_for(
         })
 }
 fn graveyard_mana_value(txn: &RulesTxn, object: ObjectId) -> Option<Quantity> {
-    txn.definition(object.card)
+    txn.card_definition(object.card)
         .ok()
         .map(|d| d.card_characteristics().printed_mana_value())
 }

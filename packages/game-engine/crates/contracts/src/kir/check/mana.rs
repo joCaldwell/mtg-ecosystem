@@ -473,7 +473,7 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
         // "if you control a [filter]", alone or joined: "an Urza's Mine and
         // an Urza's Power-Plant" (CR 205.3i).
         ManaReplacementCondition::Controlled { condition } => {
-            check_cond(CondSite::Activation { source: false }, condition).is_ok()
+            check_cond(CondSite::Activation { source: true }, condition).is_ok()
                 && controlled(condition)
         }
         ManaReplacementCondition::LandPlayedThisTurn => true,
@@ -505,11 +505,15 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
 }
 
 /// Each leaf counts battlefield permanents by control, type, subtype or
-/// power, the facts the mana policy predicts (CR 205.3i).
+/// power, the facts the mana policy predicts (CR 205.3i), or asks whether
+/// a card is exiled linked to the source (CR 607.2a).
 fn controlled(condition: &Cond) -> bool {
     match condition {
         Cond::Not { condition } => controlled(condition),
         Cond::All { conditions } => conditions.iter().all(controlled),
+        Cond::Exists {
+            set: SetExpr::LinkedExile {},
+        } => true,
         Cond::Exists {
             set:
                 SetExpr::Matching {

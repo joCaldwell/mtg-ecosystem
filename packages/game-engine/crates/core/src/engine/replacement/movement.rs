@@ -139,6 +139,16 @@ pub(in crate::engine) fn settle_token_entry(
     Ok(())
 }
 
+/// CR 614.1c, 707.5: whether `draft`, after it chose to enter as a copy,
+/// enters tapped by its copied values or another rule.
+pub(in crate::engine) fn copy_enters_tapped(
+    txn: &RulesTxn,
+    draft: &mut Object,
+    token: Option<&TokenIdentity>,
+) -> Result<bool, String> {
+    EntryProposal { txn, draft, token }.enters_tapped()
+}
+
 struct EntryProposal<'a> {
     txn: &'a RulesTxn,
     draft: &'a mut Object,
@@ -517,7 +527,9 @@ pub(in crate::engine) fn paid_move_destination(
         }
         _ => return Ok(false),
     };
-    let source_definition = txn.definition(source.card)?;
+    // CAP-73 1b: `MoveReplacementKey::Static` keeps its source's values
+    // key, so a copied static's replacement is found.
+    let source_definition = txn.physical_definition(source.card)?;
     let faces = if source_definition.transforms() {
         &[CardFace::Front, CardFace::Back][..]
     } else {

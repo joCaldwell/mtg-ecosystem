@@ -277,7 +277,7 @@ fn expire_at_step_start(
     // CR 514.3a: another cleanup step does begin, but no bound names
     // cleanup (`BeginningStep` has none), so a repeated cleanup never ends
     // one here.
-    let step = next.step;
+    let next_turn = next.clone();
     let seats = txn.state.rules.players.len() as u8;
     let distance = |p: PlayerId| (p.0 + seats - previous_owner.0 + seats - 1) % seats;
     let boundary = distance(owner);
@@ -288,7 +288,7 @@ fn expire_at_step_start(
         // CR 500.4, 800.4j: the step begins in a turn its controller owns.
         if let Until::ControllerNextStep { step: bound } = effect.duration.until
             && owner == controller
-            && step == crate::engine::triggers::beginning_step(bound)
+            && crate::engine::triggers::step_begins(bound, &next_turn)
         {
             ended.push(effect.id);
             return false;
@@ -631,7 +631,7 @@ fn apply_effect_event(
             let entry = txn.entry(frame.stack_id)?;
             if entry.kind.activated() != effect.origin.activated_ability
                 || entry.source_id()? != effect.origin.source
-                || entry.program_face() != effect.origin.source_face
+                || entry.program_key()? != effect.origin.source_key
                 || frame.stack_id != effect.origin.stack_id
                 || entry.controller != effect.origin.controller
                 || frame.cursor != effect.origin.cursor
@@ -728,6 +728,7 @@ fn apply_effect_event(
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
+                    | ResolvedEffectKind::UntapSkip { .. }
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)
@@ -762,6 +763,7 @@ fn apply_effect_event(
                 ResolvedEffectKind::RegenerationShield { target }
                 | ResolvedEffectKind::MoveReplacement { target, .. }
                 | ResolvedEffectKind::ActivationProhibition { target, .. }
+                | ResolvedEffectKind::UntapSkip { target, .. }
                 | ResolvedEffectKind::CombatProhibition {
                     affects: CombatProhibitionScope::Target { target },
                     ..

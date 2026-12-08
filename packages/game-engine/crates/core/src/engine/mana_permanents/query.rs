@@ -65,7 +65,11 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn mana_use_key(&self, source: ObjectId, index: u32) -> ManaAbilityUse {
+    pub(in crate::engine) fn mana_use_key(
+        &self,
+        source: ObjectId,
+        index: u32,
+    ) -> Result<ManaAbilityUse, String> {
         mana_use_key(self, source, index)
     }
 
@@ -137,9 +141,10 @@ impl RulesTxn {
     pub(in crate::engine) fn active_mana_production<'a>(
         &self,
         player: PlayerId,
+        source: Option<ObjectId>,
         production: &'a ManaProduction,
     ) -> Result<&'a ManaProduction, String> {
-        active_mana_production(self, player, production)
+        active_mana_production(self, player, source, production)
     }
 
     #[inline]
@@ -351,14 +356,14 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
     Ok(ability.as_ref() == Some(&a.ability) && a.rider as usize <= a.ability.riders.len())
 }
 
-fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> ManaAbilityUse {
-    ManaAbilityUse {
+fn mana_use_key(txn: &RulesTxn, source: ObjectId, index: u32) -> Result<ManaAbilityUse, String> {
+    Ok(ManaAbilityUse {
         source,
-        face: txn.current(source).map_or(source.face, Object::face),
+        key: txn.values_key(source)?,
         kind: ManaAbilityKind::Mana,
         index,
         turn: txn.state.rules.turn.number,
-    }
+    })
 }
 
 fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
@@ -366,10 +371,8 @@ fn mana_ability_used(txn: &RulesTxn, source: ObjectId) -> bool {
 }
 
 fn mana_ability_index_used(txn: &RulesTxn, source: ObjectId, index: u32) -> bool {
-    txn.state
-        .rules
-        .mana_ability_uses
-        .contains(&txn.mana_use_key(source, index))
+    txn.mana_use_key(source, index)
+        .is_ok_and(|key| txn.state.rules.mana_ability_uses.contains(&key))
 }
 
 fn mana_receipt_tap_matches(
@@ -506,7 +509,7 @@ pub(super) fn validate_mana_member(
     }
     // CR 122.1, 733.1: all captured counters must be valid, even after a
     // token ceases and no longer has a definition to authenticate.
-    if txn.definition(object.card).is_ok() {
+    if txn.physical_definition(object.card).is_ok() {
         txn.validate_fact_identity(row)?;
     } else {
         RulesTxn::validate_fact_counters(row)?;
@@ -592,7 +595,7 @@ fn validate_mana_condition_receipt(
         return Err("invalid mana receipt turn history".into());
     }
     if let Some(facts) = &receipt.own_tap_facts {
-        if txn.definition(source.card).is_ok() {
+        if txn.physical_definition(source.card).is_ok() {
             txn.validate_fact_identity(facts)?;
         } else {
             RulesTxn::validate_fact_counters(facts)?;
@@ -671,7 +674,7 @@ fn validate_mana_condition_receipt(
     // receipt kept (CR 113.7a). A token that ceased to exist after its
     // activation keeps no definition to compare with; any other source does.
     let before = &receipt.source;
-    let definition = match txn.fact_definition(before.object, before.transforms, before.face_down) {
+    let definition = match txn.fact_definition(before) {
         Ok(definition) => definition,
         Err(_) if txn.current(source).is_err() => return Ok(()),
         Err(e) => return Err(e),
@@ -724,7 +727,7 @@ fn validate_mana_uses(txn: &RulesTxn) -> Result<(), String> {
         if k.turn != txn.state.rules.turn.number
             || txn.current(k.source)?.zone != Zone::Battlefield
             || txn
-                .face_definition(k.source.card, k.face)?
+                .face_definition(k.key)?
                 .mana_abilities
                 .get(k.index as usize)
                 .is_none_or(|a| a.restriction.is_none())
@@ -743,6 +746,7 @@ fn is_permanent_mana(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
 fn active_mana_production<'a>(
     txn: &RulesTxn,
     player: PlayerId,
+    source: Option<ObjectId>,
     production: &'a ManaProduction,
 ) -> Result<&'a ManaProduction, String> {
     use mtg_contracts::{
@@ -758,14 +762,17 @@ fn active_mana_production<'a>(
         return Ok(production);
     };
     let replace = match condition {
-        // An activation condition read with no dependence on the source.
+        // An activation condition read with the producing permanent as its
+        // source (CR 605.3a, 614.15).
         Test::Controlled { condition } => {
-            check_cond(CondSite::Activation { source: false }, condition)
-                .map_err(|e| e.to_string())?;
-            let ctx = CondCtx::Activation {
-                player,
-                source: None,
-            };
+            check_cond(
+                CondSite::Activation {
+                    source: source.is_some(),
+                },
+                condition,
+            )
+            .map_err(|e| e.to_string())?;
+            let ctx = CondCtx::Activation { player, source };
             txn.evaluate_condition(&ctx, condition)?
         }
         Test::LandPlayedThisTurn => {
@@ -783,62 +790,66 @@ fn mana_colors(
     production: &ManaProduction,
     source: Option<ObjectId>,
 ) -> Result<Vec<Color>, String> {
-    Ok(match txn.active_mana_production(player, production)? {
-        ManaProduction::Fixed { symbols } => symbols.clone(),
-        ManaProduction::SourceChosenColor
-        | ManaProduction::Choose {
-            source_chosen: true,
-            ..
-        } => {
-            return Err("unbound mana production".into());
-        }
-        ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
-        ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
-        production @ ManaProduction::Repeated { symbols, count } => {
-            // CR 106.7: a chosen cost does not limit the hypothetical type.
-            if production.counter_removal_color().is_some()
-                || txn.immediate_mana_count(player, source, count)? > Quantity::zero()
-            {
-                symbols.clone()
-            } else {
-                vec![]
+    Ok(
+        match txn.active_mana_production(player, source, production)? {
+            ManaProduction::Fixed { symbols } => symbols.clone(),
+            ManaProduction::SourceChosenColor
+            | ManaProduction::Choose {
+                source_chosen: true,
+                ..
+            } => {
+                return Err("unbound mana production".into());
             }
-        }
-        ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
-        ManaProduction::AnyColor | ManaProduction::ChooseDevotion {} => {
-            vec![Color::W, Color::U, Color::B, Color::R, Color::G]
-        }
-        ManaProduction::Choose { colors, .. } => colors.clone(),
-        ManaProduction::LandsCouldProduce {
-            controller,
-            colors_only,
-        } => txn
-            .lands_could_produce(player, *controller, *colors_only)?
-            .into_iter()
-            .collect(),
-        // CR 702.124c, 903.4: both designations contribute their
-        // original color identities, independently of zone or control.
-        ManaProduction::CommanderColor => {
-            let mut commanders = txn
-                .state
-                .rules
-                .commanders
-                .records
-                .values()
-                .filter(|history| history.owner == player)
-                .peekable();
-            match commanders.next() {
-                None => Vec::new(),
-                Some(history) if commanders.peek().is_none() => history.color_identity.clone(),
-                Some(history) => std::iter::once(history)
-                    .chain(commanders)
-                    .flat_map(|owner| owner.color_identity.iter().copied())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
+            ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+            ManaProduction::EventProducedType {} => {
+                return Err("unbound event mana production".into());
             }
-        }
-    })
+            production @ ManaProduction::Repeated { symbols, count } => {
+                // CR 106.7: a chosen cost does not limit the hypothetical type.
+                if production.counter_removal_color().is_some()
+                    || txn.immediate_mana_count(player, source, count)? > Quantity::zero()
+                {
+                    symbols.clone()
+                } else {
+                    vec![]
+                }
+            }
+            ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
+            ManaProduction::AnyColor | ManaProduction::ChooseDevotion {} => {
+                vec![Color::W, Color::U, Color::B, Color::R, Color::G]
+            }
+            ManaProduction::Choose { colors, .. } => colors.clone(),
+            ManaProduction::LandsCouldProduce {
+                controller,
+                colors_only,
+            } => txn
+                .lands_could_produce(player, *controller, *colors_only)?
+                .into_iter()
+                .collect(),
+            // CR 702.124c, 903.4: both designations contribute their
+            // original color identities, independently of zone or control.
+            ManaProduction::CommanderColor => {
+                let mut commanders = txn
+                    .state
+                    .rules
+                    .commanders
+                    .records
+                    .values()
+                    .filter(|history| history.owner == player)
+                    .peekable();
+                match commanders.next() {
+                    None => Vec::new(),
+                    Some(history) if commanders.peek().is_none() => history.color_identity.clone(),
+                    Some(history) => std::iter::once(history)
+                        .chain(commanders)
+                        .flat_map(|owner| owner.color_identity.iter().copied())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                }
+            }
+        },
+    )
 }
 
 fn lands_could_produce(

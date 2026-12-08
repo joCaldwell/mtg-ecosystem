@@ -127,7 +127,9 @@ fn apply_move(
     // CR 304.4, 307.4, 712.14b: an instant or sorcery cannot enter.
     if *destination == Zone::Battlefield
         && matches!(
-            txn.face_definition(object.card, successor.face)?
+            txn.card_definition(object.card)?
+                .face(successor.face)
+                .ok_or("card has no selected face")?
                 .characteristics
                 .kind,
             CardKind::Instant | CardKind::Sorcery
@@ -208,7 +210,7 @@ fn apply_move(
         }
     }
     txn.remove_from_combat(*object);
-    txn.remove_regeneration_shields(*object);
+    txn.remove_object_bound_effects(*object);
     txn.remove_graveyard_member(*object, o.zone)?;
     for library in txn.rules_mut().libraries.values_mut() {
         library.retain(|c| *c != object.card);
@@ -909,6 +911,8 @@ fn apply_occurrence_leaf(
                     PlayerLossReason::FailedDraw => {
                         !_txn.state.rules.players[player.0 as usize].failed_draw
                     }
+                    // The batch boundary admits it only from an instruction.
+                    PlayerLossReason::Effect => false,
                 }
             {
                 return Err("invalid state-based player loss".into());
@@ -1248,7 +1252,7 @@ fn apply_occurrence_leaf(
             if !prior.present_on_battlefield() {
                 return Err("face change requires a present permanent".into());
             }
-            let definition = _txn.definition(object.card)?;
+            let definition = _txn.physical_definition(object.card)?;
             let (turns, megamorph) = match change {
                 FaceChange::OtherPrintedFace => {
                     let turns = prior
@@ -1459,7 +1463,7 @@ fn apply_occurrence_leaf(
                 .commander_returns
                 .retain(|id| id.card != object.card);
             _txn.remove_from_combat(*object);
-            _txn.remove_regeneration_shields(*object);
+            _txn.remove_object_bound_effects(*object);
             _txn.remove_graveyard_member(*object, from)?;
             for library in _txn.rules_mut().libraries.values_mut() {
                 library.retain(|c| *c != object.card);

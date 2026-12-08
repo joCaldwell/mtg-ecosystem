@@ -44,19 +44,19 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "b210aeb1c5634a81bc48df7c981a7de88bed4a2755f7392a3cc6ac6c1c1a9faa",
+    "0dd747760160aba877b460188e4c74d1e61ae07bcd2537742ae03a2a7f892d27",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "42bede432584506a9faa0cc62d375471b33d421f5eedf152d207e03f81165825",
+    "c2e93e31f88b40e079c6aac87225c9cb667a1043f1c781f0473e500b5801af5d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "fd804fb9ec1e57e768a6c2bc4550c0a1cf8e1e51dab2b189d2b2b1e1827d823e",
+    "99c711c3f23fcbfb775fc8f04492c6fe13a4e92465ad3547f6da242edf8296b0",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "213bc32cc194a69f1a460831d315a85a99e8b7dee48cb63a04ea0dc553675f07",
+    "df04df2635d31dd1b74b94e0a73310122cbbdd4aa6bae2798bfaf89312a8be8b",
 );
 
 #[test]
@@ -525,7 +525,10 @@ fn suspended_land_play_rejects_rehashed_tampering() {
             "cause" => frame["entry"]["cause"] = serde_json::json!(BatchCause::Fixture),
             "decision_id" => frame["entry"]["cause"]["decision_id"] = u64::MAX.into(),
             "resume" => forged.state.rules.frames[0] = Frame::Transition,
-            "timing" => forged.state.rules.turn.step = TurnStep::Upkeep,
+            "timing" => {
+                forged.state.rules.turn.step = TurnStep::Upkeep;
+                forged.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
+            }
             "allowance" => forged.state.rules.turn.lands_played = 1,
             _ => unreachable!(),
         }
@@ -678,7 +681,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
     for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
         forest.activated.push(ActivatedAbility {
             keyword: None,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],
@@ -862,7 +865,7 @@ fn activation_condition_shapes() -> Vec<Game> {
         if d.name == "Forest" {
             d.activated.push(ActivatedAbility {
                 keyword: None,
-                x_mana_cost: false,
+                x_mana: 0,
                 hybrid_mana: vec![],
                 cost: ActivationCost(vec![CostTerm::Mana {
                     cost: ManaCost {
@@ -1380,7 +1383,7 @@ fn suspended_activation_orders() -> Vec<Game> {
     ring.activated.push(ActivatedAbility {
         keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         restriction: None,
         cost,
@@ -1904,7 +1907,7 @@ fn loyalty_activation() -> String {
     walker.characteristics.loyalty = Some(3.into());
     walker.activated.push(ActivatedAbility {
         keyword: None,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -3386,6 +3389,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: true,
+                original_copy: None,
                 copied_oracle_id: None,
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
@@ -3396,6 +3400,7 @@ fn token_identity_shapes() -> String {
             spec: TokenTemplate::TokenCopy {
                 original,
                 original_face_down: false,
+                original_copy: None,
                 copied_oracle_id: Some(printed.clone()),
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
@@ -3773,7 +3778,7 @@ fn linked_return_shapes() -> [String; 2] {
         "source": source,
         "exiled": exiled,
         "movement": OccurrenceId { batch: 1, path: vec![] },
-        "waits_for_trigger": true,
+        "linked_ability": true,
     });
     sample["state"]["linked_exile"] = serde_json::json!([link]);
     let retained = serde_json::to_string(&sample).unwrap();

@@ -82,6 +82,24 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         return Err(step("exile", "from"));
     }
     uncounted(cx)?;
+    // CR 608.2c-d: cards of your hand chosen as the step resolves; only a
+    // linked producer's exile is admitted (CR 607.2a).
+    if let Ok(Some(chosen)) = crate::operands::chosen_cards(what)
+        && chosen.from == kir::SelectionZone::Hand
+    {
+        return Ok(cx.act(Verb::Search {
+            player: PlayerExpr::you(cx.context),
+            search: kir::SearchSpec {
+                group: None,
+                filter: chosen.filter,
+                maximum: Amount::fixed(i64::from(chosen.count)),
+                to: Destination::Exile,
+                reveal: false,
+                from: kir::SelectionZone::Hand,
+                optional: chosen.up_to || optional.is_some(),
+            },
+        }));
+    }
     let movement = exile_object(cx, what)?;
     Ok(match optional {
         None => movement,
@@ -90,6 +108,16 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
 }
 
 fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
+    // CR 608.2n: "Exile [this spell]" moves the resolving spell itself; the
+    // checker admits it only as the spell's final instruction.
+    if cx.context == Context::Spell
+        && matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+    {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::source(),
+            to: Destination::Exile,
+        }));
+    }
     if let Some((owner, count)) = library_prefix(what)? {
         let player = library_owner(cx, owner)?;
         let amount = pilot_amount(cx, count)?;

@@ -104,7 +104,8 @@ pub enum TokenTemplate {
     },
     /// CR 707.2: a copy of a battlefield permanent. `original_face_down`:
     /// the original was a face-down nontoken permanent, so the copy has its
-    /// face-down values, face up (CR 708.2, 110.5b).
+    /// face-down values, face up (CR 708.2, 110.5b). `original_copy`: the
+    /// values the original had entered as a copy of (CR 707.3).
     ///
     /// `copied_oracle_id`, on both copy forms: the printed card the copied
     /// values came from, saved as the copy is made and proven on restore
@@ -113,6 +114,8 @@ pub enum TokenTemplate {
         original: ObjectId,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         original_face_down: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        original_copy: Option<CopiedValues>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copied_oracle_id: Option<String>,
     },
@@ -198,12 +201,10 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
 fn token_copy_view(
     txn: &RulesTxn,
     original: ObjectId,
-) -> Result<(CopiableView<'static>, bool), String> {
+) -> Result<(CopiableView<'static>, bool, Option<CopiedValues>), String> {
     if txn.is_battlefield_object(original) {
-        return Ok((
-            CopiableView::Live(original),
-            txn.current(original)?.face_down,
-        ));
+        let live = txn.current(original)?;
+        return Ok((CopiableView::Live(original), live.face_down, live.copy));
     }
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     if entry.source_id()? != original {
@@ -218,8 +219,10 @@ fn token_copy_view(
             source: original,
             transforms: facts.transforms,
             face_down: facts.face_down,
+            copy: facts.copy,
         },
         facts.face_down,
+        facts.copy,
     ))
 }
 
@@ -233,7 +236,9 @@ fn creator_program_holds(
     creator: ObjectId,
     holds: &mut dyn FnMut(&SpellProgram) -> bool,
 ) -> Result<bool, String> {
-    let definition = txn.definition(creator.card)?;
+    // CAP-73 1b: keeps the creator's values key, as a resolution trigger's
+    // creator program does, so a token a copied ability made restores.
+    let definition = txn.physical_definition(creator.card)?;
     Ok([CardFace::Front, CardFace::Back]
         .into_iter()
         .filter_map(|face| definition.face(face))
@@ -256,7 +261,7 @@ impl RulesTxn {
     pub(super) fn token_copy_view(
         &self,
         original: ObjectId,
-    ) -> Result<(CopiableView<'static>, bool), String> {
+    ) -> Result<(CopiableView<'static>, bool, Option<CopiedValues>), String> {
         token_copy_view(self, original)
     }
 
@@ -889,19 +894,20 @@ fn apply_token_creation(
     // and enters with the same face up, or face up with the face-down values
     // of a face-down original. Any other token is face up on its front and
     // has only its recipe's values (CR 111.3-4), so its creator is not read.
-    let (base, face, original_face_down, copied_oracle_id) = match original {
+    let (base, face, original_face_down, original_copy, copied_oracle_id) = match original {
         Some(original) => {
-            let (view, face_down) = txn.token_copy_view(original)?;
+            let (view, face_down, copy) = txn.token_copy_view(original)?;
             let values = txn.copiable_values(view)?;
             let copied_oracle_id = txn.copied_oracle_id(&values)?;
             (
                 Some(values.definition.clone()),
                 values.face,
                 face_down,
+                copy,
                 copied_oracle_id,
             )
         }
-        None => (None, CardFace::Front, false, None),
+        None => (None, CardFace::Front, false, None, None),
     };
     let mut objects = Vec::new();
     let mut paying = Quantity::zero();
@@ -912,6 +918,7 @@ fn apply_token_creation(
                 TokenTemplate::TokenCopy {
                     original: *original,
                     original_face_down,
+                    original_copy,
                     copied_oracle_id: copied_oracle_id.clone(),
                 },
                 token_copy_definition(base.as_ref().ok_or("token copy has no original")?, card),
@@ -1014,7 +1021,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         // card of this game whose face grants the recipe may be its origin.
         let granted_creates = |creates: &dyn Fn(&SpellProgram) -> bool| -> Result<bool, String> {
             for card in &txn.prepared.config.cards {
-                let definition = txn.definition(card.id)?;
+                let definition = txn.card_definition(card.id)?;
                 let mut granted = [CardFace::Front, CardFace::Back]
                     .into_iter()
                     .filter_map(|face| definition.face(face))
@@ -1064,6 +1071,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 TokenTemplate::TokenCopy {
                     original,
                     original_face_down,
+                    original_copy,
                     copied_oracle_id,
                 } => {
                     // CR 111.1, 707.2: the original was an earlier token or
@@ -1089,7 +1097,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                     )
                                     && (!*original_face_down
                                         || original.face == CardFace::Front
-                                            && txn.definition(original.card)?.face_down.is_some()
+                                            && txn
+                                                .physical_definition(original.card)?
+                                                .face_down
+                                                .is_some()
                                             && txn.state.rules.objects.get(id).is_none_or(
                                                 |token| token.id.face == CardFace::Front,
                                             ))
@@ -1110,19 +1121,21 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // original's identity with no face (`copied_definition`);
                     // the face up is the token's own, and a back face is up
                     // only on a copy of a two-faced card.
-                    let copied = match txn.copied_definition(*original, *original_face_down) {
-                        Ok(copied)
-                            if txn
-                                .state
-                                .rules
-                                .objects
-                                .get(id)
-                                .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                    let copied =
+                        match txn.copied_definition(*original, *original_face_down, *original_copy)
                         {
-                            copied
-                        }
-                        _ => return Err("snapshot token copy provenance invariant".into()),
-                    };
+                            Ok(copied)
+                                if txn
+                                    .state
+                                    .rules
+                                    .objects
+                                    .get(id)
+                                    .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                            {
+                                copied
+                            }
+                            _ => return Err("snapshot token copy provenance invariant".into()),
+                        };
                     // CR 707.2, 707.3: the saved card is the one these same
                     // values came from.
                     if *copied_oracle_id != txn.copied_oracle_id(&copied)? {
@@ -1142,7 +1155,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         || (*original_face_down
                             && (original.face != CardFace::Front
                                 || txn.state.rules.tokens.contains_key(&original.card)
-                                || txn.definition(original.card)?.face_down.is_none()))
+                                || txn.physical_definition(original.card)?.face_down.is_none()))
                         || txn.current(*original).is_ok_and(|object| {
                             object.zone == Zone::Stack && object.face_down != *original_face_down
                         })

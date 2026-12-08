@@ -80,6 +80,40 @@ impl RulesTxn {
         declaration_predicate(self, filter, source, target, characteristics, keywords)
     }
 
+    /// CR 601.2a, 601.2f, 208.2a: `object` as the spell `caster` casts or
+    /// has cast: on the stack under its caster, with `base`'s types and
+    /// colours and the power and toughness `definition`'s
+    /// characteristic-defining ability sets. A face-down spell's definition
+    /// has none (CR 708.2). With `x` announced (CR 601.2b), each X in its
+    /// mana cost is that value (CR 107.3, 202.3e). Every spell rule reads
+    /// these values.
+    #[inline]
+    pub(in crate::engine) fn spell_values(
+        &self,
+        object: &Object,
+        caster: PlayerId,
+        definition: &Definition,
+        base: Characteristics,
+        x: Option<&Quantity>,
+    ) -> Result<(Object, Characteristics), String> {
+        spell_values(self, object, caster, definition, base, x)
+    }
+
+    /// CR 509.1b, 601.2f, 602.2b: whether a rule read at an action takes
+    /// `target` with these values and keywords. A spell passes no keywords;
+    /// the checker admits none in a spell scope.
+    #[inline]
+    pub(in crate::engine) fn action_scope_matches(
+        &self,
+        scope: &Scope,
+        source: &Object,
+        target: &Object,
+        characteristics: &Characteristics,
+        keywords: &[KeywordAbility],
+    ) -> bool {
+        action_scope_matches(self, scope, source, target, characteristics, keywords)
+    }
+
     /// The objects a combat restriction affects, read like its filters.
     #[inline]
     pub(in crate::engine) fn declaration_scope(
@@ -94,7 +128,7 @@ impl RulesTxn {
     /// CR 502.3: the permanents the active player untaps in this untap
     /// step, read once from current control and characteristics.
     #[inline]
-    pub(in crate::engine) fn untap_step_set(&self) -> Result<Vec<ObjectId>, String> {
+    pub(in crate::engine) fn untap_step_set(&self) -> Result<UntapStepSet, String> {
         untap_step_set(self)
     }
 
@@ -195,6 +229,17 @@ impl RulesTxn {
         set: &SetExpr,
     ) -> Result<usize, String> {
         entry_count(self, entrant, set)
+    }
+
+    /// CR 707.5, 614.12: the permanents matching `filter` on the
+    /// battlefield before `entrant` enters, which it may enter as a copy of.
+    #[inline]
+    pub(in crate::engine) fn entry_candidates(
+        &self,
+        entrant: &Object,
+        filter: &Pred,
+    ) -> Result<Vec<ObjectId>, String> {
+        entry_candidates(self, entrant, filter)
     }
 
     /// CR 614.12, 102.3: an entry condition's battlefield count or the
@@ -460,16 +505,17 @@ impl RulesTxn {
     }
 
     /// CR 601.2f: the static changes to `proposed`'s total cost, with
-    /// `targets` announced target instances (zero before 601.2c), and
-    /// whether a reduction among them reads that count.
+    /// `targets` announced target instances (zero before 601.2c) and X
+    /// `x` (CR 601.2b), and whether a reduction among them reads that count.
     #[inline]
     pub(in crate::engine) fn static_cost_changes(
         &self,
         proposed: ObjectId,
         caster: PlayerId,
         targets: u32,
+        x: Option<&Quantity>,
     ) -> Result<(Vec<SpellCostChange>, bool), String> {
-        static_cost_changes(self, proposed, caster, targets)
+        static_cost_changes(self, proposed, caster, targets, x)
     }
 
     /// CR 601.2f, 602.2b, 605.1a: the changes battlefield statics make to
@@ -628,10 +674,10 @@ fn static_atom(
             static_compare(&characteristics.printed_mana_value(), *cmp, bound)
         }),
         Atom::Counters {
-            counter: Some(kind),
+            counter,
             cmp,
             value,
-        } => static_compare(&target.counter_count(kind), *cmp, value),
+        } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
         Atom::IsNot { object } => *object == Ref::Source && source.id != target.id,
         // CR 301.5, 303.4: the object the source is attached to.
         Atom::Is {
@@ -661,8 +707,7 @@ fn static_atom(
         // CR 611.2b: any other host is read only by a duration's set.
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
-        | Atom::SharesCreatureTypeWith { .. }
-        | Atom::Counters { counter: None, .. } => false,
+        | Atom::SharesCreatureTypeWith { .. } => false,
     }
 }
 
@@ -709,6 +754,46 @@ fn declaration_predicate(
     })
 }
 
+fn spell_values(
+    txn: &RulesTxn,
+    object: &Object,
+    caster: PlayerId,
+    definition: &Definition,
+    base: Characteristics,
+    x: Option<&Quantity>,
+) -> Result<(Object, Characteristics), String> {
+    let spell = Object {
+        entry_selection: None,
+        controller: caster,
+        zone: Zone::Stack,
+        ..object.clone()
+    };
+    let mut characteristics = base;
+    if x.is_some() {
+        let part = mtg_contracts::x_part(characteristics.mana_cost_x, x);
+        characteristics.mana_cost.generic.add(&part);
+        characteristics.mana_cost_x = 0;
+    }
+    txn.defined_power_toughness(&spell, definition, &mut characteristics)?;
+    Ok((spell, characteristics))
+}
+
+fn action_scope_matches(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+    keywords: &[KeywordAbility],
+) -> bool {
+    match scope {
+        Scope::Source => source.id == target.id,
+        Scope::Matching { filter, .. } => {
+            txn.declaration_predicate(filter, source, target, characteristics, keywords)
+        }
+    }
+}
+
 fn declaration_scope(
     txn: &RulesTxn,
     scope: &Scope,
@@ -721,13 +806,14 @@ fn declaration_scope(
     }
 }
 
-fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
+/// The active player, the permanents that untap in their untap step, and
+/// the limits over that set (CR 502.3).
+pub(in crate::engine) type UntapStepSet = Option<(PlayerId, Vec<ObjectId>, Vec<UntapLimit>)>;
+
+fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
     let Some(active) = txn.state.rules.active else {
-        return Ok(vec![]);
+        return Ok(None);
     };
-    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
-        matches!(r, StaticRule::UntapStep { .. })
-    })?;
     let tapped = || {
         txn.state
             .rules
@@ -735,10 +821,25 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
             .values()
             .filter(|o| o.present_on_battlefield() && o.tapped)
     };
+    if tapped().next().is_none() {
+        return Ok(Some((active, vec![], vec![])));
+    }
+    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
+        matches!(r, StaticRule::UntapStep { .. })
+    })?;
+    // CR 502.3, 611.2a: a resolved skip names the incarnation it bound.
+    let skipped = |object: ObjectId| {
+        txn.state.rules.effects.iter().any(|effect| {
+            matches!(effect.kind, ResolvedEffectKind::UntapSkip { target, .. } if target == object)
+        })
+    };
     let mut set = Vec::new();
     // CR 502.3: a Skip names the controller's own untap step, and every
     // permanent here is the active player's.
     'base: for object in tapped().filter(|o| o.controller == active) {
+        if skipped(object.id) {
+            continue;
+        }
         for (source, rule) in &rules {
             if let StaticRule::UntapStep {
                 step: UntapStepRule::Skip { affects },
@@ -749,6 +850,32 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
             }
         }
         set.push(object.id);
+    }
+    // CR 502.3, 101.2: a limit counts the active player's own permanents
+    // left after Skip; a Join addition below is outside every limit.
+    let mut limits = vec![];
+    for (source, rule) in &rules {
+        if let StaticRule::UntapStep {
+            step:
+                UntapStepRule::Limit {
+                    players,
+                    filter,
+                    maximum,
+                },
+        } = rule
+            && txn.static_player(players, source.controller, active)
+        {
+            let mut members = vec![];
+            for object in &set {
+                if txn.declaration_matches(filter, source, *object)? {
+                    members.push(*object);
+                }
+            }
+            limits.push(UntapLimit {
+                members,
+                maximum: maximum.clone(),
+            });
+        }
     }
     // CR 502.3: a Join untaps its permanents in the active player's step
     // too, whoever controls them; that step is not their controller's, so
@@ -763,7 +890,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
         })
         .collect::<Vec<_>>();
     if joins.is_empty() {
-        return Ok(set);
+        return Ok(Some((active, set, limits)));
     }
     for object in tapped().filter(|o| o.controller != active) {
         for (source, affects) in &joins {
@@ -773,7 +900,7 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
             }
         }
     }
-    Ok(set)
+    Ok(Some((active, set, limits)))
 }
 
 fn static_matches(
@@ -972,6 +1099,24 @@ fn entry_count(txn: &RulesTxn, entrant: &Object, set: &SetExpr) -> Result<usize,
         }
     }
     Ok(count)
+}
+
+fn entry_candidates(
+    txn: &RulesTxn,
+    entrant: &Object,
+    filter: &Pred,
+) -> Result<Vec<ObjectId>, String> {
+    let mut candidates = vec![];
+    for target in txn
+        .battlefield_static_sources(None)
+        .filter(|target| target.id.card != entrant.id.card)
+    {
+        let characteristics = txn.structural_characteristics(target.id)?;
+        if txn.static_predicate(filter, entrant, target, &characteristics, target.controller) {
+            candidates.push(target.id);
+        }
+    }
+    Ok(candidates)
 }
 
 fn entry_amount(txn: &RulesTxn, entrant: &Object, amount: &Amount) -> Result<Quantity, String> {
@@ -1248,10 +1393,14 @@ fn combat_statics(
     if rules.peek().is_none() {
         return Ok(vec![]);
     }
-    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    // CR 508.1c, 509.1b, 510.1: read when attackers or blockers are
+    // declared or combat damage is assigned, on the creature's values then.
+    // No layer application reads a combat rule.
+    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
+    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     Ok(rules
         .filter_map(|(source, affects, requirement)| {
-            txn.static_matches(affects, source, target, &facts, target.controller)
+            txn.action_scope_matches(affects, source, target, &facts, &keywords)
                 .then_some(requirement)
         })
         .collect())
@@ -1361,10 +1510,12 @@ fn object_activation_ban(
     if rules.peek().is_none() {
         return Ok(resolved);
     }
-    let facts = txn.color_layer_with_sources(target.id, sources)?;
+    // CR 602.5: read as an activation begins, on the object's values then.
+    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
+    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     Ok(rules
         .filter(|(source, affects, _)| {
-            txn.static_matches(affects, source, target, &facts, target.controller)
+            txn.action_scope_matches(affects, source, target, &facts, &keywords)
         })
         .map(|(_, _, ban)| ban)
         .chain(resolved)
@@ -1553,17 +1704,22 @@ fn has_uncounterable_static(
     target: ObjectId,
     caster: PlayerId,
 ) -> Result<bool, String> {
-    let object = txn.current(target)?;
     let definition = txn.copiable_definition(target)?;
     // CR 611.3a: the spell's values on the stack.
-    let characteristics = txn.color_layer(target)?;
+    let (object, characteristics) = txn.spell_values(
+        txn.current(target)?,
+        caster,
+        definition,
+        txn.color_layer(target)?.into_owned(),
+        txn.spell_x_on_stack(target),
+    )?;
     Ok(txn
-        .spell_static_rules(object, definition, |r| {
+        .spell_static_rules(&object, definition, |r| {
             matches!(r, StaticRule::CantBeCountered { .. })
         })?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.static_matches(affects, source, object, &characteristics, caster))
+                if txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
         }))
 }
 
@@ -1572,6 +1728,7 @@ fn static_cost_changes(
     proposed: ObjectId,
     caster: PlayerId,
     targets: u32,
+    x: Option<&Quantity>,
 ) -> Result<(Vec<SpellCostChange>, bool), String> {
     let object = txn
         .state
@@ -1581,7 +1738,6 @@ fn static_cost_changes(
         .ok_or("missing spell object")?;
     let face_down = txn.is_face_down(proposed);
     let object = Object {
-        entry_selection: None,
         id: proposed,
         controller: caster,
         face_down,
@@ -1589,7 +1745,14 @@ fn static_cost_changes(
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
     // CR 601.2f, 601.3e: the spell's values as it is cast.
-    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
+    let (object, characteristics) = txn.spell_values(
+        &object,
+        caster,
+        definition,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
+        x,
+    )?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
@@ -1605,7 +1768,7 @@ fn static_cost_changes(
             continue;
         };
         if txn.static_player(who, source.controller, caster)
-            && txn.static_matches(affects, source, &object, characteristics, caster)
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])
         {
             let mut change = change.clone();
             if let Some(amount) = multiplier {
@@ -1669,11 +1832,14 @@ fn static_activation_changes(
     if rules.peek().is_none() {
         return Ok((vec![], false));
     }
-    let facts = txn.color_layer(target.id)?;
+    // CR 601.2f, 602.2b: read as the cost is determined, on the source's
+    // values then, in whatever zone the ability functions.
+    let facts = txn.derived_characteristics_with_sources(target.id, None)?;
+    let keywords = txn.current_keywords(target.id)?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (static_source, affects, change, chosen) in rules {
-        if !txn.static_matches(affects, static_source, target, &facts, target.controller) {
+        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords) {
             continue;
         }
         if let Some(chosen) = chosen {
@@ -1706,15 +1872,22 @@ fn has_flash_permission(
     caster: PlayerId,
 ) -> Result<bool, String> {
     let object = Object {
-        entry_selection: None,
         id: ObjectId { face, ..object.id },
+        controller: caster,
         face_down,
         ..object.clone()
     };
     // CR 708.4: a face-down cast reads the face-down spell's values, its
     // statics included.
     let definition = txn.proposal_definition(object.id, face_down)?;
-    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
+    let (object, characteristics) = txn.spell_values(
+        &object,
+        caster,
+        definition,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
+        None,
+    )?;
     Ok(txn
         .spell_static_rules(&object, definition, |r| {
             matches!(r, StaticRule::CastAsThoughFlash { .. })
@@ -1722,6 +1895,6 @@ fn has_flash_permission(
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
                 if txn.static_player(who, source.controller, caster)
-                    && txn.static_matches(affects, source, &object, characteristics, caster))
+                    && txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
         }))
 }

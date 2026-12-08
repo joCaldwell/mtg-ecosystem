@@ -588,6 +588,21 @@ fn view_condition(
                 .iter()
                 .find(|p| p.player == you)
                 .map(|p| i64::from(p.hand_count)),
+            // CR 607.2a: the face-up exiled rows the view links to the source.
+            SetExpr::LinkedExile {} => {
+                let source = &source?.handle;
+                i64::try_from(
+                    view.objects
+                        .iter()
+                        .filter(|o| {
+                            o.zone == Zone::Exile
+                                && !o.face_down
+                                && o.exiled_by.as_ref() == Some(source)
+                        })
+                        .count(),
+                )
+                .ok()
+            }
             _ => None,
         }
     };
@@ -652,7 +667,7 @@ fn production_colors(
     controller: PlayerId,
     source: Option<&VisibleObject>,
 ) -> Vec<Color> {
-    match active_production(view, controller, mana) {
+    match active_production(view, controller, source, mana) {
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
         ManaProduction::Instead { .. } | ManaProduction::EventProducedType {} => vec![],
@@ -692,6 +707,7 @@ fn production_colors(
 pub fn active_production<'a>(
     view: &PermittedView,
     controller: PlayerId,
+    source: Option<&VisibleObject>,
     production: &'a ManaProduction,
 ) -> &'a ManaProduction {
     let ManaProduction::Instead {
@@ -704,7 +720,7 @@ pub fn active_production<'a>(
     };
     let replace = match condition {
         ManaReplacementCondition::Controlled { condition } => {
-            view_condition(view, controller, None, condition, false) == Some(true)
+            view_condition(view, controller, source, condition, false) == Some(true)
         }
         ManaReplacementCondition::LandPlayedThisTurn => {
             view.active == Some(controller) && view.turn.lands_played > 0
@@ -737,7 +753,7 @@ fn non_token_definition<'a>(
     if object.token.is_some() {
         return None;
     }
-    catalog.definition_by_oracle_id(&object.oracle_id)
+    catalog.definition_by_oracle_id(object.values_oracle_id())
 }
 
 fn printed_mana<'a>(
@@ -800,7 +816,7 @@ fn possible_ability_loss<'a>(
             &[][..]
         } else {
             catalog
-                .definition_by_oracle_id(&holder.oracle_id)
+                .definition_by_oracle_id(holder.values_oracle_id())
                 .map_or(catalog.definitions.as_slice(), std::slice::from_ref)
         };
         // Without an active-face proof, keep every checked possibility.
@@ -877,7 +893,7 @@ fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a D
     if object.face_down {
         return None;
     }
-    let root = catalog.definition_by_oracle_id(&object.oracle_id)?;
+    let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
     match (&object.faces, &root.back_face) {
         (None, None) if root.layout == FaceLayout::Single => Some(root),
         (Some(faces), Some(back))
@@ -1268,17 +1284,18 @@ fn plan_quote(
                     | ManaProduction::Choose { .. }
                     | ManaProduction::ChooseDevotion {} => true,
                 };
-            let productions = match active_production(view, o.controller, &ability.production) {
-                ManaProduction::Bundles { options } => options
-                    .iter()
-                    .cloned()
-                    .map(|symbols| (ManaProduction::Fixed { symbols }, true))
-                    .collect(),
-                production => vec![(
-                    production.bind_color(o.entry_selection.and_then(|choice| choice.color())),
-                    false,
-                )],
-            };
+            let productions =
+                match active_production(view, o.controller, Some(o), &ability.production) {
+                    ManaProduction::Bundles { options } => options
+                        .iter()
+                        .cloned()
+                        .map(|symbols| (ManaProduction::Fixed { symbols }, true))
+                        .collect(),
+                    production => vec![(
+                        production.bind_color(o.entry_selection.and_then(|choice| choice.color())),
+                        false,
+                    )],
+                };
             for (production, choose_bundle) in productions {
                 let colors = production_colors(catalog, view, &production, view.viewer, Some(o));
                 if colors.is_empty() {

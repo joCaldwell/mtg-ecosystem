@@ -57,6 +57,7 @@ fn land(c: &Catalog, name: &str, controller: u8) -> mtg_core::VisibleObject {
         attack_ready: true,
         handle: ObjectHandle(format!("{name}-{controller}")),
         oracle_id: d.oracle_id.clone(),
+        copied_oracle_id: None,
         owner: PlayerId(controller),
         controller: PlayerId(controller),
         zone: Zone::Battlefield,
@@ -151,7 +152,6 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
         mana_template: None,
         name: "Cryptolith Rite".into(),
         keywords: vec![],
-        copied_oracle_id: None,
     });
     assert!(plan_for(&c, &v, &cost, None).is_some());
     v.objects[0].granted_abilities.clear();
@@ -164,7 +164,6 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
         mana_template: None,
         name: "Saproling".into(),
         keywords: vec![],
-        copied_oracle_id: None,
     });
     let green = ManaCost {
         generic: 0.into(),

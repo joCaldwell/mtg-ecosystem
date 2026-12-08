@@ -187,6 +187,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let entry_choices = entry_choices(&typed);
     let cost_sacrifice = cost_sacrifice(&typed);
     let linked_exile = linked_exile::pair(&typed);
+    let linked_reads: Vec<_> = (0..typed.len())
+        .map(|block| linked_exile::read_operands(&typed, block))
+        .collect();
     let mut blocks = Vec::with_capacity(typed.len());
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         super::probe::at_block(block);
@@ -212,6 +215,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         if linked_exile.is_some_and(|(_, leave)| leave == block) {
             whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
         }
+        whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {
             paths.omit_subtree(operand);
         }
@@ -950,6 +954,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
                 | E::Become(_)
+                | E::UntapStepSuppression(_)
                 | E::Cant(_)
                 | E::CardType(_)
                 | E::Choice(_)
@@ -995,6 +1000,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PlayerRule(_)
                 | E::PreventDamage(_)
                 | E::Prohibit(_)
+                | E::MultiplyPt(_)
                 | E::Pump(_)
                 | E::PutCounters(_)
                 | E::Regenerate(_)
@@ -1012,6 +1018,8 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Simultaneous(_)
                 | E::Variant52(_)
                 | E::Variant99(_)
+                | E::Variant104(_)
+                | E::AddPhases(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
@@ -1063,6 +1071,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
     matches!(
         effect,
         S::AdditionalLandPlays(_)
+            | S::AdditionalTriggers(_)
             | S::AlternativeCost(_)
             | S::AsEnters(_)
             | S::BeginOnBattlefield(_)
@@ -1077,9 +1086,11 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntersTapped(_)
             | S::EntersWithCounters(_)
             | S::EntryChoice(_)
+            | S::EntryCopy(_)
             | S::Group(_)
             | S::Modify(_)
             | S::PlayPermission(_)
+            | S::PlayerCombatRule(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)
             | S::Reveal(_)
@@ -1088,6 +1099,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Replacement(_)
             | S::UntapStepSuppression(_)
             | S::UntapDuringStep(_)
+            | S::UntapStepLimit(_)
     )
 }
 
@@ -1327,6 +1339,7 @@ fn enters_replacement(effect: &ast::StaticEffect) -> bool {
             | ast::StaticEffect::EntersTapped(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)
+            | ast::StaticEffect::EntryCopy(_)
     )
 }
 
@@ -2708,10 +2721,13 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         // CR 502.3: "its controller's untap step" is fixed by the typed
-        // untap-step static and names no player of the block.
+        // untap-step static or effect and names no player of the block.
         if (field, word) == ("owner", "each-affected-objects-controller")
             && path.strip_suffix("/step/owner").is_some_and(|effect| {
-                self.tree.nodes(effect).any(|node| {
+                matches!(
+                    self.paths.effect(effect),
+                    Some(ast::Effect::UntapStepSuppression(_))
+                ) || self.tree.nodes(effect).any(|node| {
                     matches!(
                         node,
                         ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepSuppression(_))

@@ -373,7 +373,7 @@ fn opening_action_cards(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
     txn.action_hand(player)
         .into_iter()
         .filter(|object| {
-            txn.definition(object.card)
+            txn.card_definition(object.card)
                 .is_ok_and(|definition| definition.opening_hand_action.is_some())
                 && !txn.opening_hand_revealed(*object)
         })
@@ -848,7 +848,7 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
                 return Err("invalid opening-hand action".into());
             }
             let action = txn
-                .definition(object.card)
+                .card_definition(object.card)
                 .map_err(|e| e.to_string())?
                 .opening_hand_action
                 .clone();
@@ -904,7 +904,8 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             txn.rules_mut().turn_owner = player;
             txn.stamp_opening_hand_turn_owner(player);
             txn.rules_mut().priority = player;
-            txn.rules_mut().turn.step = TurnStep::Untap;
+            let number = txn.state.rules.turn.number;
+            txn.rules_mut().turn = TurnState::new(number, TurnStep::Untap);
             txn.rules_mut().frame = Frame::EnterStep;
             txn.rules_mut()
                 .match_state

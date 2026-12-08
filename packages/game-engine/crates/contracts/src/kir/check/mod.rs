@@ -882,6 +882,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
+            // Read only through `Amount::is_recipient_signed_stat`.
+            Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
             Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
@@ -1270,6 +1272,19 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             SetExpr::Captured {} if self.capture || self.scan => Ok(()),
             SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
+            // CR 607.2a: only an ability of the linked object reads its
+            // exiled cards; a delayed or reflexive ability it creates later
+            // is not one of the pair.
+            SetExpr::LinkedExile {} if self.nested_trigger => {
+                scope("linked exile read inside a delayed or reflexive ability")
+            }
+            SetExpr::LinkedExile {}
+                if self.scan
+                    || matches!(self.env.context, Context::Activated | Context::Triggered) =>
+            {
+                Ok(())
+            }
+            SetExpr::LinkedExile {} => scope("linked exile read outside an ability of its object"),
             SetExpr::One { object } => self
                 .expect(
                     object,
@@ -1419,6 +1434,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Fixed { .. } => Ok(()),
             // CR 601.2f: read only as a spell cost change's multiplier.
             Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
+            // CR 107.1b: admitted only by `resolving_change`.
+            Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
             // CR 701.38b: the tally of one of the vote's two words.
             Amount::Votes { var, word } => {
@@ -1937,6 +1954,37 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 608.2c, 608.2h: a battlefield set reads each history atom per
+    /// member as the instruction is performed, given the member's
+    /// controller or, for a declaration, the member itself (CR 400.7).
+    /// Returns the rest of the filter for the verb's ordinary audit.
+    fn battlefield_set_history(&self, filter: &Pred) -> Result<Pred, KirError> {
+        let mut ordinary = Pred::default();
+        for atom in &filter.0 {
+            let Atom::History { query, value, .. } = atom else {
+                ordinary.0.push(atom.clone());
+                continue;
+            };
+            if value.is_negative() {
+                return unaudited("history requires a nonnegative threshold");
+            }
+            if matches!(
+                query.event,
+                HistoryEvent::CombatDeclaration {
+                    candidate: true,
+                    ..
+                }
+            ) {
+                query.check_at(super::HistoryReader::Candidate)?;
+            } else if query.player == HistoryPlayer::CandidateController {
+                self.history_query(query, true)?;
+            } else {
+                return unaudited("history requires a candidate or its controller");
+            }
+        }
+        Ok(ordinary)
+    }
+
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
         query.check()?;
         if self.scan {
@@ -2167,6 +2215,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(player)?;
                 self.amount(amount)
             }
+            // CR 104.2b: a game has one winner, so "wins the game" names one player.
+            Verb::GameResult {
+                player,
+                result: PlayerResult::Wins,
+            } => self.single_player(player),
+            Verb::GameResult { player, .. } => self.player(player),
+            Verb::AddPhases { .. } => Ok(()),
             Verb::Fight { first, second } => {
                 self.expect(first, &[RefKind::Object], "first fighter")?;
                 self.expect(second, &[RefKind::Object], "second fighter")
@@ -2202,13 +2257,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 )
                 .map(drop)
             }
-            // CR 701.24c: this is the resolving spell itself, rather than a
-            // reference to one of the ordinary object domains.
+            // CR 608.2n, 701.24c: this is the resolving spell itself, rather
+            // than a reference to one of the ordinary object domains.
             Verb::Move {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: Destination::OwnerLibraryShuffled,
+                to: Destination::OwnerLibraryShuffled | Destination::Exile,
             } if self.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
@@ -2388,6 +2443,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
+                InstallableRule::UntapSkip { affects, .. } => self
+                    .expect(affects, &[RefKind::Object], "untap-skipped permanent")
+                    .map(drop),
                 InstallableRule::SpellRule(rule) => self.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
@@ -2441,8 +2499,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
-                self.amount(power)?;
-                self.amount(toughness)
+                for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
+                    if !delta.is_recipient_signed_stat(axis) {
+                        self.amount(delta)?;
+                    }
+                }
+                Ok(())
             }
             Change::SetPowerToughness { power, toughness } => {
                 if power.is_none() && toughness.is_none() {
@@ -2713,6 +2775,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                         } if self.domain(*slot)? == &TargetDomain::StackOrBattlefield)
                     {
                         return unaudited("cross-zone target in nested control");
+                    }
+                    // CR 608.2n: the resolving spell leaves the stack only
+                    // as its final top-level instruction.
+                    if in_control
+                        && self.env.context == Context::Spell
+                        && matches!(
+                            verb,
+                            Verb::Move {
+                                what: SetExpr::One {
+                                    object: Ref::Source
+                                },
+                                ..
+                            }
+                        )
+                    {
+                        return unaudited("resolving spell movement needs a top-level instruction");
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
@@ -3830,7 +3908,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            Verb::CopyStackObject { .. } => Ok(()),
+            Verb::CopyStackObject { .. } | Verb::AddPhases { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
         }
@@ -3947,11 +4025,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.audit_copy_count(count)
             }
-            // CR 115.7: a spell's effect changes the targets of a spell or
-            // ability on the stack; "with a single target" names ChangeAll.
+            // CR 115.7: a spell's or ability's effect changes the targets of
+            // a spell or ability on the stack; "with a single target" names
+            // ChangeAll.
             Verb::RetargetStackObject { what, mode } => {
-                if self.env.context == Context::Spell
-                    && matches!(what, Ref::Target { .. })
+                if matches!(what, Ref::Target { .. })
                     && matches!(
                         self.stack_operand_domain(what)?,
                         Some(TargetDomain::Stack { target_count, .. })
@@ -3979,6 +4057,12 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::ReturnFromLinkedExile => unaudited("linked exile return event"),
             Verb::SetDesignation { holder, .. } if holder.is_you() => Ok(()),
             Verb::SetDesignation { .. } => unaudited("designation holder"),
+            // CR 104.2b, 104.3e: any denoted player; the core reads "can't
+            // win" and "can't lose" where the result lands.
+            Verb::GameResult { .. } => Ok(()),
+            // CR 500.8: one or more whole combat or main phases.
+            Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
+            Verb::AddPhases { .. } => kind("no phase added"),
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
             | Verb::Draw { .. }
@@ -4494,7 +4578,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
                 InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                InstallableRule::SpellRule(_) => Capability::RuleStaticsV1,
+                InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
+                    Capability::RuleStaticsV1
+                }
             });
         }
         Verb::InstallReplacement {
@@ -4581,6 +4667,8 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
         | Verb::CopyStackObject { .. }
+        | Verb::GameResult { .. }
+        | Verb::AddPhases { .. }
         | Verb::Shuffle { .. } => {}
     }
 }

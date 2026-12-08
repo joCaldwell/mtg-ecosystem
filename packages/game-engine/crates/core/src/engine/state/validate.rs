@@ -40,7 +40,7 @@ fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     if id.face == CardFace::Front {
         return Ok(true);
     }
-    let root = txn.definition(id.card)?;
+    let root = txn.physical_definition(id.card)?;
     Ok(matches!(
         root.layout,
         FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
@@ -157,7 +157,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // CR 701.27a, 712.9-712.10, 712.18: only a transforming card's
     // permanent has transformed, and the face it shows is a permanent.
     for object in s.rules.objects.values().filter(|o| o.transforms > 0) {
-        let definition = txn.definition(object.id.card)?;
+        let definition = txn.physical_definition(object.id.card)?;
         if object.zone != Zone::Battlefield
             || object.hideaway.is_some()
             || !txn.entered_face_admitted(object.id)?
@@ -187,9 +187,27 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             || object.transforms != 0
             || object.id.face != CardFace::Front
             || s.rules.tokens.contains_key(&object.id.card)
-            || txn.definition(object.id.card)?.face_down.is_none()
+            || txn.physical_definition(object.id.card)?.face_down.is_none()
         {
             return Err("snapshot has an impossible face-down object".into());
+        }
+    }
+    // CR 707.5: only a permanent whose own values enter as a copy is one,
+    // and a copied key names a card face.
+    for object in s.rules.objects.values() {
+        let Some(copy) = object.copy else {
+            continue;
+        };
+        let own = txn.physical_definition(object.id.card)?;
+        if object.zone != Zone::Battlefield
+            || !own.face(object.id.face).is_some_and(|face| {
+                face.static_abilities
+                    .iter()
+                    .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
+            })
+            || matches!(copy, CopiedValues::Card { key } if txn.face_definition(key).is_err())
+        {
+            return Err("snapshot has an impossible copy".into());
         }
     }
     // CR 715.3d: only an adventurer card exiled as a resolving Adventure
@@ -210,7 +228,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 || object.hideaway.is_some()
                 || object.id.face != CardFace::Front
                 || player.0 as usize >= s.rules.players.len()
-                || txn.definition(object.id.card)?.layout != FaceLayout::Adventurer)
+                || txn.physical_definition(object.id.card)?.layout != FaceLayout::Adventurer)
         {
             return Err("snapshot has an impossible adventure permission".into());
         }
@@ -235,9 +253,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         ) {
             continue; // Source-independent entries are checked by validate_trigger_state.
         }
-        let definition = txn.definition(entry.source_id()?.card)?;
+        let definition = txn.physical_definition(entry.source_id()?.card)?;
         let invalid = if entry.kind.is_spell() {
-            entry.source_face != CardFace::Front || entry.source_transforms != 0
+            entry.source_key.is_some() || entry.source_transforms != 0
         } else if definition.transforms() {
             // CR 113.7a, 400.7: the source is the incarnation that existed
             // when the ability was created, with the face it entered with.
@@ -246,9 +264,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)
         } else {
-            entry.source_face != entry.source_id()?.face || entry.source_transforms != 0
+            entry.source_transforms != 0
         };
-        if invalid || definition.face(entry.source_face).is_none() {
+        // CR 113.7a: an ability's saved key names a printed face.
+        if invalid
+            || entry
+                .source_key
+                .is_some_and(|key| txn.face_definition(key).is_err())
+        {
             return Err("snapshot has an impossible ability face".into());
         }
     }
@@ -280,6 +303,33 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         .any(|o| (o.exile_on_leave || o.entry_haste) && o.zone != Zone::Battlefield)
     {
         return Err("battlefield-only rule grant outside the battlefield".into());
+    }
+    // CR 500.1, 500.8: the turn's printed phases come in order from its
+    // beginning phase, the current phase holds the current step, and only
+    // combat and main phases are added.
+    let schedule = &s.rules.turn.schedule;
+    let printed = schedule
+        .begun
+        .iter()
+        .filter(|entry| !entry.added)
+        .collect::<Vec<_>>();
+    let addable = |phase: &Phase| matches!(phase, Phase::Combat | Phase::PostcombatMain);
+    if printed.last().is_none_or(|last| {
+        PhaseSchedule::printed_through(last.phase.first_step())
+            .begun
+            .iter()
+            .ne(printed.iter().copied())
+    }) || schedule
+        .begun
+        .last()
+        .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+        || schedule
+            .begun
+            .iter()
+            .any(|entry| entry.added && !addable(&entry.phase))
+        || !schedule.to_come.iter().all(addable)
+    {
+        return Err("turn phase schedule invariant".into());
     }
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
@@ -715,5 +765,6 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     txn.validate_legend_state()?;
+    txn.validate_untap_step_state()?;
     Ok(txn.validate_combat_state()?)
 }

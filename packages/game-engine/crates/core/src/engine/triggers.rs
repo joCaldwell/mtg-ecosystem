@@ -26,9 +26,10 @@ pub fn is_zero(value: &u64) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTrigger {
-    /// CR 113.7a, 712.18: the face whose ability triggered.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub source_face: CardFace,
+    /// CR 113.7a, 712.18: the values whose ability triggered; `None` for a
+    /// sourceless trigger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_key: Option<copiable_identity::ValuesKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50,6 +51,10 @@ pub struct PendingTrigger {
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grantor: Option<Box<actions::GrantorFacts>>,
+    /// CR 603.2d: which additional time this ability triggered on its
+    /// occurrence (0 for the first).
+    #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]
+    pub(super) repeat: u32,
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
@@ -57,7 +62,7 @@ impl PendingTrigger {
         TriggerInstance {
             ability: self.ability,
             source: self.source,
-            face: self.source_face,
+            key: self.source_key,
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness: &self.witness,
@@ -66,6 +71,12 @@ impl PendingTrigger {
     }
     fn source_id(&self) -> Result<ObjectId, String> {
         self.source
+            .ok_or_else(|| "this trigger has no object source".into())
+    }
+
+    /// CR 113.7a: the values whose ability triggered.
+    pub(in crate::engine) fn source_key(&self) -> Result<copiable_identity::ValuesKey, String> {
+        self.source_key
             .ok_or_else(|| "this trigger has no object source".into())
     }
 
@@ -84,8 +95,7 @@ impl TriggerInstance<'_> {
         let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. })
             || self.witness.shared_counter_change().is_some()
         {
-            let source = self.source.ok_or("trigger witness has no source")?;
-            Some(txn.effective_trigger(source, self.face, self.ability)?)
+            Some(txn.effective_trigger(self.key, self.ability)?)
         } else {
             None
         };
@@ -163,7 +173,7 @@ enum TriggerSubject {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct TriggerMember<'a> {
     source: Option<ObjectId>,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     event: &'a TriggerOccurrenceId,
     history_member: Option<u32>,
@@ -172,23 +182,30 @@ struct TriggerMember<'a> {
     group_player: Option<PlayerId>,
     group_source: Option<ObjectId>,
     attack_defender: Option<AttackDefenderKey>,
+    repeat: u32,
 }
+
+/// A committed trigger instance: occurrence, source, ability, member and
+/// its additional-trigger repeat (CR 603.2d).
+type CommittedTrigger<'a> = (
+    Option<&'a TriggerOccurrenceId>,
+    Option<ObjectId>,
+    EffectiveTriggerAbility,
+    WitnessMember,
+    u32,
+);
 
 #[derive(Default)]
 struct TriggerOccurrences<'a> {
     members: BTreeSet<TriggerMember<'a>>,
-    committed: BTreeSet<(
-        Option<&'a TriggerOccurrenceId>,
-        Option<ObjectId>,
-        EffectiveTriggerAbility,
-        WitnessMember,
-    )>,
+    committed: BTreeSet<CommittedTrigger<'a>>,
     movements: BTreeSet<(
         ObjectId,
-        CardFace,
+        Option<copiable_identity::ValuesKey>,
         EffectiveTriggerAbility,
         ObjectId,
         TriggerMovement,
+        u32,
     )>,
 }
 
@@ -199,11 +216,13 @@ impl<'a> TriggerOccurrences<'a> {
         source: Option<ObjectId>,
         ability: EffectiveTriggerAbility,
         member: WitnessMember,
+        repeat: u32,
     ) -> bool {
         // Actual members already name their exact occurrence, even when
         // their group starts at a different member of the same publication.
         let occurrence = matches!(member, WitnessMember::BlockPair(_)).then_some(event);
-        self.committed.insert((occurrence, source, ability, member))
+        self.committed
+            .insert((occurrence, source, ability, member, repeat))
     }
 }
 
@@ -217,8 +236,7 @@ impl<'a> TriggerOccurrences<'a> {
 #[serde(deny_unknown_fields)]
 pub struct TriggerUse {
     pub source: ObjectId,
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub face: CardFace,
+    pub key: copiable_identity::ValuesKey,
     pub ability: u32,
 }
 testkit_fields! {
@@ -308,25 +326,22 @@ impl CreatureTypeSet {
 
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
 /// the cast spell. Set comparisons read the witness; every other
-/// atom reads the spell's frozen facts on the stack (CR 601.2i).
+/// atom reads the spell's frozen facts on the stack (CR 601.2i), its mana
+/// value counting each X (CR 202.3e).
 fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
-    let facts = Frozen {
-        facts: &cast.spell,
-        token: false,
-        commander: None,
-        live: true,
-    };
+    let mana_value = cast.spell.characteristics.stack_mana_value(cast.x.as_ref());
     let identity = |_: &Ref| None;
     let mut comparisons = cast.comparison_types.iter();
     spell.0.iter().all(|atom| match atom {
         Atom::SharesCreatureTypeWith { .. } => comparisons
             .next()
             .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
-        atom => holds(
+        atom => spell_facts_hold(
             &Pred(vec![atom.clone()]),
-            Some(&facts),
+            &cast.spell,
+            Some(&mana_value),
             you,
-            cast.spell.object,
+            true,
             &identity,
         ),
     })
@@ -338,6 +353,23 @@ pub(crate) fn mana_origin(object: ObjectId) -> mtg_contracts::ManaOrigin {
         card: object.card.0,
         incarnation: object.incarnation,
         face: object.face,
+    }
+}
+
+impl RulesTxn {
+    /// CR 603.7e, 608.2h: a mana producer as it is, or as it last existed
+    /// while its trigger mana is still in a pool.
+    #[inline]
+    pub(crate) fn mana_producer_facts(&self, source: ObjectId) -> Result<ObjectBefore, String> {
+        mana_producer_facts(self, source)
+    }
+}
+
+fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore, String> {
+    let ledger = &txn.state.rules.mana_origin_facts;
+    match ledger.binary_search_by_key(&source, |fact| fact.object) {
+        Ok(at) => Ok(ledger[at].clone()),
+        Err(_) => txn.object_before(source),
     }
 }
 
@@ -1584,10 +1616,7 @@ fn copy_spell_holds(
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    let mut mana_value = copy.spell.characteristics.printed_mana_value();
-    if let Some(x) = &copy.x {
-        mana_value.add(x);
-    }
+    let mana_value = copy.spell.characteristics.stack_mana_value(copy.x.as_ref());
     spell_facts_hold(spell, &copy.spell, Some(&mana_value), you, live, identity)
 }
 
@@ -1771,8 +1800,16 @@ pub(super) fn beginning_step(step: BeginningStep) -> TurnStep {
         BeginningStep::End => TurnStep::End,
         BeginningStep::BeginningOfCombat => TurnStep::BeginningCombat,
         BeginningStep::EndOfCombat => TurnStep::EndCombat,
-        BeginningStep::PostcombatMain => TurnStep::PostcombatMain,
+        BeginningStep::PostcombatMain | BeginningStep::SecondMain => TurnStep::PostcombatMain,
     }
+}
+
+/// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
+/// main phase is the turn's second main phase, which an added main phase
+/// can be (CR 500.8).
+pub(super) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
+    beginning_step(step) == turn.step
+        && (step != BeginningStep::SecondMain || turn.schedule.main_phases() == 2)
 }
 
 pub(super) fn step_pattern_holds(
@@ -1783,7 +1820,7 @@ pub(super) fn step_pattern_holds(
     matches!((pattern, witness), (
         EventPattern::StepBegins { step, active: player },
         TriggerEventWitness::StepBegan { turn, active, .. },
-    ) if beginning_step(*step) == turn.step && player_in(player, *active, controller))
+    ) if step_begins(*step, turn) && player_in(player, *active, controller))
 }
 
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's
@@ -1872,11 +1909,7 @@ impl StackKind {
             } => (&copy.spell, &copy.x),
             _ => return Err("cast mana value outside a spell-cast trigger".into()),
         };
-        let mut value = spell.characteristics.printed_mana_value();
-        if let Some(x) = x {
-            value.add(x);
-        }
-        Ok(value)
+        Ok(spell.characteristics.stack_mana_value(x.as_ref()))
     }
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
@@ -1894,6 +1927,9 @@ fn entry_witness(
     let movement = match witness {
         TriggerEventWitness::ZoneChange { change, .. } => Some(change.clone()),
         TriggerEventWitness::TokenEntered { .. } => None,
+        // A matched or grouped entry, read again by an additional-triggers
+        // cause (CR 603.2d), is already its entrant's witness.
+        TriggerEventWitness::Entered { .. } => return Ok(witness.clone()),
         _ => return Err("missing actual entry movement".into()),
     };
     Ok(TriggerEventWitness::Entered {
@@ -1919,8 +1955,7 @@ pub enum EffectiveTriggerAbility {
     /// triggered (CR 113.7a, 712.18).
     Granted {
         grant: ability_layers::GrantKey,
-        #[serde(default, skip_serializing_if = "CardFace::is_front")]
-        face: CardFace,
+        key: copiable_identity::ValuesKey,
     },
     /// CR 113.10, 611.2a: a cast trigger a resolved effect grants to the
     /// spell (`ResolvedEffectKind::SpellRule`). Its ability is the one
@@ -1939,6 +1974,14 @@ impl EffectiveTriggerAbility {
             | Self::Followup { .. }
             | Self::Rule { .. }
             | Self::Effect { .. } => None,
+        }
+    }
+
+    /// CR 113.7a: a granted trigger's kept grantor values key.
+    pub(in crate::engine) fn grantor_key(self) -> Option<copiable_identity::ValuesKey> {
+        match self {
+            Self::Granted { key, .. } => Some(key),
+            _ => None,
         }
     }
 }

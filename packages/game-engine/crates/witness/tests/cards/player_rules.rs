@@ -12,13 +12,15 @@ macro_rules! record {
     };
 }
 
-/// The rule sources, each executable.
-const RULES: [&str; 5] = [
+/// The rule sources and the effects they stop, each executable.
+const RULES: [&str; 7] = [
     record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6"), // Platinum Emperion
     record!("1cfc7b12-a595-492d-81ee-bd100ba7de6a"), // Erebos, God of the Dead
     record!("3e5ca524-8dd1-4f7f-a467-5210d768b8a1"), // Rampaging Ferocidon
     record!("b148578c-c0bf-4785-b97c-4b6f83028008"), // Platinum Angel
     record!("7282f643-191b-41be-9f6f-82360c915d6d"), // Abyssal Persecutor
+    record!("5ae3cbb9-9f0c-4077-ae7c-fba660d7fb4b"), // Felidar Sovereign
+    record!("b919cca5-88c0-4104-b54e-49644fbf78a5"), // Door to Nothingness
 ];
 
 /// Neighbours outside the witness catalog.
@@ -29,6 +31,7 @@ const OTHERS: [&str; 1] = [
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
 
 fn catalog() -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -316,4 +319,125 @@ fn platinum_angel_holds_off_a_life_loss_until_it_leaves() {
             assert!(live(&g, P1) && live(&g, P2));
         }
     }
+}
+
+/// Pass, attack and block with nothing until the game ends (its winner) or
+/// `stop` holds at a priority.
+fn pass_until(g: &mut Game, stop: impl Fn(&Game) -> bool) -> Option<PlayerId> {
+    for _ in 0..400 {
+        let d = match Driver::settle(g, u64::MAX) {
+            Advance::Finished { winner } => return Some(winner),
+            Advance::AwaitingDecision(d) => d,
+            other => panic!("unexpected advance {other:?}"),
+        };
+        if d.reason == Reason::Priority && stop(g) {
+            return None;
+        }
+        let a = match &d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers => d.attack(vec![]),
+            Reason::Blockers => d.block(vec![]),
+            other => panic!("unexpected decision {other:?}"),
+        };
+        g.respond(d.player, d.id, a).unwrap();
+    }
+    panic!("the stop condition never held");
+}
+
+/// Door to Nothingness (object 0) and seat 0's ten lands paying for it.
+fn door_board(extra: &[(&str, u8, bool)]) -> Board {
+    let mut cards = vec![("Door to Nothingness", 0, false)];
+    for land in ["Plains", "Island", "Swamp", "Mountain", "Forest"] {
+        cards.extend([(land, 0, false), (land, 0, false)]);
+    }
+    cards.extend_from_slice(extra);
+    board(&cards).libraries("Island", 4)
+}
+
+/// Seat 0 activates the Door at `target`, with priority back.
+fn open_door(g: &mut Game, target: PlayerId) {
+    let object = Driver::object(g, 0);
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    mtg_witness::equipped::pay_to_priority(g, u64::MAX, vec![player(target)]);
+    checked(g);
+}
+
+/// Felidar Sovereign: "At the beginning of your upkeep, if you have 40 or
+/// more life, you win the game." Door to Nothingness: "{W}{W}{U}{U}{B}{B}
+/// {R}{R}{G}{G}, {T}, Sacrifice this artifact: Target player loses the
+/// game." CR 104.2b: the win ends the game at once with the opponents still
+/// in it. CR 104.3e, 800.4a: the loss removes that player, their spells
+/// leave the stack, and the rest of the stack resolves; the last player
+/// left wins (CR 104.2a). Platinum Angel's "can't win" and "can't lose"
+/// stop each (CR 101.2).
+#[test]
+fn an_effect_wins_or_loses_the_game() {
+    let seat_1_drew =
+        |g: &Game| g.state.rules.active == Some(P1) && g.state.rules.turn.step == TurnStep::Draw;
+    for angel in [false, true] {
+        let mut cards = vec![("Felidar Sovereign", 1, false)];
+        if angel {
+            cards.push(("Platinum Angel", 2, false));
+        }
+        let mut g = game(board(&cards).libraries("Island", 4).life(P1, 40.into()));
+        let winner = pass_until(&mut g, seat_1_drew);
+        checked(&g);
+        assert_eq!(winner, (!angel).then_some(P1));
+        // The opponents are still in the finished game; the trigger stays.
+        assert!([P0, P1, P2, P3].iter().all(|&p| live(&g, p)));
+        assert_eq!(g.state.rules.stack.len(), usize::from(!angel));
+    }
+
+    let settled = |g: &Game| g.state.rules.stack.is_empty();
+    // Seat 1 loses; behind its own Platinum Angel it doesn't.
+    for angel in [false, true] {
+        let extra = if angel {
+            vec![("Platinum Angel", 1, false)]
+        } else {
+            vec![]
+        };
+        let mut g = game(door_board(&extra));
+        open_door(&mut g, P1);
+        assert_eq!(pass_until(&mut g, settled), None);
+        checked(&g);
+        assert_eq!(live(&g, P1), angel);
+        assert!(live(&g, P0) && live(&g, P2) && live(&g, P3));
+        assert_eq!(
+            g.zone(Driver::object(&g, 0)),
+            Some(Zone::Graveyard { owner: P0 })
+        );
+    }
+
+    // Seat 0 opens the Door at itself above seat 1's Lightning Bolt at seat
+    // 2: seat 0 leaves mid-resolution and the Bolt still resolves.
+    let mut g = game(door_board(&[
+        ("Mountain", 1, false),
+        ("Lightning Bolt", 1, true),
+    ]));
+    let before = life(&g, P2);
+    Driver::pass(&mut g);
+    Driver::cast(&mut g, CardId(12));
+    mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![player(P2)]);
+    pass_until(&mut g, |g| g.next_test_decision().player == P0);
+    open_door(&mut g, P0);
+    assert_eq!(g.state.rules.stack.len(), 2);
+    assert_eq!(pass_until(&mut g, settled), None);
+    checked(&g);
+    assert!(!live(&g, P0) && live(&g, P1) && live(&g, P2) && live(&g, P3));
+    assert_eq!(life(&g, P2), plus(&before, -3));
+
+    // With seats 2 and 3 gone, seat 1's loss leaves seat 0 the winner.
+    let mut g = game(door_board(&[]));
+    g.concede(P2).unwrap();
+    g.concede(P3).unwrap();
+    open_door(&mut g, P1);
+    assert_eq!(pass_until(&mut g, settled), Some(P0));
+    checked(&g);
+    assert!(!live(&g, P1));
 }

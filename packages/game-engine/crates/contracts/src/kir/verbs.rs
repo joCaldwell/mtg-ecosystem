@@ -895,13 +895,19 @@ pub enum InstallableRule {
     /// they gain cascade"; "the next noncreature spell you cast this turn
     /// has cascade").
     SpellRule(SpellRule),
+    /// CR 502.3, 400.7: the permanent `affects` names as the rule is
+    /// installed doesn't untap during its controller's untap step. A `next`
+    /// rule is spent by the first such step to begin (Vorinclex, Voice of
+    /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
+    UntapSkip { affects: Ref, next: bool },
 }
 
 impl InstallableRule {
     /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
     /// admitted with. A player or damage rule lasts until cleanup; an
     /// activation ban lasts until its controller's next turn begins (detain,
-    /// CR 701.35a). The checker, the stored-effect invariant and restore read
+    /// CR 701.35a); an untap skip has its `next` step or an "as long as"
+    /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
@@ -909,6 +915,9 @@ impl InstallableRule {
                 *until == Until::EndOfTurn
             }
             Self::Activation(_) => *until == Until::ControllerNextTurn,
+            // A `next` rule ends at its step or as its permanent leaves.
+            Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,
+            Self::UntapSkip { next: false, .. } => matches!(until, Until::AsLongAs { .. }),
         }
     }
 }
@@ -951,6 +960,19 @@ pub enum Verb {
     LoseLife {
         player: PlayerExpr,
         amount: Amount,
+    },
+    /// CR 104.2b, 104.3e: an effect states that `player` wins or loses the
+    /// game. A player who can't win or can't lose doesn't (CR 101.2).
+    GameResult {
+        player: PlayerExpr,
+        result: PlayerResult,
+    },
+    /// CR 500.8: `phases`, in order, directly after the current phase.
+    /// With `during`, only while the current phase is of that kind ("after
+    /// this main phase"); otherwise nothing is added.
+    AddPhases {
+        during: Option<AddedPhase>,
+        phases: Vec<AddedPhase>,
     },
     Fight {
         first: Ref,
@@ -1169,6 +1191,25 @@ pub enum Verb {
 #[serde(rename_all = "snake_case")]
 pub enum PlayerDesignation {
     Monarch,
+}
+
+/// What [`Verb::GameResult`] does to its player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerResult {
+    /// CR 104.2b: the game ends at once with this winner (CR 104.1).
+    Wins,
+    /// CR 104.3e, 104.5: the player leaves the game (CR 800.4a).
+    Loses,
+}
+
+/// A phase kind [`Verb::AddPhases`] adds or anchors to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AddedPhase {
+    /// CR 505.1a: an added main phase is a postcombat main phase.
+    Main,
+    Combat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

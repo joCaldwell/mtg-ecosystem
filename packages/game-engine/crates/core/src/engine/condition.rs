@@ -69,7 +69,8 @@ pub(super) enum TriggerStage {
 pub(super) struct TriggerRead<'a> {
     pub controller: PlayerId,
     pub source: ObjectId,
-    pub face: CardFace,
+    /// The values key the trigger was read from (CR 113.7a).
+    pub key: Option<copiable_identity::ValuesKey>,
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
     pub witness: &'a TriggerEventWitness,
@@ -859,7 +860,9 @@ fn entry_paid_cost(
         return Ok(Quantity::zero());
     };
     let source = ObjectId {
-        face: read.face,
+        face: read
+            .key
+            .map_or(read.source.face, copiable_identity::ValuesKey::face),
         ..read.source
     };
     let (definition, face) =
@@ -1039,6 +1042,10 @@ impl Walk<'_, '_, '_> {
                     })
                     .count()
             }
+            // CR 607.2a, 400.7: the cards linked to the activation's source.
+            SetExpr::LinkedExile {} if matches!(self.ctx, CondCtx::Activation { .. }) => txn
+                .linked_cards(self.source().ok_or("linked exile read has no source")?)
+                .len(),
             _ => return Err("condition set has no current-state reader".into()),
         })
     }

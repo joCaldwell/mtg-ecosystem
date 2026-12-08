@@ -67,7 +67,7 @@ const LABELS: Record<StopStep, string> = {
  * turn and a click toggles it, and Combat ▾ holds combat's stops; the
  * primary command with what was passed; then Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+export function LiveBar({ turn, owner, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
   back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** Whose turn it is, as the bar says it, such as "Your turn". */
@@ -79,6 +79,10 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   readonly setup: boolean;
   /** This combat has a first-strike damage step. */
   readonly firstStrike: boolean;
+  /** Combat phases begun this turn; added ones follow the first (CR 500.8). */
+  readonly combats: number;
+  /** An added combat phase is still to come this turn. */
+  readonly combatToCome: boolean;
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
   /** The trigger rules, listed and edited in the stops dialog. */
@@ -128,12 +132,13 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
   const combatStops = useTableMenu();
   const combatMenu = { label: `Combat stops: ${own ? 'your turn' : "others' turns"}`, ...combatStops.trigger };
   const combatSome = COMBAT_STEPS.some((s) => stops[side].includes(s));
+  const combatLabel = combats > 1 ? `Combat ${combats}` : 'Combat';
   const steps: TableStep[] = [
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
     combat
-      ? { id: 'combat', label: 'Combat', partsLabel: 'Combat', menu: combatMenu,
+      ? { id: 'combat', label: combatLabel, partsLabel: combatLabel, menu: combatMenu,
         parts: COMBAT_STEPS.filter((s) => s !== 'first_strike_damage' || firstStrike).map(item) }
-      : { id: 'combat', label: 'Combat', passed: at > TURN.indexOf('end_combat'), marker: dot(combatSome), menu: combatMenu },
+      : { id: 'combat', label: combatLabel, passed: at > TURN.indexOf('end_combat') && !combatToCome, marker: dot(combatSome), menu: combatMenu },
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
   ];
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
@@ -193,6 +198,9 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
         return { kind: 'switch', id: s, label: stepName(s), checked: on, onToggle: () => onStopsChange(toggleStop(stops, side, s)),
           sub: condition === 'me' || condition === 'attacked' ? CONDITION_LABELS[condition] : undefined };
       }),
+      // Attackers are asked for only while the viewer keeps a combat stop on their turn.
+      ...(side === 'own' && !COMBAT_STEPS.some((s) => stops.own.includes(s))
+        ? [{ kind: 'text', id: 'no-attacks', label: 'No attacks', sub: 'Turn on a stop to declare attackers' } as const] : []),
       { kind: 'separator', id: 'rule' },
       { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
     ]} />

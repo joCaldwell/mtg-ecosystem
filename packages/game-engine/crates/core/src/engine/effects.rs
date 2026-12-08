@@ -64,7 +64,8 @@ pub enum DamageKind {
 #[serde(deny_unknown_fields)]
 pub struct GrantedOrigin {
     pub grant: ability_layers::GrantKey,
-    pub face: CardFace,
+    /// The grantor's values as the ability was used (CR 113.7a).
+    pub key: copiable_identity::ValuesKey,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,9 +76,8 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
-    /// CR 113.7a, 712.18: the face whose program created the effect.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub source_face: CardFace,
+    /// CR 113.7a, 712.18: the values whose program created the effect.
+    pub source_key: copiable_identity::ValuesKey,
     pub stack_id: StackId,
     pub source: ObjectId,
     pub controller: PlayerId,
@@ -214,6 +214,13 @@ pub enum ResolvedEffectKind {
     ActivationProhibition {
         target: ObjectId,
         abilities: mtg_contracts::kir::ActivationBan,
+    },
+    /// CR 502.3, 400.7: this captured incarnation doesn't untap during its
+    /// controller's untap step (`Verb::InstallRule`). A `next` rule is spent
+    /// as that step's untap commits; either ends as the permanent leaves.
+    UntapSkip {
+        target: ObjectId,
+        next: bool,
     },
     /// CR 113.10, 611.2a, 611.2f, 601.2i: a rule over the spells `caster`
     /// casts from `from` while the effect lasts (`Verb::InstallRule`). A

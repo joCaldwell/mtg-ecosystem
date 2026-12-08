@@ -46,7 +46,7 @@ export function seatTones(view: Pick<View, 'players' | 'viewer'>): ReadonlyMap<n
 export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): PlayTableModel | null {
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
-  const { view, decision } = read.state.observation;
+  const { view } = read.state.observation;
   const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
   const others = view.players.filter((player) => player.player !== view.viewer);
   const tones = seatTones(view);
@@ -198,7 +198,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       { id: 'exile', label: 'Exile', count: exile.length, top: exile.length === 1 ? card(exile[0]!) : null },
     ],
     stack,
-    ...(decision?.reason.reason === 'opening_hand' || decision?.reason.reason === 'opening_hand_action' ? { handReveal: 'full' as const } : {}),
+    // The whole mulligan process (CR 103.5) and opening-hand actions (CR
+    // 103.6) keep the opening layout, so answering or waiting on another
+    // seat never shows the table between two opening choices.
+    ...(view.setup ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
   };
 }
@@ -219,7 +222,7 @@ function counters(object: VisibleObject): PlayBadge[] {
  * name (CR 712.8); never guessed from text or array order. With no face pair,
  * a several-faced card shows the one face named exactly as one of the
  * object's names: a copy of a spell cast as its card's second part has only
- * that face (CR 707.10, 715.3c). A token that core names as a copy of a
+ * that face (CR 707.10, 715.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
  * face core names (CR 707.8a); any other token has no image. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
@@ -229,7 +232,7 @@ export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<s
   const typeLine = c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) return { name: 'Face-down', typeLine, stats };
-  const copied = object.token?.copied_oracle_id;
+  const copied = object.copied_oracle_id;
   const card = printed.get(copied ?? object.oracle_id);
   const faces = object.faces ?? null;
   const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;

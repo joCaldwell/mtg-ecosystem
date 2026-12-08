@@ -357,6 +357,7 @@ fn declare_attacks(
     attacks: Vec<ChosenAttack>,
 ) -> Result<(), String> {
     txn.validate_attacks(player, &attacks)?;
+    txn.validate_attack_requirements(player, &attacks)?;
     let declaration_taps = txn.declaration_taps(attacks.iter().map(|a| a.0))?;
     let cost = txn.lock_attack_cost(&attacks, &declaration_taps)?;
     let free = is_free(&cost);

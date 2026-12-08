@@ -40,8 +40,10 @@ fn rich_fixture() -> PermittedView {
         },
         targets: vec![target.clone()],
         changes: vec![ResolvedChange::PowerToughness {
-            power: (-2).into(),
-            toughness: 3.into(),
+            deltas: vec![VisiblePtDelta {
+                power: (-2).into(),
+                toughness: 3.into(),
+            }],
         }],
         duration: VisibleDuration::EndOfTurn { turn: 777 },
     }];

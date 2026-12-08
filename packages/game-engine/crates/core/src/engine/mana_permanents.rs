@@ -184,10 +184,9 @@ pub enum ManaAbilityKind {
 #[serde(deny_unknown_fields)]
 pub struct ManaAbilityUse {
     pub source: ObjectId,
-    /// CR 712.18: the face whose ability was used; a transformed permanent's
-    /// other face has different abilities.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub face: CardFace,
+    /// CR 113.7a, 712.18: the values whose ability was used; a transformed
+    /// permanent's other face, or a copy, has different abilities.
+    pub key: copiable_identity::ValuesKey,
     pub kind: ManaAbilityKind,
     pub index: u32,
     pub turn: u64,
@@ -441,7 +440,7 @@ fn mana_receipt_printed_ability(
 ) -> Option<ManaAbility> {
     let before = &receipt.source;
     let index = receipt.printed_index()?;
-    txn.fact_definition(before.object, before.transforms, before.face_down)
+    txn.fact_definition(before)
         .ok()?
         .mana_abilities
         .get(index as usize)
@@ -475,7 +474,7 @@ fn validate_mana_receipt_ability(
         }
         ManaAbilityIdentity::Printed { index } => {
             let before = &receipt.source;
-            match txn.fact_definition(before.object, before.transforms, before.face_down) {
+            match txn.fact_definition(before) {
                 Ok(definition) => {
                     definition
                         .mana_abilities

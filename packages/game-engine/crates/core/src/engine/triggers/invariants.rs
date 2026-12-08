@@ -10,13 +10,13 @@ impl RulesTxn {
     pub(super) fn validate_trigger_source(
         &self,
         source: ObjectId,
-        face: CardFace,
+        key: Option<copiable_identity::ValuesKey>,
         ability: EffectiveTriggerAbility,
         controller: PlayerId,
         fact: &ObjectBefore,
         handles: &[publish::StoredObjectHandle],
     ) -> Result<(), String> {
-        validate_trigger_source(self, source, face, ability, controller, fact, handles)
+        validate_trigger_source(self, source, key, ability, controller, fact, handles)
     }
 
     #[inline]
@@ -37,7 +37,7 @@ impl RulesTxn {
     pub(super) fn validate_trigger_witness(
         &self,
         source: ObjectId,
-        face: CardFace,
+        key: Option<copiable_identity::ValuesKey>,
         ability: EffectiveTriggerAbility,
         controller: PlayerId,
         death_controller: Option<PlayerId>,
@@ -46,7 +46,7 @@ impl RulesTxn {
         validate_trigger_witness(
             self,
             source,
-            face,
+            key,
             ability,
             controller,
             death_controller,
@@ -121,11 +121,10 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn effective_trigger(
         &self,
-        source: ObjectId,
-        face: CardFace,
+        key: Option<copiable_identity::ValuesKey>,
         ability: EffectiveTriggerAbility,
     ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
-        effective_trigger(self, source, face, ability)
+        effective_trigger(self, key, ability)
     }
     #[inline]
     pub(crate) fn trigger_payload_charge(&self) -> usize {
@@ -194,7 +193,7 @@ fn revalidate_trigger_departure(txn: &mut RulesTxn) -> Result<(), String> {
 fn validate_trigger_source(
     txn: &RulesTxn,
     source: ObjectId,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     controller: PlayerId,
     fact: &ObjectBefore,
@@ -203,21 +202,16 @@ fn validate_trigger_source(
     let intrinsic = match ability {
         EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => {
-            Some(txn.effective_trigger(source, face, ability)?)
-        }
+        | EffectiveTriggerAbility::Effect { .. } => Some(txn.effective_trigger(key, ability)?),
         EffectiveTriggerAbility::Followup { .. } => None,
         EffectiveTriggerAbility::Rule { .. } => {
             return Err("object source on a rule trigger".into());
         }
     };
-    // CR 712.18: only a transforming card's ability can come from a
-    // face other than the one its incarnation entered with. The source
-    // facts are refreshed as last known on departure (CR 608.2h), so they
-    // can name a later controller; CR 603.3a fixes the trigger's
-    // controller when it triggers (`enqueue_trigger`).
+    // The source facts are refreshed as last known on departure (CR
+    // 608.2h), so they can name a later controller; CR 603.3a fixes the
+    // trigger's controller when it triggers (`enqueue_trigger`).
     if controller.0 >= 4
-        || (face != source.face && !txn.definition(source.card)?.transforms())
         || fact.object != source
         || fact.owner
             != txn
@@ -271,11 +265,11 @@ fn validate_trigger_grantor(
     grantor: Option<&actions::GrantorFacts>,
 ) -> Result<(), String> {
     let valid = match (ability, grantor) {
-        (EffectiveTriggerAbility::Granted { grant, face }, Some(record)) => {
+        (EffectiveTriggerAbility::Granted { grant, key }, Some(record)) => {
             record.facts.object == grant.grantor
                 && record.facts.zone == Zone::Battlefield
                 && record.handles.len() == 4
-                && (face == grant.grantor.face || txn.definition(grant.grantor.card)?.transforms())
+                && txn.face_definition(key).is_ok()
         }
         (EffectiveTriggerAbility::Effect { effect }, None) => {
             ability_layers::effect_granted_triggered(txn, effect).is_ok()
@@ -397,17 +391,17 @@ fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, Strin
 fn validate_trigger_witness(
     txn: &RulesTxn,
     source: ObjectId,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     controller: PlayerId,
     death_controller: Option<PlayerId>,
     evidence: (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
 ) -> Result<(), String> {
-    let definition = txn.effective_trigger(source, face, ability)?;
+    let definition = txn.effective_trigger(key, ability)?;
     // CR 107.3m: a suspended entry trigger that may read the spell's X
     // keeps the exact entry row it reads; a token's entry has none.
     if txn
-        .face_definition(source.card, face)?
+        .face_definition(key.ok_or("trigger without its values key")?)?
         .entry_trigger_reads_x(&definition)
     {
         match evidence.0 {
@@ -1396,15 +1390,30 @@ fn history_member_matches(
 fn validate_trigger_occurrence<'a>(
     txn: &RulesTxn,
     source: Option<ObjectId>,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
-    (event, witness, checked): (
+    (event, witness, checked, repeat): (
         &'a TriggerOccurrenceId,
         &TriggerEventWitness,
         CheckedOccurrence,
+        u32,
     ),
     seen: &mut TriggerOccurrences<'a>,
 ) -> Result<(), String> {
+    // CR 603.2d, 106.6a: only a printed or granted ability of a permanent
+    // triggers an additional time, and never on a target or mana-spent
+    // occurrence. `repeat` is otherwise bounded only by the statics.
+    if repeat > 0
+        && (!matches!(
+            ability,
+            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+        ) || matches!(
+            event,
+            TriggerOccurrenceId::Target(_) | TriggerOccurrenceId::ManaSpent(_)
+        ))
+    {
+        return Err("snapshot additional trigger outside a permanent's event".into());
+    }
     if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
         return Ok(());
     }
@@ -1440,11 +1449,9 @@ fn validate_trigger_occurrence<'a>(
         _ => None,
     };
     let group_source = match (source, witness) {
-        (Some(source), TriggerEventWitness::Grouped { members, .. })
+        (Some(_), TriggerEventWitness::Grouped { members, .. })
             if matches!(
-                txn.effective_trigger(source, face, ability)?
-                    .condition
-                    .pattern(),
+                txn.effective_trigger(key, ability)?.condition.pattern(),
                 EventPattern::Grouped {
                     by: kir::EventGroupBy::Source,
                     ..
@@ -1459,7 +1466,7 @@ fn validate_trigger_occurrence<'a>(
     };
     if !seen.members.insert(TriggerMember {
         source,
-        face,
+        key,
         ability,
         event,
         history_member: match checked {
@@ -1471,6 +1478,7 @@ fn validate_trigger_occurrence<'a>(
         group_player,
         group_source,
         attack_defender: witness.attack_defender_key(),
+        repeat,
     }) {
         return Err("snapshot duplicate trigger occurrence".into());
     }
@@ -1488,7 +1496,7 @@ fn validate_trigger_occurrence<'a>(
                 .iter()
                 .map(|member| WitnessMember::Actual(member.id.clone())),
         )
-        .any(|member| !seen.insert_committed(event, source, ability, member))
+        .any(|member| !seen.insert_committed(event, source, ability, member, repeat))
     {
         return Err("snapshot duplicate committed trigger member".into());
     }
@@ -1506,7 +1514,7 @@ fn validate_trigger_occurrence<'a>(
         && let Some(source) = source
         && !seen
             .movements
-            .insert((source, face, ability, subject, movement))
+            .insert((source, key, ability, subject, movement, repeat))
     {
         return Err("snapshot duplicate trigger movement".into());
     }
@@ -1573,6 +1581,7 @@ fn check_trigger_entry(
         witness,
         match_condition,
         binding,
+        repeat: _,
     } = &entry.kind
     else {
         return Ok(None);
@@ -1583,7 +1592,7 @@ fn check_trigger_entry(
     let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
     instance.controller = controller;
     instance.validate_binding(txn)?;
-    if is_immediate_trigger(txn, entry.source, entry.program_face(), *ability, witness)? {
+    if is_immediate_trigger(txn, entry.source_key, *ability, witness)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
@@ -1603,7 +1612,7 @@ fn check_trigger_entry(
             || entry.death_controller.is_some()
             || entry.cast_from != Zone::Stack
             || entry.source_transforms != 0
-            || entry.source_face != CardFace::Front
+            || entry.source_key.is_some()
             || txn.bound_target_count(entry) != 0
             || entry.total_cost.generic != Quantity::zero()
             || !entry.total_cost.colored.is_empty()
@@ -1618,7 +1627,7 @@ fn check_trigger_entry(
     }
     txn.validate_trigger_source(
         entry.source_id()?,
-        entry.program_face(),
+        entry.source_key,
         *ability,
         controller,
         entry
@@ -1642,7 +1651,7 @@ fn check_trigger_entry(
     } else {
         txn.validate_trigger_witness(
             entry.source_id()?,
-            entry.program_face(),
+            entry.source_key,
             *ability,
             controller,
             entry.death_controller,
@@ -1684,17 +1693,15 @@ fn check_trigger_entry(
 
 fn is_immediate_trigger(
     txn: &RulesTxn,
-    source: Option<ObjectId>,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
     witness: &TriggerEventWitness,
 ) -> Result<bool, String> {
     if !matches!(witness, TriggerEventWitness::ManaProduced { .. }) {
         return Ok(false);
     }
-    let source = source.ok_or("mana trigger has no source")?;
     Ok(txn
-        .effective_trigger(source, face, ability)?
+        .effective_trigger(key, ability)?
         .immediate_mana_output()
         .is_some())
 }
@@ -1743,13 +1750,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .ok_or("snapshot pending trigger identity invariant")?;
         if (!immediate && !txn.is_live(trigger.controller))
             || immediate
-                != is_immediate_trigger(
-                    txn,
-                    trigger.source,
-                    trigger.source_face,
-                    trigger.ability,
-                    &trigger.witness,
-                )?
+                != is_immediate_trigger(txn, trigger.source_key, trigger.ability, &trigger.witness)?
             || trigger.id.0 >= txn.state.rules.next_trigger_id
             || !ids.insert(trigger.id)
         {
@@ -1760,7 +1761,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             if trigger.source.is_some()
                 || trigger.source_facts.is_some()
                 || !trigger.source_handles.is_empty()
-                || trigger.source_face != CardFace::Front
+                || trigger.source_key.is_some()
                 || trigger.death_controller.is_some()
                 || trigger.match_condition.is_some()
             {
@@ -1769,7 +1770,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         } else {
             txn.validate_trigger_source(
                 trigger.source_id()?,
-                trigger.source_face,
+                trigger.source_key,
                 trigger.ability,
                 trigger.controller,
                 trigger
@@ -1794,7 +1795,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             } else {
                 txn.validate_trigger_witness(
                     trigger.source_id()?,
-                    trigger.source_face,
+                    trigger.source_key,
                     trigger.ability,
                     trigger.controller,
                     trigger.death_controller,
@@ -1807,9 +1808,9 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         validate_trigger_occurrence(
             txn,
             trigger.source,
-            trigger.source_face,
+            trigger.source_key,
             trigger.ability,
-            (&trigger.event, &trigger.witness, checked),
+            (&trigger.event, &trigger.witness, checked, trigger.repeat),
             &mut occurrences,
         )?;
     }
@@ -1842,15 +1843,16 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             ability,
             event,
             witness,
+            repeat,
             ..
         } = &entry.kind
         {
             validate_trigger_occurrence(
                 txn,
                 entry.source,
-                entry.program_face(),
+                entry.source_key,
                 *ability,
-                (event, witness, checked),
+                (event, witness, checked, *repeat),
                 &mut occurrences,
             )?;
         }
@@ -2013,23 +2015,30 @@ fn bind_trigger_object_targets(
     Ok(())
 }
 
+/// CR 113.7a: a trigger's ability, read from the values it triggered
+/// from. `key` is the saved key of the trigger that names it (a pending
+/// trigger, a stack entry or a trigger use).
 fn effective_trigger(
     txn: &RulesTxn,
-    source: ObjectId,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
     ability: EffectiveTriggerAbility,
 ) -> Result<std::borrow::Cow<'_, mtg_contracts::TriggeredAbility>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { index } => txn
-            .face_definition(source.card, face)?
+            .face_definition(key.ok_or("intrinsic trigger without its values key")?)?
             .triggered
             .get(index as usize)
             .map(std::borrow::Cow::Borrowed)
             .ok_or_else(|| "missing intrinsic triggered definition".into()),
-        EffectiveTriggerAbility::Granted { grant, face } => {
-            ability_layers::granted_triggered(txn.face_definition(grant.grantor.card, face)?, grant)
-                .map(std::borrow::Cow::Borrowed)
-        }
+        EffectiveTriggerAbility::Granted { grant, .. } => ability_layers::granted_triggered(
+            txn.face_definition(
+                ability
+                    .grantor_key()
+                    .ok_or("granted trigger without its grantor")?,
+            )?,
+            grant,
+        )
+        .map(std::borrow::Cow::Borrowed),
         EffectiveTriggerAbility::Effect { effect } => {
             ability_layers::effect_granted_triggered(txn, effect).map(std::borrow::Cow::Borrowed)
         }

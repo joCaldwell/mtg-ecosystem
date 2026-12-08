@@ -1243,6 +1243,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let target = *target;
             txn.nested_attach(task, &target, block)?;
         }
+        Node::Do(Verb::AddPhases { during, phases }) => {
+            let (during, phases) = (*during, phases.clone());
+            txn.nested_add_phases(task, during, &phases)?;
+        }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
         // CR 603.12: the enclosing payment already created this trigger
         // (`paid`); its decision is the event.

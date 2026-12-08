@@ -10,11 +10,11 @@ use mtg_contracts::kir::{
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(rename = "VisibleChange")]
 pub enum ResolvedChange {
-    /// Layer 7c (CR 613.4c).
-    PowerToughness {
-        power: Quantity,
-        toughness: Quantity,
-    },
+    /// Layer 7c (CR 613.4c): one signed delta for each entry of the
+    /// effect's targets, in the same order (CR 611.2c). A uniform change
+    /// repeats one delta; a delta read from each member's own stat
+    /// (CR 701.10b) differs per member.
+    PowerToughness { deltas: Vec<VisiblePtDelta> },
     /// Layer 7b (CR 613.4b): either characteristic can be left alone.
     SetPowerToughness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,6 +40,13 @@ pub enum ResolvedChange {
     AllCreatureTypes,
     /// Layer 2.
     Controller { player: PlayerId },
+}
+/// CR 613.4c: one member's signed power and toughness delta.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisiblePtDelta {
+    pub power: Quantity,
+    pub toughness: Quantity,
 }
 /// How long a resolved effect lasts (CR 611.2a-b, 514.2). In every member
 /// that carries it, `turn` is the turn the effect was made in; each member
@@ -197,6 +204,14 @@ visible_effects! {
         origin: VisibleEffectSource<O> => nested,
         target: VisibleTarget<O> => nested,
         abilities: mtg_contracts::kir::ActivationBan,
+        duration: VisibleDuration,
+    },
+    // CR 502.3, 400.7: the incarnation doesn't untap during its
+    // controller's untap step; a `next` skip is spent by the first one.
+    UntapSkip(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        next: bool,
         duration: VisibleDuration,
     },
     // CR 614.1a, 400.7: a move of the announced incarnation is redirected.

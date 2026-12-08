@@ -13,7 +13,7 @@ const oracle = name => catalog.definitions.find(card => card.name === name).orac
 const deck = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/profiles/commander-foundations-v1.json', import.meta.url), 'utf8')).decks[0];
 const publicManifest = () => ({ protocol_version: 2, match_id: 'abc', engine_build_id: 'b'.repeat(64), server_build_id: 'c'.repeat(64), catalog_sha256: fs.readFileSync(new URL('../../../game-engine/tests/fixtures/catalogs/match.sha256', import.meta.url), 'utf8').trim(), profile: 'commander-foundations-v1', decks: Array.from({ length: 4 }, () => structuredClone(deck)), starting_player: 0, catalog: structuredClone(catalog) });
 const bootstrap = viewer => ({ baseURL: 'http://127.0.0.1:3000', matchId: 'abc', capability: 'c'.repeat(64), viewer });
-const observation = (viewer, decision) => ({ observation_version: 57, decision, view: { viewer, active: 0, turn_owner: 0, turn: { number: 1, step: 'precombat_main', lands_played: 0 }, live_turn_order: [0, 1, 2, 3], commanders: [], priority: 0, players: [], objects: [], stack: [], combat: [] } });
+const observation = (viewer, decision) => ({ observation_version: 57, decision, view: { viewer, active: 0, turn_owner: 0, turn: { number: 1, step: 'precombat_main', lands_played: 0, schedule: { begun: [{ phase: 'beginning', added: false }, { phase: 'precombat_main', added: false }], to_come: [] } }, live_turn_order: [0, 1, 2, 3], commanders: [], priority: 0, players: [], objects: [], stack: [], combat: [] } });
 const slot=(allowed,min=1,max=min)=>({role:{role:'choice'},subject:null,allowed,min,max,repeat:false});
 const pick=(player,reason,candidates,slots)=>({token:'test-token',player,reason,candidates,shape:{shape:'pick',slots,rules:[]}});
 const priority=viewer=>pick(viewer,{reason:'priority'},[{candidate:'action',action:{action:'pass'}}],[slot([0])]);
@@ -42,10 +42,11 @@ function transport(pages, submit = body => json({ status: 'accepted', command_id
     },
   };
 }
+const untap = pick(2, { reason: 'untap_step', previous: [] }, ['a', 'b'].map(object => ({ candidate: 'object', object })), [slot([1, 0])]);
 test('drains pages before answering, preserves own view across lifecycle pages and never gives one token another ID', async () => {
   const t = transport([
     page(1, view(2, 'private-first-token'), true), page(2, lifecycle('waiting')),
-    page(3, lifecycle('running')), page(4, view(2, 'private-second-token')), page(5, outcome()),
+    page(3, lifecycle('running')), page(4, view(2, 'private-second-token', untap)), page(5, outcome()),
   ]);
   const report = await runFoundationsConsumer(bootstrap(2), { fetch: t.fetch });
   assert.equal(report.status, 'completed');
@@ -55,6 +56,8 @@ test('drains pages before answering, preserves own view across lifecycle pages a
   const [a, b] = t.bodies.map(JSON.parse);
   assert.equal(a.expected_revision, '2'); assert.equal(b.expected_revision, '4');
   assert.equal(a.command.token, 'private-first-token'); assert.equal(b.command.token, 'private-second-token');
+  // A reason the policy does not name answers its pick shape's first `min` allowed entries.
+  assert.deepEqual(b.command.answer, { answer: 'pick', picks: [[1]] });
   assert.equal(a.command_id, '00000000000000020000000000000001');
   assert.equal(b.command_id, '00000000000000020000000000000002');
   assert.deepEqual(t.polls, ['0', '1', '2', '3', '4']);

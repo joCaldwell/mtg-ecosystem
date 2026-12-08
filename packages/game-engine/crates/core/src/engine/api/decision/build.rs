@@ -264,6 +264,12 @@ fn public_candidate_order(
                             JointRule::Distinct { slots }
                         }
                         rule @ JointRule::Total { .. } => rule,
+                        // A slot listed twice counts twice: sort, no dedup.
+                        JointRule::Filled { slots, min, max } => {
+                            let mut slots: Vec<u32> = slots.iter().map(s).collect();
+                            slots.sort_unstable();
+                            JointRule::Filled { slots, min, max }
+                        }
                     })
                     .collect(),
             }
@@ -448,7 +454,7 @@ fn beginning_candidates(
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
         let exile = obj.zone == Zone::Exile && txn.state.rules.cards[&id.card].owner == player;
         if priority && (hand || command || graveyard || exile) {
-            for face in txn.definition(id.card)?.faces() {
+            for face in txn.card_definition(id.card)?.faces() {
                 if land_play && txn.playable_land_face(player, id.card, face)? {
                     actions.push(match face {
                         CardFace::Front => Action::PlayLand { object: id },

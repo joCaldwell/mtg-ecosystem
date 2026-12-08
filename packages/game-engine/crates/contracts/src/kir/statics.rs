@@ -63,6 +63,13 @@ pub enum StaticEffect {
     ChooseOnEntry {
         choice: EntryChoiceSpec,
     },
+    /// CR 707.5, 614.1c: as this permanent enters, its controller has it
+    /// enter as a copy of a permanent matching `choices` on the battlefield
+    /// as it was before the entry; with `optional`, they may decline.
+    EnterAsCopy {
+        choices: Pred,
+        optional: bool,
+    },
     /// CR 614.1d, 614.12: the entrant matching this scope enters tapped.
     /// A self-entry condition reads the common prior battlefield.
     EntersTapped {
@@ -149,6 +156,15 @@ pub enum StaticRule {
         player: PlayerExpr,
         allowance: Allowance,
     },
+    /// CR 603.2d: when `cause` causes a triggered ability of a permanent
+    /// in `affects` to trigger, that ability triggers `count` additional
+    /// times. `cause` is read as a trigger's event is, with "you" this
+    /// static's controller.
+    AdditionalTriggers {
+        affects: Scope,
+        cause: EventPattern,
+        count: u32,
+    },
     /// CR 113.6m, 611.3: permit playing cards in the stated zone.
     PlayPermission {
         zone: PlayZone,
@@ -175,6 +191,17 @@ pub enum StaticRule {
         planeswalkers: bool,
         affects: Scope,
         defender: PlayerExpr,
+    },
+    /// CR 508.1c, 509.1b: no more than `maximum` creatures can be declared
+    /// attacking or blocking in each player's declaration. With `defender`
+    /// (attacks only), it counts only creatures attacking that player, not
+    /// that player's planeswalkers (CR 802.3a). CR 802.4b: a block limit
+    /// counts one defending player's blockers, each creature once.
+    DeclarationLimit {
+        declaration: Declaration,
+        maximum: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<PlayerExpr>,
     },
     /// CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`
     /// or, when printed, a planeswalker that player controls, unless the
@@ -271,6 +298,14 @@ pub enum UntapStepRule {
     /// The affected permanents also untap during the untap step of each of
     /// `players`, whoever controls them.
     Join { affects: Scope, players: PlayerExpr },
+    /// During the untap step of each of `players`, at most `maximum` of
+    /// that player's permanents matching `filter` untap; the player picks
+    /// which (CR 101.2: the "can't" wins over the normal untap).
+    Limit {
+        players: PlayerExpr,
+        filter: Pred,
+        maximum: Quantity,
+    },
 }
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
@@ -284,9 +319,11 @@ pub enum PlayerAction {
     LoseLife,
     /// CR 104.3: the player doesn't lose the game, except by conceding.
     LoseGame,
-    /// CR 104.2b: the player doesn't win the game by an effect. No verb
-    /// makes a player win (guarded by `no_verb_makes_a_player_win_the_game`),
-    /// and CR 104.2a's last-player win overrides this rule.
+    /// CR 104.2b: the player doesn't win the game by an effect. The only
+    /// verb that makes a player win, `Verb::GameResult`, reads this rule
+    /// where it lands in the core, as its loss arm reads `LoseGame`; a new
+    /// win must read it there too. CR 104.2a's last-player win overrides
+    /// this rule.
     WinGame,
     /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
     /// matches, by any permission; an empty filter is every spell. The
@@ -669,10 +706,20 @@ pub enum PreventionSources {
 }
 
 /// CR 609.7a, 120.1: a damage source's damage-time facts carry its
-/// characteristics, keywords, controller, owner, tapped and combat status.
+/// characteristics, keywords, counters, controller, owner, tapped and combat
+/// status, but no name, and no source of a damage rule chose on entry.
 /// Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
+        && !super::events::any_atom(filter, &|atom| {
+            matches!(
+                atom,
+                Atom::Named { .. }
+                    | Atom::NotNamed { .. }
+                    | Atom::SourceChosenColor {}
+                    | Atom::SourceChosenCreatureType {}
+            )
+        })
 }
 
 /// CR 120.1: every matching permanent must have a supported damageable type.
@@ -702,7 +749,7 @@ fn damage_recipient_scope_valid(event: &DamageEvent) -> bool {
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
-    host_bound(scope, d) && scope.filter().is_none_or(|p| declaration_pred_valid(&p))
+    host_bound(scope, d) && scope.filter().is_none_or(|p| damage_source_pred_valid(&p))
 }
 
 fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
@@ -723,6 +770,14 @@ fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
         && source_scope(&event.by)
         && source_scope(&event.involving)
         && (event.involving.is_none() || (event.by.is_none() && event.to.is_none()))
+}
+
+/// The declaration a `StaticRule::DeclarationLimit` counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Declaration {
+    Attack,
+    Block,
 }
 
 /// CR 509.1b: per-pair and per-attacker block restrictions.
@@ -750,7 +805,6 @@ pub enum CombatRequirement {
     CantBlock,
     CantAttackOrBlock,
     CantBeBlocked,
-    CanBlockOnlyFlying,
     AttackEachCombat,
     AssignCombatDamageWithToughness,
     AdditionalBlocks(u32),
@@ -963,9 +1017,14 @@ impl StaticRule {
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
+            Self::UntapStep {
+                step: UntapStepRule::Limit { .. },
+            }
+            | Self::DeclarationLimit { .. } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
+            Self::AdditionalTriggers { affects, .. } => vec![affects],
             Self::Replacement { effect } => match effect {
                 ReplacementRule::Move { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
@@ -996,6 +1055,7 @@ impl StaticEffect {
                 condition: None, ..
             } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
+            Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersWithCounters { .. }
             | Self::EntersWithAnnouncedXCounters { .. }
             | Self::EntersWithCostCounters { .. } => Capability::EntryCountersV1,
@@ -1216,6 +1276,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
+        | SetExpr::LinkedExile {}
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => false,
@@ -1384,6 +1445,7 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
         | Amount::History { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
+        | Amount::SignedStatOf { .. }
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
         | Amount::Distinct {
@@ -1483,9 +1545,11 @@ pub(super) fn entry_pred(filter: &Pred) -> bool {
     predicate_in_layer(filter, Layer::Color)
 }
 
-/// CR 509.1b, 613.11: combat restrictions read the current object at the
-/// declaration, so their filters may test keywords and fixed power,
-/// toughness or mana value. They bind no other object than the source.
+/// CR 509.1b, 601.2f, 613.11: a static rule read at an action (a
+/// declaration, a cast, an activation) reads the object as it is then, so
+/// its filters may test keywords, fixed power, toughness or mana value,
+/// names, counters and the source's choice. They bind no other object than
+/// the source.
 fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Type { .. }
@@ -1503,37 +1567,47 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Token
         | Atom::NotToken
         | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. } => true,
+        | Atom::NotKeyword { .. }
+        | Atom::Named { .. }
+        | Atom::NotNamed { .. }
+        | Atom::SourceChosenColor {}
+        | Atom::SourceChosenCreatureType {} => true,
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } => player_is_bound(player),
+        // CR 903.3: commander designation belongs to the card.
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
+            player_is_bound(player)
+        }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        // CR 122.1: the count of a named counter kind, or of every counter.
+        Atom::Counters { counter, value, .. } => {
+            counter.as_ref().is_none_or(CounterKind::admitted) && !value.is_negative()
+        }
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
         }
         Atom::Is { .. }
-        | Atom::Counters { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
-        | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
-        // CR 609.7a: a damage source's damage-time facts carry no names,
-        // and this check also admits those filters, so no declaration,
-        // block or damage filter reads a name.
-        Atom::Named { .. } | Atom::NotNamed { .. } => false,
     })
 }
 
-fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind) -> bool {
+/// A rule read at an action: its host is bound and its filter is admitted
+/// with the source's choice linked (CR 614.12).
+fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
     host_bound(scope, d)
-        && scope.filter().is_none_or(|p| declaration_pred_valid(&p))
-        && creature_scope(scope, kind)
+        && scope
+            .filter()
+            .is_none_or(|p| declaration_pred_valid(&p) && choice_predicate_linked(&p, d))
+}
+
+fn declaration_scope_valid(scope: &Scope, d: &crate::Definition, kind: CardKind) -> bool {
+    action_scope_valid(scope, d) && creature_scope(scope, kind)
 }
 
 /// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
@@ -1873,7 +1947,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.restriction.is_none()
         && a.cost_changes.is_empty()
-        && !a.x_mana_cost
+        && a.x_mana == 0
         && a.hybrid_mana.is_empty()
         && a.modal.is_none()
         && a.cost
@@ -1979,6 +2053,12 @@ impl crate::StaticAbility {
             }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
+            StaticEffect::EnterAsCopy { choices, .. }
+                if on_battlefield && declaration_pred_valid(choices) =>
+            {
+                Ok(())
+            }
+            StaticEffect::EnterAsCopy { .. } => invalid("enter-as-copy"),
             StaticEffect::EntersTapped { affects, condition } => match affects {
                 Scope::Source if on_battlefield => match condition {
                     None => Ok(()),
@@ -2452,14 +2532,20 @@ impl crate::StaticAbility {
                     return invalid("rule:member-unconsumed");
                 }
                 let on_stack = kind != CardKind::Land && self.functioning_zone == Stack;
+                // CR 601.2f: a spell's keywords are not read; its other
+                // values are the spell's as it is proposed or on the stack.
                 let spell_scope = |s: &Scope| {
-                    s.attachment().is_none() && scope_valid(s, definition, Layer::Ability)
+                    s.attachment().is_none()
+                        && action_scope_valid(s, definition)
+                        && s.filter().is_none_or(|p| {
+                            !super::events::any_atom(&p, &|atom| {
+                                matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
+                            })
+                        })
                 };
                 let supported = match rule {
                     StaticRule::Combat { affects, .. } => {
-                        on_battlefield
-                            && scope_valid(affects, definition, Layer::Ability)
-                            && creature_scope(affects, kind)
+                        on_battlefield && declaration_scope_valid(affects, definition, kind)
                     }
                     StaticRule::CantBeCountered { affects } => {
                         spell_scope(affects)
@@ -2539,6 +2625,27 @@ impl crate::StaticAbility {
                             && player_is_bound(player)
                             && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
                     }
+                    // CR 603.2d: permanents' triggered abilities, counted
+                    // where they trigger.
+                    StaticRule::AdditionalTriggers {
+                        affects,
+                        cause,
+                        count,
+                    } => {
+                        on_battlefield
+                            && *count > 0
+                            && matches!(
+                                affects,
+                                Scope::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    member: None,
+                                    ..
+                                }
+                            )
+                            && affects.attachment().is_none()
+                            && scope_valid(affects, definition, Layer::Ability)
+                            && super::events::check_additional_trigger_cause(cause).is_ok()
+                    }
                     StaticRule::PlayPermission {
                         zone,
                         affects,
@@ -2576,6 +2683,7 @@ impl crate::StaticAbility {
                                 BlockRestriction::Blockers { filter, .. }
                                 | BlockRestriction::Attackers { filter, .. } => {
                                     declaration_pred_valid(filter)
+                                        && choice_predicate_linked(filter, definition)
                                 }
                                 BlockRestriction::AtMost { count } => *count >= 1,
                                 BlockRestriction::AtLeast { count } => *count >= 2,
@@ -2587,6 +2695,21 @@ impl crate::StaticAbility {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
                             && *defender == PlayerExpr::static_controller()
+                    }
+                    StaticRule::DeclarationLimit {
+                        declaration,
+                        maximum,
+                        defender,
+                    } => {
+                        on_battlefield
+                            && *maximum >= 1
+                            && match defender {
+                                None => true,
+                                Some(defender) => {
+                                    *declaration == Declaration::Attack
+                                        && *defender == PlayerExpr::static_controller()
+                                }
+                            }
                     }
                     StaticRule::AttackCost {
                         affects,
@@ -2648,7 +2771,7 @@ impl crate::StaticAbility {
                     }
                     StaticRule::ActivationProhibition(ActivationProhibition {
                         affects, ..
-                    }) => on_battlefield && scope_valid(affects, definition, Layer::Ability),
+                    }) => on_battlefield && action_scope_valid(affects, definition),
                     // CR 601.2f, 118.7: a reduction of generic mana; a floor
                     // keeps one mana of a cost that had any.
                     StaticRule::ActivationCost {
@@ -2661,7 +2784,7 @@ impl crate::StaticAbility {
                     } => {
                         on_battlefield
                             && condition.is_none()
-                            && scope_valid(affects, definition, Layer::Ability)
+                            && action_scope_valid(affects, definition)
                             // "[Keyword] abilities you activate" names no
                             // permanent; any other scope names permanents.
                             && match affects {
@@ -2695,12 +2818,25 @@ impl crate::StaticAbility {
                     // CR 502.3: read at the step, outside the layers, so a
                     // power or keyword term reads the current value; any
                     // permanent can be kept tapped.
-                    StaticRule::UntapStep { step } => {
-                        let (UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. }) =
-                            step;
+                    StaticRule::UntapStep {
+                        step:
+                            UntapStepRule::Limit {
+                                players, filter, ..
+                            },
+                    } => {
+                        on_battlefield
+                            && (*players == PlayerExpr::EachPlayer
+                                || *players == PlayerExpr::static_controller())
+                            && declaration_pred_valid(filter)
+                    }
+                    StaticRule::UntapStep {
+                        step:
+                            step @ (UntapStepRule::Skip { affects }
+                            | UntapStepRule::Join { affects, .. }),
+                    } => {
                         let players_bound = match step {
-                            UntapStepRule::Skip { .. } => true,
                             UntapStepRule::Join { players, .. } => players.is_each_other_than_you(),
+                            _ => true,
                         };
                         on_battlefield
                             && players_bound
@@ -2712,8 +2848,7 @@ impl crate::StaticAbility {
                                         ..
                                     }
                             )
-                            && host_bound(affects, definition)
-                            && affects.filter().is_none_or(|p| declaration_pred_valid(&p))
+                            && action_scope_valid(affects, definition)
                     }
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).

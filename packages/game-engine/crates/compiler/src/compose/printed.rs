@@ -363,6 +363,13 @@ impl Carriers {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 603.2d: "If [event] causes a triggered ability ... to
+            // trigger" prints its cause as the static's "if".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node
+                && x.cause.is_some()
+            {
+                clauses.push((format!("{path}/cause"), PrintedClause::Condition));
+            }
             // CR 502.3: "doesn't untap during [its controller's] untap step"
             // prints the step the rule changes as its "during".
             if let ast::AbilityNode::StaticEffect(
@@ -371,9 +378,21 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/step"), PrintedClause::Condition));
             }
+            // CR 502.3: "can't untap more than N ... during their untap
+            // steps" prints the step it limits as its "during".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepLimit(_)) = node {
+                clauses.push((format!("{path}/who"), PrintedClause::Condition));
+            }
             // CR 118.9, 601.2b: "you may [cost] rather than pay this spell's
             // mana cost" prints the caster's choice of the alternative cost.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AlternativeCost(_)) = node {
+                clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
+            // CR 707.5, 614.1c: "you may have this [permanent] enter as a
+            // copy" prints the controller's choice to copy.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::EntryCopy(copy)) = node
+                && copy.optional.is_some()
+            {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
             // CR 103.6b: "You may reveal this card from your opening hand.

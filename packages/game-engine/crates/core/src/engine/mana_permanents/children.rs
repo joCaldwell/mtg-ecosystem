@@ -128,8 +128,7 @@ fn mana_child_output(
     else {
         return Ok(None);
     };
-    let source = trigger.source.ok_or("mana trigger has no source")?;
-    let ability = txn.effective_trigger(source, trigger.source_face, trigger.ability)?;
+    let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
     ability
         .immediate_mana_output()
         .map(|(who, production)| {
@@ -189,9 +188,10 @@ fn continue_mana_children(
                 };
                 return Ok(());
             }
-            let units = txn.mana_production_units(recipient, &production, chosen.take(), |_| {
-                Err("immediate mana output cannot read another production".into())
-            })?;
+            let units =
+                txn.mana_production_units(recipient, None, &production, chosen.take(), |_| {
+                    Err("immediate mana output cannot read another production".into())
+                })?;
             let parent = mana
                 .receipt
                 .credits

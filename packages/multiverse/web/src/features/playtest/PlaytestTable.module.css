@@ -22,24 +22,6 @@
    the row keeps its even padding. */
 .ruleSlot .rule { padding-right: var(--s-6); }
 .ruleSlot .rule svg { inline-size: var(--chevron-size); block-size: var(--chevron-size); opacity: .7; }
-/* Each mulligan sets a face-down card aside; three show the pile. */
-.setAside { display: inline-flex; align-items: center; gap: var(--s-4); margin-inline-end: var(--s-3); }
-.backs { position: relative; inline-size: 3.25rem; block-size: 3.25rem; }
-.backs > span {
-  position: absolute;
-  inset-block-start: .25rem;
-  inset-inline-start: calc(var(--i) * .5rem);
-  inline-size: 2rem;
-  block-size: 2.8125rem;
-  rotate: calc(-6deg + var(--i) * 5deg);
-  border: 3px solid var(--playtest-back-edge);
-  border-radius: .375rem;
-  background:
-    radial-gradient(circle at 50% 50%, rgb(140 110 60 / .35), transparent 55%),
-    repeating-linear-gradient(45deg, var(--playtest-back) 0 6px, var(--playtest-back-stripe) 6px 12px);
-  box-shadow: 0 1px 2px rgb(0 0 0 / .5);
-}
-
 .choices {
   display: grid;
   gap: var(--s-4);

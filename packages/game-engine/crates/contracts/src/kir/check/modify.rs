@@ -44,7 +44,7 @@ impl Walk<'_, '_> {
         }
         // CR 500.5a, 511.2: an effect "until end of combat" ends as its
         // combat phase ends. It is made only where the program runs inside
-        // a combat phase, so the turn it names is the one combat it ends in.
+        // a combat phase, so it ends as that combat phase ends.
         if *until == Until::EndOfCombat && !self.env.in_combat {
             return unaudited("end of combat outside a combat phase");
         }
@@ -574,7 +574,8 @@ impl Walk<'_, '_> {
     /// CR 701.35a); no resolving producer forbids only nonmana abilities.
     /// An installed spell grant names one caster, read as it is installed,
     /// and neither a spell filter nor an ordinal: the turn's casts before it
-    /// was installed are not its to count.
+    /// was installed are not its to count. An untap skip names one
+    /// battlefield permanent.
     pub(super) fn audit_installed_rule(
         &self,
         rule: &InstallableRule,
@@ -608,6 +609,23 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
+            // CR 400.7, 502.3: one announced permanent, or the battlefield
+            // object its trigger event names.
+            InstallableRule::UntapSkip {
+                affects: Ref::Target { slot },
+                ..
+            } if self.permanent_target(*slot)? => Ok(()),
+            InstallableRule::UntapSkip {
+                affects: Ref::EventObject { role },
+                ..
+            } if self
+                .env
+                .event
+                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
+            InstallableRule::UntapSkip { .. } => unaudited("installed untap skip scope"),
         }
     }
 
@@ -675,6 +693,21 @@ impl Walk<'_, '_> {
                 _ => unaudited("pump set"),
             };
         }
+        // CR 107.1b, 611.2c, 701.10b-c: "double its power": each delta is
+        // fixed or the member's own stat on that axis, sign kept, read for
+        // every member as the effect begins.
+        let own = [(power, Stat::Power), (toughness, Stat::Toughness)];
+        if own
+            .iter()
+            .any(|(delta, axis)| delta.is_recipient_signed_stat(*axis))
+        {
+            if !own.iter().all(|(delta, axis)| {
+                delta.as_fixed().is_some() || delta.is_recipient_signed_stat(*axis)
+            }) {
+                return unaudited("mixed recipient stat pump");
+            }
+            return self.counted_pump_recipient(what);
+        }
         // Each delta is fixed, or the magnitude of a value read as the
         // effect begins: the announced X or one resolution count.
         let read = [power, toughness]
@@ -721,6 +754,13 @@ impl Walk<'_, '_> {
             } if self.target_has_facts(*slot) => {}
             _ => self.audit_verb_amount(x)?,
         }
+        self.counted_pump_recipient(what)
+    }
+
+    /// CR 608.2h, 611.2c: the recipients of a P/T change that reads a
+    /// value as it begins: the exact source of an ability, its host, an
+    /// event's creature, one announced permanent or a board-wide set.
+    fn counted_pump_recipient(&self, what: &SetExpr) -> Result<Tiers, KirError> {
         match what {
             SetExpr::One {
                 object: Ref::Source,
@@ -735,7 +775,13 @@ impl Walk<'_, '_> {
             } => Ok(Tiers::EXECUTES),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } if permanent_target(*slot)? => Ok(Tiers::EXECUTES),
+            } if matches!(
+                self.domain(*slot)?,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            ) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,

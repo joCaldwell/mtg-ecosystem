@@ -6,7 +6,13 @@ use mtg_contracts::kir::{PlayAction, PlayZone, Pred, Scope, SetExpr, StaticRule,
 #[serde(rename_all = "snake_case")]
 pub(in crate::engine) enum PlayPermissionId {
     Resolved(EffectId),
-    Static(ObjectId),
+    /// CAP-73 1b: the source and the values key its permission was read
+    /// under when the cast was proposed (CR 601.2a, 611.3a). The key is a
+    /// record of the cast, fixed at proposal and never refreshed.
+    Static {
+        source: ObjectId,
+        key: copiable_identity::ValuesKey,
+    },
     Adventure,
     /// CR 608.2g: the resolving instruction of this stack entry.
     Resolution(StackId),
@@ -27,6 +33,9 @@ enum PlayScope<'a> {
     /// cascade's and discover's "if the resulting spell's mana value"
     /// (CR 702.85a, 701.57a).
     ExactSpell(&'a [ObjectId], &'a Pred),
+    /// A static rule's scope, read on the spell as it would be cast like
+    /// every spell rule's (CR 601.2f, 601.3e).
+    Rule(&'a ObjectId, &'a Scope),
 }
 
 /// Where a permission's cards are (CR 400.1). A resolving instruction names
@@ -365,9 +374,10 @@ impl RulesTxn {
     #[inline]
     fn static_play_permission<'a>(
         source: &'a ObjectId,
+        key: copiable_identity::ValuesKey,
         rule: &'a StaticRule,
     ) -> Option<PlayPermission<'a>> {
-        static_play_permission(source, rule)
+        static_play_permission(source, key, rule)
     }
 
     #[inline]
@@ -402,7 +412,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn static_permission_rule(&self, source: ObjectId) -> Option<&StaticRule> {
+    fn static_permission_rule(&self, source: copiable_identity::ValuesKey) -> Option<&StaticRule> {
         static_permission_rule(self, source)
     }
 
@@ -569,7 +579,7 @@ fn priority_spell_with_grant(
     if face_down {
         return txn.face_down_announcement(player, object);
     }
-    let root = txn.definition(card)?;
+    let root = txn.card_definition(card)?;
     if face == CardFace::Back && !root.faces().any(|candidate| candidate == face) {
         return Err(RuleError::illegal("card cannot be cast as that face"));
     }
@@ -585,11 +595,11 @@ fn priority_spell_with_grant(
                 .into_iter()
                 .find_map(|(id, limit)| match (choice, id, limit) {
                     (GrantChoice::Unlimited, _, None) => Some(id),
-                    (GrantChoice::Limited(wanted), PlayPermissionId::Static(source), Some(_))
-                        if source == wanted =>
-                    {
-                        Some(id)
-                    }
+                    (
+                        GrantChoice::Limited(wanted),
+                        PlayPermissionId::Static { source, .. },
+                        Some(_),
+                    ) if source == wanted => Some(id),
                     _ => None,
                 })
                 .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
@@ -763,7 +773,7 @@ fn face_down_announcement(
     object: &Object,
 ) -> Result<SpellAnnouncement, RuleError> {
     let card = object.id.card;
-    let printed = txn.face_definition(card, CardFace::Front)?;
+    let printed = txn.card_definition(card)?;
     if printed.face_down.is_none()
         || txn.state.rules.tokens.contains_key(&card)
         || txn.state.rules.cards[&card].owner != player
@@ -915,13 +925,13 @@ fn quote_optional_cast_cost(
         .as_ref()
         .ok_or("missing spell cost program")?;
     if !definition.characteristics.hybrid_mana.is_empty()
-        || x.is_some() != definition.x_mana_cost
+        || x.is_some() != definition.announces_x()
         || x.is_some_and(Quantity::is_negative)
     {
         return Err("optional cost quote requires a complete nonhybrid announcement".into());
     }
     optional_costs::validate_cost_selections(&program.optional_additional_costs, selected)?;
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, x)?;
     txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -967,7 +977,7 @@ fn quote_hybrid_face_cast_cost(
     if symbols.is_empty() != hybrid.is_empty() {
         return Err("hybrid quote requires one choice per printed symbol".into());
     }
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, x)?;
     txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -1012,7 +1022,7 @@ fn quote_face_alternative_cast_cost(
     if !optional_costs::payable_in_full(txn, viewer, source, alternative, true)? {
         return Ok(None);
     }
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, None)?;
     let cost = txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -1100,7 +1110,7 @@ fn resolution_spell_announcement(
         }),
         use_limit: None,
     };
-    let root = txn.definition(object.card)?;
+    let root = txn.card_definition(object.card)?;
     // CR 709.3, 712.11b, 715.3: the caster chooses a split half, a modal
     // face or the Adventure. A transforming card is cast front face up
     // unless a rule casts it transformed (CR 712.11, 712.11a).
@@ -1275,7 +1285,7 @@ fn begin_spell_announcement(
         stack_targets: vec![],
         announced_stack_targets: vec![],
         kind: StackKind::Spell,
-        source_face: CardFace::Front,
+        source_key: None,
         source_transforms: 0,
         player_targets: vec![],
         id,
@@ -1374,7 +1384,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     if !definition.characteristics.hybrid_mana.is_empty() && stack.hybrid_colors.is_empty() {
         return Ok(Frame::HybridCost { cast });
     }
-    if definition.x_mana_cost && stack.x.is_none() {
+    if definition.announces_x() && stack.x.is_none() {
         if !stack.without_mana_cost {
             return Ok(Frame::AnnounceX { cast });
         }
@@ -1458,15 +1468,37 @@ fn play_permission_matches(
             .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation)
     };
     let admits = |filter| {
-        txn.face_definition(object.id.card, face).is_ok_and(|def| {
-            crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
-                .is_yes()
-        })
+        txn.card_definition(object.id.card)
+            .ok()
+            .and_then(|root| root.face(face))
+            .is_some_and(|def| {
+                crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
+                    .is_yes()
+            })
+    };
+    let rule_admits = |source: &ObjectId, scope: &Scope| {
+        let Ok(source) = txn.current(*source) else {
+            return false;
+        };
+        let object = Object {
+            id: ObjectId { face, ..object.id },
+            controller: player,
+            ..object.clone()
+        };
+        txn.proposal_definition(object.id, false)
+            .and_then(|definition| {
+                let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
+                txn.spell_values(&object, player, definition, base.into_owned(), None)
+            })
+            .is_ok_and(|(spell, characteristics)| {
+                txn.action_scope_matches(scope, source, &spell, &characteristics, &[])
+            })
     };
     match permission.scope {
         PlayScope::Exact(objects) => exact(objects),
         PlayScope::Filter(filter) => admits(filter),
         PlayScope::ExactSpell(objects, filter) => exact(objects) && admits(filter),
+        PlayScope::Rule(source, scope) => rule_admits(source, scope),
     }
 }
 fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
@@ -1492,6 +1524,7 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
 }
 fn static_play_permission<'a>(
     source: &'a ObjectId,
+    key: copiable_identity::ValuesKey,
     rule: &'a StaticRule,
 ) -> Option<PlayPermission<'a>> {
     let StaticRule::PlayPermission {
@@ -1506,10 +1539,13 @@ fn static_play_permission<'a>(
     let scope = match affects {
         Scope::Source => PlayScope::Exact(std::slice::from_ref(source)),
         Scope::Matching { .. } if affects.attachment().is_some() => return None,
-        Scope::Matching { filter, .. } => PlayScope::Filter(filter),
+        Scope::Matching { .. } => PlayScope::Rule(source, affects),
     };
     Some(PlayPermission {
-        id: PlayPermissionId::Static(*source),
+        id: PlayPermissionId::Static {
+            source: *source,
+            key,
+        },
         origin: PlayOrigin::Zone(*zone),
         action: *action,
         scope,
@@ -1567,9 +1603,12 @@ fn play_permissions(
             .static_abilities_in(object, FunctioningZone::Graveyard)?
             .map(|effect| (object, effect));
         for (source, effect) in local.chain(txn.battlefield_statics(None)?) {
+            // CR 611.3a: the permission is read live at each offer; the
+            // id fixes the key only once a cast is proposed with it.
             if source.controller == player
                 && let StaticEffect::Rule { rule, condition } = effect
-                && let Some(permission) = RulesTxn::static_play_permission(&source.id, rule)
+                && let Some(permission) =
+                    RulesTxn::static_play_permission(&source.id, txn.values_key(source.id)?, rule)
                 && txn.rule_holds(source, condition.as_ref())?
             {
                 add(permission);
@@ -1592,8 +1631,11 @@ fn permission_uses(txn: &RulesTxn, player: PlayerId, permission: PlayPermissionI
         .find(|used| used.permission == permission)
         .map_or(0, |used| used.count)
 }
-fn static_permission_rule(txn: &RulesTxn, source: ObjectId) -> Option<&StaticRule> {
-    txn.face_definition(source.card, source.face)
+fn static_permission_rule(
+    txn: &RulesTxn,
+    source: copiable_identity::ValuesKey,
+) -> Option<&StaticRule> {
+    txn.face_definition(source)
         .ok()?
         .static_abilities
         .iter()
@@ -1607,8 +1649,8 @@ fn static_permission_rule(txn: &RulesTxn, source: ObjectId) -> Option<&StaticRul
 }
 fn play_permission_limit(txn: &RulesTxn, permission: PlayPermissionId) -> Option<TurnUseLimit> {
     match permission {
-        PlayPermissionId::Static(source) => {
-            RulesTxn::static_play_permission(&source, txn.static_permission_rule(source)?)?
+        PlayPermissionId::Static { source, key } => {
+            RulesTxn::static_play_permission(&source, key, txn.static_permission_rule(key)?)?
                 .use_limit
         }
         _ => None,
@@ -1701,11 +1743,11 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
             .iter()
             .find(|effect| effect.id == id && effect.origin.controller == entry.controller)
             .and_then(RulesTxn::resolved_permission),
-        PlayPermissionId::Static(ref source) => txn
-            .static_permission_rule(*source)
-            .and_then(|rule| RulesTxn::static_play_permission(source, rule)),
+        PlayPermissionId::Static { ref source, key } => txn
+            .static_permission_rule(key)
+            .and_then(|rule| RulesTxn::static_play_permission(source, key, rule)),
         PlayPermissionId::Adventure => txn
-            .definition(source.card)
+            .physical_definition(source.card)
             .ok()
             .filter(|def| def.layout == FaceLayout::Adventurer)
             .map(|_| RulesTxn::adventure_permission(&prior)),
@@ -1732,6 +1774,18 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
             })
         }
     };
+    // CR 601.2i, 601.3: a completed cast is not proposed again. Once a
+    // static permission's source has left, nothing reads it as a source,
+    // so its filter is read on the spell alone.
+    let permission = permission.map(|mut permission| {
+        if let PlayScope::Rule(rule_source, Scope::Matching { filter, .. }) = permission.scope
+            && txn.current(*rule_source).is_err()
+            && txn.stack_entry_complete(entry)
+        {
+            permission.scope = PlayScope::Filter(filter);
+        }
+        permission
+    });
     permission.is_some_and(|permission| {
         txn.play_permission_matches(&permission, entry.controller, &prior, source.face, false)
             && permission.use_limit.is_none_or(|limit| {
@@ -1761,7 +1815,7 @@ fn graveyard_cast_choices(
         choices.push(None);
     }
     for (id, limit) in txn.play_permissions(player, object, face, false)? {
-        let (PlayPermissionId::Static(source), Some(_)) = (id, limit) else {
+        let (PlayPermissionId::Static { source, .. }, Some(_)) = (id, limit) else {
             continue;
         };
         if txn
@@ -1814,7 +1868,7 @@ fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Stri
     Ok(entry.kind.is_spell()
         && !txn.is_spell_copy(entry)
         && entry.source_id()?.face == CardFace::Back
-        && txn.definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
+        && txn.physical_definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
 }
 fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
     if entry.kind.is_spell()

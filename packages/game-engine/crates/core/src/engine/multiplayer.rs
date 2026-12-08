@@ -172,7 +172,7 @@ impl RulesTxn {
 
 fn initialize_commanders(txn: &mut RulesTxn) -> Result<(), String> {
     for card in txn.prepared.config.commanders.clone() {
-        let d = txn.definition(card)?;
+        let d = txn.card_definition(card)?;
         if !d.characteristics.legendary || d.characteristics.kind != CardKind::Creature {
             return Err("unsupported commander eligibility".into());
         }
@@ -477,6 +477,12 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         let resume = txn.saved_frame(*resume)?.clone();
         txn.rules_mut().pending = None;
         txn.rules_mut().frame = resume;
+    }
+    // CR 502.3: a departure can remove a candidate or end a limit's
+    // source; the untap step builds its set again. Nothing has untapped.
+    if matches!(txn.state.rules.frame, Frame::UntapStep { .. }) {
+        txn.rules_mut().pending = None;
+        txn.rules_mut().frame = Frame::EnterStep;
     }
     // CR 800.4a: a surviving owner's spell cast by the departing
     // player has no remaining controller. Its card goes to public exile.

@@ -690,11 +690,12 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
     let mut start = 0;
     for group in groups {
         let source = group.source;
+        let key = group.key;
         let ability = group.ability;
         let units = start..group.end;
         start = group.end;
         let definition = txn
-            .face_definition(source.card, source.face)?
+            .face_definition(key)?
             .triggered
             .get(ability as usize)
             .cloned()
@@ -715,11 +716,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
                 cast: cast.stack_id,
                 unit,
             });
-            let ledger = &txn.state.rules.mana_origin_facts;
-            let facts = match ledger.binary_search_by_key(&source, |fact| fact.object) {
-                Ok(at) => ledger[at].clone(),
-                Err(_) => txn.object_before(source)?,
-            };
+            let facts = txn.mana_producer_facts(source)?;
             let witness = TriggerEventWitness::SpellCast {
                 cast: Box::new(cast.clone()),
             };
@@ -731,7 +728,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
                 None,
                 None,
                 None,
-                (occurrence, witness, binding),
+                (occurrence, witness, binding, 0),
             )?;
         }
     }

@@ -216,7 +216,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::EntersTappedV1
         | C::TypedNonbasicIntrinsicManaV1
         | C::FlashV1
-        | C::EnterAsCopyOfPermanentEnteredThisTurnV1
+        | C::EnterAsCopyV1
         | C::TappedPermanentTargetV1
         | C::PowerFilteredRemovalV1
         | C::UntapPermanentV1
@@ -348,7 +348,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             Context::Spell,
             FunctioningZone::Stack,
             None,
-            d.x_mana_cost,
+            d.announces_x(),
             spell_cost_object(p),
             false,
             false,
@@ -362,7 +362,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana_cost,
+                a.x_mana > 0,
                 activation_cost_object(a),
                 a.cost.chosen_counter_removal().is_some(),
                 false,
@@ -395,7 +395,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana_cost,
+                a.x_mana > 0,
                 activation_cost_object(a),
                 false,
                 true,
@@ -496,7 +496,7 @@ fn reads_unsampled_history(condition: &Cond) -> bool {
 /// payments and mana ability selection have only been qualified to execute.
 fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
     !d.characteristics.is_attachment()
-        && !d.x_mana_cost
+        && !d.announces_x()
         && d.characteristics.hybrid_mana.is_empty()
         && !d.improvise
         && !d.convoke
@@ -529,7 +529,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
 }
 
 fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
-    !a.x_mana_cost
+    a.x_mana == 0
         && a.hybrid_mana.is_empty()
         && a.restriction.is_none()
         && !crate::cycling::typecycling_activation(a)

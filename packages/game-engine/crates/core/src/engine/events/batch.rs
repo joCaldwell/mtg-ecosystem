@@ -463,6 +463,7 @@ fn facts(
                     ResolvedEffectKind::Continuous { targets, .. } => objects.extend(targets),
                     ResolvedEffectKind::RegenerationShield { target }
                     | ResolvedEffectKind::ActivationProhibition { target, .. }
+                    | ResolvedEffectKind::UntapSkip { target, .. }
                     | ResolvedEffectKind::CombatProhibition {
                         affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
                         ..
@@ -1358,6 +1359,17 @@ fn apply_leaf(
         && !matches!(cause, BatchCause::Instruction { .. } | BatchCause::Fixture)
     {
         return Err("phase-out requires an instruction batch".into());
+    }
+    // CR 104.3e: only a resolving instruction makes a player lose by effect.
+    if matches!(
+        proposed,
+        ProposedEvent::Lose {
+            reason: PlayerLossReason::Effect,
+            ..
+        }
+    ) && !matches!(cause, BatchCause::Instruction { .. })
+    {
+        return Err("an effect loss requires an instruction batch".into());
     }
     let producer = if let ProposedEvent::AddMana {
         player,

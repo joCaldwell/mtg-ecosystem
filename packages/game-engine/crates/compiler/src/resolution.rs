@@ -228,6 +228,7 @@ impl Resolution {
             if crate::compose::linked_exile::pair(typed).is_some_and(|(_, leave)| leave == index) {
                 closed.extend(crate::compose::linked_exile::RETURN_OPERANDS.map(str::to_owned));
             }
+            closed.extend(crate::compose::linked_exile::read_operands(typed, index));
             if let Some(path) = operands.iter().find(|p| {
                 !resolved.contains(p.as_str())
                     && !whole_operand.is_some_and(|r| p.starts_with(r))

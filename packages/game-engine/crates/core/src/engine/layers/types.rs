@@ -793,6 +793,7 @@ mod tests {
             power: None,
             toughness: None,
             loyalty: None,
+            mana_cost_x: 0,
             front_face_mana_value: None,
         };
         let mountain = Change::Subtypes {

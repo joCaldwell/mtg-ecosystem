@@ -34,7 +34,7 @@ impl RulesTxn {
         grantor: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
         match_condition: Option<ConditionEvidence>,
-        arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
+        arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding, u32),
     ) -> Result<TriggerId, String> {
         enqueue_trigger(
             self,
@@ -208,7 +208,7 @@ fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
     match trigger.ability {
         EffectiveTriggerAbility::Intrinsic { index } => Some(TriggerUse {
             source: trigger.source?,
-            face: trigger.source_face,
+            key: trigger.source_key?,
             ability: index,
         }),
         _ => None,
@@ -249,8 +249,7 @@ fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
     }
     if txn.state.rules.trigger_uses.iter().any(|key| {
         txn.effective_trigger(
-            key.source,
-            key.face,
+            Some(key.key),
             EffectiveTriggerAbility::Intrinsic { index: key.ability },
         )
         .map_or(true, |ability| !ability.condition.once_each_turn())
@@ -275,7 +274,12 @@ fn enqueue_trigger(
     grantor: Option<ObjectBefore>,
     death_controller: Option<PlayerId>,
     match_condition: Option<ConditionEvidence>,
-    (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
+    (occurrence, witness, binding, repeat): (
+        TriggerOccurrenceId,
+        TriggerEventWitness,
+        EventBinding,
+        u32,
+    ),
 ) -> Result<TriggerId, String> {
     // CR 113.7a, 113.10a: exactly a granted trigger records its grantor.
     if ability.granted().map(|grant| grant.grantor) != grantor.as_ref().map(|facts| facts.object) {
@@ -313,12 +317,13 @@ fn enqueue_trigger(
     let id = TriggerId(txn.state.rules.next_trigger_id);
     txn.rules_mut().next_trigger_id += 1;
     let source = source_facts.as_ref().map(|fact| fact.object);
-    let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
-        face_after(fact.object.face, fact.transforms)
-    });
+    let source_key = match &source_facts {
+        Some(fact) => txn.fact_key(fact)?,
+        None => None,
+    };
     let order_reads = order_reads::OrderReads::capture(
         txn,
-        (ability, source, source_face),
+        (ability, source, source_key),
         (&occurrence, &witness, &binding),
     )?;
     let source_handles = source
@@ -353,7 +358,7 @@ fn enqueue_trigger(
     }
     txn.rules_mut().pending_triggers.push(PendingTrigger {
         grantor,
-        source_face,
+        source_key,
         death_controller,
         match_condition,
         id,
@@ -366,6 +371,7 @@ fn enqueue_trigger(
         witness: witness.clone(),
         binding,
         order_reads,
+        repeat,
     });
     txn.record_event(Event::TriggerCollected {
         trigger_id: id,
@@ -584,11 +590,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     EffectiveTriggerAbility::Intrinsic { .. }
                     | EffectiveTriggerAbility::Granted { .. }
                     | EffectiveTriggerAbility::Effect { .. } => {
-                        let ability = txn.effective_trigger(
-                            trigger.source_id()?,
-                            trigger.source_face,
-                            trigger.ability,
-                        )?;
+                        let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
                         !ability.program.targets.is_empty() || ability.modal.is_some()
                     }
                     EffectiveTriggerAbility::Followup { creator } => {
@@ -638,7 +640,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     announced_entity_targets: vec![],
                     stack_targets: vec![],
                     announced_stack_targets: vec![],
-                    source_face: trigger.source_face,
+                    source_key: trigger.source_key,
                     source_transforms,
                     kind: StackKind::Triggered {
                         match_condition: trigger.match_condition,
@@ -649,6 +651,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         event: trigger.event,
                         witness: trigger.witness,
                         binding: trigger.binding,
+                        repeat: trigger.repeat,
                     },
                     player_targets: vec![],
                     id: stack_id,

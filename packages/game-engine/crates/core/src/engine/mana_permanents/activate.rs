@@ -628,7 +628,11 @@ fn permanent_mana_request(
             txn.activation_mana_use(a.source, None)?,
         ),
         ManaStage::Color => {
-            let candidates = match txn.active_mana_production(a.player, &a.ability.production)? {
+            let candidates = match txn.active_mana_production(
+                a.player,
+                Some(a.source),
+                &a.ability.production,
+            )? {
                 ManaProduction::Bundles { options } => options
                     .iter()
                     .cloned()
@@ -782,9 +786,10 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                 let production = ManaProduction::Fixed {
                     symbols: symbols.clone(),
                 };
-                let units = txn.mana_production_units(a.player, &production, None, |_| {
-                    Err("mana bundle cannot read a count".into())
-                })?;
+                let units =
+                    txn.mana_production_units(a.player, Some(a.source), &production, None, |_| {
+                        Err("mana bundle cannot read a count".into())
+                    })?;
                 txn.produce_mana_units(a, units)?;
             }
             _ => return Err("invalid mana production choice".into()),
@@ -939,7 +944,8 @@ fn settle_mana_ability(
             .ability
             .restriction
             .and(a.printed_index())
-            .map(|index| rules_txn.mana_use_key(a.source, index)),
+            .map(|index| rules_txn.mana_use_key(a.source, index))
+            .transpose()?,
         previously_used: a
             .printed_index()
             .is_some_and(|index| rules_txn.mana_ability_index_used(a.source, index)),
@@ -1089,7 +1095,7 @@ fn settle_mana_ability(
         rules_txn.rules_mut().mana_ability_uses.insert(k);
     }
     a.paid = Some(Box::new(receipt));
-    match rules_txn.active_mana_production(a.player, &a.ability.production)? {
+    match rules_txn.active_mana_production(a.player, Some(a.source), &a.ability.production)? {
         ManaProduction::Fixed { .. } | ManaProduction::Repeated { .. } => {
             rules_txn.resolve_mana_ability(a, None, &journal.actuals)
         }

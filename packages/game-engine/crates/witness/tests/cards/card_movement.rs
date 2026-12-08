@@ -10,11 +10,14 @@ macro_rules! record {
 }
 
 const BURGLAR_RAT: &str = record!("2f807301-37df-4724-871a-08e3512b07b3");
+const CALAMITYS_WAKE: &str = record!("a6436330-f35a-4d31-9230-03e0c62f9e7e");
 const CAREFUL_STUDY: &str = record!("32e9aa23-fc0a-4b82-82f9-1659c304428c");
 const ETERNAL_WITNESS: &str = record!("30b24e8e-3b0e-4d8e-90f3-f66eb7c1858c");
+const FLOOD_OF_RECOLLECTION: &str = record!("02393093-e970-40a0-848b-9cd758450cbb");
 const GORGING_VULTURE: &str = record!("67330f45-d08c-4fe2-8ae3-8d18939c512a");
 const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
+const TREASURED_FIND: &str = record!("e99d6c5c-b029-4cd1-bd7a-6f8ea91eb4a7");
 
 fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -392,6 +395,82 @@ fn eternal_witness_announces_one_target_then_offers_the_return() {
         } else {
             assert_eq!(current, target);
             assert_eq!(g.zone(current), Some(graveyard));
+        }
+    }
+}
+
+/// CR 608.2n: "Exile [this spell]" as a spell's last instruction puts the
+/// resolving spell in exile instead of its owner's graveyard. A spell whose
+/// only target became illegal does not resolve, so it goes to the graveyard
+/// (CR 608.2b): Calamity's Wake, cast in response, exiles Treasured Find's
+/// target.
+#[test]
+fn a_resolving_spell_exiles_itself_as_its_last_instruction() {
+    const FIND: u32 = 0;
+    const WAKE: u32 = 3;
+    const FLOOD: u32 = 6;
+    const BOLT: u32 = 9;
+    const BEARS: u32 = 10;
+    let you = PlayerId(0);
+    let hand = Zone::Hand { owner: you };
+    let graveyard = Zone::Graveyard { owner: you };
+    let prepared = board(&[TREASURED_FIND, CALAMITYS_WAKE, FLOOD_OF_RECOLLECTION])
+        .permanent_or_hand("Treasured Find", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Calamity's Wake", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Flood of Recollection", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .card("Lightning Bolt", 0, 0, graveyard)
+        .card(
+            "Grizzly Bears",
+            1,
+            1,
+            Zone::Graveyard { owner: PlayerId(1) },
+        )
+        .empty_libraries()
+        .prepare();
+    // Each cast: (card, target, lands); then the zones once the stack is empty.
+    type Cast = (u32, Option<u32>, &'static [u32]);
+    type Row<'a> = (&'a [Cast], &'a [(u32, Zone)]);
+    let rows: [Row<'_>; 4] = [
+        (
+            &[(FIND, Some(BOLT), &[1, 2])],
+            &[(FIND, Zone::Exile), (BOLT, hand)],
+        ),
+        (
+            &[(FLOOD, Some(BOLT), &[7, 8])],
+            &[(FLOOD, Zone::Exile), (BOLT, hand)],
+        ),
+        (
+            &[(WAKE, None, &[4, 5])],
+            &[
+                (WAKE, Zone::Exile),
+                (BOLT, Zone::Exile),
+                (BEARS, Zone::Exile),
+            ],
+        ),
+        (
+            &[(FIND, Some(BOLT), &[1, 2]), (WAKE, None, &[4, 5])],
+            &[(WAKE, Zone::Exile), (BOLT, Zone::Exile), (FIND, graveyard)],
+        ),
+    ];
+    for (casts, zones) in rows {
+        let mut g = Game::new(prepared.clone());
+        for &(card, target, lands) in casts {
+            Driver::cast(&mut g, CardId(card));
+            if let Some(target) = target {
+                let target = Driver::object(&g, target);
+                Driver::pick_object(&mut g, target);
+            }
+            Driver::pay(&mut g, lands);
+        }
+        settle(&mut g);
+        for &(card, zone) in zones {
+            assert_eq!(g.zone(Driver::object(&g, card)), Some(zone), "card {card}");
         }
     }
 }

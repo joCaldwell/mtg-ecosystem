@@ -36,8 +36,10 @@ fn base_view() -> PermittedView {
         },
         targets: vec![target],
         changes: vec![ResolvedChange::PowerToughness {
-            power: 1.into(),
-            toughness: 1.into(),
+            deltas: vec![VisiblePtDelta {
+                power: 1.into(),
+                toughness: 1.into(),
+            }],
         }],
         duration: VisibleDuration::EndOfTurn { turn: 1 },
     });
@@ -186,7 +188,12 @@ fn memoized_complete_views_preserve_every_field_through_fork_mutation_and_old_re
         ("turn_owner", serde_json::json!(3)),
         (
             "turn",
-            serde_json::json!({"number":999,"step":"cleanup","lands_played":1}),
+            serde_json::json!({
+                "number": 999,
+                "step": "cleanup",
+                "lands_played": 1,
+                "schedule": {"begun": [{"phase": "beginning", "added": false}], "to_come": ["combat"]},
+            }),
         ),
         ("live_turn_order", serde_json::json!([])),
         ("commanders", serde_json::json!([])),

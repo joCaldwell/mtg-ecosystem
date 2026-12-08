@@ -12,7 +12,6 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     layout: FaceLayout::Single,
     back_face: None,
     source_labels: None,
-    x_mana_cost: false,
     flashback: None,
     graveyard_costs: vec![],
     alternative_cost: None,
@@ -45,6 +44,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
         power: Some(Quantity::from(2)),
         toughness: Some(Quantity::from(2)),
         loyalty: None,
+        mana_cost_x: 0,
         front_face_mana_value: None,
     },
     intrinsic_zone: None,
@@ -183,7 +183,7 @@ fn face_up_cost(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> Result<Ma
         return Err("turning face up needs a face-down permanent you control".into());
     }
     Ok(txn
-        .face_definition(object.card, CardFace::Front)?
+        .physical_definition(object.card)?
         .face_down
         .as_ref()
         .ok_or("a face-down permanent without a morph cost cannot turn face up")?

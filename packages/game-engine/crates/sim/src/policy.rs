@@ -283,6 +283,61 @@ impl PolicyMemory {
         answer
     }
 }
+/// CR 508.1c-d: declare attackers slot by slot, required slots (a minimum
+/// or a `Filled` listing) first, keeping every prefix completable to an
+/// answer the joint rules admit. A wanted or required slot takes the first
+/// defender `keep` accepts; a required slot that can't stay empty takes the
+/// first completable defender even if `keep` refused it.
+pub(crate) fn plan_attacks(
+    slots: &[mtg_core::Slot],
+    rules: &[JointRule],
+    wants: impl Fn(usize) -> bool,
+    defenders: impl Fn(usize) -> Vec<u32>,
+    mut keep: impl FnMut(&[Vec<u32>]) -> bool,
+) -> Vec<Vec<u32>> {
+    let required = |n: usize| {
+        slots[n].min > 0
+            || rules.iter().any(
+                |r| matches!(r, JointRule::Filled { slots, .. } if slots.contains(&(n as u32))),
+            )
+    };
+    let mut picks = vec![vec![]; slots.len()];
+    // A decided slot is closed to the completion search.
+    let mut open = slots.to_vec();
+    let mut order: Vec<_> = (0..slots.len()).collect();
+    order.sort_by_key(|n| !required(*n));
+    for n in order {
+        let (min, max) = (open[n].min, open[n].max);
+        let mut fallback = None;
+        if required(n) || wants(n) {
+            for defender in defenders(n) {
+                if !mtg_core::pick_permits(rules, &open[n], &picks, n, defender) {
+                    continue;
+                }
+                picks[n] = vec![defender];
+                (open[n].min, open[n].max) = (1, 1);
+                if mtg_core::pick_feasible(&open, rules, &mut picks, 0) {
+                    fallback.get_or_insert(defender);
+                    if keep(&picks) {
+                        break;
+                    }
+                }
+                picks[n].clear();
+                (open[n].min, open[n].max) = (min, max);
+            }
+        }
+        if picks[n].is_empty() {
+            (open[n].min, open[n].max) = (0, 0);
+            if !mtg_core::pick_feasible(&open, rules, &mut picks, 0)
+                && let Some(defender) = fallback
+            {
+                picks[n] = vec![defender];
+                (open[n].min, open[n].max) = (1, 1);
+            }
+        }
+    }
+    picks
+}
 pub(crate) fn payment_source(d: &Decision<Viewer>, object: ObjectHandle) -> Result<Answer, String> {
     let source = d
         .index(&Candidate::Action {
@@ -500,7 +555,7 @@ impl Strategy<'_> {
                     v.objects
                         .iter()
                         .find(|o| &o.handle == object)
-                        .and_then(|o| definition(self.catalog, &o.oracle_id).ok())
+                        .and_then(|o| definition(self.catalog, o.values_oracle_id()).ok())
                         .is_some_and(|definition| {
                             definition.static_abilities.iter().any(|a| {
                                 matches!(
@@ -805,20 +860,17 @@ impl Strategy<'_> {
                 }
                 Answer::Pick { picks }
             }
-            (Reason::Attackers, Shape::Pick { slots, .. }) => {
+            (Reason::Attackers, Shape::Pick { slots, rules }) => {
                 // CR 508.1h: after a taxed declaration this turn was not
                 // paid (and the game returned to the declaration), declare
                 // only attacks that cost nothing.
                 let retry = self.memory.taxed_declaration == Some(v.turn.number);
-                let mut picks = vec![vec![]; slots.len()];
                 let mut plan = None;
-                // Required attackers first, so a taxed plan never taps one.
-                let mut order: Vec<_> = (0..slots.len()).collect();
-                order.sort_by_key(|n| slots[*n].min == 0);
-                for n in order {
-                    let slot = &slots[n];
-                    let subject = object(slot.subject.ok_or("missing attacker")?)?;
-                    let attack = self.policy == Policy::Develop
+                let wants = |n: usize| {
+                    let Some(subject) = slots[n].subject.and_then(|i| object(i).ok()) else {
+                        return false;
+                    };
+                    self.policy == Policy::Develop
                         && v.objects.iter().any(|o| {
                             o.handle == subject
                                 && !self.reserve_reactive_tap(o)
@@ -826,58 +878,55 @@ impl Strategy<'_> {
                                     .as_ref()
                                     .and_then(|c| c.power.as_ref())
                                     .is_some_and(|p| p > &Quantity::zero())
-                        });
-                    // CR 508.1d: a required attacker with a legal defender attacks.
-                    if !attack && slot.min == 0 {
-                        continue;
-                    }
-                    let mut defenders = slot.allowed.clone();
+                        })
+                };
+                let defenders = |n: usize| {
+                    let mut defenders = slots[n].allowed.clone();
                     defenders.sort_by_key(|i| match &d.candidates[*i as usize] {
                         Candidate::Object { .. } => 0,
                         Candidate::Player { player } => 1 + (player.0 + 4 - v.viewer.0) % 4,
                         _ => u8::MAX,
                     });
-                    for defender in defenders {
-                        picks[n] = vec![defender];
-                        let Some(game) = game else { break };
-                        // CR 508.1h: the engine quotes the declaration's total
-                        // cost to attack. Keep the attack when the total is
-                        // free, or when a plan that taps no chosen attacker
-                        // pays it (and this turn's earlier one was not unpaid).
-                        let answer = Answer::Pick {
-                            picks: picks.clone(),
-                        };
-                        let Ok(cost) = game.quote_attack_cost(v.viewer, &answer) else {
-                            picks[n].clear();
-                            continue;
-                        };
-                        if cost.generic == Quantity::zero() && cost.colored.is_empty() {
-                            plan = None;
-                            break;
-                        }
-                        let attackers = picks
-                            .iter()
-                            .zip(slots)
-                            .filter(|(pick, _)| !pick.is_empty())
-                            .filter_map(|(_, slot)| object(slot.subject?).ok())
-                            .collect::<Vec<_>>();
-                        let reserved = attackers.iter().collect::<Vec<_>>();
-                        if !retry
-                            && let Some(paid) = mana_policy::plan_with_reservations(
-                                self.catalog,
-                                v,
-                                &cost,
-                                None,
-                                &[],
-                                &reserved,
-                            )
-                        {
-                            plan = Some((cost, paid));
-                            break;
-                        }
-                        picks[n].clear();
+                    defenders
+                };
+                let picks = plan_attacks(slots, rules, wants, defenders, |picks| {
+                    let Some(game) = game else { return true };
+                    // CR 508.1h: the engine quotes the declaration's total
+                    // cost to attack. Keep the attack when the total is
+                    // free, or when a plan that taps no chosen attacker
+                    // pays it (and this turn's earlier one was not unpaid).
+                    let answer = Answer::Pick {
+                        picks: picks.to_vec(),
+                    };
+                    let Ok(cost) = game.quote_attack_cost(v.viewer, &answer) else {
+                        return false;
+                    };
+                    if cost.generic == Quantity::zero() && cost.colored.is_empty() {
+                        plan = None;
+                        return true;
                     }
-                }
+                    let attackers = picks
+                        .iter()
+                        .zip(slots)
+                        .filter(|(pick, _)| !pick.is_empty())
+                        .filter_map(|(_, slot)| object(slot.subject?).ok())
+                        .collect::<Vec<_>>();
+                    let reserved = attackers.iter().collect::<Vec<_>>();
+                    if !retry
+                        && let Some(paid) = mana_policy::plan_with_reservations(
+                            self.catalog,
+                            v,
+                            &cost,
+                            None,
+                            &[],
+                            &reserved,
+                        )
+                    {
+                        plan = Some((cost, paid));
+                        return true;
+                    }
+                    false
+                });
                 if let Some((cost, plan)) = plan {
                     self.memory.taxed_declaration = Some(v.turn.number);
                     self.memory.mana_plan = plan;
@@ -926,16 +975,29 @@ impl Strategy<'_> {
                         }
                     }
                 }
+                // CR 509.1b: a block limit caps the creatures that block;
+                // this policy blocks with each creature at most once.
+                let cap = rules
+                    .iter()
+                    .filter_map(|r| match r {
+                        JointRule::Filled { max, .. } => Some(*max as usize),
+                        _ => None,
+                    })
+                    .min()
+                    .unwrap_or(usize::MAX);
                 let mut blocks = vec![];
                 let mut blocked = Vec::new();
                 if self.policy == Policy::Develop {
                     for (blocker_handle, attackers) in &legal_attackers {
+                        if blocks.len() >= cap {
+                            break;
+                        }
                         let blocker = v
                             .objects
                             .iter()
                             .find(|o| &o.handle == blocker_handle)
                             .ok_or("missing public blocker")?;
-                        let bd = definition(self.catalog, &blocker.oracle_id).ok();
+                        let bd = definition(self.catalog, blocker.values_oracle_id()).ok();
                         let bd_keywords = blocker.keywords.as_slice();
                         let toughness = blocker
                             .characteristics
@@ -954,7 +1016,7 @@ impl Strategy<'_> {
                                 .iter()
                                 .find(|o| &o.handle == attacker)
                                 .ok_or("missing public attacker")?;
-                            let ad = definition(self.catalog, &a.oracle_id).ok();
+                            let ad = definition(self.catalog, a.values_oracle_id()).ok();
                             let ad_keywords = a.keywords.as_slice();
                             let power = a
                                 .characteristics
@@ -989,7 +1051,7 @@ impl Strategy<'_> {
                         continue;
                     }
                     let mut added = vec![];
-                    while n + added.len() < *least {
+                    while n + added.len() < *least && blocks.len() + added.len() < cap {
                         let Some((blocker_handle, _)) =
                             legal_attackers.iter().find(|(blocker, allowed)| {
                                 allowed.contains(attacker)
@@ -1144,9 +1206,11 @@ impl Strategy<'_> {
                     .map(|s| s.allowed.iter().take(1).copied().collect())
                     .collect(),
             },
-            (Reason::LegendRule { .. }, Shape::Pick { slots, .. }) => Answer::Pick {
-                picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
-            },
+            (Reason::LegendRule { .. } | Reason::UntapStep { .. }, Shape::Pick { slots, .. }) => {
+                Answer::Pick {
+                    picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
+                }
+            }
             // CR 303.4f: enchant the first offered host.
             (Reason::EntryAttachment | Reason::ResolveObjectChoice, Shape::Pick { slots, .. }) => {
                 Answer::Pick {

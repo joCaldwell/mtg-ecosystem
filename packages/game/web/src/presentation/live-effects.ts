@@ -80,6 +80,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'regeneration_shield': return mark('shield', 'accent');
     case 'prevent_damage': return mark('shield', 'good');
     case 'activation_prohibition': return mark('lock', 'bad');
+    case 'untap_skip': return mark('lock', 'bad');
     case 'move_replacement': return mark('shift', 'accent');
     case 'additional_land_plays': return mark('plus', 'good');
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
@@ -108,9 +109,14 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
 function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
   switch (change.change) {
     case 'power_toughness': {
-      const p = Number(change.power), t = Number(change.toughness);
-      if (!Number.isFinite(p) || !Number.isFinite(t)) return 'other';
-      return p >= 0 && t >= 0 && p + t > 0 ? 'up' : p <= 0 && t <= 0 && p + t < 0 ? 'down' : 'other';
+      // One delta per target (CR 613.4c); a plain direction when they all agree.
+      const ways = new Set(change.deltas.map((delta) => {
+        const p = Number(delta.power), t = Number(delta.toughness);
+        if (!Number.isFinite(p) || !Number.isFinite(t)) return 'other';
+        return p >= 0 && t >= 0 && p + t > 0 ? 'up' : p <= 0 && t <= 0 && p + t < 0 ? 'down' : 'other';
+      }));
+      const [only] = ways;
+      return ways.size === 1 && only ? only : 'other';
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'remove_all_abilities': return 'down';
@@ -140,6 +146,8 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'activation_prohibition':
       return { text: effect.abilities === 'all' ? 'Activated abilities can’t be activated' : 'Non-mana activated abilities can’t be activated',
         ...one(effect.target) };
+    case 'untap_skip':
+      return { text: `Doesn’t untap during its controller’s ${effect.next ? 'next ' : ''}untap step`, ...one(effect.target) };
     case 'move_replacement': {
       const text = moveReplacement(effect, source);
       return { text: text ?? fallback('Replacement', source), ...one(effect.target) };
@@ -154,7 +162,7 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'continuous': {
       const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
       // Verbs agree with how many objects the effect still applies to.
-      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1));
+      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1, effect.targets));
       const text = parts.length > 0 && parts.every((part): part is string => part !== null)
         ? capital(parts.join(', ')) : fallback('Effect', source);
       return { text, cards, affects: cards.length === 1 ? names.object(cards[0]!) : cards.length ? `${cards.length} permanents` : null };
@@ -233,6 +241,8 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
       return at('while', `While ${said ?? 'a condition holds'}`);
     }
     case 'indefinite':
+      // CR 502.3: a `next` untap skip is spent by that step.
+      if (effect.effect === 'untap_skip' && effect.next) return at('until', 'Through its controller’s next untap step');
       return at('ongoing', 'Ongoing');
     default: {
       const unknown: never = d;
@@ -256,7 +266,7 @@ function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']
  * affected set, not necessarily what was announced, so it names none. */
 function recipientOf(effect: VisibleEffect): Target | null {
   switch (effect.effect) {
-    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': return effect.target;
+    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': case 'untap_skip': return effect.target;
     case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
     default: return null;
   }
@@ -360,7 +370,6 @@ export function requirement(rule: Requirement, plural: boolean): string {
     case 'cant_block': return 'can’t block';
     case 'cant_attack_or_block': return 'can’t attack or block';
     case 'cant_be_blocked': return 'can’t be blocked';
-    case 'can_block_only_flying': return 'can block only creatures with flying';
     case 'attack_each_combat': return plural ? 'attack each combat if able' : 'attacks each combat if able';
     case 'assign_combat_damage_with_toughness': return plural
       ? 'assign combat damage equal to their toughness rather than their power'
@@ -372,10 +381,18 @@ export function requirement(rule: Requirement, plural: boolean): string {
 }
 
 /** CR 613.1: one layer change, or null when it cannot be said exactly. */
-export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false): string | null {
+export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false, targets: readonly Target[] = []): string | null {
   const verb = (one: string, many: string) => plural ? many : one;
   switch (change.change) {
-    case 'power_toughness': return `${signed(change.power)}/${signed(change.toughness)}`;
+    case 'power_toughness': {
+      // One delta per target, in order (CR 613.4c): the shared delta, or each
+      // shown permanent with its own ("double its power", CR 701.10b).
+      const pairs = change.deltas.map((delta) => `${signed(delta.power)}/${signed(delta.toughness)}`);
+      const [first] = pairs;
+      if (first !== undefined && pairs.every((pair) => pair === first)) return first;
+      const shown = targets.flatMap((target, i) => target.current && pairs[i] ? [`${names.object(target.current)} ${pairs[i]}`] : []);
+      return shown.length ? shown.join(', ') : null;
+    }
     case 'set_power_toughness': {
       const p = change.power, t = change.toughness;
       return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;

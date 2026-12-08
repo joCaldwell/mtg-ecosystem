@@ -273,6 +273,8 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub faces: Option<VisibleFaces>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 607.2a: the permanent whose linked ability exiled this face-up
+    /// card. Face-down and unidentified rows never carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_by: Option<H>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -333,6 +335,15 @@ pub struct VisibleObject<H = ObjectHandle> {
     /// face-down spell (CR 708.2) and an object whose identity this viewer is
     /// not shown.
     pub oracle_id: String,
+    /// CR 707.2, 707.3: for a copy, token or not, the Oracle ID of the
+    /// printed card whose copiable values it has, so the table can draw that
+    /// card (with `faces` for a two-faced token, CR 707.8a, or the face
+    /// `names` names). Display only (CR 203.1). Absent for an object that is
+    /// no copy, a token made from a recipe, a copy of a face-down object and
+    /// any later copy of that copy (CR 708.2), and an object whose identity
+    /// this viewer is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_oracle_id: Option<String>,
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
@@ -340,6 +351,12 @@ pub struct VisibleObject<H = ObjectHandle> {
 }
 
 impl<H> VisibleObject<H> {
+    /// The printed card whose values this object has: `copied_oracle_id`
+    /// for a copy, else `oracle_id`.
+    pub fn values_oracle_id(&self) -> &str {
+        self.copied_oracle_id.as_deref().unwrap_or(&self.oracle_id)
+    }
+
     pub fn map_handles<T>(self, mut convert: impl FnMut(H) -> T) -> VisibleObject<T> {
         VisibleObject {
             faces: self.faces,
@@ -371,6 +388,7 @@ impl<H> VisibleObject<H> {
             attack_ready: self.attack_ready,
             handle: convert(self.handle),
             oracle_id: self.oracle_id,
+            copied_oracle_id: self.copied_oracle_id,
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
@@ -630,7 +648,7 @@ pub struct Observation {
 fn quantity_is_zero(value: &Quantity) -> bool {
     *value == Quantity::zero()
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Beginning,
@@ -639,7 +657,86 @@ pub enum Phase {
     PostcombatMain,
     Ending,
 }
-// Steps in their chronological order within one supported turn.
+impl Phase {
+    const PRINTED: [Self; 5] = [
+        Self::Beginning,
+        Self::PrecombatMain,
+        Self::Combat,
+        Self::PostcombatMain,
+        Self::Ending,
+    ];
+    /// CR 501-505, 511-512: the step or main phase that begins this phase.
+    pub fn first_step(self) -> TurnStep {
+        match self {
+            Self::Beginning => TurnStep::Untap,
+            Self::PrecombatMain => TurnStep::PrecombatMain,
+            Self::Combat => TurnStep::BeginningCombat,
+            Self::PostcombatMain => TurnStep::PostcombatMain,
+            Self::Ending => TurnStep::End,
+        }
+    }
+    /// CR 500.1: the printed phase after this one; the ending phase is
+    /// followed by the next turn's beginning phase.
+    pub fn printed_successor(self) -> Self {
+        let index = Self::PRINTED.iter().position(|phase| *phase == self);
+        Self::PRINTED[index.map_or(0, |index| (index + 1) % Self::PRINTED.len())]
+    }
+}
+/// CR 500.8: a phase of the current turn; `added` when an effect created it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TurnPhase {
+    pub phase: Phase,
+    pub added: bool,
+}
+/// CR 500.1, 500.8: the phases of the current turn that have begun, the
+/// current one last, and the added phases still to come, the next first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseSchedule {
+    pub begun: Vec<TurnPhase>,
+    pub to_come: Vec<Phase>,
+}
+impl PhaseSchedule {
+    /// The printed phases of a turn through the one that holds `step`.
+    pub fn printed_through(step: TurnStep) -> Self {
+        let last = step.phase();
+        let count = Phase::PRINTED
+            .iter()
+            .position(|phase| *phase == last)
+            .unwrap_or(0)
+            + 1;
+        Self {
+            begun: Phase::PRINTED[..count]
+                .iter()
+                .map(|phase| TurnPhase {
+                    phase: *phase,
+                    added: false,
+                })
+                .collect(),
+            to_come: vec![],
+        }
+    }
+    /// The index of the current phase in `begun`.
+    pub fn current(&self) -> usize {
+        self.begun.len().saturating_sub(1)
+    }
+    /// CR 505.1b: how many main phases of this turn have begun.
+    pub fn main_phases(&self) -> usize {
+        self.begun
+            .iter()
+            .filter(|entry| matches!(entry.phase, Phase::PrecombatMain | Phase::PostcombatMain))
+            .count()
+    }
+    /// How many combat phases of this turn have begun.
+    pub fn combats(&self) -> usize {
+        self.begun
+            .iter()
+            .filter(|entry| entry.phase == Phase::Combat)
+            .count()
+    }
+}
+// Steps in their chronological order within one phase.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -698,6 +795,22 @@ pub struct TurnState {
     pub number: u64,
     pub step: TurnStep,
     pub lands_played: u32,
+    pub schedule: PhaseSchedule,
+}
+impl TurnState {
+    /// A turn at `step` that has had only its printed phases.
+    pub fn new(number: u64, step: TurnStep) -> Self {
+        Self {
+            number,
+            step,
+            lands_played: 0,
+            schedule: PhaseSchedule::printed_through(step),
+        }
+    }
+    /// Step beginnings in strict game order: turn, phase of the turn, step.
+    pub fn position(&self) -> (u64, usize, TurnStep) {
+        (self.number, self.schedule.current(), self.step)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -946,14 +1059,6 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "mtg_contracts::PredefinedToken")]
     pub mana_template: Option<mtg_contracts::PredefinedToken>,
-    /// CR 707.2, 707.3: for a copy, the Oracle ID of the printed card whose
-    /// copiable values it has, fixed as the copy was made, so the table can
-    /// draw that card with the object's `faces` (CR 707.8a). Display only
-    /// (CR 203.1). Absent for a token made from a recipe, for a copy of a
-    /// face-down object and any later copy of that copy (CR 708.2), and for
-    /// an object whose identity this viewer is not shown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copied_oracle_id: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]

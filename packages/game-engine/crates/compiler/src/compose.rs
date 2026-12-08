@@ -625,8 +625,8 @@ fn activation_header(
     printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
-    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
-        Some((cost, zone)) => (cost, zone, vec![], false),
+    let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::exile_source(costs)? {
+        Some((cost, zone)) => (cost, zone, vec![], 0),
         None => {
             let (cost, hybrid, x) = costs::announced_terms(costs)?;
             (cost, FunctioningZone::Battlefield, hybrid, x)
@@ -634,7 +634,7 @@ fn activation_header(
     };
     Ok(ActivatedAbility {
         keyword: None,
-        x_mana_cost,
+        x_mana,
         hybrid_mana,
         modal: None,
         cost_changes: vec![],
@@ -1183,6 +1183,10 @@ fn compose_face(
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
             let label = source_block(block)?;
+            // CR 607.2a: a block that reads the face's linked exile, and the
+            // one block whose exile it reads.
+            let _reading = linked_exile::reading(linked_exile::reader(&typed_blocks, block)?);
+            let producer = linked_exile::producer(&typed_blocks, block);
             let line = &result.lines[block].text;
             resolution.spans(block, line, &typed_blocks[block])?;
             let segments = resolution.segments(block)?;
@@ -1671,12 +1675,22 @@ fn compose_face(
                         let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| {
                             granted_keyword(grant, affects, label, &site)
                         };
+                        // CR 603.2d: the cause is a trigger event, lowered as one.
+                        let cause = |trigger: &ast::Trigger| match events::pattern(&card, trigger)?
+                        {
+                            (event, None) => Ok(event),
+                            (_, Some(_)) => Err(unsupported(
+                                "static",
+                                "static:additional-triggers:gated-cause",
+                            )),
+                        };
                         let abilities = lower_static(
                             effect,
                             &StaticSite {
                                 quoted: &quoted,
                                 keyword: &keyword,
                                 block: label,
+                                cause: &cause,
                             },
                         )?;
                         labels.statics.extend(abilities.iter().map(|_| label));
@@ -1852,7 +1866,7 @@ fn compose_face(
                     )?;
                     definition.activated.push(ActivatedAbility {
                         keyword: None,
-                        x_mana_cost: false,
+                        x_mana: 0,
                         hybrid_mana: vec![],
                         modal: None,
                         cost_changes: vec![],
@@ -2080,6 +2094,9 @@ fn compose_face(
                                 None,
                             ),
                         )?;
+                        if producer {
+                            linked_exile::mark_producer(&mut ability.program.instructions)?;
+                        }
                         labels.activated.push(label);
                         definition.activated.push(ability);
                     }
@@ -2278,6 +2295,9 @@ fn compose_face(
                     let mut ability = ability;
                     if exile_pair.is_some_and(|(enter, _)| enter == block) {
                         linked_exile::mark_exile(&mut ability)?;
+                    }
+                    if producer {
+                        linked_exile::mark_producer(&mut ability.program.instructions)?;
                     }
                     limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                     labels.triggered.push(label);

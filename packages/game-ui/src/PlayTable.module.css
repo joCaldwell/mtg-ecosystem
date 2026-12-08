@@ -291,9 +291,12 @@
   justify-self: center;
   min-inline-size: 0;
   max-inline-size: 100%;
-  /* Clear of the hand's fan, which rises 13px over the shelf's rim; a
-     pointed-at hand card stands over this margin, never under the prompt. */
+  /* Clear of the hand's fan, which rises 13px over the shelf's rim. A
+     pointed-at hand card that rises further passes under the prompt, which
+     stays above every table card so its text is always readable. */
   padding-block-end: .5rem;
+  position: relative;
+  z-index: 9;
 }
 
 /* Choosing an opening hand: the seven cards in the middle, the choice under them. */

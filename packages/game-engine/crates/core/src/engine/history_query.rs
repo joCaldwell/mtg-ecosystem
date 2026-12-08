@@ -44,6 +44,9 @@ pub struct HistoryAppearance {
     pub transforms: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 707.2: `ObjectBefore::copy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<CopiedValues>,
     pub characteristics: Characteristics,
 }
 
@@ -55,6 +58,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             controller: facts.controller,
             transforms: facts.transforms,
             face_down: facts.face_down,
+            copy: facts.copy,
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -172,7 +176,9 @@ pub(super) fn completion_owner(
 ) -> Result<(&Definition, CardFace), String> {
     while !face_down {
         let Some(token) = txn.state.rules.tokens.get(&source.card) else {
-            return Ok((txn.definition(source.card)?, source.face));
+            // CAP-73 1b: reads the spell's values (`CopiableView::Spell`),
+            // which a copy of a copied permanent spell keeps (CR 707.10).
+            return Ok((txn.physical_definition(source.card)?, source.face));
         };
         let tokens::TokenTemplate::SpellCopy {
             original,
@@ -230,6 +236,8 @@ pub struct HistoryCastFacts {
 pub struct SpendTriggerUnits {
     pub end: u32,
     pub source: ObjectId,
+    /// CR 113.7a: the values whose ability triggered.
+    pub key: copiable_identity::ValuesKey,
     pub ability: u32,
 }
 
@@ -492,9 +500,12 @@ fn validate_history_appearance(
         };
     };
     txn.validate_characteristic_identity(
-        object,
-        fact.transforms,
-        fact.face_down,
+        CopiableView::Fact {
+            source: object,
+            transforms: fact.transforms,
+            face_down: fact.face_down,
+            copy: fact.copy,
+        },
         fact.zone,
         &fact.characteristics,
     )
@@ -539,8 +550,7 @@ fn validate_completion(
             .zip(appearance.object)
             .ok_or_else(invalid)?;
         let (owner, face) = completion_owner(txn, previous, cast.spell.face_down)?;
-        let mut mana_value = cast.spell.characteristics.printed_mana_value();
-        mana_value.add(&spell.x);
+        let mana_value = cast.spell.characteristics.stack_mana_value(Some(&spell.x));
         if cast_turn != turn
             || previous.card != entrant.card
             || previous.incarnation.checked_add(1) != Some(entrant.incarnation)
@@ -633,7 +643,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         cast.spend_triggers.iter().all(|units| {
                             let valid = units.end > start
                                 && txn
-                                    .face_definition(units.source.card, units.source.face)
+                                    .face_definition(units.key)
                                     .ok()
                                     .and_then(|face| face.triggered.get(units.ability as usize))
                                     .is_some_and(|trigger| {
@@ -934,13 +944,18 @@ fn record_cast_history(
             end = end
                 .checked_add(entry.amount.to_u32().ok_or("mana-spent unit count limit")?)
                 .ok_or("mana-spent unit count limit")?;
+            let source = ObjectId {
+                card: CardId(origin.card),
+                incarnation: origin.incarnation,
+                face: origin.face,
+            };
+            let facts = txn.mana_producer_facts(source)?;
             spend_triggers.push(SpendTriggerUnits {
                 end,
-                source: ObjectId {
-                    card: CardId(origin.card),
-                    incarnation: origin.incarnation,
-                    face: origin.face,
-                },
+                source,
+                key: txn
+                    .fact_key(&facts)?
+                    .ok_or("mana-spent trigger from face-down values")?,
                 ability,
             });
         }
@@ -1227,7 +1242,7 @@ fn history_matches(
                 participant,
                 defender,
                 counterpart: None,
-                candidate: false,
+                candidate,
             },
             HistoryFact::Declared {
                 role: actual_role,
@@ -1236,7 +1251,12 @@ fn history_matches(
                 ..
             },
         ) => {
-            (*role == HistoryCombatRole::Either || role == actual_role)
+            // CR 400.7: a candidate is the declared incarnation itself.
+            (!candidate
+                || appearance.object.is_some()
+                    && appearance.object.map(same_incarnation)
+                        == context.candidate.map(same_incarnation))
+                && (*role == HistoryCombatRole::Either || role == actual_role)
                 && defender.is_none_or(|selector| {
                     attacked.is_some_and(|player| context.player_matches(selector, player))
                 })

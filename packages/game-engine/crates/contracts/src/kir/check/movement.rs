@@ -78,6 +78,7 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
         SetExpr::Targets { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
+        | SetExpr::LinkedExile {}
         | SetExpr::EventMembers { .. } => false,
     }
 }
@@ -128,6 +129,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
     match amount {
         Amount::Var { of }
         | Amount::StatOf { object: of, .. }
+        | Amount::SignedStatOf { object: of, .. }
         | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
         Amount::Count { set }

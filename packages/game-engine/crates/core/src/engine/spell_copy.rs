@@ -462,22 +462,17 @@ fn validate_frozen_announcement(
             .unwrap_or_else(|| txn.freeze_spell_announcement(live))?;
         return Ok(live.source == Some(cast.spell.object) && original == *announcement);
     }
-    let definition = txn.fact_definition(
-        cast.spell.object,
-        cast.spell.transforms,
-        cast.spell.face_down,
-    )?;
+    let definition = txn.fact_definition(&cast.spell)?;
     let program = state::spell_program(
         definition,
         announcement.mode_mask,
         announcement.costs.as_deref(),
     )?;
-    let mut mana_value = definition.characteristics.printed_mana_value();
-    if let Some(x) = &announcement.x {
-        mana_value.add(x);
-    }
+    let mana_value = definition
+        .characteristics
+        .stack_mana_value(announcement.x.as_ref());
     if mana_value != receipt.mana_value
-        || announcement.x.is_some() != definition.x_mana_cost
+        || announcement.x.is_some() != definition.announces_x()
         || announcement.mode_mask.is_some() != definition.modal_spell.is_some()
         || announcement.costs.as_deref().unwrap_or_default() != receipt.paid_costs
         || announcement.sacrificed.is_some() != program.printed_sacrifice().is_some()
@@ -627,11 +622,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             Copied::Spell {
                 original: cast.spell.object,
                 face_down: cast.spell.face_down,
-                definition: txn.fact_definition(
-                    cast.spell.object,
-                    cast.spell.transforms,
-                    cast.spell.face_down,
-                )?,
+                definition: txn.fact_definition(&cast.spell)?,
             },
             announcement,
         )
@@ -1246,7 +1237,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         stack_targets: vec![],
         announced_stack_targets: vec![],
         kind,
-        source_face: CardFace::Front,
+        source_key: None,
         source_transforms: 0,
         player_targets: vec![],
         id: StackId(0),
@@ -1276,7 +1267,7 @@ fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
         death_controller: original.death_controller,
         effect_source_handles: original.effect_source_handles.clone(),
         source_facts: original.source_facts.clone(),
-        source_face: original.source_face,
+        source_key: original.source_key,
         source_transforms: original.source_transforms,
         source: original.source,
         copy_of: Some(original.copy_of.unwrap_or(original.controller)),
@@ -1373,7 +1364,7 @@ mod tuple_tests {
             stack_targets: vec![],
             announced_stack_targets: vec![],
             kind: StackKind::Spell,
-            source_face: CardFace::Front,
+            source_key: None,
             source_transforms: 0,
             player_targets: vec![],
             targets: vec![],

@@ -123,6 +123,7 @@ macro_rules! frame_walk {
                 | Frame::CleanupClear
                 | Frame::Draw
                 | Frame::TurnDraw { .. }
+                | Frame::UntapStep { choice: _ }
                 | Frame::BattlefieldEntry { entry: _ }
                 | Frame::Priority
                 | Frame::Transition
@@ -220,6 +221,7 @@ macro_rules! frame_parent {
             | Self::CleanupClear
             | Self::Draw
             | Self::TurnDraw { .. }
+            | Self::UntapStep { .. }
             | Self::Priority
             | Self::Transition
             | Self::EnterStep
@@ -337,6 +339,7 @@ impl Frame {
             }
             | Frame::Draw
             | Frame::TurnDraw { .. }
+            | Frame::UntapStep { .. }
             | Frame::BattlefieldEntry { entry: _ }
             | Frame::LinkedReturn { group: _ }
             | Frame::Priority
@@ -442,6 +445,7 @@ fn release_detached(txn: &mut RulesTxn) {
     for cast in frozen_casts {
         txn.retire_frozen_cast(cast);
     }
+    txn.prune_linked_reads();
 }
 
 impl RulesTxn {

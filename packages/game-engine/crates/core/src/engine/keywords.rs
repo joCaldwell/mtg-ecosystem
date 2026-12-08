@@ -196,16 +196,14 @@ fn targeting_source<'a>(
 }
 fn can_block(txn: &RulesTxn, blocker: ObjectId, attacker: ObjectId) -> Result<bool, String> {
     let keywords = txn.current_keywords(attacker)?;
-    let attacker_flies = keywords.contains(&KeywordAbility::Flying);
     Ok(
         !txn.protected_from(attacker, txn.color_layer(blocker)?.as_ref())?
             && !txn.has_restriction(attacker, CreatureRestriction::CantBeBlocked)?
             && !txn.creature_restrictions(blocker)?.any(|restriction| {
                 restriction == CreatureRestriction::CantAttackOrBlock
                     || restriction == CreatureRestriction::CantBlock
-                    || (!attacker_flies && restriction == CreatureRestriction::CanBlockOnlyFlying)
             })
-            && (!attacker_flies
+            && (!keywords.contains(&KeywordAbility::Flying)
                 || txn.has_keyword(blocker, KeywordAbility::Flying)?
                 || txn.has_keyword(blocker, KeywordAbility::Reach)?)
             && !txn.landwalk_prevents_block(attacker, &keywords)

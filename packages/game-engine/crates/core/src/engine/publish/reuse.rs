@@ -58,6 +58,7 @@ impl Frame {
                     groups: _,
                     kept: _,
                 }
+                | Frame::UntapStep { choice: _ }
                 | Frame::ChooseModes { cast: _ }
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ }
@@ -177,7 +178,7 @@ impl Published {
             history,
             commanders,
             commander_returns,
-            linked_exile: _,
+            linked_exile,
             linked_returns: _,
             timestamps,
             // A queued concession and an accepted input suppress the decision
@@ -223,6 +224,7 @@ impl Published {
             && *combat_defenders == was.combat_defenders
             && *commanders == was.commanders
             && *commander_returns == was.commander_returns
+            && *linked_exile == was.linked_exile
             && *match_state == was.match_state
             && *mana_ability_uses == was.mana_ability_uses
             && *damage_choices == was.damage_choices

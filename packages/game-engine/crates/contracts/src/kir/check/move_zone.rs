@@ -39,13 +39,13 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerHand | Destination::OwnerLibraryTop | Destination::Exile,
             ) => Ok(Tiers::EXECUTES),
-            // CR 608.2n, 701.24c: the resolving spell shuffles itself into
-            // its owner's library as it leaves the stack.
+            // CR 608.2n, 701.24c: the resolving spell exiles itself or
+            // shuffles itself into its owner's library as it leaves the stack.
             (
                 SetExpr::One {
                     object: Ref::Source,
                 },
-                Destination::OwnerLibraryShuffled,
+                Destination::OwnerLibraryShuffled | Destination::Exile,
             ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
             // CR 401.1, 404.1, 701.24c: the announced player shuffles their
             // entire graveyard into their library, even if no card moves.
@@ -156,6 +156,14 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryBottomRandom,
             ) => Ok(Tiers::EXECUTES),
+            // CR 607.2a, 400.3: the cards linked to the source go to their
+            // owners' hands or onto the battlefield under its controller.
+            (SetExpr::LinkedExile {}, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
+            (SetExpr::LinkedExile {}, Destination::Battlefield { controller, .. })
+                if *controller == PlayerExpr::you(self.env.context) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 SetExpr::LiveResult {
                     zone: ResultZone::Exile,
@@ -318,6 +326,12 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 607.2a: an activated ability's exile is linked to its source;
+            // an until-leaves exile stays trigger-only (CR 610.3a-b).
+            (
+                Destination::ExileLinkedToSource,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
+            ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
             (
                 Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
@@ -396,6 +410,10 @@ pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<
         }
         SetExpr::Matching { .. } => {
             out.insert(Capability::BoardWipesV1);
+        }
+        // CR 607.2a: a linked ability moves the cards its pair exiled.
+        SetExpr::LinkedExile {} => {
+            out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::One { .. } => {
             if matches!(to, Destination::BattlefieldWithEffects { .. }) {
