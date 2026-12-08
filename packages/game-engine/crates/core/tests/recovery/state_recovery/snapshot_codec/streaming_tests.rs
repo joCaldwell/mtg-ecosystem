@@ -81,11 +81,17 @@ fn streamed_snapshot_restore_uses_same_identity_state_and_full_replay_checks() {
     // rather than pass because a streamed decoder verified its raw bytes.
     let mut unreachable = original.clone();
     let last = unreachable.state.knowledge.visibility[0]
-        .history
-        .last()
+        .last_view
+        .as_ref()
         .unwrap()
         .clone();
-    unreachable.state.knowledge.visibility[0].history.push(last);
+    unreachable.state.knowledge.visibility[0].history_len += 1;
+    unreachable.state.knowledge.visibility[0].history_digest =
+        mtg_core::testkit::next_history_digest(
+            &unreachable.state.knowledge.visibility[0].history_digest,
+            &last,
+        )
+        .unwrap();
     unreachable.state_sha256 = digest(&unreachable.state).unwrap();
     let raw = canonical(&unreachable).unwrap();
     assert!(

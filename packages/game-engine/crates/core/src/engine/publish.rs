@@ -132,13 +132,19 @@ fn assert_matches_complete_publication(
             incremental == complete,
             "incremental publication differs from the complete projection for viewer {v}\n\
                  incremental: {:?}\ncomplete: {:?}",
-            incremental.history.last(),
-            complete.history.last(),
+            incremental.last_view,
+            complete.last_view,
         );
         assert_eq!(
-            incremental.history.retention_charge(),
-            complete.history.retention_charge(),
-            "history retention charge differs from the complete projection for viewer {v}"
+            incremental
+                .last_view
+                .as_ref()
+                .map_or(0, |view| view.standalone_retention_charge()),
+            complete
+                .last_view
+                .as_ref()
+                .map_or(0, |view| view.standalone_retention_charge()),
+            "last view retention charge differs from the complete projection for viewer {v}"
         );
     }
 }
