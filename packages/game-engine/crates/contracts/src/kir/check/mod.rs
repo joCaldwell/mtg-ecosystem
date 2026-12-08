@@ -145,16 +145,18 @@ impl Default for DerivedRequirements {
 
 /// The single scope-and-type checker for kernel nodes.
 pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError> {
-    check_with_capture(node, env, false)
+    check_with_capture(node, env, None)
 }
 
+/// `nested` is `Some(capture)` for a delayed or reflexive program's body.
 fn check_with_capture(
     node: &Node,
     env: &Env<'_>,
-    capture: bool,
+    nested: Option<bool>,
 ) -> Result<DerivedRequirements, KirError> {
     let mut walk = Walk::new(env);
-    walk.capture = capture;
+    walk.capture = nested == Some(true);
+    walk.nested_trigger = nested.is_some();
     walk.node(node, false)?;
     if node.uses_continuation() {
         walk.out.capabilities.insert(Capability::KernelControlV1);
@@ -506,6 +508,9 @@ struct Walk<'a, 'e> {
     scan: bool,
     /// CR 603.7c: the enclosing delayed ability supplies a captured result.
     capture: bool,
+    /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
+    /// may keep no source facts.
+    nested_trigger: bool,
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
     event_reads: Option<EventReads>,
@@ -695,6 +700,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             env,
             scan: false,
             capture: false,
+            nested_trigger: false,
             event_subject: None,
             event_reads: None,
             bound: vec![],
@@ -722,6 +728,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             env,
             scan: true,
             capture: false,
+            nested_trigger: false,
             event_subject,
             event_reads: None,
             bound: vec![],
@@ -3555,7 +3562,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         };
         let mut used = BTreeSet::new();
         for child in children {
-            let admitted = check_with_capture(child, &env, capture)?;
+            let admitted = check_with_capture(child, &env, Some(capture))?;
             used.extend(admitted.target_slots);
             self.out.tiers = self.out.tiers.meet(admitted.tiers);
             self.out.capabilities.extend(admitted.capabilities);
@@ -3875,10 +3882,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 counter,
                 amount,
             } => match from {
+                // CR 113.6, 113.7: the source of an activated or triggered
+                // ability that functions on the battlefield.
                 Ref::Source
-                    if self.env.context == Context::Activated
+                    if self.env.context != Context::Spell
                         && self.env.source_zone == FunctioningZone::Battlefield
-                        && matches!(counter, CounterKind::Named { .. })
                         && counter.admitted()
                         && *amount > Quantity::zero() =>
                 {
@@ -4151,11 +4159,43 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 }
 
+impl Walk<'_, '_> {
+    /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own triggered
+    /// source's counters of one admitted kind. The executor reads the live
+    /// source, or the facts kept when it left or phased out from the
+    /// battlefield (`retain_source_lki`), so the read is never absent.
+    /// Only a top-level triggered ability functioning from the battlefield
+    /// keeps those facts; a delayed or reflexive program's are optional.
+    /// Unlike the trigger site ([`super::CondSite::Trigger`]), "any counter"
+    /// is refused: no admitted sum over kinds exists. This arm is the
+    /// resolving site's alone; choice bounds and costs still refuse it.
+    fn source_counters(&self, object: &Ref, counter: Option<&CounterKind>) -> Result<(), KirError> {
+        if !counter.is_some_and(CounterKind::admitted) {
+            return unaudited("condition:counter_kind");
+        }
+        if *object != Ref::Source {
+            return unaudited("condition:counter_object");
+        }
+        if self.env.context != Context::Triggered
+            || self.env.source_zone != FunctioningZone::Battlefield
+            || self.nested_trigger
+        {
+            return unaudited("condition:source_zone");
+        }
+        Ok(())
+    }
+}
+
 /// CR 608.2c, 608.2h: the resolving frame's operand audits for
 /// [`super::check_cond`].
 impl ResolutionScope for Walk<'_, '_> {
     fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
-        self.audit_control_amount(amount, members)
+        match amount {
+            Amount::CountersOn { object, counter } => {
+                self.source_counters(object, counter.as_ref())
+            }
+            _ => self.audit_control_amount(amount, members),
+        }
     }
 
     fn membership(

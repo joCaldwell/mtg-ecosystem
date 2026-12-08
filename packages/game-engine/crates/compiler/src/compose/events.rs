@@ -1380,27 +1380,9 @@ pub(super) fn intervening(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         condition::public_set(filter, &you, controller, || reject("counted_set"))
     };
-    let event_role = |what: &ast::ObjectRef| {
-        use crate::resolution::{RefEntry, ResolvedRef, object_role};
-        let crate::references::Resolved {
-            entry: RefEntry::Ref(entry),
-        } = crate::references::object(what)?
-        else {
-            return None;
-        };
-        if entry.scope.is_none()
-            && let ResolvedRef::EventObject(event) = *entry.r#ref
-        {
-            return object_role(&event.role);
-        }
-        None
-    };
+    let event_role = condition::event_role;
     let roles = crate::operands::EventRoles::of(pattern);
-    let source = |what: &ast::ObjectRef| {
-        crate::references::names_source(what)
-            || (matches!(what, ast::ObjectRef::It(_))
-                && event_role(what).is_some_and(|role| roles.source_object(role)))
-    };
+    let source = |what: &ast::ObjectRef| condition::names_own_source(what, roles);
     // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
     // source, including an event pronoun proved to name that source in every
     // alternative. Past tense can read the accounted object's departure facts.
@@ -1427,8 +1409,7 @@ pub(super) fn intervening(
         // CR 122.1–2, 603.4: a standalone counter comparison measures the
         // object this condition binds, including its past appearance.
         if let ast::Condition::IsFilter(is) = clause
-            && let Some([constraint]) = is.filter.counter_constraints.as_deref()
-            && crate::operands::present_fields(&is.filter) == ["counter_constraints"]
+            && let Some(constraint) = condition::counter_comparison(is)
         {
             let object = object(&format!("{path}/what"), &is.what, is.time.is_some())?;
             let (counter, cmp, value) =

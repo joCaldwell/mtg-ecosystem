@@ -109,7 +109,9 @@ pub(super) fn player(
 }
 
 /// CR 122.1, 609.3: remove a fixed number of counters from an announced
-/// permanent, or named counters from the exact source.
+/// permanent, or of any kind from the exact source of an activated or
+/// triggered ability that the account names (CR 113.7, 608.2c). Any other
+/// recipient is refused.
 pub(super) fn remove(
     cx: &mut StepCx<'_>,
     from: &ast::ObjectRef,
@@ -126,10 +128,7 @@ pub(super) fn remove(
     };
     let amount = fixed_positive_amount(count)?;
     let counter = object_counter_kind(&counter.r#type).map_err(|_| reject())?;
-    let from = if matches!(counter, kir::CounterKind::Named { .. })
-        && cx.context == Context::Activated
-        && crate::references::names_source(from)
-    {
+    let from = if cx.context != Context::Spell && crate::references::names_source(from) {
         kir::Ref::Source
     } else if matches!(from, ast::ObjectRef::Target(_)) {
         let slot = bind_printed_target(cx.program, cx.slots, from, TargetRequirement::Permanent)?;

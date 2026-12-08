@@ -350,6 +350,7 @@ fn quoted_trigger(
         context: Context::Triggered,
         optional_placement: None,
         vars: site.vars,
+        trigger: None,
     };
     control::apply(
         &peeled,
@@ -1615,6 +1616,7 @@ fn compose_face(
                         context: Context::Spell,
                         optional_placement: optional_placement.as_deref(),
                         vars: &vars,
+                        trigger: None,
                     };
                     if modal::declared(effects) {
                         if definition.modal_spell.is_some() {
@@ -1737,6 +1739,7 @@ fn compose_face(
                         context: Context::Activated,
                         optional_placement: None,
                         vars: &vars,
+                        trigger: None,
                     };
                     control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
                         Ok(lower(prefix)?.instructions)
@@ -1822,6 +1825,7 @@ fn compose_face(
                             context: Context::Activated,
                             optional_placement: None,
                             vars: &vars,
+                            trigger: None,
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             effects,
@@ -1960,6 +1964,7 @@ fn compose_face(
                             context: Context::Activated,
                             optional_placement: None,
                             vars: &vars,
+                            trigger: None,
                         };
                         control::apply(
                             &peeled,
@@ -2025,6 +2030,7 @@ fn compose_face(
                         context: Context::Triggered,
                         optional_placement: None,
                         vars: &vars,
+                        trigger: None,
                     };
                     let abilities = sagas::chapters(
                         &card,
@@ -2073,6 +2079,7 @@ fn compose_face(
                             context: Context::Triggered,
                             optional_placement: None,
                             vars: &vars,
+                            trigger: None,
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             effects,
@@ -2111,6 +2118,7 @@ fn compose_face(
                         context: Context::Triggered,
                         optional_placement: None,
                         vars: &vars,
+                        trigger: None,
                     };
                     // Read the original payment and body before peeling control.
                     let ability = if exile_pair.is_some_and(|(_, leave)| leave == block) {
@@ -2142,6 +2150,15 @@ fn compose_face(
                             )
                         };
                         let mut ability = lower(&peeled.sentences)?;
+                        // CR 603.2, 608.2c: a resolving "if" may read the
+                        // source this lowered event proves.
+                        let site = control::Site {
+                            trigger: Some(control::Trigger {
+                                roles: crate::operands::EventRoles::of(ability.condition.pattern()),
+                                zone: ability.functioning_zone,
+                            }),
+                            ..site
+                        };
                         control::apply(
                             &peeled,
                             &site,
