@@ -33,8 +33,12 @@ const PROFILE = 'commander-foundations-v1';
 // Absolute paths reach the engine binary (Cargo registry sources, OUT_DIR) and
 // esbuild's output, so every build uses these same ones.
 const BUILD_ROOT = '/var/tmp/multiverse-server-build';
-const { payloadDigest, readArchive, verifyPackage } = await import(pathToFileURL(join(repo, 'packages/game/server/self-hosted-update.ts')).href);
-const { isQualifiedServerBuild } = await import(pathToFileURL(join(repo, 'packages/game/web/src/session/qualification.ts')).href);
+// Package checks and approvals from a checkout with installed dependencies
+// (`ship` uses its pinned worktree, so any checkout can run it).
+const checkout = async root => ({
+  ...await import(pathToFileURL(join(root, 'packages/game/server/self-hosted-update.ts')).href),
+  ...await import(pathToFileURL(join(root, 'packages/game/web/src/session/qualification.ts')).href),
+});
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const run = (file, args, options = {}) => {
   const result = spawnSync(file, args, { stdio: ['ignore', 'inherit', 'inherit'], ...options });
@@ -74,6 +78,7 @@ async function build() {
 }
 
 async function buildIn(commit, out) {
+  const { payloadDigest, readArchive, verifyPackage, isQualifiedServerBuild } = await checkout(repo);
   const work = join(BUILD_ROOT, 'work');
   rmSync(work, { recursive: true, force: true });
   const source = join(work, 'source'), root = join(work, 'multiverse-server');
@@ -153,11 +158,11 @@ async function publish() {
 /** Publish the archive in `out`, approved by `root`'s qualification.ts, and
  * write `root`'s release.json. An existing release must hold the same bytes. */
 async function publishFrom(root, out) {
+  const { readArchive, verifyPackage, isQualifiedServerBuild: qualified } = await checkout(root);
   const archive = join(out, ASSET), bytes = readFileSync(archive);
   // Everything published comes from the archive itself.
   const built = verifyPackage(readArchive(bytes)), { identity, payload_sha256 } = built;
   const release = { build: built.build, release: built.release, url: `https://github.com/${REPOSITORY}/releases/download/server-${built.build.slice(0, 12)}/${ASSET}`, sha256: sha256(bytes), bytes: bytes.length };
-  const { isQualifiedServerBuild: qualified } = await import(pathToFileURL(join(root, 'packages/game/web/src/session/qualification.ts')).href);
   if (!qualified(identity, payload_sha256)) throw new Error('The product approves no server on this build; qualify it first (packages/game/web/src/session/qualification.ts)');
   const tracked = join(root, 'packages/game/server/release.json'), current = JSON.parse(readFileSync(tracked, 'utf8'));
   if (current && current.release >= release.release) throw new Error(`release.json already offers release ${current.release}; publish only a newer commit`);
@@ -239,6 +244,8 @@ async function ship() {
     rmSync(out, { recursive: true, force: true });
     logged('build', process.execPath, [join(tree, 'scripts/server-release.mjs'), 'build', '--commit', commit, '--out', out], { cwd: tree });
   }
+  // Not checkout(): qualification.ts must first load after the approval edit.
+  const { readArchive, verifyPackage } = await import(pathToFileURL(join(tree, 'packages/game/server/self-hosted-update.ts')).href);
   const bytes = readFileSync(archive), built = verifyPackage(readArchive(bytes));
   if (built.build !== commit) throw new Error(`${archive} holds build ${built.build}, not ${commit}`);
 
