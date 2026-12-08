@@ -2448,7 +2448,7 @@ fn storm_copies() -> kir::Node {
         kir::HistoryCast::default(),
     )
     .amount();
-    kir::Node::Do(kir::Verb::CopySpell {
+    kir::Node::Do(kir::Verb::CopyStackObject {
         what: kir::Ref::EventStackObject,
         copier: PlayerExpr::you(Context::Triggered),
         count: kir::Amount::Difference {

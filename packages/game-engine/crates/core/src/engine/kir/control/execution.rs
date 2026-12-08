@@ -1217,7 +1217,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 _ => return Err("unsupported resolution payment".into()),
             }
         }
-        Node::Do(Verb::CopySpell { .. }) => {
+        Node::Do(Verb::CopyStackObject { .. }) => {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
@@ -1339,7 +1339,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
             }
             false
         }
-        Node::Do(Verb::CopySpell { what, copier, .. }) => {
+        Node::Do(Verb::CopyStackObject { what, copier, .. }) => {
             txn.control_players(task, copier)?
                 .into_iter()
                 .any(|player| txn.is_live(player))

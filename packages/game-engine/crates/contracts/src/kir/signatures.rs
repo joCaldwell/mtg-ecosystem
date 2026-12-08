@@ -1317,7 +1317,7 @@ pub fn optional_feasible(node: &Node) -> bool {
             ..
         } => optional_feasible(then),
         // CR 707.10: the copier is live and the copied object is present.
-        Node::Do(Verb::CopySpell { .. }) => true,
+        Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: a value is chosen from a domain the checker keeps
         // nonempty, so the choice is always possible.
         Node::Choose {

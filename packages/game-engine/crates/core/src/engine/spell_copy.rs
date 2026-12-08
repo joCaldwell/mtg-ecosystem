@@ -20,7 +20,7 @@ pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
             mtg_contracts::kir::visit_verbs(node, &mut |verb| {
                 copies |= matches!(
                     verb,
-                    Verb::CopySpell {
+                    Verb::CopyStackObject {
                         what: Ref::EventStackObject,
                         ..
                     }
@@ -587,7 +587,7 @@ fn valid_tuple_target(
 }
 fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copies<'txn>>, String> {
     let (node, _) = txn.resolving_node(frame)?;
-    let Some(Verb::CopySpell {
+    let Some(Verb::CopyStackObject {
         what,
         copier,
         count,
@@ -693,7 +693,7 @@ fn validate_copy_choice(
         // CR 800.4a: a concession can remove the chooser or the stack
         // operand while the choice is suspended.
         let (node, _) = txn.resolving_node(frame)?;
-        let Some(Verb::CopySpell {
+        let Some(Verb::CopyStackObject {
             what,
             copier,
             may_retarget: true,

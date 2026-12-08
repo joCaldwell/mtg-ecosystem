@@ -33,7 +33,7 @@ pub(super) fn lower(
             .filter(|count| *count > 0)
             .ok_or_else(|| step("copy-stack-object", "count"))?,
     ));
-    let node = kir::Node::Do(Verb::CopySpell {
+    let node = kir::Node::Do(Verb::CopyStackObject {
         what,
         copier: copier.clone(),
         count,
