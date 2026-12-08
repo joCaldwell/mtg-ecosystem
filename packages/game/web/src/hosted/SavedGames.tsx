@@ -49,7 +49,7 @@ export function SavedGames({ host, decks, decksLoading }: {
   }
   return <section className={styles.saved} aria-labelledby="saved-games-title">
     <h2 id="saved-games-title">Saved games</h2>
-    {query.error ? <><ErrorNote>Could not load saved games.</ErrorNote><Button onClick={query.reload}>Try again</Button></> : query.loading || decksLoading ? <Loading /> : !query.data?.games.length ? <p className={styles.empty}>No saved games yet.</p> : <ul className={styles.list} role="list">
+    {query.error ? <ErrorNote action={<Button onClick={query.reload}>Try again</Button>}>Saved games could not be loaded.</ErrorNote> : query.loading || decksLoading ? <Loading /> : !query.data?.games.length ? <p className={styles.empty}>No saved games yet.</p> : <ul className={styles.list} role="list">
       {query.data.games.map(game => {
         const deck = decks?.get(game.deck.deck_id);
         return <li key={game.id}>

@@ -27,5 +27,5 @@ You may export your data and delete your account from Settings. Deletion and bac
 export function LegalPage({page}:{page:"privacy"|"terms"}) {
   useWindowScroll();
   const {session}=useSession();
-  return <main id="main-content" tabIndex={-1} className={styles.page}><Page width="md" header={<PageHeader title={page === "privacy" ? "Privacy" : "Terms"} />}><Stack gap={6}><Text>Operator: {session.legal?.operator_name}. Contact: {session.legal?.contact_email}.</Text><RichText text={page === "privacy" ? privacy : terms} /><a href="/">Back to deck builder</a><LegalFooter /></Stack></Page></main>;
+  return <main id="main-content" tabIndex={-1} className={styles.page}><Page width="md" header={<PageHeader title={page === "privacy" ? "Privacy" : "Terms"} />}><Stack gap={6}><Text>Operator: {session.legal?.operator_name}. Contact: {session.legal?.contact_email}.</Text><RichText text={page === "privacy" ? privacy : terms} /><a href="/">Back to Multiverse</a><LegalFooter /></Stack></Page></main>;
 }

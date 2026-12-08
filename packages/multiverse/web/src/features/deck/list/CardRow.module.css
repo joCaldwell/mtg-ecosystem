@@ -28,15 +28,14 @@
   outline-offset: -2px;
 }
 
+/* A fixed column, empty for a single copy, so every name shares a left edge. */
 .q {
   flex: none;
-  min-width: 14px;
+  width: var(--qty-w);
   color: var(--text-soft);
-  font: var(--text-sm) var(--font-mono);
+  font-size: var(--text-sm);
   text-align: right;
 }
-
-.q:empty { display: none; }
 
 .name {
   min-width: 0;

@@ -2,6 +2,9 @@
 use super::*;
 
 fn root() -> Game {
+    root_with_mulligans(2)
+}
+fn root_with_mulligans(mulligans: u8) -> Game {
     let catalog = FixtureCatalog::Match.get().clone();
     let mut g = Game::with_trace(
         Prepared::admit_pod(
@@ -42,7 +45,7 @@ fn root() -> Game {
                     },
                 ..
             } => r.select(Candidate::Flag {
-                flag: if player.0 == 0 && *mulligans_taken < 2 {
+                flag: if player.0 == 0 && *mulligans_taken < mulligans {
                     Flag::Mulligan
                 } else {
                     Flag::Keep
@@ -74,9 +77,10 @@ fn complete(g: &Game) -> SearchCapture {
         _ => panic!("supported capture"),
     }
 }
-fn old_history(g: &Game) -> Vec<PermittedView> {
-    g.state.knowledge.visibility[0]
-        .history
+fn old_history(c: &SearchCapture) -> Vec<PermittedView> {
+    c.data()
+        .context
+        .permitted_history
         .iter()
         .map(|view| serde_json::from_value(serde_json::to_value(view).unwrap()).unwrap())
         .collect()
@@ -97,7 +101,23 @@ struct OwnedCapture {
     known_hands: Vec<KnownHandMemory>,
 }
 fn assert_old_capture(g: &Game, c: &SearchCapture) {
-    let old = old_history(g);
+    let old = old_history(c);
+    let knowledge = &g.state.knowledge.visibility[0];
+    assert_eq!(old.len() as u64, knowledge.history_len);
+    assert_eq!(
+        old.last().cloned(),
+        knowledge.last_view.as_ref().map(|view| view.to_public())
+    );
+    let mut chain = String::new();
+    for view in &old {
+        let mut sink = Sha256Sink::new();
+        sink.update(mtg_core::testkit::VIEW_HISTORY_DOMAIN);
+        sink.update(chain.as_bytes());
+        sink.update(b"\0");
+        sink.update(canonical(view).unwrap().as_bytes());
+        chain = sink.finalize_hex();
+    }
+    assert_eq!(chain, knowledge.history_digest);
     let SearchCaptureData {
         capture_version,
         profile,
@@ -171,10 +191,16 @@ fn shared_capture_contains_no_hidden_state_and_survives_original_history_cow() {
     assert_eq!(paired.context_id(), c.context_id());
     assert_eq!(paired.sampler_identity(), c.sampler_identity());
     assert_old_capture(&hidden, &paired);
-    let mut edited = g.fork();
-    edited.state.knowledge.visibility[0].history[0].update_public(|v| v.turn.number += 123);
+    let mut tampered = g.fork();
+    tampered.state.knowledge.visibility[0].history_digest = "0".repeat(64);
+    assert!(matches!(
+        tampered.capture_search(PlayerId(0), Budget::unlimited()),
+        CaptureOutcome::Rejected(SearchRejection::Invariant(_))
+    ));
+    let edited = root_with_mulligans(1);
     assert_ne!(complete(&edited).context_id(), c.context_id());
     assert_eq!(canonical(c.data()).unwrap(), bytes);
+    drop(tampered);
     drop(edited);
     drop(hidden);
     drop(g);
@@ -202,10 +228,14 @@ fn shared_capture_still_rejects_foreign_history_viewers_and_stale_or_foreign_wor
         CaptureOutcome::Rejected(SearchRejection::StaleWork)
     ));
     let mut bad = root();
-    bad.state.knowledge.visibility[0].history[0].update_public(|v| v.viewer = PlayerId(3));
+    bad.state.knowledge.visibility[0]
+        .last_view
+        .as_mut()
+        .unwrap()
+        .update_public(|v| v.viewer = PlayerId(3));
     assert!(matches!(
         bad.capture_search(PlayerId(0), Budget::unlimited()),
-        CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(_))
+        CaptureOutcome::Rejected(SearchRejection::Invariant(_))
     ));
 }
 
@@ -241,16 +271,99 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
     };
     assert_eq!(path, format!("observation.view.objects[{row}].visibility"));
     assert_eq!(game.state_digest().unwrap(), before);
-    game.state
-        .rules
-        .objects
-        .get_mut(&object.card)
-        .unwrap()
-        .face_down = false;
-    let index = game.state.knowledge.visibility[0].history.len();
-    game.state.knowledge.visibility[0].history.push_public(view);
-    let result = game.capture_search(PlayerId(0), Budget::unlimited());
-    let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = result else {
+    // A real card that was face down earlier and is now face up must still
+    // reject capture through replay-derived permitted_history.
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    bears.source_labels = None;
+    bears.face_down = Some(FaceDownCast {
+        kind: FaceDownKind::Morph,
+        cost: ManaCost {
+            generic: 1.into(),
+            colored: vec![],
+        },
+    });
+    bears.capabilities = bears.requirements();
+    let mut morph = Game::new(
+        Board::new(catalog, "past-face-down-history")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .libraries("Forest", 92)
+            .library_card("Forest", 0)
+            .library_card("Forest", 1)
+            .library_card("Forest", 2)
+            .library_card("Forest", 3)
+            .prepare(),
+    );
+    let card = Driver::object(&morph, 0);
+    Driver::action(&mut morph, Action::CastFaceDown { card });
+    Driver::request(&mut morph, u64::MAX);
+    Driver::pay(&mut morph, &[1, 2, 3]);
+    while !morph.state.rules.stack.is_empty() {
+        Driver::pass(&mut morph);
+        Driver::request(&mut morph, u64::MAX);
+    }
+    let permanent = Driver::object(&morph, 0);
+    assert!(morph.current(permanent).unwrap().face_down);
+    Driver::action(&mut morph, Action::TurnFaceUp { object: permanent });
+    Driver::request(&mut morph, u64::MAX);
+    Driver::pay(&mut morph, &[4]);
+    assert!(!morph.current(permanent).unwrap().face_down);
+    // Advance to seat 0's next turn so Turn 1's cast record ages out of
+    // rules.history and only replay-derived permitted_history remembers it.
+    for _ in 0..200 {
+        let decision = Driver::request(&mut morph, u64::MAX);
+        if morph.turn().number >= 5
+            && morph.turn().step == TurnStep::PrecombatMain
+            && decision.player == PlayerId(0)
+            && decision.reason == Reason::Priority
+        {
+            break;
+        }
+        let answer = match decision.reason {
+            Reason::Priority => decision.select(Candidate::Action {
+                action: Action::Pass,
+            }),
+            Reason::Attackers => decision.attack(vec![]),
+            Reason::Blockers => decision.block(vec![]),
+            Reason::Discard => {
+                let count = decision.required_count();
+                let offered = decision.objects_offered();
+                decision.pick_objects(offered[..count].to_vec())
+            }
+            other => panic!("unexpected decision advancing past morph turn: {other:?}"),
+        };
+        morph.respond(decision.player, decision.id, answer).unwrap();
+    }
+    assert_eq!(morph.turn().number, 5);
+    let QueryResult::Complete(QueryValue::SearchContext(morph_context)) =
+        morph.search_context(PlayerId(0), "face-down-index".into(), Budget::unlimited())
+    else {
+        panic!("morph search context");
+    };
+    let (index, row) = morph_context
+        .permitted_history
+        .iter()
+        .enumerate()
+        .find_map(|(i, view)| {
+            view.objects
+                .iter()
+                .position(|object| object.face_down)
+                .map(|r| (i, r))
+        })
+        .expect("past face-down view in replay-derived history");
+    let witness = SearchWorldWitness::new(&morph);
+    let Err(SearchRejection::UnsupportedHistory(path)) =
+        witness.capture(PlayerId(0), Budget::unlimited())
+    else {
         panic!("past face-down card should reject at capture");
     };
     assert_eq!(

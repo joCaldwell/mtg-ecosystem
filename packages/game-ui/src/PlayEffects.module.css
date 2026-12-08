@@ -9,14 +9,14 @@
   border-radius: 6px;
   background: transparent;
   color: inherit;
-  font: inherit;
+  font: inherit; font-variant-numeric: tabular-nums;
   line-height: inherit;
   text-align: start;
   cursor: pointer;
 }
 .effect:hover { background: rgb(255 255 255 / .06); }
 .effect:focus-visible { outline: 2px solid var(--game-accent); outline-offset: -2px; }
-.effect[data-active] { background: rgb(106 163 255 / .12); box-shadow: inset 0 0 0 1px rgb(106 163 255 / .45); }
+.effect[data-active] { background: rgb(242 239 230 / .12); box-shadow: inset 0 0 0 1px rgb(242 239 230 / .45); }
 /* The source's art in its chip, the size of a log chip's art crop. */
 .art.chipArt { flex: none; inline-size: 1.5rem; block-size: 1rem; aspect-ratio: auto; border-radius: 3px; }
 /* The art box of a card image: the image is scaled so its art fills the tile. */

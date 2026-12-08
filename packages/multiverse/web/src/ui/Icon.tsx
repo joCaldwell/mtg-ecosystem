@@ -36,6 +36,12 @@ const PATHS = {
   link: "M6.6 9.4a2.6 2.6 0 003.7 0l2.3-2.3a2.6 2.6 0 10-3.7-3.7l-.9.9 M9.4 6.6a2.6 2.6 0 00-3.7 0L3.4 8.9a2.6 2.6 0 103.7 3.7l.9-.9",
   // Delete: a lid with its handle, and a tapered bin with two ribs.
   trash: "M2.5 4.5h11 M6.5 4.5V2.8h3v1.7 M4 4.5l.7 8.7h6.6l.7-8.7 M6.7 7v3.8 M9.3 7v3.8",
+  // Deck actions in the More menu.
+  fork: "M4.5 1.5v13 M11.5 1.5V5c0 3-7 3-7 6",
+  compare: "M2.5 5.5h10 M10 3l2.5 2.5L10 8 M13.5 10.5h-10 M6 8l-2.5 2.5L6 13",
+  import: "M8 2v8 M5 7l3 3 3-3 M3.5 9v4.5h9V9",
+  export: "M4 1.5h5.5l3 3v10H4z M9.5 1.5v3h3 M6 8h4 M6 11h4",
+  tag: "M2 2h5.6L14 8.4 8.4 14 2 7.6z M5 5h.01",
   // A limit or gap the reader should know about; drawn beside amber words, never alone.
   warning: "M8 2L14.5 13.5h-13z M8 6.5v3 M8 11.6h.01",
 } as const;

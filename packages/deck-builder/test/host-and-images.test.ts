@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test, { after } from "node:test";
 import { createApp } from "../src/app.ts";
 import { cardImageSource, createCardImages } from "../src/card-images.ts";
@@ -92,4 +95,21 @@ test("card images allow only exact Scryfall paths, isolate cache per account, re
   const afterFree = serve(4);
   release.at(-1)!();
   assert.equal((await afterFree).status, 200, "request succeeds once in-flight budget frees");
+});
+
+// ---- Unknown client routes ----
+
+test("an unknown page address gets the app with a 404 status while API paths stay JSON", async () => {
+  const dist = mkdtempSync(join(tmpdir(), "dist-"));
+  writeFileSync(join(dist, "index.html"), "<!doctype html><div id=root></div>");
+  const pages = createApp(db, { mode: "local", webDist: dist, isApplicationPath: p => p === "/decks", resolveUiActor: () => OWNER });
+  await new Promise<void>(r => pages.server.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${(pages.server.address() as { port: number }).port}`;
+  try {
+    for (const [path, status, type] of [["/decks", 200, "text/html"], ["/foo", 404, "text/html"], ["/api/foo", 404, "application/json"]] as const) {
+      const res = await fetch(origin + path);
+      assert.equal(res.status, status, path);
+      assert.match(res.headers.get("content-type") ?? "", new RegExp(type), path);
+    }
+  } finally { await pages.close(); rmSync(dist, { recursive: true, force: true }); }
 });

@@ -11,7 +11,7 @@ import type { ReviewUnit } from "../../domain/review.ts";
 import { changesSince, staleNote } from "../../domain/staleChanges.ts";
 import { ago } from "../../domain/time.ts";
 import { InlineText } from "../../mtg/index.ts";
-import { Button, Eyebrow, Icon, IconButton, Text, TextField } from "../../ui/index.ts";
+import { Button, Byline, Eyebrow, Icon, IconButton, Text, TextField } from "../../ui/index.ts";
 import { ReviewItemLine, useDeckState, useReview, type Review } from "../deck/index.ts";
 import styles from "./PhoneDecisions.module.css";
 
@@ -75,7 +75,7 @@ function Unit({ unit, index, review }: { unit: ReviewUnit; index: number; review
     <li className={styles.unit} aria-label={`Decision ${index + 1}: ${KIND[unit.kind]}`}>
       <div className={styles.unitHead}>
         <span className={styles.kind}>{KIND[unit.kind]}</span>
-        {proposal && <Text size="xs" tone="agent">{proposal.author_display ?? proposal.author} · {ago(proposal.created_at)}</Text>}
+        {proposal && <Text size="xs" tone="muted"><Byline agent>{proposal.author_display ?? proposal.author}</Byline> · {ago(proposal.created_at)}</Text>}
       </div>
       {proposal?.summary && <Text size="sm" tone="soft" as="p"><InlineText text={proposal.summary} /></Text>}
       {proposal?.stale && <Text size="sm" tone="warn" as="p">{staleNote(changesSince(state.log, proposal.base_revision))}</Text>}

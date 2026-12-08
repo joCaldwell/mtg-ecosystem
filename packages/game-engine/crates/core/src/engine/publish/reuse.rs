@@ -281,7 +281,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
             .knowledge
             .visibility
             .iter()
-            .any(|knowledge| knowledge.history.last().is_none())
+            .any(|knowledge| knowledge.last_view.is_none())
     {
         return Ok(false);
     }
@@ -292,7 +292,10 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
         let key = decider
             .filter(|decider| decider.player.0 as usize == v)
             .map(|decider| (revision, decider.reason.code()));
-        let last = knowledge.history.last().ok_or("missing published view")?;
+        let last = knowledge
+            .last_view
+            .as_ref()
+            .ok_or("missing published view")?;
         let view = (last.priority != priority || last.turn != txn.state.rules.turn)
             .then(|| last.with_priority_and_turn(priority, txn.state.rules.turn.clone()));
         if view.is_none() && knowledge.decision_key() == key {
@@ -302,7 +305,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
         let knowledge = &mut *txn.state.knowledge.visibility[v];
         knowledge.set_decision_key(v, key)?;
         if let Some(view) = view {
-            knowledge.history.push(view);
+            knowledge.record_view(view)?;
         }
     }
     Ok(true)

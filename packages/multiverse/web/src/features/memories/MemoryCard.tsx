@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api, type Memory, type MemoryRevision } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
 import { CardRef, RichText } from "../../mtg/index.ts";
-import { Box, Button, Chip, ErrorNote, Text, TextArea } from "../../ui/index.ts";
+import { Box, Button, Byline, Chip, ErrorNote, TextArea } from "../../ui/index.ts";
 import styles from "./MemoryCard.module.css";
 
 /** The names a memory's text already shows as [[references]], folded for comparison. */
@@ -99,7 +99,7 @@ export function MemoryCard({
         )}
         {memory.status === "retired" && <Chip>Retired</Chip>}
         <span>
-          {byOwner ? <span title={memory.author_display ?? memory.author}>you</span> : <Text tone="agent">{memory.author_display ?? memory.author}</Text>}
+          {byOwner ? <span title={memory.author_display ?? memory.author}>you</span> : <Byline agent>{memory.author_display ?? memory.author}</Byline>}
         </span>
         {memory.source_log_id != null && <span>from decision {memory.source_log_id}</span>}
         <span>{ago(memory.revised_at)}</span>

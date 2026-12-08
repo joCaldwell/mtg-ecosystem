@@ -11,7 +11,7 @@
   cursor: pointer;
 }
 .heading { font-size: var(--game-text-body); font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
-.mana { font: var(--game-text-small)/1.4 var(--game-mono); color: var(--game-soft); }
+.mana { font: var(--game-text-small)/1.4 var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-soft); }
 .type { padding-block-end: var(--game-space-2); border-bottom: 1px solid var(--game-line); color: var(--game-muted); font-size: var(--game-text-small); }
 .text {
   color: var(--game-soft);

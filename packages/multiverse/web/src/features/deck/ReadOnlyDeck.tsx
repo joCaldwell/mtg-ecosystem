@@ -13,14 +13,12 @@ import { bracketLabel } from "../../domain/power.ts";
 import { formatPrice } from "../../domain/price.ts";
 import { priceSource, type ReadOnlyDeckModel } from "../../domain/readOnlyDeck.ts";
 import { ago } from "../../domain/time.ts";
-import { Chip, Eyebrow, Segmented, Stack, Text } from "../../ui/index.ts";
+import { Byline, Chip, Eyebrow, Segmented, Stack, Text } from "../../ui/index.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { DeckListProvider, useDeckList } from "./DeckListStore.tsx";
 import { DeckUiProvider, useDeckUi } from "./DeckUi.tsx";
 import { DeckList } from "./list/DeckList.tsx";
 import { BriefText } from "./panel/BriefText.tsx";
-import { StatsPanel } from "./panel/StatsPanel.tsx";
-import { ChecksPanel } from "./panel/ChecksPanel.tsx";
 import { EngineCard } from "./panel/EngineCard.tsx";
 import { DeckViewProvider } from "./DeckViewContext.ts";
 import type { DeckViewModel } from "./useDeckView.ts";
@@ -29,6 +27,9 @@ import styles from "./ReadOnlyDeck.module.css";
 
 const CardSheet = lazy(() => import("../../mtg/CardSheet.tsx").then(m => ({ default: m.CardSheet })));
 const TokenSheet = lazy(() => import("./panel/TokenSheet.tsx").then(m => ({ default: m.TokenSheet })));
+// Below the fold in the aside, and outside the public page's first-load budget.
+const StatsPanel = lazy(() => import("./panel/StatsPanel.tsx").then(m => ({ default: m.StatsPanel })));
+const ChecksPanel = lazy(() => import("./panel/ChecksPanel.tsx").then(m => ({ default: m.ChecksPanel })));
 
 export interface ReadOnlyDeckProps {
   model: ReadOnlyDeckModel;
@@ -114,7 +115,7 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
             <section id="deck-list" tabIndex={-1} className={styles.list} aria-label="Deck list">
               {listNavigation}
               <div className={styles.listHead}>
-                <Text mono size="sm" tone="soft">{model.list.computed.card_count} / 100 cards</Text>
+                <Text size="sm" tone="soft">{model.list.computed.card_count} / 100 cards</Text>
                 <Segmented
                   label="Group by"
                   value={ui.groupBy}
@@ -128,7 +129,7 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
             <aside className={styles.aside} aria-label="About this deck">
               <section className={styles.section}>
                 <Eyebrow as="h2">Estimated price</Eyebrow>
-                <Text size="xl" mono as="p">{price.as_of ? formatPrice(price.total_cents, price.currency) : "No prices yet"}</Text>
+                <Text size="xl" as="p">{price.as_of ? formatPrice(price.total_cents, price.currency) : "No prices yet"}</Text>
                 <Text size="xs" tone="muted" as="p">
                   Cheapest printings{price.unpriced ? `; ${price.unpriced} unpriced` : ""}
                 </Text>
@@ -141,12 +142,12 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
                 <div className={styles.power}>
                   {power.target && <Stack gap={1}>
                     <Text size="xs" tone="muted">Target</Text>
-                    <Text size="lg" mono>{bracketLabel(power.target.mapping)}</Text>
+                    <Text size="lg">{bracketLabel(power.target.mapping)}</Text>
                     {power.target.mapping.name && <Text size="xs" tone="soft">{power.target.mapping.name}</Text>}
                   </Stack>}
                   {power.assessment && <Stack gap={1}>
                     <Text size="xs" tone="muted">Owner's assessment</Text>
-                    <Text size="lg" mono tone={power.assessment.stale ? "warn" : "soft"}>{bracketLabel(power.assessment.mapping)}</Text>
+                    <Text size="lg" tone={power.assessment.stale ? "warn" : "soft"}>{bracketLabel(power.assessment.mapping)}</Text>
                     <Text size="xs" tone="muted">{power.assessment.confidence === "tentative" ? "Tentative" : "Supported"} · {ago(power.assessment.created_at)}</Text>
                   </Stack>}
                 </div>
@@ -168,11 +169,11 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
 
               <section className={styles.section}>
                 <Eyebrow as="h2">Checks</Eyebrow>
-                <ChecksPanel headingLevel={3} checks={model.checks} />
+                <Suspense fallback={null}><ChecksPanel headingLevel={3} checks={model.checks} /></Suspense>
               </section>
               <section className={styles.section}>
                 <Eyebrow as="h2">Stats</Eyebrow>
-                <StatsPanel headingLevel={3} />
+                <Suspense fallback={null}><StatsPanel headingLevel={3} /></Suspense>
               </section>
 
               {model.decisions && (
@@ -183,7 +184,7 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
                       <li key={`${d.at}-${i}`} className={styles.decision}>
                         <div className={styles.decisionHead}>
                           <Chip tone={d.kind === "accept" ? "add" : d.kind === "reject" ? "cut" : "neutral"}>{d.kind}</Chip>
-                          <Text size="xs" tone={d.by === "agent" ? "agent" : "muted"}>{d.who ?? (d.by === "agent" ? "an agent" : "the owner")} · {ago(d.at)}</Text>
+                          <Text size="xs" tone="muted"><Byline agent={d.by === "agent"}>{d.who ?? (d.by === "agent" ? "an agent" : "the owner")}</Byline> · {ago(d.at)}</Text>
                         </div>
                         <Text size="sm" as="p"><InlineText text={d.summary} /></Text>
                         {d.reason && <Text size="sm" tone="soft" as="p">“<InlineText text={d.reason} />”</Text>}

@@ -9,7 +9,6 @@
 }
 
 .emptyMat { flex: 1; display: grid; place-items: center; }
-.emptyActions { display: flex; justify-content: center; gap: var(--s-4); margin-top: var(--s-5); }
 /* The table takes every pixel under the bar. */
 .area {
   flex: 1;

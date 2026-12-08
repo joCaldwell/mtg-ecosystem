@@ -129,7 +129,10 @@ fn warmed_multi_chunk_history_preserves_whole_state_bytes_queries_and_replay() {
     let (prepared, game) = prefix(TraceMode::Off, 64);
     let envelope = oracle(&game);
     for knowledge in envelope["state"]["visibility"].as_array().unwrap() {
-        assert!(knowledge["history"].as_array().unwrap().len() > 64);
+        assert!(knowledge["history_len"].as_u64().unwrap() > 64);
+        assert_eq!(knowledge["history_digest"].as_str().unwrap().len(), 64);
+        assert!(knowledge["last_view"].is_object());
+        assert!(!knowledge.as_object().unwrap().contains_key("history"));
     }
     let before = game.snapshot().unwrap();
     for player in game.live_players() {

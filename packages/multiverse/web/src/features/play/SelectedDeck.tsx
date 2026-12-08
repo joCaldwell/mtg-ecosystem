@@ -10,7 +10,7 @@ import styles from "./PlayPage.module.css";
  * `host` is where the game runs; null while no picked host can run one. */
 export function SelectedDeck({ deckId, host, onLaunching }: { deckId: number; host: { server?: string } | null; onLaunching?(launching: boolean): void }) {
   const query = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId });
-  if (query.error) return <EmptyState title="Deck unavailable"><Button onClick={query.reload}>Try again</Button></EmptyState>;
+  if (query.error) return <EmptyState icon="warning" title="This deck could not be loaded" action={<Button variant="primary" onClick={query.reload}>Try again</Button>} />;
   if (!query.data) return <div className={styles.lobbyArt}><Loading /></div>;
   const { state } = query.data;
   const commanders = state.cards.filter(card => card.role === "commander" && !card.maybe);

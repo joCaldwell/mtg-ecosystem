@@ -16,7 +16,7 @@ export function ProposalHistory({ unreviewed }: { unreviewed: number }) {
     {/* The owner's decisions an agent has not read yet (§8). Kept here, not in the
         inbox header, where it read as contradicting the waiting-proposal badge. */}
     {unreviewed > 0 && <Text tone="soft" size="sm">{unreviewed === 1 ? "1 of your decisions is" : `${unreviewed} of your decisions are`} not yet read by an agent</Text>}
-    {!document_edits.length && !proposals.length && <EmptyState title="No proposal history yet">Proposals and their earlier drafts will appear here.</EmptyState>}
+    {!document_edits.length && !proposals.length && <EmptyState icon="log" title="No proposal history yet" />}
     {document_edits.map(edit => <HistoryEntry key={`edit-${edit.id}`} title={`${editTitle(edit)} · #${edit.id}`} status={edit.disposition === "current" ? edit.status : edit.disposition}
       subject={edit.deck_name ?? "Profile"} author={edit.author_display ?? edit.author} createdAt={edit.created_at}
       basis={[edit.group_id ? `Edit group #${edit.group_id}` : "", edit.superseded_by ? `Replaced by #${edit.superseded_by}` : ""].filter(Boolean).join(" · ")}>

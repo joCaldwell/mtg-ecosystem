@@ -12,7 +12,7 @@ export function Differences({ diff }: { diff: DeckComparison }) {
   return (
     <Stack gap={6}>
       <Text tone="muted" as="p">
-        <Text mono tone="soft">
+        <Text tone="soft">
           {diff.shared_count}
         </Text>{" "}
         cards are in both. Maybe lists are not compared.
@@ -33,7 +33,7 @@ export function Differences({ diff }: { diff: DeckComparison }) {
             {diff.quantity_differs.map((q) => (
               <li key={q.name} className={styles.diffLine}>
                 <span className={styles.diffName}>{q.name}</span>
-                <Text tone="muted" size="sm" mono>
+                <Text tone="muted" size="sm">
                   {q.in_a} in {a.name} · {q.in_b} in {b.name}
                 </Text>
               </li>
@@ -67,7 +67,7 @@ function Side({ title, cards }: { title: string; cards: DeckComparison["only_in_
   return (
     <Stack gap={2} className={styles.side}>
       <Text weight="medium" size="sm" as="h3" className={styles.sideTitle}>
-        {title} · <Text mono>{cards.length}</Text>
+        {title} · <Text>{cards.length}</Text>
       </Text>
       {cards.length ? (
         <ul className={styles.list}>

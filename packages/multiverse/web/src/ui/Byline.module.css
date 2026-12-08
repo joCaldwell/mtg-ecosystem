@@ -1,0 +1,11 @@
+.byline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+/* The mark sits on the text's x-height, not its baseline. */
+.byline > span:first-child:not(:only-child) {
+  align-self: center;
+}

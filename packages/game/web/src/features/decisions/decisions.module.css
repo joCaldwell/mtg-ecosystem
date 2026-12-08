@@ -21,7 +21,7 @@
 .option:focus-within { outline: 2px solid var(--game-accent); outline-offset: -2px; }
 .option span { font-size: var(--game-text-body); overflow-wrap: anywhere; }
 .option small, .order small { display: block; color: var(--game-muted); font: var(--game-text-small)/1.5 var(--game-mono); overflow-wrap: anywhere; }
-.control .count { color: var(--game-soft); font-family: var(--game-mono); font-size: var(--game-text-small); }
+.control .count { color: var(--game-soft); font-variant-numeric: tabular-nums; font-size: var(--game-text-small); }
 .order { padding-left: 20px; }.order li { padding: var(--game-space-2) 0; }.order li > span { display: block; padding-right: var(--game-space-2); overflow-wrap: anywhere; }.order button { margin: var(--game-space-1); padding: 6px 10px; border: 1px solid var(--game-control-line); border-radius: var(--game-radius); font: inherit; color: var(--game-text); background: transparent; min-height: 30px; cursor: pointer; }
 .control button[aria-disabled='true'] { color: var(--game-disabled); cursor: default; }
 .quantity { display: grid; gap: var(--game-space-2); max-width: 100%; margin: var(--game-space-4) 0; }

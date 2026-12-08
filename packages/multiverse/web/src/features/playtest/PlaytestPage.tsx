@@ -28,10 +28,8 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
   if (!deck.data)
     return (
       <Page>
-        <EmptyState title="The deck could not be loaded">
-          {deck.error}
-          <Button onClick={deck.reload}>Retry</Button>
-        </EmptyState>
+        <EmptyState icon="warning" title="This deck could not be loaded"
+          action={<Button variant="primary" onClick={deck.reload}>Try again</Button>} />
       </Page>
     );
   const state = deck.data.state;
@@ -45,13 +43,11 @@ export function PlaytestPage({ deckId }: { deckId: number }) {
           commanders={state.cards.filter((c) => c.role === "commander" && !c.maybe)} />} />
         <TableMat className={styles.emptyMat}>
           {controller.error && controller.pending === 0 && (
-            <EmptyState title="This table could not be opened">
-              {controller.error}
-              <span className={styles.emptyActions}>
-                <Button onClick={() => { dealt.current = false; void controller.reload(); }}>Retry</Button>
-                <Button onClick={() => void controller.start("commander", true)}>New game</Button>
-              </span>
-            </EmptyState>
+            <EmptyState icon="warning" title="This table could not be opened"
+              action={<>
+                <Button variant="primary" onClick={() => { dealt.current = false; void controller.reload(); }}>Try again</Button>
+                <Button variant="ghost" onClick={() => void controller.start("commander", true)}>New game</Button>
+              </>} />
           )}
         </TableMat>
       </GameSurface>

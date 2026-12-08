@@ -107,7 +107,7 @@ fn assert_empty(s: &MatchStore, expected: &Head) {
     assert_eq!(&s.head().unwrap(), expected);
     assert!(s.records_after(0, 128).unwrap().is_empty());
     for seat in 0..4 {
-        assert!(s.stream_page(seat, 0, 32).unwrap().entries.is_empty());
+        assert!(s.latest_entries(seat).unwrap().1.is_empty());
     }
 }
 
@@ -148,7 +148,7 @@ fn duplicate_command_precedes_stale_head_and_conflicts_never_reapply() {
 }
 
 #[test]
-fn late_sqlite_failure_rolls_back_records_outbox_command_and_head_together() {
+fn late_sqlite_failure_rolls_back_records_publications_command_and_head_together() {
     let d = Directory::new();
     let mut s = open(&d);
     let initial = s.head().unwrap();
@@ -168,7 +168,7 @@ fn late_sqlite_failure_rolls_back_records_outbox_command_and_head_together() {
     let mut t = transition(initial, 1, Some(accepted(1, 0)));
     t.publications[0].push(publication(0));
     assert_eq!(commit(&mut s, t).sequence, 1);
-    assert_eq!(s.stream_page(0, 0, 32).unwrap().entries.len(), 1);
+    assert_eq!(s.latest_entries(0).unwrap().1.len(), 1);
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn reopen_retains_exact_input_chain_rejections_idempotency_and_per_seat_streams(
     }
     let records = s.records_after(0, 128).unwrap();
     let pages = (0..4)
-        .map(|p| s.stream_page(p, 0, 32).unwrap())
+        .map(|p| s.latest_entries(p).unwrap())
         .collect::<Vec<_>>();
     drop(s);
     let s = open(&d);
@@ -201,7 +201,7 @@ fn reopen_retains_exact_input_chain_rejections_idempotency_and_per_seat_streams(
     assert_eq!(s.bootstrap_sha256().unwrap(), bootstrap_hash);
     assert_eq!(s.records_after(0, 128).unwrap(), records);
     for (seat, page) in pages.into_iter().enumerate() {
-        assert_eq!(s.stream_page(seat as u8, 0, 32).unwrap(), page);
+        assert_eq!(s.latest_entries(seat as u8).unwrap(), page);
     }
     let rejected = s.existing_submission(3, &request(3, 3)).unwrap().unwrap();
     assert!(matches!(
@@ -219,7 +219,7 @@ fn reopen_retains_exact_input_chain_rejections_idempotency_and_per_seat_streams(
 }
 
 #[test]
-fn private_outbox_pagination_and_cursors_do_not_cross_seats() {
+fn only_the_latest_view_per_seat_stays_durable_and_never_crosses_seats() {
     let d = Directory::new();
     let mut s = open(&d);
     let initial = s.head().unwrap();
@@ -233,41 +233,29 @@ fn private_outbox_pagination_and_cursors_do_not_cross_seats() {
     t.publications[3].push(publication(3));
     commit(&mut s, t);
     for seat in 0..4 {
-        let mut after = 0;
-        let mut count = 0;
-        loop {
-            let page = s.stream_page(seat, after, 1).unwrap();
-            assert!(page.entries.len() <= 1);
-            for entry in &page.entries {
-                assert_eq!(entry.cursor.get(), after + 1);
-                let Publication::ViewReplaced { observation } = &entry.publication else {
-                    panic!("expected view")
-                };
-                assert_eq!(observation.view.viewer.0, seat);
-                assert_eq!(
-                    observation.view.objects[0].handle.0,
-                    format!("seat-{seat}-private")
-                );
-                count += 1;
-            }
-            after = page.next.get();
-            if !page.has_more {
-                break;
-            }
-        }
-        assert_eq!(count, [3, 1, 2, 1][seat as usize]);
-        assert!(s.stream_page(seat, after + 1, 1).is_err());
+        let (head, entries) = s.latest_entries(seat).unwrap();
+        assert_eq!(head, [3, 1, 2, 1][seat as usize]);
+        let [entry] = entries.as_slice() else {
+            panic!("one latest view")
+        };
+        assert_eq!(entry.cursor.get(), head);
+        let Publication::ViewReplaced { observation } = &entry.publication else {
+            panic!("expected view")
+        };
+        assert_eq!(observation.view.viewer.0, seat);
+        assert_eq!(
+            observation.view.objects[0].handle.0,
+            format!("seat-{seat}-private")
+        );
     }
-    for (seat, limit) in [(4, 1), (0, 0), (0, 33)] {
-        assert!(s.stream_page(seat, 0, limit).is_err());
-    }
+    assert!(s.latest_entries(4).is_err());
     for limit in [0, 129] {
         assert!(s.records_after(0, limit).is_err());
     }
 }
 
 #[test]
-fn a_projection_for_another_viewer_cannot_enter_the_wrong_private_outbox() {
+fn a_projection_for_another_viewer_cannot_enter_the_wrong_private_stream() {
     let d = Directory::new();
     let mut s = open(&d);
     let initial = s.head().unwrap();
@@ -276,7 +264,7 @@ fn a_projection_for_another_viewer_cannot_enter_the_wrong_private_outbox() {
     t.publications[3].push(publication(1));
     assert!(
         s.commit(s.generation(), t).is_err(),
-        "wrong viewer accepted into seat3 outbox"
+        "wrong viewer accepted into seat3 stream"
     );
     assert_empty(&s, &initial);
     assert!(s.existing_submission(0, &request(1, 0)).unwrap().is_none());

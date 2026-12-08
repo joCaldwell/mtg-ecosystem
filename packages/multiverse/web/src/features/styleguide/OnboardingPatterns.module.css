@@ -1,2 +1,3 @@
-/* Holds the open Explainer's popover so it does not cover the next example. */
-.openExplainer { min-height: calc(var(--s-8) * 6); }
+.controls { align-items: flex-start; max-width: var(--confirm-w); }
+.controls > * { align-self: stretch; }
+.row { display: flex; flex-wrap: wrap; gap: var(--s-3); }

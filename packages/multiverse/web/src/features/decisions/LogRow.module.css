@@ -31,21 +31,9 @@
   color: var(--muted);
 }
 
-.unread {
-  display: inline-block;
+.status {
   margin-left: var(--s-4);
-  padding: 0 var(--s-3);
-  border-radius: var(--r-pill);
-  background: var(--agent-bg);
-  color: var(--agent);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-.undone {
-  margin-left: var(--s-4);
-  color: var(--faint);
-  font-size: var(--text-xs);
+  vertical-align: middle;
 }
 
 .action {
@@ -81,7 +69,6 @@
 
 .sign {
   margin-right: var(--s-3);
-  font-family: var(--font-mono);
   color: var(--faint);
 }
 
@@ -90,6 +77,3 @@
   font-size: var(--text-xs);
 }
 
-.agentAuthor {
-  color: var(--agent);
-}

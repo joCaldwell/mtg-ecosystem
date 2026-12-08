@@ -3,5 +3,5 @@
 .table thead { color: var(--text-soft); }
 .table thead th { font-weight: 500; text-align: right; }
 .table th:first-child { text-align: left; }
-.table td { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.table td { text-align: right; }
 .color { display: flex; align-items: center; gap: var(--s-3); font-weight: 500; }

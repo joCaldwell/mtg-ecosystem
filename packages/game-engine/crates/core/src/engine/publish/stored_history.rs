@@ -155,7 +155,7 @@ impl StoredStack {
             .map(|n| n.value.clone().map_handles(|h| StackHandle::from(&h)))
             .collect()
     }
-    #[cfg(any(debug_assertions, feature = "testkit"))]
+    #[cfg(any(debug_assertions, test, feature = "testkit"))]
     fn matches_public(&self, rows: &[VisibleStackEntry]) -> bool {
         self.len == rows.len()
             && self
@@ -304,6 +304,9 @@ pub struct StoredPermittedView {
     // follow the same immutable allocation as their typed values.
     segments: OnceLock<Result<Segments, String>>,
     pub commanders_bytes: CollectionBytes,
+    // Cached standalone retention charge (`retention_charge(None)`), derived
+    // only from `data` so `check_history_capacity` never re-serializes views.
+    standalone_charge: OnceLock<usize>,
 }
 impl Clone for StoredPermittedView {
     fn clone(&self) -> Self {
@@ -311,6 +314,7 @@ impl Clone for StoredPermittedView {
             data: self.data.clone(),
             segments: OnceLock::new(),
             commanders_bytes: self.commanders_bytes.clone(),
+            standalone_charge: OnceLock::new(),
         }
     }
 }
@@ -342,6 +346,7 @@ impl<'de> Deserialize<'de> for StoredPermittedView {
             data,
             segments: OnceLock::new(),
             commanders_bytes: Arc::new(OnceLock::new()),
+            standalone_charge: OnceLock::new(),
         })
     }
 }
@@ -419,6 +424,7 @@ impl From<PermittedView> for StoredPermittedView {
             },
             segments: OnceLock::new(),
             commanders_bytes: Arc::new(OnceLock::new()),
+            standalone_charge: OnceLock::new(),
         }
     }
 }
@@ -539,6 +545,7 @@ impl StoredPermittedView {
             },
             segments: OnceLock::new(),
             commanders_bytes,
+            standalone_charge: OnceLock::new(),
         }
     }
     /// This view with its priority holder and turn replaced. Every shared
@@ -555,6 +562,7 @@ impl StoredPermittedView {
             data,
             segments: OnceLock::new(),
             commanders_bytes: self.commanders_bytes.clone(),
+            standalone_charge: OnceLock::new(),
         }
     }
     pub fn to_public(&self) -> PermittedView {
@@ -617,7 +625,7 @@ impl StoredPermittedView {
         }
     }
     /// Whether this stored view equals a public view, row for row.
-    #[cfg(any(debug_assertions, feature = "testkit"))]
+    #[cfg(any(debug_assertions, test, feature = "testkit"))]
     pub fn matches_public(&self, view: &PermittedView) -> bool {
         let PermittedView {
             known_searched_hand,
@@ -875,6 +883,7 @@ impl StoredPermittedView {
     pub fn mutate_object(&mut self, index: usize, edit: impl FnOnce(&mut VisibleObject)) {
         // No &mut StoredObject/StoredViewData escapes; the caller cannot warm a
         // row cache while retaining its mutable underlying VisibleObject.
+        self.standalone_charge.take();
         let row = &mut Arc::make_mut(&mut self.data.objects)[index];
         let mut public = row.0.value.clone().map_handles(|h| ObjectHandle::from(&h));
         edit(&mut public);
@@ -904,6 +913,11 @@ pub fn payload_charge(value: &impl Serialize) -> usize {
     count.0
 }
 impl StoredPermittedView {
+    pub(in crate::engine) fn standalone_retention_charge(&self) -> usize {
+        *self
+            .standalone_charge
+            .get_or_init(|| self.retention_charge(None))
+    }
     fn retention_charge(&self, previous: Option<&Self>) -> usize {
         let previous = previous.filter(|p| p.viewer == self.viewer);
         let mut metadata = self.data.clone();
@@ -979,6 +993,7 @@ impl PartialEq for StoredHistory {
 }
 impl Eq for StoredHistory {}
 impl StoredHistory {
+    #[cfg(feature = "testkit")]
     pub fn retention_charge(&self) -> usize {
         self.1
     }
@@ -988,10 +1003,6 @@ impl StoredHistory {
     #[cfg(feature = "testkit")]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-    pub fn clear(&mut self) {
-        self.0.clear();
-        self.1 = 0;
     }
     pub fn last(&self) -> Option<&StoredPermittedView> {
         self.0.last()

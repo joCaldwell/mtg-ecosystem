@@ -45,7 +45,7 @@
 .name { color: var(--text); font-weight: 650; }
 .name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .deck p { margin: var(--s-1) 0; color: var(--text-soft); }
-.details { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); color: var(--muted); font: var(--text-xs) var(--font-mono); }
+.details { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); color: var(--muted); font-size: var(--text-xs); }
 
 @media (max-width: 959px) {
   .playContent { padding: var(--s-7); }
