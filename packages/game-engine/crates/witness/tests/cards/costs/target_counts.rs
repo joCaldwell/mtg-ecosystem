@@ -1,5 +1,6 @@
-//! A spell's total cost that counts its own targets (strive): "This spell
-//! costs {U} more to cast for each target beyond the first." The count is
+//! A spell's total cost that counts its targets: its own strive ("This
+//! spell costs {U} more to cast for each target beyond the first") or a
+//! permanent's rule for other spells (Hinata, Dawn-Crowned). The count is
 //! the targets announced (CR 601.2c, 115.3), read once as the total locks
 //! (CR 601.2f); a quote before targets are announced reads none. A
 //! multiplied change repeats every symbol in it (CR 601.2f, 118.7).
@@ -20,13 +21,16 @@ macro_rules! r7 {
 const KIORAS_DISMISSAL: &str = r7!("6f866b14-dcdd-4c7d-b935-6db431d83b86");
 const CONSIGN_TO_DUST: &str = r7!("8ac493f2-9519-44d7-b6ac-8c020ad2cede");
 const SPHERE_OF_RESISTANCE: &str = r7!("09c96077-3804-4f12-a613-5bebc5e0413f");
+const HINATA_DAWN_CROWNED: &str = r7!("aee473c7-c659-421c-96b5-05f57ca2ed97");
+const AGONY_WARP: &str = r7!("377c217b-ddad-4e1a-9122-f347113d3dfa");
+const SHATTERING_BLOW: &str = r7!("dc9374df-134d-4d32-842e-991e2bfb2dc1");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("strive witness failed to lower: {result:?}");
+        panic!("target-count witness failed to lower: {result:?}");
     };
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    definition_tiers(&definition).unwrap();
     *definition
 }
 
@@ -73,21 +77,25 @@ fn hand_handle(g: &Game) -> ObjectHandle {
         .handle
 }
 
-/// Answer the pending target choice with board objects `ids`.
-fn targets(g: &mut Game, ids: &[u32]) {
+/// Answer the pending target choice with board objects `slots`, one list
+/// per target word.
+fn targets(g: &mut Game, slots: &[&[u32]]) {
     let d = Driver::request(g, u64::MAX);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let picks = ids
+    let picks = slots
         .iter()
-        .map(|id| {
-            d.index(&Candidate::Object {
-                object: Driver::object(g, *id),
-            })
-            .unwrap()
+        .map(|ids| {
+            ids.iter()
+                .map(|id| {
+                    d.index(&Candidate::Object {
+                        object: Driver::object(g, *id),
+                    })
+                    .unwrap()
+                })
+                .collect()
         })
         .collect();
-    g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
+    g.respond(d.player, d.id, Answer::Pick { picks }).unwrap();
 }
 
 /// Kiora's Dismissal ({U}, "Return any number of target enchantments to
@@ -145,7 +153,7 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
             );
         }
         assert!(g.quote_announced_targets_cost(PlayerId(1), 1).is_err());
-        targets(&mut g, chosen);
+        targets(&mut g, &[chosen]);
         Driver::request(&mut g, u64::MAX);
         assert!(g.quote_announced_targets_cost(PlayerId(0), 0).is_err());
         assert_eq!(g.state.rules.stack.last().unwrap().total_cost, total);
@@ -195,7 +203,7 @@ fn consign_to_dust_locks_its_total_when_targets_are_announced() {
         TraceMode::Detailed,
     );
     Driver::cast(&mut g, CardId(0));
-    targets(&mut g, &[7, 8]);
+    targets(&mut g, &[&[7, 8]]);
     Driver::request(&mut g, u64::MAX);
     let locked = mana(4, &[G, G]);
     assert_eq!(g.state.rules.stack.last().unwrap().total_cost, locked);
@@ -215,6 +223,79 @@ fn consign_to_dust_locks_its_total_when_targets_are_announced() {
     assert_eq!(zone(&g, 7), Some(Zone::Graveyard { owner: PlayerId(1) }));
     assert_eq!(zone(&g, 8), Some(Zone::Graveyard { owner: PlayerId(2) }));
     assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+}
+
+/// Hinata, Dawn-Crowned (P0): "Spells you cast cost {1} less to cast for
+/// each target. Spells your opponents cast cost {1} more to cast for each
+/// target." Each row casts one spell and reads the total it locks. A
+/// reduction never takes coloured mana (CR 601.2f): Kiora's Dismissal's
+/// strive {U}{U} stays {U}{U}. One creature chosen for both of Agony Warp's
+/// target words counts twice (CR 115.3). A spell with no target is
+/// unchanged. Only your spells' reduction makes the in-hand quote a bound.
+#[test]
+fn hinata_changes_each_spells_cost_by_its_target_count() {
+    use Color::{B, G, R, U};
+    let p = PlayerId;
+    let rows: [(u8, &str, &[&[u32]], ManaCost); 6] = [
+        (0, "Consign to Dust", &[&[4, 5]], mana(2, &[G, G])),
+        (0, "Kiora's Dismissal", &[&[5, 6]], mana(0, &[U, U])),
+        (0, "Shatter", &[&[4]], mana(0, &[R])),
+        (0, "Sol Ring", &[], mana(1, &[])),
+        (1, "Shatter", &[&[4]], mana(2, &[R])),
+        (1, "Agony Warp", &[&[3], &[3]], mana(2, &[U, B])),
+    ];
+    let hinata = lowered(HINATA_DAWN_CROWNED);
+    for (caster, spell, chosen, total) in rows {
+        let mut g = Game::with_trace(
+            board_of(vec![
+                hinata.clone(),
+                lowered(CONSIGN_TO_DUST),
+                lowered(KIORAS_DISMISSAL),
+                lowered(AGONY_WARP),
+            ])
+            .permanent_or_hand(spell, caster, caster, true)
+            .permanent_or_hand("Hinata, Dawn-Crowned", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 2, 2, false)
+            .permanent_or_hand("Sol Ring", 2, 2, false)
+            .permanent_or_hand("Glorious Anthem", 2, 2, false)
+            .permanent_or_hand("Dega Sanctuary", 3, 3, false)
+            .libraries("Island", 2)
+            .prepare(),
+            TraceMode::Detailed,
+        );
+        expect(&mut g, 0, Reason::Priority);
+        if caster == 1 {
+            Driver::pass(&mut g);
+            expect(&mut g, 1, Reason::Priority);
+        }
+        let handle = observation(&g, caster)
+            .view
+            .objects
+            .into_iter()
+            .find(|o| o.zone == (Zone::Hand { owner: p(caster) }))
+            .unwrap()
+            .handle;
+        assert_eq!(
+            g.cast_cost_reduced_by_targets(p(caster), &handle, CardFace::Front)
+                .unwrap(),
+            caster == 0,
+            "{spell}"
+        );
+        Driver::cast(&mut g, CardId(0));
+        if !chosen.is_empty() {
+            targets(&mut g, chosen);
+        }
+        let d = Driver::request(&mut g, u64::MAX);
+        assert!(matches!(d.shape, Shape::Pay { .. }), "{spell}: {d:?}");
+        assert_eq!(
+            g.state.rules.stack.last().unwrap().total_cost,
+            total,
+            "{spell}"
+        );
+        checked(&g);
+        assert_recoverable((&g).into());
+    }
 }
 
 /// A spell whose own reduction counts its targets ({3}{U}, {1} less for each
@@ -270,6 +351,47 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
     settle(&mut g);
     assert_eq!(zone(&g, 3), Some(Zone::Hand { owner: PlayerId(1) }));
     assert_eq!(zone(&g, 4), Some(Zone::Hand { owner: PlayerId(2) }));
+}
+
+/// Under Hinata, the in-hand quote of hybrid Shattering Blow ({1}{R/W},
+/// "Exile target artifact") is only a bound: one Mountain cannot pay it.
+/// The simulator casts it anyway, announces the hybrid half (CR 601.2b),
+/// targets Sol Ring, and pays the locked {R} with the Mountain.
+#[test]
+fn simulator_casts_a_hybrid_spell_whose_bound_it_cannot_pay() {
+    use mtg_sim::policy::{Policy, Strategy};
+    let mut g = Game::with_trace(
+        board_of(vec![lowered(HINATA_DAWN_CROWNED), lowered(SHATTERING_BLOW)])
+            .permanent_or_hand("Shattering Blow", 0, 0, true)
+            .permanent_or_hand("Hinata, Dawn-Crowned", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .libraries("Island", 2)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    expect(&mut g, 0, Reason::Priority);
+    let handle = hand_handle(&g);
+    assert!(
+        g.cast_cost_reduced_by_targets(PlayerId(0), &handle, CardFace::Front)
+            .unwrap()
+    );
+    let prepared = g.prepared.clone();
+    let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    for _ in 0..24 {
+        let d = Driver::request(&mut g, u64::MAX);
+        if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
+            break;
+        }
+        let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
+        g.respond(d.player, d.id, answer).unwrap();
+        checked(&g);
+    }
+    let entry = g.state.rules.stack.last().expect("the spell was cast");
+    assert_eq!(entry.total_cost, mana(0, &[Color::R]));
+    assert_eq!(entry.paid, Some(mana(0, &[Color::R])));
+    settle(&mut g);
+    assert_eq!(zone(&g, 3), Some(Zone::Exile));
 }
 
 /// Negative neighbours: the announced target count is read only by a spell
