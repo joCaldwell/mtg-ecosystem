@@ -17,6 +17,7 @@ import * as memory from "../src/memory.ts";
 import * as activity from "../src/activity.ts";
 import * as focus from "../src/focus.ts";
 import * as sharing from "../src/sharing.ts";
+import * as discover from "../src/discover.ts";
 import * as stats from "../src/stats.ts";
 import * as state from "../src/state.ts";
 import * as playtest from "../src/playtest/service.ts";
@@ -130,7 +131,8 @@ test("mutating and read capabilities enforce tenant 404, lifecycle and human-onl
 const VISIBILITY_ROWS = [["private", 0], ["unlisted", 0], ["public", 0], ["public", 1]] as const;
 const PUBLIC_KEYS = {
   top: ["brief", "cards", "checks", "computed", "deck", "engines", "power", "price", "slots", "tags", "tokens", "tokens_status"],
-  deck: ["category", "color_identity", "commander", "name", "owner", "parent", "slug", "visibility"],
+  deck: ["category", "color_identity", "commander", "copies", "name", "owner", "parent", "slug", "views", "visibility"],
+  tile: ["bracket", "card_count", "category", "color_identity", "commander_art", "commanders", "copies", "name", "owner_handle", "price", "public_since", "slug", "views"],
   power: ["latest_owner_assessment", "target"],
   price: ["as_of", "currency", "source", "store", "total_cents", "unpriced"],
   decision: ["at", "by", "cards", "kind", "reason", "summary"],
@@ -174,9 +176,14 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
         for (const [visibility, suggestions] of VISIBILITY_ROWS) {
           for (const published of [0, 1]) {
             db.prepare("UPDATE decks SET visibility=?, accept_suggestions=?, category=?, publish_decisions=? WHERE id=?").run(visibility, suggestions, category, published, t.id);
+            db.prepare(visibility === "public" ? "INSERT OR IGNORE INTO public_since(deck_id) VALUES (?)" : "DELETE FROM public_since WHERE deck_id = ?").run(t.id);
             const before = personalSnapshot(db);
             for (const [who, viewer] of actors) {
               const owner = viewer?.user_id === 1, readable = owner || visibility !== "private", label = `${who} ${visibility} ${category} pub=${published}`;
+              // Browse lists Public decks only, for everyone, owner included.
+              const tiles = discover.listPublicDecks(db, viewer, {}).decks;
+              assert.equal(tiles.some(d => d.slug === slugOf(t)), visibility === "public", label);
+              for (const tile of tiles) { assert.deepEqual(Object.keys(tile).sort(), PUBLIC_KEYS.tile); assert.ok(!PRIVATE_TEXT.some(p => JSON.stringify(tile).includes(p))); }
               if (!readable) {
                 for (const run of [() => state.publicDeckState(db, viewer, slugOf(t)), () => interop.exportPublicDeck(db, viewer, slugOf(t)), () => decks.requireViewableDeck(db, viewer, slugOf(t))]) {
                   assert.throws(run, notFound, label);
@@ -271,6 +278,40 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
     assert.equal(isDeckOwner(db2, a.ag, a.id), true); assert.equal(isDeckOwner(db2, b.ag, a.id), false);
     assert.throws(() => requireDeckOwner(db2, b.ag, a.id), notFound); assert.throws(() => requireSelf(a.ag, 2), notFound);
   } finally { f2.db.close(); }
+});
+
+test("views count unique non-owner, non-bot readers per UTC day without storing who; copies are other owners' forks; Browse sorts and filters", () => {
+  const f = fixture(), { db } = f;
+  try {
+    const [a, b] = f.targets.filter(x => x.ui.user_id === 1), other = f.users[1];
+    for (const t of [a, b]) sharing.setVisibility(db, t.ui, t.id, "public");
+    db.prepare("UPDATE public_since SET at = CASE deck_id WHEN ? THEN '2026-12-02 00:00:00' ELSE '2026-12-01 00:00:00' END").run(b.id);
+    const firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+    const day = (d: number, h = 10) => new Date(Date.UTC(2026, 11, d, h));
+    const deck = decks.requireViewableDeck(db, null, slugOf(a));
+    const read = (viewer: Actor | null, address: string, at: Date, userAgent: string | undefined = firefox) => discover.recordView(db, deck, viewer, { address, userAgent }, at);
+    read(null, "203.0.113.7", day(1)); read(null, "203.0.113.7", day(1, 23), "Mozilla/5.0 Chrome/150.0"); read(null, "198.51.100.2", day(1));
+    read(other, "203.0.113.7", day(1)); read(other, "192.0.2.1", day(1, 23));
+    read(a.ui, "203.0.113.9", day(1));
+    for (const bot of ["Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", "facebookexternalhit/1.1", ""])
+      read(null, "203.0.113.10", day(1), bot);
+    assert.equal(discover.viewsAndCopies(db, a.id, day(1)).views, 3);
+    read(null, "203.0.113.7", day(2));
+    assert.equal(discover.viewsAndCopies(db, a.id, day(2)).views, 4);
+    assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM deck_views").all()), /203\.0|198\.51|192\.0|Firefox|user:/);
+    // The window: a read 30 days on prunes day 1 and counts alone.
+    read(null, "203.0.113.7", day(31));
+    assert.deepEqual(db.prepare("SELECT DISTINCT day FROM deck_views ORDER BY day").all().map((r: any) => r.day), ["2026-12-02", "2026-12-31"]);
+
+    fork.forkDeck(db, other, { slug: slugOf(b) }, "Copied");
+    fork.forkDeck(db, b.ui, { slug: slugOf(b) }, "Own copy");
+    assert.equal(discover.viewsAndCopies(db, b.id).copies, 1);
+    const now = day(2), slugs = (q: discover.PublicDeckQuery) => discover.listPublicDecks(db, null, q, now).decks.map(d => d.slug);
+    for (const [q, expected] of [
+      [{}, [a, b]], [{ sort: "copies" }, [b, a]], [{ sort: "new" }, [b, a]], [{ q: "THEORY" }, [b]], [{ q: "forest" }, [a, b]],
+      [{ colors: "C" }, [a, b]], [{ colors: "G" }, []], [{ max_cents: 0 }, [a, b]], [{ bracket: 3 }, []], [{ commander: "id-forest" }, []], [{ limit: 1, page: 2 }, [b]],
+    ] as Array<[discover.PublicDeckQuery, typeof a[]]>) assert.deepEqual(slugs(q), expected.map(slugOf), JSON.stringify(q));
+  } finally { db.close(); }
 });
 
 function personalSnapshot(db: Database) {

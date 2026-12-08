@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 
-export type PageName = "home" | "decks" | "inbox" | "memories" | "profile" | "activity" | "settings" | "design";
+export type PageName = "home" | "decks" | "browse" | "inbox" | "memories" | "profile" | "activity" | "settings" | "design";
 /** `review` opens the deck with its pending proposals already drawn into the
  *  list — the link the inbox hands a proposal off with. `proposal` names the
  *  one the inbox had selected, so the review starts at its first decision; the
@@ -58,7 +58,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     const value = segment(shared[2]);
     if (value != null) return shared[1] === "d" ? { page: "shared", slug: value } : { page: "user", handle: value };
   }
-  const page = path.match(/^\/(decks|inbox|memories|profile|activity|settings|design|signin|privacy|terms)$/)?.[1];
+  const page = path.match(/^\/(decks|browse|inbox|memories|profile|activity|settings|design|signin|privacy|terms)$/)?.[1];
   return { page: (page ?? "missing") as PageName | "signin" | "privacy" | "terms" | "missing" };
 }
 
@@ -85,9 +85,10 @@ export function href(route: Route): string {
   }
 }
 
-/** Shared pages render without the signed-in app around them (§18.5). */
+/** Pages anyone may read, signed in or not (§18.5, §18.6). Shared pages
+ *  render without the signed-in app around them; Browse is in it when signed in. */
 export function isPublicRoute(route: Route): boolean {
-  return route.page === "shared" || route.page === "user";
+  return route.page === "shared" || route.page === "user" || route.page === "browse";
 }
 
 /** Where sign-in returns to: a same-origin path only (one leading "/", no
