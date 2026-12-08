@@ -1,4 +1,4 @@
-import { GameClient, HttpError, ProtocolError, TransportError, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION } from '@multiverse/game-server-sdk/browser';
+import { GameClient, HttpError, ProtocolError, TransportError, parseClientConfig, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION, type ClientConfig } from '@multiverse/game-server-sdk/browser';
 import { ReadSession, type SessionEffects } from '../controller.ts';
 import { immutable, SessionFailure, type FailureKind } from '../read-state.ts';
 import { IndexedDBCommandJournal } from './command-journal.ts';
@@ -27,6 +27,16 @@ async function bounded<T>(signal: AbortSignal, operation: (signal: AbortSignal) 
   const timer = setTimeout(abort, 30_000);
   try { return await operation(deadline.signal); }
   finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
+}
+
+async function proxiedClientConfig(fetcher: typeof fetch, url: string, signal: AbortSignal): Promise<ClientConfig> {
+  let response: Response;
+  try { response = await fetcher(url, { method: 'GET', headers: { Accept: 'application/json' }, redirect: 'error', cache: 'no-store', signal }); }
+  catch (error) { if (error instanceof SessionFailure) throw error; throw new TransportError(); }
+  const reject = async (error: Error): Promise<never> => { await response.body?.cancel().catch(() => {}); throw error; };
+  if (!response.ok) return reject(new HttpError(response.status));
+  if (Number(response.headers.get('content-length')) > 4096) return reject(new ProtocolError('Client config exceeds limit'));
+  return parseClientConfig(await response.text());
 }
 
 /** Command-enabled composition requires the explicitly qualified SDK build
@@ -65,13 +75,15 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         }
         return response;
       };
-      // The public SDK still validates numeric-loopback client configuration and
-      // bounds its body. Only the app-selected path changes its transport; no
-      // bootstrap/config value can select a fetch target. Hosted origins retain
-      // an explicit gate until that separate transport contract is qualified.
-      const config = await bounded(signal, deadline => readClientConfig(origin, { signal: deadline,
-        ...(endpoint ? { fetch: (_input, init) => sessionFetch(`${baseURL}/client-config.json`, init) } : {}),
-      }));
+      // A direct session reads its numeric-loopback host through the SDK. The
+      // app-selected same-origin proxy is the site's own (HTTPS) origin, which
+      // the SDK's loopback base check refuses, so it reads the same document
+      // through sessionFetch. parseClientConfig still bounds the body and
+      // requires a numeric-loopback server_origin; no bootstrap or config value
+      // can select a fetch target.
+      const config = await bounded(signal, deadline => endpoint
+        ? proxiedClientConfig(sessionFetch, `${baseURL}/client-config.json`, deadline)
+        : readClientConfig(origin, { signal: deadline }));
       if (signal.aborted) throw new SessionFailure('disconnected');
       // Both producer/parser contracts require the explicit SocketAddr spelling,
       // including :80. URL.origin alone would lose the default port distinction.
