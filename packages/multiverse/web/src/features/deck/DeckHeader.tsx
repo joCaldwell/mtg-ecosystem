@@ -15,6 +15,7 @@ import { DeckStat } from "./DeckStat.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUi } from "./DeckUi.tsx";
 import styles from "./DeckHeader.module.css";
+import { VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
 export function DeckHeader({ compact = false }: { compact?: boolean }) {
   const state = useDeckState();
@@ -192,7 +193,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
           <ToolbarSeparator />
           {/* The icon shows the sharing state and the name says it. */}
           <IconButton onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
-            label={deck.visibility === "private" ? "Share" : `Share · ${deck.visibility === "public" ? "Public" : "Unlisted"}`}>
+            label={deck.visibility === "private" ? "Share" : `Share · ${VISIBILITY_LABEL[deck.visibility]}`}>
             <Icon name={deck.visibility === "private" ? "share" : deck.visibility === "public" ? "globe" : "link"} />
           </IconButton>
           <Menu icon="more" label="More" align="end" items={moreItems} />

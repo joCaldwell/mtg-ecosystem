@@ -445,7 +445,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     proposals: listProposals(db, actor, { status: "open" }).filter(p => requireDeck(db, actor, p.deck_id).category !== "archived"),
     document_edits: listDocumentEdits(db, actor, { status: "pending" }).filter(e => e.deck_id == null || requireDeck(db, actor, e.deck_id).category !== "archived"),
     unreviewed: unreviewedCount(db, actor),
-    playgroups: actor.via === "ui" ? playgroupInbox(db, actor) : { invites: [], mentions: [] },
+    playgroups: actor.via === "ui" ? playgroupInbox(db, actor) : { member_of: 0, invites: [], mentions: [] },
   });
   route("GET", /^\/api\/inbox$/, inbox);
   route("GET", /^\/api\/proposal-history$/, (actor) => ({

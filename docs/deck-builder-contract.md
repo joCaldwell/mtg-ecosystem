@@ -148,6 +148,7 @@ Personal tokens are `dbk_` + 32 random bytes, stored SHA-256 hashed.
 | Visibility | Read `/d/<slug>` | On `/u/<handle>` | Search engines |
 | --- | --- | --- | --- |
 | **Private** (default) | Owner only (`404` for others) | No | `noindex` |
+| **Playgroups** | Members of the owner's playgroups whom the owner hasn't blocked | No | `noindex` |
 | **Unlisted** | Anyone with link | No | `noindex` |
 | **Public** | Anyone | Yes | Indexable |
 
@@ -168,13 +169,19 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 ### 18.6 Without an account
 
-Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, deckless `/api/search`, `/api/resolve`, `/api/cards/:id/table`.
+Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, `GET /api/public/playgroup-links/:code` (a missing code charges the claim limiter), deckless `/api/search`, `/api/resolve`, `/api/cards/:id/table`.
 
 `GET /api/public/decks` (Browse) lists Public decks only, as tiles drawn from the §18.3 allowlist: slug, name, category, owner handle, colour identity, commanders with credited art, card count, price in the viewer's currency, the owner's target bracket, views, copies (people who forked it across owners) and when it became Public. Parameters: `q` (deck name, main-deck card or owner handle), `colors` (exact identity, WUBRG order, `C` for colourless), `max_cents`, `bracket` (1–5), `commander` (oracle id), `sort` (`views` default, `copies`, `new`), `page`, `limit` (≤48). Returns `{decks, total, currency, next_page, commander}`; `commander` names the filter's card (`{oracle_id, name}`), else null.
 
 ### 18.7 Agents
 
 `get_deck`, `compare_decks` (`other`) and `fork_deck` (`deck`) accept viewable slugs; all other tools reject slugs.
+
+### 18.8 Playgroups
+
+- At most 20 members. The owner renames, sets the banner, removes members and turns links off; an owner who leaves hands over to the longest-standing member, and the last to leave deletes it. Leaving or removal deletes that member's posts, links, sent invites and mentions there.
+- Invite links: any member makes one (default 7 days and 5 uses, at most 30 and 20); it replaces their last. A dead link shows only the name and banner.
+- The feed: posts, joins, newly shared decks and their daily adds and cuts.
 
 ## 19. Community safety
 
@@ -193,6 +200,7 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 ### 19.2 Blocking
 
 - Blocks are one-way and silent. A blocked user cannot comment on the blocker's decks, invite them or be seated with them, and their comments are hidden from the blocker everywhere.
+- In playgroups a block either way hides each one's posts, feed events and presence from the other and silently drops a handle invite. A link reads as expired to someone a member blocked; someone who blocked a member must unblock to join.
 - Blocking cannot hide public decks, which anyone can read signed out; the block dialog says so.
 
 ### 19.3 Comments
@@ -200,7 +208,7 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 - Plain text, at most 1,000 characters, flat with @-mentions; no images and no clickable links.
 - Deck owners may delete any comment on their deck and turn comments off per deck.
 - Anyone who can read a deck can read its comments; only signed-in users post.
-- Commenting, inviting, reporting and blocking are UI-only (`Actor.via = ui`); agents get no tools for them.
+- Commenting, posting, inviting, joining, reporting and blocking are UI-only (`Actor.via = ui`); agents get no tools for them.
 
 ### 19.4 Names and text
 
@@ -211,7 +219,7 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 ### 19.5 Limits
 
 - Every account has per-hour caps on comments and invites; accounts under 24 hours old get lower caps.
-- Hourly caps (established / under 24 hours): reports 10 / 3, blocks 30 / 10, new decks and forks 100 / 20, publishing 60 / 10. Counters live in server memory. Over a cap answers 429 with `Retry-After` and a sentence saying when to try again.
+- Hourly caps (established / under 24 hours): reports 10 / 3, blocks 30 / 10, new decks and forks 100 / 20, publishing 60 / 10, posts 60 / 10, invites 30 / 5, invite links 20 / 3, new playgroups 10 / 2. Counters live in server memory. Over a cap answers 429 with `Retry-After` and a sentence saying when to try again.
 - Users must be 13 or older: creating an account needs a ticked "I'm 13 or older" box, stored as `age_confirmed_at`. Accounts created before the box stay unconfirmed.
 
 ### 19.6 Reports and moderation
@@ -219,8 +227,8 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 - Users can report a comment, a profile, a deck's name or text, or a player after a game.
 - Reports reach an admin-only queue. Admin actions are hide, suspend (read-only account) and ban; each is logged with actor, target, reason and time.
 - Content reported by several distinct users is hidden until reviewed.
-- Reports cover decks and profiles so far, one per user per target; three distinct reporters hide the target until an admin dismisses it. A hidden deck, or any deck of a hidden or banned owner, answers 404 to everyone but its owner and admins and leaves every list and fork link.
-- A suspended account can read, export, delete itself, sign out, block, unblock and make decks private; every other write refuses, over MCP and in games too.
+- Reports cover decks, profiles, playgroup posts and playgroup names, one per user per target; only members report inside a playgroup. A hidden post shows only to its author; a hidden playgroup name reads "Playgroup" and its links stop; three distinct reporters hide the target until an admin dismisses it. A hidden deck, or any deck of a hidden or banned owner, answers 404 to everyone but its owner and admins and leaves every list and fork link.
+- A suspended account can read, export, delete itself, sign out, block, unblock, leave playgroups, mark mentions read and make decks private; every other write refuses, over MCP and in games too.
 - A ban ends sessions, tokens, grants and paired servers and records digests of the email and every linked provider account; a later suspend leaves it in place. Admins cannot be suspended or banned.
 - Sign-in providers may grow beyond Discord; one account may link several identities, and a ban blocks every linked identity from signing in or creating a new account.
 - Appeals go to the operator contact address.
@@ -235,4 +243,4 @@ Deck views count unique non-owner viewers per deck per day. A signed-out viewer 
 
 ### 19.8 Deletion
 
-Deleting an account deletes its comments; a comment others replied to leaves a user-0 "deleted account" placeholder.
+Deleting an account deletes its comments and playgroup posts and hands its playgroups over (§18.8); a comment others replied to leaves a user-0 "deleted account" placeholder.

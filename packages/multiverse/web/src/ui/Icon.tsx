@@ -10,6 +10,7 @@ const PATHS = {
   memories: "M4 2h8v12l-4-3-4 3z",
   activity: "M1 8h3l2-5 3 10 2-5h4",
   profile: "M8 8a3 3 0 100-6 3 3 0 000 6z M2.5 14c.6-3 2.8-4 5.5-4s4.9 1 5.5 4",
+  people: "M6 7.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z M1.5 13.5c.5-2.5 2.2-3.5 4.5-3.5s4 1 4.5 3.5 M11 7.5a2 2 0 100-4 M12.5 10c1.2.4 1.9 1.6 2 3.5",
   settings: "M2 5h7 M12 5h2 M2 11h2 M7 11h7 M10.5 3.5v3 M5.5 9.5v3",
   back: "M13 8H3 M7 4L3 8l4 4",
   // The left rail itself: a panel with its divider, the chevron says which way it moves.

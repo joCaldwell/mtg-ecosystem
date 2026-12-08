@@ -11,7 +11,7 @@ import { Badge } from "../../ui/index.ts";
 import styles from "./PhoneShell.module.css";
 
 export function PhoneShell({ route, children }: { route: Route; children: ReactNode }) {
-  const { waiting } = useInbox();
+  const { waiting, inPlaygroups } = useInbox();
   const decks = route.page === "decks" || route.page === "deck";
   useWindowScroll();
   return (
@@ -24,6 +24,8 @@ export function PhoneShell({ route, children }: { route: Route; children: ReactN
           <a href={href({ page: "home" })} aria-current={route.page === "home" ? "page" : undefined}>Home</a>
           <a href={href({ page: "decks" })} aria-current={decks ? "page" : undefined}>Decks</a>
           <a href={href({ page: "browse" })} aria-current={route.page === "browse" ? "page" : undefined}>Browse</a>
+          {(inPlaygroups || route.page === "playgroups" || route.page === "playgroup") &&
+            <a href={href({ page: "playgroups" })} aria-current={route.page === "playgroups" || route.page === "playgroup" ? "page" : undefined}>Groups</a>}
           <a href={href({ page: "play" })} aria-current={route.page === "play" || route.page === "live-game" || route.page === "servers" ? "page" : undefined}>Play</a>
           <a href={href({ page: "inbox" })} aria-current={route.page === "inbox" ? "page" : undefined}>
             Inbox{waiting > 0 && <Badge tone="agent">{waiting}</Badge>}

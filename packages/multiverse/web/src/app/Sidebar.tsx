@@ -18,11 +18,13 @@ import { useFocus } from "./Focus.tsx";
 import { useInbox } from "./Inbox.tsx";
 import { href, type PageName, type Route } from "./routes.ts";
 import styles from "./Sidebar.module.css";
+import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../domain/visibility.ts";
 
-const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe" | "play" | "inbox" | "decks" | "memories" | "activity" | "settings" }> = [
+const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe" | "people" | "play" | "inbox" | "decks" | "memories" | "activity" | "settings" }> = [
   { page: "home", label: "Home", icon: "home" },
   { page: "decks", label: "My decks", icon: "decks" },
   { page: "browse", label: "Browse", icon: "globe" },
+  { page: "playgroups", label: "Playgroups", icon: "people" },
   { page: "play", label: "Play", icon: "play" },
   { page: "inbox", label: "Inbox", icon: "inbox" },
   { page: "memories", label: "Memories", icon: "memories" },
@@ -35,7 +37,7 @@ const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe
 export function Sidebar({ route, brand = true, collapsed = false, onToggle, toggleDisabled = false }: {
   route: Route; brand?: boolean; collapsed?: boolean; onToggle?: () => void; toggleDisabled?: boolean;
 }) {
-  const { waiting, inbox } = useInbox();
+  const { waiting, inbox, inPlaygroups } = useInbox();
   const deckWaiting = useMemo(() => inbox ? waitingByDeck(inbox) : new Map<number, number>(), [inbox]);
   const { focus } = useFocus();
   const { session } = useSession();
@@ -81,13 +83,14 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
     ? `Last request: ${last.label} · ${ago(last.last_used_at, now)}`
     : "No agent requests yet";
   // Servers are reached from New game and belong to Play.
-  const section = route.page === "live-game" || route.page === "servers" ? "play" : route.page;
+  const section = route.page === "live-game" || route.page === "servers" ? "play" : route.page === "playgroup" ? "playgroups" : route.page;
   // Agent pages appear once they are relevant (DESIGN.md, Navigation): Inbox while it
   // holds something, Memories and Activity once an agent is connected or they hold
   // something. The page being viewed always keeps its item.
   const connected = (connections.data?.length ?? 0) > 0;
   const shownNav = NAV.filter(item => item.page === section
     || (item.page === "inbox" ? waiting > 0
+      : item.page === "playgroups" ? inPlaygroups
       : item.page === "memories" ? connected || hasMemories
       : item.page === "activity" ? connected || hasAgentActivity : true));
   const user = session.user;
@@ -164,8 +167,8 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
                 ? <span className={styles.waiting}><Badge aria-hidden="true" className={styles.waitingBadge}>{count}</Badge><span className="visually-hidden">, {waitingText}</span></span>
                 : <span className="visually-hidden">, {waitingText}</span>)}
               {deck.visibility !== "private" && (
-                <span className={styles.shared} role="img" aria-label={deck.visibility === "public" ? "Public" : "Unlisted"} title={deck.visibility === "public" ? "Public" : "Unlisted: anyone with the link"}>
-                  <Icon name={deck.visibility === "public" ? "globe" : "link"} size={12} />
+                <span className={styles.shared} role="img" aria-label={VISIBILITY_LABEL[deck.visibility]} title={VISIBILITY_LABEL[deck.visibility]}>
+                  <Icon name={VISIBILITY_ICON[deck.visibility]} size={12} />
                 </span>
               )}
             </a>

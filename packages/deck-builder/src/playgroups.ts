@@ -465,6 +465,7 @@ export function playgroupInbox(db: Database, actor: Actor) {
       AND NOT EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'post' AND t.ref = p.id AND t.hidden_at IS NOT NULL)
     ORDER BY p.id DESC`).all(actor.user_id) as { id: number; playgroup_id: number; body: string; created_at: string; user_id: number; author: string; owner: number; name: string; gid: number }[];
   return {
+    member_of: (db.prepare("SELECT COUNT(*) n FROM playgroup_members WHERE user_id = ?").get(actor.user_id) as { n: number }).n,
     invites: invitesFor(db, actor),
     mentions: mentions.filter(m => !blockedEitherWay(db, actor.user_id, m.user_id)).map(m => ({
       post_id: m.id, playgroup_id: m.playgroup_id, author: m.author, body: m.body, created_at: m.created_at,
