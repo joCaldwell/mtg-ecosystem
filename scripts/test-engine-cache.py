@@ -123,8 +123,6 @@ class CacheTests(unittest.TestCase):
         (target / 'x86_64-unknown-linux-gnu/release/deps').mkdir(parents=True)
         (target / 'x86_64-unknown-linux-gnu/release/incremental').mkdir()
         (target / 'CACHEDIR.TAG').write_text('Signature: 8a477f597d28d172789f06886806bc55\n')
-        (target / 'gate-stamps').mkdir()
-        (target / 'gate-stamps/format.json').write_text('{}')
         evidence = repo / 'generated/receipt.json'
         evidence.parent.mkdir(parents=True)
         evidence.write_text('keep')
@@ -145,7 +143,6 @@ class CacheTests(unittest.TestCase):
             self.assertFalse((target / 'release').exists())
             self.assertFalse((target / 'x86_64-unknown-linux-gnu').exists())
             self.assertTrue((target / 'debug/incremental/mtg_core-1/s.bin').exists())
-            self.assertTrue((target / 'gate-stamps/format.json').exists())
             # Next, incremental state; executables stay.
             incremental = storage.usage(target / 'debug/incremental')
             env['ENGINE_CACHE_MAX_GIB'] = str((storage.usage(target) - incremental // 2) / cache.GIB)

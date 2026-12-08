@@ -265,8 +265,7 @@ def eviction_stages(target):
             os.close(child)
     incremental = [(*path, 'incremental') for path in [(name,) for name in profiles] + nested
                    if has_directory(target, *path, 'incremental')]
-    # gate-stamps/ (check-engine-fast-gate.ts) is a few kilobytes that spare gate phases.
-    stale = [(name,) for name in profiles if name not in (GATE_PROFILE, 'gate-stamps')]
+    stale = [(name,) for name in profiles if name != GATE_PROFILE]
     everything = [(name,) for name, _ in entries(target) if name != 'CACHEDIR.TAG']
     return [('non-gate-profiles', stale), ('incremental', incremental), ('target-reset', everything)]
 

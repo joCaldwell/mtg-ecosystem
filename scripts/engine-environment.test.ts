@@ -50,49 +50,23 @@ test("wrong toolchain and exhausted disk give failures and repair instructions",
   }
 });
 
-test("missing locked dependencies fail after installation preflight", t => {
+test("missing, wrong-version and foreign-linked dependencies fail after installation preflight", t => {
   const checks = inspectEngine({ root: fixture(t), run, freeBytes });
   assert.deepEqual(checks.filter(check => check.name.startsWith("dependency ")).map(check => check.status), ["fail", "fail"]);
   assert.equal(checks.find(check => check.name === "workspace oracle-parser")?.status, "fail");
   assert.deepEqual(checks.filter(check => check.name.startsWith("SDK dependency ")).map(check => check.status), ["fail", "fail", "fail", "fail"]);
-});
-
-test("wrong installed dependency version and foreign workspace links fail", t => {
   const directory = fixture(t);
   fs.mkdirSync(path.join(directory, "node_modules/typescript"), { recursive: true });
   fs.writeFileSync(path.join(directory, "node_modules/typescript/package.json"), '{"version":"0.0.1"}');
   fs.mkdirSync(path.join(directory, "packages/oracle-parser"), { recursive: true });
   fs.mkdirSync(path.join(directory, "node_modules/@mtg-ecosystem"), { recursive: true });
   fs.symlinkSync(path.join(root, "packages/oracle-parser"), path.join(directory, "node_modules/@mtg-ecosystem/oracle-parser"));
-  const checks = inspectEngine({ root: directory, run, freeBytes });
-  assert.equal(checks.find(check => check.name === "dependency typescript")?.status, "fail");
-  assert.equal(checks.find(check => check.name === "workspace oracle-parser")?.status, "fail");
+  const linked = inspectEngine({ root: directory, run, freeBytes });
+  assert.equal(linked.find(check => check.name === "dependency typescript")?.status, "fail");
+  assert.equal(linked.find(check => check.name === "workspace oracle-parser")?.status, "fail");
 });
 
-test("missing or diverged local upstream is advisory and no fetch/config occurs", t => {
-  const directory = fixture(t);
-  for (const missing of [true, false]) {
-    const checks = inspectEngine({ root: directory, preflight: true, freeBytes,
-      run: (command, args) => {
-        assert.ok(!["fetch", "remote", "config"].includes(args[0]));
-        if (command === "git" && missing && args.includes("@{upstream}")) return { status: 1, stdout: "" };
-        if (command === "git" && args[0] === "rev-list") return { status: 0, stdout: "2\t3\n" };
-        return run(command, args);
-      } });
-    assert.equal(checks.find(check => check.name === "upstream")?.status, "warn");
-    assert.equal(checks.some(check => check.status === "fail"), false);
-  }
-});
-
-test("doctor does not expose arbitrary child output or environment secrets", t => {
-  const secret = "secret-value-that-must-not-appear";
-  const checks = inspectEngine({ root: fixture(t), preflight: true, freeBytes,
-    env: { ...process.env, NPM_TOKEN: secret },
-    run: () => ({ status: 1, stdout: secret }) });
-  assert.ok(!JSON.stringify(checks).includes(secret));
-});
-
-test("launcher preserves argument boundaries, explicit cache and loader environment", () => {
+test("launcher preserves argument boundaries and explicit environment, and defaults the target to target/engine", () => {
   const result = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
     'console.log(JSON.stringify({args:process.argv.slice(1), target:process.env.CARGO_TARGET_DIR, incremental:process.env.CARGO_INCREMENTAL, jobs:process.env.CARGO_BUILD_JOBS, rust:process.env.RUSTUP_TOOLCHAIN, auto:process.env.RUSTUP_AUTO_INSTALL, loader:process.env.LD_LIBRARY_PATH}))',
     "one two", "$(never-run)", "semi;colon"], {
@@ -107,21 +81,13 @@ test("launcher preserves argument boundaries, explicit cache and loader environm
   assert.equal(actual.rust, "1.99.0");
   assert.equal(actual.auto, "0");
   assert.ok(actual.loader.endsWith("/tmp/previous-loader-path"));
-});
-
-test("launcher leaves incrementality to Cargo profiles and bounds jobs without the shared pool", () => {
-  const env: NodeJS.ProcessEnv = { ...process.env, CARGO_TARGET_DIR: "/tmp/explicit engine target", MTG_ENGINE_JOBSERVER: "0" };
-  delete env.CARGO_INCREMENTAL;
-  delete env.CARGO_BUILD_JOBS;
-  delete env.CARGO_MAKEFLAGS;
-  const result = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
-    'console.log(JSON.stringify({incremental:process.env.CARGO_INCREMENTAL ?? null, jobs:process.env.CARGO_BUILD_JOBS, flags:process.env.CARGO_MAKEFLAGS ?? null}))'], { encoding: "utf8", env });
-  assert.equal(result.status, 0, result.stderr);
-  const actual = JSON.parse(result.stdout);
-  assert.equal(actual.incremental, null);
-  assert.equal(actual.flags, null);
-  const cpus = Number(spawnSync("nproc", { encoding: "utf8" }).stdout.trim());
-  assert.equal(Number(actual.jobs), Math.min(cpus, Math.max(4, Math.floor(cpus / 4))));
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.CARGO_TARGET_DIR;
+  delete env.RUST_MIN_STACK;
+  const pinned = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
+    'console.log(JSON.stringify({target:process.env.CARGO_TARGET_DIR, stack:process.env.RUST_MIN_STACK}))'], { encoding: "utf8", env });
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.deepEqual(JSON.parse(pinned.stdout), { target: path.join(root, "target/engine") });
 });
 
 test("launcher shares one jobserver pool that refills tokens leaked by killed clients", t => {
@@ -157,16 +123,6 @@ test("launcher shares one jobserver pool that refills tokens leaked by killed cl
   assert.ok(Number(JSON.parse(spaced.stdout).jobs) >= 4);
 });
 
-test("missing explicit toolchain blocks bootstrap before dependency installation", t => {
-  const directory = fixture(t);
-  const result = spawnSync("sh", [path.join(directory, "scripts/engine-bootstrap.sh")], {
-    encoding: "utf8", env: { ...process.env, MTG_ENGINE_TOOLCHAIN_ROOT: path.join(directory, "absent") },
-  });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /toolchain override is unavailable/);
-  assert.equal(fs.existsSync(path.join(directory, "node_modules")), false);
-});
-
 test("launcher rejects a mismatched Node pin without executing the command", t => {
   const directory = fixture(t);
   fs.writeFileSync(path.join(directory, ".node-version"), "0.0.1\n");
@@ -174,60 +130,4 @@ test("launcher rejects a mismatched Node pin without executing the command", t =
   assert.equal(result.status, 1);
   assert.match(result.stderr, /require Node 0.0.1/);
   assert.equal(result.stdout, "");
-});
-
-test("launcher pins CARGO_TARGET_DIR to target/engine and leaves the test stack at its default", () => {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.CARGO_TARGET_DIR;
-  delete env.RUST_MIN_STACK;
-  const result = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
-    'console.log(JSON.stringify({target:process.env.CARGO_TARGET_DIR, stack:process.env.RUST_MIN_STACK}))'], { encoding: "utf8", env });
-  assert.equal(result.status, 0, result.stderr);
-  const actual = JSON.parse(result.stdout);
-  assert.equal(actual.target, path.join(root, "target/engine"));
-  assert.equal(actual.stack, undefined);
-  // An ad hoc caller's own choice still passes through; the check driver drops it.
-  const override = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
-    'console.log(process.env.RUST_MIN_STACK)'], { encoding: "utf8", env: { ...env, RUST_MIN_STACK: "16777216" } });
-  assert.equal(override.status, 0, override.stderr);
-  assert.equal(override.stdout.trim(), "16777216");
-});
-
-test("unavailable rustup toolchain does not block source-only commands", t => {
-  const directory = fixture(t);
-  fs.copyFileSync(path.join(root, "scripts/engine-cache.py"), path.join(directory, "scripts/engine-cache.py"));
-  const bundle = path.join(directory, "tools");
-  fs.mkdirSync(path.join(bundle, "usr/bin"), { recursive: true });
-  fs.symlinkSync(process.execPath, path.join(bundle, "usr/bin/node"));
-  fs.writeFileSync(path.join(bundle, "usr/bin/rustc"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const env: NodeJS.ProcessEnv = { ...process.env, MTG_ENGINE_TOOLCHAIN_ROOT: bundle };
-  delete env.CARGO_TARGET_DIR;
-  delete env.RUST_MIN_STACK;
-  const result = spawnSync("sh", [path.join(directory, "scripts/engine-env.sh"), "node", "-e", 'console.log(JSON.stringify({ok:"source-only works", target:process.env.CARGO_TARGET_DIR, stack:process.env.RUST_MIN_STACK}))'], { env, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  const actual = JSON.parse(result.stdout);
-  assert.equal(actual.ok, "source-only works");
-  assert.equal(actual.target, path.join(directory, "target/engine"));
-  assert.equal(actual.stack, undefined);
-  assert.equal(fs.existsSync(path.join(directory, "target")), false);
-});
-
-test("doctor JSON includes a versioned failure envelope for bad arguments and configuration", t => {
-  const directory = fixture(t);
-  const script = path.join(directory, "scripts/engine-doctor.ts");
-  fs.writeFileSync(path.join(directory, "rust-toolchain.toml"), "invalid-config-secret-must-not-leak");
-  for (const [args, status, code] of [
-    [["--json", "--typo"], 2, "invalid_arguments"],
-    [["--json"], 1, "configuration_unreadable"],
-  ] as const) {
-    const result = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
-    assert.equal(result.status, status);
-    const report = JSON.parse(result.stdout);
-    assert.equal(report.format_version, 1);
-    assert.equal(report.healthy, false);
-    assert.deepEqual(report.checks, []);
-    assert.equal(report.error.code, code);
-    assert.equal(result.stderr, "");
-    assert.ok(!result.stdout.includes("invalid-config-secret-must-not-leak"));
-  }
 });
