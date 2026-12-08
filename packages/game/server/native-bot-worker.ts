@@ -3,7 +3,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import { GameClient, parseSeatBootstrap, parsePreparedCommand, prepareCommand, HttpError, PROTOCOL_VERSION, type Answer } from "@multiverse/game-server-sdk";
 import { foundationsPolicy } from "@multiverse/game-server-sdk/policies";
 import { readPrivate, writePrivate } from "./native-private.ts";
@@ -27,6 +26,15 @@ try {
   if (journal) parsePreparedCommand(journal.exactBody);
   const save = () => writePrivate(journalPath, JSON.stringify(journal));
   let ready = false;
+  // This seat's last seen stream cursor. Every read after the first is a
+  // long-poll that the host answers when the seat's stream commits past it.
+  let after: string | undefined;
+  const read = async () => {
+    const resume = await request(signal => client.resume(after === undefined ? { signal } : { after, waitMs: 20_000, signal }));
+    if (resume.viewer !== bootstrap.viewer || resume.engine_build_id !== bootstrap.engine_build_id || resume.server_build_id !== bootstrap.server_build_id || resume.catalog_sha256 !== bootstrap.catalog_sha256) throw new Error("Bot resume differs");
+    after = resume.next;
+    return resume;
+  };
   while (!stop.signal.aborted) {
     if (journal) {
       const original = parsePreparedCommand(journal.exactBody);
@@ -37,6 +45,9 @@ try {
           const failed = execution.status.status === "rejected" || execution.status.status === "cancelled";
           journal = null; save();
           if (failed) throw new Error("Automated command rejected");
+          // Its consuming commit passed the answered revision: the next read
+          // returns at once with the view after it.
+          after = original.envelope.expected_revision;
           continue;
         }
       } catch (error) { if (error instanceof HttpError && error.status === 404) missing = true; else throw error; }
@@ -49,10 +60,10 @@ try {
           throw new Error("Automated command rejected");
         }
       }
-      await delay(100, undefined, { signal: stop.signal }); continue;
+      if (BigInt(after ?? "0") < BigInt(original.envelope.expected_revision)) after = original.envelope.expected_revision;
+      await read(); continue;
     }
-    const resume = await request(signal => client.resume({ signal }));
-    if (resume.viewer !== bootstrap.viewer || resume.engine_build_id !== bootstrap.engine_build_id || resume.server_build_id !== bootstrap.server_build_id || resume.catalog_sha256 !== bootstrap.catalog_sha256) throw new Error("Bot resume differs");
+    const resume = await read();
     if (!ready) { process.stdout.write('{"ready":true}\n'); ready = true; }
     if (resume.outcome) break;
     if (resume.lifecycle && ["faulted", "resource_paused", "cancelled", "rejected"].includes(resume.lifecycle.status)) throw new Error("Native execution paused");
@@ -62,7 +73,7 @@ try {
       if (!response) throw new Error("Unsupported automated decision");
       const command = prepareCommand({ protocol_version: PROTOCOL_VERSION, command_id: randomBytes(16).toString("hex"), expected_revision: resume.next, command: { kind: "decision", token: observation.decision!.token, answer: response } });
       journal = { binding, exactBody: command.exactBody }; save();
-    } else await delay(100, undefined, { signal: stop.signal });
+    }
   }
 } catch {
   // Never print SDK errors, responses, observations, paths or capabilities.
