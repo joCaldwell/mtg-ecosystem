@@ -1,6 +1,6 @@
 import { useVoice } from "../../app/Preferences.tsx";
 import { useState } from "react";
-import { api } from "../../api/client.ts";
+import { api, errorWords } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { ago } from "../../domain/time.ts";
@@ -8,7 +8,8 @@ import { RichText } from "../../mtg/index.ts";
 import {
   Button,
   EmptyState,
-  ErrorNote,
+  ErrorLine,
+  ErrorPanel,
   Loading,
   Meter,
   Page,
@@ -64,7 +65,7 @@ export function ProfilePage() {
       setDraft(null);
       profile.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't save your profile. ${errorWords(e)}`);
     } finally {
       setBusy(false);
     }
@@ -85,7 +86,7 @@ export function ProfilePage() {
       }
     >
       <div className={styles.profile}>
-        {profile.error && !saved && <ErrorNote>{profile.error}</ErrorNote>}
+        {profile.error && !saved && <ErrorPanel title="Couldn't load your profile" onRetry={profile.reload}>{profile.error}</ErrorPanel>}
         {profile.loading && <Loading />}
 
         {saved && (
@@ -142,7 +143,6 @@ export function ProfilePage() {
               )}
             </Stack>
 
-            {error && <ErrorNote>{error}</ErrorNote>}
             {editing && (
               <Row gap={4} justify="end">
                 <Button variant="ghost" onClick={() => setDraft(null)} disabled={busy}>
@@ -153,6 +153,7 @@ export function ProfilePage() {
                 </Button>
               </Row>
             )}
+            {error && <ErrorLine>{error}</ErrorLine>}
 
             <Text tone="faint" size="sm">
               {!empty && <>Saved {ago(saved.updated_at)}. </>}

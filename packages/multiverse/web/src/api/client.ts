@@ -134,7 +134,7 @@ export interface Envelope {
   profile?: Profile;
 }
 
-export { ApiError } from "./transport.ts";
+export { ApiError, errorWords } from "./transport.ts";
 import { request } from "./transport.ts";
 
 type StateResponse = { state: DeckState; command?: CommandMeta };

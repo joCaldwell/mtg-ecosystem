@@ -3,7 +3,7 @@
 // dialog, where they would go unseen, so the dialogs use this instead.
 
 import { useCallback, useState } from "react";
-import type { Envelope } from "../../../api/client.ts";
+import { errorWords, type Envelope } from "../../../api/client.ts";
 import { useDeck } from "../DeckStore.tsx";
 import { useSaveStatusReport } from "./saveStatus.ts";
 
@@ -20,7 +20,7 @@ export function useAttempt() {
     try {
       return await fn();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorWords(e));
       return null;
     } finally {
       setRequests(count => count - 1);

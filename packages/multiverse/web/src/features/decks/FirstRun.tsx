@@ -3,7 +3,7 @@ import { api } from "../../api/client.ts";
 import { useSession } from "../../app/Session.tsx";
 import { navigate } from "../../app/routes.ts";
 import { DeckArt } from "../../mtg/index.ts";
-import { Button, EmptyState, ErrorNote } from "../../ui/index.ts";
+import { Button, EmptyState, ErrorLine } from "../../ui/index.ts";
 
 /** No decks yet: the home art, one line, a new deck or the sample. Import is in the page header. */
 export function FirstRun({ onCreate }: { onCreate: () => void }) {
@@ -23,6 +23,6 @@ export function FirstRun({ onCreate }: { onCreate: () => void }) {
         <Button variant="primary" onClick={onCreate} aria-haspopup="dialog">New deck</Button>
         <Button variant="ghost" disabled={busy} onClick={() => void sample()}>{busy ? "Creating sample…" : "Try the sample deck"}</Button>
       </>} />
-    {error && <ErrorNote>{error}</ErrorNote>}
+    {error && <ErrorLine>{error}</ErrorLine>}
   </>;
 }

@@ -11,7 +11,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { href, navigate, useScrollRestore } from "../../app/routes.ts";
 import { familyOrder } from "../../domain/familyOrder.ts";
 import { CardRef, DeckArt, DeckCard } from "../../mtg/index.ts";
-import { Chip, EmptyState, ErrorNote, Icon, Loading, Text } from "../../ui/index.ts";
+import { Chip, EmptyState, ErrorPanel, Icon, Loading, Text } from "../../ui/index.ts";
 import styles from "./PhoneDecks.module.css";
 
 function PhoneDeckRow({ deck, fork }: { deck: DeckSummary; fork: boolean }) {
@@ -36,7 +36,7 @@ export function PhoneDecks() {
   const { session } = useSession();
   const decks = useQuery(() => api.listDecks(), [], "decks");
   useScrollRestore(decks.data !== null);
-  if (decks.error && !decks.data) return <ErrorNote>{decks.error}</ErrorNote>;
+  if (decks.error && !decks.data) return <div className={styles.page}><ErrorPanel heading="h1" title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel></div>;
   if (!decks.data) return <Loading />;
   if (!decks.data.length)
     return <div className={styles.page}><h1 className={styles.title}>My decks</h1><DeckArt cards={session.backdrop ? [session.backdrop] : null} variant="backdrop" priority="auto"><div className={styles.empty}><h2>No decks yet</h2><Text as="p" tone="muted" size="sm">{voice("Create or import your first deck on a larger screen, then read it here.", "Ask your agent to build one, or create one on a larger screen.")}</Text></div></DeckArt></div>;

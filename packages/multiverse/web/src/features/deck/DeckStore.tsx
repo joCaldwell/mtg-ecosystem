@@ -7,46 +7,39 @@ export { DeckListProvider, useDeckList } from "./DeckListStore.tsx";
 // callbacks are threaded through props.
 
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, type DeckState, type Envelope } from "../../api/client.ts";
+import { api, ApiError, errorWords, type DeckState, type Envelope } from "../../api/client.ts";
 import { acceptsDeckState } from "./stateOrdering.ts";
 import { useLive } from "../../api/live.tsx";
+import { useToast } from "../../ui/index.ts";
 
 interface DeckData {
   state: DeckState | null;
   /** The deck does not exist (deleted, or a stale link). */
   missing: boolean;
   loadError: { status: number; message: string } | null;
-  /** The last failed action, shown as a banner until the next action. */
-  error: string | null;
 }
 
 type Action =
   | { t: "apply"; payload: Envelope }
-  | { t: "loadError"; status: number; message: string }
-  | { t: "error"; message: string | null };
+  | { t: "loadError"; status: number; message: string };
 
 function reducer(data: DeckData, action: Action): DeckData {
   switch (action.t) {
     case "apply":
       if (!action.payload.state || !acceptsDeckState(data.state?.deck.id ?? action.payload.state.deck.id, data.state, action.payload.state)) return data;
-      return { ...data, state: action.payload.state, missing: false, loadError: null,
-        error: data.loadError && data.error === data.loadError.message ? null : data.error };
+      return { ...data, state: action.payload.state, missing: false, loadError: null };
     case "loadError":
       return { ...data, state: action.status === 403 || action.status === 404 ? null : data.state,
-        missing: action.status === 404, loadError: { status: action.status, message: action.message },
-        error: data.state && action.status !== 403 && action.status !== 404 ? action.message : data.error };
-    case "error":
-      return { ...data, error: action.message };
+        missing: action.status === 404, loadError: { status: action.status, message: action.message } };
   }
 }
 
 export interface DeckStore extends DeckData {
   deckId: number;
   apply: (payload: Envelope) => void;
-  /** Run an API call: clears the error banner, applies the response, and on
-   *  failure shows the error and resolves null instead of throwing. */
+  /** Run an API call: applies the response, and on failure shows an error
+   *  toast with Try again and resolves null instead of throwing. */
   run: <T extends Envelope>(fn: () => Promise<T>) => Promise<T | null>;
-  clearError: () => void;
   retry: () => void;
 }
 
@@ -58,7 +51,8 @@ export function DeckProvider({ deckId, children }: { deckId: number; children: R
 }
 
 function DeckSession({ deckId, children }: { deckId: number; children: ReactNode }) {
-  const [data, dispatch] = useReducer(reducer, { state: null, missing: false, loadError: null, error: null });
+  const [data, dispatch] = useReducer(reducer, { state: null, missing: false, loadError: null });
+  const { toast } = useToast();
   const lifetime = useRef(0);
   const writes = useRef(0);
   useEffect(() => {
@@ -79,19 +73,20 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
     // full server composite. Never merge or fabricate command receipt fields.
     retry();
   }, [deckId, retry]);
+  const shown = useRef(false);
+  shown.current = data.state !== null;
   const run = useCallback(async <T extends Envelope>(fn: () => Promise<T>): Promise<T | null> => {
     const generation = lifetime.current;
-    dispatch({ t: "error", message: null });
     try {
       const result = await fn();
       if (lifetime.current === generation) apply(result);
       return result;
     } catch (e: unknown) {
-      if (lifetime.current === generation) dispatch({ t: "error", message: e instanceof Error ? e.message : String(e) });
+      if (lifetime.current === generation)
+        toast(`That change didn't save. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => void run(fn) } });
       return null;
     }
-  }, [apply]);
-  const clearError = useCallback(() => dispatch({ t: "error", message: null }), []);
+  }, [apply, toast]);
 
   // Refetched whenever the server reports a change, so what an agent does in
   // another window shows up here without a reload.
@@ -103,14 +98,21 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
       .then((r) => {
         if (current && write === writes.current && r.state.deck.id === deckId) dispatch({ t: "apply", payload: r });
       })
-      .catch((error: unknown) => current && write === writes.current && dispatch({ t: "loadError", status: error instanceof ApiError ? error.status : 0, message: error instanceof Error ? error.message : String(error) }));
+      .catch((error: unknown) => {
+        if (!current || write !== writes.current) return;
+        const status = error instanceof ApiError ? error.status : 0;
+        dispatch({ t: "loadError", status, message: errorWords(error) });
+        // A deck already on screen stays; only the refresh failed.
+        if (shown.current && status !== 403 && status !== 404)
+          toast(`Couldn't refresh this deck. ${errorWords(error)}`, { tone: "error", action: { label: "Try again", onAction: retry } });
+      });
     return () => {
       current = false;
     };
-  }, [deckId, live, attempt]);
+  }, [deckId, live, attempt, retry, toast]);
 
   return (
-    <DeckContext.Provider value={{ ...data, deckId, apply, run, clearError, retry }}>
+    <DeckContext.Provider value={{ ...data, deckId, apply, run, retry }}>
       {data.state ? <DeckListProvider state={data.state}>{children}</DeckListProvider> : children}
     </DeckContext.Provider>
   );

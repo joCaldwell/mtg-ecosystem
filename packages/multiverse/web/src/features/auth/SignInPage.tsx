@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api } from "../../api/client.ts";
 import { safeNext } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
-import { Button, ErrorNote, Field, Stack, Text, TextField, Row } from "../../ui/index.ts";
+import { Button, ErrorLine, Field, Stack, Text, TextField, Row } from "../../ui/index.ts";
 import { LegalFooter } from "./LegalFooter.tsx";
 import styles from "./SignInPage.module.css";
 
@@ -42,8 +42,8 @@ export function SignInPage() {
         <TextField name="invite_code" type="password" autoComplete="one-time-code" autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy} value={code} maxLength={256} onChange={e => setCode(e.target.value)} />
       </Field>
       <Row gap={3} wrap>{session.providers.map(p => <Button key={p} type="submit" name="provider" value={p} variant="primary" disabled={busy}>Continue with {p === "discord" ? "Discord" : "Google"}</Button>)}</Row>
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {providerError && <ErrorNote>{providerError === "registration_failed" ? "Registration did not complete. Check your invite or claim code and try again." : "The provider sign-in did not complete or its state expired. Start sign-in again."}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
+      {providerError && <ErrorLine>{providerError === "registration_failed" ? "Registration did not complete. Check your invite or claim code and try again." : "The provider sign-in did not complete or its state expired. Start sign-in again."}</ErrorLine>}
       <Text size="sm" tone="muted" className={styles.legal}>By continuing, you agree to the <a href="/terms">terms</a> and acknowledge the <a href="/privacy">privacy policy</a>.</Text>
     </Stack></form></DeckArt><LegalFooter />
   </div></main>;

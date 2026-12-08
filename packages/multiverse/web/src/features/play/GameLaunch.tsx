@@ -1,5 +1,11 @@
-import { GameLaunch as GameGameLaunch } from "@multiverse/game/launch";
+import { GameLaunch as GameGameLaunch, OpenGame as GameOpenGame } from "@multiverse/game/launch";
+export { openGame } from "@multiverse/game/launch";
+import type { GameRecord } from "../../api/client.ts";
+import type { ReactNode } from "react";
 import { gameBrowserHost } from "../../app/game-host.ts";
-export function GameLaunch({ deckId, revision, server, onLaunching }: { deckId: number; revision: number; server?: string; onLaunching?(launching: boolean): void }) {
-  return <GameGameLaunch host={gameBrowserHost} deckId={deckId} revision={revision} server={server} onLaunching={onLaunching} />;
+export function GameLaunch({ deckId, revision, server, onLaunching, onConflict }: { deckId: number; revision: number; server?: string; onLaunching?(launching: boolean): void; onConflict?(): void }) {
+  return <GameGameLaunch host={gameBrowserHost} deckId={deckId} revision={revision} server={server} onLaunching={onLaunching} onConflict={onConflict} />;
+}
+export function OpenGame({ game, deck, onChanged }: { game: GameRecord; deck?: { name: string; thumbnail: ReactNode } | undefined; onChanged(): void }) {
+  return <GameOpenGame host={gameBrowserHost} game={game} deck={deck} onChanged={onChanged} />;
 }

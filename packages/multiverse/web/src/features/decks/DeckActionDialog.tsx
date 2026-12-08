@@ -1,9 +1,9 @@
 import { useVoice } from "../../app/Preferences.tsx";
 import { useId, useState, type FormEvent } from "react";
-import { api, type DeckCategory, type DeckSummary } from "../../api/client.ts";
+import { api, errorWords, type DeckCategory, type DeckSummary } from "../../api/client.ts";
 import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { creditedArt } from "../../domain/art.ts";
-import { Button, ConfirmDialog, Dialog, ErrorNote, Field, Select, Stack, TextField, useToast } from "../../ui/index.ts";
+import { Button, ConfirmDialog, Dialog, ErrorLine, Field, Select, Stack, TextField, useToast } from "../../ui/index.ts";
 import type { DeckAction } from "./DeckActions.tsx";
 
 export function DeckActionDialog({ deck, action, onClose, onSaved }: {
@@ -41,7 +41,7 @@ export function DeckActionDialog({ deck, action, onClose, onSaved }: {
       onSaved();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(`Couldn't ${action === "delete" ? "delete" : "save"} this deck. ${errorWords(err)}`);
       setBusy(false);
     }
   }
@@ -58,7 +58,7 @@ export function DeckActionDialog({ deck, action, onClose, onSaved }: {
         onClose={onClose}
       >
         The deck, its brief and its history are removed for good; forks stay.
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine>{error}</ErrorLine>}
       </ConfirmDialog>
     );
 
@@ -87,7 +87,7 @@ export function DeckActionDialog({ deck, action, onClose, onSaved }: {
               <Select data-autofocus options={DECK_CATEGORY_OPTIONS.map(({ value, label }) => ({ value, label }))} value={category} disabled={busy} onChange={(value) => setCategory(value as DeckCategory)} />
             </Field>
           )}
-          {error && <ErrorNote>{error}</ErrorNote>}
+          {error && <ErrorLine>{error}</ErrorLine>}
         </Stack>
       </form>
     </Dialog>

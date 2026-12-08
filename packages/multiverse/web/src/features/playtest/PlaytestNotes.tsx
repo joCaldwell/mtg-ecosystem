@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { api } from "../../api/client.ts";
+import { api, errorWords } from "../../api/client.ts";
 import type { DeckState, Memory } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { faceOf } from "../../domain/table.ts";
 import { CardArtProvider, CardRef, RichText } from "../../mtg/index.ts";
-import { Button, Dot, Icon, MultiSelect, TextArea, TextField } from "../../ui/index.ts";
+import { Button, Dot, ErrorLine, Icon, MultiSelect, TextArea, TextField } from "../../ui/index.ts";
 import type { PlaytestController } from "./usePlaytest.ts";
 import styles from "./PlaytestNotes.module.css";
 
@@ -66,7 +66,7 @@ export function PlaytestNotes({
       setTagDeck(result.state);
       onDeckReload();
     } catch (e) {
-      setTagError(e instanceof Error ? e.message : String(e));
+      setTagError(`Couldn't change this card's tags. ${errorWords(e)}`);
     } finally {
       setTagBusy(false);
     }
@@ -80,7 +80,7 @@ export function PlaytestNotes({
       setTagName("");
       onDeckReload();
     } catch (e) {
-      setTagError(e instanceof Error ? e.message : String(e));
+      setTagError(`Couldn't create that tag. ${errorWords(e)}`);
     } finally {
       setTagBusy(false);
     }
@@ -92,7 +92,7 @@ export function PlaytestNotes({
     setMemoryStatus(
       success
         ? { text: "Observation saved to the deck.", failed: false }
-        : { text: "Save failed. Your text remains here; retry when ready.", failed: true },
+        : { text: "Couldn't save this observation. Your text is still here.", failed: true },
     );
     setSavingMemory(false);
     if (success) {
@@ -139,7 +139,7 @@ export function PlaytestNotes({
                   : "This card is no longer in the saved deck. Card-linked observations are still available."}
               </p>
             )}
-            {tagError && <p role="alert" className={styles.error}>{tagError}</p>}
+            {tagError && <ErrorLine>{tagError}</ErrorLine>}
           </div>
         ) : checks.length ? (
           <div className={styles.checks}>
@@ -179,13 +179,15 @@ export function PlaytestNotes({
             }}
           />
           <div className={styles.save}>
-            {memoryStatus && <p role="status" className={memoryStatus.failed ? styles.error : styles.muted}>{memoryStatus.text}</p>}
+            {memoryStatus && (memoryStatus.failed
+              ? <ErrorLine action={{ label: "Try again", onAction: () => void saveMemory() }}>{memoryStatus.text}</ErrorLine>
+              : <p role="status" className={styles.muted}>{memoryStatus.text}</p>)}
             <button type="button" className={styles.go} disabled={!c.ui.draft.text.trim() || savingMemory} onClick={() => void saveMemory()}>
               {savingMemory ? "Saving…" : "Save"}
             </button>
           </div>
         </div>
-        {history.error && <p role="alert" className={styles.error}>{history.error}</p>}
+        {history.error && <ErrorLine action={{ label: "Try again", onAction: history.reload }}>Couldn't load the deck's memories. {history.error}</ErrorLine>}
         {memories.map((m) => (
           <article key={m.id} className={styles.memory}>
             <RichText text={m.text} />

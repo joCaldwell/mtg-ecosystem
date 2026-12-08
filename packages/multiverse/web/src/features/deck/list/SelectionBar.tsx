@@ -47,7 +47,7 @@ export function SelectionBar() {
       for (const c of cards) {
         if (skip?.(c.oracle_id)) continue;
         if (!(await step(c.oracle_id))) {
-          toast(`Stopped after ${done} of ${cards.length}. The error is above the list.`);
+          toast(`Stopped after ${done} of ${cards.length} cards. The rest weren't changed.`, { tone: "error" });
           return null;
         }
         done++;

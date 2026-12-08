@@ -3,7 +3,7 @@ import { useId, useState, type FormEvent } from "react";
 import { api, type DeckCategory } from "../../api/client.ts";
 import { navigate } from "../../app/routes.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
-import { Button, Dialog, ErrorNote, Field, Select, TextField } from "../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Select, TextField } from "../../ui/index.ts";
 import styles from "./NewDeckDialog.module.css";
 
 /** Creates a deck and opens it. The lifecycle defaults to Theorycrafted, with no slots. */
@@ -52,7 +52,7 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
         <Field label="Lifecycle" hint={voice("Theorycrafted is a work in progress. Paper is a deck you play. You can archive either later.", "Paper requires agent card proposals; Theorycrafted allows direct agent card edits. Brief changes always need approval. You can archive either later.")}>
           <Select options={DECK_CATEGORY_OPTIONS.filter(o => o.value !== "archived").map(({ value, label }) => ({ value, label }))} value={category} onChange={(value) => setCategory(value as DeckCategory)} disabled={busy} />
         </Field>
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine>{error}</ErrorLine>}
       </form>
     </Dialog>
   );

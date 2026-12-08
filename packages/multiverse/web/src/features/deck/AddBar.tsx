@@ -9,7 +9,7 @@ import { useCardSearch } from "../../api/useCardSearch.ts";
 import { creditedArt } from "../../domain/art.ts";
 import { annotateResults, type AnnotatedResult } from "../../domain/search.ts";
 import { ColorIdentity } from "../../mtg/index.ts";
-import { Button, Checkbox, ErrorNote, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
+import { Button, Checkbox, ErrorLine, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
 import { AddBarResult } from "./AddBarResult.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUi } from "./DeckUi.tsx";
@@ -278,7 +278,7 @@ export function AddBar() {
             {loading ? (
               <Text role="status" tone="muted" as="div" className={styles.none}>Searching…</Text>
             ) : error ? (
-              <ErrorNote>{error}</ErrorNote>
+              <ErrorLine className={styles.none}>Couldn't search cards. {error}</ErrorLine>
             ) : rows.length === 0 ? (
               <div className={styles.none}>
                 <Text role="status" tone="muted">

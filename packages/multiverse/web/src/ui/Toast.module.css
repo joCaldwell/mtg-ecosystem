@@ -34,6 +34,15 @@
   box-shadow: var(--toast-mark-ring);
 }
 
+/* An error toast's mark: a faint red disc with the alert mark, no ring. */
+.mark[data-tone="error"] {
+  display: grid;
+  place-items: center;
+  background: var(--cut-hover-bg);
+  box-shadow: none;
+  color: var(--cut);
+}
+
 .message { flex: 1 1 0; min-width: var(--toast-message-min); }
 .credit { display: block; color: var(--faint); font-size: var(--text-xs); }
 

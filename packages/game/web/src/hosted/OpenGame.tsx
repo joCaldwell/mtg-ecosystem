@@ -1,0 +1,61 @@
+import type { GameRecord } from "../../../shared/contracts.ts";
+import type { GameBrowserHost } from "./host.ts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { admissionMessage, refusalMessage } from "./admission.ts";
+import { gameStatus } from "./status.ts";
+import styles from "./OpenGame.module.css";
+
+/** The owner's game in progress, in place of Start: another game cannot start
+ * while it is open, so the Play page offers Resume and End instead of an error.
+ * `onChanged` reloads the saved games after the game ends. */
+export function OpenGame({ host, game, deck, onChanged }: {
+  host: GameBrowserHost;
+  game: GameRecord;
+  deck?: { name: string; thumbnail: ReactNode } | undefined;
+  onChanged(): void;
+}) {
+  const { api } = host;
+  const { Button, ErrorLine, ConfirmDialog } = host.ui;
+  const failed = host.ui.useErrorToast();
+  const [resuming, setResuming] = useState(false);
+  const [ending, setEnding] = useState<{ busy: boolean; error?: string } | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // An ended game whose automated seats are still stopping blocks a new one briefly.
+  const stopping = game.state === "completed" || game.state === "interrupted";
+  const retry = { label: "Try again", onAction: () => { if (mounted.current) void resume(); } };
+  async function resume() {
+    if (resuming) return;
+    setResuming(true);
+    try {
+      const result = await api.resumeGame(game.id);
+      if (!mounted.current) return;
+      if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") { host.navigateGame(result.game.id); return; }
+      failed(admissionMessage(result.admission), retry);
+      onChanged();
+    } catch (failure) {
+      if (mounted.current) failed(refusalMessage(failure) ?? "Couldn't reach your game. Check your connection and try again.", retry);
+    } finally { if (mounted.current) setResuming(false); }
+  }
+  async function end() {
+    setEnding({ busy: true });
+    try { await api.endGame(game.id); if (mounted.current) { setEnding(null); onChanged(); } }
+    catch (failure) { if (mounted.current) setEnding({ busy: false, error: refusalMessage(failure) ?? "Couldn't end this game. Check your connection and try again." }); }
+  }
+  return <section className={styles.game} aria-labelledby="open-game-title">
+    {deck?.thumbnail}
+    <div className={styles.text}>
+      <h3 id="open-game-title">{stopping ? "Your last game is still stopping" : "Game in progress"}</h3>
+      <p>{stopping ? "You can start a new game in a moment." : [deck?.name ?? "Deleted deck", gameStatus(game)].join(" · ")}</p>
+    </div>
+    {stopping ? <Button size="sm" onClick={onChanged}>Check again</Button> : <>
+      <Button size="sm" variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>
+      <Button size="sm" variant="primary" disabled={resuming} onClick={() => void resume()}>{resuming ? "Resuming…" : "Resume"}</Button>
+    </>}
+    {ending && <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={ending.busy}
+      onClose={() => setEnding(null)} onConfirm={() => void end()}>
+      It stops with no result, and you can start another.
+      {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
+    </ConfirmDialog>}
+  </section>;
+}

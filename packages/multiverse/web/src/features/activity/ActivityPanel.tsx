@@ -6,7 +6,7 @@ import { href } from "../../app/routes.ts";
 import { groupByDay } from "../../domain/activity.ts";
 import { clockTime } from "../../domain/time.ts";
 import { InlineText } from "../../mtg/index.ts";
-import { Button, ButtonLink, Byline, Chip, EmptyState, ErrorNote, Loading, Pill, Text } from "../../ui/index.ts";
+import { Button, ButtonLink, Byline, Chip, EmptyState, ErrorPanel, Loading, Pill, Text } from "../../ui/index.ts";
 import styles from "./ActivityPage.module.css";
 
 // The action strings recordActivity is called with (src/mcp/tools.ts), as words.
@@ -60,7 +60,7 @@ export function ActivityPanel() {
 
   return (
     <>
-      {feed.error && <ErrorNote>{feed.error}</ErrorNote>}
+      {feed.error && <ErrorPanel title="Couldn't load activity" onRetry={feed.reload}>{feed.error}</ErrorPanel>}
       {feed.loading ? (
         <Loading />
       ) : entries.length === 0 && actors.length === 0 ? (

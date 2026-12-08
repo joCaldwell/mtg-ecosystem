@@ -5,7 +5,7 @@ import { AccountCard } from "./AccountCard.tsx";
 import { AdminCard } from "./AdminCard.tsx";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
-import { ErrorNote, Loading, Page, PageHeader } from "../../ui/index.ts";
+import { ErrorPanel, Loading, Page, PageHeader } from "../../ui/index.ts";
 import { AgentConnectionCard } from "./AgentConnectionCard.tsx";
 import { PriceSourceCard } from "./PriceSourceCard.tsx";
 import { BudgetsCard } from "./BudgetsCard.tsx";
@@ -24,7 +24,7 @@ export function SettingsPage() {
       width="lg"
       header={<PageHeader title="Settings" />}
     >
-      {settings.error && !data && <ErrorNote>{settings.error}</ErrorNote>}
+      {settings.error && !data && <ErrorPanel title="Couldn't load your settings" onRetry={settings.reload}>{settings.error}</ErrorPanel>}
       {settings.loading && <Loading />}
       {data && (
         <div className={styles.cards}>

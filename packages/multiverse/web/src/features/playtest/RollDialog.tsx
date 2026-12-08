@@ -6,7 +6,7 @@ import {
   type DicePool, type Die, type DieSides,
 } from "../../domain/dice.ts";
 import { parseRange, rollInRange } from "../../domain/random.ts";
-import { Icon, IconButton, pressesFocusedControl, useLocalStorage } from "../../ui/index.ts";
+import { ErrorLine, Icon, IconButton, pressesFocusedControl, useLocalStorage } from "../../ui/index.ts";
 import { DieShape } from "./Die.tsx";
 import styles from "./RollDialog.module.css";
 
@@ -452,7 +452,8 @@ export function RollDialog({ rolls, onRoll, onClose }: {
           <span className={styles.dash} aria-hidden="true">–</span>
           <input className={styles.bound} aria-label="Highest number" inputMode="numeric" autoComplete="off" spellCheck={false}
             value={upper} aria-invalid={"error" in range} onChange={(e) => setUpper(e.target.value)} />
-          {mode === "number" && "error" in range && <p className={styles.error} role="alert">{range.error}</p>}
+          {mode === "number" && "error" in range && <ErrorLine className={styles.error}
+            action={"error" in parseRange(upper, lower) ? undefined : { label: "Swap them", onAction: () => { setLower(upper); setUpper(lower); } }}>{range.error}</ErrorLine>}
         </form>
       </div>
 

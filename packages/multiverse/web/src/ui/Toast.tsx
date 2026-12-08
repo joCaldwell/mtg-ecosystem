@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { Button } from "./Button.tsx";
 import type { ArtRef } from "./Dialog.tsx";
+import { Icon } from "./Icon.tsx";
 import styles from "./Toast.module.css";
 
 export interface ToastAction {
@@ -24,10 +25,17 @@ export interface ToastOptions {
   action?: ToastAction;
   /** A second action after the first, such as showing what was just changed. */
   secondaryAction?: ToastAction;
-  /** Milliseconds before it goes away. Default 6000. */
+  /** Milliseconds before it goes away. Default 6000; 10000 for an error. */
   duration?: number;
   /** The credited art of the one deck or card the toast is about. */
   art?: ArtRef;
+  /**
+   * Error form C: a button press failed (save, start, delete, import). The
+   * toast shows a red alert mark instead of art, is announced assertively and
+   * its action, the fix ("Try again", "Resume"), is the primary. Page and
+   * section errors use ErrorPanel; field, row and in-dialog errors ErrorLine.
+   */
+  tone?: "error";
 }
 
 interface ToastApi {
@@ -69,50 +77,84 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setFocused(region.current?.contains(document.activeElement) ?? false);
     setHovered(region.current?.matches(":hover") ?? false);
   }, [id]);
-  const duration = current?.opts.duration ?? 6000;
+  const duration = current?.opts.duration ?? (current?.opts.tone === "error" ? 10000 : 6000);
   useEffect(() => {
     if (id === undefined || hovered || focused) return;
     const t = setTimeout(() => setCurrent((c) => (c?.id === id ? null : c)), duration);
     return () => clearTimeout(t);
   }, [id, duration, hovered, focused]);
 
+  // Alt+T reaches the toast's first action from anywhere; Escape inside it
+  // dismisses it. Focus returns to where it was.
+  const returnTo = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (id === undefined) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === "KeyT") {
+        const target = region.current?.querySelector<HTMLElement>("button");
+        if (!target) return;
+        event.preventDefault();
+        if (!region.current?.contains(document.activeElement)) returnTo.current = document.activeElement as HTMLElement | null;
+        target.focus();
+      } else if (event.key === "Escape" && region.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        dismiss(id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [id, dismiss]);
+  useEffect(() => {
+    if (id !== undefined || !returnTo.current) return;
+    if (document.activeElement === document.body) returnTo.current.focus();
+    returnTo.current = null;
+  }, [id]);
+
   const actions = [current?.opts.action, current?.opts.secondaryAction].filter((a): a is ToastAction => !!a);
   const art = current?.opts.art;
+  const error = current?.opts.tone === "error";
+  function toastView(shown: Current, list: ToastAction[], credited: ArtRef | undefined, failed: boolean) {
+    return (
+      <div key={shown.id} className={styles.toast} aria-keyshortcuts={list.length ? "Alt+T" : undefined}>
+        {failed ? <span className={styles.mark} data-tone="error"><Icon name="alert" size={14} /></span>
+          /* JSON quoting keeps the URL one CSS string. */
+          : <span className={styles.mark} aria-hidden="true"
+            style={credited && { backgroundImage: `url(${JSON.stringify(credited.image_art_crop)})` }} />}
+        {/* The credit is text, so a finger and a screen reader get it too. */}
+        <span className={styles.message}>{shown.message}{credited && !failed && <small className={styles.credit}>Art by {credited.artist}</small>}</span>
+        {list.length > 0 ? (
+          <span className={styles.actions}>
+            {list.map((action, index) => (
+              <Button
+                key={action.label}
+                variant={failed && index === 0 ? "primary" : "ghost"}
+                size="sm"
+                kbd={action.kbd}
+                onClick={() => {
+                  action.onAction();
+                  dismiss(shown.id);
+                }}
+              >
+                {action.label}
+              </Button>
+            ))}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <ToastContext.Provider value={api}>
       {children}
       {createPortal(
-        <div ref={region} className={styles.region} role="status" aria-live="polite" aria-atomic="true"
+        <div ref={region} className={styles.region}
           onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
           onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
         >
-          {current ? (
-            <div key={current.id} className={styles.toast}>
-              {/* JSON quoting keeps the URL one CSS string. */}
-              <span className={styles.mark} aria-hidden="true"
-                style={art && { backgroundImage: `url(${JSON.stringify(art.image_art_crop)})` }} />
-              {/* The credit is text, so a finger and a screen reader get it too. */}
-              <span className={styles.message}>{current.message}{art && <small className={styles.credit}>Art by {art.artist}</small>}</span>
-              {actions.length > 0 ? (
-                <span className={styles.actions}>
-                  {actions.map((action) => (
-                    <Button
-                      key={action.label}
-                      variant="ghost"
-                      size="sm"
-                      kbd={action.kbd}
-                      onClick={() => {
-                        action.onAction();
-                        dismiss(current.id);
-                      }}
-                    >
-                      {action.label}
-                    </Button>
-                  ))}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
+          {/* Two standing live regions: successes are polite, errors assertive. */}
+          <div role="status" aria-live="polite" aria-atomic="true">{current && !error ? toastView(current, actions, art, false) : null}</div>
+          <div role="alert" aria-atomic="true">{current && error ? toastView(current, actions, art, true) : null}</div>
         </div>,
         document.body,
       )}

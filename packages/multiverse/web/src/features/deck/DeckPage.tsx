@@ -9,7 +9,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { href, navigate } from "../../app/routes.ts";
 import { CardOpenProvider, useCardLookup } from "../../mtg/index.ts";
-import { Banner, Button, ButtonLink, EmptyState, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
+import { Button, ButtonLink, EmptyState, ErrorPanel, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
 import { DeckBody } from "./DeckBody.tsx";
 import { DeckDialogs } from "./dialogs/DeckDialogs.tsx";
 import { DeckHeader } from "./DeckHeader.tsx";
@@ -52,8 +52,9 @@ function DeckGate({ startInReview }: { startInReview: boolean }) {
           action={<ButtonLink href={href({ page: "decks" })}>Back to all decks</ButtonLink>} />
       </Page>
     );
-  if (!state && loadError) return <Page><EmptyState heading="h1" icon="warning" title={loadError.status === 403 ? "You do not have access to this deck" : "This deck could not be loaded"}
-    action={<><Button variant="primary" onClick={retry}>Try again</Button>{loadError.status === 403 && <ButtonLink variant="ghost" href={href({ page: "decks" })}>All decks</ButtonLink>}</>} /></Page>;
+  if (!state && loadError) return <Page>{loadError.status === 403
+    ? <ErrorPanel heading="h1" title="This deck belongs to someone else" action={<ButtonLink size="sm" href={href({ page: "decks" })}>Your decks</ButtonLink>} />
+    : <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={retry}>{loadError.message}</ErrorPanel>}</Page>;
   if (!state) return <Loading />;
   return <DeckScreen startInReview={startInReview} />;
 }
@@ -61,7 +62,6 @@ function DeckGate({ startInReview }: { startInReview: boolean }) {
 function DeckScreen({ startInReview }: { startInReview: boolean }) {
   const page = useDeckHeaderScroll();
   const state = useDeckState();
-  const { error, clearError } = useDeck();
   const ui = useDeckUi();
   const { hero, passed } = useScrolledDeckHero(ui.reviewing);
   useEffect(() => {
@@ -174,11 +174,6 @@ function DeckScreen({ startInReview }: { startInReview: boolean }) {
           <div ref={hero} data-deck-hero><DeckHeader /></div>
           <div data-deck-workspace className={styles.workspace}>
             <DeckToolbar />
-            {error && (
-              <Banner tone="error" actions={<Button size="sm" variant="ghost" onClick={clearError}>Dismiss</Button>}>
-                {error}
-              </Banner>
-            )}
             {state.deck.category !== "archived" && <ProposalBanner units={view.units} review={review} confirmingAll={confirmingAll} setConfirmingAll={setConfirmingAll} />}
             <DeckBody
               list={

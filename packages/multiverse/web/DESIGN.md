@@ -44,7 +44,7 @@ Kind: Architecture.
 | `Tabs`, `Segmented`, `Menu`, `ContextMenu` | Menus |
 | `TextField`, `TextArea`, `Select`, `Checkbox`, `MultiSelect`, `Field`, `Stepper` | Inputs |
 | `Meter`, `Box`, `Eyebrow`, `Section`, `Stack`, `Row`, `Spacer`, `Text` | Layout |
-| `Banner`, `ErrorNote`, `EmptyState`, `Loading` | Feedback |
+| `Banner`, `ErrorLine`, `ErrorPanel`, `EmptyState`, `Loading` | Feedback |
 | `Dialog`, `ConfirmDialog`, `Explainer`, `Popover`, `placeNear`, `ToastProvider`, `useToast` | Overlays |
 | `DiffView`, `Table`, `ClickableRow`, `CounterControl`, `KeyValue`, `ResizeHandle` | Data |
 | `Page`, `PageHeader`, `SplitPane` | Frames |

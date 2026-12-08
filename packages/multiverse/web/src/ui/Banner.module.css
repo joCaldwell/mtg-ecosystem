@@ -29,7 +29,3 @@
   background: var(--warn-bg);
 }
 
-.error {
-  border-bottom-color: var(--cut-line);
-  background: var(--cut-bg);
-}

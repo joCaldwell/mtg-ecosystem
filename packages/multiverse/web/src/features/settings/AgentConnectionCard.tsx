@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import { api, type Settings } from "../../api/client.ts";
+import { api, errorWords, type Settings } from "../../api/client.ts";
 import { ago, parseServerTime } from "../../domain/time.ts";
-import { Button, Icon, ConfirmDialog, ErrorNote, Field, KeyValue, Row, Select, Stack, Text, TextField } from "../../ui/index.ts";
+import { Button, Icon, ConfirmDialog, ErrorLine, Field, KeyValue, Row, Select, Stack, Text, TextField } from "../../ui/index.ts";
 import styles from "./AgentConnectionCard.module.css";
 import { clientConfigs, type ClientId, type Part } from "./clients.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -29,14 +29,14 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
   async function create() {
     setBusy(true); setError(null);
     try { const result = await api.createToken(label); setSecret(result.token); setLabel(""); showInstructions(); onChanged(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    catch (e) { setError(`Couldn't create a token. ${errorWords(e)}`); }
     finally { setBusy(false); }
   }
   async function revoke() {
     if (revoking == null) return;
     setBusy(true); setError(null);
     try { await api.revokeToken(revoking); setSecret(null); setRevoking(null); onChanged(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    catch (e) { setError(`Couldn't revoke this token. ${errorWords(e)}`); }
     finally { setBusy(false); }
   }
 
@@ -53,7 +53,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
       <TextField value={label} maxLength={80} onChange={e => setLabel(e.target.value)} />
     </Field>
     <Row gap={4}><Button variant="primary" disabled={busy || !label.trim() || secret !== null} onClick={create}>{busy ? "Working…" : "Create token"}</Button></Row>
-    {error && <ErrorNote>{error}</ErrorNote>}
+    {error && revoking == null && disconnecting === null && <ErrorLine>{error}</ErrorLine>}
     {secret && <Stack gap={3}>
       <Text weight="bold">Copy and save this token now</Text>
       <Text className={styles.value}>{secret}</Text>
@@ -91,10 +91,11 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
   </Stack>
   {disconnecting !== null && <ConfirmDialog title="Disconnect this OAuth app?" tone="danger" confirmLabel="Disconnect" cancelLabel="Keep app" onClose={()=>setDisconnecting(null)} onConfirm={async()=>{
     setBusy(true);setError(null);
-    try{await api.disconnectClient(disconnecting);setDisconnecting(null);onChanged();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
-  }}><Text>Its tokens stop working now.</Text></ConfirmDialog>}
+    try{await api.disconnectClient(disconnecting);setDisconnecting(null);onChanged();}catch(e){setError(`Couldn't disconnect this app. ${errorWords(e)}`);}finally{setBusy(false);}
+  }}><Text>Its tokens stop working now.</Text>{error && <ErrorLine>{error}</ErrorLine>}</ConfirmDialog>}
   {revoking != null && <ConfirmDialog title="Revoke this token?" tone="danger" confirmLabel="Revoke token" cancelLabel="Keep token" onClose={() => setRevoking(null)} onConfirm={revoke}>
     <Text>Its client loses access now; other tokens keep working.</Text>
+    {error && <ErrorLine>{error}</ErrorLine>}
   </ConfirmDialog>}
   </section>;
 }

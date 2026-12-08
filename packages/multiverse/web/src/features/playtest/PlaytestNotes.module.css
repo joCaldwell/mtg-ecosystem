@@ -97,6 +97,5 @@ button.check:focus-visible { outline: var(--focus-width) solid var(--sel); outli
 .memory small { color: var(--faint); font-size: var(--text-sm); }
 
 .muted { margin: 0; color: var(--muted); line-height: var(--leading-prose); font-size: var(--text-sm); }
-.error { margin: 0; color: var(--cut); }
 
 @media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
