@@ -328,7 +328,9 @@ impl CreatureTypeSet {
 /// the cast spell. Set comparisons read the witness; every other
 /// atom reads the spell's frozen facts on the stack (CR 601.2i), its mana
 /// value counting each X (CR 202.3e).
-fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
+fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
+    // CR 707.12: a cast copy of a card is no card (`token`).
+    let copy = txn.state.rules.tokens.contains_key(&cast.spell.object.card);
     let mana_value = cast.spell.characteristics.stack_mana_value(cast.x.as_ref());
     let identity = |_: &Ref| None;
     let mut comparisons = cast.comparison_types.iter();
@@ -340,6 +342,7 @@ fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
             &Pred(vec![atom.clone()]),
             &cast.spell,
             Some(&mana_value),
+            copy,
             you,
             true,
             &identity,

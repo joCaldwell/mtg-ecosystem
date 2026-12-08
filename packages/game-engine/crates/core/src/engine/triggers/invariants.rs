@@ -1040,7 +1040,7 @@ fn validate_trigger_branch(
                     EventPattern::ManaSpent { spell } => {
                         controller == cast.caster
                             && cast.comparison_types.len() == type_comparison_sets(spell).count()
-                            && spent_on(spell, cast, controller)
+                            && spent_on(txn, spell, cast, controller)
                     }
                     _ => {
                         cast.comparison_types.is_empty()
