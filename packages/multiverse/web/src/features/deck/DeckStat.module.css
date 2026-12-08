@@ -18,8 +18,8 @@
 
 .figure {
   color: var(--text);
-  font: 600 var(--text-sm) var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: var(--text-sm);
 }
 
 .add .figure {

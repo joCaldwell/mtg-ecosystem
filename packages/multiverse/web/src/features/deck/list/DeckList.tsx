@@ -79,9 +79,7 @@ export function DeckList({ view, emptyAction, EditorEffects }: {
     >
       <div data-deck-list-content className={styles.content}>
         {nothingToShow ? (
-          <EmptyState title="No cards yet">
-            {emptyAction ?? "This deck has no cards in it yet."}
-          </EmptyState>
+          <EmptyState icon="decks" title="No cards yet" action={emptyAction} />
         ) : nothingMatches ? (
           <p className={styles.noMatches}>{noMatchesLine(ui.searchTerm, ui.tagIds.length > 0)}</p>
         ) : (
@@ -142,7 +140,7 @@ export function DeckList({ view, emptyAction, EditorEffects }: {
                   Not a heading: the group already has one in the outline. */}
               {continued.map((c) => (
                 <div key={c.key} className={styles.continued} style={{ top: c.top, left: c.left, width: c.width }} aria-hidden="true">
-                  <span className={styles.continuedTitle}>{c.title}</span> <span className={styles.continuedMark}>(cont.)</span>
+                  <span className={styles.continuedTitle}>{c.title}, continued</span>
                 </div>
               ))}
             </div>

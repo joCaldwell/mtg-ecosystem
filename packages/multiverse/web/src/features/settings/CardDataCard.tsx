@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type Settings } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
-import { Box, Button, ErrorNote, Row, Spacer, Stack, Text } from "../../ui/index.ts";
+import { Button, ErrorNote, Row, Spacer, Stack, Text } from "../../ui/index.ts";
 
 /** The card database and its prices, ingested from Scryfall's bulk files (contract §4.1, §4.4). */
 export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { cards: Settings["cards"]; jobs: Settings["jobs"]; onChanged: () => void; canRefresh?: boolean }) {
@@ -27,14 +27,14 @@ export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { ca
   }
 
   return (
-    <Box>
+    <section>
       <Stack gap={5}>
         <Text as="h2" size="lg" weight="bold">
           Card data
         </Text>
         <Row gap={5} wrap align="baseline">
           <Text>Scryfall bulk data</Text>
-          <Text mono tone="muted">
+          <Text tone="muted">
             {cards.count.toLocaleString()} cards
           </Text>
           <Text tone="faint">refreshed {cards.updated_at ? ago(cards.updated_at) : "never"}</Text>
@@ -68,6 +68,6 @@ export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { ca
         )}
         {error && <ErrorNote>{error}</ErrorNote>}
       </Stack>
-    </Box>
+    </section>
   );
 }

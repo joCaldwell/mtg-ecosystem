@@ -92,14 +92,14 @@ export function DecksPage() {
         {decks.loading && <Loading />}
         {decks.data &&
           (rows.length === 0 ? (
-            <FirstRun onCreate={() => setCreating(true)} onImport={() => setImporting(true)} />
+            <FirstRun onCreate={() => setCreating(true)} />
           ) : (
             <div className={styles.collection}>
               <DeckFilters search={search} category={category} shown={shown.length} total={rows.length}
                 onSearch={setSearch} onCategory={setCategory} />
               {shown.length ? <ul className={styles.roster}>
                 {shown.map(({ deck, fork }) => <RosterCard key={deck.id} deck={deck} fork={fork} onAction={action => setEditing({ deck, action })} />)}
-              </ul> : <EmptyState title="No decks match">Try another name or lifecycle.</EmptyState>}
+              </ul> : <EmptyState icon="search" title="No decks match" />}
             </div>
           ))}
         {rows.length > 0 && <PlayerStatsPanel />}

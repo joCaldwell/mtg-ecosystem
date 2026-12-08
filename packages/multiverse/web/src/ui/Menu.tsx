@@ -13,6 +13,8 @@ export interface MenuItem {
   onSelect: () => void;
   tone?: "cut";
   disabled?: boolean;
+  /** A leading icon; give every item in a menu one, or none. */
+  icon?: IconName;
   /** Set on the choices to make the menu a single choice: each is a
    *  menuitemradio and the checked one shows a tick. An item without it in
    *  such a menu is an ordinary action, lined up with the choices. */
@@ -184,6 +186,7 @@ export function Menu({ label, icon, ariaLabel, items, variant = "default", size 
                 }}
               >
                 {choice && <span className={styles.tick}>{item.checked && <Icon name="check" size={12} />}</span>}
+                {item.icon && <Icon name={item.icon} />}
                 {item.label}
               </button>
             </Fragment>

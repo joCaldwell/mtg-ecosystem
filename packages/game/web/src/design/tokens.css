@@ -15,9 +15,9 @@
   --soft: #d4d4d4;
   --muted: #b0b0b0;
   --disabled: #808080;
-  --accent: #6aa3ff;
-  --selection: rgb(106 163 255 / .08);
-  --selection-line: rgb(106 163 255 / .4);
+  --accent: #f2efe6;
+  --selection: rgb(242 239 230 / .08);
+  --selection-line: rgb(242 239 230 / .4);
   --ink: #000;
   --card: #111;
   --card-edge: rgb(255 255 255 / .16);

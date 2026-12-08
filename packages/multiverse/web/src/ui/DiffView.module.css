@@ -18,7 +18,6 @@
 .sign {
   position: absolute;
   left: var(--s-5);
-  font-family: var(--font-mono);
   text-decoration: none;
 }
 
@@ -58,7 +57,7 @@
   border-top: 1px solid var(--line);
 }
 
-/* The native marker sits in the sign gutter. */
+/* The chevron (design/base.css) sits in the sign gutter. */
 .summary {
   padding: var(--s-2) var(--s-5);
   color: var(--muted);

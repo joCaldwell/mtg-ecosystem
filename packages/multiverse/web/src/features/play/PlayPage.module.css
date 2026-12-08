@@ -45,7 +45,6 @@
 .deckName p { margin: var(--s-2) 0 0; color: var(--text-soft); }
 .deckDetails { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
 .metadata { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); color: var(--text-soft); }
-.metadata > span:last-child { font-family: var(--font-mono); }
 
 @media (max-width: 959px) {
   .setup { gap: var(--s-7); }

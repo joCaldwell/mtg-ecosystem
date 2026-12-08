@@ -44,11 +44,10 @@
 .outline .value { fill: currentColor; }
 
 /* Dice carry engraved sans numerals, as printed dice do; the totals beside
-   them are tabular mono like every other number. */
+   them use tabular figures like every other number. */
 .value {
   font-family: var(--font-sans);
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
   letter-spacing: -0.04em;
 }
 .blurred .value { opacity: 0.45; }

@@ -23,13 +23,14 @@ if (booting) setTimeout(finishBoot, BOOT_MAX_MS);
 const settle = () => requestAnimationFrame(() => requestAnimationFrame(() => { if (holds === 0) finishBoot(); }));
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-export function Loading() {
-  const boot = useSyncExternalStore(subscribe, () => booting, () => false);
+/** `example` (the style guide's) shows in place and never holds the splash. */
+export function Loading({ example = false }: { example?: boolean }) {
+  const boot = useSyncExternalStore(subscribe, () => booting && !example, () => false);
   useEffect(() => {
-    if (!booting) return;
+    if (!booting || example) return;
     holds++;
     return () => { holds--; settle(); };
-  }, []);
+  }, [example]);
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (boot) return;

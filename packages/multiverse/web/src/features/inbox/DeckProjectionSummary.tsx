@@ -10,9 +10,9 @@ export function DeckProjectionSummary({ state }: { state: DeckState }) {
   const { pending } = computed;
   return (
     <span className={styles.summary}>
-      <span>Cards <Text mono tone="soft">{computed.card_count} → {pending.projected_count}</Text></span>
-      {computed.cost.as_of && <span>Est. <Text mono tone="soft">{formatPrice(computed.cost.cents, computed.cost.currency)} → {formatPrice(pending.projected_cost.cents, computed.cost.currency)}</Text></span>}
-      {(computed.cost.unpriced > 0 || pending.projected_cost.unpriced > 0) && <span>Unpriced <Text mono tone="soft">{computed.cost.unpriced} → {pending.projected_cost.unpriced}</Text></span>}
+      <span>Cards <Text tone="soft">{computed.card_count} → {pending.projected_count}</Text></span>
+      {computed.cost.as_of && <span>Est. <Text tone="soft">{formatPrice(computed.cost.cents, computed.cost.currency)} → {formatPrice(pending.projected_cost.cents, computed.cost.currency)}</Text></span>}
+      {(computed.cost.unpriced > 0 || pending.projected_cost.unpriced > 0) && <span>Unpriced <Text tone="soft">{computed.cost.unpriced} → {pending.projected_cost.unpriced}</Text></span>}
     </span>
   );
 }

@@ -143,7 +143,7 @@
   border-radius: .625rem;
   transition: background var(--game-fast), border-color var(--game-fast), box-shadow var(--game-fast);
 }
-.lane[data-stack] { flex: none; background: rgb(106 163 255 / .05); }
+.lane[data-stack] { flex: none; background: rgb(242 239 230 / .05); }
 /* A lane past its smallest cards overlaps them, keeping each card's left edge
    and title. Every slot takes the shift and the lane's start pads it back, so
    a wrapped line's first card stays inside the lane and the cards stay centred. */
@@ -187,7 +187,7 @@
   position: absolute;
   border: 1px solid var(--game-accent);
   border-radius: .125rem;
-  background: rgb(106 163 255 / .12);
+  background: rgb(242 239 230 / .12);
   pointer-events: none;
   z-index: 8;
 }
@@ -283,8 +283,7 @@
   border-radius: 999px;
   background: rgb(10 10 10 / .85);
   color: var(--game-soft);
-  font: 700 .75rem/1 var(--game-sans);
-  font-variant-numeric: tabular-nums;
+  font: 700 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .prompt {
@@ -367,11 +366,11 @@
   /* The label may run past a narrow card; the count stays at its right edge. */
   margin-inline: -.25rem;
   color: var(--game-muted);
-  font: 600 .6875rem/1 var(--game-sans);
+  font: 600 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .stackLabel { overflow: hidden; text-overflow: ellipsis; }
-.stackCount { color: var(--game-text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.stackCount { color: var(--game-text); font-weight: 700; }
 .stack[data-empty] .stackCount { color: var(--game-muted); }
 /* During a drag only the pile under the pointer shows a cue: the hand's dashed
    accent band, drawn round the label and card with clear space. It sits in
@@ -540,7 +539,7 @@
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
 
 /* A lit effect: its source and the cards it applies to stand out, the rest dims. */
-.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(106 163 255 / .3), 0 0 1.125rem rgb(106 163 255 / .45); }
+.layout [data-play-card][data-lit] { outline-color: var(--game-accent); box-shadow: 0 0 0 3px rgb(242 239 230 / .3), 0 0 1.125rem rgb(242 239 230 / .45); }
 .layout [data-play-card][data-lit='source'] { outline-style: double; outline-width: 4px; }
 .table[data-highlight] .layout [data-play-card]:not([data-lit]) { opacity: .28; filter: saturate(.4); }
 

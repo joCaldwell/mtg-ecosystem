@@ -87,11 +87,11 @@ export function ExportPanel() {
       <Row>
         {result ? (
           <Text tone="muted" size="sm">
-            <Text mono tone="soft">
+            <Text tone="soft">
               {result.card_count}
             </Text>{" "}
             {result.card_count === 1 ? "card" : "cards"} on{" "}
-            <Text mono tone="soft">
+            <Text tone="soft">
               {result.line_count}
             </Text>{" "}
             {result.line_count === 1 ? "line" : "lines"}

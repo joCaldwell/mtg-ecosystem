@@ -1,14 +1,11 @@
 .head {
   display: grid;
   gap: var(--s-3);
-  min-height: var(--art-editor-phone-h);
-  align-content: end;
   padding: var(--s-4) var(--s-5) var(--s-5);
 }
 
 .navigation { display: flex; align-items: center; gap: var(--s-5); }
 .archiveNotice { color: var(--text-soft); font-size: var(--text-sm); }
-.head:has(.archiveNotice) { isolation: isolate; }
 .back {
   flex: none;
   display: inline-flex;
@@ -59,23 +56,6 @@
 
 .commanders { min-height: var(--tap); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); color: var(--text-soft); font-size: var(--text-sm); }
 
-/* The art stays bright outside each text block, even at phone width. */
-.head > :is(.navigation, .top, .commanders, .meta) {
-  position: relative;
-  isolation: isolate;
-  width: fit-content;
-  max-width: 100%;
-}
-.head > :is(.navigation, .top, .commanders, .meta)::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: calc(-1 * var(--art-editor-text-feather)) calc(-1 * var(--art-editor-text-fade)) calc(-1 * var(--art-editor-text-feather)) calc(-1 * var(--s-5));
-  background: var(--art-editor-text-scrim);
-  mask-image: var(--art-editor-text-mask);
-  pointer-events: none;
-}
-.head:has(.archiveNotice) > :is(.navigation, .top, .commanders, .meta) { isolation: auto; }
 .head .commanders button {
   --commander-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);
   display: inline-block;

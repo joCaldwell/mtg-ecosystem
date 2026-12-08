@@ -4,8 +4,8 @@
   border-radius: var(--r-pill);
   background: var(--raised);
   color: var(--muted);
-  font: var(--text-xs) / 17px var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  line-height: 17px;
 }
 
 .agent {

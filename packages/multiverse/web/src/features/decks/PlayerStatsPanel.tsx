@@ -31,7 +31,7 @@ function Colors({ stats }: { stats: PlayerStats }) {
       {WUBRG.map(c => <div key={c} className={styles.bar} data-color={c}>
         <span className={styles.colour}><ManaSymbol symbol={c} /><span>{COLOR_NAMES[c]}</span></span>
         <Meter value={stats.colors[c] ?? 0} max={stats.deck_count} aria-label={`Paper decks including ${COLOR_NAMES[c]}`} />
-        <Text mono tone="soft" size="sm">{stats.colors[c] ?? 0} / {stats.deck_count}</Text>
+        <Text tone="soft" size="sm">{stats.colors[c] ?? 0} / {stats.deck_count}</Text>
       </div>)}
     </div>
   </Block>;
@@ -45,7 +45,7 @@ export function PlayerStatsPanel() {
   if (!stats) return null;
   if (stats.deck_count === 0) return <section className={styles.stats} aria-labelledby="paper-stats-heading">
     <h2 id="paper-stats-heading" className={styles.heading}>Across your paper decks</h2>
-    <EmptyState title="No paper decks yet">Set a deck’s lifecycle to Paper to include its statistics.</EmptyState>
+    <EmptyState icon="decks" title="Mark a deck Paper to see its statistics here" />
   </section>;
 
   // stats.ts classifies types by the front face, while computed.land_count
@@ -78,20 +78,20 @@ export function PlayerStatsPanel() {
                 <span className={styles.pips}><ColorIdentity colors={i.identity === "C" ? "" : i.identity} /></span>
                 <span>{identityNames(i.identity)}</span>
               </span>
-              <Text mono tone="soft" size="sm">{i.decks} {i.decks === 1 ? "deck" : "decks"}</Text>
+              <Text tone="soft" size="sm">{i.decks} {i.decks === 1 ? "deck" : "decks"}</Text>
             </div>)}
           </div>
         </Block>}
         {stats.commander_types.length > 0 && <Block title="Commander types">
           <div className={styles.chips}>
-            {stats.commander_types.map(t => <Chip key={t.type}>{t.type}<Text mono tone="soft">{t.decks}</Text></Chip>)}
+            {stats.commander_types.map(t => <Chip key={t.type}>{t.type}<Text tone="soft">{t.decks}</Text></Chip>)}
           </div>
         </Block>}
       </div>}
       {byType.length > 0 && <Block title="Averages per deck" className={styles.averages}>
         <Text tone="muted" size="sm">Cards of each type</Text>
         <div className={styles.typeCounts}>
-          {byType.map(([type, value]) => <div key={type} className={styles.typeCount}><Text>{type}</Text><Text mono tone="soft">{num(value)}</Text></div>)}
+          {byType.map(([type, value]) => <div key={type} className={styles.typeCount}><Text>{type}</Text><Text tone="soft">{num(value)}</Text></div>)}
         </div>
       </Block>}
     </div>
@@ -99,13 +99,13 @@ export function PlayerStatsPanel() {
       <div className={styles.slots}>
         {stats.slots.map(s => <div key={s.name} className={styles.slot}>
           <Text className={styles.slotName}>{s.name}</Text>
-          <Text mono tone="soft" size="sm">avg {num(s.average_count)} · {s.decks} {s.decks === 1 ? "deck" : "decks"}</Text>
+          <Text tone="soft" size="sm">avg {num(s.average_count)} · {s.decks} {s.decks === 1 ? "deck" : "decks"}</Text>
         </div>)}
       </div>
     </Block>}
     {stats.reused_cards.length > 0 && <Block title="Cards reused across deck families">
       <ul className={styles.reused}>
-        {stats.reused_cards.map(c => <li key={c.name}><CardRef name={c.name} /><Text mono tone="soft" size="sm">{c.decks}</Text></li>)}
+        {stats.reused_cards.map(c => <li key={c.name}><CardRef name={c.name} /><Text tone="soft" size="sm">{c.decks}</Text></li>)}
       </ul>
     </Block>}
   </section>;

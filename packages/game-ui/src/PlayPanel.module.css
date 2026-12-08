@@ -36,7 +36,7 @@
   color: var(--game-muted);
   /* A normal line height inside the fixed row: text cut with an ellipsis
      keeps its descenders. */
-  font: 500 var(--game-panel-meta)/1.25 var(--game-sans);
+  font: 500 var(--game-panel-meta)/1.25 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: start;
 }
 button.row { cursor: pointer; }
@@ -47,7 +47,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 [aria-expanded="true"] > .chevron { color: var(--game-muted); transform: none; }
 
 .counts, .summary { display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
-.counts { gap: 8px; color: var(--game-faint); font-variant-numeric: tabular-nums; }
+.counts { gap: 8px; color: var(--game-faint); }
 .counts b { color: var(--game-soft); font-weight: 600; }
 .summary { display: block; text-overflow: ellipsis; color: var(--game-faint); }
 
@@ -60,7 +60,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
   background: var(--game-panel-tile);
 }
 .group[data-open]:last-child { margin-block-end: 0; }
-.head { position: sticky; top: 0; z-index: 1; margin: 0; font: inherit; container-type: scroll-state; }
+.head { position: sticky; top: 0; z-index: 1; margin: 0; font: inherit; font-variant-numeric: tabular-nums; container-type: scroll-state; }
 /* Opaque, so lines never show through the stuck heading. */
 .group[data-open] .head { border-radius: 8px 8px 0 0; background: var(--game-panel-head); }
 /* Lines scrolling under the stuck heading dissolve instead of slicing. */
