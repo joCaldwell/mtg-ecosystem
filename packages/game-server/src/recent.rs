@@ -10,9 +10,8 @@ pub(crate) const RECENT: usize = 64;
 /// Serialized entry bytes per page, so a page of full views stays inside one
 /// IPC frame (`ipc::MAX_FRAME_BYTES`). A page always carries one entry.
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
-const _: () = assert!(
-    crate::store::MAX_VIEW_BYTES < PAGE_BYTES && PAGE_BYTES < crate::ipc::MAX_FRAME_BYTES
-);
+const _: () =
+    assert!(crate::store::MAX_VIEW_BYTES < PAGE_BYTES && PAGE_BYTES < crate::ipc::MAX_FRAME_BYTES);
 
 pub(crate) fn kind(publication: &Publication) -> usize {
     match publication {

@@ -124,7 +124,7 @@ fn procedure_child(txn: &RulesTxn, depth: usize, verb: &Verb) -> bool {
                 frame,
                 choice: ResolutionChoice::CopyTargets { .. },
             },
-            Verb::CopySpell { .. },
+            Verb::CopyStackObject { .. },
         ) => frame,
         (Frame::SettleBatch { batch }, Verb::Destroy { .. }) => {
             let BatchCompletion::Instruction { frame } = &batch.completion else {

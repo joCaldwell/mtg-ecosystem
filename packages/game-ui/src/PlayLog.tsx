@@ -35,7 +35,11 @@ export interface PlayLogTurn {
   readonly played: readonly { readonly card: PlayLogCard; readonly seat: number }[];
   /** The turn's lines by run, built when the group opens. */
   readonly runs: () => readonly PlayLogRun[];
+  /** A round in place of lines: each player's turn in it, folded alike. */
+  readonly turns?: readonly PlayLogTurn[] | undefined;
 }
+/** Which groups the reader opened or closed, by key. */
+interface Folds { readonly open: (key: string, fallback: boolean) => boolean; readonly toggle: (key: string, open: boolean) => void }
 
 /** Thumbnails a folded turn shows before "+N". */
 const SHOWN = 4;
@@ -90,13 +94,15 @@ function Line({ line, before, names }: { line: PlayLogLine; before: PlayLogLine 
 }
 
 /** A turn is one row: folded, its label and what it played; open, its counts
- * and lines on a tile, each other player's run on their colour. */
-function Turn({ turn, open, onToggle, names }: { turn: PlayLogTurn; open: boolean; onToggle: () => void; names: PlayPanelNames | null }) {
+ * and lines on a tile, each other player's run on their colour. A round opens
+ * to its players' turns, the newest open. */
+function Turn({ turn, open, folds, names }: { turn: PlayLogTurn; open: boolean; folds: Folds; names: PlayPanelNames | null }) {
   const played = turn.played.length > SHOWN ? turn.played.slice(0, SHOWN) : turn.played;
   const more = turn.played.length - played.length;
-  const runs = open ? turn.runs() : [];
+  const runs = open && !turn.turns ? turn.runs() : [];
+  const inner = open ? turn.turns ?? [] : [];
   return (
-    <PlayPanelGroup label={turn.label} open={open} onToggle={onToggle}
+    <PlayPanelGroup label={turn.label} open={open} onToggle={() => folds.toggle(turn.key, !open)}
       summary={turn.summary !== undefined ? <PlayPanelSummary>{turn.summary}</PlayPanelSummary>
         : open || !played.length ? <Counts counts={turn.counts} />
         : <span className={styles.strip}>
@@ -104,6 +110,7 @@ function Turn({ turn, open, onToggle, names }: { turn: PlayLogTurn; open: boolea
           {more > 0 && <span className={styles.more}>+{more}</span>}
           <span className={styles.hidden}>{countWords(turn.counts).map(([, n, word]) => `${n} ${word}`).join(', ')}</span>
         </span>}>
+      {inner.map((t, i) => <Turn key={t.key} turn={t} open={folds.open(t.key, i === inner.length - 1)} folds={folds} names={names} />)}
       {runs.map((run) => {
         const items = run.lines.map((line, i) => <Line key={line.key} line={line} before={run.lines[i - 1]} names={names} />);
         if (!run.seat) return <ol key={run.lines[0]!.key}>{items}</ol>;
@@ -129,16 +136,13 @@ export function PlayLog({ turns, names, follow, empty, out, totals }: {
   readonly totals: { readonly label: string; readonly 'aria-label': string; readonly counts: PlayLogCounts };
 }) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const folds: Folds = { open: (key, fallback) => toggled[key] ?? fallback, toggle: (key, open) => setToggled((t) => ({ ...t, [key]: open })) };
   return (
     <PlayPanel>
       {/* Newest last: the log opens on the newest entry and follows it as entries arrive. */}
       <PlayPanelFeed label="Action log" follow={follow}>
         {!turns.length && empty && <p className={styles.empty}>{empty}</p>}
-        {turns.map((turn, i) => {
-          const open = toggled[turn.key] ?? i === turns.length - 1;
-          return <Turn key={turn.key} turn={turn} open={open} names={names}
-            onToggle={() => setToggled((t) => ({ ...t, [turn.key]: !open }))} />;
-        })}
+        {turns.map((turn, i) => <Turn key={turn.key} turn={turn} open={folds.open(turn.key, i === turns.length - 1)} folds={folds} names={names} />)}
       </PlayPanelFeed>
       {out && out.seats.length > 0 && (
         <PlayPanelRow label={out.label} aria-label={out['aria-label']}>

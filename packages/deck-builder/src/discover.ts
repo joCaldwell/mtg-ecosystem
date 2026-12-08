@@ -116,6 +116,10 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     }),
     total: tiles.length,
     currency: prices.currency,
+    /** The `commander` filter's card, so a page can name it with no deck listed. */
+    commander: query.commander
+      ? (db.prepare("SELECT oracle_id, name FROM cards WHERE oracle_id = ?").get(query.commander) as { oracle_id: string; name: string } | undefined) ?? null
+      : null,
     next_page: page * limit < tiles.length ? page + 1 : null,
   };
 }

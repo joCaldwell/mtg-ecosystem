@@ -53,7 +53,8 @@ fn zone_names(zone: &ZoneExpr, named: Ref) -> bool {
         | ZoneExpr::Battlefield
         | ZoneExpr::Graveyards
         | ZoneExpr::Exile
-        | ZoneExpr::Stack => false,
+        | ZoneExpr::Stack
+        | ZoneExpr::NotBattlefield => false,
     }
 }
 

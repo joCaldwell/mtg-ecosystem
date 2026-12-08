@@ -63,9 +63,8 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
   return immutable(next);
 }
 
-/** A committed observation and the cursor it was published at; `resume`
- * marks a resume's view, which may follow publications never read. */
-export interface TrailStep { readonly cursor: string; readonly observation: Observation; readonly resume?: true }
+/** A committed observation and the cursor it was published at. */
+export interface TrailStep { readonly cursor: string; readonly observation: Observation }
 /** Two full stream pages: views stay in order while a render skips a snapshot. */
 export const TRAIL_STEPS = 64;
 /** Every view this session committed, newest last, not only a page's last
@@ -74,7 +73,7 @@ export const TRAIL_STEPS = 64;
 export function extendTrail(trail: readonly TrailStep[], read: SeatResume, page?: StreamPage): readonly TrailStep[] {
   const steps: TrailStep[] = page
     ? page.entries.flatMap((entry) => entry.publication.kind === 'view_replaced' ? [{ cursor: entry.cursor, observation: entry.publication.observation }] : [])
-    : read.state.status === 'available' ? [{ cursor: read.next, observation: read.state.observation, resume: true as const }] : [];
+    : read.state.status === 'available' ? [{ cursor: read.next, observation: read.state.observation }] : [];
   const last = trail.at(-1)?.cursor;
   const added = last === undefined ? steps : steps.filter((step) => BigInt(step.cursor) > BigInt(last));
   return added.length ? immutable([...trail, ...added].slice(-TRAIL_STEPS)) : trail;

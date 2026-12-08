@@ -170,7 +170,7 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, deckless `/api/search`, `/api/resolve`, `/api/cards/:id/table`.
 
-`GET /api/public/decks` (Browse) lists Public decks only, as tiles drawn from the §18.3 allowlist: slug, name, category, owner handle, colour identity, commanders with credited art, card count, price in the viewer's currency, the owner's target bracket, views, copies (people who forked it across owners) and when it became Public. Parameters: `q` (deck name, main-deck card or owner handle), `colors` (exact identity, WUBRG order, `C` for colourless), `max_cents`, `bracket` (1–5), `commander` (oracle id), `sort` (`views` default, `copies`, `new`), `page`, `limit` (≤48). Returns `{decks, total, currency, next_page}`.
+`GET /api/public/decks` (Browse) lists Public decks only, as tiles drawn from the §18.3 allowlist: slug, name, category, owner handle, colour identity, commanders with credited art, card count, price in the viewer's currency, the owner's target bracket, views, copies (people who forked it across owners) and when it became Public. Parameters: `q` (deck name, main-deck card or owner handle), `colors` (exact identity, WUBRG order, `C` for colourless), `max_cents`, `bracket` (1–5), `commander` (oracle id), `sort` (`views` default, `copies`, `new`), `page`, `limit` (≤48). Returns `{decks, total, currency, next_page, commander}`; `commander` names the filter's card (`{oracle_id, name}`), else null.
 
 ### 18.7 Agents
 

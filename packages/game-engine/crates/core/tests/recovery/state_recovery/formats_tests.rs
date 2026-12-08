@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "be6d946d898db3867bce22ac00879d93dbef77dd93338258882825cf0a83caeb",
+    "52153da667f6b77179b3da005467666825efd4bc65009a235277b25cf0eb682b",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ab882effa8033432719b766c3b0c1fb9c36bd126c9bb79548ecca7bdbcb7ba6a",
+    "fbbf60d21627c7182e7c6e1ec41fbc7169a7fba6b5f3d532c88672b56254196e",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2856,6 +2856,7 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
                     object: Ref::Target { slot: 0 },
                 }]),
                 member: None,
+                zone: ZoneExpr::Battlefield,
             },
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,
@@ -3301,6 +3302,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 "permission": {"static": Driver::object(&mid_resolution(), 0)}, "count": 1
             }], [], [], []]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
+            // CR 707.10: a copied ability's original controller.
+            sample["state"]["stack"][0]["copy_of"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(ConditionEvidence {
                     passed: true,
@@ -3504,7 +3507,7 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
         .instructions
         .push(mtg_contracts::Instruction::Kernel {
             source_block: 0,
-            node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
+            node: Node::Do(mtg_contracts::kir::Verb::CopyStackObject {
                 what: mtg_contracts::kir::Ref::EventStackObject,
                 copier: PlayerExpr::you(Context::Triggered),
                 count: mtg_contracts::kir::Amount::Difference {
