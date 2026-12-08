@@ -1,0 +1,426 @@
+//! CR 118.9, 601.2b and 903.3d: a spell's own printed alternative cost,
+//! "If [condition], you may cast this spell without paying its mana cost",
+//! is offered when its printed condition holds as the caster announces it.
+//! The condition is read once (CR 601.2b); taxes still apply (CR 118.9d)
+//! and the mana value is unchanged (CR 118.9c).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+macro_rules! record {
+    ($id:literal) => {
+        include_str!(concat!(
+            "../../../../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
+    };
+}
+
+const FIERCE_GUARDIANSHIP: &str = record!("d09c9cba-fdd2-479b-ad5d-d05181c3e3f9");
+const DEADLY_ROLLICK: &str = record!("0456ec64-2c81-4763-a352-8ff64a4c3d6b");
+const OBSCURING_HAZE: &str = record!("d0a31db0-69db-405c-99a3-945617900c54");
+const MOGG_SALVAGE: &str = record!("0923ad85-2ea4-4463-8f71-b7d0a162b486");
+const THORN_OF_AMETHYST: &str = record!("0c6c5336-9233-4ab1-9d55-79f20be7ea57");
+const PHYREXIAN_TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
+
+/// Where the board's one Isamaru is, and whether it is a commander.
+#[derive(Clone, Copy, Debug)]
+enum Commander {
+    Absent,
+    /// Owned and controlled by the caster.
+    Own,
+    /// The caster's commander, still in the command zone.
+    CommandZone,
+    /// The caster's commander under an opponent's control.
+    Lent,
+    /// Seat 2's commander under the caster's control (CR 903.3d).
+    Borrowed,
+    /// The caster's Isamaru, not a commander.
+    Ordinary,
+}
+
+/// What happens after the offer.
+#[derive(Clone, Copy, Debug)]
+enum Then {
+    Take,
+    /// Decline, pay in full, then bounce the commander with the spell on
+    /// the stack.
+    DeclineThenBounce,
+    /// Decline and sacrifice the commander to a mana ability while paying
+    /// (CR 601.2g).
+    DeclineSacrificingToTower,
+    /// Take, then the commander's owner concedes before mana (CR 800.4a).
+    TakeThenOwnerConcedes,
+}
+
+struct Seats {
+    cards: Vec<&'static str>,
+    board: Option<Board>,
+}
+
+impl Seats {
+    fn add(&mut self, name: &'static str, owner: u8, controller: u8, zone: Zone) -> u32 {
+        self.board = Some(
+            self.board
+                .take()
+                .unwrap()
+                .card(name, owner, controller, zone),
+        );
+        self.cards.push(name);
+        u32::try_from(self.cards.len() - 1).unwrap()
+    }
+
+    fn land(&mut self, name: &'static str, seat: u8) -> u32 {
+        self.add(name, seat, seat, Zone::Battlefield)
+    }
+}
+
+/// Quote the printed alternative cost of seat 0's card in hand.
+fn quote(g: &mut Game, card: u32) -> Option<(String, ManaCost)> {
+    Driver::request(g, u64::MAX);
+    let oracle_id = g.definition(CardId(card)).unwrap().oracle_id.clone();
+    let handle = observation(g, 0)
+        .view
+        .objects
+        .iter()
+        .find(|o| o.oracle_id == oracle_id && o.zone == Zone::Hand { owner: PlayerId(0) })
+        .unwrap()
+        .handle
+        .clone();
+    g.quote_alternative_cast_cost(PlayerId(0), &handle).unwrap()
+}
+
+/// One printed-condition row: the offer follows the condition as the cast
+/// announces it, a taken offer pays nothing beyond taxes, and a board
+/// change after the announcement changes neither the offer nor the
+/// selection. Every step is state-checked and the end replays.
+#[test]
+fn printed_alternative_costs_offer_under_their_printed_condition() {
+    let hand = Zone::Hand { owner: PlayerId(0) };
+    for (spell, commander, (mountain, island), thorn, then, offered) in [
+        (
+            "Fierce Guardianship",
+            Commander::Own,
+            (true, false),
+            false,
+            Then::Take,
+            true,
+        ),
+        (
+            "Fierce Guardianship",
+            Commander::Own,
+            (true, false),
+            true,
+            Then::Take,
+            true,
+        ),
+        (
+            "Fierce Guardianship",
+            Commander::CommandZone,
+            (true, false),
+            false,
+            Then::Take,
+            false,
+        ),
+        (
+            "Fierce Guardianship",
+            Commander::Lent,
+            (true, false),
+            false,
+            Then::Take,
+            false,
+        ),
+        (
+            "Fierce Guardianship",
+            Commander::Ordinary,
+            (true, false),
+            false,
+            Then::Take,
+            false,
+        ),
+        (
+            "Fierce Guardianship",
+            Commander::Own,
+            (true, false),
+            false,
+            Then::DeclineThenBounce,
+            true,
+        ),
+        (
+            "Fierce Guardianship",
+            Commander::Own,
+            (true, false),
+            false,
+            Then::DeclineSacrificingToTower,
+            true,
+        ),
+        (
+            "Deadly Rollick",
+            Commander::Borrowed,
+            (false, false),
+            false,
+            Then::TakeThenOwnerConcedes,
+            true,
+        ),
+        (
+            "Obscuring Haze",
+            Commander::Own,
+            (false, false),
+            false,
+            Then::Take,
+            true,
+        ),
+        (
+            "Mogg Salvage",
+            Commander::Absent,
+            (true, true),
+            false,
+            Then::Take,
+            true,
+        ),
+        (
+            "Mogg Salvage",
+            Commander::Absent,
+            (false, true),
+            false,
+            Then::Take,
+            false,
+        ),
+        (
+            "Mogg Salvage",
+            Commander::Absent,
+            (true, false),
+            false,
+            Then::Take,
+            false,
+        ),
+    ] {
+        let row = format!("{spell} {commander:?} {mountain} {island} {thorn} {then:?}");
+        let mut seats = Seats {
+            cards: vec![],
+            board: Some(board(&[
+                (FIERCE_GUARDIANSHIP, Some(Tiers::EXECUTES)),
+                (DEADLY_ROLLICK, Some(Tiers::EXECUTES)),
+                (OBSCURING_HAZE, Some(Tiers::EXECUTES)),
+                (MOGG_SALVAGE, Some(Tiers::EXECUTES)),
+                (THORN_OF_AMETHYST, None),
+                (PHYREXIAN_TOWER, None),
+            ])),
+        };
+        let card = seats.add(spell, 0, 0, hand);
+        let isamaru = match commander {
+            Commander::Absent => None,
+            Commander::Own | Commander::Ordinary => {
+                Some(seats.add("Isamaru, Hound of Konda", 0, 0, Zone::Battlefield))
+            }
+            Commander::CommandZone => Some(seats.add(
+                "Isamaru, Hound of Konda",
+                0,
+                0,
+                Zone::Command { owner: PlayerId(0) },
+            )),
+            Commander::Lent => Some(seats.add("Isamaru, Hound of Konda", 0, 1, Zone::Battlefield)),
+            Commander::Borrowed => {
+                Some(seats.add("Isamaru, Hound of Konda", 2, 0, Zone::Battlefield))
+            }
+        };
+        let bolt =
+            (spell == "Fierce Guardianship").then(|| seats.add("Lightning Bolt", 0, 0, hand));
+        let bounce =
+            matches!(then, Then::DeclineThenBounce).then(|| seats.add("Unsummon", 0, 0, hand));
+        let mountain = mountain.then(|| seats.land("Mountain", 0));
+        let thorn_mountain = thorn.then(|| seats.land("Mountain", 0));
+        if thorn {
+            seats.land("Thorn of Amethyst", 1);
+        }
+        if island {
+            seats.land("Island", 1);
+        }
+        let tower = matches!(then, Then::DeclineSacrificingToTower)
+            .then(|| seats.land("Phyrexian Tower", 0));
+        let islands: Vec<u32> = (0..4).map(|_| seats.land("Island", 0)).collect();
+        let bears = seats.land("Grizzly Bears", 1);
+        let ring = seats.land("Sol Ring", 1);
+        let mut fixture = seats.board.take().unwrap();
+        if !matches!(commander, Commander::Absent | Commander::Ordinary) {
+            fixture = fixture.commander(CardId(isamaru.unwrap()));
+        }
+        let mut g = Game::with_trace(
+            fixture.libraries("Island", 3).prepare(),
+            TraceMode::Detailed,
+        );
+        let isamaru = isamaru.map(|card| Driver::object(&g, card));
+        // Fierce Guardianship needs a noncreature spell to counter.
+        let bolt_id = bolt.map(|bolt| {
+            Driver::cast(&mut g, CardId(bolt));
+            let d = Driver::request(&mut g, 1);
+            g.respond(
+                d.player,
+                d.id,
+                d.entity_targets(vec![TargetEntity::Player {
+                    player: PlayerId(1),
+                }]),
+            )
+            .unwrap();
+            let lands: Vec<u32> = mountain.into_iter().chain(thorn_mountain).collect();
+            Driver::pay(&mut g, &lands);
+            g.state.rules.stack.last().unwrap().id
+        });
+        let quoted = quote(&mut g, card);
+        assert_eq!(quoted.is_some(), offered, "{row}");
+        if let Some((identity, cost)) = &quoted {
+            assert_eq!(identity, mtg_contracts::PRINTED_ALTERNATIVE_COST, "{row}");
+            assert_eq!(cost.generic, Quantity::from(i64::from(thorn)), "{row}");
+            assert!(cost.colored.is_empty(), "{row}");
+        }
+        Driver::cast(&mut g, CardId(card));
+        if offered {
+            let d = expect(&mut g, 0, Reason::AdditionalCosts);
+            let [Candidate::AdditionalCost { id, .. }] = d.candidates.as_slice() else {
+                panic!("{row}: one printed alternative, got {d:?}");
+            };
+            assert_eq!(id, mtg_contracts::PRINTED_ALTERNATIVE_COST, "{row}");
+            let take = !matches!(
+                then,
+                Then::DeclineThenBounce | Then::DeclineSacrificingToTower
+            );
+            let picks = if take { vec![0] } else { vec![] };
+            g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
+                .unwrap();
+        }
+        if !offered {
+            // Not offered: the paid cast announces no optional cost. Only
+            // the offer is the claim; reverse the pending cast.
+            let d = Driver::request(&mut g, u64::MAX);
+            assert_ne!(d.reason, Reason::AdditionalCosts, "{row}");
+            checked(&g);
+            continue;
+        }
+        let target = match spell {
+            "Fierce Guardianship" => Some(Candidate::Stack {
+                stack: bolt_id.unwrap(),
+            }),
+            "Deadly Rollick" => Some(Candidate::Object {
+                object: Driver::object(&g, bears),
+            }),
+            "Mogg Salvage" => Some(Candidate::Object {
+                object: Driver::object(&g, ring),
+            }),
+            _ => None,
+        };
+        if let Some(target) = target {
+            let reason = Driver::request(&mut g, u64::MAX).reason;
+            pick(&mut g, 0, reason, &[target]);
+        }
+        let entry = g
+            .state
+            .rules
+            .stack
+            .iter()
+            .find(|e| e.source.is_some_and(|s| s.card == CardId(card)))
+            .unwrap();
+        // CR 118.9c: the mana value is the printed one.
+        assert_eq!(
+            g.stack_mana_value(entry).unwrap(),
+            g.definition(CardId(card))
+                .unwrap()
+                .characteristics
+                .printed_mana_value(),
+            "{row}"
+        );
+        if matches!(then, Then::TakeThenOwnerConcedes) {
+            g.concede(PlayerId(2)).unwrap();
+            Driver::request(&mut g, u64::MAX);
+            assert!(g.current(isamaru.unwrap()).is_err());
+            checked(&g);
+        }
+        match then {
+            // Thorn of Amethyst's tax is the free cast's whole cost.
+            Then::Take | Then::TakeThenOwnerConcedes => {
+                Driver::pay(&mut g, &islands[..usize::from(thorn)]);
+            }
+            Then::DeclineThenBounce => Driver::pay(&mut g, &islands[..3]),
+            Then::DeclineSacrificingToTower => {
+                let tower = Driver::object(&g, tower.unwrap());
+                let payment = Driver::request(&mut g, 1);
+                let source = payment
+                    .index(&Candidate::Action {
+                        action: Action::ActivateMana { object: tower },
+                    })
+                    .unwrap();
+                g.respond(
+                    payment.player,
+                    payment.id,
+                    Answer::Pay {
+                        pay: PayAnswer::Activate { source },
+                    },
+                )
+                .unwrap();
+                let ability = Driver::request(&mut g, 1);
+                answer_candidate(
+                    &mut g,
+                    &ability,
+                    Candidate::ManaAbility {
+                        ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
+                    },
+                );
+                let cost = expect(&mut g, 0, Reason::SacrificeCost);
+                answer_candidate(
+                    &mut g,
+                    &cost,
+                    Candidate::Object {
+                        object: isamaru.unwrap(),
+                    },
+                );
+                commander_to_command_zone(&mut g);
+                checked(&g);
+                Driver::pay(&mut g, &islands[..1]);
+            }
+        }
+        commander_to_command_zone(&mut g);
+        // CR 601.2b: the spell, paid or free, is on the stack and restores.
+        checked(&g);
+        assert_recoverable_pending(&g);
+        if let Some(bounce) = bounce {
+            Driver::cast(&mut g, CardId(bounce));
+            Driver::pick_object(&mut g, isamaru.unwrap());
+            Driver::pay(&mut g, &islands[3..]);
+            while g.current(isamaru.unwrap()).is_ok() {
+                let d = Driver::request(&mut g, 1);
+                if matches!(d.reason, Reason::CommanderReturn { .. }) {
+                    commander_to_command_zone(&mut g);
+                } else {
+                    assert_eq!(d.reason, Reason::Priority, "{row}");
+                    Driver::pass(&mut g);
+                }
+            }
+            checked(&g);
+        }
+        settle(&mut g);
+        let zone_of = |g: &Game, card: u32| g.state.rules.objects[&CardId(card)].zone;
+        match spell {
+            "Fierce Guardianship" => assert_eq!(life(&g, 1), 40.into(), "{row}"),
+            "Deadly Rollick" => assert_eq!(zone_of(&g, bears), Zone::Exile, "{row}"),
+            "Mogg Salvage" => assert_eq!(
+                zone_of(&g, ring),
+                Zone::Graveyard { owner: PlayerId(1) },
+                "{row}"
+            ),
+            _ => {}
+        }
+    }
+}
+
+/// CR 903.9a: a commander leaving the battlefield may go to the command zone.
+fn commander_to_command_zone(g: &mut Game) {
+    let d = Driver::request(g, u64::MAX);
+    if matches!(d.reason, Reason::CommanderReturn { .. }) {
+        answer_candidate(
+            g,
+            &d,
+            Candidate::Flag {
+                flag: Flag::CommandZone,
+            },
+        );
+    }
+}

@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "bf1251a24c0511903d14264f0e6794d191089b43cfc10157bf10ad484e430cfe",
+    "c3f59fb028a9b3614f501598aa9f55079221ac3f4d290ff02c32738aaf8f8dc6",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "1297cbaefcfa7aef82a9ff2a8114367d7d14b4632929f100939dd9c19b2408e8",
+    "3539a006284bfec577d20a6ff0f2c2df7f20840b2ac23b56e2b6421f098184d0",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2079,6 +2079,7 @@ fn repeatable_cost_shapes() -> [Game; 2] {
             }],
             repeatable: true,
             permanent_completion: None,
+            condition: None,
         });
     bears.capabilities = bears.requirements();
     let mut game = Game::new(
@@ -2139,6 +2140,7 @@ fn targetless_cost_shapes() -> [Game; 2] {
         }],
         repeatable: false,
         permanent_completion: None,
+        condition: None,
     });
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
@@ -2190,6 +2192,7 @@ fn registered_permanent_completion() -> Game {
                 mtg_contracts::kir::Destination::OwnerHand,
             ),
         }),
+        condition: None,
     });
     bears.capabilities = bears.requirements();
     let mut game = Game::new(
@@ -3308,6 +3311,12 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 serde_json::to_value(ConditionEvidence {
                     passed: true,
                     observed: vec![Observed::Value(1.into())],
+                })
+                .unwrap();
+            sample["state"]["stack"][0]["alternative_condition"] =
+                serde_json::to_value(ConditionEvidence {
+                    passed: false,
+                    observed: vec![Observed::Value(0.into())],
                 })
                 .unwrap();
             serde_json::to_string(&sample).unwrap()

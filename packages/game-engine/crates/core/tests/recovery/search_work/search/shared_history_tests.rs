@@ -302,6 +302,7 @@ pub(crate) fn format_completion_capture() -> String {
             }],
             repeatable: false,
             permanent_completion: None,
+            condition: None,
         });
     bears.capabilities = bears.requirements();
     let mut game = Game::new(
