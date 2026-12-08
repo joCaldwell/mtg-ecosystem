@@ -1540,14 +1540,18 @@ fn check_trigger_entry(
     else {
         return Ok(None);
     };
-    let instance = entry.trigger_instance().ok_or("missing trigger instance")?;
+    // CR 707.10: a copy's trigger facts were bound for the controller of
+    // the ability it copies.
+    let controller = entry.copy_of.unwrap_or(entry.controller);
+    let mut instance = entry.trigger_instance().ok_or("missing trigger instance")?;
+    instance.controller = controller;
     instance.validate_binding(txn)?;
     if is_immediate_trigger(txn, entry.source, entry.program_face(), *ability, witness)? {
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
     if let EffectiveTriggerAbility::Rule { ability } = *ability {
-        txn.validate_rule_trigger(ability, entry.controller, witness)?;
+        txn.validate_rule_trigger(ability, controller, witness)?;
         let occurrence = check_trigger_occurrence(
             txn,
             event,
@@ -1579,7 +1583,7 @@ fn check_trigger_entry(
         entry.source_id()?,
         entry.program_face(),
         *ability,
-        entry.controller,
+        controller,
         entry
             .source_facts
             .as_ref()
@@ -1590,7 +1594,7 @@ fn check_trigger_entry(
         txn.validate_resolution_trigger_invocation(
             creator,
             entry.source_id()?,
-            entry.controller,
+            controller,
             *trigger_id,
             event,
             witness,
@@ -1603,7 +1607,7 @@ fn check_trigger_entry(
             entry.source_id()?,
             entry.program_face(),
             *ability,
-            entry.controller,
+            controller,
             entry.death_controller,
             (witness, &binding.handle_roles()),
         )?;
@@ -1772,6 +1776,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             &mut occurrences,
         )?;
     }
+    let pending_ids = ids.clone();
     for entry in txn
         .state
         .rules
@@ -1780,8 +1785,19 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         .chain(txn.state.rules.detached.values())
     {
         let Some((id, checked)) = check_trigger_entry(txn, entry)? else {
+            if entry.copy_of.is_some() {
+                return Err("snapshot copy of a non-triggered invocation".into());
+            }
             continue;
         };
+        // CR 707.10: a copy shares the identity and event of the ability it
+        // copies, which may still be on the stack; never a pending trigger's.
+        if entry.copy_of.is_some() {
+            if pending_ids.contains(&id) {
+                return Err("snapshot duplicate trigger identity".into());
+            }
+            continue;
+        }
         if !ids.insert(id) {
             return Err("snapshot duplicate trigger identity".into());
         }

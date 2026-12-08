@@ -659,6 +659,7 @@ fn announce_ability(
         id,
         source: Some(object),
         controller: player,
+        copy_of: None,
         targets: vec![],
         announced_targets: vec![vec![]; 4],
         paid: None,
@@ -836,6 +837,7 @@ fn validate_activated_entry(
             .iter()
             .filter(|e| {
                 e.paid.is_some()
+                    && e.copy_of.is_none()
                     && e.source == entry.source
                     && e.source_face == entry.source_face
                     && e.kind.activated() == Some(ability)
