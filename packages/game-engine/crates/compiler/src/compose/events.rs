@@ -54,7 +54,7 @@ use super::*;
 /// | `attacks` | `what`, `whom` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
-/// | `cast` | `who`, `what`, `notFrom` |
+/// | `cast` | `who`, `what`, `from`, `notFrom` |
 /// | `copy` | `who`, `what` |
 /// | `draws` | `who` |
 /// | `phase` (no `firstEachTurn`) | `phase`, `whose` |
@@ -108,7 +108,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             selector(&copy.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Cast(cast) => {
-            reads(&["who", "what", "notFrom"])?;
+            reads(&["who", "what", "from", "notFrom"])?;
             cast_operands(cast)?;
         }
         T::Draws(draw) => {
