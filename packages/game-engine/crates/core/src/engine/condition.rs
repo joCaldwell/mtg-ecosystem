@@ -806,7 +806,7 @@ impl Walk<'_, '_, '_> {
                         if let Some(identity) = query.paid_identity() {
                             return entry_paid_cost(self.txn, read, identity);
                         }
-                        entry_cast(self.txn, read.source, witness)
+                        witnessed_cast(self.txn, read.source, witness)
                     }
                 }
             }
@@ -861,14 +861,17 @@ fn entry_paid_cost(
     )))
 }
 
-/// CR 400.7d: the source's entry witnessed this cast becoming a permanent.
-/// A copied spell has a stack predecessor but was never cast (CR 707.10).
-pub(super) fn entry_cast(
+/// The committed cast a trigger's event witnessed. CR 603.4, 608.2h: a cast
+/// trigger follows its spell's cast even after the spell left the stack.
+/// CR 400.7d: the source's entry witnessed this cast becoming a permanent;
+/// a copied spell has a stack predecessor but was never cast (CR 707.10).
+pub(super) fn witnessed_cast(
     txn: &RulesTxn,
     source: ObjectId,
     witness: &TriggerEventWitness,
 ) -> Option<StackId> {
     match witness {
+        TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
         TriggerEventWitness::ZoneChange { member, change } if change.successor == source => {
             txn.state.rules.history.completed_cast(member, change)
         }

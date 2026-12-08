@@ -26,6 +26,7 @@ import { NewDeckDialog } from "./NewDeckDialog.tsx";
 import { PlayerStatsPanel } from "./PlayerStatsPanel.tsx";
 import { DeckActions, type DeckAction } from "./DeckActions.tsx";
 import { DeckActionDialog } from "./DeckActionDialog.tsx";
+import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
 
 function Commanders({ deck }: { deck: DeckSummary }) {
@@ -53,7 +54,7 @@ function RosterCard({ deck, fork, onAction }: { deck: DeckSummary; fork: boolean
     art={deck.commander_art} identity={deck.color_identity} category={deck.category} count={deck.card_count}
     commanders={<Commanders deck={deck} />} lineage={fork && deck.parent_name ? `Fork of ${deck.parent_name}` : undefined}
     actions={<DeckActions deck={deck} onAction={onAction} />}>
-    {deck.visibility !== "private" && <span className={styles.shared} role="img" aria-label={deck.visibility === "public" ? "Public" : "Unlisted"} title={deck.visibility === "public" ? "Public" : "Unlisted"}><Icon name={deck.visibility === "public" ? "globe" : "link"} size={12} /></span>}
+    {deck.visibility !== "private" && <span className={styles.shared} role="img" aria-label={VISIBILITY_LABEL[deck.visibility]} title={VISIBILITY_LABEL[deck.visibility]}><Icon name={VISIBILITY_ICON[deck.visibility]} size={12} /></span>}
     {pending && <Chip data-deck-waiting={deck.category !== "archived" || undefined} tone={deck.category === "archived" ? "neutral" : "agent"}>{waiting !== null && `${waiting} `}{deck.category === "archived" ? "paused" : "waiting"}</Chip>}
   </DeckCard>;
 }

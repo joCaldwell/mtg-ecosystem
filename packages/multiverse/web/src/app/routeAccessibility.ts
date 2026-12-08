@@ -7,6 +7,8 @@ export function routeIdentity(route: Route): string {
   if (route.page === "live-game") return `live-game:${route.gameId}`;
   if (route.page === "shared") return `shared:${route.slug}`;
   if (route.page === "user") return `user:${route.handle}`;
+  if (route.page === "playgroup") return `playgroup:${route.id}`;
+  if (route.page === "join") return `join:${route.code}`;
   return route.page;
 }
 

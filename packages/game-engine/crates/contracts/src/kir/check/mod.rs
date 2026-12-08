@@ -1998,6 +1998,19 @@ impl<'a, 'e> Walk<'a, 'e> {
             {
                 Ok(())
             }
+            // CR 601.2h, 608.2h: the payment of a cast trigger's event spell,
+            // read at resolution even after that spell left the stack.
+            Cond::Compare { .. }
+                if self.env.context == Context::Triggered
+                    && self.env.event.is_some_and(|event| {
+                        matches!(event.pattern(), EventPattern::Cast { .. })
+                            && !event.pattern().casts_source()
+                    })
+                    && HistoryQuery::compared(condition)
+                        .is_some_and(|(query, _, _)| query.event_mana_test()) =>
+            {
+                Ok(())
+            }
             Cond::Compare { left, right, .. } => {
                 self.amount(left)?;
                 self.amount(right)
@@ -2378,9 +2391,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::SpellRule(rule) => self.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
-                CombatProhibitionScope::Target { target } => self
-                    .expect(target, &[RefKind::Object], "restricted creature")
+                CombatProhibitionScope::Target {
+                    target: SetExpr::One { object },
+                } => self
+                    .expect(object, &[RefKind::Object], "restricted creature")
                     .map(drop),
+                CombatProhibitionScope::Target {
+                    target: set @ SetExpr::Targets { .. },
+                } => self.set(set),
+                CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
                 CombatProhibitionScope::Creatures {}
                 | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
             },

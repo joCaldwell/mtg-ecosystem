@@ -1680,12 +1680,10 @@ impl Site<'_> {
         if self.context == Context::Triggered
             && matches!(condition, C::ManaSpentToCast(_))
             && let ast::Ability::Triggered(ability) = self.typed
-            && let Some(check) = super::turn_facts::entry_mana(
-                Some(&ability.trigger),
-                self.resolution.block_refs(self.index)?,
-                path,
-                condition,
-            )
+            && let refs = self.resolution.block_refs(self.index)?
+            && let Some(check) =
+                super::turn_facts::entry_mana(Some(&ability.trigger), refs, path, condition)
+                    .or_else(|| super::turn_facts::event_mana(refs, path, condition))
         {
             return Ok(Some(check.query.compare(check.cmp, check.value)));
         }
