@@ -450,7 +450,8 @@ impl Strategy<'_> {
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // CR 105.4: one colour, ranked as a linked colour choice is.
+            // CR 105.4: the fewest colours allowed (one), ranked as a
+            // linked colour choice is.
             (
                 Reason::ChooseValue {
                     kind: mtg_contracts::kir::ValueKind::Colors,
@@ -458,8 +459,8 @@ impl Strategy<'_> {
                 Shape::Pick { slots, .. },
             ) => {
                 let slot = slots.first().ok_or("missing color slot")?;
-                if (slot.min, slot.max) != (1, 1) {
-                    return Err("color pick of more than one".into());
+                if slot.min != 1 {
+                    return Err("color pick of other than at least one".into());
                 }
                 let pick = entry_choice::pick(self.catalog, v, d, slot, own_deck())
                     .ok_or("no color offered")?;
