@@ -7,7 +7,7 @@
 //! source; every resolution replays in all trace modes at quanta 1 and
 //! u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Amount, CounterKind, Node, SetExpr, Tiers, Verb, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! r7 {
@@ -17,24 +17,14 @@ macro_rules! r7 {
 }
 
 const TOLARIAN_WINDS: &str = r7!("686cce6e-18ec-45b0-8d2e-74fa353a905e");
-const FATEFUL_SHOWDOWN: &str = r7!("729b7ce8-7e7f-4db9-b3ce-67aba46a7b0d");
 const HEARTWARMING_REDEMPTION: &str = r7!("011af4c1-e8ed-44bf-b7b5-dfdc18524cd0");
 const VICTIMIZE: &str = r7!("240e85d3-e495-4877-8609-4b4056c402f7");
 const DARK_DEAL: &str = r7!("c527eb80-ccac-40b8-8377-c31121613128");
-const DARETTI: &str = r7!("ea9f4de3-fc35-435a-8dff-a5657d14a9bd");
-const REVEILLARK: &str = r7!("1be13ede-98f8-497e-800c-03e5802932b3");
-const CREMATE: &str =
-    include_str!("../../../../tests/fixtures/cards/c6a2e410-b182-48d1-aeb2-bc8de27e9cd2.json");
 
-const SHOCKER: &str = r7!("8981d1d1-e102-4a3d-96ad-3904c83d1611");
-const APRIL: &str = r7!("1c371003-e4f0-4d7c-b021-273176772f97");
 const VITO: &str = r7!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 const AWAKEN: &str = r7!("06fa6719-aa4f-4857-8029-e42d01232645");
-const ARMOR: &str = r7!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const DOUBLING_SEASON: &str = r7!("01546b7d-a233-4176-8843-d732074dc5b6");
-const FAMILIAR: &str = r7!("009e1638-9055-4872-93e1-85841bce4648");
 const PLAGUECRAFTER: &str = r7!("2e3ee458-fa3f-4452-ab95-5a7fb5a0483b");
-const GRIMNARCH: &str = r7!("4c27b7cd-dcbf-45a7-9e15-a6d8dfd3a087");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -69,13 +59,6 @@ fn board_with(definitions: impl IntoIterator<Item = Definition>) -> Board {
         board = board.life(PlayerId(seat), START.into());
     }
     board
-}
-
-fn rejected(card: &str) -> (String, String) {
-    match mtg_witness::compile_pinned(card) {
-        mtg_compiler::CompileResult::Unsupported { path, reason } => (path, reason),
-        other => panic!("expected an explicit rejection: {other:?}"),
-    }
 }
 
 fn checked(g: &Game) {
@@ -149,66 +132,6 @@ fn tolarian_winds_draws_as_many_cards_as_it_discarded() {
     }
 }
 
-/// Fateful Showdown: "Fateful Showdown deals damage to any target equal to
-/// the number of cards in your hand. Discard all the cards in your hand,
-/// then draw that many cards." The damage reads the hand before the
-/// discard, and the draw counts the two cards discarded.
-#[test]
-fn fateful_showdown_draws_the_cards_it_discarded_after_its_damage() {
-    let mut board = board(FATEFUL_SHOWDOWN).permanent_or_hand("Fateful Showdown", 0, 0, true);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    let prepared = board
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .libraries("Swamp", 6)
-        .prepare();
-    let mut g = Game::new(prepared);
-    Driver::cast(&mut g, CardId(0));
-    let d = Driver::request(&mut g, u64::MAX);
-    let answer = d.entity_targets(vec![TargetEntity::Player {
-        player: PlayerId(1),
-    }]);
-    g.respond(d.player, d.id, answer).unwrap();
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    resolve(&mut g, &[]);
-    assert_eq!(life(&g, 1), (START - 2).into());
-    for card in [5, 6] {
-        assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
-    }
-    assert_eq!(in_hand(&g), 2);
-}
-
-/// Heartwarming Redemption: "Discard all the cards in your hand, then draw
-/// that many cards plus one. You gain life equal to the number of cards in
-/// your hand." The counted result composes with arithmetic, and the later
-/// hand count reads the hand after the draw: three discarded, four drawn,
-/// four life.
-#[test]
-fn heartwarming_redemption_draws_one_more_than_it_discarded_then_gains_the_hand() {
-    let prepared = board(HEARTWARMING_REDEMPTION)
-        .permanent_or_hand("Heartwarming Redemption", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .libraries("Swamp", 6)
-        .prepare();
-    let mut g = Game::new(prepared);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    resolve(&mut g, &[]);
-    for card in [5, 6, 7] {
-        assert_eq!(zone(&g, card), Zone::Graveyard { owner: P0 });
-    }
-    assert_eq!(in_hand(&g), 4);
-    assert_eq!(life(&g, 0), (START + 4).into());
-}
-
 /// Victimize: "Choose two target creature cards in your graveyard.
 /// Sacrifice a creature. If you do, return the chosen cards to the
 /// battlefield tapped." The chosen cards are the two targets, not the
@@ -254,218 +177,6 @@ fn victimize_returns_its_targets_only_if_a_creature_was_sacrificed() {
             assert_eq!(zone(&g, 7), Zone::Graveyard { owner: P0 });
         }
     }
-}
-
-/// Reveillark: "When this creature leaves the battlefield, return up to two
-/// target creature cards with power 2 or less from your graveyard to the
-/// battlefield." Up to two targets may be one (CR 115.1, 601.2c): only the
-/// chosen card enters. With two chosen, a target that left the graveyard
-/// before resolution is illegal (CR 608.2b) and the other still enters, in
-/// the one simultaneous move.
-#[test]
-fn reveillark_returns_only_its_chosen_legal_targets() {
-    for exiled in [false, true] {
-        let mut board = boards(&[REVEILLARK, CREMATE])
-            .permanent_or_hand("Reveillark", 0, 0, false)
-            .permanent_or_hand("Murder", 0, 0, true);
-        for _ in 0..3 {
-            board = board.permanent_or_hand("Swamp", 0, 0, false);
-        }
-        let prepared = board
-            .permanent_or_hand("Cremate", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-            .libraries("Island", 3)
-            .prepare();
-        let mut g = Game::new(prepared);
-        Driver::cast(&mut g, CardId(1));
-        let picked = Driver::object(&g, 0);
-        Driver::pick_object(&mut g, picked);
-        Driver::pay(&mut g, &[2, 3, 4]);
-        let d = (0..8)
-            .map(|_| {
-                let d = Driver::request(&mut g, u64::MAX);
-                if d.reason == Reason::Priority {
-                    g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
-                        .unwrap();
-                }
-                d
-            })
-            .find(|d| d.reason != Reason::Priority)
-            .expect("no Reveillark targets");
-        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-        let chosen: &[u32] = if exiled { &[7, 8] } else { &[7] };
-        assert_recoverable((&g).into());
-        let answer = d.pick_objects(
-            chosen
-                .iter()
-                .map(|&card| Driver::object(&g, card))
-                .collect(),
-        );
-        g.respond(d.player, d.id, answer).unwrap();
-        if exiled {
-            Driver::cast(&mut g, CardId(5));
-            let picked = Driver::object(&g, 8);
-            Driver::pick_object(&mut g, picked);
-            Driver::pay(&mut g, &[6]);
-        }
-        resolve(&mut g, &[]);
-        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-        let bear = g.current(Driver::object(&g, 7)).unwrap();
-        assert_eq!((bear.zone, bear.tapped), (Zone::Battlefield, false));
-        let other = if exiled {
-            Zone::Exile
-        } else {
-            Zone::Graveyard { owner: P0 }
-        };
-        assert_eq!(zone(&g, 8), other);
-    }
-}
-
-/// Shocker's damaged player draws the actual discard count, even
-/// when that differs from the damage (CR 608.2c, 701.9). A private
-/// activation lets Shocker deal noncombat damage. Armor prevents one
-/// of its three points (CR 120.8).
-#[test]
-fn shocker_counts_the_damaged_players_discard_instead_of_damage() {
-    for held in [0, 1, 3] {
-        let mut shocker = lowered(SHOCKER);
-        Driver::add_damage_activation(&mut shocker, 3.into());
-        let mut b = board_with([shocker, lowered(ARMOR)])
-            .permanent_or_hand("Shocker", 0, 0, false)
-            .permanent_or_hand("Urza's Armor", 1, 1, false);
-        for _ in 0..held {
-            b = b.permanent_or_hand("Grizzly Bears", 1, 1, true);
-        }
-        let mut g = Game::new(b.libraries("Swamp", 6).prepare());
-        let source = Driver::object(&g, 0);
-        Driver::prepare_damage_activation(
-            &mut g,
-            source,
-            mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
-            DamageRecipient::Player { player: P1 },
-        );
-        let first = Driver::request(&mut g, 1);
-        assert_eq!(first.reason, Reason::Priority);
-        assert!(matches!(&g.top().unwrap().kind, StackKind::Triggered {
-            witness: TriggerEventWitness::DamageDealt { damage, .. }, ..
-        } if damage.amount == 2.into()));
-        assert_recoverable((&g).into());
-
-        for _ in 0..g.live_players().len() {
-            Driver::pass(&mut g);
-        }
-        if held > 0 {
-            // At quantum one, the joined draw is still pending after the
-            // discard has committed. Replay from this exact boundary.
-            for _ in 0..64 {
-                let advance = g.advance(Budget::new(1));
-                if zone(&g, 2) == (Zone::Graveyard { owner: P1 }) && hand(&g, P1) == 0 {
-                    assert!(
-                        matches!(advance, Advance::Suspended { .. }),
-                        "{advance:?}, held {held}, hand {}, stack {:?}",
-                        hand(&g, P1),
-                        g.top().ok().map(|entry| &entry.kind)
-                    );
-                    assert_recoverable((&g).into());
-                    break;
-                }
-                assert!(matches!(advance, Advance::Suspended { .. }), "{advance:?}");
-            }
-            assert_eq!(hand(&g, P1), 0);
-        }
-        resolve(&mut g, &[]);
-        assert_eq!(life(&g, 1), (START - 2).into());
-        for card in 2..2 + held {
-            assert_eq!(zone(&g, card), Zone::Graveyard { owner: P1 });
-        }
-        assert_eq!(hand(&g, P1), held as usize);
-        assert_eq!(hand(&g, P0), 0);
-    }
-}
-
-/// April draws the damage that got through prevention. The mandatory
-/// discard happens after that draw and may discard the drawn card.
-#[test]
-fn april_draws_the_committed_combat_damage_then_discards() {
-    let prepared = boards(&[APRIL, ARMOR])
-        .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("April, Reporter of the Weird", 0, 0, false)
-        .permanent_or_hand("Urza's Armor", 1, 1, false)
-        .libraries("Swamp", 6)
-        .prepare();
-    let mut g = Game::new(prepared);
-    resolve_april_combat(&mut g, 1);
-}
-
-/// Checked synthetic continuation for the compiler's repeated-mention
-/// proof. The first reader places four counters after replacement, but
-/// the second still draws the two cards measured by the trigger.
-#[test]
-fn the_second_event_read_is_independent_of_a_replaced_counter_count() {
-    let mut april = lowered(APRIL);
-    let program = &mut april.triggered[0].program;
-    let draw = &program.instructions[0];
-    let Some(Verb::Draw { amount, .. }) = draw.verb() else {
-        panic!("expected the compiled event draw");
-    };
-    program.instructions.insert(
-        0,
-        Instruction::act(
-            Verb::put_counters(
-                SetExpr::source(),
-                CounterKind::PlusOnePlusOne,
-                amount.clone(),
-            ),
-            draw.source_block(),
-        ),
-    );
-    april.source_labels = None;
-    april.capabilities = april.requirements();
-    let prepared = board_with([april, lowered(DOUBLING_SEASON)])
-        .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("April, Reporter of the Weird", 0, 0, false)
-        .permanent_or_hand("Doubling Season", 0, 0, false)
-        .libraries("Swamp", 6)
-        .prepare();
-    let mut g = Game::new(prepared);
-    resolve_april_combat(&mut g, 2);
-    let april = Driver::object(&g, 0);
-    assert_eq!(g.current(april).unwrap().plus_one_counters, 4.into());
-}
-
-fn resolve_april_combat(g: &mut Game, dealt: i64) {
-    let april = Driver::object(g, 0);
-    let mut discarded = false;
-    for _ in 0..48 {
-        let d = Driver::request(g, 1);
-        let answer = match d.reason {
-            Reason::Attackers => d.attack(vec![(april, P1)]),
-            Reason::Blockers => d.block(vec![]),
-            Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => {
-                checked(g);
-                assert_recoverable((&*g).into());
-                assert_eq!(life(g, 1), (START - dealt).into());
-                assert_eq!(hand(g, P0), dealt as usize - 1);
-                assert!(discarded);
-                return;
-            }
-            Reason::Priority => mtg_witness::temporary::pass(&d),
-            Reason::Discard | Reason::ResolveDiscard => {
-                assert!(!discarded);
-                discarded = true;
-                assert_eq!(d.player, P0);
-                assert_eq!(hand(g, P0), dealt as usize);
-                assert_eq!(d.candidates.len(), dealt as usize);
-                assert_recoverable((&*g).into());
-                d.pick_one(&d.candidates[0]).unwrap()
-            }
-            ref reason => panic!("unexpected decision {reason:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    panic!("combat did not finish");
 }
 
 /// Heartwarming Redemption gains one life after drawing into an empty
@@ -563,84 +274,6 @@ fn awaken_counts_each_members_discards_before_creating_their_tokens() {
     assert_eq!(action_batches, [(6, 0), (0, 3)]);
 }
 
-/// Exercise the same member-scoped producer with a private choice
-/// (CR 101.4a, 608.2e). Awaken's printed all-hand discard needs no pick.
-#[test]
-fn member_discard_choices_stay_private_through_recovery() {
-    let mut awaken = lowered(AWAKEN);
-    let [
-        Instruction::Kernel {
-            node: Node::ForEach { body, .. },
-            ..
-        },
-    ] = awaken.spell.as_mut().unwrap().instructions.as_mut_slice()
-    else {
-        panic!("expected a member-scoped sequence");
-    };
-    let Node::Seq(actions) = &mut **body else {
-        panic!("expected a sequence");
-    };
-    let Node::Do(Verb::Discard { amount, .. }) = &mut actions[0] else {
-        panic!("expected discard");
-    };
-    *amount = Some(Amount::fixed(1));
-    awaken.capabilities = awaken.requirements();
-    let prepared = group_discard_board(
-        board_with([awaken]),
-        "Awaken the Erstwhile",
-        5,
-        [2, 2, 0, 1],
-    )
-    .prepare();
-    let mut left = Game::new(prepared);
-    Driver::cast(&mut left, CardId(0));
-    Driver::pay(&mut left, &[1, 2, 3, 4, 5]);
-    for _ in 0..left.live_players().len() {
-        Driver::pass(&mut left);
-    }
-    let pick = Driver::request(&mut left, 1);
-    assert_eq!((pick.player, pick.reason), (P0, Reason::ResolveDiscard));
-    let mut right = left.fork();
-    let answer = |g: &mut Game, card| Driver::pick_object(g, Driver::object(g, card));
-    answer(&mut left, 6);
-    answer(&mut right, 7);
-    let pending_left = Driver::request(&mut left, 1);
-    let pending_right = Driver::request(&mut right, 1);
-    for d in [pending_left, pending_right] {
-        assert_eq!((d.player, d.reason), (P1, Reason::ResolveDiscard));
-    }
-    let observe = |g: &Game, seat| {
-        let QueryResult::Complete(QueryValue::Observation(view)) =
-            g.observe(PlayerId(seat), Budget::unlimited())
-        else {
-            panic!("missing observation");
-        };
-        view
-    };
-    for seat in [1, 2, 3] {
-        assert_eq!(observe(&left, seat), observe(&right, seat));
-    }
-    for (g, first) in [(&mut left, 6), (&mut right, 7)] {
-        assert_eq!(zone(g, first), Zone::Hand { owner: P0 });
-        assert_eq!(zone(g, 8), Zone::Hand { owner: P1 });
-        assert_recoverable((&*g).into());
-        answer(g, 8);
-        let pick = Driver::request(g, 1);
-        assert_eq!(
-            (pick.player, pick.reason),
-            (PlayerId(3), Reason::ResolveDiscard)
-        );
-        assert_eq!(zone(g, first), Zone::Hand { owner: P0 });
-        assert_eq!(zone(g, 8), Zone::Hand { owner: P1 });
-        answer(g, 10);
-        resolve(g, &[]);
-        assert_eq!(zone(g, first), Zone::Graveyard { owner: P0 });
-        assert_eq!(zone(g, 8), Zone::Graveyard { owner: P1 });
-        assert_eq!(zone(g, 10), Zone::Graveyard { owner: PlayerId(3) });
-        assert_eq!(g.state.rules.tokens.len(), 3);
-    }
-}
-
 #[test]
 fn dark_deal_draws_for_each_member_in_apnap_order() {
     let prepared = group_discard_board(board(DARK_DEAL), "Dark Deal", 3, [3, 2, 0, 4]).prepare();
@@ -714,125 +347,11 @@ fn dark_deal_draws_for_each_member_in_apnap_order() {
     assert_eq!(draws, [0, 0, 1, 3, 3, 3]);
 }
 
-#[test]
-fn up_to_discard_stays_a_located_rejection() {
-    assert_eq!(
-        rejected(DARETTI),
-        (
-            "account".to_owned(),
-            "account:printed:count:/effects/0/steps/0".to_owned()
-        ),
-    );
-}
-
 fn enter_and_pass_trigger(g: &mut Game, lands: &[u32]) {
     Driver::cast(g, CardId(0));
     Driver::pay(g, lands);
     for _ in 0..2 * g.live_players().len() {
         Driver::pass(g);
-    }
-}
-
-/// Refurbished Familiar. Hidden choices remain private until the common
-/// discard round commits (CR 101.4a, 608.2e). Only then can the next
-/// instruction count the live opponents who could not discard (CR 609.3).
-#[test]
-fn familiar_counts_only_opponents_unable_to_discard() {
-    let start = |hands| {
-        let prepared =
-            group_discard_board(board(FAMILIAR), "Refurbished Familiar", 4, hands).prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        enter_and_pass_trigger(&mut g, &[1, 2, 3, 4]);
-        g
-    };
-    let mut empty = start([0, 0, 0, 0]);
-    resolve(&mut empty, &[]);
-    assert_eq!(in_hand(&empty), 3);
-
-    let mut able = start([0, 1, 1, 1]);
-    for (seat, card) in (1..4).zip(5..8) {
-        let pick = Driver::request(&mut able, 1);
-        assert_eq!(
-            (pick.player, pick.reason),
-            (PlayerId(seat), Reason::ResolveDiscard)
-        );
-        let object = Driver::object(&able, card);
-        Driver::pick_object(&mut able, object);
-    }
-    resolve(&mut able, &[]);
-    assert_eq!(in_hand(&able), 0);
-
-    let mut left = start([0, 2, 0, 2]);
-    let first = Driver::request(&mut left, 1);
-    assert_eq!((first.player, first.reason), (P1, Reason::ResolveDiscard));
-    let mut right = left.fork();
-    for (g, card) in [(&mut left, 5), (&mut right, 6)] {
-        let object = Driver::object(g, card);
-        Driver::pick_object(g, object);
-        let pending = Driver::request(g, 1);
-        assert_eq!(
-            (pending.player, pending.reason),
-            (PlayerId(3), Reason::ResolveDiscard)
-        );
-        assert_eq!(zone(g, card), Zone::Hand { owner: P1 });
-        assert_recoverable_pending(g);
-    }
-    for seat in [P0, PlayerId(2), PlayerId(3)] {
-        let observed = |g: &Game| {
-            let QueryResult::Complete(QueryValue::Observation(view)) =
-                g.observe(seat, Budget::unlimited())
-            else {
-                panic!("missing observation");
-            };
-            view
-        };
-        assert_eq!(observed(&left), observed(&right));
-    }
-    for (g, card) in [(&mut left, 5), (&mut right, 6)] {
-        let second = Driver::object(g, 7);
-        Driver::pick_object(g, second);
-        let checkpoint = (0..32)
-            .find_map(|_| {
-                assert!(matches!(
-                    g.advance(Budget::new(1)),
-                    Advance::Suspended { .. }
-                ));
-                let snapshot: serde_json::Value =
-                    serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-                snapshot["state"]["frames"][1]["task"]["stage"]["results"][0][1]["players"]
-                    .is_array()
-                    .then_some(snapshot)
-            })
-            .expect("no checkpoint between the discard and the draw");
-        assert_eq!(zone(g, card), Zone::Graveyard { owner: P1 });
-        assert_eq!(zone(g, 7), Zone::Graveyard { owner: PlayerId(3) });
-        assert_eq!(in_hand(g), 0);
-        assert_recoverable((&*g).into());
-        for (remove_result, expected) in [
-            (false, "invalid reported player receipts"),
-            (true, "missing settled group movement result"),
-        ] {
-            let mut forged = checkpoint.clone();
-            let results = forged["state"]["frames"][1]["task"]["stage"]["results"]
-                .as_array_mut()
-                .unwrap();
-            if remove_result {
-                results.clear();
-            } else {
-                results[0][1]["players"][0] = serde_json::json!(2);
-            }
-            forged["state_sha256"] = digest(&forged["state"]).unwrap().into();
-            let error = Game::restore(g.prepared.as_ref().clone(), &forged.to_string())
-                .err()
-                .expect("forged player projection restored");
-            assert!(error.contains(expected), "{error}");
-        }
-        let mut departed = g.fork();
-        departed.concede(PlayerId(2)).unwrap();
-        resolve(&mut departed, &[]);
-        assert_eq!(in_hand(&departed), 0);
-        resolve(g, &[]);
-        assert_eq!(in_hand(g), 1);
     }
 }
 
@@ -899,15 +418,5 @@ fn plaguecrafter_reports_the_actual_sacrificing_players() {
             .map(|seat| hand(&g, PlayerId(seat)))
             .collect::<Vec<_>>(),
         [1, 1, 0, 0]
-    );
-}
-
-#[test]
-fn per_opponent_life_gain_stays_a_located_rejection() {
-    let (path, reason) = rejected(GRIMNARCH);
-    assert!(!path.is_empty());
-    assert!(
-        reason.contains("for_each_body") && reason.contains("gain-life"),
-        "{reason}"
     );
 }

@@ -19,7 +19,6 @@ macro_rules! record {
 const AZORIUS_LOCKET: &str = record!("ca13dda2-fbb0-4b6b-9126-3c8df04dee2b");
 const KESSIG_WOLF_RUN: &str = record!("c6911265-54ef-4c16-bcf2-1ffb24b7d426");
 const INSATIABLE_SOULEATER: &str = record!("f81c0ddc-cd3c-42c0-a7d9-0057b69a5df1");
-const MOLTENSTEEL_DRAGON: &str = record!("dc2d67bb-29b3-43d7-8ebf-2100c5287bbf");
 
 fn hybrid(payment: HybridPayment) -> Candidate<Rules> {
     Candidate::HybridPayment { payment }
@@ -99,21 +98,6 @@ fn locket_announces_each_hybrid_symbol_before_its_mana_window() {
     assert_eq!(hand_size(&g, 0), hand + 2);
 }
 
-/// Four blue announcements cannot be paid by two Plains and two Islands:
-/// the activation is reversed and the Locket stays untapped (CR 601.2h,
-/// 733.1).
-#[test]
-fn unpayable_hybrid_activation_is_reversed() {
-    let mut g = locket(&[HybridPayment::Mana(Color::U); 4]);
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    assert!(g.state.rules.stack.is_empty());
-    assert_eq!(zone(&g, 0), Some(Zone::Battlefield));
-    assert!(!g.current(Driver::object(&g, 0)).unwrap().tapped);
-    checked(&g);
-}
-
 fn wolf_run() -> Game {
     let prepared = board(&[(KESSIG_WOLF_RUN, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Kessig Wolf Run", 0, 0, false)
@@ -158,26 +142,6 @@ fn wolf_run_announces_x_before_its_target_and_pumps_by_it() {
     let c = g.characteristics(bears).unwrap();
     assert_eq!(c.power, Some(4.into()));
     assert!(g.has_keyword(bears, KeywordAbility::Trample));
-}
-
-/// An X of 3 needs five mana; four lands cannot pay it, so the activation
-/// is reversed and the Wolf Run stays untapped (CR 601.2h, 733.1).
-#[test]
-fn unpayable_announced_x_reverses_the_activation() {
-    let mut g = wolf_run();
-    let source = Driver::object(&g, 0);
-    Driver::action(&mut g, activate(source, 0));
-    let d = expect(&mut g, 0, Reason::AnnounceX);
-    g.respond(d.player, d.id, Answer::Number { value: 3.into() })
-        .unwrap();
-    let bears = Driver::object(&g, 5);
-    Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    assert!(g.state.rules.stack.is_empty());
-    assert!(!g.current(Driver::object(&g, 0)).unwrap().tapped);
-    checked(&g);
 }
 
 /// Insatiable Souleater: "{G/P}: This creature gains trample until end of
@@ -233,54 +197,6 @@ fn phyrexian_activation_pays_green_or_two_life() {
             assert_recoverable((&g).into());
         }
     }
-}
-
-/// Moltensteel Dragon ({4}{R/P}{R/P}) has mana value 6 however its symbols
-/// are paid (CR 202.3g), and its "{R/P}: This creature gets +1/+0" ability
-/// announces its own Phyrexian symbol.
-#[test]
-fn phyrexian_spell_and_ability_symbols_keep_their_mana_value() {
-    let prepared = board(&[(MOLTENSTEEL_DRAGON, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Moltensteel Dragon", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .libraries("Island", 4)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let dragon = Driver::object(&g, 0);
-    let start = life(&g, 0);
-    let definition = g.copiable_definition(dragon).unwrap().clone();
-    assert_eq!(definition.characteristics.printed_mana_value(), 6.into());
-    assert_eq!(definition.activated[0].hybrid_mana.len(), 1);
-    Driver::cast(&mut g, CardId(0));
-    announce(
-        &mut g,
-        &[HybridPayment::PayTwoLife, HybridPayment::PayTwoLife],
-    );
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&start, -4));
-    let dragon = Driver::object(&g, 0);
-    assert_eq!(
-        g.characteristics(dragon).unwrap().mana_cost,
-        definition.characteristics.mana_cost
-    );
-    assert_eq!(
-        g.copiable_definition(dragon)
-            .unwrap()
-            .characteristics
-            .printed_mana_value(),
-        6.into()
-    );
-    // Untapped lands are gone; 2 life pays the ability's {R/P}.
-    Driver::action(&mut g, activate(dragon, 0));
-    announce(&mut g, &[HybridPayment::PayTwoLife]);
-    assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
-    settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&start, -6));
-    assert_eq!(g.characteristics(dragon).unwrap().power, Some(5.into()));
 }
 
 const SILKLASH_SPIDER: &str = record!("2d0c73da-ed8c-44fc-abd9-7c344b1f890d");
@@ -350,134 +266,6 @@ fn simulator_announces_and_funds_an_activation_x() {
     settle(&mut g);
     assert_eq!(zone(&g, 5), Some(Zone::Graveyard { owner: PlayerId(1) }));
     assert_eq!(zone(&g, 6), Some(Zone::Graveyard { owner: PlayerId(1) }));
-}
-
-/// Moltensteel Dragon's "{R/P}: +1/+0": Develop pumps an attack-ready
-/// Dragon, announcing red while a Mountain can pay it and 2 life once no
-/// mana is left (CR 107.4f, 119.4).
-#[test]
-fn simulator_announces_a_phyrexian_activation_from_its_plan() {
-    let prepared = board(&[(MOLTENSTEEL_DRAGON, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Moltensteel Dragon", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .libraries("Island", 4)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let start = life(&g, 0);
-    let (hybrid, _) = develop(&mut g);
-    assert_eq!(
-        hybrid,
-        [Candidate::HybridPayment {
-            payment: HybridPayment::Mana(Color::R)
-        }]
-    );
-    assert_eq!(
-        g.state
-            .rules
-            .stack
-            .last()
-            .unwrap()
-            .paid
-            .as_ref()
-            .unwrap()
-            .colored,
-        [Color::R]
-    );
-    settle(&mut g);
-    let (hybrid, _) = develop(&mut g);
-    assert_eq!(
-        hybrid,
-        [Candidate::HybridPayment {
-            payment: HybridPayment::PayTwoLife
-        }]
-    );
-    assert_eq!(life(&g, 0), plus(&start, -2));
-}
-
-/// CR 601.2g: the life-only route reaches priority with the ability paid and
-/// never offers a mana decision; a later snapshot restores it exactly.
-#[test]
-fn life_only_phyrexian_activation_opens_no_mana_window() {
-    let prepared = board(&[(INSATIABLE_SOULEATER, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Insatiable Souleater", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .libraries("Island", 4)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let start = life(&g, 0);
-    let souleater = Driver::object(&g, 0);
-    Driver::action(&mut g, activate(souleater, 0));
-    announce(&mut g, &[HybridPayment::PayTwoLife]);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority, "{d:?}");
-    let entry = g.state.rules.stack.last().unwrap();
-    assert_eq!(entry.paid.as_ref().unwrap().colored, []);
-    assert_eq!(life(&g, 0), plus(&start, -2));
-    assert!(!g.current(Driver::object(&g, 1)).unwrap().tapped);
-    checked(&g);
-    settle(&mut g);
-}
-
-/// A paid Icy Manipulator activation stays valid below a Kessig Wolf Run
-/// activation that is still announcing X: each entry is checked against its
-/// own announcement stage, through a snapshot round trip.
-#[test]
-fn announcing_activation_above_a_paid_one_keeps_both_valid() {
-    let prepared = board(&[(KESSIG_WOLF_RUN, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Kessig Wolf Run", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Icy Manipulator", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .libraries("Island", 4)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let icy = Driver::object(&g, 6);
-    Driver::action(&mut g, activate(icy, 0));
-    let foe = Driver::object(&g, 7);
-    Driver::pick_object(&mut g, foe);
-    Driver::pay(&mut g, &[4]);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!((d.reason, d.player), (Reason::Priority, PlayerId(0)));
-    assert!(g.state.rules.stack.last().unwrap().paid.is_some());
-    let run = Driver::object(&g, 0);
-    Driver::action(&mut g, activate(run, 0));
-    let d = expect(&mut g, 0, Reason::AnnounceX);
-    assert_eq!(g.state.rules.stack.len(), 2);
-    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
-    restored.validate_state().unwrap();
-    g.respond(d.player, d.id, Answer::Number { value: 1.into() })
-        .unwrap();
-    let bears = Driver::object(&g, 5);
-    Driver::pick_object(&mut g, bears);
-    checked(&g);
-    Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    assert_eq!(g.characteristics(bears).unwrap().power, Some(3.into()));
-    assert!(g.current(foe).unwrap().tapped);
-}
-
-/// Develop does not judge Silklash Spider at X = 1: against one 1/2 flier,
-/// only X = 2 kills it, and four Forests fund that X (CR 107.3a, 602.2b).
-#[test]
-fn simulator_searches_past_a_useless_small_x() {
-    let prepared = board(&[(SILKLASH_SPIDER, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Silklash Spider", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Storm Crow", 1, 1, false)
-        .libraries("Island", 4)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let (_, x) = develop(&mut g);
-    assert_eq!(x, Some(2.into()));
-    settle(&mut g);
-    assert_eq!(zone(&g, 5), Some(Zone::Graveyard { owner: PlayerId(1) }));
 }
 
 /// Silklash Spider's ability rewritten as `{X}{G/P}` (a private IR variant

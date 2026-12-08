@@ -35,6 +35,12 @@ pub fn compile(manifest: &str, raw: &str) -> CompileResult {
 /// Compile a fixture row under the newest registered header that pins its
 /// exact bytes, for witness helpers that read rows of more than one cut.
 pub fn compile_pinned(raw: &str) -> CompileResult {
+    type Cache = Mutex<HashMap<String, CompileResult>>;
+    static PINNED_CACHE: OnceLock<Cache> = OnceLock::new();
+    let cache = PINNED_CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap().get(raw) {
+        return hit.clone();
+    }
     let digest = mtg_contracts::sha256(raw.trim_end().as_bytes());
     let archive = mtg_contracts::accepted_archives()
         .unwrap()
@@ -48,5 +54,7 @@ pub fn compile_pinned(raw: &str) -> CompileResult {
         archive.manifest_file
     );
     let header = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    compile(&header, raw)
+    let result = compile(&header, raw);
+    cache.lock().unwrap().insert(raw.to_owned(), result.clone());
+    result
 }

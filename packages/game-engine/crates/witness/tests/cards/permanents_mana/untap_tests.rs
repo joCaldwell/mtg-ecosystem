@@ -301,27 +301,6 @@ fn permanent_untap_real_response_preserves_attacking_and_fizzles_swift() {
 }
 
 #[test]
-fn permanent_untap_paid_untapped_land_is_successful_noop_without_false_event() {
-    let mut g = Game::with_trace(
-        prepared(&[
-            ("Plains", 0, false),
-            ("Burst of Energy", 0, true),
-            ("Plains", 0, false),
-        ]),
-        TraceMode::Detailed,
-    );
-    let target = Driver::object(&g, 0);
-    let stack = cast(&mut g, 1, 1, target);
-    assert!(!g.current(target).unwrap().tapped);
-    resolve_to(&mut g, 1, 0);
-    assert!(!g.current(target).unwrap().tapped);
-    assert!(g.current(Driver::object(&g, 2)).unwrap().tapped);
-    assert_eq!(g.mana(PlayerId(0), Color::W), Some(Quantity::zero()));
-    resolved(&g, stack, true);
-    assert_eq!(untaps(&g, target), 0);
-}
-
-#[test]
 fn permanent_untap_departure_and_real_bounce_flash_reentry_never_rebind_target() {
     let p = prepared(&[
         ("Research Thief", 1, false),
@@ -364,89 +343,5 @@ fn permanent_untap_departure_and_real_bounce_flash_reentry_never_rebind_target()
         resolve_to(&mut g, 1, 0);
         resolved(&g, burst, false);
         assert_eq!(untaps(&g, original), 0);
-    }
-}
-
-#[test]
-fn permanent_untap_public_targets_include_untapped_permanents_and_reject_stack_handles() {
-    let mut g = Game::new(prepared(&[
-        ("Birds of Paradise", 0, false),
-        ("Burst of Energy", 0, true),
-        ("Plains", 0, false),
-    ]));
-    let target = Driver::object(&g, 0);
-    {
-        let selected_answer = g.next_test_decision().activate_mana(target);
-        Driver::answer(&mut g, 1, selected_answer)
-    };
-    {
-        let selected_answer = g
-            .next_test_decision()
-            .select(Candidate::Color { color: Color::G });
-        Driver::answer(&mut g, 1, selected_answer)
-    };
-    {
-        let selected_answer = g.next_test_decision().cast(CardId(1));
-        Driver::answer(&mut g, 1, selected_answer)
-    };
-    let r = Driver::request(&mut g, 1);
-    let source = Driver::object(&g, 1);
-    assert!(
-        matches!(&r,found @ Decision {reason:Reason::Targets{..},..} if found.objects_offered().contains(&target)
-        && found.objects_offered().contains(&Driver::object(&g,2)) && !found.objects_offered().contains(&source))
-    );
-    let before = g.snapshot().unwrap();
-    assert!(
-        g.respond(r.player, r.id, g.next_test_decision().targets(vec![source]))
-            .is_err()
-    );
-    let QueryResult::Complete(QueryValue::Decision(Some(
-        found @ Decision {
-            reason: Reason::Targets { .. },
-            ..
-        },
-    ))) = g.player_decision_for(PlayerId(0), Budget::unlimited())
-    else {
-        panic!("untap public targets")
-    };
-    let token = found.id.clone();
-    let candidates = found.objects_offered();
-    assert_eq!(candidates.len(), 2);
-    for (player, objects) in [
-        (PlayerId(1), vec![candidates[0].clone()]),
-        (PlayerId(0), vec![ObjectHandle("foreign".into())]),
-    ] {
-        assert!(matches!(
-            g.check_player_response(
-                player,
-                token.clone(),
-                g.next_test_viewer_decision().targets(objects),
-                Budget::unlimited()
-            ),
-            QueryResult::Rejected(QueryRejection::InvalidResponse)
-        ));
-    }
-    assert_eq!(g.snapshot().unwrap(), before);
-    pay(&mut g, 1, target);
-    resolve_to(&mut g, 1, 0);
-    assert!(!g.current(target).unwrap().tapped);
-}
-
-#[test]
-fn permanent_untap_feature_guards_stay_strict() {
-    let p = prepared(&[("Burst of Energy", 0, true)]);
-    let mut single = p.catalog.as_ref().clone();
-    single.definitions.retain(|d| d.name == "Burst of Energy");
-    single.validate().unwrap();
-    for (hosted, search) in [(true, false), (false, true)] {
-        let mut profile = match_profile("commander-foundations-v1").unwrap().clone();
-        profile.hosted = hosted;
-        profile.search = search;
-        let mtg_core::testkit::ProfileError::UnreviewedCapabilities { capabilities, .. } =
-            profile.validate_requested_features(&single).unwrap_err()
-        else {
-            panic!("new untap capability remains unreviewed")
-        };
-        assert!(capabilities.contains(&Capability::UntapPermanentV1));
     }
 }

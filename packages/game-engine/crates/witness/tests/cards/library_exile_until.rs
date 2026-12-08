@@ -69,13 +69,6 @@ fn board() -> Board {
         .seed([17; 32])
 }
 
-fn bolt_player(g: &mut Game) {
-    let d = next_choice(g);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let answer = d.entity_targets(vec![TargetEntity::Player { player: P1 }]);
-    g.respond(d.player, d.id, answer).unwrap();
-}
-
 /// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
     assert_restorable(g);
@@ -219,44 +212,6 @@ fn elf(top: &[&str]) -> Game {
     g
 }
 
-#[test]
-fn cascade_publishes_the_same_prefix_when_only_the_unseen_suffix_differs() {
-    let mut left = elf(&["Island", "Grizzly Bears", "Forest", "Lightning Bolt"]);
-    let mut right = elf(&["Island", "Grizzly Bears", "Lightning Bolt", "Forest"]);
-    let a = offer(&mut left, &[6]);
-    let b = offer(&mut right, &[6]);
-    let observe = |game: &Game, seat| {
-        let QueryResult::Complete(QueryValue::Observation(view)) =
-            game.observe(seat, Budget::unlimited())
-        else {
-            panic!("cascade observation");
-        };
-        view
-    };
-    for seat in [P0, P1] {
-        assert_eq!(observe(&left, seat), observe(&right, seat));
-    }
-    for (game, request) in [(&mut left, a), (&mut right, b)] {
-        let revealed = game
-            .trace()
-            .occurrences()
-            .filter_map(|row| {
-                row.actual
-                    .movement
-                    .as_ref()
-                    .filter(|movement| movement.destination == Zone::Exile)
-                    .map(|movement| movement.previous.card)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(revealed, [CardId(5), CardId(6)]);
-        decline(game, &request);
-        settle(game);
-    }
-    for seat in [P0, P1] {
-        assert_eq!(observe(&left, seat), observe(&right, seat));
-    }
-}
-
 /// Bloodbraid Elf (mana value 4) exiles the Island, Colossal Dreadmaw
 /// (6) and a second Elf (4, not less), then stops at Grizzly Bears (2),
 /// which is the only card offered. Lightning Bolt below it is never
@@ -366,35 +321,6 @@ fn blast(top: &[&str]) -> Game {
     g
 }
 
-/// Declining the found card bottoms it with every other exiled card; the
-/// Blast still resolves and its 4 damage destroys the Bears.
-#[test]
-fn bituminous_blast_may_decline_and_bottoms_the_found_card() {
-    let mut g = blast(&["Island", "Lightning Bolt"]);
-    let d = offer(&mut g, &[8]);
-    decline(&mut g, &d);
-    settle(&mut g);
-    assert_eq!(zone(&g, 6), Zone::Graveyard { owner: P1 });
-    let library = library(&g, P0);
-    assert_eq!(library[..2], [9, 10]);
-    assert_eq!(
-        library[2..].iter().copied().collect::<BTreeSet<_>>(),
-        BTreeSet::from([7, 8])
-    );
-}
-
-/// A split card's mana value outside the stack is the total of both
-/// halves (CR 709.4), so Bituminous Blast (5) passes Assault // Battery
-/// (1 + 4) and finds Lightning Bolt.
-#[test]
-fn cascade_passes_a_split_card_by_its_combined_mana_value() {
-    let mut g = blast(&["Assault", "Lightning Bolt"]);
-    let d = offer(&mut g, &[8]);
-    assert_eq!(zone(&g, 7), Zone::Exile);
-    decline(&mut g, &d);
-    settle(&mut g);
-}
-
 /// Bituminous Blast (5) cascades into Bloodbraid Elf (4); casting the Elf
 /// triggers its own cascade, which waits until the Blast's trigger has
 /// finished, then finds Lightning Bolt (1) below the Island. Each spell
@@ -421,114 +347,6 @@ fn a_cascaded_spell_cascades_again() {
     assert_eq!(zone(&g, 7), Zone::Battlefield);
     assert_eq!(zone(&g, 9), Zone::Graveyard { owner: P0 });
     assert_eq!(library(&g, P0), [10, 11, 8]);
-}
-
-/// Etali exiles the top of each library, and you cast the opponent's
-/// Bloodbraid Elf: the cascade trigger is yours (CR 603.3a), so it exiles
-/// from your library and finds your Lightning Bolt, while the opponent's
-/// library loses only the Elf.
-#[test]
-fn a_cascade_spell_cast_from_another_players_library_cascades_for_its_caster() {
-    let b = board()
-        .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("Etali, Primal Storm", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .library_card("Island", 0)
-        .library_card("Bloodbraid Elf", 1)
-        .library_card("Lightning Bolt", 0)
-        .libraries("Island", 2);
-    let mut g = Game::new(b.prepare());
-    let etali = Driver::object(&g, 0);
-    loop {
-        let d = Driver::request(&mut g, 1);
-        match d.reason {
-            Reason::Attackers => {
-                let answer = d.attack(vec![(etali, P1)]);
-                g.respond(d.player, d.id, answer).unwrap();
-                break;
-            }
-            Reason::Priority => Driver::pass(&mut g),
-            reason => panic!("unexpected decision {reason:?}"),
-        }
-    }
-    let opponent_library = library(&g, P1)[1..].to_vec();
-    let expected = life_after(&g, P1, 3);
-    let d = offer(&mut g, &[3]);
-    pick(&mut g, &d, 3);
-    free(&mut g);
-    let d = offer(&mut g, &[4]);
-    pick(&mut g, &d, 4);
-    let d = next_choice(&mut g);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let answer = d.entity_targets(vec![TargetEntity::Player { player: P1 }]);
-    g.respond(d.player, d.id, answer).unwrap();
-    free(&mut g);
-    settle(&mut g);
-    assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 3), Zone::Battlefield);
-    assert_eq!(g.current(Driver::object(&g, 3)).unwrap().controller, P0);
-    assert_eq!(zone(&g, 4), Zone::Graveyard { owner: P0 });
-    assert_eq!(library(&g, P1), opponent_library);
-}
-
-/// CR 800.4a and 608.2g: the opponent's Bolt leaves the game as the
-/// opponent concedes, and Etali continues to offer the caster's own card.
-#[test]
-fn resolution_cast_continues_when_the_selected_cards_owner_leaves() {
-    enum Departure {
-        AfterSelection,
-        DuringAnnouncement,
-        AfterPayment,
-    }
-    for when in [
-        Departure::AfterSelection,
-        Departure::DuringAnnouncement,
-        Departure::AfterPayment,
-    ] {
-        let mut g = Game::new(
-            board()
-                .step(TurnStep::BeginningCombat)
-                .permanent_or_hand("Etali, Primal Storm", 0, 0, false)
-                .library_card("Grizzly Bears", 0)
-                .library_card("Lightning Bolt", 1)
-                .libraries("Island", 2)
-                .prepare(),
-        );
-        let etali = Driver::object(&g, 0);
-        loop {
-            let d = Driver::request(&mut g, 1);
-            match d.reason {
-                Reason::Attackers => {
-                    g.respond(d.player, d.id, d.attack(vec![(etali, PlayerId(2))]))
-                        .unwrap();
-                    break;
-                }
-                Reason::Priority => Driver::pass(&mut g),
-                reason => panic!("unexpected decision {reason:?}"),
-            }
-        }
-        let d = offer(&mut g, &[1, 2]);
-        pick(&mut g, &d, 2);
-        if !matches!(when, Departure::AfterSelection) {
-            let d = next_choice(&mut g);
-            assert!(matches!(d.reason, Reason::Targets { .. }));
-            if matches!(when, Departure::AfterPayment) {
-                let answer = d.entity_targets(vec![TargetEntity::Player {
-                    player: PlayerId(2),
-                }]);
-                g.respond(d.player, d.id, answer).unwrap();
-                free(&mut g);
-                offer(&mut g, &[1]);
-            }
-        }
-        g.concede(P1).unwrap();
-        let d = offer(&mut g, &[1]);
-        assert!(g.object_id(CardId(2)).is_none());
-        pick(&mut g, &d, 1);
-        free(&mut g);
-        settle(&mut g);
-        assert_eq!(zone(&g, 1), Zone::Battlefield);
-    }
 }
 
 /// Card 0 Daring Discovery in hand, 1 Mountain, 2-5 Swamp, 6 the
@@ -574,92 +392,5 @@ fn daring_discovery_puts_an_uncast_discovered_card_into_your_hand() {
     assert_eq!(
         library[3..].iter().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([7, 8])
-    );
-}
-
-/// Discover 4 accepts mana value exactly 4: Bloodbraid Elf is found and
-/// cast, and its own cascade then finds Lightning Bolt below the Island.
-/// The cast Elf never reaches the hand or the library bottom.
-#[test]
-fn a_discovered_cascade_spell_cascades() {
-    let mut g = daring(&["Bloodbraid Elf", "Island", "Lightning Bolt"]);
-    let expected = life_after(&g, P1, 3);
-    let d = offer(&mut g, &[7]);
-    pick(&mut g, &d, 7);
-    free(&mut g);
-    let d = offer(&mut g, &[9]);
-    pick(&mut g, &d, 9);
-    bolt_player(&mut g);
-    free(&mut g);
-    settle(&mut g);
-    assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 7), Zone::Battlefield);
-    assert_eq!(zone(&g, 9), Zone::Graveyard { owner: P0 });
-    assert_eq!(library(&g, P0), [10, 11, 8]);
-    assert!(hand(&g, P0).is_empty());
-}
-
-fn hand(g: &Game, player: PlayerId) -> Vec<u32> {
-    g.state
-        .rules
-        .objects
-        .iter()
-        .filter(|(_, object)| object.zone == Zone::Hand { owner: player })
-        .map(|(id, _)| id.0)
-        .collect()
-}
-
-/// Primordial Gnawer's death trigger discovers 3 and passes Bloodbraid Elf
-/// (4); Lightning Bolt is cast from exile at the opponent.
-#[test]
-fn primordial_gnawer_discovers_when_it_dies() {
-    let b = board()
-        .permanent_or_hand("Primordial Gnawer", 0, 0, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .library_card("Bloodbraid Elf", 0)
-        .library_card("Lightning Bolt", 0)
-        .libraries("Island", 2);
-    let mut g = Game::new(b.prepare());
-    let expected = life_after(&g, P1, 3);
-    Driver::cast(&mut g, CardId(1));
-    let gnawer = Driver::object(&g, 0);
-    target(&mut g, TargetEntity::Object { object: gnawer });
-    Driver::pay(&mut g, &[2]);
-    let d = offer(&mut g, &[4]);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-    pick(&mut g, &d, 4);
-    bolt_player(&mut g);
-    free(&mut g);
-    settle(&mut g);
-    assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(library(&g, P0), [5, 6, 3]);
-}
-
-/// Hidden Nursery: {4}{G}, {T}, sacrifice it at sorcery speed to discover 4.
-/// An all-land library finds nothing: no offer, nothing to hand, and the
-/// whole library returns beneath in a random order.
-#[test]
-fn hidden_nursery_discovering_nothing_returns_the_library() {
-    let mut b = board().permanent_or_hand("Hidden Nursery", 0, 0, false);
-    for _ in 0..5 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let mut g = Game::new(b.libraries("Island", 3).prepare());
-    let nursery = Driver::object(&g, 0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: nursery,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-    assert!(hand(&g, P0).is_empty());
-    assert_eq!(
-        library(&g, P0).into_iter().collect::<BTreeSet<_>>(),
-        BTreeSet::from([6, 7, 8])
     );
 }

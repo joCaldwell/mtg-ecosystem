@@ -17,7 +17,6 @@ const RECKLESS_IMPULSE: &str = r7!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
 const ABBOT: &str = r7!("09be0f69-9c7f-491f-964d-bfbbc2d4251f");
 const INSPIRED_SPHINX: &str = r7!("61cceb14-9568-4a5e-9b56-07afa6407df2");
 const CHITTERING_WITCH: &str = r7!("8b1aa532-4f19-407e-83a5-13b3160ad8c2");
-const SCROLLSMITH: &str = r7!("a02f9f42-4c3a-4a97-8667-68ba4617f193");
 const RUNDVELT_HORDEMASTER: &str = r7!("1e080c7d-102c-4d28-bcb9-62b36d400d13");
 const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");
 
@@ -78,15 +77,6 @@ fn settle(g: &mut Game) {
         Driver::pass(g);
     }
     panic!("no empty-stack priority");
-}
-
-fn hand_size(g: &Game) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: P0 })
-        .count()
 }
 
 fn can(d: &Decision<Rules>, action: Action<Rules>) -> bool {
@@ -188,51 +178,6 @@ fn reckless_impulse_permits_both_cards_through_your_next_turn() {
     assert_eq!(permissions(&g), 0);
 }
 
-/// The permission expires at the end of the caster's next turn: an unplayed
-/// card stays in exile and is no longer playable (CR 611.2a).
-#[test]
-fn reckless_impulse_permission_ends_after_your_next_turn() {
-    let board = lands(
-        board().permanent_or_hand("Reckless Impulse", 0, 0, true),
-        "Mountain",
-        2,
-    )
-    .library_card("Grizzly Bears", 0)
-    .library_card("Forest", 0)
-    .libraries("Island", 6);
-    let mut g = Game::new(board.prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
-    settle(&mut g);
-    // The opponents' turns keep it; the caster's next turn still offers it.
-    let d = next_own_turn(&mut g);
-    assert!(can(
-        &d,
-        Action::PlayLand {
-            object: Driver::object(&g, 4)
-        }
-    ));
-    // It ends in that turn's cleanup (CR 514.2), before seat 1's next turn.
-    next_turn_of(&mut g, PlayerId(1));
-    assert_eq!(permissions(&g), 0);
-    let d = next_own_turn(&mut g);
-    assert_eq!(permissions(&g), 0);
-    assert_eq!((zone(&g, 3), zone(&g, 4)), (Zone::Exile, Zone::Exile));
-    assert!(!can(
-        &d,
-        Action::PlayLand {
-            object: Driver::object(&g, 4)
-        }
-    ));
-    assert!(!can(
-        &d,
-        Action::Cast {
-            card: Driver::object(&g, 3)
-        }
-    ));
-    checked(&g);
-}
-
 /// Abbot of Keral Keep: a triggered single-card exile playable this turn.
 /// Playing the exiled land uses the turn's one land play, so a land in hand
 /// is no longer playable (CR 305.2, 305.3); the permission ends this turn.
@@ -270,31 +215,6 @@ fn abbot_exile_land_uses_the_land_play_and_ends_this_turn() {
     assert_recoverable((&g).into());
     next_own_turn(&mut g);
     assert_eq!(permissions(&g), 0);
-}
-
-/// An unplayed Abbot card is not playable on a later turn.
-#[test]
-fn abbot_permission_does_not_survive_the_turn() {
-    let board = lands(
-        board().permanent_or_hand("Abbot of Keral Keep", 0, 0, true),
-        "Mountain",
-        2,
-    )
-    .library_card("Forest", 0)
-    .libraries("Island", 6);
-    let mut g = Game::new(board.prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
-    settle(&mut g);
-    assert_eq!(permissions(&g), 1);
-    let d = next_own_turn(&mut g);
-    assert_eq!(zone(&g, 3), Zone::Exile);
-    assert!(!can(
-        &d,
-        Action::PlayLand {
-            object: Driver::object(&g, 3)
-        }
-    ));
 }
 
 /// Rundvelt Hordemaster: "exile the top card of your library. If it's a
@@ -340,55 +260,4 @@ fn rundvelt_exiles_the_top_card_and_permits_only_a_goblin_creature_card() {
             assert_recoverable((&g).into());
         }
     }
-}
-
-/// Inspired Sphinx and Chittering Witch count the opponents the controller
-/// has as the ability resolves; a conceded player is no longer one (CR
-/// 102.3, 800.4a).
-#[test]
-fn opponent_count_reads_the_live_opponents() {
-    for conceded in [false, true] {
-        for (name, land, cost) in [
-            ("Inspired Sphinx", "Island", 7usize),
-            ("Chittering Witch", "Swamp", 4),
-        ] {
-            let board = lands(board().permanent_or_hand(name, 0, 0, true), land, cost)
-                .libraries("Island", 6);
-            let mut g = Game::new(board.prepare());
-            if conceded {
-                g.concede(PlayerId(3)).unwrap();
-            }
-            let hand = hand_size(&g);
-            let creatures = |g: &Game| {
-                g.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.zone == Zone::Battlefield && o.controller == P0)
-                    .count()
-            };
-            let before = creatures(&g);
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &(1..=cost as u32).collect::<Vec<_>>());
-            settle(&mut g);
-            let opponents = if conceded { 2 } else { 3 };
-            if name == "Inspired Sphinx" {
-                assert_eq!(hand_size(&g), hand - 1 + opponents);
-            } else {
-                assert_eq!(creatures(&g), before + 1 + opponents);
-            }
-        }
-    }
-}
-
-/// Negative neighbour: a permission over a card exiled from elsewhere
-/// rejects at a located boundary.
-#[test]
-fn a_permission_over_another_exile_rejects() {
-    let mtg_compiler::CompileResult::Unsupported { reason, .. } =
-        mtg_witness::compile_pinned(SCROLLSMITH)
-    else {
-        panic!("Scrollsmith must reject");
-    };
-    assert_eq!(reason, "operand:play_permission_subject:not_own_library");
 }

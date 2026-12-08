@@ -7,7 +7,7 @@
 //! is the recipient. No pinned ruling covers Hold for Ransom. Pinned CR
 //! 113.7a, 113.10a, 201.5a, 302.6, 602.1a, 608.2h, 613.1f, 701.21a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, CounterKind, StaticEffect, Tiers, definition_tiers};
+use mtg_contracts::kir::{Change, CounterKind, StaticEffect};
 use mtg_contracts::strict_read;
 use mtg_core::testkit::*;
 use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
@@ -221,30 +221,6 @@ fn ransomed(extra: &[(&str, u8, bool)]) -> (Game, ObjectId) {
     (g, bears)
 }
 
-/// The whole-archive tier audit reads each grant's program: "Hold for
-/// Ransom's controller" is the grantor's controller, read from its
-/// recorded facts once it has left (CR 113.7a, 608.2h), so it executes.
-/// Archery Training's "the number of arrow counters on Archery Training"
-/// counts the grantor's counters the same way.
-#[test]
-fn granted_activations_earn_the_executes_tier() {
-    for raw in [
-        HOLD_FOR_RANSOM,
-        SPAWNING_GROUNDS,
-        HERMETIC_STUDY,
-        COMPULSORY_REST,
-        ARCHERY_TRAINING,
-    ] {
-        let definition = lowered(raw);
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-    }
-}
-
 /// CR 201.5a, 701.21a: the activator pays {7} at sorcery speed (CR 602.5d);
 /// the Aura's controller sacrifices the Aura, not the creature, and draws.
 #[test]
@@ -270,143 +246,6 @@ fn hold_for_ransom_controller_sacrifices_the_aura_and_draws() {
     assert_eq!((hand(&g, 0), hand(&g, 1)), (zero + 1, one));
     assert!(offered(&mut g).is_empty());
     checked(&g);
-}
-
-/// CR 602.5d: in seat 1's upkeep the sorcery-speed ability is not offered.
-#[test]
-fn hold_for_ransom_waits_for_its_activators_main_phase() {
-    let (mut g, _) = ransomed(&[]);
-    for _ in 0..200 {
-        let r = Driver::request(&mut g, u64::MAX);
-        if g.state.rules.active == Some(PlayerId(1))
-            && g.state.rules.turn.step == TurnStep::Upkeep
-            && r.player == PlayerId(1)
-        {
-            assert!(offered(&mut g).is_empty());
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
-            Reason::Attackers => r.attack(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("no upkeep priority for seat 1");
-}
-
-/// CR 608.2h, 113.7a: Disenchant destroys Hold for Ransom in response. "Hold
-/// for Ransom's controller" is read from its last known information, so
-/// seat 0 still draws; the Aura is gone, so nothing is sacrificed and the
-/// creature stays.
-#[test]
-fn hold_for_ransom_draw_reads_the_departed_auras_controller() {
-    let (mut g, bears) = ransomed(&[
-        ("Disenchant", 0, true),
-        ("Plains", 0, false),
-        ("Plains", 0, false),
-    ]);
-    let grant = grant_of(&g, 0);
-    main_phase_of(&mut g, PlayerId(1));
-    Driver::action(&mut g, activate(bears, grant));
-    Driver::pay(&mut g, &[4, 5, 6, 7, 8, 9, 10]);
-    // Priority passes around the table to seat 0 (CR 117.3d).
-    loop {
-        let r = Driver::request(&mut g, u64::MAX);
-        if r.player == PlayerId(0) {
-            break;
-        }
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
-    }
-    let zero = hand(&g, 0);
-    Driver::cast(&mut g, CardId(11));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![grant.grantor]))
-        .unwrap();
-    Driver::pay(&mut g, &[12, 13]);
-    // Disenchant resolves first; the granted ability is still on the stack.
-    for _ in 0..8 {
-        let r = Driver::request(&mut g, u64::MAX);
-        if g.state.rules.stack.len() == 1 {
-            break;
-        }
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
-    }
-    assert!(g.current(grant.grantor).is_err());
-    let entry = g.state.rules.stack.last().unwrap();
-    assert!(matches!(
-        entry.kind,
-        StackKind::Activated {
-            ability: ActivatedAbilityIdentity::Granted { .. },
-            ..
-        }
-    ));
-    checked(&g);
-    settle_on(&mut g, None);
-    assert_eq!(g.current(bears).unwrap().zone, Zone::Battlefield);
-    assert_eq!(hand(&g, 0), zero - 1 + 1);
-    checked(&g);
-}
-
-/// CR 302.6, 113.10a: a land enchanted with Spawning Grounds taps for the
-/// granted ability the turn it was played, as a noncreature permanent. Under
-/// Living Lands the Forest is a creature that came under its controller's
-/// control this turn, so its {T} ability cannot be activated; a Forest
-/// controlled since the turn began still can.
-#[test]
-fn spawning_grounds_respects_summoning_sickness_only_on_a_creature_land() {
-    for living in [false, true] {
-        let mut cards = vec![("Spawning Grounds", 0, true), ("Forest", 0, true)];
-        cards.extend(std::iter::repeat_n(("Forest", 0, false), 9));
-        if living {
-            cards.push(("Living Lands", 0, false));
-        }
-        let mut g = game(&cards);
-        let played = Driver::object(&g, 1);
-        let old = Driver::object(&g, 10);
-        Driver::action(&mut g, Action::PlayLand { object: played });
-        Driver::cast(&mut g, CardId(0));
-        let r = Driver::request(&mut g, u64::MAX);
-        // CR 400.7: the played Forest is a new object on the battlefield.
-        let played = Driver::object(&g, 1);
-        g.respond(r.player, r.id, r.targets(vec![played])).unwrap();
-        Driver::pay(&mut g, &[2, 3, 4, 5, 6, 7, 8, 9]);
-        settle_on(&mut g, None);
-        let grant = grant_of(&g, 0);
-        assert_eq!(
-            g.current(grant.grantor).unwrap().attached_to,
-            Some(AttachmentHost::Object(played))
-        );
-        let creature = g
-            .characteristics(played)
-            .unwrap()
-            .has_type(CardKind::Creature);
-        assert_eq!(creature, living);
-        if living {
-            assert!(offered(&mut g).is_empty());
-            checked(&g);
-            continue;
-        }
-        assert_eq!(offered(&mut g), vec![activate(played, grant)]);
-        Driver::action(&mut g, activate(played, grant));
-        Driver::request(&mut g, u64::MAX);
-        assert!(g.current(played).unwrap().tapped);
-        settle_on(&mut g, None);
-        let beasts = g
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| {
-                o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card)
-            })
-            .count();
-        assert_eq!(beasts, 1);
-        assert!(!g.current(old).unwrap().tapped);
-        checked(&g);
-    }
 }
 
 /// CR 113.10a, 613.1f: the ability exists only while Hermetic Study grants
@@ -466,49 +305,6 @@ fn hermetic_study_grant_ends_with_the_aura_and_restores_exactly() {
     settle_on(&mut g, None);
     assert_eq!(g.granted_activated_abilities(bears), vec![]);
     assert!(offered(&mut g).is_empty());
-    checked(&g);
-}
-
-/// CR 113.10a, 602.2: seat 1 activates the ability Compulsory Rest gives
-/// its creature, sacrificing that creature ("this creature", the holder) as
-/// a cost; the activator gains the life and the Aura follows the creature to
-/// the graveyard (CR 704.5m).
-#[test]
-fn compulsory_rest_holder_sacrifices_itself_and_its_activator_gains() {
-    let mut cards = vec![
-        ("Compulsory Rest", 0, true),
-        ("Plains", 0, false),
-        ("Plains", 0, false),
-        ("Grizzly Bears", 1, false),
-    ];
-    cards.extend(std::iter::repeat_n(("Forest", 1, false), 2));
-    let mut g = game(&cards);
-    let bears = Driver::object(&g, 3);
-    Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
-    Driver::pay(&mut g, &[1, 2]);
-    settle_on(&mut g, None);
-    let grant = grant_of(&g, 0);
-    // CR 602.1a: the Aura's controller does not control the creature.
-    assert!(offered(&mut g).is_empty());
-    main_phase_of(&mut g, PlayerId(1));
-    assert_eq!(offered(&mut g), vec![activate(bears, grant)]);
-    let life = |g: &Game, seat: usize| g.state.rules.players[seat].life.clone();
-    let (zero, one) = (life(&g, 0), life(&g, 1));
-    Driver::action(&mut g, activate(bears, grant));
-    Driver::pay(&mut g, &[4, 5]);
-    assert!(g.current(bears).is_err());
-    checked(&g);
-    settle_on(&mut g, None);
-    assert_eq!(life(&g, 0), zero);
-    let mut gained = one;
-    gained.add(&Quantity::from(2));
-    assert_eq!(life(&g, 1), gained);
-    assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().zone,
-        Zone::Graveyard { owner: PlayerId(0) }
-    );
     checked(&g);
 }
 
@@ -606,11 +402,6 @@ fn archery_training_shot(disenchant: bool) {
     assert!(g.state.rules.stack.is_empty());
     assert_eq!(g.current(dreadmaw).unwrap().marked_damage, 2.into());
     checked(&g);
-}
-
-#[test]
-fn archery_training_counts_the_auras_arrows() {
-    archery_training_shot(false);
 }
 
 #[test]

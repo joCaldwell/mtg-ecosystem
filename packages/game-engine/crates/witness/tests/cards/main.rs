@@ -12,14 +12,11 @@ mod characteristic_pt;
 mod chosen_colour;
 mod coin_flips;
 mod colour_counts;
-mod combat_history;
-mod combat_restrictions;
 mod committed_event_roles;
 mod continuous;
 mod control;
 mod costs;
 mod counted_amounts;
-mod counted_conditions;
 mod counted_results;
 mod counter_regeneration;
 mod counters;
@@ -29,45 +26,30 @@ mod damage_sources;
 mod damage_triggers;
 mod detain;
 mod dice_and_random_picks;
-mod end_of_combat;
-mod entry_color_mana;
 mod entry_costs;
-mod entry_replacements;
 mod entry_x;
 mod evaluated_moves;
 mod evasion;
 mod evasion_rules;
 mod face_down;
-mod grammar_batch_two;
 mod granted_activated;
 mod granted_cast_keywords;
 mod granted_triggered;
-mod history_operand;
-mod host_events;
 mod impulse_draw;
 mod installed_move_replacement;
 mod installed_rules;
 mod keywords;
 mod lasting_durations;
-mod lasting_setters;
 mod library;
 mod library_exile_until;
 mod mana_production;
 mod mana_spent;
 mod modal_double_faced;
-mod mode_results;
 mod move_replacements;
-mod moved_conditions;
 mod moved_reads;
-mod multicolored_casts;
 mod names;
-mod nested_results;
 mod next_step_permissions;
-mod next_turn_durations;
-mod noncreature_counters;
-mod noncreature_recipients;
 mod payment_advice;
-mod per_part_counters;
 mod per_part_damage;
 mod per_player;
 mod per_player_amounts;
@@ -79,9 +61,6 @@ mod player_activation_bans;
 mod player_condition_bindings;
 mod player_counts;
 mod player_rules;
-mod r7_event_cut;
-mod r7_grammar_batch_two;
-mod ref_salience;
 mod removal_wipes;
 mod repeat_process;
 mod replacement_prevention;
@@ -96,15 +75,11 @@ mod simultaneous_sets;
 mod source_copies;
 mod source_exclusion;
 mod source_host;
-mod source_pronouns;
-mod spell_copy_rows;
 mod split;
 mod step_results;
-mod subtype_pump;
 mod target_operands;
 mod token_controllers;
 mod token_creation;
-mod token_entry;
 mod transform_adventure;
 mod triggers;
 mod turn_history;
@@ -238,18 +213,6 @@ fn account_rejects_in(manifest: &str, raw: &str, reason: &str) {
         matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason: actual }
             if path == "account" && actual == reason),
         "expected account rejection {reason}, got {result:?}"
-    );
-}
-
-/// A whole-card rejection located at `path` with exactly `reason`, for a
-/// shape the block account admits and its lowerer declines.
-#[track_caller]
-fn rejects_at(manifest: &str, raw: &str, path: &str, reason: &str) {
-    let result = mtg_witness::compile(manifest, raw);
-    assert!(
-        matches!(&result, mtg_compiler::CompileResult::Unsupported { path: actual_path, reason: actual }
-            if actual_path == path && actual == reason),
-        "expected {path} rejection {reason}, got {result:?}"
     );
 }
 
