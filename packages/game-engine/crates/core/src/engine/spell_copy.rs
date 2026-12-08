@@ -1205,6 +1205,9 @@ fn place_spell_copies(
         txn.rules_mut().stack.push(entry);
         txn.stage_target_triggers()?;
         txn.finish_target_triggers(id)?;
+        if matches!(template, CopyTemplate::Spell { .. }) {
+            txn.collect_copy_triggers(id)?;
+        }
         children.push(id);
     }
     let rules = txn.rules_mut();

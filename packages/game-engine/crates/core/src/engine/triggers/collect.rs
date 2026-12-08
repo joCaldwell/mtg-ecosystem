@@ -70,6 +70,12 @@ impl RulesTxn {
         collect_cast_triggers(self, entry)
     }
 
+    /// CR 603.2c, 707.10: one spell copy was put onto the stack.
+    #[inline]
+    pub(crate) fn collect_copy_triggers(&mut self, copy: StackId) -> Result<(), String> {
+        collect_copy_triggers(self, copy)
+    }
+
     /// CR 106.6, 603.7a, 603.7e: each spent unit whose mana ability created
     /// a delayed trigger triggers it when its spell matches, controlled by
     /// that ability's controller, the caster whose pool held the unit. Its
@@ -650,6 +656,26 @@ fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<()
             Err(reason)
         }
     }
+}
+
+fn collect_copy_triggers(txn: &mut RulesTxn, copy: StackId) -> Result<(), String> {
+    let entry = txn.top()?;
+    if entry.id != copy || !entry.kind.is_spell() || entry.paid.is_some() {
+        return Err("copy occurrence requires an unpaid spell copy".into());
+    }
+    let witness = TriggerEventWitness::SpellCopied {
+        copy: Box::new(CopyOccurrence {
+            x: entry.x.clone(),
+            stack_id: entry.id,
+            copier: entry.controller,
+            spell: txn.object_before(entry.source_id()?)?,
+        }),
+    };
+    txn.collect_trigger_witness(
+        None,
+        TriggerOccurrenceId::Copy(CopyOccurrenceId { copy }),
+        witness,
+    )
 }
 
 fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Result<(), String> {

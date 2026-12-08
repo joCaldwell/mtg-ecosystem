@@ -798,17 +798,12 @@ impl Walk<'_, '_, '_> {
     fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
         let cast = match self.ctx {
             CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
-                match read.witness {
-                    // CR 603.4: follow the triggering cast even after its
-                    // spell has left the stack.
-                    TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
-                    witness => {
-                        if let Some(identity) = query.paid_identity() {
-                            return entry_paid_cost(self.txn, read, identity);
-                        }
-                        witnessed_cast(self.txn, read.source, witness)
-                    }
+                if !matches!(read.witness, TriggerEventWitness::SpellCast { .. })
+                    && let Some(identity) = query.paid_identity()
+                {
+                    return entry_paid_cost(self.txn, read, identity);
                 }
+                witnessed_cast(self.txn, read.source, read.witness)
             }
             _ => None,
         };
@@ -864,7 +859,8 @@ fn entry_paid_cost(
 /// The committed cast a trigger's event witnessed. CR 603.4, 608.2h: a cast
 /// trigger follows its spell's cast even after the spell left the stack.
 /// CR 400.7d: the source's entry witnessed this cast becoming a permanent;
-/// a copied spell has a stack predecessor but was never cast (CR 707.10).
+/// a copied spell has a stack predecessor but was never cast, and a copy
+/// event witnesses no cast (CR 707.10).
 pub(super) fn witnessed_cast(
     txn: &RulesTxn,
     source: ObjectId,

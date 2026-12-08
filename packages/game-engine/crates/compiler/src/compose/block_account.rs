@@ -1111,6 +1111,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::BecomesTarget(_)
                 | T::Blocks(_)
                 | T::Cast(_)
+                | T::Copy(_)
                 | T::CounterChange(_)
                 | T::Cycle(_)
                 | T::DealsDamage(_)
@@ -1773,7 +1774,7 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
         }
         T::Leaves(_) => &[("what", Role::LeftBattlefield)],
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
-        T::Cast(_) => &[("what", Role::CastSpell)],
+        T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
         T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
@@ -1814,11 +1815,41 @@ fn trigger_player_mentions(
     if let Trigger::EventGated(gated) = trigger {
         return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
     }
+    // CR 603.2c: one alternative occurred, so a participant every branch
+    // names is one player ("whenever an opponent casts or copies …, they").
+    // Each branch's mention names it, and a participant only some branches
+    // name is no mention.
+    if let Trigger::AnyOf(any) = trigger {
+        if any.grouping.is_some() {
+            return Vec::new();
+        }
+        let branches: Vec<_> = any
+            .events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| {
+                trigger_player_mentions(paths, event, &format!("{at}/events/{index}"))
+            })
+            .collect();
+        let common = |named: &Result<Candidate, &'static str>| {
+            named.is_ok()
+                && branches
+                    .iter()
+                    .all(|branch| branch.iter().any(|row| row.named == *named))
+        };
+        return branches
+            .iter()
+            .flatten()
+            .filter(|row| common(&row.named))
+            .cloned()
+            .collect();
+    }
     let participant = match trigger {
         Trigger::TapsForMana(tap) if tap.who.as_deref().is_some_and(named) => {
             Some(("who", Role::ActivatingPlayer))
         }
         Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
+        Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {
             Some(("who", Role::AttackingPlayer))
