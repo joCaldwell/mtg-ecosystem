@@ -18,7 +18,10 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
   async function pick(card: CardData) {
     setCommander(card);
     setError(null);
-    try { setName(await freeDeckName(card.name)); } catch { setName(card.name); }
+    setName(card.name);
+    // A taken name gets a suffix, unless the owner has already typed their own.
+    const free = await freeDeckName(card.name).catch(() => card.name);
+    setName(current => current === card.name ? free : current);
   }
   async function create(e: FormEvent) {
     e.preventDefault();

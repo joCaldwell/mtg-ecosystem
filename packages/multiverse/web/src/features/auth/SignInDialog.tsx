@@ -22,10 +22,8 @@ export function SignInDialog({ title, onClose }: { title: string; onClose: () =>
       // A return path rides beside, never inside, Better Auth's signed oauth_query.
       const oauth = new URLSearchParams(location.search);
       oauth.delete("error");
-      const rest = new URLSearchParams(oauth); rest.delete("next");
-      const search = rest.toString();
-      const next = safeNext(oauth.get("next") ?? (oauth.has("sig") ? null : `${location.pathname}${search ? `?${search}` : ""}${location.hash}`));
-      oauth.delete("next");
+      const search = oauth.toString();
+      const next = oauth.has("sig") ? "/" : safeNext(`${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
       const result = await api.signIn(provider, oauth.toString(), next);
       location.assign(result.url);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); setBusy(false); }

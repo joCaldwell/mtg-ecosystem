@@ -234,7 +234,7 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
               (SELECT COUNT(*) FROM document_edits de
                WHERE de.deck_id = d.id AND de.status = 'pending') AS pending_document_edits
        FROM decks d LEFT JOIN decks p ON p.id = d.parent_id AND p.user_id = d.user_id
-       LEFT JOIN (SELECT deck_id, MAX(ts) AS edited_at FROM activity WHERE user_id = ? AND deck_id IS NOT NULL GROUP BY deck_id) e ON e.deck_id = d.id
+       LEFT JOIN (SELECT deck_id, MAX(ts) AS edited_at FROM log WHERE user_id = ? AND deck_id IS NOT NULL AND kind != 'reject' GROUP BY deck_id) e ON e.deck_id = d.id
        WHERE d.user_id = ? ORDER BY d.name`,
     )
     .all(actor.user_id, actor.user_id) as unknown as Array<Omit<DeckSummary, "commanders" | "commander_art">>;

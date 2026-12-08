@@ -6,7 +6,7 @@ export interface Change { kind: string; deck_id?: number; deck_ids?: number[]; r
 export function commandResources(operation: string): Resource[] {
   if (/focus/.test(operation)) return ["focus"];
   if (/\/api\/servers/.test(operation)) return ["servers"];
-  if (/tokens|oauth/.test(operation)) return ["agents", "settings"];
+  if (/tokens|oauth/.test(operation)) return ["agents", "settings", "preferences"];
   if (/settings|preferences/.test(operation)) return ["settings", "preferences", "deck", "decks", "stats", "memories", "cards"];
   if (/playtest/.test(operation) && !/observations/.test(operation)) return ["playtest"];
   if (/memory|memories|remember|observations/.test(operation)) return ["memories", "activity", "preferences", "settings"];

@@ -26,12 +26,13 @@
 .foot { margin-block-start: auto; padding: var(--s-5); }
 .foot > button { inline-size: 100%; }
 
-/* Narrow screens: the rail becomes one bar, the brand and Sign in. */
+/* Narrow screens: the rail becomes one bar, the brand, Browse and Sign in. */
 @media (max-width: 1099px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .side { flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--sidebar-line); }
-  .nav { display: none; }
-  .foot { margin-block-start: 0; margin-inline-start: auto; padding: var(--s-2) var(--s-5); }
+  .nav { flex-direction: row; margin-inline-start: auto; padding: 0; }
+  .nav > :not(.browse) { display: none; }
+  .foot { margin-block-start: 0; padding: var(--s-2) var(--s-5) var(--s-2) var(--s-3); }
   .foot > button { inline-size: auto; }
 }
 @media (max-width: 719px) {

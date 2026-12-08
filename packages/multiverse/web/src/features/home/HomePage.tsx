@@ -24,15 +24,15 @@ export function HomePage() {
   const recent = decks.data ? lastEdited(decks.data) : null;
   return <Page header={<PageHeader title="Home" actions={actions} />}>
     {decks.error ? <ErrorNote>{decks.error}</ErrorNote> : decks.loading || !decks.data ? <Loading />
-      : decks.data.length === 0 ? <FirstDeck onImport={() => setDialog("import")} />
+      : !recent ? <FirstDeck first={decks.data.length === 0} onImport={() => setDialog("import")} />
       : <>
-        {recent && <HomeBanner art={recent.commander_art} identity={recent.color_identity} eyebrow="Continue" title={recent.name}
+        <HomeBanner art={recent.commander_art} identity={recent.color_identity} eyebrow="Continue" title={recent.name}
           meta={<>{recent.card_count} / 100 cards{recent.pending_items > 0 && ` · ${recent.pending_items} waiting on you`}</>}>
           <div className={styles.actions}>
             <ButtonLink variant="primary" href={href({ page: "deck", deckId: recent.id })}>Open deck</ButtonLink>
             <ButtonLink variant="glass" href={href({ page: "play", deckId: recent.id })}>Start a game</ButtonLink>
           </div>
-        </HomeBanner>}
+        </HomeBanner>
         <YourDecks decks={decks.data} />
       </>}
     {dialog === "new" && <NewDeckDialog onClose={() => setDialog(null)} />}
@@ -40,12 +40,12 @@ export function HomePage() {
   </Page>;
 }
 
-/** No decks yet: the first step is choosing a commander. */
-function FirstDeck({ onImport }: { onImport: () => void }) {
+/** No live decks (none yet, or all archived): the first step is choosing a commander. */
+function FirstDeck({ first, onImport }: { first: boolean; onImport: () => void }) {
   const { session } = useSession();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
-  return <HomeBanner art={session.backdrop ? [session.backdrop] : null} title="Start your first deck">
+  return <HomeBanner art={session.backdrop ? [session.backdrop] : null} title={first ? "Start your first deck" : "Start a deck"}>
     <div className={styles.start}>
       <CommanderSearch disabled={busy} onPick={card => {
         setBusy(true);
