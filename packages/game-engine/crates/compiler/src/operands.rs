@@ -1467,7 +1467,7 @@ pub(crate) fn lower_stack_spell_filter(filter: &ast::ObjectFilter) -> Result<Pre
     if let Some(control) = spell.control.take() {
         return Err(unsupported(
             STACK_TARGET_SITE.0,
-            format!("stack-target:control:{}", variant(&control)),
+            format!("verb:stack-target:control:{}", variant(&control)),
         ));
     }
     lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))
@@ -1477,8 +1477,8 @@ pub(crate) fn lower_stack_spell_filter(filter: &ast::ObjectFilter) -> Result<Pre
 type SpellSite = (&'static str, &'static str);
 const CAST_SITE: SpellSite = ("abilities.trigger", "trigger:cast:what");
 const STACK_TARGET_SITE: SpellSite = (
-    "verb",
-    "stack-target:object classes or spell characteristics",
+    "effects.steps",
+    "verb:stack-target:object classes or spell characteristics",
 );
 
 fn lower_printed_filter(
