@@ -114,6 +114,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
         price: { cents, currency: prices.currency, unpriced } };
     }),
     total: tiles.length,
+    currency: prices.currency,
     next_page: page * limit < tiles.length ? page + 1 : null,
   };
 }

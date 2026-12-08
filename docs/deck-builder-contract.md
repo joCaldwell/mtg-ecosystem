@@ -168,7 +168,9 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 ### 18.6 Without an account
 
-Anonymous hosted endpoints: `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, deckless `/api/search`, `/api/resolve`, `/api/cards/:id/table`.
+Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, deckless `/api/search`, `/api/resolve`, `/api/cards/:id/table`.
+
+`GET /api/public/decks` (Browse) lists Public decks only, as tiles drawn from the §18.3 allowlist: slug, name, category, owner handle, colour identity, commanders with credited art, card count, price in the viewer's currency, the owner's target bracket, views, copies (cross-owner forks) and when it became Public. Parameters: `q` (deck name, main-deck card or owner handle), `colors` (exact identity, WUBRG order, `C` for colourless), `max_cents`, `bracket` (1–5), `commander` (oracle id), `sort` (`views` default, `copies`, `new`), `page`, `limit` (≤48). Returns `{decks, total, currency, next_page}`.
 
 ### 18.7 Agents
 
@@ -221,6 +223,10 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 ### 19.7 Views
 
 Deck views count unique non-owner viewers per deck per day. A signed-out viewer is identified by a hash with a salt that rotates daily; raw IP addresses are never stored. Known crawlers and link-preview bots are not counted.
+
+- A view is a `GET` of `/api/public/decks/:slug` (Public or Unlisted); exports and agent reads are not views.
+- Every viewer, signed in or not, is stored only as an HMAC under the UTC day's salt. The salt lives in server memory and is never written, so a restart mid-day can count a viewer twice.
+- Shown counts and Most viewed cover the last 30 UTC days; older rows are deleted when the salt rotates.
 
 ### 19.8 Deletion
 
