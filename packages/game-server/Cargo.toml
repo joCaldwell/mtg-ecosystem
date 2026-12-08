@@ -22,6 +22,8 @@ tokio = { version = "=1.53.3", default-features = false, features = ["rt-multi-t
 [dev-dependencies]
 # Paused test clocks advance through broker sleeps without real waiting.
 tokio = { version = "=1.53.3", default-features = false, features = ["test-util"] }
+# Drives every seat in worker::profile::profile_long_game.
+mtg-sim.workspace = true
 
 [build-dependencies]
 sha2.workspace = true
