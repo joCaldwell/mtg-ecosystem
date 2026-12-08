@@ -434,7 +434,9 @@ fn a_resolving_spell_exiles_itself_as_its_last_instruction() {
         .empty_libraries()
         .prepare();
     // Each cast: (card, target, lands); then the zones once the stack is empty.
-    let rows: [(&[(u32, Option<u32>, &[u32])], &[(u32, Zone)]); 4] = [
+    type Cast = (u32, Option<u32>, &'static [u32]);
+    type Row<'a> = (&'a [Cast], &'a [(u32, Zone)]);
+    let rows: [Row<'_>; 4] = [
         (
             &[(FIND, Some(BOLT), &[1, 2])],
             &[(FIND, Zone::Exile), (BOLT, hand)],
