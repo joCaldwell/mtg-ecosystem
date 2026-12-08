@@ -178,6 +178,11 @@ function opening(lines: Lines, before: View | null, view: View): void {
       lines.add(p.player, [`Kept ${kept}`], { kept });
     }
   }
+  // CR 103.6a: a card begun on the battlefield from its owner's opening hand.
+  const begun = new Set((before?.objects ?? []).filter((o) => o.zone.zone === 'battlefield').map((o) => o.handle));
+  for (const object of view.objects) {
+    if (object.zone.zone === 'battlefield' && !begun.has(object.handle)) lines.add(object.controller, ['Began with ', { object }, ' on the battlefield']);
+  }
 }
 
 const sameZone = (a: VisibleObject, b: VisibleObject) => a.zone.zone === b.zone.zone && ('owner' in a.zone ? a.zone.owner : -1) === ('owner' in b.zone ? b.zone.owner : -1);

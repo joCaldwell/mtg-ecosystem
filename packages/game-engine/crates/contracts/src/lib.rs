@@ -321,6 +321,8 @@ pub enum Capability {
     /// CR 702.37, 708: cast face down as a 2/2 for {3} and turn face up for
     /// the morph or megamorph cost as a special action.
     FaceDownCastV1,
+    /// CR 103.6: an action taken from the opening hand before the first turn.
+    OpeningHandActionV1,
     EnterAsCopyOfPermanentEnteredThisTurnV1,
     CastArtifactV1,
     PermanentManaV1,
@@ -2182,6 +2184,16 @@ impl FaceDownCast {
     }
 }
 
+/// CR 103.6: an action a card lets its owner take with it from their
+/// opening hand after the mulligans, before the first turn.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OpeningHandAction {
+    /// CR 103.6a: the owner puts the card onto the battlefield.
+    BeginOnBattlefield,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
@@ -2232,6 +2244,10 @@ pub struct Definition {
     /// casting cost changes the rules text (CR 612, 702.96a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternative_spell: Option<SpellProgram>,
+    /// CR 103.6: the action this card lets its owner take with it from
+    /// their opening hand once the mulligans are done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_hand_action: Option<OpeningHandAction>,
     pub oracle_id: String,
     pub name: String,
     pub characteristics: Characteristics,
@@ -2642,6 +2658,9 @@ impl Definition {
         }
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
+        }
+        if self.opening_hand_action.is_some() {
+            set.insert(Capability::OpeningHandActionV1);
         }
         if let Some(back) = &self.back_face {
             set.insert(match self.layout {

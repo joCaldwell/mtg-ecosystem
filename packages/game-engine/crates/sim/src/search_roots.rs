@@ -127,6 +127,13 @@ fn choose(catalog: &Catalog, case: &RootCase, observation: &Observation) -> Resu
         (Reason::BottomOpening, Shape::Order { items, min, .. }) => Answer::Order {
             order: items.iter().rev().take(*min as usize).copied().collect(),
         },
+        // CR 103.6: take every opening-hand action, first offered card first.
+        (Reason::OpeningHandAction, Shape::Pick { slots, .. }) => Answer::Pick {
+            picks: slots
+                .iter()
+                .map(|s| s.allowed.iter().take(1).copied().collect())
+                .collect(),
+        },
         (Reason::Discard | Reason::Attackers | Reason::Blockers, Shape::Pick { slots, .. }) => {
             Answer::Pick {
                 picks: slots

@@ -578,10 +578,26 @@ fn apply_occurrence_leaf(
         | ProposedEvent::CeaseSpellCopy { object }) => {
             _txn.apply_token_cessation(*object, event)?
         }
-        ProposedEvent::Setup { action } => EventFacts {
-            setup: Some(_txn.apply_setup_action(action)?),
-            ..Default::default()
-        },
+        ProposedEvent::Setup { action } => {
+            let setup = _txn.apply_setup_action(action)?;
+            // CR 103.6a, 603.6a: a card begun on the battlefield enters it,
+            // so its move is published like any other entry and abilities
+            // trigger on it; they wait for the first priority (CR 603.3b).
+            let movement = match (action, &setup) {
+                (
+                    SetupAction::OpeningAction {
+                        object: Some(_), ..
+                    },
+                    SetupOutcome::Moved { moves, .. },
+                ) => moves.first().cloned(),
+                _ => None,
+            };
+            EventFacts {
+                setup: Some(setup),
+                movement,
+                ..Default::default()
+            }
+        }
         ProposedEvent::Damage { group } => {
             if !matches!(
                 authority,

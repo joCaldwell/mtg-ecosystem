@@ -356,6 +356,13 @@ impl Carriers {
                     at != &clause_path || !matches!(clause, PrintedClause::May)
                 });
             }
+            // CR 103.6a: "If this card is in your opening hand, you may
+            // begin the game with it on the battlefield" prints the action's
+            // condition and its choice.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::BeginOnBattlefield(_)) = node {
+                clauses.push((format!("{path}/static"), PrintedClause::Condition));
+                clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
             // window on each prohibition of the group. It is printed once,

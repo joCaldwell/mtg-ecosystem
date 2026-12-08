@@ -49,8 +49,9 @@ test('finite public policy keeps, passes, declares empty combat and uses only fi
   for(const [reason,flag] of [['opening_hand','keep'],['commander_return','command_zone']]){
     assert.deepEqual(choose(pick(2,{reason},[{candidate:'flag',flag}],[slot([0])])),{answer:'pick',picks:[[0]]});
   }
-  for(const reason of ['attackers','blockers'])assert.deepEqual(choose(pick(2,{reason},[],[slot([],0)])),{answer:'pick',picks:[[]]});
+  for(const reason of ['attackers','blockers','opening_hand_action'])assert.deepEqual(choose(pick(2,{reason},[],[slot([],0)])),{answer:'pick',picks:[[]]});
   const cards=['a','b','c'].map(object=>({candidate:'object',object}));
+  assert.deepEqual(choose(pick(2,{reason:'opening_hand_action'},cards,[slot([0,1],0,1)])),{answer:'pick',picks:[[]]});
   assert.deepEqual(choose(pick(2,{reason:'discard'},cards,[slot([2,0,1],2)])),{answer:'pick',picks:[[2,0]]});
   assert.equal(choose(null),null);
   assert.throws(()=>foundationsPolicy(observation(1,null),2),/foreign_observation/);
