@@ -370,6 +370,7 @@ impl ActivatedAbility {
             },
         ]);
         Self {
+            keyword: None,
             functioning_zone: FunctioningZone::Graveyard,
             x_mana_cost: false,
             hybrid_mana: vec![],

@@ -2525,6 +2525,7 @@ mod tests {
     }
     fn ability(cost: ActivationCost, program: SpellProgram) -> ActivatedAbility {
         ActivatedAbility {
+            keyword: None,
             x_mana_cost: false,
             hybrid_mana: vec![],
             modal: None,

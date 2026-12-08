@@ -677,6 +677,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
     forest.source_labels = None;
     for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
         forest.activated.push(ActivatedAbility {
+            keyword: None,
             x_mana_cost: false,
             hybrid_mana: vec![],
             modal: None,
@@ -860,6 +861,7 @@ fn activation_condition_shapes() -> Vec<Game> {
     for d in &mut catalog.definitions {
         if d.name == "Forest" {
             d.activated.push(ActivatedAbility {
+                keyword: None,
                 x_mana_cost: false,
                 hybrid_mana: vec![],
                 cost: ActivationCost(vec![CostTerm::Mana {
@@ -1376,6 +1378,7 @@ fn suspended_activation_orders() -> Vec<Game> {
     ]);
     ring.mana_abilities[0].costs = cost.clone();
     ring.activated.push(ActivatedAbility {
+        keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana_cost: false,
         hybrid_mana: vec![],
@@ -1900,6 +1903,7 @@ fn loyalty_activation() -> String {
     walker.characteristics.kind = CardKind::Planeswalker;
     walker.characteristics.loyalty = Some(3.into());
     walker.activated.push(ActivatedAbility {
+        keyword: None,
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,

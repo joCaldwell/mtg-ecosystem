@@ -111,7 +111,7 @@ fn mana_ability_lock(
     if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
         return Ok(None);
     }
-    activation_cost_lock(txn, source, activator, true, &[])
+    activation_cost_lock(txn, source, activator, None)
 }
 
 fn mana_ability_quote(
@@ -233,16 +233,16 @@ impl RulesTxn {
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that
     /// apply now, each multiplied by its count, read from `source` as its
     /// statics are, then each battlefield static's change to what
-    /// `activator` pays for it (CR 605.1a: mana abilities too).
+    /// `activator` pays for it. `None` is a mana ability (CR 605.1a), which
+    /// has no own changes and no keyword.
     #[inline]
     pub(super) fn activation_cost_lock(
         &self,
         source: ObjectId,
         activator: PlayerId,
-        mana_ability: bool,
-        changes: &[mtg_contracts::ActivationCostChange],
+        ability: Option<&mtg_contracts::ActivatedAbility>,
     ) -> Result<Option<CostLock>, String> {
-        activation_cost_lock(self, source, activator, mana_ability, changes)
+        activation_cost_lock(self, source, activator, ability)
     }
 
     #[inline]
@@ -344,10 +344,15 @@ fn activation_cost_lock(
     txn: &RulesTxn,
     source: ObjectId,
     activator: PlayerId,
-    mana_ability: bool,
-    changes: &[mtg_contracts::ActivationCostChange],
+    ability: Option<&mtg_contracts::ActivatedAbility>,
 ) -> Result<Option<CostLock>, String> {
-    let statics = txn.static_activation_changes(source, activator, mana_ability)?;
+    let changes = ability.map_or(&[][..], |ability| &ability.cost_changes);
+    let statics = txn.static_activation_changes(
+        source,
+        activator,
+        ability.is_none(),
+        ability.and_then(|ability| ability.keyword),
+    )?;
     if changes.is_empty() && statics.is_empty() {
         return Ok(None);
     }
