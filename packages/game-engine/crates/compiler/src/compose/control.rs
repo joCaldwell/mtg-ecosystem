@@ -2490,6 +2490,9 @@ fn may_move(node: &Node) -> bool {
             | V::Search { .. }
             | V::Counter { .. }
             | V::PartitionLibraryTop { .. } => true,
+            // CR 702.26b, d: no zone change, but a later read treats a
+            // phased-out permanent as though it doesn't exist.
+            V::PhaseOut { .. } => true,
             // CR 704.3: damage is acted on by state-based actions, which
             // are not checked while a spell or ability resolves.
             V::RetargetSpell { .. }

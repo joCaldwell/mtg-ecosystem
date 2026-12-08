@@ -45,6 +45,9 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
         },
         ast::Effect::Regenerate(regenerate) => &mut regenerate.what,
         ast::Effect::Variant105(tap) => &mut tap.what,
+        ast::Effect::Variant37(phase) if phase.effect == ast::EffectVariant37Effect::PhaseOut => {
+            &mut phase.what
+        }
         ast::Effect::PutCounters(counters) => &mut counters.on,
         ast::Effect::Exile(exile) => &mut exile.what,
         ast::Effect::ReturnToHand(movement) => &mut movement.what,
@@ -161,7 +164,9 @@ fn variable_batch(
             | ast::Effect::Destroy(_)
             | ast::Effect::Exile(_)
             | ast::Effect::ReturnToHand(_)
-    ) {
+    ) && !matches!(step, ast::Effect::Variant37(phase)
+        if phase.effect == ast::EffectVariant37Effect::PhaseOut)
+    {
         return Ok(None);
     }
     let original = step;
@@ -348,6 +353,7 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
         _ if graveyard => None,
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
         Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
+        Verb::PhaseOut { .. } => Some(Verb::PhaseOut { what: what() }),
         Verb::Destroy {
             regeneration_forbidden: false,
             ..

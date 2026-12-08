@@ -8,7 +8,7 @@ use mtg_contracts::{Catalog, Quantity};
 use mtg_core::{
     Advance, Answer, Budget, Observation, PayAnswer, PlayerId, PlayerStatus, QueryResult,
     QueryValue, Reason, RootHandleMap, SampleBuildOutcome, SampledGame, SearchCapture,
-    WorldProposal, Zone,
+    WorldProposal,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -444,33 +444,35 @@ fn evaluations(
         .players
         .iter()
         .map(|player| {
-            let utility =
-                match terminal {
-                    Some(Some(winner)) => Quantity::from(if winner == player.player {
-                        1_000_000
-                    } else {
-                        -1_000_000
-                    }),
-                    Some(None) => Quantity::zero(),
-                    None if player.status != PlayerStatus::Live => Quantity::from(-1_000_000),
-                    None => {
-                        let mut value = player.life.clone();
-                        value.add(&Quantity::from(i64::from(player.hand_count)));
-                        for object in observation.view.objects.iter().filter(|o| {
-                            o.controller == player.player && o.zone == Zone::Battlefield
-                        }) {
-                            if let Some(power) = object
-                                .characteristics
-                                .as_ref()
-                                .and_then(|c| c.power.as_ref())
-                                .filter(|p| **p > Quantity::zero())
-                            {
-                                value.add(power);
-                            }
+            let utility = match terminal {
+                Some(Some(winner)) => Quantity::from(if winner == player.player {
+                    1_000_000
+                } else {
+                    -1_000_000
+                }),
+                Some(None) => Quantity::zero(),
+                None if player.status != PlayerStatus::Live => Quantity::from(-1_000_000),
+                None => {
+                    let mut value = player.life.clone();
+                    value.add(&Quantity::from(i64::from(player.hand_count)));
+                    for object in observation
+                        .view
+                        .objects
+                        .iter()
+                        .filter(|o| o.controller == player.player && crate::policy::in_play(o))
+                    {
+                        if let Some(power) = object
+                            .characteristics
+                            .as_ref()
+                            .and_then(|c| c.power.as_ref())
+                            .filter(|p| **p > Quantity::zero())
+                        {
+                            value.add(power);
                         }
-                        value
                     }
-                };
+                    value
+                }
+            };
             PlayerEvaluation {
                 player: player.player,
                 public_status: player.status,

@@ -195,6 +195,13 @@ pub enum ProposedEvent {
     Tap {
         object: ObjectId,
     },
+    /// CR 702.26b, d, g, h: `objects` phase out together, with every
+    /// attachment the closure of 702.26g adds. One event carries the set
+    /// because direct or indirect is decided over the whole set: an Aura
+    /// whose host is selected with it phases out indirectly.
+    PhaseOut {
+        objects: Vec<ObjectId>,
+    },
     AddMana {
         player: PlayerId,
         source: ObjectId,

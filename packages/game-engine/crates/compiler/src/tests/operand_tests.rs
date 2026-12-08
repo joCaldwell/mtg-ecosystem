@@ -565,6 +565,7 @@ fn as_enters_reads_exactly_one_unqualified_controller_choice() {
     use kir::EntryChoiceSpec::{Color, CreatureType, Player};
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        block: 0,
     };
     let choose =
         |category| json!({"effect":"choose-value","who":{"player":"you"},"category":category});
@@ -624,6 +625,7 @@ fn as_enters_reads_exactly_one_unqualified_controller_choice() {
 fn static_hand_count_requires_unfiltered_cards() {
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        block: 0,
     };
     let mut raw = json!({
         "static":"conditional",
@@ -664,6 +666,7 @@ fn static_it_scope_reads_only_the_unscoped_source() {
     use crate::resolution::{RefEntry, ResolvedRef};
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        block: 0,
     };
     let ability = ast::Ability::deserialize(json!({"kind": "static", "effect": {
         "static": "modify", "what": {"ref": "it"},
@@ -719,6 +722,7 @@ fn static_it_scope_reads_only_the_unscoped_source() {
 fn static_commander_control_reads_your_own_commander() {
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        block: 0,
     };
     let raw = json!({
         "static":"conditional",
@@ -784,6 +788,7 @@ fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
     };
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        block: 0,
     };
     let lowered = lower_static_fixture(
         &reveal(hand(
@@ -841,6 +846,7 @@ fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
 fn entry_choice_rejects_a_linked_counters_clause() {
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        block: 0,
     };
     let mut choice = json!({
         "static": "as-enters",

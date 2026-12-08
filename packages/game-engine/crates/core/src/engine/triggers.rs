@@ -1512,27 +1512,35 @@ fn cast_spell_holds(
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
+    cast_facts_hold(txn, spell, cast.stack_id, &cast.spell, you, live, identity)
+}
+
+/// [`cast_spell_holds`] for the spell `facts` cast as `stack_id`.
+pub(in crate::engine) fn cast_facts_hold(
+    txn: &RulesTxn,
+    spell: &Pred,
+    stack_id: StackId,
+    facts: &ObjectBefore,
+    you: PlayerId,
+    live: bool,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
     let mana_value = txn
         .state
         .rules
         .history
-        .cast(cast.stack_id)
+        .cast(stack_id)
         .map(|cast| &cast.mana_value);
-    let facts = Frozen {
-        facts: &cast.spell,
+    let frozen = Frozen {
+        facts,
         token: false,
         commander: None,
         live,
     };
-    predicate_holds(
-        spell,
-        Some(cast.spell.object),
-        identity,
-        &|atom| match atom {
-            Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
-            atom => query::matches_atom(&facts, you, atom) == Tri::Yes,
-        },
-    )
+    predicate_holds(spell, Some(facts.object), identity, &|atom| match atom {
+        Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
+        atom => query::matches_atom(&frozen, you, atom) == Tri::Yes,
+    })
 }
 
 /// CR 122.6, 603.2c, 614.6: the settled placement has its own actor and

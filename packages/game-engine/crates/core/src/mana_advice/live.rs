@@ -606,7 +606,8 @@ fn static_interference(
             | StaticRule::PreventDamage { .. }
             | StaticRule::RedirectDamage { .. }
             | StaticRule::ModifyDamage { .. }
-            | StaticRule::DamageCantBePrevented { .. } => false,
+            | StaticRule::DamageCantBePrevented { .. }
+            | StaticRule::SpellAbility(_) => false,
         },
         StaticEffect::ChooseOnEntry { .. }
         | StaticEffect::EntersTapped { .. }

@@ -128,7 +128,8 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
     txn.grant_hideaway_looks(&controllers);
     let mut changed = vec![];
     let mut exiled = vec![];
-    for (object, controller) in controllers {
+    let phased = phased_out_controllers(txn);
+    for (object, controller) in controllers.into_iter().chain(phased) {
         let previous = txn.current(object)?.controller;
         if !txn.is_live(controller) {
             exiled.push(object);
@@ -174,11 +175,59 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
     }
     Ok(true)
 }
+/// CR 702.26b, d, 800.4a, 800.4c: a phased-out permanent keeps its
+/// controller while that player is in the game. When the controller has
+/// left, layer 2 is derived for it alone: its default controller, then
+/// each surviving resolved control change from a live player, in
+/// timestamp order. Statics can't reach it (CR 702.26b). A result that is
+/// not a live player is exiled with the departed controller's objects.
+fn phased_out_controllers(txn: &RulesTxn) -> Vec<(ObjectId, PlayerId)> {
+    let mut grants: Vec<_> = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter_map(|effect| {
+            let (targets, player) = effect.kind.control_change()?;
+            txn.is_live(player)
+                .then_some((effect.timestamp, targets, player))
+        })
+        .collect();
+    grants.sort_by_key(|(timestamp, _, _)| *timestamp);
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| {
+            o.zone == Zone::Battlefield
+                && o.phased_out.is_some()
+                && !txn.is_live(o.controller)
+                && txn.is_live(txn.state.rules.cards[&o.id.card].owner)
+        })
+        .map(|o| {
+            let controller = grants
+                .iter()
+                .filter(|(_, targets, _)| targets.contains(&o.id))
+                .fold(o.default_controller, |_, (_, _, player)| *player);
+            (o.id, controller)
+        })
+        .collect()
+}
 fn validate_control_state(txn: &RulesTxn) -> Result<(), String> {
     for (object, controller) in txn.derived_controllers()? {
         if !txn.is_live(controller) || txn.current(object)?.controller != controller {
             return Err("snapshot cached controller invariant".into());
         }
+    }
+    // CR 800.4a, 800.4c: no phased-out permanent stays under a departed
+    // player's control.
+    if txn.state.rules.objects.values().any(|o| {
+        o.zone == Zone::Battlefield
+            && o.phased_out.is_some()
+            && txn.is_live(txn.state.rules.cards[&o.id.card].owner)
+            && !txn.is_live(o.controller)
+    }) {
+        return Err("phased-out permanent under a departed controller".into());
     }
     Ok(())
 }

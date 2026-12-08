@@ -1655,6 +1655,11 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                     objects.iter().any(|&id| txn.current(id).is_ok_and(|object|
                         object.present_on_battlefield() && object.tapped != tap)))
         }
+        // CR 702.26b: a present permanent can still phase out.
+        Evaluated::PhaseOut { what } => {
+            matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
+                    objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
+        }
         // CR 701.27c-f: the source can still turn over.
         Evaluated::ChangeFace { .. } => {
             txn.source_transformable(txn.entry(txn.kernel_root()?.stack_id)?)?
@@ -1664,7 +1669,10 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                 return Ok(false);
             };
             for object in objects {
-                if txn.zone(object) == Some(Zone::Battlefield)
+                // CR 702.26b: a phased-out permanent can't be destroyed.
+                if txn
+                    .current(object)
+                    .is_ok_and(|o| o.present_on_battlefield())
                     && !txn.has_keyword(object, KeywordAbility::Indestructible)?
                 {
                     return Ok(true);
@@ -1776,6 +1784,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if matches!(
         operands,
         Evaluated::TapStatus { .. }
+            | Evaluated::PhaseOut { .. }
             | Evaluated::ChangeFace { .. }
             | Evaluated::Counter { .. }
             | Evaluated::Destroy { .. }

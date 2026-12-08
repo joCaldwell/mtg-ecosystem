@@ -755,7 +755,8 @@ impl Node {
             Verb::Destroy { what, .. }
             | Verb::Move { what, .. }
             | Verb::Tap { what }
-            | Verb::Untap { what } => one(what)?,
+            | Verb::Untap { what }
+            | Verb::PhaseOut { what } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {

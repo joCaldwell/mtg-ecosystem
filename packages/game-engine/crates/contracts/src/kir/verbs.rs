@@ -479,6 +479,7 @@ impl Verb {
         match self {
             Self::Tap { what }
             | Self::Untap { what }
+            | Self::PhaseOut { what }
             | Self::Destroy {
                 what,
                 regeneration_forbidden: false,
@@ -916,6 +917,12 @@ pub enum Verb {
     },
     /// CR 701.26b.
     Untap {
+        what: SetExpr,
+    },
+    /// CR 702.26b, d, g, h: the permanents phase out as one simultaneous
+    /// event, so an attachment whose host is in the set phases out
+    /// indirectly with it.
+    PhaseOut {
         what: SetExpr,
     },
     /// CR 122.
