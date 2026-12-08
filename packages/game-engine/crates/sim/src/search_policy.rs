@@ -84,6 +84,8 @@ pub fn choose(
         }
         (Reason::CommanderReturn{..},_)=>crate::policy::flag(d,Flag::CommandZone)?,
         (Reason::OpeningHand{..},_)=>crate::policy::flag(d,Flag::Keep)?,
+        // CR 103.6: take every opening-hand action, first offered card first.
+        (Reason::OpeningHandAction,Shape::Pick{slots,..})=>Answer::Pick{picks:slots.iter().map(|s|s.allowed.iter().take(1).copied().collect()).collect()},
         (_,Shape::Pay{cost,pool,step:PayStep::Spend})=>crate::mana_spend::pool_spend_answer(cost,pool).ok_or("cannot spend rollout cost")?,
         (_,Shape::Pay{cost,pool,step:PayStep::Produce{..}})=>{
             if search_candidates::spend(cost,&pool.available()).is_none() && let Some((sources,_))=search_candidates::funding(catalog,observation,cost) && let Some(object)=sources.first() {

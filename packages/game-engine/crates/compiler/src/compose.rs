@@ -33,6 +33,7 @@ mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
+mod opening_hand;
 mod printed;
 mod printed_keywords;
 pub(crate) mod probe;
@@ -1571,6 +1572,9 @@ fn compose_face(
                         }
                         definition.characteristics.all_creature_types = true;
                         return Ok(());
+                    } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
+                        definition.opening_hand_action =
+                            Some(opening_hand::begin(action, &definition)?);
                     } else {
                         let site = QuotedSite {
                             card: &card,
@@ -2282,6 +2286,7 @@ fn compose_face(
     let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
     keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
+    opening_hand::entry_admitted(&definition)?;
     Ok(assemble::finish(definition, labels))
 }
 

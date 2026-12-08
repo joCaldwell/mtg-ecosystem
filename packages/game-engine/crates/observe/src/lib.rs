@@ -197,6 +197,7 @@ pub fn encode(
     g[26] = v.setup.as_ref().map_or(0, |s| match s.phase {
         VisibleSetupPhase::Declare => 1,
         VisibleSetupPhase::Bottom => 2,
+        VisibleSetupPhase::OpeningActions => 3,
     });
     for p in &v.players {
         let row = &mut r.players[relative(p.player) as usize];

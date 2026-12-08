@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "f0386825950f3a4c2f1edc23839b2a6bf80f9cb1e4ebe9418e81ef6ad093fd56",
+    "dc283f40a7c9571931beaf3f82d04b3de67b465d55177d8e57947cb967318426",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "504f2e39611cd8f6df4927f84c8d8cdcd5401f45729e495acb42dbbb2731c87a",
+    "f12607bc8588315a80addc0c16c95d1265d9bb96cf540358357883e32966bcfe",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3230,6 +3230,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(intervening_comparison_shapes())
         .chain(damage_counter_order_shapes())
         .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
+        .chain(opening_action_shapes())
         .chain([
             pending_batch_shape(),
             suspended_evaluated_procedure_shape(),
@@ -3827,6 +3828,51 @@ fn pending_batch_shape() -> String {
     assert_eq!(frame, serde_json::to_value(decoded).unwrap());
     sample["state"]["frame"] = frame;
     serde_json::to_string(&sample).unwrap()
+}
+
+/// CR 103.6: the opening-actions setup queue, and a trace of one seat's
+/// opening action and its finish.
+fn opening_action_shapes() -> Vec<String> {
+    let game = representatives().remove(0);
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let setup = &mut sample["state"]["match_state"]["setup"];
+    assert!(setup.is_object(), "match snapshot has no setup");
+    setup["phase"] = serde_json::json!({"phase": "opening_actions", "players": [2, 3, 0, 1]});
+    let queued = serde_json::to_string(&sample).unwrap();
+    let game = mid_resolution();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let player = PlayerId(2);
+    let setup = |action, outcome| {
+        (
+            ProposedEvent::Setup { action },
+            EventFacts {
+                setup: Some(outcome),
+                ..Default::default()
+            },
+        )
+    };
+    let receipts = vec![
+        setup(
+            SetupAction::OpeningAction {
+                player,
+                object: Some(Driver::object(&game, 0)),
+            },
+            SetupOutcome::Moved {
+                player,
+                moves: vec![],
+                bottom: vec![],
+            },
+        ),
+        setup(
+            SetupAction::OpeningAction {
+                player,
+                object: None,
+            },
+            SetupOutcome::OpeningActionsDone { player },
+        ),
+    ];
+    sample["trace"]["records"] = serde_json::json!([batch_shape(&game, receipts)]);
+    vec![queued, serde_json::to_string(&sample).unwrap()]
 }
 
 /// Exercise receipt shapes independently of a legal replay.

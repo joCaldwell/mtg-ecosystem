@@ -107,6 +107,7 @@ fn viewer_reason(
             bottom_if_mulligan,
         },
         Reason::BottomOpening => Reason::BottomOpening,
+        Reason::OpeningHandAction => Reason::OpeningHandAction,
         Reason::Sacrifice => Reason::Sacrifice,
         Reason::SacrificeCost => Reason::SacrificeCost,
         Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost { action },

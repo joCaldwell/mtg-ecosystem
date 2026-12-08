@@ -345,6 +345,13 @@ impl Carriers {
                     at != &clause_path || !matches!(clause, PrintedClause::May)
                 });
             }
+            // CR 103.6a: "If this card is in your opening hand, you may
+            // begin the game with it on the battlefield" prints the action's
+            // condition and its choice.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::BeginOnBattlefield(_)) = node {
+                clauses.push((format!("{path}/static"), PrintedClause::Condition));
+                clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
                 && let ast::GameProhibition::Activate(x) = &*x.prohibition
                 && let ast::ObjectRef::Each(each) = &*x.abilities
