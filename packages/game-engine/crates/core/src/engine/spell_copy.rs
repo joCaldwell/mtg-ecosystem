@@ -498,7 +498,7 @@ fn valid_target_tuple(
     let targets = &announcement.targets;
     let count = targets.len();
     let count_valid = program
-        .target_count_bounds(u32::MAX, announcement.x.as_ref().and_then(Quantity::to_u32))
+        .target_count_bounds(u32::MAX, announcement.x.as_ref())
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
     check_tuple_domains(program).is_ok()
         && count_valid

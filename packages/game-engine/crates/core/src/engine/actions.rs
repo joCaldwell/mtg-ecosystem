@@ -361,7 +361,7 @@ fn has_target_domain(
     // CR 601.2c, 107.3: the fewest objects any announcement needs; the
     // caster may announce X as zero.
     let minimum = program
-        .target_count_bounds(u32::MAX, Some(0))
+        .target_count_bounds(u32::MAX, Some(&Quantity::zero()))
         .map_or(0, |(minimum, _)| minimum) as usize;
     if minimum == 0 {
         return Ok(true);

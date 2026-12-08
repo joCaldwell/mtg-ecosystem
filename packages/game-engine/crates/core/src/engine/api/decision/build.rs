@@ -662,11 +662,11 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         let (min, max) = if grouped || program.variable_target_count().is_some() {
             let eligible = u32::try_from(candidates.len()).map_err(|_| "target choice limit")?;
             let announced = match program.variable_target_count() {
-                Some(_) => txn.announced_x(entry)?.as_ref().and_then(Quantity::to_u32),
+                Some(_) => txn.announced_x(entry)?,
                 None => None,
             };
             program
-                .target_count_bounds(eligible, announced)
+                .target_count_bounds(eligible, announced.as_ref())
                 .ok_or("invalid X target count")?
         } else {
             (u32::from(!spec.announcement.optional), 1)

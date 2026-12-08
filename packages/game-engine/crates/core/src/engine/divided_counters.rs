@@ -23,11 +23,11 @@ fn announced_target_count_valid(
     // A trigger's X is its entering object's history read (CR 107.3m); a
     // missing record is an invariant breach, not "no X".
     let announced = match program.variable_target_count() {
-        Some(_) => txn.announced_x(entry)?.as_ref().and_then(Quantity::to_u32),
+        Some(_) => txn.announced_x(entry)?,
         None => None,
     };
     if !program
-        .target_count_bounds(u32::MAX, announced)
+        .target_count_bounds(u32::MAX, announced.as_ref())
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count))
     {
         return Ok(false);

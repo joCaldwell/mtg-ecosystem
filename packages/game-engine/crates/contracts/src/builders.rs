@@ -146,9 +146,19 @@ impl SpellProgram {
     /// A counted or independent program announces its required prefix and
     /// at most every slot; a variable occurrence reads
     /// [`kir::VariableTargetCount`]. `None` when an X it needs is
-    /// unannounced. The one minimum every seat, copy and search reads.
-    pub fn target_count_bounds(&self, eligible: u32, x: Option<u32>) -> Option<(u32, u32)> {
+    /// unannounced; an X past `u32` saturates, a negative X reads zero
+    /// (CR 107.1b). The one minimum every seat, copy and search reads.
+    pub fn target_count_bounds(
+        &self,
+        eligible: u32,
+        x: Option<&crate::Quantity>,
+    ) -> Option<(u32, u32)> {
         let required = self.minimum_target_count() as u32;
+        let x = x.map(|x| match x.to_u32() {
+            Some(x) => x,
+            None if x.is_negative() => 0,
+            None => u32::MAX,
+        });
         Some(match self.variable_target_count {
             Some(kir::VariableTargetCount::Any) => (required, eligible),
             Some(kir::VariableTargetCount::X) if required == 0 => (0, x?.min(eligible)),
