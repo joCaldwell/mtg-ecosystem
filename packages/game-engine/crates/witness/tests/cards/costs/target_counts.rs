@@ -28,6 +28,9 @@ const SWAY_OF_ILLUSION: &str = r7!("9a7e2298-8855-43a7-8cb1-4b31e4058c3f");
 const PHALANX_FORMATION: &str = r7!("799e7bb4-b03c-4568-b321-7810868bdcd7");
 const DWARVEN_SONG: &str = r7!("29b7a220-cfcf-4b44-a5fb-737fd47d46cb");
 const HEARTS_ON_FIRE: &str = r7!("c7502366-1a13-473a-b952-a26ce2e21cf2");
+const WAVE_OF_INDIFFERENCE: &str = r7!("932a47fa-9b78-4c7b-8df8-65e0309d663c");
+const BLINDING_FLARE: &str = r7!("3c8b0a8a-8f80-4c3e-8f27-fb1df94aa0d4");
+const RUNED_ARCH: &str = r7!("32717625-46c6-45c5-ad0a-fb6a91f9878c");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -584,6 +587,98 @@ fn a_target_minimum_bounds_the_announcement() {
             };
             assert_eq!(changed, accepted.contains(&id), "{spell} {id}");
         }
+    }
+}
+
+/// A combat restriction over a variable occurrence restricts each legal
+/// member alone (CR 601.2c, 608.2b, 611.2c): Wave of Indifference ({X}{R},
+/// "X target creatures can't block this turn"), Blinding Flare ({R}, strive
+/// {R}, "Any number of target creatures can't block this turn") and Runed
+/// Arch ("{X}, {T}, Sacrifice this artifact: X target creatures with power
+/// 2 or less can't be blocked this turn"). X = 0 announces no target and
+/// restricts nothing. Seat 0 then attacks with both its creatures.
+#[test]
+fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
+    // Source, X, targets, then seat 1's offered blocks by blocker. Board:
+    // source 0, Mountains 1-4, seat 0's Bears 5 and Elves 6, seat 1's
+    // Bears 7 and Crow 8.
+    type Row<'a> = (&'a str, Option<i64>, &'a [u32], &'a [(u32, &'a [u32])]);
+    let rows: [Row; 4] = [
+        ("Wave of Indifference", Some(2), &[7, 8], &[]),
+        (
+            "Wave of Indifference",
+            Some(0),
+            &[],
+            &[(7, &[5, 6]), (8, &[5, 6])],
+        ),
+        ("Blinding Flare", None, &[7], &[(8, &[5, 6])]),
+        ("Runed Arch", Some(1), &[5], &[(7, &[6]), (8, &[6])]),
+    ];
+    for (source, x, chosen, blocks) in rows {
+        let definitions = [WAVE_OF_INDIFFERENCE, BLINDING_FLARE, RUNED_ARCH].map(lowered);
+        let mut b =
+            board_of(definitions.to_vec()).permanent_or_hand(source, 0, 0, source != "Runed Arch");
+        for _ in 1..=4 {
+            b = b.permanent_or_hand("Mountain", 0, 0, false);
+        }
+        let mut g = Game::with_trace(
+            b.permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Llanowar Elves", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Storm Crow", 1, 1, false)
+                .libraries("Island", 2)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        expect(&mut g, 0, Reason::Priority);
+        let object = Driver::object(&g, 0);
+        Driver::action(
+            &mut g,
+            match source {
+                "Runed Arch" => Action::ActivateAbility {
+                    object,
+                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                },
+                _ => Action::Cast { card: object },
+            },
+        );
+        loop {
+            let d = Driver::request(&mut g, u64::MAX);
+            let answer = match d.reason {
+                Reason::AnnounceX => Answer::Number {
+                    value: x.unwrap().into(),
+                },
+                Reason::Targets { .. } => Answer::Pick {
+                    picks: vec![
+                        chosen
+                            .iter()
+                            .map(|id| {
+                                d.index(&Candidate::Object {
+                                    object: Driver::object(&g, *id),
+                                })
+                                .unwrap()
+                            })
+                            .collect(),
+                    ],
+                },
+                _ => break,
+            };
+            g.respond(d.player, d.id, answer).unwrap();
+        }
+        let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
+        let lands = cost.generic.to_u32().unwrap() + cost.colored.len() as u32;
+        Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
+        while !g.state.rules.stack.is_empty() {
+            Driver::pass(&mut g);
+        }
+        checked(&g);
+        let d = crate::evasion::attack(&mut g, &[5, 6]);
+        let offered: Vec<_> = crate::evasion::offered(&g, &d)
+            .into_iter()
+            .filter(|(_, attackers)| !attackers.is_empty())
+            .collect();
+        let expected: Vec<_> = blocks.iter().map(|(b, a)| (*b, a.to_vec())).collect();
+        assert_eq!(offered, expected, "{source} {chosen:?}");
     }
 }
 
