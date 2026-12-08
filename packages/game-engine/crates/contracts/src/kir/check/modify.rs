@@ -489,7 +489,7 @@ impl Walk<'_, '_> {
 
     pub(super) fn audit_combat_prohibition(
         &self,
-        affects: &CombatProhibitionScope<Ref>,
+        affects: &CombatProhibitionScope<SetExpr>,
         restriction: CombatRequirement,
         until: &Until,
     ) -> Result<(), KirError> {
@@ -505,7 +505,10 @@ impl Walk<'_, '_> {
             // once it becomes one (detain, CR 701.35a).
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Target { slot },
+                    target:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
             ) if self.permanent_target(*slot)? => Ok(()),
@@ -514,22 +517,39 @@ impl Walk<'_, '_> {
             // creature or the ability's own source.
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Target { slot },
+                    target:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
                 },
                 R::AttackEachCombat,
             ) if self.unqualified_creature_target(*slot)? => Ok(()),
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Target { slot },
+                    target:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
                 },
                 R::AttackAsThoughNoDefender,
             ) if self.creature_target(*slot)? => Ok(()),
             // CR 611.2c, 301.5f, 303.4m: the ability's own source or the
             // permanent it is attached to, while it remains a battlefield
             // creature at resolution.
+            // CR 601.2c, 608.2b: every legal member of a variable
+            // occurrence of battlefield permanents, each restricted alone.
             (
                 CombatProhibitionScope::Target {
-                    target: Ref::Source | Ref::AttachedTo,
+                    target: SetExpr::Targets { slots },
+                },
+                R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
+            ) if slots == &[0] && self.permanent_target(0)? => Ok(()),
+            (
+                CombatProhibitionScope::Target {
+                    target:
+                        SetExpr::One {
+                            object: Ref::Source | Ref::AttachedTo,
+                        },
                 },
                 R::CantAttack
                 | R::CantBlock

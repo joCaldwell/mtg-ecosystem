@@ -35,9 +35,10 @@ fn restrict(
     restriction: CombatRequirement,
     until: kir::Until,
 ) -> Result<Instruction, Failure> {
-    let target = |slot| CombatProhibitionScope::Target {
-        target: kir::Ref::Target { slot },
+    let named = |object| CombatProhibitionScope::Target {
+        target: kir::SetExpr::One { object },
     };
+    let target = |slot| named(kir::Ref::Target { slot });
     let affects = match what {
         ast::ObjectRef::Target(_) => target(bind_printed_target(
             cx.program,
@@ -73,16 +74,12 @@ fn restrict(
         ast::ObjectRef::This(_)
             if crate::references::names_source(what) && cx.context != Context::Spell =>
         {
-            CombatProhibitionScope::Target {
-                target: kir::Ref::Source,
-            }
+            named(kir::Ref::Source)
         }
-        ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
-            CombatProhibitionScope::Target {
-                target: attached_host(cx, what, TargetRequirement::AdmittedCreature)?
-                    .expect("an attached host"),
-            }
-        }
+        ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => named(
+            attached_host(cx, what, TargetRequirement::AdmittedCreature)?
+                .expect("an attached host"),
+        ),
         other => return Err(operand("cant_recipient", variant(other))),
     };
     // CR 611.2a: a class of creatures is restricted until cleanup only.
@@ -120,7 +117,10 @@ pub(super) fn detain(
         until.clone(),
     )?;
     let Some(Verb::RestrictCombat {
-        affects: CombatProhibitionScope::Target { target },
+        affects:
+            CombatProhibitionScope::Target {
+                target: kir::SetExpr::One { object: target },
+            },
         ..
     }) = combat.verb()
     else {
@@ -195,7 +195,9 @@ pub(super) fn lower_rule(
         other => return Err(operand("combat_rule_recipient", variant(other))),
     };
     Ok(cx.act(Verb::RestrictCombat {
-        affects: CombatProhibitionScope::Target { target },
+        affects: CombatProhibitionScope::Target {
+            target: kir::SetExpr::One { object: target },
+        },
         restriction,
         until: kir::Until::EndOfTurn,
     }))

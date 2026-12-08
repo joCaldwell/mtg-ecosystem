@@ -535,6 +535,11 @@ impl Verb {
                 what,
                 to: Destination::Exile | Destination::OwnerHand | Destination::Battlefield { .. },
             } => whole(what),
+            // CR 611.2c: one restriction per legal member.
+            Self::RestrictCombat {
+                affects: CombatProhibitionScope::Target { target },
+                ..
+            } => whole(target),
             _ => false,
         }
     }
@@ -1120,9 +1125,11 @@ pub enum Verb {
         changes: Vec<Change>,
         until: Until,
     },
-    /// CR 508.1c, 509.1b: a combat declaration restriction.
+    /// CR 508.1c, 509.1b: a combat declaration restriction. A named scope
+    /// is one object (`One`) or every legal member of a variable occurrence
+    /// (`Targets{[0]}`), one stored restriction per member (CR 608.2b).
     RestrictCombat {
-        affects: CombatProhibitionScope<Ref>,
+        affects: CombatProhibitionScope<SetExpr>,
         restriction: CombatRequirement,
         until: Until,
     },

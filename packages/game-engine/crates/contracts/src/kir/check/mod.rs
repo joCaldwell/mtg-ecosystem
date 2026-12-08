@@ -2391,9 +2391,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::SpellRule(rule) => self.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
-                CombatProhibitionScope::Target { target } => self
-                    .expect(target, &[RefKind::Object], "restricted creature")
+                CombatProhibitionScope::Target {
+                    target: SetExpr::One { object },
+                } => self
+                    .expect(object, &[RefKind::Object], "restricted creature")
                     .map(drop),
+                CombatProhibitionScope::Target {
+                    target: set @ SetExpr::Targets { .. },
+                } => self.set(set),
+                CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
                 CombatProhibitionScope::Creatures {}
                 | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
             },
