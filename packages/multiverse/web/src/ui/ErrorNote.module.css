@@ -1,10 +1,26 @@
+/* A quiet raised panel like the toast: neutral ground, one hairline ring,
+   body text; the danger is a small red mark before the words. */
 .error {
-  padding: var(--s-4) var(--s-5);
-  border: 1px solid var(--cut-line);
+  position: relative;
+  padding: var(--s-4) var(--s-5) var(--s-4) calc(var(--s-5) + var(--s-4));
+  border: 1px solid transparent;
   border-radius: var(--r-md);
-  background: var(--cut-bg);
-  color: var(--cut);
+  background: var(--raised);
+  box-shadow: var(--edge);
+  color: var(--text);
+  font: inherit;
   font-size: var(--text-sm);
+}
+
+.error::before {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(var(--s-4) + 0.5lh - 3px);
+  inset-inline-start: var(--s-5);
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--cut);
 }
 
 .withAction {
@@ -14,6 +30,8 @@
   gap: var(--s-3) var(--s-5);
   padding-block: var(--s-3);
 }
+
+.withAction::before { inset-block-start: calc(50% - 3px); }
 
 .message {
   flex: 1 1 auto;

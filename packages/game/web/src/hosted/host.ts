@@ -14,6 +14,7 @@ export interface GameBrowserHost {
     gameAdmission(deckId: number, revision: number, server?: string): Promise<{ admission: GameAdmission }>;
     launchGame(deckId: number, revision: number, requestId: string, server?: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
+    listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<{ bootstrap_file: string }>;
     /** The owner ends the game with no result. */

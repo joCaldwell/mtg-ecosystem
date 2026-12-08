@@ -493,13 +493,34 @@ impl Verb {
         }
     }
 
+    /// CR 608.2b, 611.2c: a resolving continuous effect whose changes read
+    /// no announced target, so it changes every object of its set alike.
+    /// Returns that set.
+    pub fn uniform_continuous(&self) -> Option<&SetExpr> {
+        let Self::Continuous {
+            what,
+            changes,
+            until,
+        } = self
+        else {
+            return None;
+        };
+        // The changes alone, on a set that names no target.
+        let changes_only = Node::Do(Self::Continuous {
+            what: SetExpr::source(),
+            changes: changes.clone(),
+            until: until.clone(),
+        });
+        target_slots(&changes_only).is_empty().then_some(what)
+    }
+
     /// CR 115.3, 608.2b: the verb acts once on every announced slot,
     /// `0..count`, as one set.
     pub fn batches_targets(&self, count: usize) -> bool {
         let whole = |what: &SetExpr| matches!(what, SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
-        // CR 608.2b, 611.2c: one temporary modification of every legal member
-        // ("they each get +2/+2").
-        if let Some((what, _)) = self.temporary_modification() {
+        // CR 608.2b, 611.2c: one continuous effect on every legal member
+        // ("they each get +2/+2", "become the color of your choice").
+        if let Some(what) = self.uniform_continuous() {
             return whole(what);
         }
         match self {

@@ -40,6 +40,6 @@ test("SDK verification alone cannot admit launch; admission and refusal messages
   ];
   for (const [admission, expected] of cases) assert.match(admissionMessage(admission), expected);
   // A definite 4xx shows the server's reason; a lost response stays unknown (null).
-  const refused = Object.assign(new Error("Resume your existing game before starting another"), { status: 409 });
+  const refused = Object.assign(new Error("Another game is still open. End it before starting another."), { status: 409 });
   assert.deepEqual([refused, Object.assign(new Error("HTTP 502"), { status: 502 }), new TypeError("Failed to fetch")].map(refusalMessage), [refused.message, null, null]);
 });

@@ -827,7 +827,8 @@ fn valid_continuous_capture(
                 },
                 |current| {
                     id.incarnation < current.id.incarnation
-                        || (current.id == *id && current.zone == Zone::Battlefield)
+                        || (current.id == *id
+                            && matches!(current.zone, Zone::Battlefield | Zone::Stack))
                 },
             )
         })
@@ -839,14 +840,31 @@ fn valid_continuous_capture(
             // names ("whenever a creature attacks, it gets ...").
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
-            } => targets.len() == 1,
+            } => {
+                // CR 400.7a: a spell's change carried to its permanent.
+                targets.len() == 1
+                    || matches!(targets, [spell, permanent]
+                        if spell.card == permanent.card && spell.incarnation < permanent.incarnation)
+            }
             // CR 603.7c, 611.2c: the admitted delayed continuous effect
             // captures one event object. Replay proves its exact identity.
             SetExpr::Captured {} => targets.len() == 1,
-            // CR 115.3, 608.2b: distinct members of the announced group,
-            // at most one per slot.
+            // CR 115.3, 608.2b: distinct members of the announced group, at
+            // most one per slot, or any number from a variable occurrence's
+            // sole slot (CR 601.2c).
             SetExpr::Targets { slots } => {
-                targets.len() <= slots.len()
+                (targets.len() <= slots.len()
+                    || slots == &[0]
+                        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
+                            programs.iter().any(|program| {
+                                program.variable_target_count().is_some()
+                                    && matches!(
+                                        program.instructions.get(effect.origin.cursor as usize),
+                                        Some(Instruction::Kernel { source_block, .. })
+                                            if *source_block == effect.origin.source_block
+                                    )
+                            })
+                        }))
                     && targets
                         .iter()
                         .enumerate()

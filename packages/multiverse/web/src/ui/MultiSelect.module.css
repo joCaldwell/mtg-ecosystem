@@ -19,7 +19,6 @@
 }
 
 .trigger .summary {
-  text-box: trim-both cap alphabetic;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

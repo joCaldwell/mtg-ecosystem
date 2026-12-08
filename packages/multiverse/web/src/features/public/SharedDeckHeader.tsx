@@ -56,6 +56,7 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
             </span>
           )}
           <ColorIdentity colors={deck.color_identity} />
+          <span className={styles.counts}>{deck.views} view{deck.views === 1 ? "" : "s"} · {deck.copies} cop{deck.copies === 1 ? "y" : "ies"}</span>
         </div>
         <p className={styles.byline}>
           {/* A profile exists only while its owner has a public deck (§18.5); an
@@ -81,8 +82,8 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
         </p>
         {/* One glass bar over the art, as on the owner's deck; short labels fit a phone. */}
         <Toolbar label="Deck actions" className={styles.actions}>
-          {signedIn ? <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Fork</Button>
-            : offerSignIn && <ButtonLink size={size} variant="primary" href={signInHref(href({ page: "shared", slug: deck.slug }))}>Sign in to fork</ButtonLink>}
+          {signedIn ? <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Copy to my decks</Button>
+            : offerSignIn && <ButtonLink size={size} variant="primary" href={signInHref(href({ page: "shared", slug: deck.slug }))}>Copy to my decks</ButtonLink>}
           {signedIn && <Button size={size} variant="ghost" onClick={() => setOpen("compare")}>Compare</Button>}
           <Button size={size} variant="ghost" onClick={() => setOpen("export")}>Export</Button>
           <Button size={size} variant="ghost" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>

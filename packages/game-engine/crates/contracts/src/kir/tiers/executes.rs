@@ -700,7 +700,7 @@ fn validate_target_bindings(
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
         )) || p.has_optional_targets()
-            || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if verb.batches_targets(1))
+            || !targeted.next().is_some_and(|node| node.batches_targets(1))
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
