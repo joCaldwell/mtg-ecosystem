@@ -5,6 +5,7 @@ mod actuals;
 mod added_phases;
 mod additional_triggers;
 mod antecedents;
+mod artifact_lands;
 mod attachments;
 mod attack_costs;
 mod card_movement;

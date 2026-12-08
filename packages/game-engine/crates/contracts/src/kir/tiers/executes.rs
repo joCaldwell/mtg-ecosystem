@@ -1856,8 +1856,12 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             .iter()
             .any(|k| !matches!(k, CardKind::Artifact | CardKind::Enchantment) || *k == c.kind)
         || c.additional_types.windows(2).any(|w| w[0] >= w[1])
+        // CR 205.2b, 305.9: an artifact land keeps Land as its primary kind.
         || (!c.additional_types.is_empty()
-            && !matches!(c.kind, CardKind::Creature | CardKind::Artifact))
+            && !matches!(
+                c.kind,
+                CardKind::Creature | CardKind::Artifact | CardKind::Land
+            ))
     {
         return cell("shell", "characteristics");
     }
@@ -1965,7 +1969,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 .filter(|s| basic_land_color(s).is_some())
                 .count();
             (typed == 0 || (typed == c.subtypes.len() && d.mana_abilities.is_empty()))
-                && c.additional_types.is_empty()
+                // CR 305.9: a land may also be exactly an artifact; it is
+                // still only played, never cast.
+                && matches!(c.additional_types.as_slice(), [] | [CardKind::Artifact])
                 && c.mana_cost.generic == Quantity::zero()
                 && c.mana_cost.colored.is_empty()
                 && c.power.is_none()
