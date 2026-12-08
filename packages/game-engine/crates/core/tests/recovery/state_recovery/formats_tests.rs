@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "e9096748ef3ba0f5bbe32fe33337f7dbe26ea644dfc5ae411f5de38b398fdf83",
+    "ce49952f598ac3b17d166932e0c3a16c4e901526c0a4bb26da0d15d289203e8c",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ab882effa8033432719b766c3b0c1fb9c36bd126c9bb79548ecca7bdbcb7ba6a",
+    "fbbf60d21627c7182e7c6e1ec41fbc7169a7fba6b5f3d532c88672b56254196e",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3301,6 +3301,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 "permission": {"static": Driver::object(&mid_resolution(), 0)}, "count": 1
             }], [], [], []]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
+            // CR 707.10: a copied ability's original controller.
+            sample["state"]["stack"][0]["copy_of"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(ConditionEvidence {
                     passed: true,

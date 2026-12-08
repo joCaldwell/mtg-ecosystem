@@ -622,54 +622,53 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         return Ok(None);
     }
     let operand = txn.stack_operand(frame, *what)?;
-    let (copied, announcement) =
-        if let Some(cast) = operand.event_cast {
-            let mut announcement = cast
-                .announcement
-                .clone()
-                .ok_or("missing frozen spell announcement")?;
-            if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
-                announcement.targets = freeze_target_tuple(live, txn.program_for(live)?)?;
-            } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
-                announcement.targets.clone_from(&update.after);
-            }
-            (
+    let (copied, announcement) = if let Some(cast) = operand.event_cast {
+        let mut announcement = cast
+            .announcement
+            .clone()
+            .ok_or("missing frozen spell announcement")?;
+        if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
+            announcement.targets = freeze_target_tuple(live, txn.program_for(live)?)?;
+        } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
+            announcement.targets.clone_from(&update.after);
+        }
+        (
+            Copied::Spell {
+                original: cast.spell.object,
+                face_down: cast.spell.face_down,
+                definition: txn.fact_definition(
+                    cast.spell.object,
+                    cast.spell.transforms,
+                    cast.spell.face_down,
+                )?,
+            },
+            announcement,
+        )
+    } else if let Some(live) =
+        txn.live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
+    {
+        let copied = match live.kind {
+            StackKind::Spell => {
+                let original = live.source_id()?;
                 Copied::Spell {
-                    original: cast.spell.object,
-                    face_down: cast.spell.face_down,
-                    definition: txn.fact_definition(
-                        cast.spell.object,
-                        cast.spell.transforms,
-                        cast.spell.face_down,
-                    )?,
-                },
-                announcement,
-            )
-        } else if let Some(live) =
-            txn.live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-        {
-            let copied = match live.kind {
-                StackKind::Spell => {
-                    let original = live.source_id()?;
-                    Copied::Spell {
-                        original,
-                        face_down: txn.is_face_down(original),
-                        definition: txn.stack_definition(live)?,
-                    }
+                    original,
+                    face_down: txn.is_face_down(original),
+                    definition: txn.stack_definition(live)?,
                 }
-                StackKind::Triggered { .. } => Copied::Ability {
-                    entry: live,
-                    program: txn.program_for(live)?,
-                    characteristics: txn.targeting_characteristics(live)?,
-                },
-                StackKind::Activated { .. } => {
-                    return Err("copy of an activated ability is not read".into());
-                }
-            };
-            (copied, txn.freeze_spell_announcement(live)?)
-        } else {
-            return Ok(None);
+            }
+            StackKind::Triggered { .. } => Copied::Ability {
+                entry: live,
+                program: txn.program_for(live)?,
+                characteristics: txn.targeting_characteristics(live)?,
+            },
+            StackKind::Activated { .. } => {
+                return Err("copy of an activated ability is not read".into());
+            }
         };
+        (copied, txn.freeze_spell_announcement(live)?)
+    } else {
+        return Ok(None);
+    };
     let copy = Copies {
         copied,
         announcement,

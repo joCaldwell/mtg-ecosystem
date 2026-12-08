@@ -3919,7 +3919,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Some(TargetDomain::Stack { classes, .. })
                         if !classes.contains(&crate::StackTargetClass::ActivatedAbility));
                 if !copiable {
-                    return unaudited("stack object copy requires a bound spell or triggered ability");
+                    return unaudited(
+                        "stack object copy requires a bound spell or triggered ability",
+                    );
                 }
                 self.audit_copy_count(count)
             }
