@@ -36,7 +36,7 @@ enum Commander {
     /// Seat 2's commander under the caster's control (CR 903.3d).
     Borrowed,
     /// The caster's Isamaru, not a commander.
-    NotCommander,
+    Ordinary,
 }
 
 /// What happens after the offer.
@@ -132,7 +132,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         ),
         (
             "Fierce Guardianship",
-            Commander::NotCommander,
+            Commander::Ordinary,
             (true, false),
             false,
             Then::Take,
@@ -210,7 +210,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         let card = seats.add(spell, 0, 0, hand);
         let isamaru = match commander {
             Commander::Absent => None,
-            Commander::Own | Commander::NotCommander => {
+            Commander::Own | Commander::Ordinary => {
                 Some(seats.add("Isamaru, Hound of Konda", 0, 0, Zone::Battlefield))
             }
             Commander::CommandZone => Some(seats.add(
@@ -242,7 +242,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         let bears = seats.land("Grizzly Bears", 1);
         let ring = seats.land("Sol Ring", 1);
         let mut fixture = seats.board.take().unwrap();
-        if !matches!(commander, Commander::Absent | Commander::NotCommander) {
+        if !matches!(commander, Commander::Absent | Commander::Ordinary) {
             fixture = fixture.commander(CardId(isamaru.unwrap()));
         }
         let mut g = Game::with_trace(
