@@ -395,7 +395,9 @@ enum Declared {
 #[test]
 fn a_combat_rule_reads_each_creature_as_it_is_declared() {
     use mtg_contracts::kir::CounterKind;
-    let rows: [(&[(&str, u8, Zone)], bool, Declared); 4] = [
+    // (cards, whether Kulrath's counters are placed, the read)
+    type Row = (&'static [(&'static str, u8, Zone)], bool, Declared);
+    let rows: [Row; 4] = [
         (
             &[
                 ("Moat", 1, B),
