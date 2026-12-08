@@ -298,8 +298,15 @@ fn validate_permanent_mana_costs(
     {
         return Err("invalid permanent mana source or tap eligibility".into());
     }
+    let quote = txn.mana_ability_quote(player, source, a)?;
     if let Some(cost) = a.costs.chosen()
-        && !txn.can_choose_cost(player, source, &a.costs, cost, a.costs.mana())?
+        && !txn.can_choose_cost(
+            player,
+            source,
+            &a.costs,
+            cost,
+            a.costs.mana().and(quote.as_ref()),
+        )?
     {
         return Err("no eligible object for mana cost".into());
     }
@@ -529,6 +536,7 @@ fn start_mana_ability(
     resume: Frame,
 ) -> Result<(), String> {
     let ability = txn.mana_ability_at(source, slot)?;
+    let cost_lock = txn.mana_ability_lock(input.player, source, &ability)?;
     let activation = ManaActivation {
         player: input.player,
         source,
@@ -548,6 +556,7 @@ fn start_mana_ability(
         ability,
         chosen_prefix: vec![],
         hybrid: vec![],
+        cost_lock,
         resume: txn.save_frame(resume),
         receipts: vec![],
         paid: None,
@@ -556,7 +565,7 @@ fn start_mana_ability(
     if !matches!(
         activation.stage,
         ManaStage::TapObject | ManaStage::CounterCount
-    ) && activation.payment_cost().is_none()
+    ) && activation.payment_cost()?.is_none()
     {
         pay_mana_ability(txn, activation, BTreeMap::new(), vec![], vec![], None)
     } else {
@@ -613,7 +622,7 @@ fn permanent_mana_request(
         )),
         ManaStage::Payment | ManaStage::Spend => txn.payment_decision(
             a.player,
-            a.payment_cost().ok_or("missing mana ability cost")?,
+            a.payment_cost()?.ok_or("missing mana ability cost")?,
             Some(a.source),
             a.stage == ManaStage::Payment,
             txn.activation_mana_use(a.source, None)?,
@@ -720,7 +729,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
                 undo_on_failure: undo_mana,
             },
         } if a.stage == ManaStage::Payment => {
-            let cost = a.payment_cost().ok_or("missing nested mana cost")?;
+            let cost = a.payment_cost()?.ok_or("missing nested mana cost")?;
             // CR 601.2g-h: a nested activation may have changed the other
             // costs (a life payment, the source's tap), so every cost is
             // rechecked before the spend decision; otherwise the outer
@@ -853,7 +862,7 @@ fn bound_mana_payment(
         return Err("unexpected subjects of chosen mana cost".into());
     }
     let mut mana = None;
-    if let Some(cost) = a.payment_cost() {
+    if let Some(cost) = a.payment_cost()? {
         txn.validate_spending(
             a.player,
             &cost,
