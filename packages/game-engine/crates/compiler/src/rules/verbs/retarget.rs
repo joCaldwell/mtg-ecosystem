@@ -29,7 +29,7 @@ fn lower(
     what: &ast::ObjectRef,
     mode: RetargetMode,
 ) -> Result<Instruction, Failure> {
-    if cx.context != Context::Spell || !matches!(who, ast::PlayerRef::You(_)) {
+    if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("retarget", "controller"));
     }
     let ast::ObjectRef::Target(target) = what else {
