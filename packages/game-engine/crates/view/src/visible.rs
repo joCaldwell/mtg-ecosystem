@@ -925,6 +925,14 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "mtg_contracts::PredefinedToken")]
     pub mana_template: Option<mtg_contracts::PredefinedToken>,
+    /// CR 707.2, 707.3: for a copy, the Oracle ID of the printed card whose
+    /// copiable values it has, fixed as the copy was made, so the table can
+    /// draw that card with the object's `faces` (CR 707.8a). Display only
+    /// (CR 203.1). Absent for a token made from a recipe, for a copy of a
+    /// face-down object and any later copy of that copy (CR 708.2), and for
+    /// an object whose identity this viewer is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_oracle_id: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]

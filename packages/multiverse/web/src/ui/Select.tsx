@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "./Button.tsx";
 import { Chevron } from "./Chevron.tsx";
 import { cx } from "./internal.ts";
@@ -11,6 +11,10 @@ export interface SelectOption {
   label: string;
   title?: string;
   disabled?: boolean;
+  /** A status mark before the label, in the list and on the trigger. */
+  marker?: ReactNode;
+  /** A few words after the label, such as why the option is disabled. */
+  detail?: string;
 }
 
 export interface SelectProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value" | "defaultValue" | "onChange" | "children"> {
@@ -163,7 +167,7 @@ export function Select({ options, value, onChange, placeholder, invalid = false,
           {[...options.map((option) => option.label), ...(placeholder ? [placeholder] : [])].map((label, index) => (
             <span key={index} className={styles.sizer} aria-hidden="true">{label}</span>
           ))}
-          <span className={styles.current}>{options[selected]?.label ?? placeholder}</span>
+          <span className={styles.current}>{options[selected]?.marker && <span className={styles.marker}>{options[selected].marker}</span>}{options[selected]?.label ?? placeholder}</span>
         </span>
         <Chevron />
       </Button>
@@ -193,7 +197,8 @@ export function Select({ options, value, onChange, placeholder, invalid = false,
                 }}
                 onClick={() => commit(index)}
               >
-                <span aria-hidden="true">{index === selected ? "✓" : "○"}</span>{option.label}
+                <span aria-hidden="true">{index === selected ? "✓" : "○"}</span>{option.marker}{option.label}
+                {option.detail && <span className={styles.detail}>{option.detail}</span>}
               </div>
             ))}
           </div>

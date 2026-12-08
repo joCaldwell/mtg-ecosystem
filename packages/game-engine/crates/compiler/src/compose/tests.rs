@@ -529,11 +529,16 @@ fn event_gates_read_designations_on_supported_events() {
     );
     let opponent_attacks_you = json!({"trigger":"player-attacks","who":{"player":"an-opponent"},
         "per":"declaration","whom":{"player":"you"}});
+    // CR 603.2, 603.10: Emberwilde Captain's "an opponent attacks you while
+    // you're the monarch" reads the monarch after the declaration.
+    let (pattern, condition) = read(gate(opponent_attacks_you, monarch)).unwrap();
+    assert!(matches!(pattern, EventPattern::AttackDeclaration { .. }));
     assert_eq!(
-        read(gate(opponent_attacks_you, monarch))
-            .unwrap_err()
-            .reason,
-        "trigger:event_gated:designation"
+        condition,
+        Some(kir::Cond::Designated {
+            players: kir::PlayerExpr::you(Context::Triggered),
+            designation: kir::PlayerDesignation::Monarch,
+        })
     );
     let dinosaur = json!({"condition":"control","who":{"player":"you"},
         "what":{"ref":"filter","filter":{"subtypes":["Dinosaur"]},

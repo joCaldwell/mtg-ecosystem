@@ -1077,10 +1077,14 @@ fn place_spell_copies(
     else {
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     };
-    let CopiableValues { definition, face } = txn.copiable_values(CopiableView::Spell {
+    let values = txn.copiable_values(CopiableView::Spell {
         original,
         face_down: original_face_down,
     })?;
+    let copied_oracle_id = txn.copied_oracle_id(&values)?;
+    let CopiableValues {
+        definition, face, ..
+    } = values;
     let definition = definition.clone();
     txn.check_token_capacity(count)?;
     txn.check_stack_capacity(count as usize)?;
@@ -1105,6 +1109,7 @@ fn place_spell_copies(
                     original,
                     stack_id: id,
                     original_face_down,
+                    copied_oracle_id: copied_oracle_id.clone(),
                 },
                 definition: tokens::token_copy_definition(&definition, card),
             },

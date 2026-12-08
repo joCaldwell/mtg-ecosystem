@@ -127,36 +127,14 @@ pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
 /// CR 603.2: a printed "while" is part of the trigger event. The ability
 /// triggers only if the condition holds as the event occurs; unlike an
 /// intervening "if" (CR 603.4) it is never checked again as the ability
-/// resolves. The rules core reads it once, as it checks the event
-/// (CR 603.10: the game state immediately after the event).
-///
-/// A source attack or block (CR 508.3a, 509.3a), or a paid tap for mana
-/// (CR 106.12a), can read the controller's permanent count or a designation
-/// at matching. The declaration or activation has paid its costs by then.
+/// resolves. The rules core reads it once, as it checks the event, with the
+/// reader and the state of an intervening "if"'s first read (CR 603.10: the
+/// game state immediately after the event). So a gate admits exactly what
+/// that first read admits on the same event, on any event that is read after
+/// it ([`EventPattern::supports_trigger_gate`]).
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
     require(pattern.supports_trigger_gate(), "trigger gate event")?;
-    check_cond(CondSite::Trigger { pattern }, cond)?;
-    fn controlled(set: &SetExpr) -> bool {
-        matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
-        if filter.0.iter().any(|atom| {
-            matches!(atom, Atom::ControlledBy { player } if player.is_you())
-        }))
-    }
-    fn at_match(cond: &Cond) -> bool {
-        match cond {
-            Cond::Not { condition } => at_match(condition),
-            Cond::Exists { set } => controlled(set),
-            Cond::Compare {
-                left: Amount::Count { set },
-                right: Amount::Fixed { .. },
-                ..
-            } => controlled(set),
-            // CR 725.3: designations are read at the committed event.
-            Cond::Designated { .. } => true,
-            _ => false,
-        }
-    }
-    require(at_match(cond), "trigger gate predicate")
+    check_cond(CondSite::Trigger { pattern }, cond)
 }
 
 fn unread(what: &str) -> KirError {
