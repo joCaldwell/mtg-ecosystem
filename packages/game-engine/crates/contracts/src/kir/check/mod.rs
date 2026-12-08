@@ -3913,11 +3913,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
         match verb {
             Verb::CopyStackObject { what, count, .. } => {
-                let spell = matches!(self.stack_operand_domain(what)?,
+                // CR 707.10: a spell or a triggered ability; copying an
+                // activated ability is not read yet.
+                let copiable = matches!(self.stack_operand_domain(what)?,
                     Some(TargetDomain::Stack { classes, .. })
-                        if classes.as_slice() == [crate::StackTargetClass::Spell]);
-                if !spell {
-                    return unaudited("spell copy requires a bound spell occurrence");
+                        if !classes.contains(&crate::StackTargetClass::ActivatedAbility));
+                if !copiable {
+                    return unaudited("stack object copy requires a bound spell or triggered ability");
                 }
                 self.audit_copy_count(count)
             }
