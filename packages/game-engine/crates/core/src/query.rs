@@ -92,6 +92,12 @@ pub trait ObjectFacts {
     /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
     /// None means this reader cannot see them.
     fn names(&self) -> Option<Vec<&str>>;
+    /// CR 202.3e: the mana value from the copiable values; None when
+    /// hidden. Each X is 0 here; a reader that sees a spell on the stack
+    /// counts its announced X.
+    fn mana_value(&self) -> Option<Quantity> {
+        self.copiable().map(|c| c.printed_mana_value())
+    }
 }
 
 pub(crate) fn counter_balance<'a>(
@@ -312,9 +318,9 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         Atom::Toughness { cmp, value } => known(object.derived(), |c| {
             c.has_type(CardKind::Creature) && compare(c.toughness.as_ref(), *cmp, value)
         }),
-        Atom::ManaValue { cmp, value } => known(object.copiable(), |c| {
-            compare(Some(&c.printed_mana_value()), *cmp, value)
-        }),
+        Atom::ManaValue { cmp, value } => object
+            .mana_value()
+            .map_or(Tri::Unknown, |v| compare(Some(&v), *cmp, value).into()),
         Atom::Counters {
             counter,
             cmp,

@@ -135,8 +135,8 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
     artifact.mana_abilities.clear();
     artifact.activated = vec![ActivatedAbility {
         keyword: None,
+        x_mana: 0,
         functioning_zone: FunctioningZone::Battlefield,
-        x_mana_cost: false,
         hybrid_mana: vec![],
         restriction: None,
         cost: ActivationCost(vec![

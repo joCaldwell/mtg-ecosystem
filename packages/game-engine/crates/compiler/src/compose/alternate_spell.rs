@@ -13,7 +13,7 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
         .as_ref()
         .filter(|program| {
             definition.modal_spell.is_none()
-                && !definition.x_mana_cost
+                && !definition.announces_x()
                 && definition.characteristics.hybrid_mana.is_empty()
                 && !program.has_optional_targets()
                 && program.variable_target_count().is_none()

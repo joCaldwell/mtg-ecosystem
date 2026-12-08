@@ -954,17 +954,18 @@ fn changed_sources_reject_instead_of_dropping_or_guessing() {
         row["faces"][0]["result"]["abilities"][1]["costs"][0] =
             json!({"cost":"mana","symbols":["1"]});
     })));
-    // CR 107.3, 107.4e-f: one leading X and two-color, monocolored hybrid
-    // or Phyrexian symbols are announced; several X, colorless Phyrexian
-    // and hybrid Phyrexian symbols have no runtime cost.
+    // CR 107.3, 107.3i, 107.4e-f: leading X symbols and two-color,
+    // monocolored hybrid or Phyrexian symbols are announced; an X after
+    // another symbol, colorless Phyrexian and hybrid Phyrexian symbols have
+    // no runtime cost.
     match compile(
         CURRENT,
         &changed(PIE, |row| {
-            row["source"]["mana_cost"] = json!("{X}{B/G}{B/P}")
+            row["source"]["mana_cost"] = json!("{X}{X}{B/G}{B/P}")
         }),
     ) {
         CompileResult::Lowered { definition, .. } => {
-            assert!(definition.x_mana_cost);
+            assert_eq!(definition.characteristics.mana_cost_x, 2);
             assert_eq!(definition.characteristics.mana_cost.colored, vec![]);
             assert_eq!(
                 definition.characteristics.hybrid_mana,
@@ -993,7 +994,7 @@ fn changed_sources_reject_instead_of_dropping_or_guessing() {
         }]
     );
     assert_eq!(definition.characteristics.printed_mana_value(), 2.into());
-    for cost in ["{X}{X}{B}", "{B}{X}", "{2/C}", "{3/B}", "{C/P}", "{B/G/P}"] {
+    for cost in ["{X}{B}{X}", "{B}{X}", "{2/C}", "{3/B}", "{C/P}", "{B/G/P}"] {
         assert!(
             rejected(&changed(PIE, |row| row["source"]["mana_cost"] = json!(cost))),
             "{cost}"

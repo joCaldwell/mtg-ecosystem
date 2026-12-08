@@ -17,6 +17,10 @@ macro_rules! record {
 const GADWICK: &str = record!("c7530ecd-e22f-41e7-a76b-de32809901c8");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+/// Mana cost {X}{X}: "This creature enters with X +1/+1 counters on it."
+const WALKING_BALLISTA: &str = record!("4b515bb0-f275-4400-8032-3173b799ab40");
+/// "{X}{X}{1}, {T}: Tap X target lands."
+const FLOODWATER_DAM: &str = record!("a3947473-0f57-4937-bb1c-f20969144415");
 /// A standard opening library, which search capture checks against setup.
 const LIBRARY: usize = 92;
 
@@ -264,4 +268,70 @@ fn a_reanimated_gadwick_draws_nothing() {
     assert_recoverable((&game).into());
     pass_until(&mut game, stack_empty);
     assert_eq!(draws(&game), 0);
+}
+
+/// CR 107.3i, 202.3e: each X in a cost is the one announced X. Walking
+/// Ballista for X = 2 costs four mana, has mana value 4 on the stack and 0
+/// on the battlefield, and enters with two counters (CR 107.3m). Floodwater
+/// Dam for X = 2 costs five mana and taps two lands.
+#[test]
+fn each_x_symbol_counts_the_announced_x() {
+    let mut game = game(catalog(&[WALKING_BALLISTA, FLOODWATER_DAM]), |board| {
+        let board = board.permanent_or_hand("Walking Ballista", 0, 0, true);
+        let board = lands(board, "Island", 4);
+        let board = board.permanent_or_hand("Floodwater Dam", 0, 0, false);
+        let board = lands(board, "Island", 5);
+        lands(board, "Forest", 2)
+    });
+    Driver::cast(&mut game, CardId(0));
+    choose_x(&mut game, 2);
+    let d = Driver::request(&mut game, u64::MAX);
+    assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
+    let spell = game.state.rules.stack.last().unwrap();
+    assert_eq!(spell.total_cost.generic, 4.into());
+    let QueryResult::Complete(QueryValue::Observation(view)) =
+        game.observe(PlayerId(1), Budget::unlimited())
+    else {
+        panic!("observation unavailable");
+    };
+    assert_eq!(view.view.stack[0].mana_value, Some(4.into()));
+    Driver::pay(&mut game, &[1, 2, 3, 4]);
+    pass_until(&mut game, stack_empty);
+    let ballista = game.current(Driver::object(&game, 0)).unwrap();
+    assert_eq!(ballista.plus_one_counters, 2.into());
+    assert_eq!(
+        game.definition(ballista.id.card)
+            .unwrap()
+            .characteristics
+            .printed_mana_value(),
+        0.into()
+    );
+
+    let dam = Driver::object(&game, 5);
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object: dam,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    choose_x(&mut game, 2);
+    let d = Driver::request(&mut game, u64::MAX);
+    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+    let forests = [Driver::object(&game, 11), Driver::object(&game, 12)];
+    let picks = forests
+        .iter()
+        .map(|object| d.index(&Candidate::Object { object: *object }).unwrap())
+        .collect();
+    game.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
+        .unwrap();
+    let d = Driver::request(&mut game, u64::MAX);
+    assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
+    assert_eq!(
+        game.state.rules.stack.last().unwrap().total_cost.generic,
+        5.into()
+    );
+    Driver::pay(&mut game, &[6, 7, 8, 9, 10]);
+    pass_until(&mut game, stack_empty);
+    assert!(forests.iter().all(|f| game.current(*f).unwrap().tapped));
 }
