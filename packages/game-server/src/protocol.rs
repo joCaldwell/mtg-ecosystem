@@ -6,7 +6,8 @@ use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_COMMAND_BYTES: usize = 65_536;
-pub const MAX_RESUME_BYTES: usize = 131_072;
+/// A resume carries one full view (`store::MAX_VIEW_BYTES`) plus metadata.
+pub const MAX_RESUME_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_BOOTSTRAP_BYTES: usize = 4096;
 pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 4096;
 pub const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
