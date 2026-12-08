@@ -24,6 +24,9 @@ const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SUPER_SHREDDER: &str = record!("b7ee76bf-d15a-489e-8f05-414788f8f649");
 const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
+/// "{2}, {T}: Untap target creature you control. It phases out until The
+/// Moment leaves the battlefield."
+const THE_MOMENT: &str = record!("8a5259cc-224d-4748-b764-63ad0e4e02f1");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -612,5 +615,36 @@ fn a_phased_out_permanent_with_a_departed_default_controller_is_exiled() {
     Driver::request(&mut g, u64::MAX);
     assert_eq!(g.zone(object(&g, 0)), Some(Zone::Exile));
     assert_eq!(counters(&g, 1), 0.into());
+    g.validate_state().unwrap();
+}
+
+/// CR 610.4: "phases out until ..." is refused by name, not lowered as a
+/// plain phase-out.
+#[test]
+fn a_phase_out_duration_is_refused() {
+    let result = mtg_witness::compile_pinned(THE_MOMENT);
+    assert!(
+        matches!(&result, mtg_compiler::CompileResult::Unsupported { reason, .. }
+            if reason == "account:vocabulary:duration=until-leaves-battlefield"),
+        "{result:?}"
+    );
+}
+
+/// CR 702.26: only a resolving instruction (or a test board) phases
+/// permanents out, and a member must be present when the event applies.
+#[test]
+fn a_phase_out_outside_an_instruction_or_of_an_absent_member_is_refused() {
+    let mut g = game(&[("Grizzly Bears", 0, 0, false)]);
+    let bears = object(&g, 0);
+    let event = || EventGroup::Simultaneous {
+        occurrences: vec![ProposedEvent::PhaseOut {
+            objects: vec![bears],
+        }],
+    };
+    assert!(g.commit_batch(BatchCause::Cleanup, event()).is_err());
+    assert_eq!(status(&g, 0), None);
+    g.phase_out_permanents(&[bears]).unwrap();
+    assert!(g.phase_out_permanents(&[bears]).is_err());
+    assert_eq!(phase_out_batches(&g), 1);
     g.validate_state().unwrap();
 }

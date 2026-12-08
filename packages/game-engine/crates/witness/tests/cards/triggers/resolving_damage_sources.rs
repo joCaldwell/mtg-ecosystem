@@ -1,6 +1,7 @@
 //! CR 113.7a, 603.10, 608.2h: a resolving ability can deal damage after
 //! its source leaves. A trigger that filters the dealer reads its last
 //! battlefield appearance, including the controller of that appearance.
+//! A source that phased out is read as it phased out (CR 702.26b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{Change, CounterKind, StaticEffect};
@@ -12,6 +13,7 @@ const PSIONIC: &str = record!("ea79d4ee-c7b5-4687-9e33-22f98e46e8ec");
 const AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 const UNSUMMON: &str = record!("837182db-1bf3-4a2c-bd01-1af9d9873561");
 const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
+const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 
 const YOU: PlayerId = PlayerId(0);
 const THIEF: PlayerId = PlayerId(1);
@@ -20,7 +22,14 @@ const VICTIM: PlayerId = PlayerId(2);
 fn game(observer: &str, record: &str) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for definition in compiled(
-        &[record, PSIONIC, AUTOMATON, UNSUMMON, BLIND_WITH_ANGER],
+        &[
+            record,
+            PSIONIC,
+            AUTOMATON,
+            UNSUMMON,
+            BLIND_WITH_ANGER,
+            REALITY_RIPPLE,
+        ],
         false,
     ) {
         if let Some(existing) = catalog.definition_by_oracle_id(&definition.oracle_id) {
@@ -46,6 +55,8 @@ fn game(observer: &str, record: &str) -> Game {
             .permanent_or_hand("Mountain", 1, 1, false)
             .permanent_or_hand("Mountain", 1, 1, false)
             .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Reality Ripple", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
             .libraries("Forest", 6)
             .prepare(),
         TraceMode::Detailed,
@@ -121,6 +132,24 @@ fn bounce(g: &mut Game, object: ObjectId) {
         g.zone(Driver::object(g, object.card.0)),
         Some(Zone::Hand { owner: YOU }),
     );
+}
+
+/// CR 702.26b, d: Reality Ripple phases the Hero out; it stays on the
+/// battlefield, treated as though it doesn't exist.
+fn phase_out(g: &mut Game, object: ObjectId) {
+    assert_eq!(Driver::request(g, u64::MAX).player, YOU);
+    Driver::cast(g, CardId(10));
+    Driver::pick_object(g, object);
+    Driver::pay(g, &[4, 11]);
+    resolve_top(g);
+    assert!(g.current(object).unwrap().phased_out.is_some());
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Leave {
+    Stays,
+    Bounced,
+    PhasedOut,
 }
 
 fn counters(g: &Game, thing: ObjectId) -> Quantity {
@@ -207,7 +236,7 @@ fn assert_turns_through_next_main(g: &mut Game, thing: ObjectId, expected: Quant
     panic!("did not reach the next round: {turns:?}");
 }
 
-fn play(depart: bool, stolen: bool) {
+fn play(leave: Leave, stolen: bool) {
     let mut g = game("The Thing, Ben Grimm", THING);
     let thing = Driver::object(&g, 0);
     let hero = Driver::object(&g, 1);
@@ -218,8 +247,10 @@ fn play(depart: bool, stolen: bool) {
     } else {
         YOU
     };
-    if depart {
-        bounce(&mut g, hero);
+    match leave {
+        Leave::Stays => {}
+        Leave::Bounced => bounce(&mut g, hero),
+        Leave::PhasedOut => phase_out(&mut g, hero),
     }
     assert_eq!(g.state.rules.stack.len(), 1);
     assert_eq!(g.top().unwrap().id, activation);
@@ -259,7 +290,7 @@ fn play(depart: bool, stolen: bool) {
         assert_eq!(appearance.object, hero);
         assert_eq!(appearance.zone, Zone::Battlefield);
         assert_eq!(appearance.controller, last_controller);
-        if depart {
+        if leave != Leave::Stays {
             assert_recoverable((&g).into());
             let snapshot = g.snapshot().unwrap();
             reject_forged_appearance(&g, &snapshot);
@@ -284,17 +315,22 @@ fn play(depart: bool, stolen: bool) {
 
 #[test]
 fn resolving_damage_from_a_departed_hero_triggers_the_thing() {
-    play(true, false);
+    play(Leave::Bounced, false);
 }
 
 #[test]
 fn resolving_damage_reads_the_heros_last_controller() {
-    play(true, true);
+    play(Leave::Bounced, true);
 }
 
 #[test]
 fn resolving_damage_from_a_present_hero_triggers_the_thing() {
-    play(false, false);
+    play(Leave::Stays, false);
+}
+
+#[test]
+fn resolving_damage_from_a_phased_out_hero_triggers_the_thing() {
+    play(Leave::PhasedOut, false);
 }
 
 #[test]

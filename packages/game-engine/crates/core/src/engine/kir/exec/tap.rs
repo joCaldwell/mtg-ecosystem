@@ -61,6 +61,12 @@ impl RulesTxn {
 /// as one event; a member that left, phased out already or is a stale
 /// incarnation is dropped here, and the event's apply refuses any such
 /// member.
+///
+/// No admitted wording damages and phases out the same object in one
+/// effect. Admitting one re-checks the readers that assume it can't:
+/// `Frozen::phased_out` (triggers.rs), the damage-match recipient in
+/// triggers/witness.rs, the source appearance in resolution_triggers.rs,
+/// and the battlefield deathtouch assertion in combat.rs.
 fn kernel_phase_out(
     txn: &mut RulesTxn,
     frame: Resolving,

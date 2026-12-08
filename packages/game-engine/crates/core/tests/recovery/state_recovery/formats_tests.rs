@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "f0386825950f3a4c2f1edc23839b2a6bf80f9cb1e4ebe9418e81ef6ad093fd56",
+    "c05b1896f392d1519fd35a11466f3206c6c1d81fc14c10d956568ac87eee175a",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "504f2e39611cd8f6df4927f84c8d8cdcd5401f45729e495acb42dbbb2731c87a",
+    "253131883281d806334029c0ef95acda32eb9d51f396c7850b8a6da11574ae6a",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1972,6 +1972,27 @@ fn loyalty_activation() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
+/// CR 702.26b, g, k: a committed phase-out batch, and a member that phased
+/// out with a host that has since left, which names no host.
+fn phase_out_shapes() -> [String; 2] {
+    let mut game = Game::with_trace(
+        Board::new(FixtureCatalog::Witness.get().clone(), "formats-phase-out")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .libraries("Forest", 3)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    let bears = Driver::object(&game, 0);
+    game.phase_out_permanents(&[bears]).unwrap();
+    let raw = game.snapshot().unwrap();
+    let mut sample: Value = serde_json::from_str(&raw).unwrap();
+    assert!(raw.contains("\"phase_out\""));
+    sample["state"]["objects"]["0"]["phased_out"] =
+        serde_json::to_value(PhaseReturn::Stranded).unwrap();
+    [raw, serde_json::to_string(&sample).unwrap()]
+}
+
 /// The kernel can suspend during APNAP choice collection, while asking for a
 /// value, or with a chosen value or revealed objects bound in the child. Check these private frame shapes through the real decoder.
 fn kernel_choice_shapes() -> impl Iterator<Item = String> {
@@ -3290,6 +3311,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             token_identity_shapes(),
             spell_capture_shape(),
         ])
+        .chain(phase_out_shapes())
         .collect::<Vec<_>>();
     for raw in &samples {
         let value: Value = serde_json::from_str(raw).unwrap();
