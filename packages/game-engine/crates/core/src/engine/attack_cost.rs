@@ -262,7 +262,9 @@ fn add_attack_cost(
     defender: PlayerId,
     planeswalker: bool,
 ) -> Result<(), String> {
-    for (source, rule) in txn.static_declaration_rules()? {
+    for (source, rule) in
+        txn.static_declaration_rules(|r| matches!(r, StaticRule::AttackCost { .. }))?
+    {
         let StaticRule::AttackCost {
             affects,
             defender: who,

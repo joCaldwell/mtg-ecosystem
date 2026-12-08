@@ -1570,7 +1570,7 @@ fn play_permissions(
             if source.controller == player
                 && let StaticEffect::Rule { rule, condition } = effect
                 && let Some(permission) = RulesTxn::static_play_permission(&source.id, rule)
-                && txn.condition_holds(source, condition.as_ref())?
+                && txn.rule_holds(source, condition.as_ref())?
             {
                 add(permission);
             }

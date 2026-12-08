@@ -97,6 +97,14 @@ pub(super) enum CondCtx<'a> {
         player: PlayerId,
         source: Option<ObjectId>,
     },
+    /// CR 604.1, 611.3a: a static rule's condition, read on the current,
+    /// fully layered game as the rule applies, with the static's controller
+    /// as "you". `source` is the permanent of a battlefield static; a
+    /// spell's own or a graveyard static reads none.
+    Rule {
+        controller: PlayerId,
+        source: Option<ObjectId>,
+    },
     /// CR 614.12: read against the battlefield before `entrant` enters,
     /// with its controller as "you".
     Entry {
@@ -141,6 +149,7 @@ impl CondCtx<'_> {
             Self::Trigger(read) => read.controller,
             Self::Resolution { .. } => txn.entry(txn.kernel_root()?.stack_id)?.controller,
             Self::Activation { player, .. } => *player,
+            Self::Rule { controller, .. } => *controller,
             Self::Entry { entrant } => entrant.controller,
             Self::Effect { controller, .. } => *controller,
         })
@@ -649,7 +658,7 @@ impl Walk<'_, '_, '_> {
                     .is_some_and(|holder| txn.static_player(players, source.controller, holder)),
             ),
             (
-                CondCtx::Trigger(_) | CondCtx::Resolution { .. },
+                CondCtx::Trigger(_) | CondCtx::Resolution { .. } | CondCtx::Rule { .. },
                 Cond::Designated {
                     designation,
                     players,
@@ -719,6 +728,10 @@ impl Walk<'_, '_, '_> {
                 CondCtx::Activation {
                     player,
                     source: Some(source),
+                }
+                | CondCtx::Rule {
+                    controller: player,
+                    source: Some(source),
                 },
                 Cond::Satisfies {
                     object: Ref::Source,
@@ -785,7 +798,9 @@ impl Walk<'_, '_, '_> {
             CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
             CondCtx::Resolution { task } => self.txn.control_amount(task, amount).map(Some),
             CondCtx::Entry { entrant } => self.txn.entry_amount(entrant, amount).map(Some),
-            CondCtx::Trigger(_) | CondCtx::Activation { .. } => self.current_amount(amount),
+            CondCtx::Trigger(_) | CondCtx::Activation { .. } | CondCtx::Rule { .. } => {
+                self.current_amount(amount)
+            }
             CondCtx::Effect { .. } => Err("condition amount has no reader at this site".into()),
         }
     }
@@ -889,6 +904,14 @@ impl Walk<'_, '_, '_> {
                 },
                 Ref::Target { .. },
             ) => Ok(*one),
+            // CR 301.5a, 303.4b: a battlefield static's own permanent.
+            (
+                CondCtx::Rule {
+                    source: Some(source),
+                    ..
+                },
+                Ref::Source,
+            ) => Ok(*source),
             _ => Err("attachment host has no reader at this site".into()),
         }
     }
@@ -896,7 +919,7 @@ impl Walk<'_, '_, '_> {
     fn source(&self) -> Option<ObjectId> {
         match self.ctx {
             CondCtx::Trigger(read) => Some(read.source),
-            CondCtx::Activation { source, .. } => *source,
+            CondCtx::Activation { source, .. } | CondCtx::Rule { source, .. } => *source,
             CondCtx::Effect { source, .. } => Some(*source),
             _ => None,
         }
@@ -981,6 +1004,24 @@ impl Walk<'_, '_, '_> {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
             } => self.graveyard(of, filter)?.len(),
+            // CR 404.2: the cards in every graveyard.
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyards,
+                filter,
+            } => {
+                let you = self.ctx.you(txn)?;
+                txn.state
+                    .rules
+                    .objects
+                    .values()
+                    .filter(|o| {
+                        let facts = txn.object_facts(o);
+                        matches!(o.zone, Zone::Graveyard { .. })
+                            && !facts.is_token()
+                            && query::matches_pred(&facts, you, filter) == Tri::Yes
+                    })
+                    .count()
+            }
             // CR 402.3: the number of cards in a hand is public. CR 108.2:
             // a token isn't a card.
             SetExpr::Matching {
@@ -1038,6 +1079,22 @@ impl Walk<'_, '_, '_> {
                     && facts.zone == Zone::Battlefield
                     && facts.phased_out.is_none())
                 .then(|| facts.counter_balance(counter.as_ref())));
+            }
+            // CR 122.1: counters of one kind on a battlefield static's own
+            // permanent, as it is now.
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(counter),
+            } if let CondCtx::Rule {
+                source: Some(source),
+                ..
+            } = self.ctx =>
+            {
+                txn.current(*source)?.counter_count(counter)
+            }
+            // CR 700.5: a player's devotion.
+            Amount::Devotion { player, colors } if matches!(self.ctx, CondCtx::Rule { .. }) => {
+                txn.devotion(self.one_player(player)?, colors)?
             }
             // CR 208.1, 208.3: total power of the matching creatures. Admission
             // requires a filter that admits only creatures (`kir/condition.rs`),
@@ -1140,7 +1197,12 @@ impl Walk<'_, '_, '_> {
     /// The activation measures (CR 602.5).
     fn measured(&self, measure: &Measure) -> Result<Option<Quantity>, String> {
         let txn = self.txn;
-        let CondCtx::Activation { player, source } = self.ctx else {
+        let (CondCtx::Activation { player, source }
+        | CondCtx::Rule {
+            controller: player,
+            source,
+        }) = self.ctx
+        else {
             return Err("measure has no reader at this site".into());
         };
         let player = *player;
