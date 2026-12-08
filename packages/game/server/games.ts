@@ -119,7 +119,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function pause(native: NativeGameAdapter, record: GameRecord, reason: GamePause | "completed") {
     // Persist intent before stop. Recovery keeps trying stop if its acknowledgment
     // was lost. A supervision fault has no invented rules outcome.
-    if (reason !== "completed") { record.state = reason === "human_timeout" || reason === "lifetime_exceeded" ? "interrupted" : "paused"; record.pause = reason; }
+    // An ended game only stops its seats: its state and cause stay as they are.
+    if (reason !== "completed" && record.state !== "completed" && record.state !== "interrupted") {
+      record.state = reason === "human_timeout" || reason === "lifetime_exceeded" || reason === "owner_ended" ? "interrupted" : "paused"; record.pause = reason;
+    }
     await save(record);
     await call(signal => native.stop(structuredClone(record), reason, signal), timeout, { game_id: record.id, stage: "stop", phase: "operation" });
     record.consumers_stopped = true;
@@ -321,18 +324,73 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     }
     return { paused };
   }
+  /** Runs `work` in this game's supervision slot, after any work already
+   * there, so a sweep cannot reconcile a stale snapshot over it. Its error
+   * reaches only this caller. */
+  async function exclusive<T>(id: string, snapshot: GameRecord, work: () => Promise<T>): Promise<T> {
+    const existing = inflight.get(id);
+    let outcome: { value: T } | { error: unknown } | undefined;
+    const task = (async () => {
+      await existing?.catch(() => {});
+      try { outcome = { value: await work() }; } catch (error) { outcome = { error }; }
+      return snapshot;
+    })().finally(() => { if (inflight.get(id) === task) inflight.delete(id); });
+    inflight.set(id, task);
+    await task;
+    if (!outcome || "error" in outcome) throw outcome?.error;
+    return outcome.value;
+  }
+  /** The owner ends a starting, live or paused game: it is interrupted with no
+   * result and its seats stop. An away server stops it when it reconnects. */
+  async function endGame(actor: Actor, id: string): Promise<GameRecord> {
+    return exclusive(id, await sql(() => read(actor, id)), async () => {
+      const record = await sql(() => transaction(() => {
+        const current = read(actor, id);
+        if (ended(current)) throw new ServiceError("This game has already ended", 409);
+        current.state = "interrupted"; current.pause = "owner_ended"; current.outcome = null; current.absent_since = null;
+        writeRecord(current);
+        return current;
+      }));
+      const native = adapterFor(record);
+      if (!record.consumers_stopped) {
+        // A failed or deferred stop stays owned; supervision retries it.
+        owned.set(record.id, record);
+        if (native) try { await pause(native, record, "owner_ended"); } catch { /* retried */ }
+      }
+      return record;
+    });
+  }
+  /** The owner removes an ended game. Its host stops anything left and deletes
+   * the game's stored data, at once or when it next connects. */
+  async function removeGame(actor: Actor, id: string): Promise<{ removed: true }> {
+    return exclusive(id, await sql(() => read(actor, id)), async () => {
+      await sql(() => transaction(() => {
+        const current = read(actor, id);
+        if (!ended(current)) throw new ServiceError("End this game before removing it", 409);
+        // Removal never orphans running seats: the delete job may wait for an
+        // approved build, so only a stopped game (or one whose server is gone) goes.
+        if (!current.consumers_stopped && !(current.server && !ports.servers.exists(current.server))) throw new ServiceError("This game is still stopping. Try again in a moment.", 409);
+        const target: GameStopTarget = { id: current.id, identity: current.identity, ...(current.server ? { server: current.server } : {}) };
+        // The delete trigger already queues this exact target when a stop is unacknowledged.
+        db.prepare("DELETE FROM game_launches WHERE id=? AND user_id=?").run(id, actor.user_id);
+        db.prepare("INSERT INTO game_stop_jobs(id,target_json) VALUES(?,?) ON CONFLICT(id) DO NOTHING").run(id, JSON.stringify(target));
+      }));
+      owned.delete(id);
+      return { removed: true as const };
+    });
+  }
   /** A removed server's games end now, paused ones included, with no result. */
   async function serverRemoved(server: string): Promise<void> {
     const games = await sql(() => (db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[])
       .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server === server && !ended(game)));
     await Promise.allSettled(games.map(async game => { await inflight.get(game.id)?.catch(() => {}); await run(game); }));
   }
-  /** The owner's servers with their status and the games that have not ended. */
+  /** The owner's servers with their status and games, ended ones until removed. */
   async function servers(actor: Actor): Promise<GameServersView> {
     const { records, games } = await sql(() => {
       authorize(actor);
       const games = (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC").all(actor.user_id) as { record_json: string }[])
-        .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server && !ended(game));
+        .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server);
       return { records: ports.servers.list(actor), games };
     });
     return {
@@ -356,8 +414,12 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         const native = adapterFor(target);
         // A removed server (account deletion removes them all) was refused by
         // the site and stopped its own games; an away one is retried later.
+        // The record is gone, so the host also deletes the game's stored data.
         const gone = !!target.server && !native && !await sql(() => ports.servers.exists(target.server!));
         if (!gone && !native?.lifecycle_qualified) continue;
+        // Only a build this site approves deletes the game's data on this stop;
+        // an older one would stop it, keep the data and lose the job.
+        if (!gone && target.server && !options.servers?.browser_session_qualified(target.server)) continue;
         if (!gone) await call(signal => native!.stop(target, "owner_deleted", signal), timeout, { game_id: target.id, stage: "stop", phase: "owner_deleted" });
         await sql(() => db.prepare("DELETE FROM game_stop_jobs WHERE id=? AND target_json=?").run(job.id, job.target_json));
         owned.delete(job.id);
@@ -384,7 +446,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     await drainStopJobs();
   }
   return {
-    admission, launch, resume, servers, pauseServer, restartServer, serverRemoved,
+    admission, launch, resume, servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
