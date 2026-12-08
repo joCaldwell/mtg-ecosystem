@@ -116,10 +116,14 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(log).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator(`[id="${await log.getAttribute('aria-controls')}"]`);
   await expect(panel).toHaveAttribute('aria-label', 'Log');
-  // Past turns fold to a row each; the newest is open.
-  for (const label of ['Opening', 'Turn 1', 'Turn 2', 'Turn 3', 'Turn 4']) await expect(panel.getByRole('button', { name: new RegExp(`^${label}`) })).toHaveAttribute('aria-expanded', 'false');
-  const newest = panel.getByRole('button', { name: /^Turn 5/ });
-  await expect(newest).toHaveAttribute('aria-expanded', 'true');
+  // Turns group into rounds around the table, each player's turn a row in
+  // its round; past rounds fold to a row each, the newest round and turn open.
+  const button = (label: string) => panel.getByRole('button', { name: new RegExp(`^${label}`) });
+  const round = (n: number) => panel.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp(`^Round ${n}`) }) }).first();
+  const turnIn = (n: number, label: string) => round(n).getByRole('button', { name: new RegExp(`^${label}`) });
+  for (const label of ['Opening', 'Round 1', 'Round 2']) await expect(button(label)).toHaveAttribute('aria-expanded', 'false');
+  await expect(button('Round 3')).toHaveAttribute('aria-expanded', 'true');
+  await expect(turnIn(3, 'You')).toHaveAttribute('aria-expanded', 'true');
   await expect(panel).toContainText('Drew Plains');
   await expect(panel).toContainText('Played Plains');
   await expect(panel.getByRole('button', { name: /^Opening/ })).toContainText('Kept 7');
@@ -127,7 +131,10 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel.getByLabel('Game totals')).toContainText(/4\s*drawn.*3\s*lands.*3\s*spells/);
   const shoot = async (name: string) => { if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
   // Every turn open, as a busy game reads.
-  for (const label of ['Opening', 'Turn 1', 'Turn 2', 'Turn 3', 'Turn 4']) await panel.getByRole('button', { name: new RegExp(`^${label}`) }).click();
+  for (const label of ['Opening', 'Round 1', 'Round 2']) await button(label).click();
+  await expect(turnIn(1, 'Seat 2')).toHaveAttribute('aria-expanded', 'true');
+  await expect(turnIn(2, 'Seat 3')).toHaveAttribute('aria-expanded', 'true');
+  for (const n of [1, 2]) await turnIn(n, 'You').click();
   await expect(panel).toContainText('Cast Isamaru, Hound of Konda from the command zone');
   await expect(panel).toContainText('Resolved Isamaru, Hound of Konda');
   await expect(panel).toContainText('Mulliganed');
@@ -139,8 +146,8 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(panel).toContainText('Rolled a d20: 14');
   await shoot('live-log-open');
   // A folded turn keeps its row: label and what it played.
-  for (const label of ['Opening', 'Turn 1', 'Turn 2', 'Turn 4']) await panel.getByRole('button', { name: new RegExp(`^${label}`) }).click();
-  const third = panel.getByRole('button', { name: /^Turn 3/ });
+  for (const label of ['Opening', 'Round 1', 'Round 3']) await button(label).click();
+  const third = button('Round 2');
   await third.click();
   await expect(third).toHaveAttribute('aria-expanded', 'false');
   await shoot('live-log-folded');
