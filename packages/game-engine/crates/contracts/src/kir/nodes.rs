@@ -788,6 +788,23 @@ impl Node {
         }
     }
 
+    /// CR 115.3, 608.2b: the node acts once on every announced slot,
+    /// `0..count`, as one set. A value chosen once for the whole set (CR
+    /// 608.2d: "the color of your choice") may lead a uniform continuous
+    /// effect over it.
+    pub fn batches_targets(&self, count: usize) -> bool {
+        match self {
+            Self::Do(verb) => verb.batches_targets(count),
+            Self::Choose {
+                domain: ChoiceDomain::Value { .. },
+                body,
+                ..
+            } => matches!(&**body, Self::Do(verb)
+                if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
+            _ => false,
+        }
+    }
+
     /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
     /// counters on that target alone, with an amount that does not read it.
     /// Without that target those parts have no recipient and the other

@@ -290,23 +290,36 @@ fn project_effect<
                 Ok((announced, object))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        // CR 115.1d, 608.2b: the direct executor visits announced slots in
-        // order and drops illegal targets in place. An unordered capture has
-        // no such order. Its historical handle keeps each member in place
-        // for this seat even after its current incarnation leaves.
+        // CR 115.1d, 608.2b: the direct executor visits announced members
+        // in order and drops illegal targets in place, whether from several
+        // slots or a variable occurrence's one. An unordered capture has no
+        // such order. Its historical handle keeps each member in place for
+        // this seat even after its current incarnation leaves.
+        let announced_set = |node: &Node| {
+            let node = match node {
+                Node::Choose {
+                    domain: mtg_contracts::kir::ChoiceDomain::Value { .. },
+                    body,
+                    ..
+                } => &**body,
+                node => node,
+            };
+            matches!(
+                node,
+                Node::Do(Verb::Continuous {
+                    what: SetExpr::Targets { .. },
+                    ..
+                })
+            )
+        };
         let in_slot_order = matches!(&e.kind, ResolvedEffectKind::Continuous { .. })
             && e.origin.path.is_empty()
             && members.len() > 1
             && txn.origin_programs(&e.origin)?.iter().any(|program| {
                 matches!(
                     program.instructions.get(e.origin.cursor as usize),
-                    Some(Instruction::Kernel {
-                        source_block,
-                        node: Node::Do(Verb::Continuous {
-                            what: SetExpr::Targets { slots },
-                            ..
-                        }),
-                    }) if *source_block == e.origin.source_block && slots.len() > 1
+                    Some(Instruction::Kernel { source_block, node })
+                        if *source_block == e.origin.source_block && announced_set(node)
                 )
             });
         if !in_slot_order {

@@ -24,6 +24,8 @@ const SPHERE_OF_RESISTANCE: &str = r7!("09c96077-3804-4f12-a613-5bebc5e0413f");
 const HINATA_DAWN_CROWNED: &str = r7!("aee473c7-c659-421c-96b5-05f57ca2ed97");
 const AGONY_WARP: &str = r7!("377c217b-ddad-4e1a-9122-f347113d3dfa");
 const SHATTERING_BLOW: &str = r7!("dc9374df-134d-4d32-842e-991e2bfb2dc1");
+const SWAY_OF_ILLUSION: &str = r7!("9a7e2298-8855-43a7-8cb1-4b31e4058c3f");
+const PHALANX_FORMATION: &str = r7!("799e7bb4-b03c-4568-b321-7810868bdcd7");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -392,6 +394,113 @@ fn simulator_casts_a_hybrid_spell_whose_bound_it_cannot_pay() {
     assert_eq!(entry.paid, Some(mana(0, &[Color::R])));
     settle(&mut g);
     assert_eq!(zone(&g, 3), Some(Zone::Exile));
+}
+
+/// One lasting change over a variable target set (CR 608.2b, 611.2c): Sway
+/// of Illusion ({1}{U}, "Any number of target creatures become the color of
+/// your choice until end of turn. Draw a card.") and Phalanx Formation
+/// ({2}{W}, strive {1}{W}, "... each gain double strike until end of
+/// turn"). The colour is named once for the set (CR 608.2d). Zero targets
+/// resolve (CR 601.2c); a member Unsummoned in response is skipped and its
+/// new object is unchanged (CR 400.7); with every target gone the spell does
+/// not resolve and draws nothing. The untargeted Bears never change.
+/// Recovery replays the live effect over its members.
+#[test]
+fn a_variable_target_set_changes_every_legal_member() {
+    let p = PlayerId;
+    // Spell, its five lands, then Bears (0), Elves (1), Crow (2), Bears (3),
+    // and seat 1's Unsummon with an Island.
+    // Spell, land, targets, Unsummoned, changed, a card is drawn.
+    type Row<'a> = (&'a str, &'a str, &'a [u32], Option<u32>, &'a [u32], bool);
+    let rows: [Row; 4] = [
+        ("Sway of Illusion", "Island", &[], None, &[], true),
+        (
+            "Sway of Illusion",
+            "Island",
+            &[6, 7, 8],
+            Some(7),
+            &[6, 8],
+            true,
+        ),
+        ("Sway of Illusion", "Island", &[7], Some(7), &[], false),
+        ("Phalanx Formation", "Plains", &[6, 8], None, &[6, 8], false),
+    ];
+    for (spell, land, chosen, unsummoned, changed, drew) in rows {
+        let mut b = board_of(vec![lowered(SWAY_OF_ILLUSION), lowered(PHALANX_FORMATION)])
+            .permanent_or_hand(spell, 0, 0, true);
+        for _ in 1..=5 {
+            b = b.permanent_or_hand(land, 0, 0, false);
+        }
+        let mut g = Game::with_trace(
+            b.permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Llanowar Elves", 1, 1, false)
+                .permanent_or_hand("Storm Crow", 2, 2, false)
+                .permanent_or_hand("Grizzly Bears", 3, 3, false)
+                .permanent_or_hand("Unsummon", 1, 1, true)
+                .permanent_or_hand("Island", 1, 1, false)
+                .libraries("Island", 2)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        expect(&mut g, 0, Reason::Priority);
+        Driver::cast(&mut g, CardId(0));
+        targets(&mut g, &[chosen]);
+        Driver::request(&mut g, u64::MAX);
+        let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
+        let lands = cost.generic.to_u32().unwrap() + cost.colored.len() as u32;
+        Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
+        if let Some(id) = unsummoned {
+            expect(&mut g, 0, Reason::Priority);
+            Driver::pass(&mut g);
+            expect(&mut g, 1, Reason::Priority);
+            Driver::cast(&mut g, CardId(10));
+            let object = Driver::object(&g, id);
+            Driver::pick_object(&mut g, object);
+            Driver::pay(&mut g, &[11]);
+        }
+        let named = Color::W;
+        for _ in 0..24 {
+            let d = Driver::request(&mut g, 1);
+            match d.reason {
+                Reason::Priority if g.state.rules.stack.is_empty() => break,
+                Reason::Priority => Driver::pass(&mut g),
+                Reason::ChooseValue { .. } => {
+                    let answer = d.pick_one(&Candidate::Color { color: named }).unwrap();
+                    g.respond(d.player, d.id, answer).unwrap();
+                }
+                ref reason => panic!("{spell}: unexpected {reason:?}"),
+            }
+        }
+        assert!(g.state.rules.stack.is_empty(), "{spell}");
+        checked(&g);
+        assert_recoverable((&g).into());
+        observation(&g, 1);
+        let hand = observation(&g, 0)
+            .view
+            .objects
+            .into_iter()
+            .filter(|o| o.zone == (Zone::Hand { owner: p(0) }))
+            .count();
+        assert_eq!(hand == 1, drew, "{spell} {chosen:?}");
+        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: p(0) }));
+        for id in [6, 7, 8, 9] {
+            if Some(id) == unsummoned {
+                assert_eq!(zone(&g, id), Some(Zone::Hand { owner: p(1) }));
+                continue;
+            }
+            let object = Driver::object(&g, id);
+            let affected = if spell == "Sway of Illusion" {
+                g.characteristics(object).unwrap().colors == [named]
+            } else {
+                g.visible_object(p(0), g.current(object).unwrap())
+                    .unwrap()
+                    .unwrap()
+                    .keywords
+                    .contains(&KeywordAbility::DoubleStrike)
+            };
+            assert_eq!(affected, changed.contains(&id), "{spell} {chosen:?} {id}");
+        }
+    }
 }
 
 /// Negative neighbours: the announced target count is read only by a spell

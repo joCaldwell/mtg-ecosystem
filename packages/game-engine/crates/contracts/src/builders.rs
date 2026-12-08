@@ -133,9 +133,7 @@ impl SpellProgram {
         self.targets
             .iter()
             .all(|target| target.domain.is_battlefield_permanent())
-            && node
-                .verb()
-                .is_some_and(|verb| verb.batches_targets(self.targets.len()))
+            && node.batches_targets(self.targets.len())
     }
 
     /// The variable bound for a single simultaneous target occurrence.
