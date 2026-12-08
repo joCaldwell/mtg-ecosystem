@@ -386,7 +386,7 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
                 .map_err(error)?;
         }
         tx.commit().map_err(error)?;
-        // Persist directory entries in addition to SQLite's own synced writes.
+        // Persist directory entries; reopening restores any unsynced bootstrap rows.
         File::open(directory)
             .and_then(|f| f.sync_all())
             .map_err(error)?;

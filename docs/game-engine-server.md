@@ -36,8 +36,8 @@ Kind: Contract.
 - Registry and worker directories are `0700`; private ledgers and credential files are `0600`.
 - Seat capabilities are stored only as verifier hashes, never plaintext.
 - Durable state is the bootstrap, ordered operation records (with their publication hashes), command and execution rows, viewer heads, and each seat's latest publication of each kind for resume. Stream history is never stored.
-- SQLite runs WAL. A commit anyone can observe (a command result, an execution status or a publication) syncs fully before it is visible; a silent rules step does not, and the next observable commit syncs it. Power loss never takes back what a client saw.
-- A clock tick that changes no phase writes nothing. The next committed operation, or a planned stop, records the elapsed time; a crash before either never charges that time.
+- SQLite runs WAL. A commit anyone can observe (a command result, an execution status or a publication) syncs fully before it is visible; a silent step does not, and the next observable commit syncs it. Power loss never takes back what a client saw.
+- A clock tick that changes no phase writes nothing. The next committed operation, or a planned stop, records the elapsed time; a crash or power loss before it is synced refunds that time.
 
 ## Exact recovery and history costs
 
