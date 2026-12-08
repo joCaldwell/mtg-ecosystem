@@ -256,6 +256,9 @@ pub enum StaticRule {
     },
 }
 
+/// The member variable of [`PlayerExpr::each_other_than`].
+const EACH_OTHER_VAR: u32 = 0;
+
 /// CR 502.3: "effects can keep one or more of a player's permanents from
 /// untapping". Read once as the step builds its set, from current control
 /// and characteristics.
@@ -265,6 +268,9 @@ pub enum UntapStepRule {
     /// The affected permanents don't untap during their controller's untap
     /// step. "Your untap step" on the source is that same step.
     Skip { affects: Scope },
+    /// The affected permanents also untap during the untap step of each of
+    /// `players`, whoever controls them.
+    Join { affects: Scope, players: PlayerExpr },
 }
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
@@ -819,6 +825,28 @@ impl StaticEffect {
 }
 
 impl PlayerExpr {
+    /// CR 102.2-102.3: "each other player" than `player`: every player but
+    /// them, a teammate included, so it is never read as opponents.
+    pub fn each_other_than(player: Self) -> Self {
+        Self::Where {
+            players: Box::new(Self::EachPlayer),
+            var: EACH_OTHER_VAR,
+            condition: Box::new(Cond::Not {
+                condition: Box::new(Cond::Among {
+                    player: Self::Is {
+                        who: Ref::BoundVar { id: EACH_OTHER_VAR },
+                    },
+                    players: player,
+                }),
+            }),
+        }
+    }
+
+    /// Whether this is [`Self::each_other_than`] the static's controller.
+    pub fn is_each_other_than_you(&self) -> bool {
+        *self == Self::each_other_than(Self::static_controller())
+    }
+
     /// CR 109.5: the controller of a live static source.
     pub fn static_controller() -> Self {
         Self::Is {
@@ -933,7 +961,7 @@ impl StaticRule {
             | Self::AttackCost { affects, .. }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
-                step: UntapStepRule::Skip { affects },
+                step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
             Self::ActivationCost {
                 affects, targets, ..
@@ -2667,10 +2695,15 @@ impl crate::StaticAbility {
                     // CR 502.3: read at the step, outside the layers, so a
                     // power or keyword term reads the current value; any
                     // permanent can be kept tapped.
-                    StaticRule::UntapStep {
-                        step: UntapStepRule::Skip { affects },
-                    } => {
+                    StaticRule::UntapStep { step } => {
+                        let (UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. }) =
+                            step;
+                        let players_bound = match step {
+                            UntapStepRule::Skip { .. } => true,
+                            UntapStepRule::Join { players, .. } => players.is_each_other_than_you(),
+                        };
                         on_battlefield
+                            && players_bound
                             && matches!(
                                 affects,
                                 Scope::Source

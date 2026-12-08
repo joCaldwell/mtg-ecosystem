@@ -1,8 +1,10 @@
 //! Statics that change what untaps in an untap step (CR 502.3): the step
 //! leaves out each tapped permanent a "doesn't untap" rule covers, read once
 //! from current control and characteristics; an untap by an ability is
-//! another path and still untaps. Pinned CR 502.3, 502.4:
+//! another path and still untaps. "Untap … during each other player's untap
+//! step" adds permanents to another player's step. Pinned CR 502.3, 502.4:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use mtg_contracts::kir::CounterKind;
 use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::testkit::*;
 
@@ -23,6 +25,11 @@ const BASALT_MONOLITH: &str = record!("6b8cf2a0-b045-4d91-9d91-c602d40c6237");
 const MEEKSTONE: &str = record!("5ba73182-30a7-4bad-9cb6-c0feecc2db33");
 /// A vanilla 3/3.
 const CENTAUR_COURSER: &str = record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
+/// "Untap all permanents you control during each other player's untap step."
+const SEEDBORN_MUSE: &str = record!("463865bc-087e-477b-9e86-84e77f1ad931");
+/// "This spell can't be countered. … Tap up to two target creatures and put a
+/// stun counter on each of them. Investigate."
+const OUT_COLD: &str = record!("2d16d51b-47e0-4cdc-83dd-a805ba50bd83");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -35,9 +42,17 @@ fn lowered(raw: &str) -> Definition {
 
 fn catalog() -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend([CLAUSTROPHOBIA, BASALT_MONOLITH, MEEKSTONE, CENTAUR_COURSER].map(lowered));
+    catalog.definitions.extend(
+        [
+            CLAUSTROPHOBIA,
+            BASALT_MONOLITH,
+            MEEKSTONE,
+            CENTAUR_COURSER,
+            SEEDBORN_MUSE,
+            OUT_COLD,
+        ]
+        .map(lowered),
+    );
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -160,4 +175,61 @@ fn statics_keep_permanents_tapped_in_their_controllers_untap_step() {
     Driver::pay(&mut g, &[6, 7, 8]);
     settle(&mut g);
     assert!(!tapped(&g, 2), "an ability's untap is not the untap step's");
+}
+
+/// Seat 0 controls Seedborn Muse, casts Claustrophobia on one of its Bears
+/// and Out Cold on the other, tapping all seven Islands. In seat 1's untap
+/// step seat 0's permanents untap too: the Islands, and the Claustrophobia
+/// Bears, since that step isn't its controller's. The stunned Bears loses its
+/// stun counter instead.
+#[test]
+fn seedborn_muse_untaps_its_controllers_permanents_in_other_players_steps() {
+    let mut board = Board::new(catalog(), "untap-step-join-witness").step(TurnStep::PrecombatMain);
+    for (name, hand) in [
+        ("Seedborn Muse", false), // 0
+        ("Grizzly Bears", false), // 1: Claustrophobia
+        ("Grizzly Bears", false), // 2: Out Cold
+        ("Claustrophobia", true), // 3
+        ("Out Cold", true),       // 4
+    ] {
+        board = board.permanent_or_hand(name, 0, 0, hand);
+    }
+    for _ in 0..7 {
+        board = board.permanent_or_hand("Island", 0, 0, false); // 5..=11
+    }
+    let mut g = Game::new(board.libraries("Forest", 6).prepare());
+    let pick = |g: &mut Game, card| {
+        let object = Driver::object(g, card);
+        let r = Driver::request(g, u64::MAX);
+        let index = r.index(&Candidate::Object { object }).unwrap();
+        Driver::answer(
+            g,
+            u64::MAX,
+            Answer::Pick {
+                picks: vec![vec![index]],
+            },
+        );
+    };
+
+    Driver::cast(&mut g, CardId(3));
+    pick(&mut g, 1);
+    Driver::pay(&mut g, &[5, 6, 7]);
+    settle(&mut g);
+    Driver::cast(&mut g, CardId(4));
+    pick(&mut g, 2);
+    Driver::pay(&mut g, &[8, 9, 10, 11]);
+    settle(&mut g);
+    let stunned = Driver::object(&g, 2);
+    let stun = |g: &Game| {
+        g.current(stunned)
+            .unwrap()
+            .counter_count(&CounterKind::Stun)
+    };
+    assert!((5..=11).chain([1, 2]).all(|card| tapped(&g, card)));
+    assert_eq!(stun(&g), Quantity::from(1));
+
+    main_phase_of(&mut g, PlayerId(1));
+    assert!((5..=11).chain([1]).all(|card| !tapped(&g, card)));
+    assert_eq!((tapped(&g, 2), stun(&g)), (true, Quantity::from(0)));
+    assert_recoverable((&g).into());
 }
