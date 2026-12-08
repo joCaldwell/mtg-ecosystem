@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "0c30b7b3cd317b95d21e12e2911f003f28eaaf9a18d231cb6467f149aa9fe6bc",
+    "079ceaea94b5e9c294b5d32613e6a981f9b2cae26c0e07f34606cc12c7d29607",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -677,6 +677,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
     forest.source_labels = None;
     for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
         forest.activated.push(ActivatedAbility {
+            keyword: None,
             x_mana_cost: false,
             hybrid_mana: vec![],
             modal: None,
@@ -860,6 +861,7 @@ fn activation_condition_shapes() -> Vec<Game> {
     for d in &mut catalog.definitions {
         if d.name == "Forest" {
             d.activated.push(ActivatedAbility {
+                keyword: None,
                 x_mana_cost: false,
                 hybrid_mana: vec![],
                 cost: ActivationCost(vec![CostTerm::Mana {
@@ -1376,6 +1378,7 @@ fn suspended_activation_orders() -> Vec<Game> {
     ]);
     ring.mana_abilities[0].costs = cost.clone();
     ring.activated.push(ActivatedAbility {
+        keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana_cost: false,
         hybrid_mana: vec![],
@@ -1900,6 +1903,7 @@ fn loyalty_activation() -> String {
     walker.characteristics.kind = CardKind::Planeswalker;
     walker.characteristics.loyalty = Some(3.into());
     walker.activated.push(ActivatedAbility {
+        keyword: None,
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,

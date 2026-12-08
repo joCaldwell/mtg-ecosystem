@@ -2022,16 +2022,17 @@ fn activation_cost(
     x: &ast::StaticEffectCostModification,
     scope_data: &ast::CostModificationScopeActivate,
 ) -> Result<StaticAbility, Failure> {
+    let reject = || gap("cost-modification:activation");
     let ast::CostModificationScopeActivate {
-        source: Some(source),
-        activator: None,
-        abilities: None,
-        keyword: None,
+        source,
+        activator,
+        abilities,
+        keyword,
         loyalty: None,
         occurrence: None,
     } = scope_data
     else {
-        return Err(gap("cost-modification:activation"));
+        return Err(reject());
     };
     if x.maximum_reduction.is_some()
         || x.colored_only.is_some()
@@ -2053,20 +2054,60 @@ fn activation_cost(
     if !mana.colored.is_empty() {
         return Err(gap("cost-modification:symbols"));
     }
-    let affects = scope(source, false)?;
-    if affects == Scope::Source {
-        return Err(gap("cost-modification:activation"));
+    let rule_for = |affects, abilities, activator, keyword| {
+        rule(
+            FunctioningZone::Battlefield,
+            StaticRule::ActivationCost {
+                affects,
+                abilities,
+                activator,
+                change: SpellCostChange::Reduce { mana, floor },
+                keyword,
+            },
+            None,
+        )
+    };
+    match (source, activator, abilities, keyword) {
+        // "Activated abilities of [permanents] cost {N} less to activate."
+        (Some(source), None, None, None) => {
+            let affects = scope(source, false)?;
+            if affects == Scope::Source {
+                return Err(reject());
+            }
+            Ok(rule_for(
+                affects,
+                ActivationBan::All,
+                PlayerExpr::EachPlayer,
+                None,
+            ))
+        }
+        // CR 702.6a, 702.29f: "[Equip|Cycling] abilities you activate cost
+        // {N} less to activate" names no permanent: the ability is reached
+        // wherever it functions, a typecycling ability as a cycling one.
+        (None, Some(activator), Some(abilities), Some(keyword))
+            if matches!(activator.as_ref(), ast::PlayerRef::You(_))
+                && matches!(abilities.as_ref(), ast::ObjectRef::Each(each)
+                    if crate::operands::present_fields(&each.filter) == ["cls"]
+                        && each.filter.cls == Some(ast::ObjectFilterCls::Ability)) =>
+        {
+            let keyword = match keyword {
+                ast::CostModificationScopeActivateKeyword::Equip => ActivationKeyword::Equip,
+                ast::CostModificationScopeActivateKeyword::Cycling => ActivationKeyword::Cycling,
+                _ => return Err(gap("cost-modification:activation:keyword")),
+            };
+            Ok(rule_for(
+                Scope::Matching {
+                    filter: Pred(vec![]),
+                    member: None,
+                    zone: ZoneExpr::Anywhere,
+                },
+                ActivationBan::NonMana,
+                PlayerExpr::static_controller(),
+                Some(keyword),
+            ))
+        }
+        _ => Err(reject()),
     }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::ActivationCost {
-            affects,
-            abilities: ActivationBan::All,
-            activator: PlayerExpr::EachPlayer,
-            change: SpellCostChange::Reduce { mana, floor },
-        },
-        None,
-    ))
 }
 
 /// CR 601.2c, 601.2f, 115.3: "for each target [beyond the first]" of the
