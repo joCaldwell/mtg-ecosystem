@@ -26,7 +26,9 @@
   --overlay: var(--surface);
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.11);
-  --control-line: #757575; /* >=3:1 on surface/raised control backgrounds. */
+  /* Text fields' edge: quiet like the deck search, with the surface fill and
+     the placeholder marking the field (Josh found 3:1 borders popped). */
+  --control-line: rgba(255, 255, 255, 0.18);
   --line-hover: rgba(255, 255, 255, 0.18);
   --scrollbar: #757575; /* 4.6:1 against the black scrollbar track. */
   /* Quiet diagonal texture for cards outside the deck's 100. */

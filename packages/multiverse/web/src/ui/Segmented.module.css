@@ -3,8 +3,10 @@
   gap: var(--s-1);
   min-height: var(--h-button-sm);
   padding: var(--s-1);
-  border: 1px solid var(--control-line);
+  border: 1px solid transparent;
   border-radius: var(--r-xl);
+  background: var(--button-bg);
+  box-shadow: var(--edge), var(--edge-highlight);
 }
 
 .option {

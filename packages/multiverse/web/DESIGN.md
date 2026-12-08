@@ -18,7 +18,7 @@ Kind: Architecture.
 - True black surfaces; text tiers meet ≥4.5:1 contrast.
 - Semantic palette: violet (`--agent`) = agent, green (`--add`) = add, red (`--cut`) = cut, amber (`--warn`) = warn.
 - Nothing interactive is blue (`--mana-u` is a mana colour only). The primary, focus, selection, pressed toggles and filters that are on are ivory (`--action`, `--sel`) with black ink.
-- Edges: dialogs, popovers, menus, toasts, art tiles and secondary buttons take their edge from box-shadow rings (`--edge`, `--edge-highlight`, `--elevation-*`) over a transparent border that forced colours paints; inputs keep real ≥3:1 borders, focus stays an outline (fields: ivory border and `--focus-halo`), dividers stay rules.
+- Edges: dialogs, popovers, menus, toasts, art tiles, secondary buttons, select triggers, segmented controls and steppers take their edge from box-shadow rings (`--edge`, `--edge-highlight`, `--elevation-*`) over a transparent border that forced colours paints; text fields keep a quiet real border, focus stays an outline (fields: ivory border and `--focus-halo`), dividers stay rules.
 - System font. Motion: dialogs fade and rise (`--enter`); art settles in; the primary never animates; reduced motion removes all of it.
 
 ## Responsive layout and navigation
