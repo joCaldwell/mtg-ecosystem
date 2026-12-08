@@ -102,8 +102,9 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn static_declaration_rules(
         &self,
-    ) -> Result<impl Iterator<Item = (&Object, &StaticRule)>, String> {
-        static_declaration_rules(self)
+        wanted: fn(&StaticRule) -> bool,
+    ) -> Result<Vec<(&Object, &StaticRule)>, String> {
+        static_declaration_rules(self, wanted)
     }
 
     #[inline]
@@ -251,8 +252,20 @@ impl RulesTxn {
         &self,
         source: &Object,
         effect: &'a StaticEffect,
+        wanted: fn(&StaticRule) -> bool,
     ) -> Result<Option<&'a StaticRule>, String> {
-        unpack_static_rule(self, source, effect)
+        unpack_static_rule(self, source, effect, wanted)
+    }
+
+    /// CR 604.1, 611.3a: a static rule with no condition, or whose
+    /// condition holds on the current game as the rule applies.
+    #[inline]
+    pub(in crate::engine) fn rule_holds(
+        &self,
+        source: &Object,
+        condition: Option<&Cond>,
+    ) -> Result<bool, String> {
+        rule_holds(self, source, condition)
     }
 
     /// CR 604.1: a static with no condition, or whose condition holds now.
@@ -265,13 +278,15 @@ impl RulesTxn {
         condition_holds(self, source, condition)
     }
 
-    /// The live rules of `statics`, keeping their order.
+    /// The live rules of `statics`, keeping their order. Only a rule
+    /// `wanted` admits has its condition read.
     #[inline]
     pub(super) fn live_static_rules<'a>(
         &self,
         statics: impl IntoIterator<Item = (&'a Object, &'a StaticEffect)>,
+        wanted: fn(&StaticRule) -> bool,
     ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
-        live_static_rules(self, statics)
+        live_static_rules(self, statics, wanted)
     }
 
     /// The layer's applicable static changes with the object whose static
@@ -344,8 +359,9 @@ impl RulesTxn {
         &'a self,
         target: &'a Object,
         definition: &'a Definition,
+        wanted: fn(&StaticRule) -> bool,
     ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
-        spell_static_rules(self, target, definition)
+        spell_static_rules(self, target, definition, wanted)
     }
 
     /// CR 602.5, 101.2: the widest activation ban on `object` now, for the
@@ -716,7 +732,9 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
         return Ok(tapped);
     }
     let skips = txn
-        .live_static_rules(txn.battlefield_statics(None)?)?
+        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+            matches!(r, StaticRule::UntapStep { .. })
+        })?
         .into_iter()
         .filter_map(|(source, rule)| match rule {
             StaticRule::UntapStep {
@@ -744,22 +762,6 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
         }
     }
     Ok(set)
-}
-
-fn static_declaration_rules(
-    txn: &RulesTxn,
-) -> Result<impl Iterator<Item = (&Object, &StaticRule)>, String> {
-    Ok(txn
-        .live_static_rules(txn.battlefield_statics(None)?)?
-        .into_iter()
-        .filter(|(_, rule)| {
-            matches!(
-                rule,
-                StaticRule::Block { .. }
-                    | StaticRule::AttackRestriction { .. }
-                    | StaticRule::AttackCost { .. }
-            )
-        }))
 }
 
 fn static_matches(
@@ -1039,15 +1041,36 @@ fn unpack_static_rule<'a>(
     txn: &RulesTxn,
     source: &Object,
     effect: &'a StaticEffect,
+    wanted: fn(&StaticRule) -> bool,
 ) -> Result<Option<&'a StaticRule>, String> {
     Ok(match effect {
         StaticEffect::Rule { rule, condition }
-            if txn.condition_holds(source, condition.as_ref())? =>
+            if wanted(rule) && txn.rule_holds(source, condition.as_ref())? =>
         {
             Some(rule)
         }
         _ => None,
     })
+}
+
+fn static_declaration_rules(
+    txn: &RulesTxn,
+    wanted: fn(&StaticRule) -> bool,
+) -> Result<Vec<(&Object, &StaticRule)>, String> {
+    txn.live_static_rules(txn.battlefield_statics(None)?, wanted)
+}
+
+fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Result<bool, String> {
+    let Some(condition) = condition else {
+        return Ok(true);
+    };
+    txn.evaluate_condition(
+        &CondCtx::Rule {
+            controller: source.controller,
+            source: (source.zone == Zone::Battlefield).then_some(source.id),
+        },
+        condition,
+    )
 }
 
 fn condition_holds(
@@ -1061,10 +1084,11 @@ fn condition_holds(
 fn live_static_rules<'a>(
     txn: &RulesTxn,
     statics: impl IntoIterator<Item = (&'a Object, &'a StaticEffect)>,
+    wanted: fn(&StaticRule) -> bool,
 ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
     let mut rules = vec![];
     for (source, effect) in statics {
-        if let Some(rule) = txn.unpack_static_rule(source, effect)? {
+        if let Some(rule) = txn.unpack_static_rule(source, effect, wanted)? {
             rules.push((source, rule));
         }
     }
@@ -1197,7 +1221,9 @@ fn combat_statics(
         return Ok(vec![]);
     }
     let mut rules = txn
-        .live_static_rules(txn.battlefield_statics(sources)?)?
+        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
+            matches!(r, StaticRule::Combat { .. })
+        })?
         .into_iter()
         .filter_map(|(source, rule)| match rule {
             StaticRule::Combat {
@@ -1309,7 +1335,9 @@ fn object_activation_ban(
         })
         .max();
     let mut rules = txn
-        .live_static_rules(txn.battlefield_statics(sources)?)?
+        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
+            matches!(r, StaticRule::ActivationProhibition(_))
+        })?
         .into_iter()
         .filter_map(|(source, rule)| match rule {
             StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
@@ -1337,7 +1365,9 @@ fn player_restrictions(
     sources: Option<&[CardId]>,
 ) -> Result<Vec<PlayerAction>, String> {
     let mut actions: Vec<_> = txn
-        .live_static_rules(txn.battlefield_statics(sources)?)?
+        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
+            matches!(r, StaticRule::PlayerRestriction(_))
+        })?
         .into_iter()
         .filter_map(|(source, rule)| match rule {
             StaticRule::PlayerRestriction(PlayerRestriction {
@@ -1401,8 +1431,9 @@ fn static_land_allowance(
         if let Some(StaticRule::AdditionalLandPlays {
             player: who,
             allowance,
-        }) = txn.unpack_static_rule(source, effect)?
-            && txn.static_player(who, source.controller, player)
+        }) = txn.unpack_static_rule(source, effect, |r| {
+            matches!(r, StaticRule::AdditionalLandPlays { .. })
+        })? && txn.static_player(who, source.controller, player)
         {
             match allowance {
                 Allowance::Unlimited => return Ok(true),
@@ -1415,7 +1446,9 @@ fn static_land_allowance(
 
 fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {
     let mut changes: Vec<_> = txn
-        .live_static_rules(txn.battlefield_statics(None)?)?
+        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+            matches!(r, StaticRule::MaximumHandSize { .. })
+        })?
         .into_iter()
         .filter_map(|(source, rule)| {
             let StaticRule::MaximumHandSize {
@@ -1461,6 +1494,7 @@ fn spell_static_rules<'a>(
     txn: &'a RulesTxn,
     target: &'a Object,
     definition: &'a Definition,
+    wanted: fn(&StaticRule) -> bool,
 ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
     // CR 601.2f, 708.4: a spell's own statics are those of the values it
     // has, so a face-down proposal has none of its printed face's.
@@ -1470,7 +1504,10 @@ fn spell_static_rules<'a>(
         .filter(|ability| ability.functioning_zone == FunctioningZone::Stack)
         .map(move |ability| (target, &ability.effect));
     Ok(txn
-        .live_static_rules(txn.battlefield_statics(None)?.into_iter().chain(own))?
+        .live_static_rules(
+            txn.battlefield_statics(None)?.into_iter().chain(own),
+            wanted,
+        )?
         .into_iter())
 }
 
@@ -1509,7 +1546,9 @@ fn has_uncounterable_static(
     // CR 611.3a: the spell's values on the stack.
     let characteristics = txn.color_layer(target)?;
     Ok(txn
-        .spell_static_rules(object, definition)?
+        .spell_static_rules(object, definition, |r| {
+            matches!(r, StaticRule::CantBeCountered { .. })
+        })?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CantBeCountered { affects }
                 if txn.static_matches(affects, source, object, &characteristics, caster))
@@ -1541,7 +1580,9 @@ fn static_cost_changes(
     let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
-    for (source, rule) in txn.spell_static_rules(&object, definition)? {
+    for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
+        matches!(r, StaticRule::SpellCost { .. })
+    })? {
         let StaticRule::SpellCost {
             affects,
             caster: who,
@@ -1585,7 +1626,9 @@ fn static_activation_changes(
 ) -> Result<Vec<SpellCostChange>, String> {
     let target = txn.current(source)?;
     let mut rules = txn
-        .live_static_rules(txn.battlefield_statics(None)?)?
+        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+            matches!(r, StaticRule::ActivationCost { .. })
+        })?
         .into_iter()
         .filter_map(|(static_source, rule)| match rule {
             StaticRule::ActivationCost {
@@ -1639,7 +1682,9 @@ fn has_flash_permission(
     let definition = txn.proposal_definition(object.id, face_down)?;
     let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
     Ok(txn
-        .spell_static_rules(&object, definition)?
+        .spell_static_rules(&object, definition, |r| {
+            matches!(r, StaticRule::CastAsThoughFlash { .. })
+        })?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
                 if txn.static_player(who, source.controller, caster)

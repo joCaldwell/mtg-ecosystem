@@ -69,6 +69,7 @@ mod resolution_cast;
 mod resolution_moves;
 mod retarget;
 mod reveal_until;
+mod rule_conditions;
 mod sagas;
 mod search_projection;
 mod simultaneous_sets;
