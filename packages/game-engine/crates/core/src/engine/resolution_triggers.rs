@@ -250,10 +250,14 @@ impl ResolutionTrigger {
         let increment = !in_controller_turn || self.step < TurnStep::Upkeep;
         let first_upkeep = self.controller_upkeeps.checked_add(u64::from(increment));
         let upkeeps = rules.players[usize::from(self.controller.0)].upkeeps;
+        // In the controller's untap step the counter still names their
+        // previous turn, so a watch it already reached stays reached.
         Ok(first_upkeep.is_some_and(|first| {
             upkeeps > first
                 || (upkeeps == first
-                    && (rules.turn_owner != self.controller || rules.turn.step >= step))
+                    && (rules.turn_owner != self.controller
+                        || rules.turn.step >= step
+                        || rules.turn.step < TurnStep::Upkeep))
         }))
     }
 

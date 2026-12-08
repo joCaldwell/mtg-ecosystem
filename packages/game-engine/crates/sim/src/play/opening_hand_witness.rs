@@ -74,10 +74,10 @@ fn artifact(edit: impl Fn(&mut Definition)) -> (BulkArtifact, [Vec<DynamicDeckEn
     bulk_artifact(catalog, [&deck; 4])
 }
 
-const SEED_DOMAIN: &str = "cap53-opening-hand";
+pub(super) const SEED_DOMAIN: &str = "cap53-opening-hand";
 
 /// A card's name; a token's printed card is outside the deck catalog.
-fn name(game: &Game, object: ObjectId) -> &str {
+pub(super) fn name(game: &Game, object: ObjectId) -> &str {
     let oracle = &game.state.rules.cards[&object.card].oracle_id;
     game.prepared
         .catalog
@@ -85,7 +85,7 @@ fn name(game: &Game, object: ObjectId) -> &str {
         .map_or("token", |definition| &definition.name)
 }
 
-fn hand(game: &Game, player: PlayerId) -> Vec<ObjectId> {
+pub(super) fn hand(game: &Game, player: PlayerId) -> Vec<ObjectId> {
     let mut hand: Vec<_> = game
         .state
         .rules
@@ -135,7 +135,7 @@ fn probe_opening_hands() {
     }
 }
 
-type Staged = (BulkArtifact, [Vec<DynamicDeckEntry>; 4]);
+pub(super) type Staged = (BulkArtifact, [Vec<DynamicDeckEntry>; 4]);
 
 /// The deck as printed.
 fn printed() -> &'static Staged {
@@ -146,18 +146,18 @@ fn printed() -> &'static Staged {
 /// One seeded pod driven by hand. Routine decisions are answered by the
 /// driver: keep every hand, pass priority, declare no attackers or blockers,
 /// and let Develop answer anything else (bottoming, discards).
-struct Table {
-    game: Game,
+pub(super) struct Table {
+    pub(super) game: Game,
     strategy: Strategy<'static>,
     /// Committed batches in order, without their sequence counters.
-    batches: Vec<serde_json::Value>,
+    pub(super) batches: Vec<serde_json::Value>,
     /// Each watched seat's observations at every decision, consecutive
     /// repeats dropped: what a host publishes to that seat.
-    published: BTreeMap<PlayerId, Vec<serde_json::Value>>,
+    pub(super) published: BTreeMap<PlayerId, Vec<serde_json::Value>>,
 }
 
 impl Table {
-    fn new(staged: &'static Staged, index: u32, starting: u8) -> Self {
+    pub(super) fn new(staged: &'static Staged, index: u32, starting: u8) -> Self {
         mtg_core::install_build_identity(*crate::BUILD).unwrap();
         let pod = DynamicPodTemplate::admit(&staged.0, &staged.1)
             .unwrap()
@@ -171,7 +171,7 @@ impl Table {
         }
     }
 
-    fn request(&mut self) -> Decision<Rules> {
+    pub(super) fn request(&mut self) -> Decision<Rules> {
         loop {
             let next = self.game.advance(Budget::new(u64::MAX));
             let batches = &mut self.batches;
@@ -198,14 +198,17 @@ impl Table {
         }
     }
 
-    fn respond(&mut self, request: &Decision<Rules>, answer: Answer) {
+    pub(super) fn respond(&mut self, request: &Decision<Rules>, answer: Answer) {
         self.game
             .respond(request.player, request.id, answer)
             .unwrap();
     }
 
     /// Answer routine decisions until `stop` holds for one.
-    fn until(&mut self, mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool) -> Decision<Rules> {
+    pub(super) fn until(
+        &mut self,
+        mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool,
+    ) -> Decision<Rules> {
         loop {
             let request = self.request();
             if stop(&self.game, &request) {
@@ -233,7 +236,7 @@ impl Table {
 
     /// The next priority decision for `player` in `step` of their next own
     /// turn after this one.
-    fn priority(&mut self, player: PlayerId, step: TurnStep) -> Decision<Rules> {
+    pub(super) fn priority(&mut self, player: PlayerId, step: TurnStep) -> Decision<Rules> {
         let now = self.game.turn().number;
         self.until(|game, request| {
             request.reason == Reason::Priority
@@ -245,7 +248,12 @@ impl Table {
     }
 
     /// Take `action`, then pay its mana cost with `lands`.
-    fn act(&mut self, request: &Decision<Rules>, action: Action<Rules>, lands: &[ObjectId]) {
+    pub(super) fn act(
+        &mut self,
+        request: &Decision<Rules>,
+        action: Action<Rules>,
+        lands: &[ObjectId],
+    ) {
         let answer = request
             .pick_one(&Candidate::Action {
                 action: action.clone(),
@@ -294,20 +302,20 @@ impl Table {
         }
     }
 
-    fn observation(&self, player: PlayerId) -> serde_json::Value {
+    pub(super) fn observation(&self, player: PlayerId) -> serde_json::Value {
         serde_json::to_value(observe(&self.game, player, u64::MAX, &mut 0, &mut 0).unwrap())
             .unwrap()
     }
 }
 
-fn named(game: &Game, objects: &[ObjectId], card: &str) -> ObjectId {
+pub(super) fn named(game: &Game, objects: &[ObjectId], card: &str) -> ObjectId {
     *objects
         .iter()
         .find(|object| name(game, **object) == card)
         .unwrap_or_else(|| panic!("{card} not found"))
 }
 
-fn offered_names<'a>(game: &'a Game, request: &Decision<Rules>) -> Vec<&'a str> {
+pub(super) fn offered_names<'a>(game: &'a Game, request: &Decision<Rules>) -> Vec<&'a str> {
     let mut names: Vec<_> = request
         .objects_offered()
         .into_iter()
@@ -318,7 +326,7 @@ fn offered_names<'a>(game: &'a Game, request: &Decision<Rules>) -> Vec<&'a str> 
 }
 
 /// The committed opening-hand actions in order: seat and card.
-fn opening_actions(batches: &[serde_json::Value]) -> Vec<(u64, Option<u32>)> {
+pub(super) fn opening_actions(batches: &[serde_json::Value]) -> Vec<(u64, Option<u32>)> {
     batches
         .iter()
         .map(|batch| &batch["group"]["proposed"]["action"])
@@ -332,13 +340,13 @@ fn opening_actions(batches: &[serde_json::Value]) -> Vec<(u64, Option<u32>)> {
         .collect()
 }
 
-fn none() -> Answer {
+pub(super) fn none() -> Answer {
     Answer::Pick {
         picks: vec![vec![]],
     }
 }
 
-fn battlefield(game: &Game, player: PlayerId) -> Vec<ObjectId> {
+pub(super) fn battlefield(game: &Game, player: PlayerId) -> Vec<ObjectId> {
     let mut objects: Vec<_> = game
         .state
         .rules
@@ -361,10 +369,10 @@ fn tapped(game: &Game, id: ObjectId) -> bool {
         .tapped
 }
 
-const BASICS: [&str; 4] = ["Plains", "Island", "Forest", "Mountain"];
+pub(super) const BASICS: [&str; 4] = ["Plains", "Island", "Forest", "Mountain"];
 
 /// A basic land in `player`'s hand, `preferred` if they hold one.
-fn land_to_play(game: &Game, player: PlayerId, preferred: &str) -> ObjectId {
+pub(super) fn land_to_play(game: &Game, player: PlayerId, preferred: &str) -> ObjectId {
     let hand = hand(game, player);
     let basic = |card: &str| hand.iter().copied().find(|o| name(game, *o) == card);
     basic(preferred)
@@ -373,7 +381,7 @@ fn land_to_play(game: &Game, player: PlayerId, preferred: &str) -> ObjectId {
 }
 
 /// `player`'s lands, Plains first.
-fn lands(game: &Game, player: PlayerId) -> Vec<ObjectId> {
+pub(super) fn lands(game: &Game, player: PlayerId) -> Vec<ObjectId> {
     let mut lands: Vec<_> = battlefield(game, player)
         .into_iter()
         .filter(|o| BASICS.contains(&name(game, *o)))
@@ -383,7 +391,7 @@ fn lands(game: &Game, player: PlayerId) -> Vec<ObjectId> {
 }
 
 /// The object `card` is now, wherever it is.
-fn current(game: &Game, card: ObjectId) -> ObjectId {
+pub(super) fn current(game: &Game, card: ObjectId) -> ObjectId {
     game.object_id(card.card).unwrap()
 }
 
@@ -911,7 +919,7 @@ fn ox_and_vitality_begun() -> (Table, Decision<Rules>, ObjectId) {
     (table, request, ox)
 }
 
-fn view(observation: &serde_json::Value) -> &serde_json::Value {
+pub(super) fn view(observation: &serde_json::Value) -> &serde_json::Value {
     &observation["view"]
 }
 
