@@ -10,19 +10,24 @@ import { authConfiguration, configureAuth } from "./auth-config.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { readRequestBody } from "./http-body.ts";
-import { RESERVED_HANDLES } from "./handles.ts";
+import { containsSlur, reservedHandle } from "./handles.ts";
+import { accountKey, identityBanned, identityKey } from "./safety.ts";
 import { consentIdentity } from "./oauth-policy.ts";
 import { fetchClientMetadata } from "./cimd-transport.ts";
 import { publicOrigin } from "./mode.ts";
 import { logging } from "./logging.ts";
 
+export const AGE_REQUIRED = "Confirm you are 13 or older to create an account";
+const BANNED = "This account can't sign in here";
 const digest = (s: string) => createHash("sha256").update(s).digest();
 const equalCode = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 const cookieName = "deckbuilder_signup";
 const intentFrom = (cookie = "") => cookie.split(";").map(x => x.trim()).find(x => x.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1) ?? "";
 
 /** Short-lived browser ticket; only hashes survive the provider redirect. */
-export function beginSignup(db: Database, code: string, env = process.env, now = Date.now()): string {
+export function beginSignup(db: Database, code: string, ageConfirmed: boolean, env = process.env, now = Date.now()): string {
+  // §19.5: every new account confirms its holder is 13 or older before the provider redirect.
+  if (ageConfirmed !== true) throw new ServiceError(AGE_REQUIRED, 400);
   if (code.length > 256) throw new ServiceError("Invalid invite or claim code", 403);
   let kind = "open";
   if (env.DECKBUILDER_CLAIM_CODE && equalCode(code, env.DECKBUILDER_CLAIM_CODE) && db.prepare("SELECT 1 FROM users WHERE id=1 AND auth_id IS NULL").get()) kind = "claim";
@@ -40,8 +45,7 @@ export function provisionIdentity(db: Database, identity: { id: string; name: st
   return withTransaction(db, () => {
     const existing = db.prepare("SELECT id FROM users WHERE auth_id=? AND deleted_at IS NULL").get(identity.id) as { id: number } | undefined;
     if (existing) return { user_id: existing.id, claimed: false };
-    let intent = db.prepare("DELETE FROM signup_intents WHERE id=? AND expires_at>? RETURNING kind,code_hash").get(digest(ticket).toString("hex"), now) as { kind: string; code_hash: string } | undefined;
-    if (!intent && env.DECKBUILDER_INVITES_REQUIRED === "0") intent={kind:"open",code_hash:digest("").toString("hex")};
+    const intent = db.prepare("DELETE FROM signup_intents WHERE id=? AND expires_at>? RETURNING kind,code_hash").get(digest(ticket).toString("hex"), now) as { kind: string; code_hash: string } | undefined;
     if (!intent) throw new ServiceError("Sign in again with a valid invite or owner claim code", 403);
     const claimed = intent.kind === "claim";
     if (claimed && (!env.DECKBUILDER_CLAIM_CODE || !equalCode(intent.code_hash, digest(env.DECKBUILDER_CLAIM_CODE).toString("hex")) || !db.prepare("SELECT 1 FROM users WHERE id=1 AND auth_id IS NULL").get())) throw new ServiceError("The owner claim code is no longer valid", 403);
@@ -50,13 +54,17 @@ export function provisionIdentity(db: Database, identity: { id: string; name: st
     if (intent.kind === "open" && env.DECKBUILDER_INVITES_REQUIRED !== "0") throw new ServiceError("An invite is required", 403);
     let base = (identity.signupHandle ?? identity.name).normalize("NFKD").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24);
     if (base.length < 3) base = base.padEnd(3,"_");
+    // A provider name that is reserved or on the slur list never becomes a handle (§19.4).
+    const refused = reservedHandle(base) || containsSlur(base);
+    if (refused) base = "player";
     let handle = base, suffix = 1;
-    while (RESERVED_HANDLES.has(handle) || db.prepare("SELECT 1 FROM users WHERE handle=? AND id!=?").get(handle, claimed ? 1 : -1)) {
+    while (db.prepare("SELECT 1 FROM users WHERE handle=? AND id!=?").get(handle, claimed ? 1 : -1)) {
       const tail = `_${suffix++}`; handle = base.slice(0, 24 - tail.length) + tail;
     }
-    const collision = handle !== base ? 1 : 0, name = identity.name.slice(0, 200) || handle;
-    const id = claimed ? 1 : Number(db.prepare("INSERT INTO users(handle,display_name,auth_id,needs_handle) VALUES(?,?,?,?)").run(handle, name, identity.id, collision).lastInsertRowid);
-    if (claimed) db.prepare("UPDATE users SET handle=?,display_name=?,auth_id=?,needs_handle=? WHERE id=1 AND auth_id IS NULL").run(handle, name, identity.id, collision);
+    const pick = handle !== base || refused ? 1 : 0, given = identity.name.slice(0, 200);
+    const name = given && !containsSlur(given) ? given : handle, age = new Date(now).toISOString();
+    const id = claimed ? 1 : Number(db.prepare("INSERT INTO users(handle,display_name,auth_id,needs_handle,age_confirmed_at) VALUES(?,?,?,?,?)").run(handle, name, identity.id, pick, age).lastInsertRowid);
+    if (claimed) db.prepare("UPDATE users SET handle=?,display_name=?,auth_id=?,needs_handle=?,age_confirmed_at=? WHERE id=1 AND auth_id IS NULL").run(handle, name, identity.id, pick, age);
     if (invite) db.prepare("UPDATE invites SET used_by=?,used_at=datetime('now') WHERE code=? AND used_by IS NULL").run(id, invite.code);
     return { user_id: id, claimed };
   });
@@ -75,6 +83,7 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
   const claims = new Set<string>();
   options.databaseHooks = { user: { create: {
     before: async (user, ctx) => {
+      if (user.email && identityBanned(db, [identityKey("email", user.email)])) throw new APIError("FORBIDDEN", { message: BANNED });
       const id = randomUUID();
       try {
         if (provisionIdentity(db, { id, name: user.name, signupHandle: user.signupHandle as string | undefined }, intentFrom(ctx?.headers?.get("cookie") ?? ""), env).claimed) claims.add(id);
@@ -82,8 +91,12 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
       return { data: { ...user, id } };
     },
     after: async user => { if (claims.delete(user.id)) logging.event("owner_claimed", { user_id: 1, action: "Remove DECKBUILDER_CLAIM_CODE and redeploy" }); },
-  } }, session: { create: { before: async session => {
-    if (!db.prepare("SELECT 1 FROM users WHERE auth_id=? AND deleted_at IS NULL").get(session.userId)) return false;
+  } }, account: { create: { before: async account => {
+    if (identityBanned(db, [accountKey(account.providerId, account.accountId)])) throw new APIError("FORBIDDEN", { message: BANNED });
+  } } }, session: { create: { before: async session => {
+    const user = db.prepare("SELECT standing FROM users WHERE auth_id=? AND deleted_at IS NULL").get(session.userId) as { standing: string } | undefined;
+    if (!user) return false;
+    if (user.standing === "banned") throw new APIError("FORBIDDEN", { message: BANNED });
   } } } };
   const auth = configureAuth(options), ready = auth.$context;
   let publicKeys: { expires:number; keys:ReturnType<typeof createLocalJWKSet> } | undefined;
@@ -93,12 +106,13 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
     // A registration race/expired intent is recoverable in the sign-in pop-up;
     // do not strand the browser on a JSON callback error from a DB hook.
     if(new URL(request.url).pathname.startsWith("/api/auth/callback/") && response.status>=400 && response.status<500) {
-      let registration=false;
+      let registration=false, banned=false;
       try {
         const error=await response.clone().json() as {message?:string};
+        banned=error.message===BANNED;
         registration=["Sign in again with a valid invite or owner claim code","The owner claim code is no longer valid","The invite has already been used","An invite is required"].includes(error.message ?? "");
       } catch { /* Provider/state failures need a fresh sign-in, not a new invite. */ }
-      return Response.redirect(`${origin}/?error=${registration?"registration_failed":"provider_failed"}`,302);
+      return Response.redirect(`${origin}/?error=${banned?"account_banned":registration?"registration_failed":"provider_failed"}`,302);
     }
     return response;
   } });
@@ -111,11 +125,11 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
     async resolveUiActor(req: IncomingMessage): Promise<Actor | null> {
       const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
       if (!session) return null;
-      const user = db.prepare("SELECT id FROM users WHERE auth_id=? AND deleted_at IS NULL").get(session.user.id) as { id: number } | undefined;
+      const user = db.prepare("SELECT id FROM users WHERE auth_id=? AND deleted_at IS NULL AND standing!='banned'").get(session.user.id) as { id: number } | undefined;
       return user ? { user_id: user.id, via: "ui", label: "ui" } : null;
     },
-    signup(_req: IncomingMessage, res: ServerResponse, code: string) {
-      const ticket = beginSignup(db, code, env);
+    signup(_req: IncomingMessage, res: ServerResponse, code: string, ageConfirmed: boolean) {
+      const ticket = beginSignup(db, code, ageConfirmed, env);
       res.setHeader("Set-Cookie", `${cookieName}=${ticket}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600${origin.startsWith("https:") ? "; Secure" : ""}`);
     },
     async handle(req: IncomingMessage, res: ServerResponse) {
@@ -155,7 +169,7 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
         if (payload.aud !== `${origin}/mcp`) return null;
         if (payload.cnf !== undefined) return null; // Bearer door never downgrades a DPoP-bound token.
         if (typeof payload.client_id !== "string" || typeof payload.scope !== "string" || !payload.scope.split(" ").includes("deck-builder")) return null;
-        const user = db.prepare("SELECT id FROM users WHERE auth_id=? AND deleted_at IS NULL").get(payload.sub!) as { id: number } | undefined;
+        const user = db.prepare("SELECT id FROM users WHERE auth_id=? AND deleted_at IS NULL AND standing!='banned'").get(payload.sub!) as { id: number } | undefined;
         const client = db.prepare('SELECT name FROM oauthClient WHERE clientId=? AND (disabled IS NULL OR disabled=0)').get(payload.client_id) as { name: string | null } | undefined;
         const consent = db.prepare('SELECT scopes FROM oauthConsent WHERE clientId=? AND userId=?').get(payload.client_id, payload.sub!) as { scopes: string } | undefined;
         const cutoff=user?db.prepare("SELECT value FROM user_settings WHERE user_id=? AND key=?").get(user.id,"oauth:revoked:"+payload.client_id) as {value:string}|undefined:undefined;

@@ -25,6 +25,7 @@ import { consentHtml, consentScript } from "./consent.ts";
 import { createHostedAuth, type HostedAuth } from "./auth.ts";
 import { accountInfo, chooseHandle, createInvite, adminInfo, exportAccount, deleteAccount, connectedClients, disconnectClient } from "./accounts.ts";
 import { createRateLimiter, LIMITS, RateLimitError } from "./ratelimit.ts";
+import { ActionLimitError, blockUser, listBlocked, moderate, moderationQueue, relations, report, requireWritable, spendAction, unblockUser } from "./safety.ts";
 import { clientIp, ipBucket, securityHeaders } from "./mode.ts";
 import { allowedRequest, getMode, localActor, publicOrigin, type Mode } from "./mode.ts";
 import { createToken, listTokens, revokeToken } from "./tokens.ts";
@@ -160,6 +161,13 @@ function validateNumbers(body: Record<string, any>) {
 // accepts the coding (RFC 9110 §12.5.3).
 const PLAYTEST_PATH = /^\/api\/decks\/\d+\/playtest(?:\/|$)/;
 const PLAYTEST_WRITE = /^\/api\/decks\/\d+\/playtest\/(?:actions|ui)$/;
+/** What a suspended account may still write (§19.6): leave, cut off its
+ * agents and servers, block people, report focus, and make a deck private. */
+const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/blocks|(?:PUT|POST) \/api\/focus)$/;
+function stillWritable(method: string, path: string, body: Record<string, unknown>): boolean {
+  if (SUSPENDED_WRITES.test(`${method} ${path}`)) return true;
+  return method === "PATCH" && /^\/api\/decks\/\d+\/sharing$/.test(path) && body.visibility === "private" && Object.keys(body).every(k => k === "visibility" || k === "expected_revision");
+}
 function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
   if (body.length < 1024) return null;
   const accepted = new Set(String(req.headers["accept-encoding"] ?? "").split(",").flatMap((part) => {
@@ -220,7 +228,17 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (!opts.jobs) throw new ServiceError("Background jobs are not configured",503);
       opts.jobs.enqueue(body.job); return { ok:true };
     });
+    // ---------- community safety (contract §19); UI only, no MCP tool ----------
+    route("GET", /^\/api\/blocks$/, actor => ({ blocked: listBlocked(db, actor) }));
+    route("POST", /^\/api\/blocks$/, (actor,_p,body) => blockUser(db, actor, String(body.handle ?? "")));
+    route("DELETE", /^\/api\/blocks\/([a-z0-9_-]+)$/, (actor,[handle]) => unblockUser(db, actor, handle));
+    route("GET", /^\/api\/relations$/, (actor,_p,_b,url) => relations(db, actor, { slug: url.searchParams.get("slug"), handle: url.searchParams.get("handle") }));
+    route("POST", /^\/api\/reports$/, (actor,_p,body) => report(db, actor, body));
+    route("GET", /^\/api\/admin\/reports$/, actor => moderationQueue(db, actor));
+    route("POST", /^\/api\/admin\/reports\/(\d+)$/, (actor,[id],body) => moderate(db, actor, num(id), body.action, String(body.reason ?? "")));
   }
+  // Hourly caps on making and sharing decks (§19.5); local mode has one person.
+  const spend = (actor: Actor, kind: "deck" | "publish") => { if (mode === "hosted") spendAction(db, actor, kind); };
 
   // ---------- decks ----------
   route("GET", /^\/api\/health$/, (actor) => ({
@@ -230,6 +248,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   }));
   route("GET", /^\/api\/decks$/, (actor) => listDecks(db, actor));
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
+    spend(actor, "deck");
     const id = createDeck(db, actor, String(body.name ?? ""), { category: body.category });
     if (body.category !== undefined) setDeckCategory(db, actor, id, body.category);
     // A deck started from its commander: one act, so a failed add leaves no deck.
@@ -248,7 +267,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     deleteDeck(db, actor, num(id));
     return { ok: true };
   });
-  route("POST", /^\/api\/decks\/(\d+)\/fork$/, (actor, [id], body) => ({
+  route("POST", /^\/api\/decks\/(\d+)\/fork$/, (actor, [id], body) => (spend(actor, "deck"), {
     state: state(actor, forkDeck(db, actor, num(id), String(body.name ?? ""))),
   }));
   route("GET", /^\/api\/decks\/(\d+)\/compare$/, (actor, [id], _b, url) => {
@@ -258,6 +277,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   // ---------- sharing (contract §18) ----------
   route("PATCH", /^\/api\/decks\/(\d+)\/sharing$/, (actor, [id], body) => withTransaction(db, () => {
+    if (body.visibility === "public" || body.visibility === "unlisted") spend(actor, "publish");
     if (body.visibility !== undefined) setVisibility(db, actor, num(id), body.visibility);
     if (body.publish_decisions !== undefined) setPublishDecisions(db, actor, num(id), body.publish_decisions);
     return { state: state(actor, num(id)) };
@@ -287,7 +307,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   publicRoute(/^\/api\/public\/decks\/([0-9A-Za-z]+)\/export$/, (viewer, [slug], _b, url) =>
     exportPublicDeck(db, viewer, slug, { categories: url.searchParams.get("categories") !== "off", includeMaybe: url.searchParams.get("include_maybe") === "on" }));
   publicRoute(/^\/api\/public\/users\/([a-z0-9_-]+)$/i, (viewer, [handle]) => ({ profile: publicProfile(db, viewer, handle) }));
-  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/fork$/, (actor, [slug], body) => ({
+  route("POST", /^\/api\/public\/decks\/([0-9A-Za-z]+)\/fork$/, (actor, [slug], body) => (spend(actor, "deck"), {
     state: state(actor, forkDeck(db, actor, { slug }, String(body.name ?? ""))),
   }));
 
@@ -749,7 +769,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         const body = await readJson(req); await withDatabase(()=>{
           const code=String(body.code ?? "");
           if(auth.claimsEnabled && code && !db.prepare("SELECT 1 FROM invites WHERE code=? AND used_by IS NULL").get(code))rateLimit("claim",clientIp(req));
-          auth.signup(req,res,code);
+          auth.signup(req,res,code,body.age_confirmed===true);
         }); return json(200,{ok:true});
       }
       if (mode === "hosted" && auth && (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/.well-known/"))) {
@@ -795,6 +815,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!actor) return json(401, { error: "Sign in is required" });
         if (mode === "hosted") {
           rateLimit("ui", String(actor.user_id));
+          if (!["GET", "HEAD"].includes(req.method ?? "")) await withDatabase(() => requireWritable(db, actor));
           if (!["GET", "HEAD"].includes(req.method ?? "") && req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
         }
         res.setHeader("Cache-Control", "no-store");
@@ -871,6 +892,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (!m) continue;
         const body = req.method === "GET" ? {} : await readJson(req);
         validateNumbers(body);
+        if (mode === "hosted" && r.mutates && actor && !stillWritable(req.method!, url.pathname, body)) requireWritable(db, actor);
         // Wrong pairing codes cost the caller's guess budget, like invite codes.
         if (mode === "hosted" && /^\/api\/servers\/connect(?:\/preview)?$/.test(url.pathname) && !pairingPending(db, body.code)) rateLimit("claim", clientIp(req));
         const isCommand = r.mutates && /^\/api\/(?:decks(?:\/|$)|memories(?:\/|$)|profile(?:\/|$)|document-edits(?:\/|$)|demo$|public\/decks\/.+\/fork$)/.test(url.pathname);
@@ -906,6 +928,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (e instanceof RateLimitError) {
         res.setHeader("Retry-After",String(e.retryAfter));
         if (e.kind === "ui") res.setHeader("X-Multiverse-UI-Limit","1");
+      }
+      if (e instanceof ActionLimitError) {
+        res.setHeader("Retry-After",String(e.retryAfter));
+        res.setHeader("X-Multiverse-Action-Limit","1");
       }
       if (e instanceof AppError) return json(e.status, { error: e.message });
       json(500, { error: "Something went wrong on our side. Try again in a moment." });

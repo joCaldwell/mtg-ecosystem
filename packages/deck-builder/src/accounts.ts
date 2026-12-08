@@ -3,12 +3,12 @@ import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi, requireAdmin, PermissionError } from "./actor.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError, isUniqueViolation } from "./errors.ts";
-import { RESERVED_HANDLES } from "./handles.ts";
+import { handleProblem } from "./handles.ts";
 import { exportDeck } from "./deck/interop.ts";
 
 export function accountInfo(db: Database, actor: Actor) {
   requireUi(actor, "manage your account");
-  const row = db.prepare("SELECT id,handle,display_name,is_admin,needs_handle,created_at FROM users WHERE id=? AND deleted_at IS NULL").get(actor.user_id) as { id: number; handle: string; display_name: string; is_admin: number; needs_handle: number; created_at: string } | undefined;
+  const row = db.prepare("SELECT id,handle,display_name,is_admin,needs_handle,standing,created_at FROM users WHERE id=? AND deleted_at IS NULL").get(actor.user_id) as { id: number; handle: string; display_name: string; is_admin: number; needs_handle: number; standing: "active" | "suspended" | "banned"; created_at: string } | undefined;
   if (!row) throw new ServiceError("Account not found", 404);
   const admins = (db.prepare("SELECT count(*) n FROM users WHERE is_admin=1 AND deleted_at IS NULL").get() as { n: number }).n;
   return { ...row, can_delete: !row.is_admin || admins > 1, deletion_reason: row.is_admin && admins === 1 ? "The last administrator cannot delete their account: someone must remain to manage invites and jobs." : null };
@@ -16,7 +16,8 @@ export function accountInfo(db: Database, actor: Actor) {
 export function chooseHandle(db: Database, actor: Actor, handle: string) {
   requireUi(actor, "choose your handle");
   if (!accountInfo(db,actor).needs_handle) throw new PermissionError("Handles can only be chosen during first-run setup");
-  if (RESERVED_HANDLES.has(handle) || !/^[a-z0-9_-]{3,24}$/.test(handle)) throw new ServiceError("Use 3–24 lowercase letters, digits, underscores or hyphens");
+  const problem = handleProblem(handle);
+  if (problem) throw new ServiceError(problem);
   try { db.prepare("UPDATE users SET handle=?,needs_handle=0 WHERE id=?").run(handle, actor.user_id); }
   catch (e) { if (isUniqueViolation(e)) throw new ServiceError("That handle is already taken", 409); throw e; }
   return accountInfo(db, actor);
@@ -32,6 +33,7 @@ export function adminInfo(db: Database, actor: Actor) {
   return {
     invites: db.prepare("SELECT code,created_at,used_at FROM invites WHERE created_by=? ORDER BY created_at DESC").all(actor.user_id) as { code: string; created_at: string; used_at: string | null }[],
     users: (db.prepare("SELECT count(*) n FROM users WHERE deleted_at IS NULL").get() as { n: number }).n,
+    open_reports: (db.prepare("SELECT count(DISTINCT target_id) n FROM reports WHERE resolved_at IS NULL").get() as { n: number }).n,
     database_bytes: (db.prepare("PRAGMA page_count").get() as { page_count: number }).page_count * (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size,
   };
 }
@@ -39,7 +41,9 @@ export function adminInfo(db: Database, actor: Actor) {
 const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
 // All global tables are explicit. Unknown tables must lead to a tenant root
 // through a real FK or known principal column; otherwise lifecycle fails closed.
-const globals = new Set(["cards", "card_names", "token_catalog", "card_token_links", "card_prices", "card_prices_staging", "meta", "jwks", "oauthResource", "oauthClientAssertion", "signup_intents", "sqlite_sequence", "game_stop_jobs", "game_server_pairings"]);
+const globals = new Set(["cards", "card_names", "token_catalog", "card_token_links", "card_prices", "card_prices_staging", "meta", "jwks", "oauthResource", "oauthClientAssertion", "signup_intents", "sqlite_sequence", "game_stop_jobs", "game_server_pairings",
+  // Moderation records (§19.6) outlive the accounts they name; banned sign-ins are digests only.
+  "moderation_log", "banned_identities"]);
 const isIndex = (name: string) => /^(cards_fts|memories_fts)(_|$)/.test(name);
 const secretColumns = new Set(["token", "token_hash", "clientSecret", "password", "accessToken", "refreshToken", "idToken", "privateKey", "rotationReplayResponse", "key_hash", "code_hash",
   // A reader's salted hash in deck_views: the same all day across decks, so an export would link one reader's visits.
