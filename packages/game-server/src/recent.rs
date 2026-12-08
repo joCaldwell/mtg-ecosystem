@@ -7,6 +7,12 @@ use std::collections::VecDeque;
 
 /// The web table log compares up to 64 consecutive views (`TRAIL_STEPS`).
 pub(crate) const RECENT: usize = 64;
+/// Serialized entry bytes per page, so a page of full views stays inside one
+/// IPC frame (`ipc::MAX_FRAME_BYTES`). A page always carries one entry.
+const PAGE_BYTES: usize = 2 * 1024 * 1024;
+const _: () = assert!(
+    crate::store::MAX_VIEW_BYTES < PAGE_BYTES && PAGE_BYTES < crate::ipc::MAX_FRAME_BYTES
+);
 
 pub(crate) fn kind(publication: &Publication) -> usize {
     match publication {
@@ -51,7 +57,7 @@ impl Recent {
         }
         let index = usize::from(seat);
         let ring = &self.entries[index];
-        let entries: Vec<StreamEntry> = if ring
+        let candidates: Vec<StreamEntry> = if ring
             .front()
             .is_some_and(|first| first.cursor.get() <= after + 1)
         {
@@ -67,6 +73,15 @@ impl Recent {
                 .take(limit as usize)
                 .collect()
         };
+        let mut bytes = 0;
+        let mut entries = Vec::with_capacity(candidates.len());
+        for entry in candidates {
+            bytes += serde_json::to_vec(&entry).map_err(|e| e.to_string())?.len();
+            if bytes > PAGE_BYTES && !entries.is_empty() {
+                break;
+            }
+            entries.push(entry);
+        }
         let next = entries
             .last()
             .map_or_else(|| Counter::new(after), |entry| entry.cursor.clone());

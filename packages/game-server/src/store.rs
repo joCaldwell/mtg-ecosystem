@@ -18,7 +18,9 @@ use std::{
 };
 
 pub const MAX_RECORD_BYTES: usize = 131_072;
-pub const MAX_VIEW_BYTES: usize = 65_536;
+/// One seat's full view. A four-player board near turn 140 is ~64 KiB
+/// (~420 bytes per object), so this leaves room for thousands of objects.
+pub const MAX_VIEW_BYTES: usize = 1024 * 1024;
 pub const MAX_PUBLICATIONS_PER_SEAT: usize = 2;
 const MAX_RECORD_PAGE: u32 = 128;
 
