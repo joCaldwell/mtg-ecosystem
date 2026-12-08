@@ -48,6 +48,12 @@ pub struct StackAbility {
 }
 
 impl StackAbility {
+    /// CR 113.7a: the kept values key of the face this ability's program
+    /// is read from; `source` is its source's card.
+    fn key(&self, source: CardId) -> copiable_identity::ValuesKey {
+        copiable_identity::ValuesKey::kept(source, self.face)
+    }
+
     fn of(entry: &StackInstance) -> Option<Box<Self>> {
         (!entry.kind.is_spell()).then(|| {
             Box::new(Self {
@@ -572,7 +578,7 @@ fn receipt_program<'a>(
         let definition = txn.fact_definition(fact.object, fact.transforms, fact.face_down)?;
         return state::spell_program(definition, modes, costs).map(Some);
     };
-    match state::ability_program(txn, &ability.kind, fact.object.card, ability.face, modes) {
+    match state::ability_program(txn, &ability.kind, ability.key(fact.object.card), modes) {
         Ok(program) => Ok(Some(program)),
         Err(_)
             if txn.entry(id).is_err()

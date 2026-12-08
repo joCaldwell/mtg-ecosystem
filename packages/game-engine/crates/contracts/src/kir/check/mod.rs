@@ -2206,13 +2206,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 )
                 .map(drop)
             }
-            // CR 701.24c: this is the resolving spell itself, rather than a
-            // reference to one of the ordinary object domains.
+            // CR 608.2n, 701.24c: this is the resolving spell itself, rather
+            // than a reference to one of the ordinary object domains.
             Verb::Move {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: Destination::OwnerLibraryShuffled,
+                to: Destination::OwnerLibraryShuffled | Destination::Exile,
             } if self.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
@@ -2721,6 +2721,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                         } if self.domain(*slot)? == &TargetDomain::StackOrBattlefield)
                     {
                         return unaudited("cross-zone target in nested control");
+                    }
+                    // CR 608.2n: the resolving spell leaves the stack only
+                    // as its final top-level instruction.
+                    if in_control
+                        && self.env.context == Context::Spell
+                        && matches!(
+                            verb,
+                            Verb::Move {
+                                what: SetExpr::One {
+                                    object: Ref::Source
+                                },
+                                ..
+                            }
+                        )
+                    {
+                        return unaudited("resolving spell movement needs a top-level instruction");
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {

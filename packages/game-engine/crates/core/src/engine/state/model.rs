@@ -445,6 +445,15 @@ impl StackInstance {
             .ok_or_else(|| "this invocation has no object source".into())
     }
 
+    /// CR 113.7a: the kept values key of the source face whose program
+    /// this spell or ability runs.
+    pub(crate) fn program_key(&self) -> Result<copiable_identity::ValuesKey, String> {
+        Ok(copiable_identity::ValuesKey::kept(
+            self.source_id()?.card,
+            self.program_face(),
+        ))
+    }
+
     /// A triggered ability's intervening-condition bindings (CR 603.4).
     pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
         let StackKind::Triggered {

@@ -386,10 +386,10 @@ fn origin_programs<'a>(
     // CR 113.7a: the program of the face that created the effect.
     // CR 113.7a, 113.10a: a granted program is on its grantor's face.
     if let Some(granted) = origin.granted {
-        let d = txn.face_definition(granted.grant.grantor.card, granted.face)?;
+        let d = txn.face_definition(granted.key())?;
         return ability_layers::granted_programs(d, granted.grant);
     }
-    let d = txn.face_definition(origin.source.card, origin.source_face)?;
+    let d = txn.face_definition(origin.source_key())?;
     if let Some(ActivatedAbilityIdentity::Printed { index }) = origin.activated_ability {
         return Ok(d
             .activated

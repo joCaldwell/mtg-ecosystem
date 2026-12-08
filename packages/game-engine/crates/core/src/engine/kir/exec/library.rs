@@ -397,7 +397,7 @@ fn selection_zone(from: SelectionZone, player: PlayerId) -> Zone {
     }
 }
 fn may_enter_battlefield(txn: &RulesTxn, card: CardId) -> Result<bool, String> {
-    let kind = txn.definition(card)?.characteristics.kind;
+    let kind = txn.card_definition(card)?.characteristics.kind;
     Ok(!matches!(kind, CardKind::Instant | CardKind::Sorcery))
 }
 fn entry_hosts(
@@ -436,7 +436,7 @@ fn entry_hosts(
 }
 fn departed_host_admissible(txn: &RulesTxn, aura: ObjectId) -> Result<bool, String> {
     Ok(txn
-        .face_definition(aura.card, CardFace::Front)?
+        .card_definition(aura.card)?
         .spell
         .as_ref()
         .and_then(|spell| spell.targets.first())
@@ -616,7 +616,7 @@ fn valid_entry_answers(
     };
     let auras: Vec<_> = hosts.iter().map(|(aura, _)| *aura).collect();
     for (aura, host) in hosts {
-        let printed = &txn.definition(aura.card)?.characteristics;
+        let printed = &txn.card_definition(aura.card)?.characteristics;
         if !printed.has_supported_aura_subtypes() {
             return Ok(false);
         }
@@ -625,7 +625,10 @@ fn valid_entry_answers(
         // printed definitions, so this holds after the searcher left.
         // COR-20: the Aura is read as the library card's face it was chosen
         // as, never as a live object.
-        let face = txn.face_definition(aura.card, aura.face)?;
+        let face = txn
+            .card_definition(aura.card)?
+            .face(aura.face)
+            .ok_or("card has no selected face")?;
         let Some(host) = host.object() else {
             if !host
                 .player()
@@ -660,7 +663,7 @@ fn valid_entry_answers(
     let shown: Vec<_> = revealed.iter().map(|(o, _)| *o).collect();
     for (entrant, card) in revealed {
         let reveals = txn
-            .definition(entrant.card)?
+            .card_definition(entrant.card)?
             .static_abilities
             .iter()
             .any(|a| matches!(a.effect, StaticEffect::RevealOrEnterTapped { .. }));
@@ -689,7 +692,7 @@ fn valid_entry_answers(
         let Some(next) = answered.peek() else {
             break;
         };
-        let definition = txn.definition(object.card)?;
+        let definition = txn.card_definition(object.card)?;
         let Some(amount) = definition
             .static_abilities
             .iter()
@@ -924,7 +927,7 @@ fn revealed_library_identities(
 ) -> Result<Vec<(PlayerId, String)>, String> {
     let mut revealed = found
         .iter()
-        .map(|object| Ok((player, txn.definition(object.card)?.oracle_id.clone())))
+        .map(|object| Ok((player, txn.card_definition(object.card)?.oracle_id.clone())))
         .collect::<Result<Vec<_>, String>>()?;
     revealed.sort();
     Ok(revealed)
