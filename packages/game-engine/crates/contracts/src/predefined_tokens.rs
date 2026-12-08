@@ -263,6 +263,7 @@ fn draw(terms: impl Into<Vec<CostTerm>>) -> PrintedAbilities {
 fn activated(terms: impl Into<Vec<CostTerm>>, verb: Verb) -> PrintedAbilities {
     PrintedAbilities {
         activated: vec![ActivatedAbility {
+            keyword: None,
             x_mana_cost: false,
             hybrid_mana: vec![],
             modal: None,

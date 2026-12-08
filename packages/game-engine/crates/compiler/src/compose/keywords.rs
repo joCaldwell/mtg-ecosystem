@@ -770,6 +770,7 @@ pub(super) fn crew(
         }),
     });
     Ok(ActivatedAbility {
+        keyword: None,
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -810,6 +811,7 @@ pub(super) fn equip(
         }),
     });
     Ok(ActivatedAbility {
+        keyword: Some(ActivationKeyword::Equip),
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -845,6 +847,7 @@ pub(super) fn outlast(
         block,
     ));
     Ok(ActivatedAbility {
+        keyword: None,
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -1066,6 +1069,7 @@ pub(super) fn cycling(
         block,
     ));
     Ok(ActivatedAbility {
+        keyword: Some(ActivationKeyword::Cycling),
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,
@@ -1144,6 +1148,7 @@ pub(super) fn typecycling(
         Instruction::act(Verb::Shuffle { player }, block),
     ];
     Ok(ActivatedAbility {
+        keyword: Some(ActivationKeyword::Cycling),
         x_mana_cost: false,
         hybrid_mana: vec![],
         modal: None,

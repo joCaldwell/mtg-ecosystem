@@ -228,12 +228,17 @@ pub enum StaticRule {
     /// CR 601.2f, 602.2b, 605.1a: activated abilities of the affected
     /// permanents (`abilities` says whether mana abilities are in) cost
     /// `change` less when `activator` activates them. The change joins the
-    /// ability's own changes in its cost lock.
+    /// ability's own changes in its cost lock. A `keyword` rule ("equip
+    /// abilities you activate") reaches only abilities of that keyword, and
+    /// its scope may name no permanent (`Anywhere`, empty filter), reaching
+    /// the ability wherever it functions.
     ActivationCost {
         affects: Scope,
         abilities: ActivationBan,
         activator: PlayerExpr,
         change: SpellCostChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keyword: Option<crate::ActivationKeyword>,
     },
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
@@ -2586,11 +2591,22 @@ impl crate::StaticAbility {
                         affects,
                         activator,
                         change: SpellCostChange::Reduce { mana, .. },
+                        keyword,
                         ..
                     } => {
                         on_battlefield
                             && condition.is_none()
                             && scope_valid(affects, definition, Layer::Ability)
+                            // "[Keyword] abilities you activate" names no
+                            // permanent; any other scope names permanents.
+                            && match affects {
+                                Scope::Matching {
+                                    filter,
+                                    member: None,
+                                    zone: ZoneExpr::Anywhere,
+                                } => keyword.is_some() && filter.0.is_empty(),
+                                scope => scope.zone().is_none_or(ZoneExpr::is_battlefield),
+                            }
                             && player_is_bound(activator)
                             && mana.colored.is_empty()
                             && mana.generic > Quantity::zero()
