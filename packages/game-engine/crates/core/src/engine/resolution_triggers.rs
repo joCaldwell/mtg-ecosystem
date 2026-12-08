@@ -105,6 +105,12 @@ pub struct ResolutionTrigger {
     retired: bool,
 }
 
+impl ResolutionTrigger {
+    pub(super) fn source(&self) -> ObjectId {
+        self.source
+    }
+}
+
 impl CreatorProgram {
     fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
         match entry.kind {

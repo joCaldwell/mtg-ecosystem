@@ -1042,6 +1042,10 @@ impl Walk<'_, '_, '_> {
                     })
                     .count()
             }
+            // CR 607.2a, 400.7: the cards linked to the activation's source.
+            SetExpr::LinkedExile {} if matches!(self.ctx, CondCtx::Activation { .. }) => txn
+                .linked_cards(self.source().ok_or("linked exile read has no source")?)
+                .len(),
             _ => return Err("condition set has no current-state reader".into()),
         })
     }

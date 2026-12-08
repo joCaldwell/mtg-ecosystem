@@ -1183,6 +1183,10 @@ fn compose_face(
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
             let label = source_block(block)?;
+            // CR 607.2a: a block that reads the face's linked exile, and the
+            // one block whose exile it reads.
+            let _reading = linked_exile::reading(linked_exile::reader(&typed_blocks, block)?);
+            let producer = linked_exile::producer(&typed_blocks, block);
             let line = &result.lines[block].text;
             resolution.spans(block, line, &typed_blocks[block])?;
             let segments = resolution.segments(block)?;
@@ -2090,6 +2094,9 @@ fn compose_face(
                                 None,
                             ),
                         )?;
+                        if producer {
+                            linked_exile::mark_producer(&mut ability.program.instructions)?;
+                        }
                         labels.activated.push(label);
                         definition.activated.push(ability);
                     }
@@ -2288,6 +2295,9 @@ fn compose_face(
                     let mut ability = ability;
                     if exile_pair.is_some_and(|(enter, _)| enter == block) {
                         linked_exile::mark_exile(&mut ability)?;
+                    }
+                    if producer {
+                        linked_exile::mark_producer(&mut ability.program.instructions)?;
                     }
                     limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                     labels.triggered.push(label);

@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2c444f9a2362998e8a91b521dabdcfaaec54e0a5bf8be831d3b3bb71bf3bc504",
+    "6c033e6a38c5a1d3457e58da43bfd47067cd5fe10cd8a4692166073952b387f5",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "95638e4982a922892ff12e411f48a9eefd437b12ccd70aa5b7339451fe253fa9",
+    "73d02e6225c8c453a88529451a9ce70e4889c59b9a473431a08aa6b14a77671d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3775,7 +3775,7 @@ fn linked_return_shapes() -> [String; 2] {
         "source": source,
         "exiled": exiled,
         "movement": OccurrenceId { batch: 1, path: vec![] },
-        "waits_for_trigger": true,
+        "linked_ability": true,
     });
     sample["state"]["linked_exile"] = serde_json::json!([link]);
     let retained = serde_json::to_string(&sample).unwrap();
