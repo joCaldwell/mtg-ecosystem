@@ -111,7 +111,7 @@ fn mana_ability_lock(
     if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
         return Ok(None);
     }
-    activation_cost_lock(txn, source, activator, None)
+    Ok(activation_cost_lock(txn, source, activator, None, &[])?.0)
 }
 
 fn mana_ability_quote(
@@ -233,16 +233,18 @@ impl RulesTxn {
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that
     /// apply now, each multiplied by its count, read from `source` as its
     /// statics are, then each battlefield static's change to what
-    /// `activator` pays for it. `None` is a mana ability (CR 605.1a), which
-    /// has no own changes and no keyword.
+    /// `activator` pays for it with `targets` chosen. `None` is a mana
+    /// ability (CR 605.1a), which has no own changes, keyword or targets.
+    /// The flag says a reduction waits on the chosen targets.
     #[inline]
     pub(super) fn activation_cost_lock(
         &self,
         source: ObjectId,
         activator: PlayerId,
         ability: Option<&mtg_contracts::ActivatedAbility>,
-    ) -> Result<Option<CostLock>, String> {
-        activation_cost_lock(self, source, activator, ability)
+        targets: &[ObjectId],
+    ) -> Result<(Option<CostLock>, bool), String> {
+        activation_cost_lock(self, source, activator, ability, targets)
     }
 
     #[inline]
@@ -345,16 +347,18 @@ fn activation_cost_lock(
     source: ObjectId,
     activator: PlayerId,
     ability: Option<&mtg_contracts::ActivatedAbility>,
-) -> Result<Option<CostLock>, String> {
+    targets: &[ObjectId],
+) -> Result<(Option<CostLock>, bool), String> {
     let changes = ability.map_or(&[][..], |ability| &ability.cost_changes);
-    let statics = txn.static_activation_changes(
+    let (statics, reduced_by_targets) = txn.static_activation_changes(
         source,
         activator,
         ability.is_none(),
         ability.and_then(|ability| ability.keyword),
+        targets,
     )?;
     if changes.is_empty() && statics.is_empty() {
-        return Ok(None);
+        return Ok((None, reduced_by_targets));
     }
     let object = txn.current(source)?;
     let mut locked = Vec::new();
@@ -373,7 +377,7 @@ fn activation_cost_lock(
         locked.push(applied);
     }
     locked.extend(statics);
-    Ok(Some(CostLock::activation(locked)))
+    Ok((Some(CostLock::activation(locked)), reduced_by_targets))
 }
 fn validate_hybrid_colors(
     txn: &RulesTxn,
@@ -692,16 +696,20 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         if entry.x.is_some() && needs_choice && entry.hybrid_colors.is_empty() {
             return Err("activation announcement order invariant".into());
         }
-        // CR 601.2f: a locked change is history (statics read when the
-        // total locked), so only its shape is checked here; the locked total
-        // is checked against it with the paid entry. A copy is never paid
-        // for and has no lock (CR 707.10).
+        // CR 601.2f, 602.2b: an activation's total locks after its targets.
+        // A locked change is history (statics read when the total locked),
+        // so only its shape is checked here; the locked total is checked
+        // against it with the paid entry. A copy is never paid for and has
+        // no lock (CR 707.10).
         let activation =
             matches!(entry.kind, StackKind::Activated { .. }) && entry.copy_of.is_none();
-        let printed = activation && !txn.entry_activated(entry)?.cost_changes.is_empty();
+        let announcing = entry.paid.is_none()
+            && matches!(frame, Frame::ChooseModes {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id);
         return match &entry.cost_lock {
-            None if !printed => Ok(()),
-            Some(lock) if activation && lock.increases == Quantity::zero() => Ok(()),
+            None if !activation || announcing || unfinished => Ok(()),
+            Some(lock) if activation && !announcing && lock.increases == Quantity::zero() => {
+                Ok(())
+            }
             _ => Err("activation cost lock invariant".into()),
         };
     }

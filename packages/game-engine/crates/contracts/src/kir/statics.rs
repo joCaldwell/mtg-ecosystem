@@ -231,7 +231,9 @@ pub enum StaticRule {
     /// ability's own changes in its cost lock. A `keyword` rule ("equip
     /// abilities you activate") reaches only abilities of that keyword, and
     /// its scope may name no permanent (`Anywhere`, empty filter), reaching
-    /// the ability wherever it functions.
+    /// the ability wherever it functions. A `targets` rule ("that target
+    /// this creature") applies only when the activation targets an object
+    /// in that scope, read as its total locks after targets.
     ActivationCost {
         affects: Scope,
         abilities: ActivationBan,
@@ -239,6 +241,8 @@ pub enum StaticRule {
         change: SpellCostChange,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keyword: Option<crate::ActivationKeyword>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<Scope>,
     },
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
@@ -908,8 +912,10 @@ impl StaticRule {
             | Self::Block { affects, .. }
             | Self::AttackRestriction { affects, .. }
             | Self::AttackCost { affects, .. }
-            | Self::ActivationCost { affects, .. }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. }) => vec![affects],
+            Self::ActivationCost {
+                affects, targets, ..
+            } => std::iter::once(affects).chain(targets).collect(),
             Self::Replacement { effect } => match effect {
                 ReplacementRule::Move { affects, .. } => vec![affects],
                 ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
@@ -2600,7 +2606,8 @@ impl crate::StaticAbility {
                         activator,
                         change: SpellCostChange::Reduce { mana, .. },
                         keyword,
-                        ..
+                        abilities,
+                        targets,
                     } => {
                         on_battlefield
                             && condition.is_none()
@@ -2614,6 +2621,15 @@ impl crate::StaticAbility {
                                     zone: ZoneExpr::Anywhere,
                                 } => keyword.is_some() && filter.0.is_empty(),
                                 scope => scope.zone().is_none_or(ZoneExpr::is_battlefield),
+                            }
+                            // CR 605.1a: mana abilities can't target. The
+                            // reader tests a target with `static_matches`
+                            // alone, which reads no zone, so only the
+                            // source names one.
+                            && match targets {
+                                None => true,
+                                Some(Scope::Source) => *abilities == ActivationBan::NonMana,
+                                Some(_) => false,
                             }
                             && player_is_bound(activator)
                             && mana.colored.is_empty()

@@ -2054,7 +2054,7 @@ fn activation_cost(
     if !mana.colored.is_empty() {
         return Err(gap("cost-modification:symbols"));
     }
-    let rule_for = |affects, abilities, activator, keyword| {
+    let rule_for = |affects, abilities, activator, keyword, targets| {
         rule(
             FunctioningZone::Battlefield,
             StaticRule::ActivationCost {
@@ -2063,6 +2063,7 @@ fn activation_cost(
                 activator,
                 change: SpellCostChange::Reduce { mana, floor },
                 keyword,
+                targets,
             },
             None,
         )
@@ -2079,17 +2080,32 @@ fn activation_cost(
                 ActivationBan::All,
                 PlayerExpr::EachPlayer,
                 None,
+                None,
             ))
         }
         // CR 702.6a, 702.29f: "[Equip|Cycling] abilities you activate cost
         // {N} less to activate" names no permanent: the ability is reached
         // wherever it functions, a typecycling ability as a cycling one.
+        // "...that target this creature" (CR 115.1) reads the targets the
+        // activation chose, so its total locks after them (CR 601.2c, 601.2f).
         (None, Some(activator), Some(abilities), Some(keyword))
             if matches!(activator.as_ref(), ast::PlayerRef::You(_))
                 && matches!(abilities.as_ref(), ast::ObjectRef::Each(each)
-                    if crate::operands::present_fields(&each.filter) == ["cls"]
+                    if matches!(crate::operands::present_fields(&each.filter)[..], ["cls"] | ["cls", "targets"])
                         && each.filter.cls == Some(ast::ObjectFilterCls::Ability)) =>
         {
+            let ast::ObjectRef::Each(each) = abilities.as_ref() else {
+                return Err(reject());
+            };
+            let targets = match each.filter.targets.as_deref() {
+                None => None,
+                Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(target))
+                    if scope(target, false)? == Scope::Source =>
+                {
+                    Some(Scope::Source)
+                }
+                Some(_) => return Err(gap("cost-modification:activation:targets")),
+            };
             let keyword = match keyword {
                 ast::CostModificationScopeActivateKeyword::Equip => ActivationKeyword::Equip,
                 ast::CostModificationScopeActivateKeyword::Cycling => ActivationKeyword::Cycling,
@@ -2104,6 +2120,7 @@ fn activation_cost(
                 ActivationBan::NonMana,
                 PlayerExpr::static_controller(),
                 Some(keyword),
+                targets,
             ))
         }
         _ => Err(reject()),

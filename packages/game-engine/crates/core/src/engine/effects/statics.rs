@@ -464,7 +464,8 @@ impl RulesTxn {
     }
 
     /// CR 601.2f, 602.2b, 605.1a: the changes battlefield statics make to
-    /// what `activator` pays to activate an ability of `source`.
+    /// what `activator` pays to activate an ability of `source` that targets
+    /// `targets`, and whether a reduction waits on the targets it chooses.
     #[inline]
     pub(in crate::engine) fn static_activation_changes(
         &self,
@@ -472,8 +473,9 @@ impl RulesTxn {
         activator: PlayerId,
         mana_ability: bool,
         keyword: Option<mtg_contracts::ActivationKeyword>,
-    ) -> Result<Vec<SpellCostChange>, String> {
-        static_activation_changes(self, source, activator, mana_ability, keyword)
+        targets: &[ObjectId],
+    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+        static_activation_changes(self, source, activator, mana_ability, keyword, targets)
     }
 
     #[inline]
@@ -1566,7 +1568,8 @@ fn static_activation_changes(
     activator: PlayerId,
     mana_ability: bool,
     keyword: Option<mtg_contracts::ActivationKeyword>,
-) -> Result<Vec<SpellCostChange>, String> {
+    targets: &[ObjectId],
+) -> Result<(Vec<SpellCostChange>, bool), String> {
     let target = txn.current(source)?;
     let mut rules = txn
         .live_static_rules(txn.battlefield_statics(None)?, |r| {
@@ -1580,6 +1583,7 @@ fn static_activation_changes(
                 activator: who,
                 change,
                 keyword: named,
+                targets: chosen,
             } if abilities.covers(mana_ability)
                 && named.is_none_or(|named| keyword == Some(named))
                 && txn.static_player(who, static_source.controller, activator)
@@ -1590,21 +1594,41 @@ fn static_activation_changes(
                         || crate::engine::layers::types::zone_reaches(zone, target)
                 }) =>
             {
-                Some((static_source, affects, change))
+                Some((static_source, affects, change, chosen))
             }
             _ => None,
         })
         .peekable();
     if rules.peek().is_none() {
-        return Ok(vec![]);
+        return Ok((vec![], false));
     }
     let facts = txn.color_layer(target.id)?;
-    Ok(rules
-        .filter(|(static_source, affects, _)| {
-            txn.static_matches(affects, static_source, target, &facts, target.controller)
-        })
-        .map(|(_, _, change)| change.clone())
-        .collect())
+    let mut changes = Vec::new();
+    let mut reduced_by_targets = false;
+    for (static_source, affects, change, chosen) in rules {
+        if !txn.static_matches(affects, static_source, target, &facts, target.controller) {
+            continue;
+        }
+        if let Some(chosen) = chosen {
+            // CR 115.1, 601.2c: "that target [this]": some chosen target is
+            // in the scope.
+            reduced_by_targets |= matches!(change, SpellCostChange::Reduce { .. });
+            let mut hit = false;
+            for id in targets {
+                let object = txn.current(*id)?;
+                let facts = txn.color_layer(object.id)?;
+                if txn.static_matches(chosen, static_source, object, &facts, object.controller) {
+                    hit = true;
+                    break;
+                }
+            }
+            if !hit {
+                continue;
+            }
+        }
+        changes.push(change.clone());
+    }
+    Ok((changes, reduced_by_targets))
 }
 
 fn has_flash_permission(
