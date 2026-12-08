@@ -658,7 +658,7 @@ CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(b
             ],
         )
         .map_err(error)?;
-        tx.commit().map_err(error)?;
+        crate::phase::time("sql_tx_commit", || tx.commit()).map_err(error)?;
         Ok(CommitResult::Committed(next))
     }
     pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<StreamPage, String> {

@@ -745,6 +745,7 @@ dependencies = [
  "mtg-build-id",
  "mtg-contracts",
  "mtg-core",
+ "mtg-sim",
  "rusqlite",
  "schemars",
  "serde",

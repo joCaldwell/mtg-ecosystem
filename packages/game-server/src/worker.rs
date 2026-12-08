@@ -351,10 +351,10 @@ fn publications(
     if coherent {
         after.ready = [false; 4];
         for seat in 0..4u8 {
-            let view = observe(game, seat)?;
+            let view = crate::phase::time("observe", || observe(game, seat))?;
             let index = usize::from(seat);
             after.ready[index] = view.decision.is_some();
-            let hash = digest(&view)?;
+            let hash = crate::phase::time("view_digest", || digest(&view))?;
             if before.observation_hashes[index].as_ref() != Some(&hash) {
                 after.observation_hashes[index] = Some(hash);
                 output[index].push(Publication::ViewReplaced {
@@ -397,7 +397,9 @@ fn publications(
                 next: Counter::new(after.viewer_cursors[index]),
                 has_more: false,
             };
-            if checked_publication(&page)?.len() > MAX_VIEW_BYTES {
+            if crate::phase::time("pub_check", || checked_publication(&page))?.len()
+                > MAX_VIEW_BYTES
+            {
                 return Err("publication resource bound".into());
             }
         }
@@ -722,14 +724,15 @@ impl Worker {
             host,
             execution_updates,
         } = candidate;
-        let hashes: [Result<Vec<String>, String>; 4] = std::array::from_fn(|seat| {
-            pubs[seat].iter().map(digest).collect::<Result<Vec<_>, _>>()
+        let hashes: [Result<Vec<String>, String>; 4] = crate::phase::time("pub_hash", || {
+            std::array::from_fn(|seat| pubs[seat].iter().map(digest).collect::<Result<Vec<_>, _>>())
         });
         let mut publication_hashes: [Vec<String>; 4] = std::array::from_fn(|_| vec![]);
         for (index, row) in hashes.into_iter().enumerate() {
             publication_hashes[index] = row?;
         }
-        let state_sha256 = candidate.state_digest()?;
+        let state_sha256 = crate::phase::time("state_digest", || candidate.state_digest())?;
+        let record_start = std::time::Instant::now();
         let body = WorkerRecord {
             worker_record_version: VERSION,
             elapsed_ns: elapsed,
@@ -757,6 +760,7 @@ impl Worker {
         if canonical(&wrapped)?.len() > MAX_RECORD_BYTES {
             return Err("worker record resource bound".into());
         }
+        crate::phase::since("record_encode", record_start);
         let transition = Transition {
             expected: self.head.clone(),
             next_boundary: candidate.rule_boundary(),
@@ -766,7 +770,9 @@ impl Worker {
             publications: pubs,
             execution_updates,
         };
-        match self.store.commit(self.store.generation(), transition) {
+        match crate::phase::time("store_commit", || {
+            self.store.commit(self.store.generation(), transition)
+        }) {
             Ok(CommitResult::Committed(head)) => {
                 self.game = candidate;
                 self.host = host;
@@ -883,8 +889,10 @@ impl Worker {
                 seat: PlayerId(seat),
             },
         };
-        let mut candidate = self.game.fork();
-        if let Err(reason) = apply_input(&mut candidate, &operation) {
+        let mut candidate = crate::phase::time("fork", || self.game.fork());
+        if let Err(reason) =
+            crate::phase::time("apply_input", || apply_input(&mut candidate, &operation))
+        {
             let rejection = if reason == "query resource bound" {
                 host.phase = WorkerPhase::Paused {
                     reason: PauseReason::QueryLimit,
@@ -1009,8 +1017,10 @@ impl Worker {
         let elapsed = self.elapsed(now)?;
         let mut host = self.host.clone();
         debit(&mut host, elapsed);
-        let mut candidate = self.game.fork();
-        let report = candidate.advance_with_report(Budget::new(QUANTUM));
+        let mut candidate = crate::phase::time("fork", || self.game.fork());
+        let report = crate::phase::time("advance_rules", || {
+            candidate.advance_with_report(Budget::new(QUANTUM))
+        });
         let expected_return = AdvanceStop::from_advance(report.advance);
         let execution_updates = process_facts(
             &mut host,
@@ -1115,7 +1125,7 @@ impl Worker {
         let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
-                game: self.game.fork(),
+                game: crate::phase::time("fork", || self.game.fork()),
                 host,
                 execution_updates: vec![],
             },
@@ -1560,7 +1570,7 @@ mod tests {
         time::Duration,
     };
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    struct Temp(PathBuf);
+    pub(super) struct Temp(PathBuf);
     impl Temp {
         fn new() -> Self {
             let p = std::env::temp_dir().join(format!(
@@ -1571,7 +1581,7 @@ mod tests {
             fs::create_dir(&p).unwrap();
             Self(p)
         }
-        fn pod(&self) -> PathBuf {
+        pub(super) fn pod(&self) -> PathBuf {
             self.0.join("pod")
         }
     }
@@ -1580,13 +1590,13 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    fn catalog() -> Catalog {
+    pub(super) fn catalog() -> Catalog {
         Catalog::read(include_str!(
             "../../game-engine/tests/fixtures/expected-match-ir.json"
         ))
         .unwrap()
     }
-    fn create() -> (Temp, Worker) {
+    pub(super) fn create() -> (Temp, Worker) {
         let temp = Temp::new();
         let worker = Worker::create(
             &temp.pod(),
@@ -1598,7 +1608,7 @@ mod tests {
         .unwrap();
         (temp, worker)
     }
-    fn now(worker: &Worker) -> Instant {
+    pub(super) fn now(worker: &Worker) -> Instant {
         worker.last_sample.unwrap()
     }
     fn settle(worker: &mut Worker) {
@@ -1618,7 +1628,12 @@ mod tests {
         }
         panic!("no ready request")
     }
-    fn request(worker: &Worker, seat: u8, id: u64, body: CommandBody) -> CommandEnvelope {
+    pub(super) fn request(
+        worker: &Worker,
+        seat: u8,
+        id: u64,
+        body: CommandBody,
+    ) -> CommandEnvelope {
         CommandEnvelope {
             protocol_version: crate::protocol::PROTOCOL_VERSION,
             command_id: format!("{id:032x}"),
@@ -2824,3 +2839,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "worker_profile.rs"]
+mod profile;
