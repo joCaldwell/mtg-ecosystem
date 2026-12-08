@@ -467,7 +467,7 @@ fn resolved_changes(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> impl Iterator<Item = (u64, &ResolvedChange)> {
-    // CR 611.3a, 400.7a: a resolved change reaches a spell it named.
+    // CR 611.2c, 400.7a: a resolved change reaches a spell it named.
     let present = txn
         .current(object)
         .is_ok_and(|o| o.present_on_battlefield() || o.zone == Zone::Stack);

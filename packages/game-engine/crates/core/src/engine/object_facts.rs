@@ -118,7 +118,7 @@ impl ObjectFacts for DerivedObject<'_> {
         self.game.structural_characteristics(self.object.id).ok()
     }
     // The color layer keeps the structural card types (CR 613.1d-e). A
-    // spell's colour can be changed (CR 611.3a).
+    // spell's colour can be changed (CR 611.2c).
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
         if self.proposed_face.is_some()
             || !matches!(self.object.zone, Zone::Battlefield | Zone::Stack)

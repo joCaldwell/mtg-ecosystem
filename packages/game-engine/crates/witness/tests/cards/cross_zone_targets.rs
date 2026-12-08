@@ -1,7 +1,7 @@
 //! CR 109.2b, 115.2b, 400.7 and 608.2b: one announced target can be
 //! a spell or a permanent, with the chosen branch fixed by its incarnation.
 //!
-//! CAP-61 cell 1: a resolved colour change reaches a spell (CR 611.3a) and
+//! CAP-61 cell 1: a resolved colour change reaches a spell (CR 611.2c, 109.2b) and
 //! continues on the permanent it becomes (CR 400.7a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;

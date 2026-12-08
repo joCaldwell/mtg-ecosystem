@@ -765,7 +765,7 @@ impl Strategy<'_> {
                     classes.contains(&StackTargetClass::Spell)
                         && predicate.is_none_or(|predicate| {
                             self.entry_program(v, s).is_some_and(|(d, _)| {
-                                // CR 611.3a: the published spell carries
+                                // CR 611.2c: the published spell carries
                                 // changes to its characteristics.
                                 let characteristics = v
                                     .objects

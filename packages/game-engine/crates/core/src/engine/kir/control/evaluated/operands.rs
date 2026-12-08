@@ -980,7 +980,7 @@ fn nested_continuous_kind(
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
     let mut targets = match what {
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
-        // CR 611.3a: the spell arm of a checked target.
+        // CR 109.2b: the spell arm of a checked target.
         _ if spell.is_some() => spell.and_then(|spell| spell.source).into_iter().collect(),
         _ => match txn.evaluated_objects(task, what)? {
             Resolved::Present(objects) => objects,

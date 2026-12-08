@@ -159,7 +159,7 @@ fn continuous_kind(
             if frame.legal_targets.get(*slot as usize) != Some(&true) {
                 return Ok(None);
             }
-            // CR 611.3a: the spell arm of a checked target is a live stack
+            // CR 109.2b: the spell arm of a checked target is a live stack
             // object.
             if let Some(spell) = spell {
                 vec![spell.source.ok_or("missing continuous effect target")?]

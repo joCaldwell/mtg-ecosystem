@@ -275,7 +275,7 @@ impl Walk<'_, '_> {
             return unaudited("characteristic setter values or duration");
         }
         if self.spell_target(what)? {
-            // CR 611.3a, 400.7a: a colour set on a spell lasts while it is on
+            // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
             // the stack and carries to the permanent it becomes; a later
             // zone change ends it (CR 400.7).
             if matches!(until, Until::AsLongAs { .. })

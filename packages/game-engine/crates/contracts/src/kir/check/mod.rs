@@ -2382,7 +2382,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
             },
             Verb::Continuous { what, changes, .. } => {
-                // CR 611.3a: a change can name a spell or permanent; the
+                // CR 109.2b: a change can name a spell or permanent; the
                 // audit admits which changes may reach the stack.
                 if let SetExpr::One {
                     object: object @ Ref::Target { .. },
