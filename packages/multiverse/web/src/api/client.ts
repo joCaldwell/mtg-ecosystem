@@ -1,4 +1,4 @@
-import type { GameAdmission, GameLaunchResult, GameRecord } from "@multiverse/game/contracts";
+import type { GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -35,7 +35,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, Lean
 // a contract change fails typechecking instead of failing at runtime.
 
 
-export type { GameAdmission, GameRecord, GameLaunchResult };
+export type { GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -137,13 +137,18 @@ type StateResponse = { state: DeckState; command?: CommandMeta };
 export type Outcome = "accept" | "reject";
 
 export const api = {
-  gameAdmission: (deck_id: number, expected_revision: number) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { deck_id, expected_revision }),
-  launchGame: (deck_id: number, expected_revision: number, request_id: string) => request<GameLaunchResult>("POST", "/api/games", { deck_id, expected_revision, request_id }),
+  /** `server_id` names one of the owner's servers; omitted, the site's own host. */
+  gameAdmission: (deck_id: number, expected_revision: number, server_id?: string) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { deck_id, expected_revision, ...(server_id ? { server_id } : {}) }),
+  launchGame: (deck_id: number, expected_revision: number, request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { deck_id, expected_revision, request_id, ...(server_id ? { server_id } : {}) }),
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
   humanGameSeat: (id: string, signal?: AbortSignal) => request<{ bootstrap_file: string }>("POST", `/api/games/${id}/seat`, {}, signal),
-  servers: () => request<{ servers: GameServerRecord[] }>("GET", "/api/servers"),
+  gameServers: () => request<GameServersView>("GET", "/api/games/servers"),
+  pauseServer: (id: string) => request<{ paused: number }>("POST", `/api/games/servers/${id}/pause`, {}),
+  restartServer: (id: string) => request<{ restarted: boolean }>("POST", `/api/games/servers/${id}/restart`, {}),
+  renameServer: (id: string, name: string) => request<{ server: GameServerRecord }>("PATCH", `/api/servers/${id}`, { name }),
+  removeServer: (id: string) => request<{ ok: boolean }>("DELETE", `/api/servers/${id}`),
   serverPairing: (code: string) => request<{ pairing: PairingDetails }>("POST", "/api/servers/connect/preview", { code }),
   connectServer: (code: string, name: string) => request<{ server: GameServerRecord }>("POST", "/api/servers/connect", { code, name }),
   disconnectClient: (client_id:string) => request<{ok:boolean}>("DELETE","/api/account/oauth",{client_id}),

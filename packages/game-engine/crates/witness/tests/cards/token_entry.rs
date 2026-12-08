@@ -378,6 +378,65 @@ fn a_copied_token_reads_no_cast_facts() {
     }
 }
 
+/// Briber's Purse (X = 2) under Jin-Gitaxias: the spell copy becomes a token
+/// that shows the Purse to every seat (CR 707.10, 707.2), and Oltec's token
+/// copy of that token shows it too (CR 707.3), before and after a restore. A
+/// snapshot naming another card, or none, on either is refused, for the
+/// spell copy's own form as for the token copy's.
+#[test]
+fn a_spell_copy_token_and_its_copy_show_the_copied_card() {
+    use crate::permanent_copies::{assert_forged_printed_refused, oracle_of, shown, shown_to_all};
+    let mut g = game(&[BRIBERS_PURSE], |b| {
+        forests(
+            b.permanent_or_hand("Briber's Purse", 0, 0, true)
+                .permanent_or_hand("Grizzly Bears", 0, 0, true),
+            4,
+        )
+    });
+    cast(
+        &mut g,
+        2,
+        Some(Answer::Number { value: 2.into() }),
+        &[4, 5],
+        unexpected,
+    );
+    let [jin_copy] = tokens(&g)[..] else {
+        panic!("{:?}", tokens(&g));
+    };
+    let purse = oracle_of(&g, CardId(2));
+    assert!(matches!(
+        &g.state.rules.tokens[&jin_copy.card].spec,
+        tokens::TokenTemplate::SpellCopy { copied_oracle_id: Some(printed), .. } if *printed == purse
+    ));
+    assert_eq!(shown(&g), shown_to_all(&[Some(&purse)]));
+    let jin = oracle_of(&g, CardId(0));
+    assert_forged_printed_refused(&g, jin_copy, Some(&jin));
+    assert_forged_printed_refused(&g, jin_copy, None);
+
+    copy_with_oltec(&mut g, 3, &[6, 7], jin_copy, unexpected);
+    let [_, oltec_copy] = tokens(&g)[..] else {
+        panic!("{:?}", tokens(&g));
+    };
+    assert_eq!(shown(&g), shown_to_all(&[Some(&purse), Some(&purse)]));
+    // The untagged template round-trips each copy form with its saved card.
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
+    for token in [jin_copy, oltec_copy] {
+        assert_eq!(
+            restored.state.rules.tokens[&token.card].spec,
+            g.state.rules.tokens[&token.card].spec
+        );
+    }
+    assert!(matches!(
+        restored.state.rules.tokens[&oltec_copy.card].spec,
+        tokens::TokenTemplate::TokenCopy { .. }
+    ));
+    assert_eq!(shown(&restored), shown(&g));
+    assert_forged_printed_refused(&g, oltec_copy, Some(&jin));
+    assert_forged_printed_refused(&g, oltec_copy, None);
+    checked(&g);
+    assert_recoverable((&g).into());
+}
+
 /// Doubling Season with a copy's entry (CR 614.5, 616.1): the spell copy
 /// isn't created, so it stays one token, and its entry counters double.
 /// Oltec's copy is created twice, and each of the two tokens enters with its

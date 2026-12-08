@@ -563,21 +563,7 @@ pub(crate) fn lower_static(
         }
         S::PreventDamage(x) => static_prevention(&x.prevention)?,
         S::RedirectDamage(x) => static_redirect(&x.redirection)?,
-        S::Prohibit(x) => match &*x.prohibition {
-            ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
-                Battlefield,
-                StaticRule::DamageCantBePrevented {
-                    event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, false)?,
-                },
-                None,
-            ),
-            ast::GameProhibition::Activate(x) => rule(
-                Battlefield,
-                StaticRule::ActivationProhibition(activation_prohibition(x)?),
-                None,
-            ),
-            _ => return Err(gap("prohibit")),
-        },
+        S::Prohibit(x) => game_prohibition(&x.prohibition)?,
         S::CastLimit(_) => return Err(gap("cast-limit")),
         S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
         S::AdditionalTriggers(_) => return Err(gap("additional-triggers")),
@@ -821,6 +807,27 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
         _ => return None,
     };
     matches!(who.as_ref(), ast::PlayerRef::You(_)).then_some(choice)
+}
+
+/// CR 101.2: a static "can't". A window ("during ...") is read only by the
+/// cast rule; every other prohibition with one rejects by name.
+fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility, Failure> {
+    Ok(match x {
+        ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
+            FunctioningZone::Battlefield,
+            StaticRule::DamageCantBePrevented {
+                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, false)?,
+            },
+            None,
+        ),
+        ast::GameProhibition::Activate(x) => rule(
+            FunctioningZone::Battlefield,
+            StaticRule::ActivationProhibition(activation_prohibition(x)?),
+            None,
+        ),
+        ast::GameProhibition::Variant0(x) => cast_prohibition_rule(x)?,
+        _ => return Err(gap("prohibit")),
+    })
 }
 
 /// CR 602.5, 605.1a, 109.2: "Activated abilities of [permanents] can't be
@@ -1623,6 +1630,68 @@ pub(super) fn restricted_action(
         ),
         _ => return Err(format!("player-rule:{}", variant(value))),
     })
+}
+
+/// CR 101.2, 601.3: the player and action of "[players] can't cast
+/// [spells]", shared by the static rule and the resolving install, which
+/// each lower the player and its window and reject with their own prefix.
+/// The spell filter is one [`kir::cast_spell_matches`] reads (face-fixed
+/// values, CR 601.2a); a zone the spell is cast from (Grafdigger's Cage) or
+/// "can't play" rejects by name.
+pub(super) fn cast_prohibition(
+    x: &ast::GameProhibitionVariant0,
+) -> Result<(&ast::PlayerRef, PlayerAction), String> {
+    if x.prohibition != ast::CardPlayInstructionAction::Cast {
+        return Err(format!("prohibit:{}", x.prohibition.as_str()));
+    }
+    if x.from.is_some() {
+        return Err("prohibit:cast:from".into());
+    }
+    let ast::ObjectRef::Each(each) = &*x.what else {
+        return Err(format!("prohibit:cast:spells:{}", variant(&*x.what)));
+    };
+    if each.filter.cls != Some(ast::ObjectFilterCls::Spell) {
+        return Err("prohibit:cast:spells:class".into());
+    }
+    let mut filter = (*each.filter).clone();
+    filter.cls = None;
+    let spells =
+        lower_static_filter(&filter).map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
+    if !kir::cast_spell_filter_admitted(&spells) {
+        return Err("player_restriction:cast:spell_filter".into());
+    }
+    if !spells.0.is_empty() {
+        return Err("prohibit:cast:filtered".into());
+    }
+    Ok((&x.who, PlayerAction::Cast { spells }))
+}
+
+/// CR 101.2, 500.1, 604.1: "[players] can't cast [spells] [during your
+/// turn]": a player rule whose window is its static condition. Any other
+/// window ("during combat", "next turn", a card's first turns) rejects
+/// by name.
+fn cast_prohibition_rule(x: &ast::GameProhibitionVariant0) -> Result<StaticAbility, Failure> {
+    let (who, action) = cast_prohibition(x).map_err(|code| gap(&code))?;
+    let window = match x.when.as_deref() {
+        None => None,
+        Some(ast::ProhibitionWindow::Turn(turn))
+            if matches!(*turn.whose, ast::PlayerRef::You(_)) =>
+        {
+            Some(Cond::Among {
+                player: PlayerExpr::active(),
+                players: PlayerExpr::static_controller(),
+            })
+        }
+        Some(other) => return Err(gap(&format!("prohibit:window:{}", variant(other)))),
+    };
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::PlayerRestriction(PlayerRestriction {
+            player: player(who)?,
+            action,
+        }),
+        window,
+    ))
 }
 
 fn hand_size(x: &ast::PlayerRuleMaximumHandSize) -> Result<StaticAbility, Failure> {
@@ -3134,6 +3203,121 @@ fn one(count: &ast::Amount) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prohibit(raw: serde_json::Value) -> Result<StaticAbility, Failure> {
+        game_prohibition(&serde_json::from_value(raw).unwrap())
+    }
+
+    fn spells() -> serde_json::Value {
+        serde_json::json!({"ref": "each", "filter": {"cls": "spell"}})
+    }
+
+    /// CR 101.2, 500.1, 604.1: "Your opponents can't cast spells during
+    /// your turn" (Dragonlord Dromoka) is the opponents' cast rule under the
+    /// "your turn" condition; with no window it is unconditional.
+    #[test]
+    fn cast_prohibition_reads_only_your_turn_as_its_window() {
+        let rule = prohibit(serde_json::json!({
+            "prohibition": "cast", "who": {"player": "each-opponent"}, "what": spells(),
+            "when": {"during": "turn", "whose": {"player": "you"}},
+        }))
+        .unwrap();
+        let StaticEffect::Rule {
+            rule: StaticRule::PlayerRestriction(restriction),
+            condition,
+        } = rule.effect
+        else {
+            panic!("{rule:?}");
+        };
+        assert_eq!(
+            restriction,
+            PlayerRestriction {
+                player: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
+                action: PlayerAction::Cast {
+                    spells: Pred(vec![])
+                },
+            }
+        );
+        assert_eq!(
+            condition,
+            Some(Cond::Among {
+                player: PlayerExpr::active(),
+                players: PlayerExpr::static_controller(),
+            })
+        );
+    }
+
+    /// Lead-named refusals: Marisi's "during combat", Azor's and Sphinx's
+    /// Decree's "next turn", Serra Avenger's first turns, another player's
+    /// turn, Grafdigger's Cage's zones, Wardscale Dragon's defending
+    /// player, a filtered or "play" rule, Grand Abolisher's activation ban,
+    /// and a damage rule with a window.
+    #[test]
+    fn other_cast_prohibitions_reject_by_name() {
+        let cast = |extra: serde_json::Value| {
+            let mut raw = serde_json::json!({
+                "prohibition": "cast", "who": {"player": "each-opponent"}, "what": spells(),
+            });
+            raw.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            prohibit(raw).unwrap_err().reason
+        };
+        let window = |when| cast(serde_json::json!({"when": when}));
+        assert_eq!(
+            window(serde_json::json!({"during": "combat"})),
+            "static:prohibit:window:combat"
+        );
+        assert_eq!(
+            window(serde_json::json!({"during": "next-turn", "whose": {"player": "you"}})),
+            "static:prohibit:window:next_turn"
+        );
+        assert_eq!(
+            window(
+                serde_json::json!({"during": "first-turns", "whose": {"player": "you"}, "count": 3})
+            ),
+            "static:prohibit:window:first_turns"
+        );
+        assert_eq!(
+            window(serde_json::json!({"during": "turn", "whose": {"player": "each-opponent"}})),
+            "static:prohibit:window:turn"
+        );
+        assert_eq!(
+            cast(serde_json::json!({
+                "from": {"relation": "in", "zones": [{"zone": "graveyard"}, {"zone": "library"}]},
+            })),
+            "static:prohibit:cast:from"
+        );
+        assert_eq!(
+            cast(serde_json::json!({"who": {"player": "defending-player"}})),
+            "static:player"
+        );
+        assert_eq!(
+            cast(
+                serde_json::json!({"what": {"ref": "each", "filter": {"types": ["creature"], "cls": "spell"}}})
+            ),
+            "static:prohibit:cast:filtered"
+        );
+        assert_eq!(
+            cast(serde_json::json!({"prohibition": "play"})),
+            "static:prohibit:play"
+        );
+        let abolisher = prohibit(serde_json::json!({
+            "prohibition": "activate", "who": {"player": "each-opponent"},
+            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
+                "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
+            "when": {"during": "turn", "whose": {"player": "you"}},
+        }));
+        assert_eq!(
+            abolisher.unwrap_err().reason,
+            "static:prohibit:activate:activator"
+        );
+        let damage = prohibit(serde_json::json!({
+            "prohibition": "prevent-damage", "kind": "all",
+            "when": {"during": "turn", "whose": {"player": "you"}},
+        }));
+        assert_eq!(damage.unwrap_err().reason, "static:prohibit");
+    }
 
     #[test]
     fn cda_rejects_distinct_power_before_layer_seven() {

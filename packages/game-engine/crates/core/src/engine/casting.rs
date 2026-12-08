@@ -620,6 +620,11 @@ fn priority_spell_with_grant(
         return Err(RuleError::illegal("invalid or unsupported cast"));
     }
     let program = definition.spell.as_ref().ok_or("missing cast program")?;
+    if txn.cast_prohibited(player, &definition.characteristics)? {
+        return Err(RuleError::illegal(
+            "a rule says this player can't cast this spell",
+        ));
+    }
     // CR 601.2/702.8a: only the permission authority supplies timing/zone
     // access. Global prohibitions still apply to every eventual authority.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -757,6 +762,12 @@ fn face_down_announcement(
         .spell
         .as_ref()
         .ok_or("missing face-down program")?;
+    // CR 708.4: a face-down spell has only its face-down characteristics.
+    if txn.cast_prohibited(player, &face_down.characteristics)? {
+        return Err(RuleError::illegal(
+            "a rule says this player can't cast this spell",
+        ));
+    }
     if program.timing == SpellTiming::MainPhase
         && !txn.main_phase_action(player)
         && !txn.has_flash_permission(object, CardFace::Front, true, player)?
@@ -1072,9 +1083,12 @@ fn resolution_spell_announcement(
     let Some(program) = definition.spell.as_ref() else {
         return Ok(None);
     };
-    if txn
-        .spell_proposal_obstacle(program, player, &definition.characteristics)?
-        .is_some()
+    // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
+    // one a rule can prohibit; the card stays where it is.
+    if txn.cast_prohibited(player, &definition.characteristics)?
+        || txn
+            .spell_proposal_obstacle(program, player, &definition.characteristics)?
+            .is_some()
     {
         return Ok(None);
     }

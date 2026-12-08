@@ -18,7 +18,9 @@ export type GameAdmission =
   | { state: "unsupported"; code: "deck" | "multiple_commanders" | "companion" | "catalog" }
   | { state: "supported"; identity: GameIdentity; deck_sha256: string; launch_ready: boolean };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
-export type GamePause = "consumer_failed" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded";
+/** `owner_paused`: the owner paused the games on a self-hosted server; like
+ * host absence it counts toward neither lifetime nor think time. */
+export type GamePause = "consumer_failed" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused";
 export interface GameRecord {
   id: string;
   deck: GameDeck;
@@ -136,6 +138,33 @@ export interface GameServerAdapters {
   adapter(server: string): NativeGameAdapter | undefined;
   /** Browser qualification for that server's exact identity. */
   browser_session_qualified(identity: GameIdentity): boolean;
+  /** Connected, and whether this site can launch games on its build. */
+  status(server: string): { status: GameServerStatus; engine_build_id: string | null; needed_version: string | null };
+  /** Ends the server's connection; it stops its seats and reconnects at once.
+   * False while the server is away. */
+  restart(server: string): boolean;
+}
+/** `update_required`: connected, but this site cannot launch games on its build. */
+export type GameServerStatus = "online" | "offline" | "update_required";
+/** One of the owner's servers on the Servers page and the New game picker. */
+export interface GameServerView {
+  id: string;
+  name: string;
+  platform: string;
+  version: string;
+  last_seen_at: string | null;
+  status: GameServerStatus;
+  /** The engine build the connected server reports. */
+  engine_build_id: string | null;
+  /** When an update is required, the version the site offers (`release.json`). */
+  needed_version: string | null;
+  /** The owner's games on this server that have not ended. */
+  games: GameRecord[];
+}
+export interface GameServersView {
+  /** The site runs games on its own host too. */
+  site_host: boolean;
+  servers: GameServerView[];
 }
 export interface GameCoordinatorOptions {
   native?: NativeGameAdapter;

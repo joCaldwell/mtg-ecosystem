@@ -19,7 +19,7 @@ export interface BridgeOptions {
   /** The site launches no game on this build; `release` is the one it needs. */
   update?(release: ServerRelease | null): void;
 }
-const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "completed", "shutdown", "owner_deleted"]);
+const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "completed", "shutdown", "owner_deleted"]);
 const gameId = (value: unknown) => typeof value === "object" && value !== null && typeof (value as GameStopTarget).id === "string" && /^[a-f0-9]{32}$/.test((value as GameStopTarget).id);
 
 /** Runs until the key is revoked or `signal` aborts; reconnects otherwise. */
@@ -38,6 +38,8 @@ export async function runBridge(options: BridgeOptions, signal: AbortSignal): Pr
       const outcome = await session(options, games, signal, () => { failures = 0; });
       await stopAll();
       if (signal.aborted) break;
+      // The owner restarted this server: every seat stopped; connect again now.
+      if (outcome === "restart") { options.log("Restarting…"); continue; }
       if (outcome === "revoked" || await options.revoked().catch(() => false)) return "revoked";
       failures++;
       // Jittered exponential backoff, 1–30 s, keeps a site restart from being
@@ -50,7 +52,7 @@ export async function runBridge(options: BridgeOptions, signal: AbortSignal): Pr
   } finally { await stopAll(); }
 }
 
-function session(options: BridgeOptions, games: Map<string, GameStopTarget>, signal: AbortSignal, connected: () => void): Promise<"revoked" | "connected" | "failed"> {
+function session(options: BridgeOptions, games: Map<string, GameStopTarget>, signal: AbortSignal, connected: () => void): Promise<"revoked" | "restart" | "connected" | "failed"> {
   return new Promise(resolve => {
     // Node's WebSocket client (undici) sends the key as a header, never in the
     // URL: https://nodejs.org/api/globals.html#class-websocket
@@ -90,7 +92,7 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
     socket.addEventListener("close", event => {
       clearTimeout(silence); signal.removeEventListener("abort", abort);
       for (const controller of inflight.values()) controller.abort();
-      resolve(event.code === CLOSE.revoked ? "revoked" : opened ? "connected" : "failed");
+      resolve(event.code === CLOSE.revoked ? "revoked" : event.code === CLOSE.restart ? "restart" : opened ? "connected" : "failed");
     });
     socket.addEventListener("error", () => { /* close follows */ });
   });

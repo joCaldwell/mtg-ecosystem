@@ -40,7 +40,11 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   let closed = false;
   const drop = (connection: Connection) => {
     connections.delete(connection);
-    if (online.get(connection.server) === connection) online.delete(connection.server);
+    if (online.get(connection.server) === connection) {
+      online.delete(connection.server);
+      // Offline servers show when they were last seen.
+      void ports.sql(() => ports.servers.disconnected(connection.server)).catch(() => {});
+    }
     for (const waiter of connection.pending.values()) waiter.reject(failure());
     connection.pending.clear();
   };
@@ -154,6 +158,19 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
     adapters: {
       adapter: server => online.get(server)?.adapter,
       browser_session_qualified: identity => options.browser_session_qualified(identity),
+      status: server => {
+        const hello = online.get(server)?.hello;
+        if (!hello) return { status: "offline", engine_build_id: null, needed_version: null };
+        // The site launches games only on a qualified lifecycle and build.
+        const ready = hello.lifecycle_qualified && options.browser_session_qualified(hello.identity);
+        return { status: ready ? "online" : "update_required", engine_build_id: hello.identity.engine_build_id, needed_version: ready ? null : options.release?.build.slice(0, 12) ?? null };
+      },
+      restart: server => {
+        const connection = online.get(server);
+        if (!connection) return false;
+        connection.peer.close(CLOSE.restart, "restart"); drop(connection);
+        return true;
+      },
     } satisfies GameServerAdapters,
     online: (server: string) => online.has(server),
     /** The server was removed; any connection it has open ends now. */

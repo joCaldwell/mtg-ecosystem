@@ -5518,3 +5518,227 @@ fn sacrifice_is_trigger_or_activation_existence_this_turn() {
         ))
     );
 }
+
+/// CR 608.2c, 608.2h: a resolving "if" reads its triggered source's counters
+/// of one admitted kind. The read is the resolving site's alone; any other
+/// kind, referent, context, zone or nested program is refused by name.
+#[test]
+fn a_resolving_if_reads_only_its_triggered_sources_admitted_counters() {
+    use crate::FunctioningZone::{Battlefield, Graveyard};
+    use crate::{Instruction, SpellProgram, SpellTiming};
+
+    let targets = creature_target();
+    let triggered = Env {
+        context: Context::Triggered,
+        source_zone: Battlefield,
+        ..spell(&targets)
+    };
+    let you = || PlayerExpr::you(Context::Triggered);
+    let read = |object, counter| Node::If {
+        condition: Cond::Compare {
+            left: Amount::CountersOn { object, counter },
+            cmp: Cmp::AtLeast,
+            right: Amount::fixed(2),
+        },
+        then: Box::new(gain(you(), Amount::fixed(1))),
+        otherwise: None,
+    };
+    let velocity = || {
+        Some(CounterKind::Named {
+            name: "velocity".into(),
+        })
+    };
+    let rejected = |node: &Node, env: &Env, detail: &str| match check(node, env) {
+        Err(KirError::Unaudited(found)) => assert_eq!(found, detail),
+        other => panic!("{detail}: {other:?}"),
+    };
+    check(
+        &read(Ref::Source, velocity()),
+        &Env {
+            targets: &[],
+            ..triggered
+        },
+    )
+    .unwrap();
+    check(
+        &Node::If {
+            condition: Cond::Not {
+                condition: Box::new(Cond::Compare {
+                    left: Amount::CountersOn {
+                        object: Ref::Source,
+                        counter: Some(CounterKind::PlusOnePlusOne),
+                    },
+                    cmp: Cmp::Exactly,
+                    right: Amount::fixed(4),
+                }),
+            },
+            then: Box::new(gain(you(), Amount::fixed(1))),
+            otherwise: None,
+        },
+        &Env {
+            targets: &[],
+            ..triggered
+        },
+    )
+    .unwrap();
+    let bare = Env {
+        targets: &[],
+        ..triggered
+    };
+    for counter in [None, Some(CounterKind::Loyalty)] {
+        rejected(&read(Ref::Source, counter), &bare, "condition:counter_kind");
+    }
+    rejected(
+        &read(Ref::Target { slot: 0 }, velocity()),
+        &triggered,
+        "condition:counter_object",
+    );
+    for env in [
+        Env {
+            context: Context::Activated,
+            ..bare
+        },
+        Env {
+            source_zone: Graveyard,
+            ..bare
+        },
+    ] {
+        rejected(
+            &read(Ref::Source, velocity()),
+            &env,
+            "condition:source_zone",
+        );
+    }
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions.push(Instruction::Kernel {
+        node: read(Ref::Source, velocity()),
+        source_block: 0,
+    });
+    let reflexive = Node::Seq(vec![
+        Node::Do(Verb::Mill {
+            player: you(),
+            amount: Amount::fixed(1),
+        }),
+        Node::Reflexive {
+            when: ReflexiveWhen::Performed { step: 0 },
+            program: Box::new(program),
+        },
+    ]);
+    rejected(&reflexive, &bare, "condition:source_zone");
+    // A choice bound shares the control-amount audit, which keeps refusing.
+    let set = SetExpr::Matching {
+        zone: ZoneExpr::Graveyards,
+        filter: Pred::default(),
+    };
+    let size = Amount::Count { set: set.clone() };
+    let bounded = |maximum| Node::Choose {
+        var: 1,
+        chooser: ChoiceBy::decision(you()),
+        domain: ChoiceDomain::Objects {
+            set: set.clone(),
+            minimum: size.clone(),
+            maximum,
+        },
+        body: Box::new(Node::ForEach {
+            var: 2,
+            over: Domain::Objects {
+                set: SetExpr::Pool {
+                    pool: Ref::BoundVar { id: 1 },
+                },
+            },
+            body: Box::new(gain(
+                PlayerExpr::OwnerOf {
+                    object: Ref::BoundVar { id: 2 },
+                },
+                Amount::fixed(1),
+            )),
+        }),
+    };
+    check(&bounded(size.clone()), &bare).unwrap();
+    let source_counters = Amount::CountersOn {
+        object: Ref::Source,
+        counter: velocity(),
+    };
+    rejected(&bounded(source_counters), &bare, "control amount");
+}
+
+/// CR 603.10a: a "one or more" group of deaths looks back like one death,
+/// so a printed "while" on it is refused as on a single death.
+#[test]
+fn a_grouped_death_looks_back() {
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let grouped = |pattern: EventPattern| EventPattern::Grouped {
+        pattern: Box::new(pattern),
+        by: EventGroupBy::Event,
+    };
+    let entry = EventPattern::Enters {
+        object: Pred::creatures(),
+    };
+    assert!(death.looks_back());
+    assert!(grouped(death.clone()).looks_back());
+    assert!(
+        EventPattern::AnyOf {
+            first: Box::new(grouped(entry.clone())),
+            second: Box::new(grouped(death.clone())),
+        }
+        .looks_back()
+    );
+    assert!(!grouped(entry).looks_back());
+    let monarch = Cond::Designated {
+        players: PlayerExpr::you(Context::Triggered),
+        designation: PlayerDesignation::Monarch,
+    };
+    assert!(check_trigger_gate(&grouped(death), &monarch).is_err());
+}
+
+/// Reader test, not a card witness: a printed "while" admits what an
+/// intervening "if" on the same event admits at its first read (CR 603.2,
+/// 603.10). Encumbered Reejerey's and Reluctant Dounguard's -1/-1 counter on
+/// the source is read after a tap and after another creature enters; a
+/// targeting trigger reads no condition (CR 601.2c), and a cast has no gate
+/// reader (CR 601.2i).
+#[test]
+fn a_gate_admits_what_an_intervening_if_first_reads() {
+    let counter = Cond::Compare {
+        left: Amount::CountersOn {
+            object: Ref::Source,
+            counter: Some(CounterKind::MinusOneMinusOne),
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(1),
+    };
+    let tapped = EventPattern::BecomesTapped {
+        object: Pred::source(),
+        activator: None,
+    };
+    let enters = EventPattern::Enters {
+        object: Pred::creatures(),
+    };
+    for pattern in [&tapped, &enters] {
+        assert_eq!(check_trigger_gate(pattern, &counter), Ok(()), "{pattern:?}");
+        assert_eq!(
+            check_cond(CondSite::Trigger { pattern }, &counter),
+            Ok(()),
+            "{pattern:?}"
+        );
+    }
+    let targeted = EventPattern::BecomesTarget {
+        object: Pred::source(),
+        by: PlayerExpr::opponents(Context::Triggered),
+        kind: TargetingKind::SpellOrAbility,
+    };
+    assert!(check_trigger_gate(&targeted, &counter).is_err());
+    let cast = EventPattern::Cast {
+        caster: PlayerExpr::opponents(Context::Triggered),
+        spell: Pred::default(),
+        targets_source: false,
+        target: Pred::default(),
+    };
+    let monarch = Cond::Designated {
+        players: PlayerExpr::you(Context::Triggered),
+        designation: PlayerDesignation::Monarch,
+    };
+    assert!(check_trigger_gate(&cast, &monarch).is_err());
+}

@@ -1295,17 +1295,20 @@ fn gate_reject(detail: &str) -> Failure {
 /// ability triggers only if the condition holds as the event occurs, and the
 /// condition is never checked again (unlike an intervening "if", CR 603.4).
 /// It lowers to the event's pattern ([`pattern`]) and its `match_if`,
-/// admitted by [`kir::check_trigger_gate`]. Each class it doesn't admit
-/// rejects by name, classed by the lowered event:
+/// through the intervening "if" lowering ([`intervening`]) and admitted by
+/// [`kir::check_trigger_gate`]: one reader, at the event. Each class it
+/// doesn't admit rejects by name:
 ///
+/// - `modifier`: a qualifier on the gated event;
 /// - `subject_status:saddled` (CR 702.171b);
-/// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
-///   whose gate would be read before the event (CR 603.10a);
-/// - `cast`: a cast event (CR 601.2i);
-/// - `designation`: a player designation such as the monarch (CR 724);
-/// - `source_state`: the source's own status, counters or zone;
 /// - `nested`: a gate inside another gate;
-/// - `pattern:<event>` and `predicate`: any other event or condition.
+/// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
+///   alone or in a "one or more" group, whose gate would be read before the
+///   event (CR 603.10a);
+/// - `cast`: a cast event (CR 601.2i);
+/// - `designation`, `source_state` and `predicate`: a player designation
+///   such as the monarch (CR 725), the source's own status, counters or
+///   zone, or any other condition the reader can't read at this event.
 fn gated(
     card: &Card<'_>,
     gated: &ast::TriggerEventGated,
@@ -1331,14 +1334,11 @@ fn gated(
     if inner.is_some() {
         return Err(gate_reject("nested"));
     }
-    for event in pattern.alternatives() {
-        match event {
-            EventPattern::Dies { .. }
-            | EventPattern::Sacrifices { .. }
-            | EventPattern::LeavesBattlefield { .. } => return Err(gate_reject("look_back")),
-            EventPattern::Cast { .. } => return Err(gate_reject("cast")),
-            _ => {}
-        }
+    if pattern.looks_back() {
+        return Err(gate_reject("look_back"));
+    }
+    if pattern.observes_cast() {
+        return Err(gate_reject("cast"));
     }
     let source = |what: &ast::ObjectRef| {
         matches!(
@@ -1346,23 +1346,14 @@ fn gated(
             ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
         )
     };
-    match clause {
-        ast::Condition::Designation(_) if !pattern.supports_trigger_gate() => {
-            return Err(gate_reject("designation"));
-        }
-        ast::Condition::IsFilter(state) if source(&state.what) => {
-            return Err(gate_reject("source_state"));
-        }
-        ast::Condition::Status(state) if source(&state.what) => {
-            return Err(gate_reject("source_state"));
-        }
-        _ => {}
-    }
-    if !pattern.supports_trigger_gate() {
-        return Err(gate_reject(&format!("pattern:{}", pattern.reporting_key())));
-    }
-    let cond = intervening(clause, &pattern, None).map_err(|_| gate_reject("predicate"))?;
-    kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject("predicate"))?;
+    let class = match clause {
+        ast::Condition::Designation(_) => "designation",
+        ast::Condition::IsFilter(state) if source(&state.what) => "source_state",
+        ast::Condition::Status(state) if source(&state.what) => "source_state",
+        _ => "predicate",
+    };
+    let cond = intervening(clause, &pattern, None).map_err(|_| gate_reject(class))?;
+    kir::check_trigger_gate(&pattern, &cond).map_err(|_| gate_reject(class))?;
     Ok((pattern, cond))
 }
 
@@ -1389,27 +1380,9 @@ pub(super) fn intervening(
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
         condition::public_set(filter, &you, controller, || reject("counted_set"))
     };
-    let event_role = |what: &ast::ObjectRef| {
-        use crate::resolution::{RefEntry, ResolvedRef, object_role};
-        let crate::references::Resolved {
-            entry: RefEntry::Ref(entry),
-        } = crate::references::object(what)?
-        else {
-            return None;
-        };
-        if entry.scope.is_none()
-            && let ResolvedRef::EventObject(event) = *entry.r#ref
-        {
-            return object_role(&event.role);
-        }
-        None
-    };
+    let event_role = condition::event_role;
     let roles = crate::operands::EventRoles::of(pattern);
-    let source = |what: &ast::ObjectRef| {
-        crate::references::names_source(what)
-            || (matches!(what, ast::ObjectRef::It(_))
-                && event_role(what).is_some_and(|role| roles.source_object(role)))
-    };
+    let source = |what: &ast::ObjectRef| condition::names_own_source(what, roles);
     // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
     // source, including an event pronoun proved to name that source in every
     // alternative. Past tense can read the accounted object's departure facts.
@@ -1436,8 +1409,7 @@ pub(super) fn intervening(
         // CR 122.1–2, 603.4: a standalone counter comparison measures the
         // object this condition binds, including its past appearance.
         if let ast::Condition::IsFilter(is) = clause
-            && let Some([constraint]) = is.filter.counter_constraints.as_deref()
-            && crate::operands::present_fields(&is.filter) == ["counter_constraints"]
+            && let Some(constraint) = condition::counter_comparison(is)
         {
             let object = object(&format!("{path}/what"), &is.what, is.time.is_some())?;
             let (counter, cmp, value) =

@@ -560,6 +560,7 @@ fn validate_completion(
             original,
             original_face_down,
             stack_id,
+            ..
         } = token.spec
         else {
             return Err(invalid());

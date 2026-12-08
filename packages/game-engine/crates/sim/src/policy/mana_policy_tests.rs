@@ -163,6 +163,7 @@ fn mana_template_uses_the_same_tap_and_sickness_checks_as_printed_mana() {
         name: "Treasure Token".into(),
         keywords: vec![],
         mana_template: Some(PredefinedToken::Treasure),
+        copied_oracle_id: None,
     });
     token.attack_ready = false;
     view.objects.push(token);
@@ -300,6 +301,7 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
         mana_template: None,
         name: "Cryptolith Rite".into(),
         keywords: vec![],
+        copied_oracle_id: None,
     });
     assert!(plan_for(&c, &v, &cost, None).is_some());
     v.objects[0].granted_abilities.clear();
@@ -312,6 +314,7 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
         mana_template: None,
         name: "Saproling".into(),
         keywords: vec![],
+        copied_oracle_id: None,
     });
     let green = ManaCost {
         generic: 0.into(),

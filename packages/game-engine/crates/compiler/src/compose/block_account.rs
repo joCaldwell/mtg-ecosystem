@@ -1353,7 +1353,9 @@ fn relation(field: &str, word: &str) -> Relation {
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
         // turn, the next turn, any or every player's, a damage recipient.
-        ("during", "this-combat" | "this-turn" | "this-game" | "last-turn")
+        // A prohibition's "during [whose] turn" names its player in
+        // `whose`, which this account reads.
+        ("during", "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
         | ("turn", "next")

@@ -1229,6 +1229,7 @@ fn entry_counters_on_a_token_are_replaced() {
             spec: tokens::TokenTemplate::TokenCopy {
                 original: dog,
                 original_face_down: false,
+                copied_oracle_id: None,
             },
             definition,
         },
