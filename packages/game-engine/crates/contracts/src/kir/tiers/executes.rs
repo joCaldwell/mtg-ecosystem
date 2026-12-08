@@ -121,9 +121,13 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
 /// place of the mana cost. A chosen object is the cast's only one, so the
 /// spell's own costs then choose none.
 fn printed_alternative_terms(terms: &[CostTerm], spell: Option<&SpellProgram>) -> bool {
-    let mut chosen = 0;
+    let (mut chosen, mut mana) = (0, 0);
     let terms_ok = terms.iter().all(|term| match term {
-        CostTerm::Mana { cost } => !cost.generic.is_negative() && !cost.colored.contains(&Color::C),
+        // The core pays only the first mana term (`OptionalCostDeclaration::mana_term`).
+        CostTerm::Mana { cost } => {
+            mana += 1;
+            !cost.generic.is_negative() && !cost.colored.contains(&Color::C)
+        }
         CostTerm::PayLife { amount } => *amount > Quantity::zero(),
         CostTerm::Object {
             cost: ObjectCost::Chosen(cost),
@@ -139,6 +143,7 @@ fn printed_alternative_terms(terms: &[CostTerm], spell: Option<&SpellProgram>) -
         _ => false,
     });
     terms_ok
+        && mana <= 1
         && chosen <= 1
         && (chosen == 0
             || spell.is_some_and(|p| {
