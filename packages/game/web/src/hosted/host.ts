@@ -18,6 +18,8 @@ export interface GameBrowserHost {
     humanGameSeat(id: string, signal: AbortSignal): Promise<{ bootstrap_file: string }>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameRecord }>;
+    /** The owner removes an ended game, its host's copy included. */
+    removeGame(id: string): Promise<{ removed: true }>;
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
   gameHref(id: string): string;

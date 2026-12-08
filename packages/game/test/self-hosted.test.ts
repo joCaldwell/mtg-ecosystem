@@ -267,8 +267,10 @@ test("the owner ends a game with no result and removes it, an away server catchi
     await until(() => f.record(second).state === "paused", "absence");
     assert.equal((await end(second)).status, 200);
     assert.deepEqual([f.record(second).state, f.record(second).consumers_stopped], ["interrupted", false]);
-    bridge = f.connect();
-    await until(() => count("owner_ended") === 2 && f.record(second).consumers_stopped, "stop on reconnect");
+    // It reconnects on a new build: the seats stop and the game stays ended by the owner.
+    bridge = f.connect(f.key, { ...f.local, identity: { ...identity, engine_build_id: "fixture-engine-2" } });
+    await until(() => f.record(second).consumers_stopped, "stop on reconnect");
+    assert.deepEqual([f.record(second).state, f.record(second).pause], ["interrupted", "owner_ended"]);
     await bridge.stop();
     assert.equal((await remove(second)).status, 200);
     await new Promise(r => setTimeout(r, 120));

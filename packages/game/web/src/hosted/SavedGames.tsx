@@ -24,7 +24,8 @@ export function SavedGames({ host, decks, decksLoading }: {
   decksLoading?: boolean;
 }) {
   const { api } = host;
-  const { Button, ButtonLink, ErrorNote, Loading } = host.ui;
+  const { Button, ButtonLink, ErrorNote, Loading, ConfirmDialog } = host.ui;
+  const [removing, setRemoving] = useState<{ id: string; busy: boolean; error?: string } | null>(null);
   const query = host.useSavedGames();
   const [pending, setPending] = useState<string | null>(null), [message, setMessage] = useState("");
   const mounted = useRef(true);
@@ -40,6 +41,11 @@ export function SavedGames({ host, decks, decksLoading }: {
       }
     } catch { if (mounted.current) setMessage("Could not resume this game. Its saved record is retained."); }
     finally { if (mounted.current) setPending(null); }
+  }
+  async function remove(id: string) {
+    setRemoving({ id, busy: true });
+    try { await api.removeGame(id); if (mounted.current) { setRemoving(null); query.reload(); } }
+    catch (error) { if (mounted.current) setRemoving({ id, busy: false, error: error instanceof Error ? error.message : "Could not remove this game." }); }
   }
   return <section className={styles.saved} aria-labelledby="saved-games-title">
     <h2 id="saved-games-title">Saved games</h2>
@@ -58,11 +64,17 @@ export function SavedGames({ host, decks, decksLoading }: {
             </div>
           </div>
           {game.state === "completed" || game.state === "interrupted"
-            ? <ButtonLink href={host.gameHref(game.id)}>{game.state === "completed" ? "View result" : "View game"}</ButtonLink>
+            ? <div className={styles.actions}><ButtonLink href={host.gameHref(game.id)}>{game.state === "completed" ? "View result" : "View game"}</ButtonLink>
+              <Button disabled={removing !== null} onClick={() => setRemoving({ id: game.id, busy: false })}>Remove</Button></div>
             : <Button disabled={pending !== null} onClick={() => void resume(game.id)}>{pending === game.id ? "Resuming…" : "Resume game"}</Button>}
         </li>;
       })}
     </ul>}
     <p role="status" className={styles.message}>{message}</p>
+    {removing && <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={removing.busy}
+      onClose={() => setRemoving(null)} onConfirm={() => void remove(removing.id)}>
+      It is deleted from your games and from the machine that hosted it.
+      {removing.error && <ErrorNote>{removing.error}</ErrorNote>}
+    </ConfirmDialog>}
   </section>;
 }
