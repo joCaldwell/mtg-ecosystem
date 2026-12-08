@@ -136,7 +136,12 @@ fn every_public_view_field_roundtrips_and_metadata_changes_never_reuse_stale_seg
         ("viewer", serde_json::json!(3)),
         (
             "turn",
-            serde_json::json!({"number":999,"step":"cleanup","lands_played":1}),
+            serde_json::json!({
+                "number": 999,
+                "step": "cleanup",
+                "lands_played": 1,
+                "schedule": {"begun": [{"phase": "beginning", "added": false}], "to_come": ["combat"]},
+            }),
         ),
         ("objects", serde_json::json!([])),
         ("players", serde_json::json!([])),

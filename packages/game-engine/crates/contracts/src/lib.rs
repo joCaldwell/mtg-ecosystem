@@ -1929,8 +1929,8 @@ impl TriggerCondition {
 /// Exact step predicates; delayed and conditional boundaries are excluded.
 /// CR 503-507, 511-513: the beginning of the upkeep, draw, beginning of
 /// combat, end of combat and end steps, and of the precombat and postcombat
-/// main phases. A turn has one combat phase, so its postcombat main phase is
-/// its second main phase (CR 505.1a).
+/// main phases. Added main phases are postcombat main phases (CR 505.1a);
+/// `SecondMain` is only the turn's second main phase (CR 505.1b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BeginningStep {
@@ -1941,15 +1941,19 @@ pub enum BeginningStep {
     BeginningOfCombat,
     EndOfCombat,
     PostcombatMain,
+    SecondMain,
 }
 impl BeginningStep {
     /// CR 506.1: the step is part of a combat phase.
     pub fn in_combat(self) -> bool {
         match self {
             Self::BeginningOfCombat | Self::EndOfCombat => true,
-            Self::PrecombatMain | Self::Upkeep | Self::Draw | Self::End | Self::PostcombatMain => {
-                false
-            }
+            Self::PrecombatMain
+            | Self::Upkeep
+            | Self::Draw
+            | Self::End
+            | Self::PostcombatMain
+            | Self::SecondMain => false,
         }
     }
 }

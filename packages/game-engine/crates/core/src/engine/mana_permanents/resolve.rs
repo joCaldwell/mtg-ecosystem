@@ -29,11 +29,12 @@ impl RulesTxn {
     pub(in crate::engine) fn mana_production_units(
         &self,
         player: PlayerId,
+        source: Option<ObjectId>,
         production: &ManaProduction,
         color: Option<Color>,
         read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
     ) -> Result<Vec<(Color, Quantity)>, String> {
-        mana_production_units(self, player, production, color, read_count)
+        mana_production_units(self, player, source, production, color, read_count)
     }
 
     #[inline]
@@ -264,46 +265,52 @@ fn read_immediate_mana_count(
 fn mana_production_units(
     txn: &RulesTxn,
     player: PlayerId,
+    source: Option<ObjectId>,
     production: &ManaProduction,
     color: Option<Color>,
     read_count: impl FnOnce(&Amount) -> Result<Quantity, String>,
 ) -> Result<Vec<(Color, Quantity)>, String> {
-    Ok(match txn.active_mana_production(player, production)? {
-        ManaProduction::Fixed { symbols } => symbols
-            .iter()
-            .map(|color| (*color, Quantity::from(1)))
-            .collect(),
-        ManaProduction::Repeated { symbols, count } => {
-            let count = read_count(count)?;
-            let mut units: Vec<(Color, Quantity)> = vec![];
-            if count > Quantity::zero() {
-                for &color in symbols {
-                    if let Some((_, amount)) = units.iter_mut().find(|(kind, _)| *kind == color) {
-                        amount.add(&count);
-                    } else {
-                        units.push((color, count.clone()));
+    Ok(
+        match txn.active_mana_production(player, source, production)? {
+            ManaProduction::Fixed { symbols } => symbols
+                .iter()
+                .map(|color| (*color, Quantity::from(1)))
+                .collect(),
+            ManaProduction::Repeated { symbols, count } => {
+                let count = read_count(count)?;
+                let mut units: Vec<(Color, Quantity)> = vec![];
+                if count > Quantity::zero() {
+                    for &color in symbols {
+                        if let Some((_, amount)) = units.iter_mut().find(|(kind, _)| *kind == color)
+                        {
+                            amount.add(&count);
+                        } else {
+                            units.push((color, count.clone()));
+                        }
                     }
                 }
+                units
             }
-            units
-        }
-        ManaProduction::ChooseDevotion {} => {
-            let color = color.ok_or("devotion mana requires a chosen color")?;
-            let amount = txn.devotion(player, &[color])?;
-            if amount == Quantity::zero() {
-                vec![]
-            } else {
-                vec![(color, amount)]
+            ManaProduction::ChooseDevotion {} => {
+                let color = color.ok_or("devotion mana requires a chosen color")?;
+                let amount = txn.devotion(player, &[color])?;
+                if amount == Quantity::zero() {
+                    vec![]
+                } else {
+                    vec![(color, amount)]
+                }
             }
-        }
-        // CR 106.1a: N mana of the one chosen color.
-        ManaProduction::Choose { amount, .. } => {
-            color.into_iter().map(|c| (c, amount.clone())).collect()
-        }
-        ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
-        ManaProduction::EventProducedType {} => return Err("unbound event mana production".into()),
-        _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
-    })
+            // CR 106.1a: N mana of the one chosen color.
+            ManaProduction::Choose { amount, .. } => {
+                color.into_iter().map(|c| (c, amount.clone())).collect()
+            }
+            ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
+            ManaProduction::EventProducedType {} => {
+                return Err("unbound event mana production".into());
+            }
+            _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
+        },
+    )
 }
 
 fn resolve_mana_ability(
@@ -313,14 +320,16 @@ fn resolve_mana_ability(
     costs: &[Actual],
 ) -> Result<(), String> {
     let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
-    let units = txn.mana_production_units(a.player, &a.ability.production, color, |count| {
-        read_immediate_mana_count(
-            txn,
-            a.player,
-            ManaCountSource::Settled { receipt, costs },
-            count,
-        )
-    })?;
+    let source = Some(a.source);
+    let units =
+        txn.mana_production_units(a.player, source, &a.ability.production, color, |count| {
+            read_immediate_mana_count(
+                txn,
+                a.player,
+                ManaCountSource::Settled { receipt, costs },
+                count,
+            )
+        })?;
     txn.produce_mana_units(a, units)
 }
 

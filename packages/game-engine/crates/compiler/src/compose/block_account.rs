@@ -187,6 +187,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let entry_choices = entry_choices(&typed);
     let cost_sacrifice = cost_sacrifice(&typed);
     let linked_exile = linked_exile::pair(&typed);
+    let linked_reads: Vec<_> = (0..typed.len())
+        .map(|block| linked_exile::read_operands(&typed, block))
+        .collect();
     let mut blocks = Vec::with_capacity(typed.len());
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         super::probe::at_block(block);
@@ -212,6 +215,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         if linked_exile.is_some_and(|(_, leave)| leave == block) {
             whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
         }
+        whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {
             paths.omit_subtree(operand);
         }
@@ -1015,6 +1019,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant52(_)
                 | E::Variant99(_)
                 | E::Variant104(_)
+                | E::AddPhases(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)

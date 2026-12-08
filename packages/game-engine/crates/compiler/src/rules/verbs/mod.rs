@@ -6,6 +6,7 @@
 use super::*;
 use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
+mod add_phases;
 pub(crate) mod card_result;
 mod choose_object;
 mod coin;
@@ -1560,6 +1561,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::Discard(action) => discard::lower(cx, action),
         E::Variant99(life) => life::lower(cx, life),
         E::Variant104(result) => game_result::lower(cx, result),
+        E::AddPhases(phases) => add_phases::lower(cx, phases),
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
         E::PutCounters(action) => counters::lower(cx, action),
@@ -1712,7 +1714,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::SkipTime(_)
         | E::AddTurns(_)
         | E::AddSteps(_)
-        | E::AddPhases(_)
         | E::Variant4(_)
         | E::RollDice(_)
         | E::RollAgain(_)

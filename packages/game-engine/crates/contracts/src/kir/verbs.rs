@@ -967,6 +967,13 @@ pub enum Verb {
         player: PlayerExpr,
         result: PlayerResult,
     },
+    /// CR 500.8: `phases`, in order, directly after the current phase.
+    /// With `during`, only while the current phase is of that kind ("after
+    /// this main phase"); otherwise nothing is added.
+    AddPhases {
+        during: Option<AddedPhase>,
+        phases: Vec<AddedPhase>,
+    },
     Fight {
         first: Ref,
         second: Ref,
@@ -1194,6 +1201,15 @@ pub enum PlayerResult {
     Wins,
     /// CR 104.3e, 104.5: the player leaves the game (CR 800.4a).
     Loses,
+}
+
+/// A phase kind [`Verb::AddPhases`] adds or anchors to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AddedPhase {
+    /// CR 505.1a: an added main phase is a postcombat main phase.
+    Main,
+    Combat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

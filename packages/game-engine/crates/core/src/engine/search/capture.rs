@@ -53,6 +53,10 @@ fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRe
             "requires an admitted search-enabled Commander profile",
         ));
     }
+    // CR 500.8: a sampled world's turn has only its printed phases.
+    if !txn.state.rules.turn.schedule.to_come.is_empty() {
+        return Err(unsupported("added phases still to come"));
+    }
     if viewer.0 >= 4
         || !txn.is_live(viewer)
         || txn.state.rules.active != Some(viewer)

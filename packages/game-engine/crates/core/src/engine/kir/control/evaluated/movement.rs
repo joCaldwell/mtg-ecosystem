@@ -286,7 +286,8 @@ fn move_members(
     if let SetExpr::LiveResult { step, zone, filter } = what {
         return txn.live_result(task, *step, *zone, filter);
     }
-    if matches!(what, SetExpr::Revealed { .. }) {
+    // CR 607.2a: the linked cards, read by the source incarnation.
+    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile {}) {
         return txn.evaluated_objects(task, what);
     }
     // CR 400.7, 603.7c: the checked singleton move reads the member of
@@ -392,6 +393,10 @@ fn move_members(
             })
             .collect(),
     ))
+}
+/// CR 607.2a, 400.7: the cards linked to the resolving object's source.
+pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
+    Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
 }
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
     objects
@@ -847,15 +852,12 @@ fn surviving_move_members(
 ) -> Result<Vec<ObjectId>, String> {
     let graveyard = txn.moves_graveyard_cards(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
-    let captured = if matches!(
-        what,
+    let captured = match what {
         SetExpr::One {
-            object: Ref::BoundVar { .. }
-        }
-    ) {
-        txn.resolution_capture_members(txn.kernel_root()?)?
-    } else {
-        vec![]
+            object: Ref::BoundVar { .. },
+        } => txn.resolution_capture_members(txn.kernel_root()?)?,
+        SetExpr::LinkedExile {} => linked_members(txn)?,
+        _ => vec![],
     };
     Ok(objects
         .iter()
@@ -874,7 +876,8 @@ fn surviving_move_members(
                 }),
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
-                } => captured.contains(o),
+                }
+                | SetExpr::LinkedExile {} => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {
@@ -1068,6 +1071,11 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         &[]
     };
+    let linked = if matches!(what, SetExpr::LinkedExile {}) {
+        linked_members(txn)?
+    } else {
+        vec![]
+    };
     let named = |object: &ObjectId| match what {
         SetExpr::Captured {} => captured
             .iter()
@@ -1095,6 +1103,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
+        SetExpr::LinkedExile {} => linked.contains(object),
         _ => true,
     };
     if objects.is_empty()
