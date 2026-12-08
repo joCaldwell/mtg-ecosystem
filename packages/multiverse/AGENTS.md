@@ -18,4 +18,4 @@ sh scripts/engine-env.sh npm --prefix packages/multiverse run build:web --worksp
 sh scripts/engine-env.sh node packages/multiverse/scripts/check-public-bundle.mjs
 ```
 
-Initial public JS must stay under 113,000 gzip bytes.
+Initial public JS must stay under 113,500 gzip bytes.

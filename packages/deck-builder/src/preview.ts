@@ -9,7 +9,7 @@ import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
 import { ServiceError } from "./errors.ts";
-import { publicProfile } from "./sharing.ts";
+import { publicProfile } from "./profiles.ts";
 import { publicDeckState } from "./state.ts";
 
 const SITE = "Multiverse";
@@ -83,8 +83,8 @@ export function linkPreview(db: Database, viewer: Actor | null, pathname: string
       status: 200,
       head: tags({
         title: `${profile.display_name} (${profile.handle}) · ${SITE}`,
-        description: `${count} public Commander deck${count === 1 ? "" : "s"} by ${profile.handle}.`,
-        url, type: "profile", index: true,
+        description: [`${count} public Commander deck${count === 1 ? "" : "s"} by ${profile.handle}`, profile.banner ? `Art by ${profile.banner.artist}` : null].filter(Boolean).join(" · ") + ".",
+        url, image: profile.banner?.image_art_crop ?? null, type: "profile", index: count > 0,
       }),
     };
   } catch (e) {

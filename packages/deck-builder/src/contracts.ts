@@ -11,7 +11,8 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, TableCard, TableObj
 export type { LeanPlaytest } from "./playtest/lean.ts";
 export type { PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping } from "./deck/power.ts";
 export type { DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer } from "./state.ts";
-export type { PublicProfile, Sharing } from "./sharing.ts";
+export type { Sharing } from "./sharing.ts";
+export type { ArtPrinting, ProfileComment, PublicProfile } from "./profiles.ts";
 export type { PublicDeckTile, PublicDeckQuery, PublicDeckSort } from "./discover.ts";
 export type { ActivityEntry, activityPage } from "./activity.ts";
 export type { CardRow } from "./cards.ts";

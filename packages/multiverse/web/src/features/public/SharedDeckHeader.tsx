@@ -66,11 +66,7 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
           <span className={styles.counts}>{deck.views} view{deck.views === 1 ? "" : "s"} · {deck.copies} cop{deck.copies === 1 ? "y" : "ies"}</span>
         </div>
         <p className={styles.byline}>
-          {/* A profile exists only while its owner has a public deck (§18.5); an
-              unlisted deck cannot know that, so it names the owner without a link. */}
-          by {deck.visibility === "public"
-            ? <a href={href({ page: "user", handle: deck.owner.handle })}>{deck.owner.display_name}</a>
-            : deck.owner.display_name}{" "}
+          by <a href={href({ page: "user", handle: deck.owner.handle })}>{deck.owner.display_name}</a>{" "}
           <span className={styles.handle}>@{deck.owner.handle}</span>
           {deck.parent && (
             <>

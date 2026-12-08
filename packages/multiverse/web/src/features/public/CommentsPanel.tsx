@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { api, errorWords, type DeckComment, type DeckComments } from "../../api/client.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
-import { requestSignIn } from "../../app/routes.ts";
+import { href, requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { ago } from "../../domain/time.ts";
 import { Button, Checkbox, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Text, TextArea, useToast } from "../../ui/index.ts";
@@ -124,7 +124,7 @@ function Comment({ comment: c, signedIn, onReply, onCopy, onReport, onBlock, onD
     <Avatar art={c.author?.avatar ?? null} />
     <div className={styles.text}>
       <p className={styles.line}>
-        <b>{c.author ? c.author.handle : "Deleted account"}</b>
+        <b>{c.author ? <a className={styles.who} href={href({ page: "user", handle: c.author.handle })}>{c.author.handle}</a> : "Deleted account"}</b>
         <span className={styles.when}>{c.author?.owner ? " · owner" : ""} · <time dateTime={c.created_at}>{ago(c.created_at)}</time></span>
         {c.hidden && <Text size="xs" tone="warn"> · hidden while a report is reviewed</Text>}
       </p>

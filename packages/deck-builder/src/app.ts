@@ -87,7 +87,8 @@ import type { Jobs } from "./jobs.ts";
 import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { listPublicDecks, recordView, type PublicDeckSort } from "./discover.ts";
-import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
+import { setPublishDecisions, setVisibility } from "./sharing.ts";
+import { createArtPrintings, publicProfile, updateProfile } from "./profiles.ts";
 import { answerInvite, createLink, createPlaygroup, createPost, deletePost, inviteByHandle, joinByLink, leavePlaygroup, linkExists, markMentionsSeen,
   myPlaygroups, playgroupInbox, playgroupPage, previewLink, removeMember, updatePlaygroup } from "./playgroups.ts";
 import { linkPreview, withPreview } from "./preview.ts";
@@ -114,6 +115,8 @@ export interface AppOptions {
   isApplicationPath?: (pathname: string) => boolean;
   /** Testable upstream fetch and cache bound for own-origin card images. */
   cardImages?: CardImageOptions;
+  /** Testable Scryfall fetch for a profile banner's printings. */
+  scryfallFetch?: (input: string, init: RequestInit) => Promise<Response>;
 }
 
 type Handler = (actor: Actor, params: string[], body: any, url: URL, req: IncomingMessage) => unknown | Promise<unknown>;
@@ -193,6 +196,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const auth = mode === "hosted" ? opts.auth ?? (process.env.BETTER_AUTH_SECRET ? createHostedAuth(db) : undefined) : undefined;
   const rateLimit = createRateLimiter();
   const cardImages = createCardImages(opts.cardImages);
+  const artPrintings = createArtPrintings(opts.scryfallFetch);
   const resolveActor = opts.resolveUiActor ?? ((req:IncomingMessage, requestMode:Mode) => resolveUiActor(req,requestMode,auth));
   const routes: Array<{ method: string; pattern: RegExp; handler: PublicHandler; mutates: boolean; anonymous: boolean }> = [];
   const route = (method: string, pattern: RegExp, handler: Handler) =>
@@ -219,6 +223,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     route("DELETE", /^\/api\/account\/oauth$/, (actor,_p,body) => disconnectClient(db,actor,String(body.client_id ?? "")));
     route("GET", /^\/api\/account$/, actor => accountInfo(db, actor));
     route("PATCH", /^\/api\/account\/handle$/, (actor,_p,body) => chooseHandle(db,actor,String(body.handle ?? "")));
+    // The banner must be a printing the lookup below offered; saving reads only its cache.
+    route("PATCH", /^\/api\/account\/profile$/, (actor,_p,body) => updateProfile(db,actor,body,id => artPrintings.cached(id)));
     route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor));
     route("DELETE", /^\/api\/account$/, (actor,_p,body) => {
       deleteAccount(db,actor,String(body.handle ?? ""));
@@ -874,6 +880,17 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (mode === "hosted") rateLimit(actor ? "card_image" : "unauthenticated", actor ? String(actor.user_id) : clientIp(req));
         if (!actor) return json(401, { error: "Sign in is required" });
         return await cardImages.serve(req, res, url, String(actor.user_id));
+      }
+      // A banner's printings come from Scryfall (profiles.ts); the wait stays
+      // outside the SQL reservation. Signed-in people in the app only.
+      const printings = url.pathname.match(/^\/api\/cards\/([0-9a-f-]{36})\/printings$/);
+      if (mode === "hosted" && printings && req.method === "GET") {
+        const actor = await resolveActor(req, mode);
+        logging.actor(actor);
+        if (!actor) return json(401, { error: "Sign in is required" });
+        rateLimit("ui", String(actor.user_id));
+        if (actor.via !== "ui") return json(403, { error: "A banner is chosen in the app" });
+        return json(200, { printings: await artPrintings.lookup(printings[1]!) });
       }
       // Coordinator owns short reentrant SQL reservations. Native I/O must
       // never run under the HTTP handler's database reservation.

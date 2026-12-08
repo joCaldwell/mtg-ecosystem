@@ -31,3 +31,5 @@
 .line { margin: 0; overflow-wrap: anywhere; }
 .when { color: var(--faint); font-size: var(--text-xs); white-space: nowrap; }
 .body { margin: var(--s-1) 0 0; color: var(--text-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.who { color: inherit; text-decoration: none; }
+.who:hover { text-decoration: underline; }

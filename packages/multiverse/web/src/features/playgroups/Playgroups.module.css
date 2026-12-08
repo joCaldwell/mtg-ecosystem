@@ -116,3 +116,5 @@
   .acts { margin-inline-start: 0; }
   .acts a, .acts button { min-block-size: var(--tap); }
 }
+.who { color: inherit; text-decoration: none; }
+.who:hover { text-decoration: underline; }
