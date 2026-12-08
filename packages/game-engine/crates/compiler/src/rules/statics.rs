@@ -4,7 +4,7 @@ use super::*;
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
     GrantedAbility, HandSizeChange, HistoryZone, PlayerAction, PlayerRestriction, Scope,
-    SpellAbilityGrant, SpellCostChange, StaticRule, ZoneExpr,
+    SpellAbilityGrant, SpellCostChange, StaticRule, UntapStepRule, ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {
@@ -663,7 +663,7 @@ pub(crate) fn lower_static(
         S::EntersPrepared(_) => return Err(gap("enters-prepared")),
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
         S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
-        S::UntapStepSuppression(_) => return Err(gap("untap-step-suppression")),
+        S::UntapStepSuppression(x) => untap_step_skip(x)?,
         S::EntersWithCounters(x) => {
             if !crate::references::names_source(&x.what)
                 || x.additional.is_some()
@@ -1863,6 +1863,31 @@ fn hand_size(x: &ast::PlayerRuleMaximumHandSize) -> Result<StaticAbility, Failur
         StaticRule::MaximumHandSize {
             player: player(&x.who)?,
             change,
+        },
+        None,
+    ))
+}
+
+/// CR 502.3: "[permanents] don't untap during [their controller's] untap
+/// step". "Your untap step" is that step only when the rule keeps its own
+/// source tapped; an Aura's "enchanted creature … your untap step" names
+/// another player's step and is refused.
+fn untap_step_skip(x: &ast::StaticEffectUntapStepSuppression) -> Result<StaticAbility, Failure> {
+    use ast::UntapStepWindowOwner as Owner;
+    let affects = scope(&x.what, false)?;
+    let controllers_step = match &*x.step.owner {
+        Owner::EachAffectedObjectsController => true,
+        Owner::PlayerRef(who) => {
+            matches!(&**who, ast::PlayerRef::You(_)) && affects == Scope::Source
+        }
+    };
+    if x.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each || !controllers_step {
+        return Err(gap("untap-step-suppression:owner"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Skip { affects },
         },
         None,
     ))
