@@ -78,7 +78,7 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
       <Row gap={4} wrap>
         {confirming && <Text tone="cut">Cut {diff?.cut_count} cards?</Text>}
         <Button ref={back} variant="ghost" disabled={busy} onClick={confirming ? () => setConfirming(false) : close}>{confirming ? "Go back" : "Cancel"}</Button>
-        <Button variant={confirming ? "reject" : "primary"} disabled={busy || (diff ? !hasImportChanges(diff) : !paste.trim())}
+        <Button variant="primary" tone={confirming ? "cut" : undefined} disabled={busy || (diff ? !hasImportChanges(diff) : !paste.trim())}
           type={diff ? "button" : "submit"} form={diff ? undefined : formId}
           onClick={diff ? () => diff.cut_count > 0 && !confirming ? setConfirming(true) : void commit() : undefined}>
           {busy ? diff ? "Applying…" : "Reading…" : diff ? "Apply the import" : "Preview"}

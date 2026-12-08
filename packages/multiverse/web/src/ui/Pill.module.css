@@ -1,21 +1,32 @@
 .pill {
   height: var(--h-sm);
-  padding: 0 var(--s-4);
+  padding: 0 var(--s-5);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-pill);
   background: none;
-  color: var(--muted);
+  color: var(--text-soft);
   font-size: var(--text-sm);
   cursor: pointer;
+  transition: background var(--fast), border-color var(--fast), color var(--fast);
 }
 
 .pill:hover {
-  color: var(--text);
-}
-
-.pillOn {
-  background: var(--raised);
   border-color: var(--line-hover);
   color: var(--text);
 }
 
+.pillOn,
+.pillOn:hover {
+  border-color: var(--on);
+  background: var(--on);
+  color: var(--on-ink);
+}
+
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .pillOn {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+}

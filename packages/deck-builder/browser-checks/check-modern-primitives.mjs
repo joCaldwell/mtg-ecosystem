@@ -86,9 +86,9 @@ try {
 
     await check(`${mode}: destructive confirmation autofocuses the safe action`, async () => {
       await page.getByRole("button", { name: "Confirm, danger", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "Delete this deck?", exact: true });
+      const dialog = page.getByRole("dialog", { name: "Delete Krenko Goblins?", exact: true });
       await dialog.waitFor();
-      assert.ok(await dialog.getByRole("button", { name: "Cancel", exact: true }).evaluate(element => element === document.activeElement));
+      assert.ok(await dialog.getByRole("button", { name: "Keep deck", exact: true }).evaluate(element => element === document.activeElement));
       await page.keyboard.press("Escape"); await absent(dialog);
     });
 

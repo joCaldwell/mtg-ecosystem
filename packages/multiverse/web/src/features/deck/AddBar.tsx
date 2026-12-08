@@ -6,6 +6,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
+import { creditedArt } from "../../domain/art.ts";
 import { annotateResults, type AnnotatedResult } from "../../domain/search.ts";
 import { ColorIdentity } from "../../mtg/index.ts";
 import { Button, Checkbox, ErrorNote, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
@@ -177,6 +178,7 @@ export function AddBar() {
       ? () => api.removeCard(deckId, card.oracle_id)
       : entry ? () => api.undo(deckId, entry.id) : undefined;
     toast(message, {
+      art: creditedArt(result.state.cards.filter((c) => c.oracle_id === card.oracle_id))[0],
       action: undo ? { label: "Undo", onAction: () => void run(undo) } : undefined,
       // A long maybe list hides the new card; this finds it for the owner.
       secondaryAction: how.maybe ? {

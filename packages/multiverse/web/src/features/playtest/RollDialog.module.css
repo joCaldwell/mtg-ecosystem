@@ -14,11 +14,11 @@
   margin: auto;
   padding: var(--s-4) var(--tray-pad) var(--tray-pad);
   color: var(--text);
-  border: 1px solid var(--line-strong);
+  border: 1px solid transparent;
   border-radius: var(--tray-radius);
   outline: 0;
   background: var(--surface);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
   overflow: auto;
   overscroll-behavior: contain;
 }

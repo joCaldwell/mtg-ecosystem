@@ -2,7 +2,7 @@
 // to start a bulk selection.
 
 import { api, type DeckCard } from "../../../api/client.ts";
-import { Button } from "../../../ui/index.ts";
+import { Button, Icon } from "../../../ui/index.ts";
 import { useDeck } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
 import styles from "./CardActions.module.css";
@@ -15,7 +15,7 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
   if (!owned)
     return (
       <div className={styles.actions}>
-        <Button variant="accept" onClick={() => void run(() => api.addCard(deckId, oracleId))}>
+        <Button tone="add" icon={<Icon name="plus" />} onClick={() => void run(() => api.addCard(deckId, oracleId))}>
           Add to deck
         </Button>
         <Button onClick={() => void run(() => api.addCard(deckId, oracleId, { maybe: true }))}>Add to maybe list</Button>
@@ -25,10 +25,10 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
   if (owned.maybe)
     return (
       <div className={styles.actions}>
-        <Button variant="accept" onClick={() => void run(() => api.updateCard(deckId, oracleId, { maybe: false }))}>
+        <Button tone="add" icon={<Icon name="plus" />} onClick={() => void run(() => api.updateCard(deckId, oracleId, { maybe: false }))}>
           Add to the deck
         </Button>
-        <Button variant="reject" onClick={() => void remove()}>
+        <Button tone="cut" icon={<Icon name="trash" />} onClick={() => void remove()}>
           Remove from maybe list
         </Button>
       </div>
@@ -40,7 +40,7 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
       {/* A commander or companion is changed through its role first. */}
       {owned.role === "card" && <>
         <Button onClick={() => void run(() => api.updateCard(deckId, oracleId, { maybe: true }))}>Move to maybe</Button>
-        <Button variant="reject" onClick={() => void remove()}>
+        <Button tone="cut" icon={<Icon name="trash" />} onClick={() => void remove()}>
           {owned.quantity > 1 ? "Cut all copies" : "Cut"}
         </Button>
       </>}

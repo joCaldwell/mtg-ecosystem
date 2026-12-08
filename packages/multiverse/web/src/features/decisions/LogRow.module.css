@@ -35,8 +35,8 @@
   display: inline-block;
   margin-left: var(--s-4);
   padding: 0 var(--s-3);
-  border: 1px solid var(--agent-line);
   border-radius: var(--r-pill);
+  background: var(--agent-bg);
   color: var(--agent);
   font-size: var(--text-xs);
   white-space: nowrap;

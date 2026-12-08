@@ -55,7 +55,7 @@ export function ProposalSummary({ proposal }: { proposal: Proposal }) {
         : <DeckProjection state={state} />)}
       {state && <ProposalDecision proposal={proposal} state={state} onDecided={deck.reload} />}
       <div className={styles.action}>
-        <ButtonLink variant="agent" className={styles.review} href={href({ page: "deck", deckId: proposal.deck_id, review: true, proposal: proposal.id })}>
+        <ButtonLink tone="agent" className={styles.review} href={href({ page: "deck", deckId: proposal.deck_id, review: true, proposal: proposal.id })}>
           Review in the list <Kbd>↵</Kbd>
         </ButtonLink>
       </div>

@@ -5,7 +5,7 @@
 
 import { useRef, useState } from "react";
 import { api } from "../../../api/client.ts";
-import { Button, ConfirmDialog, Menu, Text, useToast, type MenuItem } from "../../../ui/index.ts";
+import { Button, Icon, ConfirmDialog, Menu, Text, useToast, type MenuItem } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
 import styles from "./SelectionBar.module.css";
@@ -133,7 +133,8 @@ export function SelectionBar() {
       </Button>
       <Button
         size="sm"
-        variant="reject"
+        tone="cut"
+        icon={<Icon name="trash" />}
         aria-disabled={busy}
         onClick={() => { if (!writing.current) cards.length > 1 ? setConfirmCut(true) : void cutAll(); }}
       >
@@ -146,11 +147,12 @@ export function SelectionBar() {
         <ConfirmDialog
           title={`Cut ${plural(cards.length)}?`}
           confirmLabel={`Cut ${plural(cards.length)}`}
+          cancelLabel="Keep them"
           tone="danger"
           onConfirm={() => void cutAll()}
           onClose={() => setConfirmCut(false)}
         >
-          They leave the deck now and each one is logged, so any of them can be undone from History.
+          Each cut is logged, so History can undo it.
         </ConfirmDialog>
       )}
     </div>

@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, type PointerEvent, type ReactNode } fro
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { cx } from "./internal.ts";
 import styles from "./Dialog.module.css";
 
 export interface DialogProps {
@@ -11,17 +12,26 @@ export interface DialogProps {
   onEscape?: () => void;
   /** A pending write keeps the dialog open until the result is known. */
   busy?: boolean;
-  width?: "md" | "lg" | "wide";
+  /** `sm` is the confirmation: narrow, a smaller question, soft body text. */
+  width?: "sm" | "md" | "lg" | "wide";
   /** `sheet` rises from the bottom edge at full width: the touch form (DESIGN.md). */
   placement?: "center" | "sheet" | "drawer";
   children: ReactNode;
   footer?: ReactNode;
   /** A workflow with its own scrolling region can size the body. */
   bodyClassName?: string;
+  /** Stored, credited art of the one deck or card the dialog is about
+   *  (Scryfall art_crop with a named artist; DESIGN.md, Art). */
+  art?: ArtRef;
+}
+
+export interface ArtRef {
+  image_art_crop: string;
+  artist: string;
 }
 
 /** Native modal semantics keep the surrounding document inert and restore focus. */
-export function Dialog({ title, onClose, onEscape, busy = false, width = "md", placement = "center", children, footer, bodyClassName }: DialogProps) {
+export function Dialog({ title, onClose, onEscape, busy = false, width = "md", placement = "center", children, footer, bodyClassName, art }: DialogProps) {
   const titleId = useId();
   const panel = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
@@ -46,7 +56,7 @@ export function Dialog({ title, onClose, onEscape, busy = false, width = "md", p
       ref={panel}
       aria-labelledby={titleId}
       {...({ closedby: busy ? "none" : onEscape ? "closerequest" : "any" } as Record<string, string>)}
-      className={`${styles.dialog} ${placement === "sheet" ? styles.sheet : placement === "drawer" ? styles.drawer : styles[width]}`}
+      className={cx(styles.dialog, placement === "sheet" ? styles.sheet : placement === "drawer" ? styles.drawer : styles[width], art && styles.withArt)}
       onCancel={(event) => {
         // The controlled workflow can refuse dismissal while a write is in flight,
         // or go back from an inner inspection without closing the sheet.
@@ -63,14 +73,25 @@ export function Dialog({ title, onClose, onEscape, busy = false, width = "md", p
       }}
       onPointerCancel={() => { pressedOutside.current = false; }}
     >
-      <div className={styles.head}>
-        <h2 id={titleId} className={styles.title}>{title}</h2>
-        <IconButton label="Close" size={placement !== "center" ? "touch" : "sm"} onClick={onClose} disabled={busy}>
-          <Icon name="close" />
-        </IconButton>
+      {art ? (
+        <div className={styles.art}>
+          <img src={art.image_art_crop} alt="" decoding="async"
+            ref={(img) => { if (img?.complete && img.naturalWidth) img.dataset.loaded = ""; }}
+            onLoad={(event) => { event.currentTarget.dataset.loaded = ""; }}
+            onError={(event) => { event.currentTarget.parentElement!.dataset.failed = ""; }} />
+          <span className={styles.credit}><span className="visually-hidden">Art by </span>{art.artist}</span>
+        </div>
+      ) : null}
+      <div className={styles.main}>
+        <div className={styles.head}>
+          <h2 id={titleId} className={styles.title}>{title}</h2>
+          <IconButton label="Close" size={placement !== "center" ? "touch" : "sm"} onClick={onClose} disabled={busy}>
+            <Icon name="close" />
+          </IconButton>
+        </div>
+        <div className={cx(styles.body, bodyClassName)}>{children}</div>
+        {footer ? <div className={styles.footer}>{footer}</div> : null}
       </div>
-      <div className={`${styles.body} ${bodyClassName ?? ""}`}>{children}</div>
-      {footer ? <div className={styles.footer}>{footer}</div> : null}
     </dialog>,
     document.body,
   );
