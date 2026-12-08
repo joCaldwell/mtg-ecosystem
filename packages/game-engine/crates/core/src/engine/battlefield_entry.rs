@@ -404,7 +404,7 @@ pub(super) fn entry_definition<'a>(
     } else if let Some(token) = token {
         &token.definition
     } else {
-        txn.face_definition(entrant.id.card, entrant.id.face)?
+        txn.proposal_definition(entrant.id, false)?
     })
 }
 
@@ -598,7 +598,7 @@ fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>,
     let definition = if face_down {
         face_down::face_down_definition()
     } else {
-        txn.face_definition(object.card, object.face)?
+        txn.proposal_definition(object, false)?
     };
     let Some(choice) = RulesTxn::printed_entry_choice(definition) else {
         return Ok(None);

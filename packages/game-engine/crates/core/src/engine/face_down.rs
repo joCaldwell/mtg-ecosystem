@@ -183,7 +183,7 @@ fn face_up_cost(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> Result<Ma
         return Err("turning face up needs a face-down permanent you control".into());
     }
     Ok(txn
-        .face_definition(object.card, CardFace::Front)?
+        .physical_definition(object.card)?
         .face_down
         .as_ref()
         .ok_or("a face-down permanent without a morph cost cannot turn face up")?
