@@ -1037,6 +1037,14 @@ fn nested_continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
+    // CR 608.2b, 400.7: the original as the step is performed.
+    if let [Change::Copy { of }] = changes.as_slice() {
+        let original = match txn.evaluated_object(task, of)? {
+            Resolved::Present(object) => Some(object),
+            Resolved::Absent(_) => None,
+        };
+        return txn.copy_effect(&targets, original);
+    }
     let mut resolved = Vec::with_capacity(changes.len());
     for change in changes {
         resolved.push(match change {
@@ -1089,8 +1097,10 @@ fn nested_continuous(
     };
     // CR 608.2c, 611.2c: the step's objects are the set the effect
     // captured ("them"), all on the battlefield as it begins.
-    let ResolvedEffectKind::Continuous { targets, .. } = &kind else {
-        return Err("unexpected nested continuous effect".into());
+    let targets = match &kind {
+        ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
+        ResolvedEffectKind::Copy { target, .. } => std::slice::from_ref(target),
+        _ => return Err("unexpected nested continuous effect".into()),
     };
     let mut result = StepResult {
         amount: Some(Quantity::from(targets.len() as i64)),

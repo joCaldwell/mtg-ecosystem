@@ -67,6 +67,20 @@ impl CopiedValues {
     }
 }
 
+impl CopiedValues {
+    /// CR 707.2: the printed card these values came from, which a copy
+    /// effect publishes; face-down values come from none (CR 708.2).
+    pub(crate) fn oracle_id(self, txn: &RulesTxn) -> Result<Option<String>, String> {
+        card_oracle_id(
+            txn,
+            match self {
+                Self::Card { key } => Some(key.card),
+                Self::FaceDown => None,
+            },
+        )
+    }
+}
+
 impl ValuesKey {
     /// The face these values are printed on (CR 712.18).
     #[inline]
@@ -81,8 +95,6 @@ impl ValuesKey {
 /// transforming or modal double-faced permanent, or such a permanent
 /// spell); otherwise it is that one face, and `face` is `Front`. A
 /// face-down object's values are the face-down characteristics, face up.
-/// Main has no copy effect in layer 1 (`Layer::Copy` has no producer), so
-/// no other copy effect modifies these values yet.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CopiableValues<'d> {
     pub(crate) definition: &'d Definition,
@@ -151,6 +163,15 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn fact_key(&self, fact: &ObjectBefore) -> Result<Option<ValuesKey>, String> {
         fact_key(self, fact)
+    }
+
+    /// CR 613.2a, 613.7b: the copy effect `object` has now: its latest
+    /// resolved copy effect, otherwise the values it entered as a copy of
+    /// (CR 707.5). Every live copiable read takes it first; face-down
+    /// characteristics apply after it (CR 613.2b).
+    #[inline]
+    pub(crate) fn effective_copy(&self, object: &Object) -> Option<CopiedValues> {
+        effective_copy(self, object)
     }
 
     /// CR 707.2: the one reader of copiable values. The projections below
@@ -301,6 +322,15 @@ impl RulesTxn {
     }
 }
 
+fn effective_copy(txn: &RulesTxn, object: &Object) -> Option<CopiedValues> {
+    txn.state
+        .rules
+        .copy_effects()
+        .get(&object.id)
+        .copied()
+        .or(object.copy)
+}
+
 fn values_key(txn: &RulesTxn, object: ObjectId) -> Result<ValuesKey, String> {
     txn.copiable_values(CopiableView::Live(object))?.key()
 }
@@ -316,7 +346,10 @@ fn fact_key(txn: &RulesTxn, fact: &ObjectBefore) -> Result<Option<ValuesKey>, St
 }
 
 fn copied_oracle_id(txn: &RulesTxn, values: &CopiableValues<'_>) -> Result<Option<String>, String> {
-    let Some(card) = values.card else {
+    card_oracle_id(txn, values.card)
+}
+fn card_oracle_id(txn: &RulesTxn, card: Option<CardId>) -> Result<Option<String>, String> {
+    let Some(card) = card else {
         return Ok(None);
     };
     Ok(match txn.state.rules.tokens.get(&card) {
@@ -373,7 +406,7 @@ fn copiable_values<'txn>(
                 live.face(),
                 live.face_down,
                 live.zone != Zone::Stack,
-                live.copy,
+                txn.effective_copy(live),
             )
         }
         CopiableView::Fact {
@@ -527,7 +560,7 @@ fn copiable_characteristics<'txn>(
     // CR 202.3b, 712.8e: a copy of a transforming card's back face has mana
     // value 0; only that back face carries its front face's mana value.
     if !object.face_down
-        && matches!(object.copy, Some(CopiedValues::Card { .. }))
+        && matches!(txn.effective_copy(object), Some(CopiedValues::Card { .. }))
         && definition.characteristics.front_face_mana_value.is_some()
     {
         let mut characteristics = definition.characteristics.clone();

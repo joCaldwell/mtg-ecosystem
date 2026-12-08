@@ -76,14 +76,15 @@ fn regeneration_target(
         .is_ok_and(|o| o.present_on_battlefield())
         .then_some(target))
 }
-/// CR 400.7, 611.2c: a regeneration shield or an untap skip acts only on
-/// the incarnation it bound, so it ends as that incarnation moves, an
-/// "as long as" skip still waiting for its bound included.
+/// CR 400.7, 611.2c: a regeneration shield, an untap skip or a copy effect
+/// acts only on the incarnation it bound, so it ends as that incarnation
+/// moves, one still waiting for its "as long as" bound included.
 fn remove_object_bound_effects(txn: &mut RulesTxn, object: ObjectId) {
     let bound = |effect: &ResolvedEffect| {
         matches!(effect.kind,
             ResolvedEffectKind::RegenerationShield { target }
-            | ResolvedEffectKind::UntapSkip { target, .. } if target == object)
+            | ResolvedEffectKind::UntapSkip { target, .. }
+            | ResolvedEffectKind::Copy { target, .. } if target == object)
     };
     let rules = txn.rules_mut();
     rules.effects.retain(|effect| !bound(effect));

@@ -35,6 +35,8 @@ export interface EffectNames {
   player(player: number): string;
   /** A visible object's name, or null when it is gone or unseen. */
   object(handle: string): string | null;
+  /** A printed card's name by `oracle_id`, or null when it is unknown. */
+  oracle(oracleId: string): string | null;
   /** An effect's source as the table shows it. */
   source(origin: Origin): PlayEffect['source'];
   /** The battlefield's creatures, for an effect on every creature. */
@@ -86,6 +88,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
     case 'play_permission': return mark('play', 'accent');
     case 'spell_rule': return mark('plus', 'good');
+    case 'copy': return mark('shift', 'neutral');
     case 'player_restriction':
       if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
@@ -146,6 +149,10 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'activation_prohibition':
       return { text: effect.abilities === 'all' ? 'Activated abilities can’t be activated' : 'Non-mana activated abilities can’t be activated',
         ...one(effect.target) };
+    case 'copy': {
+      const copied = effect.copied_oracle_id ? names.oracle(effect.copied_oracle_id) : null;
+      return { text: copied ? `Copy of ${copied}` : fallback('Copy', source), ...one(effect.target) };
+    }
     case 'untap_skip':
       return { text: `Doesn’t untap during its controller’s ${effect.next ? 'next ' : ''}untap step`, ...one(effect.target) };
     case 'move_replacement': {
@@ -266,7 +273,7 @@ function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']
  * affected set, not necessarily what was announced, so it names none. */
 function recipientOf(effect: VisibleEffect): Target | null {
   switch (effect.effect) {
-    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': case 'untap_skip': return effect.target;
+    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': case 'untap_skip': case 'copy': return effect.target;
     case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
     default: return null;
   }
