@@ -71,6 +71,7 @@ mod per_player_amounts;
 mod permanent_copies;
 mod permanents_mana;
 mod planeswalker;
+mod player_activation_bans;
 mod player_condition_bindings;
 mod player_counts;
 mod player_rules;

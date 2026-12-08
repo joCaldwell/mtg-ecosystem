@@ -547,7 +547,9 @@ fn validate_activation(
     if !txn.is_live(player)
         || match ability.functioning_zone {
             // CR 113.10, 305.7: a permanent without its abilities has
-            // none to activate.
+            // none to activate. CR 602.2: only its controller activates
+            // (the published `activation_ban` relies on it; an "any player
+            // may activate" permission is rejected by the compiler).
             // A granted ability exists only while its grant applies.
             FunctioningZone::Battlefield => {
                 !source.present_on_battlefield()
@@ -561,10 +563,11 @@ fn validate_activation(
     {
         return Err("invalid activated ability source/permission".into());
     }
-    // CR 602.5, 101.2: a prohibition beats the permission to activate.
-    // The reader is battlefield-only, so hand and graveyard abilities pass.
-    if txn.activation_prohibited(object, false)? {
-        return Err("a static ability prohibits activating this ability".into());
+    // CR 602.5, 101.2: a prohibition beats the permission to activate. The
+    // object rule reaches only battlefield permanents; a player rule with no
+    // source description also reaches hand and graveyard abilities.
+    if txn.activation_forbidden(player, object, false)? {
+        return Err("a rule prohibits activating this ability".into());
     }
     if ability.program.timing == SpellTiming::MainPhase && !txn.main_phase_action(player) {
         return Err("activation requires sorcery timing".into());
