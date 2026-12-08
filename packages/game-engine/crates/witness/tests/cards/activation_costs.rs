@@ -298,7 +298,11 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
 /// - Without a static the printed cost stands.
 #[test]
 fn battlefield_statics_lower_activated_abilities() {
-    let rows: [(&[&str], &[(&str, u8)], &[(u32, u32, ManaCost, &[u32])]); 5] = [
+    // (card id, printed index, locked total, lands that pay it)
+    type Activation<'a> = (u32, u32, ManaCost, &'a [u32]);
+    // (records, permanents and their controller, activations in order)
+    type Row<'a> = (&'a [&'a str], &'a [(&'a str, u8)], &'a [Activation<'a>]);
+    let rows: [Row; 5] = [
         (
             &[TRAINING_GROUNDS, KNIGHT_OF_THE_EBON_LEGION, ATLA_PALANI],
             &[
