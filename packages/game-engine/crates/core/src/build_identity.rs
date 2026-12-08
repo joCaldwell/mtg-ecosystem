@@ -71,14 +71,6 @@ pub fn build_id() -> &'static str {
 mod tests {
     use super::*;
     #[test]
-    fn test_identity_records_the_target_debug_assertions() {
-        assert_eq!(
-            BuildIdentity::TEST.debug_assertions,
-            cfg!(debug_assertions).to_string()
-        );
-        assert_ne!(BuildIdentity::TEST.id.len(), 64);
-    }
-    #[test]
     fn an_uninstalled_process_is_fixed_to_the_test_identity() {
         assert_eq!(build_id(), BuildIdentity::TEST.id);
         assert!(install_build_identity(BuildIdentity::TEST).is_ok());

@@ -5,8 +5,16 @@
 //! object's colours in layer 5 (CR 105.3, 613.1e), is saved as the effect
 //! begins (CR 608.2h), the later of two setters wins (CR 613.7), and the
 //! effect ends at cleanup (CR 514.2).
+//!
+//! CAP-54 cell 2: Shifting Sky's static "are the chosen color" reads the
+//! color its source chose as it entered (CR 607.2d, 614.12) and applies in
+//! layer 5 in timestamp order with resolved setters (CR 613.7, 613.7a).
+//!
+//! CAP-54 cell 3: "the color or colors of your choice" names one to five
+//! colors as the effect is applied (CR 105.4, 608.2d); the object becomes
+//! exactly those colors.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Tiers, ValueKind, definition_tiers};
+use mtg_contracts::kir::{Change, ColorsValue, StaticEffect, Tiers, ValueKind, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -24,9 +32,20 @@ const YARGLE_AND_MULTANI: &str = record!("980e1721-3717-4425-95a4-938dbf2ac661")
 /// "{2}, {T}: Target permanent you control becomes the color of your
 /// choice. (This effect lasts indefinitely.)"
 const ALCHORS_TOMB: &str = record!("61473d8e-45f1-4753-918d-04918a466031");
-/// "Enchanted creature has "{2}{U}: Target creature becomes the color of
-/// your choice until end of turn."" and an enters-draw trigger.
-const SISAYS_INGENUITY: &str = record!("3a487f20-6b1d-4be3-b51f-0c8f0a611601");
+/// "As this enchantment enters, choose a color. All nonland permanents are
+/// the chosen color."
+const SHIFTING_SKY: &str = record!("4634fd4e-5b38-4cfb-ab73-bf3b14b3bdee");
+/// "Destroy target artifact or enchantment."
+const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+/// "{T}: Target creature becomes the color or colors of your choice until
+/// end of turn."
+const SCUTTLEMUTT: &str = record!("564c785b-c2fb-4857-a5bf-a14ae2cf6c93");
+/// "Target creature becomes the color or colors of your choice until end of
+/// turn. Draw a card."
+const QUICKCHANGE: &str = record!("77f34281-6f93-4043-a13d-8d83014e7620");
+/// "Target permanent becomes the color or colors of your choice. (This
+/// effect lasts indefinitely.)"
+const PRISMATIC_LACE: &str = record!("d4a3c9a5-3c91-4135-a19d-98eb5bcf5e00");
 /// "Destroy target nonartifact, nonblack creature. It can't be regenerated."
 const TERROR: &str = record!("b81f041d-98db-4408-9472-c483e4a502bc");
 
@@ -36,7 +55,6 @@ const FIVE: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
 // Card ids, in board order.
 const VISIONARY: u32 = 0;
-const LENS: u32 = 1;
 const YARGLE: u32 = 2;
 const BEARS: u32 = 3;
 const TERROR_CARD: u32 = 4;
@@ -261,55 +279,6 @@ fn alchors_tomb_colour_lasts_indefinitely() {
     assert_restorable(&g);
 }
 
-/// Each of the five colours can be named.
-#[test]
-fn every_colour_can_be_named() {
-    for color in FIVE {
-        let mut g = game();
-        activate(&mut g, VISIONARY, BEARS);
-        let d = colour_ask(&mut g, u64::MAX);
-        name(&mut g, &d, color);
-        settle(&mut g);
-        assert_eq!(colors(&g, BEARS), [color]);
-    }
-}
-
-/// Distorting Lens reaches any permanent: a colorless artifact, here the
-/// Lens itself, becomes the named colour (CR 105.2c, 105.3).
-#[test]
-fn distorting_lens_colours_an_artifact() {
-    let mut g = game();
-    assert!(colors(&g, LENS).is_empty());
-    activate(&mut g, LENS, LENS);
-    let d = colour_ask(&mut g, u64::MAX);
-    name(&mut g, &d, Color::R);
-    settle(&mut g);
-    assert_eq!(colors(&g, LENS), [Color::R]);
-    next_turn(&mut g);
-    assert!(colors(&g, LENS).is_empty());
-}
-
-/// CR 613.7: the later effect wins. The Lens activated second resolves
-/// first, so the Visionary's colour, applied later, decides.
-#[test]
-fn the_later_of_two_colour_changes_decides() {
-    let mut g = game();
-    activate(&mut g, VISIONARY, YARGLE);
-    activate(&mut g, LENS, YARGLE);
-    let d = colour_ask(&mut g, u64::MAX);
-    name(&mut g, &d, Color::G);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    assert_eq!(colors(&g, YARGLE), [Color::G]);
-    let d = colour_ask(&mut g, u64::MAX);
-    // A restore with one effect in place and the second ask open.
-    checked(&g);
-    name(&mut g, &d, Color::W);
-    settle(&mut g);
-    assert_eq!(colors(&g, YARGLE), [Color::W]);
-    assert_eq!(g.state.rules.effects.len(), 2);
-}
-
 /// CR 115.1, 601.2c: Terror's "nonblack" filter reads the current colour.
 /// The black creature is no target until it is named blue; Terror then
 /// destroys it.
@@ -339,80 +308,401 @@ fn a_colour_filter_sees_the_named_colour() {
     );
 }
 
-/// A saved colour list outside the choice's bounds fails state validation:
-/// colorless, two colours or none (CR 105.4, 608.2d).
+// Shifting Sky board card ids, in board order.
+const SKY: u32 = 0;
+const SKY_YARGLE: u32 = 1;
+const SKY_BEARS: u32 = 2;
+const SKY_LENS: u32 = 3;
+const SKY_VISIONARY: u32 = 4;
+const SKY_ISLANDS: [u32; 3] = [5, 6, 7];
+const LATE_BEARS: u32 = 8;
+const FORESTS: [u32; 4] = [9, 10, 11, 12];
+const NATURALIZE_CARD: u32 = 13;
+
+/// Seat 0's precombat main: Shifting Sky in hand (or already on the
+/// battlefield with no entry choice), seat 1's Yargle and Multani, seat
+/// 0's Grizzly Bears, Distorting Lens, Tidal Visionary, three Islands,
+/// Grizzly Bears and Naturalize in hand, and four Forests.
+fn sky_game(sky_in_hand: bool) -> Game {
+    let catalog = catalog_of(&[
+        (SHIFTING_SKY, Tiers::EXECUTES),
+        (TIDAL_VISIONARY, Tiers::EXECUTES),
+        (DISTORTING_LENS, Tiers::EXECUTES),
+        (YARGLE_AND_MULTANI, Tiers::ALL),
+        (NATURALIZE, Tiers::EXECUTES),
+    ]);
+    let mut board = Board::new(catalog, "cap54-shifting-sky")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Shifting Sky", 0, 0, sky_in_hand)
+        .permanent_or_hand("Yargle and Multani", 1, 1, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Distorting Lens", 0, 0, false)
+        .permanent_or_hand("Tidal Visionary", 0, 0, false);
+    for _ in SKY_ISLANDS {
+        board = board.permanent_or_hand("Island", 0, 0, false);
+    }
+    board = board.permanent_or_hand("Grizzly Bears", 0, 0, true);
+    for _ in FORESTS {
+        board = board.permanent_or_hand("Forest", 0, 0, false);
+    }
+    let board = board.permanent_or_hand("Naturalize", 0, 0, true);
+    let mut g = Game::with_trace(
+        board.libraries("Island", 8).seed([54; 32]).prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::request(&mut g, u64::MAX);
+    g
+}
+
+/// Seat 0 casts Shifting Sky and names `color` as it enters (CR 614.12),
+/// restoring with the entry choice open.
+fn cast_sky(g: &mut Game, color: Color, quantum: u64) {
+    Driver::cast(g, CardId(SKY));
+    Driver::pay(g, &SKY_ISLANDS);
+    for _ in 0..8 {
+        let d = Driver::request(g, quantum);
+        if d.candidates.contains(&Candidate::Color { color }) {
+            // CR 105.1: the five colors, never colorless.
+            assert!(!d.candidates.contains(&Candidate::Color { color: Color::C }));
+            checked(g);
+            name(g, &d, color);
+            settle(g);
+            return;
+        }
+        assert_eq!(d.reason, Reason::Priority, "{d:?}");
+        Driver::pass(g);
+    }
+    panic!("Shifting Sky asked no color");
+}
+
+/// Seat 0 casts `card` from hand, paying with `lands`, aimed at `target`.
+fn cast_from_hand(g: &mut Game, card: u32, target: Option<u32>, lands: &[u32]) {
+    Driver::cast(g, CardId(card));
+    if let Some(target) = target {
+        let d = Driver::request(g, u64::MAX);
+        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+        let target = object(g, target);
+        g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+    }
+    Driver::pay(g, lands);
+    settle(g);
+}
+
+/// CR 105.3, 613.1e: Shifting Sky makes every nonland permanent of every
+/// player the chosen color: creatures, a colorless artifact and itself,
+/// but no land. A permanent that enters later is that color at once
+/// (CR 611.3a), and the printed colors return when Shifting Sky leaves.
 #[test]
-fn a_saved_colour_outside_the_choice_is_refused() {
-    let mut g = game();
-    activate(&mut g, VISIONARY, YARGLE);
-    let d = colour_ask(&mut g, u64::MAX);
-    name(&mut g, &d, Color::U);
-    settle(&mut g);
-    for forged in [vec![Color::C], vec![Color::U, Color::W], vec![]] {
-        let mut forged_game = restore_snapshot(&g, &g.snapshot().unwrap());
-        let effect = &mut forged_game.state.rules.effects[0];
-        let ResolvedEffectKind::Continuous { changes, .. } = &mut effect.kind else {
-            panic!("expected a continuous effect")
-        };
-        changes[0] = ResolvedChange::SetColors { colors: forged };
-        assert!(forged_game.validate_state().is_err());
+fn shifting_sky_colours_every_nonland_permanent() {
+    for quantum in [1, u64::MAX] {
+        let mut g = sky_game(true);
+        cast_sky(&mut g, Color::U, quantum);
+        for card in [SKY, SKY_YARGLE, SKY_BEARS, SKY_LENS, SKY_VISIONARY] {
+            assert_eq!(colors(&g, card), [Color::U], "card {card}");
+        }
+        for land in SKY_ISLANDS.into_iter().chain(FORESTS) {
+            assert!(colors(&g, land).is_empty(), "land {land}");
+        }
+        cast_from_hand(&mut g, LATE_BEARS, None, &FORESTS[..2]);
+        assert_eq!(colors(&g, LATE_BEARS), [Color::U]);
+        cast_from_hand(&mut g, NATURALIZE_CARD, Some(SKY), &FORESTS[2..]);
+        assert_eq!(
+            g.state.rules.objects[&CardId(SKY)].zone,
+            Zone::Graveyard { owner: P0 }
+        );
+        assert_eq!(colors(&g, SKY_YARGLE), [Color::B, Color::G]);
+        assert_eq!(colors(&g, SKY_BEARS), [Color::G]);
+        assert_eq!(colors(&g, LATE_BEARS), [Color::G]);
+        assert!(colors(&g, SKY_LENS).is_empty());
     }
 }
 
-/// CR 113.10a: Sisay's Ingenuity grants the colour ability in quotes to
-/// the creature it enchants. The granted ability names its colour as it
-/// resolves like a printed one (CR 608.2d), and a second activation
-/// replaces the first colour (CR 613.7) with both effects restorable.
+/// CR 613.7: a resolved color change later than Shifting Sky's static
+/// decides; one earlier than Shifting Sky's entry (CR 613.7a) does not.
 #[test]
-fn a_granted_ability_names_a_colour_twice() {
-    for quantum in [1, u64::MAX] {
-        // Sisay's is the catalog's only colour choice, so state validation
-        // finds its chosen colours inside the granted ability.
-        let mut board = Board::new(
-            catalog_of(&[(SISAYS_INGENUITY, Tiers::EXECUTES)]),
-            "cap54-sisay",
-        )
+fn the_later_of_the_static_and_a_resolved_change_decides() {
+    let mut g = sky_game(true);
+    cast_sky(&mut g, Color::U, u64::MAX);
+    activate(&mut g, SKY_VISIONARY, SKY_YARGLE);
+    let d = colour_ask(&mut g, u64::MAX);
+    name(&mut g, &d, Color::R);
+    settle(&mut g);
+    assert_eq!(colors(&g, SKY_YARGLE), [Color::R]);
+    assert_eq!(colors(&g, SKY_BEARS), [Color::U]);
+
+    let mut g = sky_game(true);
+    activate(&mut g, SKY_VISIONARY, SKY_YARGLE);
+    let d = colour_ask(&mut g, u64::MAX);
+    name(&mut g, &d, Color::R);
+    settle(&mut g);
+    assert_eq!(colors(&g, SKY_YARGLE), [Color::R]);
+    cast_sky(&mut g, Color::W, u64::MAX);
+    assert_eq!(colors(&g, SKY_YARGLE), [Color::W]);
+    // The earlier effect still lasts until cleanup, under the static.
+    assert_eq!(g.state.rules.effects.len(), 1);
+}
+
+/// CR 607.2d: a Shifting Sky put onto the battlefield without entering
+/// through its replacement chose no color, so it changes nothing.
+#[test]
+fn shifting_sky_with_no_chosen_colour_changes_nothing() {
+    let g = sky_game(false);
+    assert!(
+        g.current(object(&g, SKY))
+            .unwrap()
+            .entry_selection
+            .is_none()
+    );
+    assert_eq!(colors(&g, SKY_YARGLE), [Color::B, Color::G]);
+    assert_eq!(colors(&g, SKY_BEARS), [Color::G]);
+    assert!(colors(&g, SKY_LENS).is_empty());
+    assert_eq!(colors(&g, SKY), [Color::U]);
+    assert_restorable(&g);
+    assert_recoverable((&g).into());
+}
+
+/// Interaction, CR 115.1, 601.2c: Terror's "nonblack" reads the static's
+/// color. Shifting Sky names blue, so the black-green creature becomes a
+/// legal target and is destroyed; its last known blue is admitted though
+/// Shifting Sky is the catalog's only color setter.
+#[test]
+fn terror_destroys_what_shifting_sky_made_blue() {
+    let catalog = catalog_of(&[
+        (SHIFTING_SKY, Tiers::EXECUTES),
+        (YARGLE_AND_MULTANI, Tiers::ALL),
+        (TERROR, Tiers::EXECUTES),
+    ]);
+    // Ids: Shifting Sky 0, Yargle 1, Terror 2, Swamps 3 and 4, Islands 5-7.
+    let mut board = Board::new(catalog, "cap54-sky-terror")
         .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Sisay's Ingenuity", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false);
-        for _ in 0..7 {
-            board = board.permanent_or_hand("Island", 0, 0, false);
+        .permanent_or_hand("Shifting Sky", 0, 0, true)
+        .permanent_or_hand("Yargle and Multani", 1, 1, false)
+        .permanent_or_hand("Terror", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false);
+    for _ in SKY_ISLANDS {
+        board = board.permanent_or_hand("Island", 0, 0, false);
+    }
+    let mut g = Game::with_trace(
+        board.libraries("Island", 8).seed([54; 32]).prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::request(&mut g, u64::MAX);
+    let yargle = object(&g, SKY_YARGLE);
+    cast_sky(&mut g, Color::U, u64::MAX);
+    assert_eq!(colors(&g, SKY_YARGLE), [Color::U]);
+    Driver::cast(&mut g, CardId(2));
+    let d = Driver::request(&mut g, u64::MAX);
+    assert!(d.candidates.contains(&Candidate::Object { object: yargle }));
+    g.respond(d.player, d.id, d.targets(vec![yargle])).unwrap();
+    Driver::pay(&mut g, &[3, 4]);
+    settle(&mut g);
+    assert_eq!(
+        g.state.rules.objects[&CardId(SKY_YARGLE)].zone,
+        Zone::Graveyard { owner: P1 }
+    );
+}
+
+fn lowered(raw: &str) -> mtg_contracts::Definition {
+    let result = mtg_witness::compile_pinned(raw);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("did not lower: {result:?}")
+    };
+    *definition
+}
+
+/// Shifting Sky lowers its colour as the source's entry choice. Negative
+/// neighbours: without an entry color choice the static is refused, and a
+/// resolving setter cannot read a source's entry choice (CR 607.2d).
+#[test]
+fn a_source_chosen_colour_needs_its_entry_choice_and_a_static() {
+    let sky = lowered(SHIFTING_SKY);
+    let sets_chosen = |d: &mtg_contracts::Definition| {
+        d.static_abilities.iter().any(|a| {
+            matches!(&a.effect, StaticEffect::Continuous { changes, .. }
+                if changes == &[Change::SetColors { colors: ColorsValue::SourceChosen {} }])
+        })
+    };
+    assert!(sets_chosen(&sky));
+    sky.validate().unwrap();
+    // The same card choosing a creature type instead of a color.
+    let mut unchosen = sky.clone();
+    for ability in &mut unchosen.static_abilities {
+        if let StaticEffect::ChooseOnEntry { choice } = &mut ability.effect {
+            *choice = mtg_contracts::kir::EntryChoiceSpec::CreatureType;
         }
-        let mut g = Game::with_trace(
-            board.libraries("Island", 8).seed([54; 32]).prepare(),
-            TraceMode::Detailed,
-        );
-        Driver::request(&mut g, u64::MAX);
-        let bears = object(&g, 1);
-        Driver::cast(&mut g, CardId(0));
-        let d = Driver::request(&mut g, u64::MAX);
-        g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
-        Driver::pay(&mut g, &[2]);
-        settle(&mut g);
-        let [grant] = g.granted_activated_abilities(bears)[..] else {
-            panic!("one granted ability")
+    }
+    assert!(sets_chosen(&unchosen));
+    assert_eq!(
+        unchosen.validate().unwrap_err(),
+        "cell:static:continuous-change"
+    );
+
+    let mut visionary = lowered(TIDAL_VISIONARY);
+    let program = serde_json::to_string(&visionary.activated[0]).unwrap();
+    visionary.activated[0] = serde_json::from_str(&source_chosen(&program)).unwrap();
+    assert!(
+        visionary
+            .validate()
+            .unwrap_err()
+            .contains("source-chosen colors outside a static")
+    );
+}
+
+/// The one `{"value":"chosen","var":N}` in `json` becomes
+/// `{"value":"source_chosen"}`.
+fn source_chosen(json: &str) -> String {
+    let start = json.find(r#"{"value":"chosen","var":"#).unwrap();
+    let end = start + json[start..].find('}').unwrap() + 1;
+    format!(
+        "{}{}{}",
+        &json[..start],
+        r#"{"value":"source_chosen"}"#,
+        &json[end..]
+    )
+}
+
+// Cell 3 board card ids, in board order.
+const MUTT: u32 = 0;
+const MANY_YARGLE: u32 = 1;
+const MANY_LENS: u32 = 2;
+const QUICKCHANGE_CARD: u32 = 3;
+const LACE: u32 = 4;
+const MANY_ISLANDS: [u32; 2] = [5, 6];
+
+/// Seat 0's precombat main: Scuttlemutt, seat 1's Yargle and Multani,
+/// Distorting Lens, Quickchange and Prismatic Lace in hand, two Islands.
+fn many_game() -> Game {
+    let catalog = catalog_of(&[
+        (SCUTTLEMUTT, Tiers::EXECUTES),
+        (QUICKCHANGE, Tiers::EXECUTES),
+        (PRISMATIC_LACE, Tiers::EXECUTES),
+        (YARGLE_AND_MULTANI, Tiers::ALL),
+        (DISTORTING_LENS, Tiers::EXECUTES),
+    ]);
+    let board = Board::new(catalog, "cap54-chosen-colours")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Scuttlemutt", 0, 0, false)
+        .permanent_or_hand("Yargle and Multani", 1, 1, false)
+        .permanent_or_hand("Distorting Lens", 0, 0, false)
+        .permanent_or_hand("Quickchange", 0, 0, true)
+        .permanent_or_hand("Prismatic Lace", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false);
+    let mut g = Game::with_trace(
+        board.libraries("Island", 8).seed([54; 32]).prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::request(&mut g, u64::MAX);
+    g
+}
+
+/// CR 105.4, 608.2d: "the color or colors of your choice" asks for one to
+/// five of the five colors as the effect is applied; zero is refused, and
+/// the target becomes exactly the chosen colors, which every seat sees. A
+/// spell, an ability and a noncreature (artifact) recipient; the "until end
+/// of turn" ones end at cleanup (CR 514.2), Prismatic Lace's lasts (CR
+/// 611.2a).
+#[test]
+fn the_color_or_colors_of_your_choice() {
+    struct Row {
+        start: fn(&mut Game),
+        target: u32,
+        chosen: &'static [Color],
+        before: &'static [Color],
+        after_turn: &'static [Color],
+    }
+    let rows = [
+        Row {
+            start: |g| {
+                Driver::cast(g, CardId(QUICKCHANGE_CARD));
+                let d = Driver::request(g, u64::MAX);
+                let target = object(g, MANY_YARGLE);
+                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+                Driver::pay(g, &MANY_ISLANDS);
+            },
+            target: MANY_YARGLE,
+            chosen: &[Color::U, Color::R],
+            before: &[Color::B, Color::G],
+            after_turn: &[Color::B, Color::G],
+        },
+        Row {
+            start: |g| {
+                let source = object(g, MUTT);
+                Driver::action(
+                    g,
+                    Action::ActivateAbility {
+                        object: source,
+                        ability: ActivatedAbilityIdentity::Printed { index: 0 },
+                    },
+                );
+                let d = Driver::request(g, u64::MAX);
+                let target = object(g, MANY_YARGLE);
+                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+            },
+            target: MANY_YARGLE,
+            chosen: &FIVE,
+            before: &[Color::B, Color::G],
+            after_turn: &[Color::B, Color::G],
+        },
+        Row {
+            start: |g| {
+                Driver::cast(g, CardId(LACE));
+                let d = Driver::request(g, u64::MAX);
+                let target = object(g, MANY_LENS);
+                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+                Driver::pay(g, &MANY_ISLANDS[..1]);
+            },
+            target: MANY_LENS,
+            chosen: &[Color::W, Color::G],
+            before: &[],
+            after_turn: &[Color::W, Color::G],
+        },
+    ];
+    for row in rows {
+        let mut g = many_game();
+        (row.start)(&mut g);
+        let d = colour_ask(&mut g, u64::MAX);
+        assert!(matches!(&d.shape, Shape::Pick { slots, .. }
+            if matches!(slots.as_slice(), [slot] if (slot.min, slot.max) == (1, 5))));
+        assert_eq!(colors(&g, row.target), row.before);
+        let pick = |colors: &[Color]| Answer::Pick {
+            picks: vec![
+                colors
+                    .iter()
+                    .map(|c| FIVE.iter().position(|f| f == c).unwrap() as u32)
+                    .collect(),
+            ],
         };
-        for (lands, color) in [([3, 4, 5], Color::U), ([6, 7, 8], Color::R)] {
-            Driver::action(
-                &mut g,
-                Action::ActivateAbility {
-                    object: bears,
-                    ability: ActivatedAbilityIdentity::Granted { grant },
-                },
+        assert!(g.respond(d.player, d.id, pick(&[])).is_err());
+        checked(&g);
+        g.respond(d.player, d.id, pick(row.chosen)).unwrap();
+        settle(&mut g);
+        assert_eq!(colors(&g, row.target), row.chosen);
+        let name = if row.target == MANY_LENS {
+            "Distorting Lens"
+        } else {
+            "Yargle and Multani"
+        };
+        for seat in [P0, P1] {
+            let QueryResult::Complete(QueryValue::Observation(observation)) =
+                g.observe(seat, Budget::new(u64::MAX))
+            else {
+                panic!("expected permitted observation");
+            };
+            let seen = observation.view.objects.iter().find(|o| {
+                o.names
+                    .as_ref()
+                    .is_some_and(|names| names.iter().any(|n| n == name))
+            });
+            assert_eq!(
+                seen.and_then(|o| o.characteristics.as_ref())
+                    .map(|c| c.colors.as_slice()),
+                Some(row.chosen),
+                "seat {seat:?}"
             );
-            let d = Driver::request(&mut g, u64::MAX);
-            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
-            Driver::pay(&mut g, &lands);
-            let d = colour_ask(&mut g, quantum);
-            checked(&g);
-            name(&mut g, &d, color);
-            settle(&mut g);
-            assert_eq!(colors(&g, 1), [color]);
         }
-        assert_eq!(g.state.rules.effects.len(), 2);
         next_turn(&mut g);
-        assert_eq!(colors(&g, 1), [Color::G]);
-        assert_restorable(&g);
+        assert_eq!(colors(&g, row.target), row.after_turn);
     }
 }

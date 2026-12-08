@@ -1235,6 +1235,7 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
                 | DistinctCharacteristic::Color,
         } => matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set),
         Amount::CountPlayers { .. }
+        | Amount::SpellTargets { .. }
         | Amount::History { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
@@ -1292,17 +1293,16 @@ pub(crate) fn cost_amount(amount: &Amount) -> bool {
 
 /// CR 601.2f, 602.2b: an ability's own cost change reads its multiplier and
 /// condition from its source as a static ability does; a counted change
-/// multiplies generic mana only.
+/// repeats every symbol it names.
 pub fn activation_cost_change_supported(change: &crate::ActivationCostChange) -> bool {
     let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) = &change.change;
     !mana.generic.is_negative()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
         && !mana.colored.contains(&Color::C)
-        && change.multiplier.as_ref().is_none_or(|m| {
-            mana.colored.is_empty()
-                && cost_amount(m)
-                && !m.as_fixed().is_some_and(Quantity::is_negative)
-        })
+        && change
+            .multiplier
+            .as_ref()
+            .is_none_or(|m| cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
         && change.condition.as_ref().is_none_or(condition_supported)
 }
 
@@ -1432,20 +1432,26 @@ fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool 
             }
             _ => return true,
         };
-        definition
-            .static_abilities
-            .iter()
-            .any(|ability| match &ability.effect {
-                StaticEffect::ChooseOnEntry { choice } => {
-                    if color {
-                        choice.is_color()
-                    } else {
-                        *choice == EntryChoiceSpec::CreatureType
-                    }
-                }
-                _ => false,
-            })
+        entry_choice(definition, color)
     })
+}
+
+/// Whether `definition` chooses a color (`color`) or a creature type as it
+/// enters (CR 614.12).
+fn entry_choice(definition: &crate::Definition, color: bool) -> bool {
+    definition
+        .static_abilities
+        .iter()
+        .any(|ability| match &ability.effect {
+            StaticEffect::ChooseOnEntry { choice } => {
+                if color {
+                    choice.is_color()
+                } else {
+                    *choice == EntryChoiceSpec::CreatureType
+                }
+            }
+            _ => false,
+        })
 }
 
 // CR 613.8: only the Creature term can depend on a layer-4 change.
@@ -2135,9 +2141,15 @@ impl crate::StaticAbility {
                                             if kinds.contains(&CardKind::Land))
                                     }))
                         }
-                        Change::SetColors { colors } => colors
-                            .listed()
-                            .is_some_and(|colors| colors.iter().all(|color| *color != Color::C)),
+                        Change::SetColors { colors } => match colors {
+                            ColorsValue::Listed { colors } => {
+                                colors.iter().all(|color| *color != Color::C)
+                            }
+                            // CR 607.2d, 613.8a: the source's linked entry
+                            // color, which no layer changes.
+                            ColorsValue::SourceChosen {} => entry_choice(definition, true),
+                            ColorsValue::Chosen { .. } => false,
+                        },
                         Change::Subtypes {
                             op: SubtypeOp::Add,
                             family: SubtypeFamily::Creature,
@@ -2317,9 +2329,12 @@ impl crate::StaticAbility {
                             && player_is_bound(caster)
                             && !mana.generic.is_negative()
                             && multiplier.as_ref().is_none_or(|m| {
-                                mana.colored.is_empty()
-                                    && cost_amount(m)
-                                    && !m.as_fixed().is_some_and(Quantity::is_negative)
+                                // A repeated change names no {C}, as the
+                                // activation and attack admissions require.
+                                !mana.colored.contains(&crate::Color::C)
+                                    && (matches!(m, Amount::SpellTargets { .. })
+                                        || (cost_amount(m)
+                                            && !m.as_fixed().is_some_and(Quantity::is_negative)))
                             })
                             && match affects {
                                 Scope::Source => on_stack,
@@ -2399,9 +2414,7 @@ impl crate::StaticAbility {
                             && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
                             && !mana.colored.contains(&crate::Color::C)
                             && multiplier.as_ref().is_none_or(|m| {
-                                mana.colored.is_empty()
-                                    && cost_amount(m)
-                                    && !m.as_fixed().is_some_and(Quantity::is_negative)
+                                cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative)
                             })
                     }
                     StaticRule::RedirectDamage { event, to } => {

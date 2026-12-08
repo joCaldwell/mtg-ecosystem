@@ -239,6 +239,7 @@ const harnessSelfTests: CheckPhase[] = [
 const liveGuards: CheckPhase[] = [
   { label: "structure-guard", command: "python3", args: ["-B", "scripts/engine-structure-check.py"] },
   { label: "documentation-guard", command: "python3", args: ["-B", "scripts/check-docs.py"] },
+  { label: "test-budget-guard", command: "python3", args: ["-B", "scripts/check-test-budget.py"] },
   // The compiler's typed archive AST is generated from the parser's TypeScript;
   // check-cached.py reruns `node scripts/generate-rust-ast.ts --check` only when its inputs change.
   { label: "generated-ast-guard", command: "python3", args: ["-B", "scripts/check-cached.py", "generated-ast"] },

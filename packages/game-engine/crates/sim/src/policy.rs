@@ -6,8 +6,6 @@ use mtg_core::{
     Zone,
 };
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use std::collections::BTreeMap;
 mod entry_choice;
 mod generic_policy;
 use mtg_core::mana_advice as mana_policy;
@@ -452,7 +450,8 @@ impl Strategy<'_> {
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // CR 105.4: one colour, ranked as a linked colour choice is.
+            // CR 105.4: the fewest colours allowed (one), ranked as a
+            // linked colour choice is.
             (
                 Reason::ChooseValue {
                     kind: mtg_contracts::kir::ValueKind::Colors,
@@ -460,8 +459,8 @@ impl Strategy<'_> {
                 Shape::Pick { slots, .. },
             ) => {
                 let slot = slots.first().ok_or("missing color slot")?;
-                if (slot.min, slot.max) != (1, 1) {
-                    return Err("color pick of more than one".into());
+                if slot.min != 1 {
+                    return Err("color pick of other than at least one".into());
                 }
                 let pick = entry_choice::pick(self.catalog, v, d, slot, own_deck())
                     .ok_or("no color offered")?;
@@ -670,6 +669,7 @@ impl Strategy<'_> {
             (Reason::Targets { specs }, Shape::Pick { slots, rules }) => {
                 let (definition, program) = self.top_program(v).ok_or("missing target program")?;
                 let mut picks = Vec::<Vec<u32>>::new();
+                let mut counted = Vec::new();
                 for (ordinal, (slot, spec)) in slots.iter().zip(specs).enumerate() {
                     let allowed:Vec<_>=slot.allowed.iter().copied().filter(|i|!rules.iter().any(|rule|
                         matches!(rule, JointRule::Distinct{slots} if slots.contains(&(ordinal as u32)) && slots.iter().any(|s|picks.get(*s as usize).is_some_and(|p|p.contains(i)))))).collect();
@@ -794,7 +794,13 @@ impl Strategy<'_> {
                         chosen_slot.push(*allowed.get(n).ok_or("empty target slot")?);
                         allowed.remove(n);
                     }
+                    if slot.min < slot.max {
+                        counted.push((ordinal, slot.min as usize, slot.max as usize, allowed));
+                    }
                     picks.push(chosen_slot);
+                }
+                if let Some(game) = game {
+                    self.payable_target_count(v, game, &mut picks, &counted, rules);
                 }
                 Answer::Pick { picks }
             }

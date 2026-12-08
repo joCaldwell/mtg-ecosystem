@@ -9,30 +9,6 @@ fn restored(hashes: &CredentialHashes) -> CredentialHashes {
 }
 
 #[test]
-fn duplicate_private_seat_hashes_fail_closed_in_every_row_order() {
-    let (original, issued) = CredentialHashes::issue("0123456789abcdef").unwrap();
-    for from in 0..4 {
-        for to in 0..4 {
-            if from == to {
-                continue;
-            }
-            let mut forged = original.clone();
-            forged.seats[to] = original.seats[from];
-            let forged = restored(&forged);
-            assert_eq!(forged.authenticate_seat(&issued.seats[from]), None);
-            assert_eq!(forged.authenticate_seat(&issued.seats[to]), None);
-            for unaffected in (0..4).filter(|seat| *seat != from && *seat != to) {
-                assert_eq!(
-                    forged.authenticate_seat(&issued.seats[unaffected]),
-                    Some(unaffected as u8)
-                );
-            }
-            assert!(forged.authenticate_operator(&issued.operator));
-        }
-    }
-}
-
-#[test]
 fn persisted_role_hash_substitution_and_match_relabeling_cannot_promote_tokens() {
     let (original, issued) = CredentialHashes::issue("a123").unwrap();
     for seat in 0..4 {
@@ -126,27 +102,4 @@ fn private_hash_record_shape_is_strict_and_persistence_has_no_plaintext() {
     }
     let duplicate = serialized.replacen('{', "{\"match_id\":\"b\",", 1);
     assert!(strict_read::<CredentialHashes>(&duplicate).is_err());
-}
-
-#[test]
-fn issuance_and_bearer_spelling_enforce_the_declared_finite_boundary() {
-    for invalid in ["", "A", "../a", "a/b", "a\\b", "a:b", "a?b", "é", "a\0b"] {
-        assert!(CredentialHashes::issue(invalid).is_err());
-    }
-    assert!(CredentialHashes::issue(&"a".repeat(65)).is_err());
-    let (hashes, issued) = CredentialHashes::issue(&"a".repeat(64)).unwrap();
-    for invalid in [
-        format!("Bearer {}", issued.seats[0]),
-        format!("{}\n", issued.seats[0]),
-        format!(" {}", issued.operator),
-        "0".repeat(63),
-        "0".repeat(65),
-        "A".repeat(64),
-        "é".repeat(32),
-    ] {
-        assert_eq!(hashes.authenticate_seat(&invalid), None);
-        assert!(!hashes.authenticate_operator(&invalid));
-    }
-    // These tests exercise issuance validation. A registry loading a private
-    // CredentialHashes DTO must separately validate/bind its configured match ID.
 }

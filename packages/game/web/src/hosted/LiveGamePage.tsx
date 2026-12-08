@@ -12,6 +12,7 @@ function savedStatus(game: GameRecord): string {
   if (game.state === "provisioning") return "";
   if (game.pause === "human_timeout") return "The game stopped after the human decision time limit.";
   if (game.pause === "lifetime_exceeded") return "The game stopped after the game time limit.";
+  if (game.pause === "owner_ended") return "You ended this game.";
   if (game.state === "interrupted") return "";
   return "Resume this game from Saved games.";
 }
@@ -19,8 +20,9 @@ function savedStatus(game: GameRecord): string {
  * Seat capabilities live only in this mounted grant/File and session memory. */
 export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrowserHost }) {
   const { api, ApiError } = host;
-  const { Button, ButtonLink, ErrorNote, Loading } = host.ui;
+  const { Button, ButtonLink, ErrorNote, Loading, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
+  const [ending, setEnding] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   useEffect(() => host.startRequestBudget?.(), [gameId, host.startRequestBudget]);
@@ -79,12 +81,21 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const record = saved?.gameId === gameId && saved.attempt === attempt ? saved : null;
   const game = record?.game;
   const inactive = !!game && game.state !== "active";
+  const endable = !!game && game.state !== "completed" && game.state !== "interrupted";
+  async function end() {
+    setEnding({ busy: true });
+    try {
+      const { game: ended } = await api.endGame(gameId);
+      setSaved({ gameId, attempt, game: ended }); setEnding(null);
+    } catch (error) { setEnding({ busy: false, error: error instanceof Error ? error.message : "Could not end this game." }); }
+  }
   // The table's own bar leads back to Play once the session shows.
-  const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref) };
+  const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
+    ...(endable ? { end: () => setEnding({ busy: false }) } : {}) };
   return <div className={styles.page}>
     {current?.file ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
-    {inactive && <section className={current?.file ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p></section>}
+    {inactive && <section className={current?.file ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>{!current?.file && endable && <Button onClick={() => setEnding({ busy: false })}>End game</Button>}</section>}
     {record?.error && <div className={styles.notice}><ErrorNote>{record.error}</ErrorNote></div>}
     {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} headingLevel={2} interactive={!inactive && record?.denied !== true}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
@@ -93,5 +104,9 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         {current?.error && <ErrorNote>{current.error}</ErrorNote>}
         {current?.error || record?.denied ? <Button onClick={() => setAttempt(value => value + 1)}>Try again</Button> : <Loading />}
       </div>}
+    {ending && <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
+      It ends without a result.
+      {ending.error && <ErrorNote>{ending.error}</ErrorNote>}
+    </ConfirmDialog>}
   </div>;
 }

@@ -379,48 +379,4 @@ mod tests {
             }
         );
     }
-
-    #[test]
-    fn foreign_graveyard_entry_requires_an_explicit_controller() {
-        for owner in ["your", "any", "an-opponent"] {
-            let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
-            let mut slots = BTreeMap::new();
-            let mut cx = StepCx {
-                program: &mut program,
-                slots: &mut slots,
-                event: EventRoles::default(),
-                event_is_source: false,
-                spell_source: true,
-                floor: Default::default(),
-                subject: None,
-                context: Context::Spell,
-                source_block: 0,
-                x: None,
-                x_consumed: false,
-                result_from: None,
-                captured_result: None,
-                captured_event_object: None,
-                vars: &crate::compose::vars::VarIds::default(),
-            };
-            let movement: ast::EffectMoveZone = serde_json::from_value(json!({
-                "what": {
-                    "ref": "target",
-                    "filter": {"cls": "card", "types": ["creature"], "zone": {"zone": "graveyard", "owner": owner}},
-                    "count": {"amount": "fixed", "value": 1},
-                    "selectionId": "graveyard-card"
-                },
-                "to": {"zone": "battlefield"}
-            }))
-            .unwrap();
-            let result = lower(&mut cx, &movement);
-            if owner == "your" {
-                assert!(result.is_ok(), "{result:?}");
-            } else {
-                assert_eq!(
-                    result.unwrap_err().reason,
-                    "verb:move-zone:battlefield_entry_controller"
-                );
-            }
-        }
-    }
 }

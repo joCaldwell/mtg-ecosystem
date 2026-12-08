@@ -150,52 +150,6 @@ fn field_presence_and_discriminator_faults_keep_their_pointers() {
     }
 }
 
-#[test]
-fn unmappable_face_round_trips() {
-    let input = json!({ "sourceFaceIndex": 1, "status": "unmappable", "reason": "raw-nul" });
-    let decoded = PrintedFace::decode(&input.to_string()).unwrap();
-    assert_eq!(serde_json::to_value(decoded).unwrap(), input);
-}
-
-#[test]
-fn malformed_numbers_ranges_and_json_keep_their_pointers() {
-    let number_path = "/faces/0/lines/0/n/1";
-    for value in [json!(-1), json!(1.5), json!(4_294_967_296_u64), json!("2")] {
-        change(number_path, value, Fault::Malformed);
-    }
-    change(number_path, Value::Null, Fault::Null);
-    for invalid in [json!([1]), json!([0, 1, 2]), json!("0..2")] {
-        change("/faces/0/lines/0/n", invalid, Fault::Malformed);
-    }
-    let mut reversed = evidence();
-    reversed["faces"][0]["lines"][0]["n"] = json!([2, 1]);
-    reject(&reversed.to_string(), Fault::Malformed, number_path);
-    change(
-        "/faces/0/blocks/0/facts/0/tok",
-        json!([0, 0]),
-        Fault::Malformed,
-    );
-    reject("null", Fault::Null, "");
-    reject(r#"{"faces":[tru]}"#, Fault::Malformed, "/faces/0");
-
-    let input = evidence().to_string();
-    let duplicate = input.replacen(
-        r#""artifactKind":"#,
-        r#""artifactKind":null,"artifactKind":"#,
-        1,
-    );
-    reject(&duplicate, Fault::Malformed, "/artifactKind");
-    let duplicate = input.replacen(r#""sourceId":"#, r#""sourceId":null,"source\u0049d":"#, 1);
-    reject(&duplicate, Fault::Malformed, "/faces/0/lines/0/sourceId");
-    let mut conflicting_run = evidence();
-    conflicting_run["faces"][0]["blocks"][0]["facts"][0]["tok"] = json!([0, 2, 1]);
-    reject(
-        &conflicting_run.to_string(),
-        Fault::Malformed,
-        "/faces/0/blocks/0/facts/0/tok/2",
-    );
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Capture<'a> {

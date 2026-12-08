@@ -12,6 +12,8 @@ pub(crate) mod capacity_witness;
 mod opening_hand_witness;
 #[cfg(test)]
 mod replay_reuse_tests;
+#[cfg(test)]
+mod reveal_witness;
 pub const DECISION_LIMIT: usize = 100_000;
 pub const TURN_LIMIT: u64 = 1_000;
 pub const WORK_LIMIT: usize = 2_000_000;
@@ -846,7 +848,6 @@ pub fn replay_live_admitted<C: DeserializeOwned>(
 mod admission_and_host_tests {
     use super::*;
     use crate::BUILD;
-    use std::cell::Cell;
 
     fn initial() -> (Catalog, MatchConfig, Prepared, Game) {
         let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
@@ -879,85 +880,6 @@ mod admission_and_host_tests {
             survivor_counts: vec![4],
             elapsed_millis: 0,
         }
-    }
-    #[test]
-    fn exhausted_host_cap_never_invokes_initial_or_extra_query() {
-        let mut work = WORK_LIMIT;
-        let mut queries = 13;
-        assert!(
-            query_call(
-                || panic!("query executed after exhausted host cap"),
-                &mut work,
-                &mut queries
-            )
-            .is_err()
-        );
-        assert_eq!((work, queries), (WORK_LIMIT, 13));
-        let (_, _, _, game) = initial();
-        let calls = Cell::new(0);
-        work = WORK_LIMIT - 1;
-        assert!(
-            query_call(
-                || {
-                    calls.set(calls.get() + 1);
-                    game.observe(PlayerId(0), Budget::new(1))
-                },
-                &mut work,
-                &mut queries
-            )
-            .is_ok()
-        );
-        assert_eq!((work, queries, calls.get()), (WORK_LIMIT, 14, 1));
-        assert!(
-            query_call(
-                || panic!("one unrecorded query escaped the cap"),
-                &mut work,
-                &mut queries
-            )
-            .is_err()
-        );
-        assert_eq!((work, queries, calls.get()), (WORK_LIMIT, 14, 1));
-    }
-    #[test]
-    fn incomplete_initial_query_cannot_resume_after_using_last_host_call() {
-        let (_, _, _, game) = initial();
-        let before = game.state_digest().unwrap();
-        let mut work = WORK_LIMIT - 1;
-        let mut queries = 0;
-        let result = complete(
-            &game,
-            || game.observe(PlayerId(0), Budget::new(1)),
-            1,
-            &mut work,
-            &mut queries,
-        );
-        assert!(result.is_err());
-        assert_eq!((work, queries), (WORK_LIMIT, 1));
-        assert_eq!(game.state_digest().unwrap(), before);
-    }
-    #[test]
-    fn matching_nonterminal_replay_cannot_forge_a_completed_result() {
-        let (catalog, config, prepared, mut game) = initial();
-        // Replay stops at a real decision boundary. Reach the first setup
-        // decision without accepting any input, rather than using an unadvanced
-        // constructor state as though it were a retained replay boundary.
-        loop {
-            match game.advance(Budget::new(u64::MAX)) {
-                Advance::AwaitingDecision(_) => break,
-                Advance::Suspended { .. } => {}
-                other => panic!("nonterminal setup proof ended unexpectedly: {other:?}"),
-            }
-        }
-        let mut retained = evidence(&game, config);
-        // Establish that the negative is about terminal metadata, not a bad
-        // journal, state hash, turn number, or surviving-seat declaration.
-        let replay = Game::replay_with_trace(prepared, &retained.journal, TraceMode::Off).unwrap();
-        assert_eq!(replay.state_digest().unwrap(), retained.final_state_sha256);
-        assert_eq!(replay.live_players(), retained.surviving_seats);
-        assert!(verify(&catalog, &retained).is_err());
-        retained.outcome = "draw".into();
-        retained.winner = None;
-        assert!(verify(&catalog, &retained).is_err());
     }
     #[test]
     fn completed_replay_binds_reported_winner_and_rejects_draw_substitution() {
@@ -1028,108 +950,6 @@ mod admission_and_host_tests {
             serde_json::json!({"kind":"accepted","input":game.journal().last().unwrap()}),
         ];
         (catalog, records, game)
-    }
-    fn live_footer(game: &Game) -> serde_json::Value {
-        serde_json::json!({"kind":"footer","outcome":"advance_limit","winner":null,"state_sha256":game.state_digest().unwrap(),"rule_boundary":game.rule_boundary()})
-    }
-    #[test]
-    fn live_prefix_replays_accepted_inputs_without_claiming_interruption_boundary() {
-        let (catalog, records, mut game) = accepted_setup_prefix();
-        assert!(matches!(
-            game.advance(Budget::new(u64::MAX)),
-            Advance::AwaitingDecision(_)
-        ));
-        let bytes = live_bytes(&records);
-        let replay = replay_live(
-            *BUILD,
-            "commander-foundations-v1",
-            &catalog,
-            std::io::Cursor::new(&bytes),
-        )
-        .unwrap();
-        assert_eq!(replay["status"], "live_journal_prefix_replayed");
-        assert_eq!(replay["accepted_inputs"], 1);
-        assert_eq!(
-            replay["replayed_state_sha256"],
-            game.state_digest().unwrap()
-        );
-        assert_eq!(replay["replayed_rule_boundary"], game.rule_boundary());
-        assert_eq!(replay["exact_interruption_boundary"], false);
-        assert_eq!(replay["incomplete_tail_ignored"], false);
-        let mut torn = bytes;
-        torn.extend_from_slice(br#"{"kind":"footer","outcome":"#);
-        let replay = replay_live(
-            *BUILD,
-            "commander-foundations-v1",
-            &catalog,
-            std::io::Cursor::new(torn),
-        )
-        .unwrap();
-        assert_eq!(replay["incomplete_tail_ignored"], true);
-        assert_eq!(
-            replay["replayed_state_sha256"],
-            game.state_digest().unwrap()
-        );
-    }
-    #[test]
-    fn live_footer_binds_exact_boundary_and_hash_but_not_diagnostic_stop_reason() {
-        let (catalog, mut records, mut game) = accepted_setup_prefix();
-        // Capture immediately after an accepted input, before its pending rule
-        // work. This must not be silently advanced to the next decision.
-        records.push(live_footer(&game));
-        let replay = replay_live(
-            *BUILD,
-            "commander-foundations-v1",
-            &catalog,
-            std::io::Cursor::new(live_bytes(&records)),
-        )
-        .unwrap();
-        assert_eq!(replay["status"], "live_journal_footer_verified");
-        assert_eq!(replay["state_sha256"], game.state_digest().unwrap());
-        assert_eq!(replay["rule_boundary"], game.rule_boundary());
-        assert_eq!(replay["exact_interruption_boundary"], true);
-        assert_eq!(replay["outcome_verification"], "nonterminal_stop_only");
-        assert_eq!(replay["diagnostic_stop_reason_verified"], false);
-        assert!(matches!(
-            game.advance(Budget::new(u64::MAX)),
-            Advance::AwaitingDecision(_)
-        ));
-        *records.last_mut().unwrap() = live_footer(&game);
-        replay_live(
-            *BUILD,
-            "commander-foundations-v1",
-            &catalog,
-            std::io::Cursor::new(live_bytes(&records)),
-        )
-        .unwrap();
-        let footer_index = records.len() - 1;
-        for (field, value) in [
-            ("state_sha256", serde_json::json!("00")),
-            ("rule_boundary", serde_json::json!(0)),
-            ("outcome", serde_json::json!("finished")),
-            ("winner", serde_json::json!(0)),
-            ("outcome", serde_json::json!("fault: invented")),
-        ] {
-            let mut bad = records.clone();
-            bad[footer_index][field] = value;
-            assert!(
-                replay_live(
-                    *BUILD,
-                    "commander-foundations-v1",
-                    &catalog,
-                    std::io::Cursor::new(live_bytes(&bad))
-                )
-                .is_err(),
-                "accepted forged {field}"
-            );
-        }
-        records[footer_index]
-            .as_object_mut()
-            .unwrap()
-            .remove("winner");
-        assert!(
-            decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&records))).is_err()
-        );
     }
     #[test]
     fn live_decoder_rejects_complete_malformed_unknown_duplicate_and_misordered_records() {

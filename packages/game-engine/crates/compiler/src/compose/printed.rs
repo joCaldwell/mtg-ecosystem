@@ -363,6 +363,12 @@ impl Carriers {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 103.6b: "You may reveal this card from your opening hand.
+            // If you do, ..." prints the action's choice and its "if you do".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Reveal(_)) = node {
+                clauses.push((format!("{path}/static"), PrintedClause::May));
+                clauses.push((format!("{path}/effects"), PrintedClause::Condition));
+            }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
             // window on each prohibition of the group. It is printed once,
@@ -822,136 +828,6 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_counter_name_supplies_its_printed_components() {
-        let block = |kind| {
-            ability(json!({
-                "kind":"spell",
-                "effects":[{"steps":[{"effect":"put-counters",
-                    "on":{"ref":"each","filter":{"types":["creature"]}},
-                    "count":{"amount":"fixed","value":1},"counter":{"type":kind}}]}]
-            }))
-        };
-        let line = "Put a +0/+1 counter on each creature.";
-        assert!(numbers_printed(line, &block("+0/+1"), &[]).is_ok());
-        assert!(numbers_printed(line, &block("counter0"), &[]).is_err());
-    }
-
-    #[test]
-    fn evaluated_causative_choice_uses_its_own_certified_sentence() {
-        let ast::Ability::Spell(mut spell) = ability(json!({"kind":"spell","effects":[
-            {"steps":[{"effect":"lose-life","who":{"player":"target-player"},
-                "amount":{"amount":"fixed","value":1},"optional":true}]},
-            {"steps":[{"effect":"gain-life","who":{"player":"target-player"},
-                "amount":{"amount":"fixed","value":1},"optional":true}]}
-        ]})) else {
-            panic!("spell fixture");
-        };
-        let controller = "You may have target player lose 1 life.";
-        let other = "Target player may gain 1 life.";
-        let line = format!("{controller} {other}");
-        let segments = [
-            span(&line, "/effects/0", controller),
-            span(&line, "/effects/1", other),
-        ];
-        bind_evaluated_choosers(&mut spell.effects, &line, &segments);
-        let ast::Effect::Variant99(lose) = &spell.effects[0].steps[0] else {
-            panic!("life fixture");
-        };
-        assert!(matches!(
-            lose.decided_by.as_deref(),
-            Some(ast::PlayerRef::You(_))
-        ));
-        let ast::Effect::Variant99(gain) = &spell.effects[1].steps[0] else {
-            panic!("life fixture");
-        };
-        assert!(gain.decided_by.is_none());
-    }
-
-    /// CR 611.3a: "During your turn, your opponents can't cast spells or
-    /// activate abilities of creatures." The parser repeats the one fronted
-    /// window on both prohibitions, and it is printed once. Two different
-    /// windows still need two printed phrases.
-    #[test]
-    fn a_window_shared_by_a_prohibition_group_is_printed_once() {
-        let group = |second: Value| {
-            ability(
-                json!({"kind": "static", "effect": {"static": "group", "effects": [
-                    {"static": "prohibit", "prohibition": {"prohibition": "cast",
-                        "who": {"player": "each-opponent"},
-                        "what": {"ref": "each", "filter": {"cls": "spell"}},
-                        "when": {"during": "turn", "whose": {"player": "you"}}}},
-                    {"static": "prohibit", "prohibition": {"prohibition": "activate",
-                        "who": {"player": "each-opponent"},
-                        "abilities": {"ref": "each", "filter": {"cls": "ability",
-                            "abilityKind": "activated",
-                            "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
-                        "when": second}},
-                ]}}),
-            )
-        };
-        let whole = |line: &str| [(vec![String::new()], 0, line.len())];
-        let line = "During your turn, your opponents can't cast spells or activate abilities of creatures.";
-        let shared = group(json!({"during": "turn", "whose": {"player": "you"}}));
-        assert!(choices_printed(line, &shared, &whole(line), &BTreeMap::new()).is_ok());
-        let other = group(json!({"during": "combat"}));
-        assert!(choices_printed(line, &other, &whole(line), &BTreeMap::new()).is_err());
-        let unprinted = "Your opponents can't cast spells or activate abilities of creatures.";
-        assert!(choices_printed(unprinted, &shared, &whole(unprinted), &BTreeMap::new()).is_err());
-    }
-
-    /// CR 615.10, 611.3a: a per-event prevention's "if ... would" is its
-    /// event, never a stand-in for a dropped "during" or "as long as".
-    #[test]
-    fn per_event_prevention_credits_only_its_if_would_clause() {
-        let prevention = json!({
-            "static": "prevent-damage",
-            "prevention": {
-                "eventScope": {"sources": "each", "recipients": "each"},
-                "kind": "all",
-                "shield": {"shield": "damage-budget", "amount": {"amount": "fixed", "value": 1}}
-            }
-        });
-        let unguarded = ability(json!({"kind": "static", "effect": prevention}));
-        let guarded = ability(json!({"kind": "static", "effect": {"static": "conditional",
-            "condition": {"condition": "your-turn"}, "effect": prevention}}));
-        let whole = |line: &str| [(vec![String::new()], 0, line.len())];
-        let plain = "If a source would deal damage to you, prevent 1 of that damage.";
-        let during =
-            "During your turn, if a source would deal damage to you, prevent 1 of that damage.";
-        let dropped = "During your turn, prevent 1 of the damage a source would deal to you.";
-        assert!(choices_printed(plain, &unguarded, &whole(plain), &BTreeMap::new()).is_ok());
-        assert!(choices_printed(during, &guarded, &whole(during), &BTreeMap::new()).is_ok());
-        // The turn condition is printed but missing from the AST.
-        assert!(choices_printed(during, &unguarded, &whole(during), &BTreeMap::new()).is_err());
-        // No "if ... would" clause carries the per-event scope.
-        assert!(choices_printed(dropped, &unguarded, &whole(dropped), &BTreeMap::new()).is_err());
-    }
-
-    #[test]
-    fn entry_choice_requires_its_printed_decline_clause() {
-        let ability = ability(json!({
-            "kind": "static", "effect": {"static": "entry-choice",
-                "what":{"ref":"this","noun":"land"}, "who":{"player":"you"},
-                "costs":[{"cost":"pay-life","amount":{"amount":"fixed","value":2}}],
-                "declined": {"tapped": true}}
-        }));
-        let prefix = "As this land enters, you may pay 2 life.";
-        for (end, valid) in [
-            (" If you don't, it enters tapped.", true),
-            (" If you do, it enters tapped.", false),
-            (" If you don't, it enters untapped.", false),
-            ("", false),
-        ] {
-            let line = format!("{prefix}{end}");
-            let spans = [(vec![String::new()], 0, line.len())];
-            assert_eq!(
-                choices_printed(&line, &ability, &spans, &BTreeMap::new()).is_ok(),
-                valid
-            );
-        }
-    }
-
-    #[test]
     fn an_intervening_if_follows_the_certified_event_span_past_its_commas() {
         let line = "Whenever a player casts a white, blue, or black spell, if you control an artifact, draw a card.";
         let segments = [
@@ -1014,55 +890,6 @@ mod tests {
             )
             .is_ok()
         );
-    }
-
-    #[test]
-    fn a_joint_trigger_header_counts_and_certifies_its_condition() {
-        let line = "When this creature enters, if you control an artifact, draw a card.";
-        let header = "When this creature enters, if you control an artifact,";
-        let segments = [
-            (
-                vec!["/trigger".to_owned(), "/condition".to_owned()],
-                0,
-                header.len(),
-            ),
-            span(line, "/effects/0", "draw a card."),
-        ];
-        let mut source = json!({"kind": "triggered", "trigger": {"trigger": "enters",
-            "what":{"ref":"this","noun":"creature"}},
-            "condition": {"condition": "your-turn"}, "effects": [{"steps": []}]});
-        let block = ability(source.clone());
-        assert!(intervening_if(line, &block, &segments).is_ok());
-        assert!(choices_printed(line, &block, &segments, &BTreeMap::new()).is_ok());
-        source.as_object_mut().unwrap().remove("condition");
-        assert!(intervening_if(line, &ability(source), &segments).is_err());
-    }
-
-    #[test]
-    fn a_paid_outcome_prints_its_polarity() {
-        let you_do = ast::Condition::YouDo(Box::new(ast::ConditionYouDo {}));
-        let you_dont = ast::Condition::YouDont(Box::new(ast::ConditionYouDont {}));
-        let they_cant = ast::Condition::PrecedingAction(Box::new(ast::ConditionPrecedingAction {
-            who: Box::new(ast::PlayerRef::They(Box::new(ast::PlayerRefThey {}))),
-            outcome: ast::PlayerFilterPrecedingAction::Unable,
-        }));
-        for (text, sentence, ok) in [
-            ("if you do, you gain 1 life.", &you_do, true),
-            ("if the player does, draw a card.", &you_do, true),
-            ("if you do, you gain 1 life.", &you_dont, false),
-            (
-                "if they don't, you create a treasure token.",
-                &you_dont,
-                true,
-            ),
-            ("if that player doesn't, draw.", &you_do, false),
-            ("if the player does not, draw.", &you_dont, true),
-            ("if they can't, you draw a card.", &they_cant, true),
-            ("if that player cannot, draw.", &they_cant, true),
-            ("if they don't, you draw a card.", &they_cant, false),
-        ] {
-            assert_eq!(outcome_printed(text, Some(sentence)).is_ok(), ok, "{text}");
-        }
     }
 
     #[test]

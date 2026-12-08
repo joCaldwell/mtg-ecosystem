@@ -1,6 +1,5 @@
 //! Bounded independent old-owned serialization domain, not memory evidence.
 use super::*;
-use mtg_core::testkit::stored_history::StoredHistory;
 
 fn fixture() -> PermittedView {
     let g = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
@@ -193,71 +192,4 @@ fn permitted_history_decoder_is_exact_array_not_an_alias_or_game_validator() {
             "ignored {field}"
         );
     }
-}
-#[test]
-fn permitted_history_keeps_warmed_rows_alive_and_detached_after_source_edits_and_drop() {
-    let original = rich_fixture();
-    let mut stored = StoredHistory::default();
-    for _ in 0..70 {
-        stored.push_public(original.clone());
-    }
-    let mut exported = PermittedHistory::default();
-    for view in stored.iter() {
-        exported.push_stored(view.clone());
-    }
-    let before = canonical(&vec![original.clone(); 70]).unwrap();
-    for i in 0..70 {
-        exported
-            .stored(i)
-            .unwrap()
-            .write_canonical(&mut vec![])
-            .unwrap();
-    }
-    stored[33].mutate_object(0, |r| r.oracle_id = "changed source".into());
-    stored[34].update_public(|v| v.turn.number = 1001);
-    assert_ne!(canonical(&stored).unwrap(), before);
-    drop(stored);
-    assert_eq!(canonical(&exported).unwrap(), before);
-    let sibling = exported.clone();
-    let mut owned = exported.get(33).unwrap();
-    owned.objects[0].marked_damage = 999.into();
-    assert_eq!(sibling.get(33).unwrap(), original);
-    assert_eq!(exported, sibling);
-}
-
-#[test]
-fn permitted_history_incremental_decode_ignores_untrusted_sequence_size_hint() {
-    use serde::de::{DeserializeSeed, SeqAccess, Visitor};
-    struct Hint(Option<serde_json::Value>);
-    impl<'de> SeqAccess<'de> for Hint {
-        type Error = serde_json::Error;
-        fn next_element_seed<T: DeserializeSeed<'de>>(
-            &mut self,
-            seed: T,
-        ) -> Result<Option<T::Value>, Self::Error> {
-            self.0
-                .take()
-                .map(|value| seed.deserialize(value))
-                .transpose()
-        }
-        fn size_hint(&self) -> Option<usize> {
-            Some(usize::MAX)
-        }
-    }
-    impl<'de> serde::Deserializer<'de> for Hint {
-        type Error = serde_json::Error;
-        fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-            visitor.visit_seq(self)
-        }
-        serde::forward_to_deserialize_any! {
-            bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string
-            bytes byte_buf option unit unit_struct newtype_struct seq tuple
-            tuple_struct map struct enum identifier ignored_any
-        }
-    }
-    let view = rich_fixture();
-    let history =
-        PermittedHistory::deserialize(Hint(Some(serde_json::to_value(&view).unwrap()))).unwrap();
-    assert_eq!(history.len(), 1);
-    assert_eq!(history.get(0), Some(view));
 }

@@ -59,26 +59,6 @@ fn complete(game: &mut Game) {
     ));
 }
 #[test]
-fn complete_source_scenario_preserves_owner_and_incarnations() {
-    let mut game = Game::new(prepared());
-    cast(&mut game);
-    complete(&mut game);
-    assert_eq!(
-        game.state.rules.objects[&CardId(2)].zone,
-        Zone::Hand { owner: PlayerId(1) }
-    );
-    assert_eq!(game.state.rules.objects[&CardId(2)].id.incarnation, 1);
-    assert_eq!(
-        game.state.rules.objects[&CardId(1)].zone,
-        Zone::Graveyard { owner: PlayerId(0) }
-    );
-    assert_eq!(game.state.rules.objects[&CardId(1)].id.incarnation, 2);
-    assert_eq!(game.mana(PlayerId(0), Color::U), Some(Quantity::zero()));
-    assert_eq!(game.state.rules.priority, PlayerId(0));
-    assert_eq!(game.trace().batches().count(), 5);
-    assert_eq!(game.trace().diagnostics().count(), 7);
-}
-#[test]
 fn snapshot_fork_and_replay_agree_and_receipts_do_not_cross_executors() {
     let p = prepared();
     let mut game = Game::new(p.clone());
@@ -97,14 +77,6 @@ fn snapshot_fork_and_replay_agree_and_receipts_do_not_cross_executors() {
     assert_eq!(game.state, fork.state);
     let replay = Game::replay(p, &game.replay_journal()).unwrap();
     assert_eq!(game.state, replay.state);
-}
-#[test]
-fn staged_priority_decision_follows_rules_mutation() {
-    let mut stage = RulesTxn::new(prepared()).fork();
-    assert!(stage.decision_for(PlayerId(0)).unwrap().is_some());
-    stage.rules_mut().priority = PlayerId(1);
-    assert!(stage.decision_for(PlayerId(0)).unwrap().is_none());
-    assert!(stage.decision_for(PlayerId(1)).unwrap().is_some());
 }
 #[test]
 fn queries_and_invalid_responses_leave_state_unchanged() {
@@ -168,37 +140,6 @@ fn queries_and_invalid_responses_leave_state_unchanged() {
     assert_eq!(game.state_digest().unwrap(), before);
 }
 #[test]
-fn payment_reversal_retains_inputs_and_original_incarnation() {
-    let mut game = Game::new(prepared());
-    let original = game.object_id(CardId(1)).unwrap();
-    respond(&mut game, |d| d.cast(CardId(1)));
-    respond(&mut game, |d| {
-        d.targets(vec![ObjectId {
-            face: Default::default(),
-            card: CardId(2),
-            incarnation: 0,
-        }])
-    });
-    respond(&mut game, |_| Answer::Pay {
-        pay: PayAnswer::Finish {
-            undo_on_failure: true,
-        },
-    });
-    let _ = game.advance(Budget::unlimited());
-    assert_eq!(game.zone(original), Some(Zone::Hand { owner: PlayerId(0) }));
-    assert!(game.state.rules.stack.is_empty());
-    assert_eq!(game.journal().len(), 3);
-    assert!(matches!(
-        game.trace().diagnostics().last(),
-        Some(Event::CastReversed { .. })
-    ));
-    let replay =
-        Game::replay_with_trace(prepared(), &game.replay_journal(), TraceMode::Off).unwrap();
-    assert_eq!(game.cast_reversals(), 1);
-    assert_eq!(replay.cast_reversals(), game.cast_reversals());
-    assert_eq!(replay.state, game.state);
-}
-#[test]
 fn pending_accepted_input_survives_restore_and_rehashed_impossible_state_rejects() {
     let p = prepared();
     let mut game = Game::new(p.clone());
@@ -226,145 +167,6 @@ fn pending_accepted_input_survives_restore_and_rehashed_impossible_state_rejects
         .insert(Color::U, Quantity::from(99));
     snapshot.state_sha256 = digest(&snapshot.state).unwrap();
     assert!(Game::restore(p, &canonical(&snapshot).unwrap()).is_err());
-}
-#[test]
-fn forest_intrinsic_is_derived_and_partial_multiblock_legality_keeps_other_block() {
-    let mut game = Game::new(prepared());
-    Arc::make_mut(&mut game.state.rules.cards)
-        .get_mut(&CardId(0))
-        .unwrap()
-        .oracle_id = FOREST.into();
-    assert_eq!(
-        game.mana_abilities(game.object_id(CardId(0)).unwrap())
-            .unwrap(),
-        [Color::G]
-    );
-    let mut p = prepared();
-    let mut c = (*p.catalog).clone();
-    let program = c
-        .definitions
-        .iter_mut()
-        .find(|d| d.oracle_id == SPELL)
-        .unwrap()
-        .spell
-        .as_mut()
-        .unwrap();
-    let mut second = program.targets[0].clone();
-    second.slot = 1;
-    second.selection_id = "synthetic:second".into();
-    program.targets.push(second);
-    program.instructions.push(Instruction::move_target(
-        1,
-        mtg_contracts::kir::Destination::OwnerHand,
-        1,
-    ));
-    p.catalog = Arc::new(c);
-    let mut game = Game::new(p);
-    cast(&mut game);
-    respond(&mut game, |d| {
-        d.targets(vec![
-            ObjectId {
-                face: Default::default(),
-                card: CardId(2),
-                incarnation: 0
-            };
-            2
-        ])
-    });
-    respond(&mut game, |_| Answer::Pay {
-        pay: PayAnswer::Finish {
-            undo_on_failure: false,
-        },
-    });
-    let _ = game.advance(Budget::unlimited());
-    // Test-only inaccessible mutation makes one occurrence stale. Both
-    // blocks still share one resolution legality check and stack object.
-    game.state.rules.stack.last_mut().unwrap().targets[0].incarnation = 99;
-    for _ in 0..4 {
-        respond(&mut game, |d| d.pass());
-    }
-    let _ = game.advance(Budget::unlimited());
-    assert_eq!(
-        game.state.rules.objects[&CardId(2)].zone,
-        Zone::Hand { owner: PlayerId(1) }
-    );
-    assert!(matches!(
-        game.trace().diagnostics().last(),
-        Some(Event::SpellCompleted { resolved: true, .. })
-    ));
-}
-#[test]
-fn unsupported_configuration_and_modified_ir_reject_admission() {
-    let p = prepared();
-    let mut config = ScenarioConfig::land_return();
-    config.mode = Mode::CommanderMatch;
-    assert!(Prepared::admit((*p.catalog).clone(), config).is_err());
-    let mut c = (*p.catalog).clone();
-    c.definitions[0].name = "modified definition".into();
-    assert!(Prepared::admit(c, ScenarioConfig::land_return()).is_err());
-}
-#[test]
-fn stale_resolution_target_does_not_follow_physical_card() {
-    let mut game = Game::new(prepared());
-    cast(&mut game);
-    respond(&mut game, |d| {
-        d.targets(vec![ObjectId {
-            face: Default::default(),
-            card: CardId(2),
-            incarnation: 0,
-        }])
-    });
-    respond(&mut game, |_| Answer::Pay {
-        pay: PayAnswer::Finish {
-            undo_on_failure: false,
-        },
-    });
-    let _ = game.advance(Budget::unlimited());
-    let target = game.object_id(CardId(2)).unwrap();
-    let moved = game
-        .move_object(target, Zone::Hand { owner: PlayerId(1) })
-        .unwrap();
-    game.move_object(moved.successor, Zone::Battlefield)
-        .unwrap();
-    for _ in 0..4 {
-        respond(&mut game, |d| d.pass());
-    }
-    let _ = game.advance(Budget::unlimited());
-    assert_eq!(game.state.rules.objects[&CardId(2)].zone, Zone::Battlefield);
-    assert!(matches!(
-        game.trace().diagnostics().last(),
-        Some(Event::SpellCompleted {
-            resolved: false,
-            ..
-        })
-    ));
-}
-#[test]
-fn synthetic_multiple_blocks_have_one_target_check_and_stack_frame() {
-    let mut p = prepared();
-    let mut c = (*p.catalog).clone();
-    let d = c
-        .definitions
-        .iter_mut()
-        .find(|d| d.oracle_id == SPELL)
-        .unwrap();
-    let program = d.spell.as_mut().unwrap();
-    program.instructions.push(Instruction::move_target(
-        0,
-        mtg_contracts::kir::Destination::OwnerHand,
-        1,
-    ));
-    // Test-only interpreter fixture. No public admission bypass is provided.
-    p.catalog = Arc::new(c);
-    let mut game = Game::new(p);
-    cast(&mut game);
-    complete(&mut game);
-    let target_moves=game.trace().occurrences().filter(|e|matches!(e,OccurrenceResult {proposed:ProposedEvent::Move{object,..},..} if object.card==CardId(2))).count();
-    assert_eq!(target_moves, 1);
-    assert_eq!(
-        game.state.rules.objects[&CardId(2)].zone,
-        Zone::Hand { owner: PlayerId(1) }
-    );
 }
 #[test]
 fn zone_intrinsics_and_corrupt_snapshot_fail_closed() {

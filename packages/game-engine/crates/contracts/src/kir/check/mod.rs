@@ -1414,6 +1414,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn amount(&mut self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Fixed { .. } => Ok(()),
+            // CR 601.2f: read only as a spell cost change's multiplier.
+            Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
             // CR 701.38b: the tally of one of the vote's two words.
             Amount::Votes { var, word } => {
@@ -2070,7 +2072,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         let controller = *active == PlayerExpr::you(self.env.context);
         let everyone = *active == PlayerExpr::EachPlayer;
         let admitted = match step {
-            BeginningStep::Upkeep | BeginningStep::End => everyone || controller,
+            // CR 505.1: the precombat main phase begins each turn once.
+            BeginningStep::Upkeep | BeginningStep::End | BeginningStep::PrecombatMain => {
+                everyone || controller
+            }
             BeginningStep::EndOfCombat => everyone,
             _ => false,
         };
@@ -2429,6 +2434,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            // CR 607.2d: a source's entry choice is read only by its
+            // static (`kir::statics`).
+            Change::SetColors {
+                colors: ColorsValue::SourceChosen {},
+            } => scope("source-chosen colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
                     return kind("empty type change");
@@ -3480,6 +3490,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                             false,
                             condition.as_ref(),
                         )?;
+                    }
+                    // CR 106.4, 701.22a: the controller's own mana or scry.
+                    // The step event is the mana's origin (CR 605.1b).
+                    (
+                        None,
+                        Node::Do(
+                            Verb::AddMana { player, .. } | Verb::PartitionLibraryTop { player, .. },
+                        ),
+                    ) if *player == PlayerExpr::you(Context::Triggered) && !event.this_turn => {
+                        let step = TriggerCondition::on(event.pattern.clone());
+                        self.resolution_trigger_children(program, &[child], false, Some(&step))?;
                     }
                     (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
                         self.resolution_trigger_children(

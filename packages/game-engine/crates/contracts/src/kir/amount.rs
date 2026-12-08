@@ -75,6 +75,15 @@ pub enum Amount {
         object: Ref,
         beyond: u32,
     },
+    /// CR 601.2c, 601.2f, 115.3: how many targets were announced for the
+    /// spell whose total cost is being determined, one for each instance of
+    /// "target" given an object or player (one object chosen for two
+    /// instances counts twice), less `beyond`, never below zero. Read only
+    /// as a [`StaticRule::SpellCost`] multiplier, once, as the total cost
+    /// locks; a quote before targets are announced reads zero.
+    SpellTargets {
+        beyond: u32,
+    },
     /// CR 107.1, 208.2a: the sum of two or more numbers.
     Sum {
         terms: Vec<Amount>,

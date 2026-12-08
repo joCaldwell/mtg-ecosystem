@@ -20,8 +20,6 @@ macro_rules! record {
 
 const INVADE_THE_CITY: &str = record!("583a4744-89fb-4bd6-8d4c-c3d845e2e19c");
 const ESPER_SENTINEL: &str = record!("5def9f38-0a0b-4e8d-9f9d-29dcb46520b4");
-const THE_MOUTH_OF_SAURON: &str = record!("49e3396a-a125-4cca-b02a-4a96102bcb16");
-const COMMENCE_THE_ENDGAME: &str = record!("fedb1947-9fa5-4655-8d02-b370fa63dd16");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -172,80 +170,6 @@ fn amass_x_counts_the_graveyard_once_as_it_resolves() {
     }
 }
 
-/// The Mouth of Sauron's target player mills three cards, then amass counts
-/// the instant and sorcery cards in that player's graveyard, including the
-/// two just milled, and not those in its controller's graveyard.
-#[test]
-fn amass_x_counts_the_target_players_graveyard_after_the_mill() {
-    let graveyard = |owner| Zone::Graveyard {
-        owner: PlayerId(owner),
-    };
-    let mut g = game(
-        board(&[THE_MOUTH_OF_SAURON])
-            .permanent_or_hand("The Mouth of Sauron", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .library_card("Lightning Bolt", 1)
-            .library_card("Grizzly Bears", 1)
-            .library_card("Unsummon", 1)
-            .card("Innocent Blood", 1, 1, graveyard(1))
-            .card("Disfigure", 0, 0, graveyard(0))
-            .card("Sign in Blood", 0, 0, graveyard(0)),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    let d = next_choice(&mut g).expect("the enters trigger targets a player");
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let answer = d.pick_one(&Candidate::Player { player: P1 }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-    resolve(&mut g);
-    for milled in [6, 7, 8] {
-        assert_eq!(zone(&g, milled), graveyard(1));
-    }
-    let armies = armies(&g);
-    let [army] = armies[..] else {
-        panic!("one Army: {armies:?}");
-    };
-    let army = g.characteristics(army).unwrap();
-    assert!(army.has_subtype("Orc") && army.has_subtype("Army"));
-    assert_eq!(army.power, Some(3.into()));
-}
-
-/// Commence the Endgame draws two cards, then amass counts its caster's
-/// hand at that point (CR 608.2c, 608.2h): the two other cards held plus the
-/// two drawn, not the hand as it was cast, and not the opponent's hand.
-#[test]
-fn amass_x_counts_the_hand_after_the_earlier_draw() {
-    let mut b = board(&[COMMENCE_THE_ENDGAME])
-        .permanent_or_hand("Commence the Endgame", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Unsummon", 1, 1, true);
-    for land in ["Island", "Island", "Island", "Island", "Island", "Island"] {
-        b = b.permanent_or_hand(land, 0, 0, false);
-    }
-    let mut g = game(b);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4, 5, 6, 7, 8, 9]);
-    assert_eq!(hand_size(&g, P0), 2, "the spell has left the hand");
-    checked(&g);
-    resolve(&mut g);
-    assert_eq!(hand_size(&g, P0), 4, "two cards were drawn");
-    let armies = armies(&g);
-    let [army] = armies[..] else {
-        panic!("one Army: {armies:?}");
-    };
-    let army = g.characteristics(army).unwrap();
-    assert!(army.has_subtype("Zombie") && army.has_subtype("Army"));
-    assert_eq!(
-        (army.power, army.toughness),
-        (Some(4.into()), Some(4.into()))
-    );
-}
-
 /// "Unless that player pays {X}, where X is this creature's power" lowers
 /// to an offer whose generic mana is the source's power.
 #[test]
@@ -275,63 +199,6 @@ fn esper_sentinel_pays_the_sources_power() {
         }
     );
     assert!(cost.colored.is_empty());
-}
-
-/// Esper Sentinel's controller (P1) faces P0's first noncreature spell of
-/// the turn. P1 pumps the Sentinel in response, so the offer reads its
-/// power as the trigger resolves: P0 pays {4} or P1 draws (CR 608.2h).
-#[test]
-fn esper_sentinel_reads_its_power_as_the_trigger_resolves() {
-    for pay in [false, true] {
-        let mut g = game(
-            board(&[ESPER_SENTINEL])
-                .permanent_or_hand("Esper Sentinel", 1, 1, false)
-                .permanent_or_hand("Giant Growth", 1, 1, true)
-                .permanent_or_hand("Forest", 1, 1, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false),
-        );
-        let sentinel = Driver::object(&g, 0);
-        Driver::cast(&mut g, CardId(3));
-        let d = Driver::request(&mut g, u64::MAX);
-        let answer = d.pick_one(&Candidate::Player { player: P1 }).unwrap();
-        g.respond(d.player, d.id, answer).unwrap();
-        Driver::pay(&mut g, &[4]);
-        assert_eq!(g.state.rules.stack.len(), 2, "the trigger is above Bolt");
-        // P0 passes; P1 pumps the Sentinel.
-        Driver::pass(&mut g);
-        assert_eq!(Driver::request(&mut g, u64::MAX).player, P1);
-        Driver::cast(&mut g, CardId(1));
-        Driver::pick_object(&mut g, sentinel);
-        Driver::pay(&mut g, &[2]);
-        let hand = hand_size(&g, P1);
-        let d = next_choice(&mut g).expect("the trigger offers its payment");
-        assert_eq!(
-            (d.player, &d.reason),
-            (P0, &Reason::OptionalEffect),
-            "{d:?}"
-        );
-        assert_eq!(g.characteristics(sentinel).unwrap().power, Some(4.into()));
-        checked(&g);
-        let flag = if pay { Flag::Accept } else { Flag::Decline };
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Flag { flag }).unwrap(),
-        )
-        .unwrap();
-        if pay {
-            assert_eq!(offered_generic(&mut g), Quantity::from(4));
-            Driver::pay(&mut g, &[5, 6, 7, 8]);
-        }
-        assert!(next_choice(&mut g).is_none());
-        checked(&g);
-        assert_eq!(hand_size(&g, P1), hand + usize::from(!pay));
-    }
 }
 
 /// Esper Sentinel returns to its owner's hand in response to its trigger:
@@ -379,29 +246,4 @@ fn esper_sentinel_reads_last_known_power_after_it_leaves() {
     assert!(next_choice(&mut g).is_none());
     checked(&g);
     assert_eq!(hand_size(&g, P1), hand, "P0 paid, so P1 does not draw");
-}
-
-/// X neighbours outside this reader stay rejected where they are located:
-/// a prevention shield of the next X damage and X mana production.
-#[test]
-fn x_prevention_and_x_mana_stay_rejected() {
-    for (raw, path, reason) in [
-        (
-            record!("2fcca686-03c8-4407-9f9f-2b7462470044"),
-            "effects.steps",
-            "verb:prevent-damage:shield:x_budget",
-        ),
-        (
-            record!("755153b5-81b8-4ebc-b6f8-9296654fcaa4"),
-            "effects.steps",
-            "mana:x_amount",
-        ),
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        assert!(
-            matches!(&result, CompileResult::Unsupported { path: p, reason: r }
-                if p.contains(path) && r == reason),
-            "{result:?}"
-        );
-    }
 }

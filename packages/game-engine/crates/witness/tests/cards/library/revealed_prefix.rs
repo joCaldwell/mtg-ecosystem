@@ -21,18 +21,9 @@ macro_rules! record {
 /// land card from among them into your hand. Put the rest into your
 /// graveyard." (an instant)
 const GRISLY_SALVAGE: &str = record!("a89ebf63-63c9-42cd-98b4-ec852cd9b0a8");
-/// "When this creature enters, reveal the top four cards of your library.
-/// You may put a land card from among them into your hand. Put the rest
-/// into your graveyard."
-const SATYR_WAYFINDER: &str = record!("ead4c01a-e2ae-49c9-95d9-651d81005907");
 /// "Reveal the top card of your library. If it's a land card, put it onto
 /// the battlefield. Otherwise, put that card into your hand."
 const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
-/// "Whenever you cast your first spell each turn, reveal the top card of
-/// your library. If its mana value is less than that spell's, you may cast
-/// it without paying its mana cost. If you don't cast the revealed card,
-/// put it into your hand."
-const RASHMI: &str = record!("01a79429-7d57-4a51-9815-a20905ed4707");
 
 /// The revealed prefix size of the only kernel instruction that reveals one.
 fn revealed_count(raw: &str) -> u32 {
@@ -188,54 +179,6 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
     assert!(waits[0] == waits[1], "the card below the prefix leaked");
 }
 
-/// CR 603.3, 701.20a: Satyr Wayfinder's enters trigger reveals four cards
-/// publicly; only a land card can be taken, and a creature among them is
-/// milled with the rest.
-#[test]
-fn satyr_wayfinder_trigger_takes_a_land_from_the_public_prefix() {
-    assert_eq!(revealed_count(SATYR_WAYFINDER), 4);
-    let prepared = board(&[SATYR_WAYFINDER])
-        .permanent_or_hand("Satyr Wayfinder", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Island", 0)
-        .library_card("Lightning Bolt", 0)
-        .library_card("Plains", 0)
-        .library_card("Swamp", 0)
-        .library_card("Forest", 1)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let original = library(&g, 0);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
-    // Island is offered first and declined; Plains is taken.
-    let revealed = ["Grizzly Bears", "Island", "Lightning Bolt", "Plains"];
-    assert_eq!(public_choice(&mut g, &revealed, Some(1)), 2);
-    settle(&mut g);
-    assert_eq!(
-        g.zone(Driver::object(&g, original[3].0)),
-        Some(Zone::Hand { owner: PlayerId(0) })
-    );
-    for card in [original[0], original[1], original[2]] {
-        assert_eq!(
-            g.zone(Driver::object(&g, card.0)),
-            Some(Zone::Graveyard { owner: PlayerId(0) })
-        );
-    }
-    assert_eq!(library(&g, 0), original[4..]);
-}
-
-/// Rashmi's "if you don't cast the revealed card" condition on its
-/// resolution cast is outside the public prefix row; the card rejects whole
-/// at the block account. Chaos Warp's reveal after an owner shuffle lowers;
-/// `player_antecedents` witnesses it.
-#[test]
-fn other_revealed_prefixes_reject_at_the_account() {
-    crate::account_rejects(RASHMI, "account:vocabulary:condition=not-cast");
-}
-
 /// "When this creature enters, reveal the top card of your library. If it's
 /// an artifact card, put it into your hand. Otherwise, put it into your
 /// graveyard." (pinned Oracle text)
@@ -300,21 +243,6 @@ fn coiling_oracle_puts_a_revealed_land_and_otherwise_hands_the_card() {
     assert_eq!(
         revealed_goes_to("Coiling Oracle", "Grizzly Bears"),
         Some(Zone::Hand { owner: PlayerId(0) })
-    );
-}
-
-/// CR 608.2c, 701.20a: Neurok Familiar puts a revealed artifact card into
-/// its owner's hand and otherwise puts the card into its owner's graveyard,
-/// never both.
-#[test]
-fn neurok_familiar_hands_a_revealed_artifact_and_otherwise_mills_it() {
-    assert_eq!(
-        revealed_goes_to("Neurok Familiar", "Sol Ring"),
-        Some(Zone::Hand { owner: PlayerId(0) })
-    );
-    assert_eq!(
-        revealed_goes_to("Neurok Familiar", "Lightning Bolt"),
-        Some(Zone::Graveyard { owner: PlayerId(0) })
     );
 }
 

@@ -1,0 +1,297 @@
+//! A spell's total cost that counts its own targets (strive): "This spell
+//! costs {U} more to cast for each target beyond the first." The count is
+//! the targets announced (CR 601.2c, 115.3), read once as the total locks
+//! (CR 601.2f); a quote before targets are announced reads none. A
+//! multiplied change repeats every symbol in it (CR 601.2f, 118.7).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use mtg_contracts::kir::{Amount, SpellCostChange, StaticEffect, StaticRule};
+
+macro_rules! r7 {
+    ($id:literal) => {
+        include_str!(concat!(
+            "../../../../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
+    };
+}
+
+const KIORAS_DISMISSAL: &str = r7!("6f866b14-dcdd-4c7d-b935-6db431d83b86");
+const CONSIGN_TO_DUST: &str = r7!("8ac493f2-9519-44d7-b6ac-8c020ad2cede");
+const SPHERE_OF_RESISTANCE: &str = r7!("09c96077-3804-4f12-a613-5bebc5e0413f");
+
+fn lowered(raw: &str) -> Definition {
+    let result = mtg_witness::compile_pinned(raw);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("strive witness failed to lower: {result:?}");
+    };
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    *definition
+}
+
+fn board_of(definitions: Vec<Definition>) -> Board {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.extend(definitions);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    Board::new(catalog, "cap60-strive").step(TurnStep::PrecombatMain)
+}
+
+fn spell_cost(definition: &mut Definition) -> (&mut SpellCostChange, &mut Option<Amount>) {
+    definition
+        .static_abilities
+        .iter_mut()
+        .find_map(|a| match &mut a.effect {
+            StaticEffect::Rule {
+                rule:
+                    StaticRule::SpellCost {
+                        change, multiplier, ..
+                    },
+                ..
+            } => Some((change, multiplier)),
+            _ => None,
+        })
+        .expect("spell cost rule")
+}
+
+fn mana(generic: i64, colored: &[Color]) -> ManaCost {
+    ManaCost {
+        generic: generic.into(),
+        colored: colored.to_vec(),
+    }
+}
+
+fn hand_handle(g: &Game) -> ObjectHandle {
+    observation(g, 0)
+        .view
+        .objects
+        .into_iter()
+        .find(|o| o.zone == (Zone::Hand { owner: PlayerId(0) }))
+        .unwrap()
+        .handle
+}
+
+/// Answer the pending target choice with board objects `ids`.
+fn targets(g: &mut Game, ids: &[u32]) {
+    let d = Driver::request(g, u64::MAX);
+    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+    let picks = ids
+        .iter()
+        .map(|id| {
+            d.index(&Candidate::Object {
+                object: Driver::object(g, *id),
+            })
+            .unwrap()
+        })
+        .collect();
+    g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
+        .unwrap();
+}
+
+/// Kiora's Dismissal ({U}, "Return any number of target enchantments to
+/// their owners' hands"): three targets lock {U}{U}{U}, one or none {U}; a
+/// spell tax of {1} is added once, not per target. Zero targets resolve and
+/// do nothing (CR 601.2c). The quote in hand reads no targets, and no
+/// reduction counts them, so the quote gates as before.
+#[test]
+fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
+    use Color::U;
+    let definition = lowered(KIORAS_DISMISSAL);
+    assert!(matches!(
+        spell_cost(&mut definition.clone()),
+        (
+            SpellCostChange::Increase { mana: m },
+            Some(Amount::SpellTargets { beyond: 1 })
+        ) if *m == mana(0, &[U])
+    ));
+    for (chosen, taxed, total) in [
+        (&[][..], false, mana(0, &[U])),
+        (&[5][..], false, mana(0, &[U])),
+        (&[5, 6, 7][..], false, mana(0, &[U, U, U])),
+        (&[5, 6, 7][..], true, mana(1, &[U, U, U])),
+    ] {
+        let mut b = board_of(vec![definition.clone(), lowered(SPHERE_OF_RESISTANCE)])
+            .permanent_or_hand("Kiora's Dismissal", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Glorious Anthem", 1, 1, false)
+            .permanent_or_hand("Dega Sanctuary", 2, 2, false)
+            .permanent_or_hand("Glorious Anthem", 3, 3, false);
+        if taxed {
+            b = b.permanent_or_hand("Sphere of Resistance", 1, 1, false);
+        }
+        let mut g = Game::with_trace(b.libraries("Island", 2).prepare(), TraceMode::Detailed);
+        expect(&mut g, 0, Reason::Priority);
+        let handle = hand_handle(&g);
+        let quote = g.quote_cast_cost(PlayerId(0), &handle, None).unwrap();
+        assert_eq!(quote, mana(i64::from(taxed), &[U]));
+        assert!(
+            !g.cast_cost_reduced_by_targets(PlayerId(0), &handle, CardFace::Front)
+                .unwrap()
+        );
+        Driver::cast(&mut g, CardId(0));
+        let d = Driver::request(&mut g, u64::MAX);
+        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+        // Before targets are chosen, only the open target choice prices them.
+        for n in 0..4u32 {
+            let expected = mana(i64::from(taxed), &vec![U; n.max(1) as usize]);
+            assert_eq!(
+                g.quote_announced_targets_cost(PlayerId(0), n).unwrap(),
+                expected
+            );
+        }
+        assert!(g.quote_announced_targets_cost(PlayerId(1), 1).is_err());
+        targets(&mut g, chosen);
+        Driver::request(&mut g, u64::MAX);
+        assert!(g.quote_announced_targets_cost(PlayerId(0), 0).is_err());
+        assert_eq!(g.state.rules.stack.last().unwrap().total_cost, total);
+        checked(&g);
+        assert_recoverable((&g).into());
+        let lands = 1 + total.generic.to_u32().unwrap() + total.colored.len() as u32;
+        Driver::pay(&mut g, &(1..lands).collect::<Vec<_>>());
+        settle(&mut g);
+        for (id, owner) in [(5, 1), (6, 2), (7, 3)] {
+            let returned = chosen.contains(&id);
+            assert_eq!(
+                zone(&g, id)
+                    == Some(Zone::Hand {
+                        owner: PlayerId(owner)
+                    }),
+                returned,
+                "{id}"
+            );
+        }
+        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    }
+}
+
+/// Consign to Dust ({2}{G}, "Destroy any number of target artifacts
+/// and/or enchantments"; {2}{G} more for each target beyond the first):
+/// two targets lock {4}{G}{G}. A target destroyed in response leaves the
+/// locked and paid total unchanged; the other target is still destroyed.
+#[test]
+fn consign_to_dust_locks_its_total_when_targets_are_announced() {
+    use Color::G;
+    let mut g = Game::with_trace(
+        board_of(vec![lowered(CONSIGN_TO_DUST)])
+            .permanent_or_hand("Consign to Dust", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Glorious Anthem", 2, 2, false)
+            .permanent_or_hand("Shatter", 1, 1, true)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .libraries("Island", 2)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::cast(&mut g, CardId(0));
+    targets(&mut g, &[7, 8]);
+    Driver::request(&mut g, u64::MAX);
+    let locked = mana(4, &[G, G]);
+    assert_eq!(g.state.rules.stack.last().unwrap().total_cost, locked);
+    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
+    expect(&mut g, 0, Reason::Priority);
+    Driver::pass(&mut g);
+    expect(&mut g, 1, Reason::Priority);
+    Driver::cast(&mut g, CardId(9));
+    let sol_ring = Driver::object(&g, 7);
+    Driver::pick_object(&mut g, sol_ring);
+    Driver::pay(&mut g, &[10, 11]);
+    expect(&mut g, 1, Reason::Priority);
+    let consign = &g.state.rules.stack[0];
+    assert_eq!(consign.total_cost, locked);
+    assert_eq!(consign.paid, Some(locked.clone()));
+    settle(&mut g);
+    assert_eq!(zone(&g, 7), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    assert_eq!(zone(&g, 8), Some(Zone::Graveyard { owner: PlayerId(2) }));
+    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+}
+
+/// A spell whose own reduction counts its targets ({3}{U}, {1} less for each
+/// target): its in-hand quote ({3}{U}) is only the highest total, so the
+/// simulator offers it with two Islands anyway. At target choice it prices
+/// each count with the engine and settles on two targets, the count two
+/// Islands fund ({1}{U}); the engine locks and accepts that payment.
+#[test]
+fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
+    use Color::U;
+    use mtg_sim::policy::{Policy, Strategy};
+    let mut definition = lowered(KIORAS_DISMISSAL);
+    definition.characteristics.mana_cost = mana(3, &[U]);
+    let (change, multiplier) = spell_cost(&mut definition);
+    *change = SpellCostChange::Reduce { mana: mana(1, &[]) };
+    *multiplier = Some(Amount::SpellTargets { beyond: 0 });
+    assert!(definition_tiers(&definition).is_ok());
+    let mut g = Game::with_trace(
+        board_of(vec![definition])
+            .permanent_or_hand("Kiora's Dismissal", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Glorious Anthem", 1, 1, false)
+            .permanent_or_hand("Dega Sanctuary", 2, 2, false)
+            .libraries("Island", 2)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    expect(&mut g, 0, Reason::Priority);
+    let handle = hand_handle(&g);
+    assert_eq!(
+        g.quote_cast_cost(PlayerId(0), &handle, None).unwrap(),
+        mana(3, &[U])
+    );
+    assert!(
+        g.cast_cost_reduced_by_targets(PlayerId(0), &handle, CardFace::Front)
+            .unwrap()
+    );
+    let prepared = g.prepared.clone();
+    let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    for _ in 0..24 {
+        let d = Driver::request(&mut g, u64::MAX);
+        if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
+            break;
+        }
+        let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
+        g.respond(d.player, d.id, answer).unwrap();
+        checked(&g);
+    }
+    let entry = g.state.rules.stack.last().expect("the spell was cast");
+    assert_eq!(entry.total_cost, mana(1, &[U]));
+    assert_eq!(entry.paid, Some(mana(1, &[U])));
+    settle(&mut g);
+    assert_eq!(zone(&g, 3), Some(Zone::Hand { owner: PlayerId(1) }));
+    assert_eq!(zone(&g, 4), Some(Zone::Hand { owner: PlayerId(2) }));
+}
+
+/// Negative neighbours: the announced target count is read only by a spell
+/// cost change. As an activated ability's cost multiplier or an attack
+/// cost's, KIR rejects it with a located reason.
+#[test]
+fn a_spell_target_count_outside_a_spell_cost_rejects() {
+    const LORESEEKERS_STONE: &str = r7!("28a21e56-b97f-487d-9a89-61c248192cec");
+    const PROPAGANDA: &str = r7!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd");
+    let count = Some(Amount::SpellTargets { beyond: 0 });
+    let mut stone = lowered(LORESEEKERS_STONE);
+    stone.activated[0].cost_changes[0].multiplier = count.clone();
+    assert!(definition_tiers(&stone).is_err());
+    let mut propaganda = lowered(PROPAGANDA);
+    for ability in &mut propaganda.static_abilities {
+        if let StaticEffect::Rule {
+            rule: StaticRule::AttackCost { multiplier, .. },
+            ..
+        } = &mut ability.effect
+        {
+            *multiplier = count.clone();
+        }
+    }
+    assert!(definition_tiers(&propaganda).is_err());
+}
