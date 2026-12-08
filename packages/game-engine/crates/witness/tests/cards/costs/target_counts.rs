@@ -26,6 +26,8 @@ const AGONY_WARP: &str = r7!("377c217b-ddad-4e1a-9122-f347113d3dfa");
 const SHATTERING_BLOW: &str = r7!("dc9374df-134d-4d32-842e-991e2bfb2dc1");
 const SWAY_OF_ILLUSION: &str = r7!("9a7e2298-8855-43a7-8cb1-4b31e4058c3f");
 const PHALANX_FORMATION: &str = r7!("799e7bb4-b03c-4568-b321-7810868bdcd7");
+const DWARVEN_SONG: &str = r7!("29b7a220-cfcf-4b44-a5fb-737fd47d46cb");
+const HEARTS_ON_FIRE: &str = r7!("c7502366-1a13-473a-b952-a26ce2e21cf2");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -499,6 +501,88 @@ fn a_variable_target_set_changes_every_legal_member() {
                     .contains(&KeywordAbility::DoubleStrike)
             };
             assert_eq!(affected, changed.contains(&id), "{spell} {chosen:?} {id}");
+        }
+    }
+}
+
+/// A variable target count's minimum and maximum (CR 601.2c, 115.6): Dwarven
+/// Song ({R}, "One or more target creatures become red until end of turn")
+/// takes one to every creature; Hearts on Fire ({1}{R}, "One or two target
+/// creatures each get +2/+1 until end of turn") one or two. Neither is cast
+/// without a creature to target, and an announcement outside the bounds is
+/// refused without changing the game.
+#[test]
+fn a_target_minimum_bounds_the_announcement() {
+    // Spell, creatures on the board, refused picks, accepted pick, bounds.
+    type Row<'a> = (&'a str, bool, &'a [&'a [u32]], &'a [u32], (u32, u32));
+    let rows: [Row; 4] = [
+        ("Dwarven Song", false, &[], &[], (0, 0)),
+        ("Dwarven Song", true, &[&[]], &[3, 4, 5], (1, 3)),
+        ("Hearts on Fire", false, &[], &[], (0, 0)),
+        ("Hearts on Fire", true, &[&[], &[3, 4, 5]], &[3], (1, 2)),
+    ];
+    for (spell, creatures, refused, accepted, bounds) in rows {
+        let mut b = board_of(vec![lowered(DWARVEN_SONG), lowered(HEARTS_ON_FIRE)])
+            .permanent_or_hand(spell, 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false);
+        if creatures {
+            b = b
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Llanowar Elves", 1, 1, false)
+                .permanent_or_hand("Storm Crow", 2, 2, false);
+        }
+        let mut g = Game::with_trace(b.libraries("Island", 2).prepare(), TraceMode::Detailed);
+        expect(&mut g, 0, Reason::Priority);
+        let cast = Candidate::Action {
+            action: Action::Cast {
+                card: Driver::object(&g, 0),
+            },
+        };
+        let offered = Driver::request(&mut g, u64::MAX).candidates.contains(&cast);
+        assert_eq!(offered, creatures, "{spell}");
+        if !creatures {
+            continue;
+        }
+        Driver::cast(&mut g, CardId(0));
+        let d = Driver::request(&mut g, u64::MAX);
+        let Shape::Pick { slots, .. } = &d.shape else {
+            panic!("{d:?}");
+        };
+        assert_eq!((slots[0].min, slots[0].max), bounds, "{spell}");
+        let index: Vec<_> = (0..6)
+            .map(|id| {
+                d.index(&Candidate::Object {
+                    object: Driver::object(&g, id),
+                })
+            })
+            .collect();
+        let pick = |ids: &[u32]| Answer::Pick {
+            picks: vec![ids.iter().map(|id| index[*id as usize].unwrap()).collect()],
+        };
+        let before = g.snapshot().unwrap();
+        for ids in refused {
+            assert!(g.respond(d.player, d.id, pick(ids)).is_err(), "{spell}");
+            assert_eq!(g.snapshot().unwrap(), before);
+        }
+        g.respond(d.player, d.id, pick(accepted)).unwrap();
+        Driver::request(&mut g, u64::MAX);
+        let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
+        let lands = cost.generic.to_u32().unwrap() + cost.colored.len() as u32;
+        Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
+        while !g.state.rules.stack.is_empty() {
+            Driver::pass(&mut g);
+        }
+        assert!(g.state.rules.stack.is_empty(), "{spell}");
+        checked(&g);
+        for id in [3, 4, 5] {
+            let c = g.characteristics(Driver::object(&g, id)).unwrap();
+            let changed = if spell == "Dwarven Song" {
+                c.colors == [Color::R]
+            } else {
+                c.power == Some(3.into()) || c.power == Some(4.into())
+            };
+            assert_eq!(changed, accepted.contains(&id), "{spell} {id}");
         }
     }
 }

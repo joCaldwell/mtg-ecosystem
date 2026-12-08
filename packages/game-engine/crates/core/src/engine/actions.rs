@@ -358,7 +358,12 @@ fn has_target_domain(
     source: &Characteristics,
     source_object: Option<ObjectId>,
 ) -> Result<bool, String> {
-    if program.minimum_target_count() == 0 || program.variable_target_count().is_some() {
+    // CR 601.2c, 107.3: the fewest objects any announcement needs; the
+    // caster may announce X as zero.
+    let minimum = program
+        .target_count_bounds(u32::MAX, Some(&Quantity::zero()))
+        .map_or(0, |(minimum, _)| minimum) as usize;
+    if minimum == 0 {
         return Ok(true);
     }
     let legal_object = |spec| -> Result<bool, String> {
@@ -376,9 +381,12 @@ fn has_target_domain(
         }
         Ok(false)
     };
-    // CR 115.3, 601.2c: a counted occurrence needs that many distinct
-    // legal objects. Group domains are object domains only.
-    if let (Some(count), Some(spec)) = (program.target_group(), program.targets.first()) {
+    // CR 115.3, 601.2c: one counted or variable occurrence needs that many
+    // distinct legal objects. Group domains are object domains only.
+    if let (true, Some(spec)) = (
+        program.target_group().is_some() || program.variable_target_count().is_some(),
+        program.targets.first(),
+    ) {
         // The shared legality test the announcement and resolution use.
         let mut eligible = 0usize;
         for o in txn.state.rules.objects.values() {
@@ -391,9 +399,9 @@ fn has_target_domain(
                 XBound::Unannounced,
             )?);
         }
-        return Ok(eligible >= count);
+        return Ok(eligible >= minimum);
     }
-    let required = &program.targets[..program.minimum_target_count()];
+    let required = &program.targets[..minimum];
     if required
         .iter()
         .any(|spec| !spec.announcement.distinct_from.is_empty())

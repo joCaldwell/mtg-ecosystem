@@ -141,12 +141,39 @@ impl SpellProgram {
         self.variable_target_count
     }
 
+    /// CR 601.2c, 115.6: the fewest and most objects the program announces
+    /// for its targets, with `eligible` legal objects and the announced X.
+    /// A counted or independent program announces its required prefix and
+    /// at most every slot; a variable occurrence reads
+    /// [`kir::VariableTargetCount`]. `None` when an X it needs is
+    /// unannounced; an X past `u32` saturates, a negative X reads zero
+    /// (CR 107.1b). The one minimum every seat, copy and search reads.
+    pub fn target_count_bounds(
+        &self,
+        eligible: u32,
+        x: Option<&crate::Quantity>,
+    ) -> Option<(u32, u32)> {
+        let required = self.minimum_target_count() as u32;
+        let x = x.map(|x| match x.to_u32() {
+            Some(x) => x,
+            None if x.is_negative() => 0,
+            None => u32::MAX,
+        });
+        Some(match self.variable_target_count {
+            Some(kir::VariableTargetCount::Any) => (required, eligible),
+            Some(kir::VariableTargetCount::X) if required == 0 => (0, x?.min(eligible)),
+            Some(kir::VariableTargetCount::X) => (x?, x?),
+            None => (required, self.targets.len() as u32),
+        })
+    }
+
     /// CR 115.3, 601.2c: the number of objects one printed counted target
     /// occurrence ("two target", "up to three target") announces. Its slots
     /// share one domain and filter; slot zero keeps the archive selection
     /// identity and slot `k` appends `/k`. No other compiler route mints a
     /// `/` identity, so the shape alone identifies the group. A group is one
-    /// decision whose picks are distinct objects.
+    /// decision whose picks are distinct objects. Its required slots come
+    /// first ("one or two target creatures": one required, one optional).
     pub fn target_group(&self) -> Option<usize> {
         let [first, rest @ ..] = self.targets.as_slice() else {
             return None;
@@ -159,8 +186,12 @@ impl SpellProgram {
                     && spec.filter == first.filter
                     && spec.chooser == first.chooser
                     && spec.stage == first.stage
-                    && spec.announcement == first.announcement
-            }))
+                    && spec.announcement.distinct_from == first.announcement.distinct_from
+            })
+            && self
+                .targets
+                .windows(2)
+                .all(|pair| pair[0].announcement.optional <= pair[1].announcement.optional))
         .then_some(self.targets.len())
     }
     /// CR 608.2: a spell that resolves by following its instructions, cast

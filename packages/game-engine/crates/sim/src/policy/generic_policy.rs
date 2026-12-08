@@ -1428,10 +1428,7 @@ impl Strategy<'_> {
         // CR 601.2b-c: an exact- or up-to-X group names at most the
         // objects this policy would choose, and a "mana value X or less"
         // card needs X of at least its printed mana value.
-        let counted = matches!(
-            p.variable_target_count(),
-            Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
-        );
+        let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
         let wanted = p
             .targets
             .first()
