@@ -843,10 +843,17 @@ fn valid_continuous_capture(
             // CR 603.7c, 611.2c: the admitted delayed continuous effect
             // captures one event object. Replay proves its exact identity.
             SetExpr::Captured {} => targets.len() == 1,
-            // CR 115.3, 608.2b: distinct members of the announced group,
-            // at most one per slot.
+            // CR 115.3, 608.2b: distinct members of the announced group, at
+            // most one per slot, or any number from a variable occurrence's
+            // sole slot (CR 601.2c).
             SetExpr::Targets { slots } => {
-                targets.len() <= slots.len()
+                (targets.len() <= slots.len()
+                    || slots == &[0]
+                        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
+                            programs
+                                .iter()
+                                .any(|program| program.variable_target_count().is_some())
+                        }))
                     && targets
                         .iter()
                         .enumerate()
