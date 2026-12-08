@@ -522,10 +522,11 @@ fn maelstrom_nexus_gives_only_the_first_spell_each_turn_cascade() {
     }
 }
 
-/// Lightning Bolt, then Maelstrom Nexus itself, are cast before the Nexus
-/// is on the battlefield; both count, so Grizzly Bears, the third spell
-/// this turn, has no cascade. Without the Bolt, the Bears is still the
-/// second spell.
+/// Maelstrom Nexus's own cast happens before it is on the battlefield and
+/// still counts, so Grizzly Bears, cast after it lands, is not the first
+/// spell this turn and has no cascade; a count from the Nexus's arrival
+/// would give the Bears cascade. A Lightning Bolt cast first adds one more
+/// pre-arrival cast and itself has no grantor.
 #[test]
 fn spells_cast_before_the_nexus_count_toward_its_ordinal() {
     for (bolt_first, mode) in [true, false]
