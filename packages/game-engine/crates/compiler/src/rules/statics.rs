@@ -740,7 +740,7 @@ pub(crate) fn lower_static(
         }
         S::EntersWithCounterChoice(_) => return Err(gap("enters-with-counter-choice")),
         S::AttachmentLimit(_) => return Err(gap("attachment-limit")),
-        S::PlayerCombatRule(_) => return Err(gap("player-combat-rule")),
+        S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),
         S::CrewContribution(_) => return Err(gap("crew-contribution")),
     };
     Ok(vec![one])
@@ -1656,6 +1656,45 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
         },
         condition,
     ))
+}
+
+/// CR 508.1c, 509.1b: "No more than N creatures can attack [you] / block
+/// each combat", a limit on every player's declaration. "You" names the
+/// static's controller alone (CR 802.3a); other shapes refuse by name.
+fn declaration_limit(x: &ast::StaticEffectPlayerCombatRule) -> Result<StaticRule, Failure> {
+    use ast::PlayerCombatRule as R;
+    if !matches!(*x.who, ast::PlayerRef::EachPlayer(_)) {
+        return Err(gap("player-combat-rule:who"));
+    }
+    let maximum = |amount: &ast::Amount| {
+        let ast::Amount::Fixed(n) = amount else {
+            return Err(gap("player-combat-rule:maximum"));
+        };
+        u32::try_from(n.value)
+            .ok()
+            .filter(|n| *n >= 1)
+            .ok_or_else(|| gap("player-combat-rule:maximum"))
+    };
+    Ok(match &*x.rule {
+        R::AttackLimit(limit) => StaticRule::DeclarationLimit {
+            declaration: kir::Declaration::Attack,
+            maximum: maximum(&limit.maximum)?,
+            defender: match &limit.defenders {
+                None => None,
+                Some(defenders) => match attack_defenders(defenders) {
+                    Ok(false) => Some(PlayerExpr::static_controller()),
+                    _ => return Err(gap("player-combat-rule:defenders")),
+                },
+            },
+        },
+        R::BlockLimit(limit) => StaticRule::DeclarationLimit {
+            declaration: kir::Declaration::Block,
+            maximum: maximum(&limit.maximum)?,
+            defender: None,
+        },
+        R::AttackRequirement(_) => return Err(gap("player-combat-rule:attack-requirement")),
+        R::AttackRestriction(_) => return Err(gap("player-combat-rule:attack-restriction")),
+    })
 }
 
 /// CR 508.1b: "you" alone, or "you or planeswalkers you control" (true);

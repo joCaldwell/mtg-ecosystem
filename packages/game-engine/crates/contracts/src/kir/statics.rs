@@ -185,6 +185,17 @@ pub enum StaticRule {
         affects: Scope,
         defender: PlayerExpr,
     },
+    /// CR 508.1c, 509.1b: no more than `maximum` creatures can be declared
+    /// attacking or blocking in each player's declaration. With `defender`
+    /// (attacks only), it counts only creatures attacking that player, not
+    /// that player's planeswalkers (CR 802.3a). CR 802.4b: a block limit
+    /// counts one defending player's blockers, each creature once.
+    DeclarationLimit {
+        declaration: Declaration,
+        maximum: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<PlayerExpr>,
+    },
     /// CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`
     /// or, when printed, a planeswalker that player controls, unless the
     /// attacking player pays `mana` (times `multiplier`, read as the cost is
@@ -754,6 +765,14 @@ fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
         && (event.involving.is_none() || (event.by.is_none() && event.to.is_none()))
 }
 
+/// The declaration a `StaticRule::DeclarationLimit` counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Declaration {
+    Attack,
+    Block,
+}
+
 /// CR 509.1b: per-pair and per-attacker block restrictions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "restriction", rename_all = "snake_case", deny_unknown_fields)]
@@ -994,7 +1013,8 @@ impl StaticRule {
             } => vec![affects],
             Self::UntapStep {
                 step: UntapStepRule::Limit { .. },
-            } => vec![],
+            }
+            | Self::DeclarationLimit { .. } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
@@ -2661,6 +2681,21 @@ impl crate::StaticAbility {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
                             && *defender == PlayerExpr::static_controller()
+                    }
+                    StaticRule::DeclarationLimit {
+                        declaration,
+                        maximum,
+                        defender,
+                    } => {
+                        on_battlefield
+                            && *maximum >= 1
+                            && match defender {
+                                None => true,
+                                Some(defender) => {
+                                    *declaration == Declaration::Attack
+                                        && *defender == PlayerExpr::static_controller()
+                                }
+                            }
                     }
                     StaticRule::AttackCost {
                         affects,

@@ -121,15 +121,15 @@ impl Composer {
                     while picks[i].len() < slot.max as usize {
                         let mut choices = Choices::new(i, picks.iter().map(Vec::len).sum());
                         if picks[i].len() >= slot.min as usize
-                            && feasible(slots, rules, &mut picks, i + 1)
+                            && pick_feasible(slots, rules, &mut picks, i + 1)
                         {
                             choices.pointer[STOP] = 1;
                         }
                         for &id in &slot.allowed {
                             let idx = pointer(d, id)?;
-                            if permits(rules, slot, &picks, i, id) {
+                            if pick_permits(rules, slot, &picks, i, id) {
                                 picks[i].push(id);
-                                choices.pointer[idx] = feasible(slots, rules, &mut picks, i) as u8;
+                                choices.pointer[idx] = pick_feasible(slots, rules, &mut picks, i) as u8;
                                 picks[i].pop();
                             }
                         }
@@ -271,83 +271,6 @@ fn decode_number(i: usize, max: &Quantity) -> Quantity {
     } else {
         (i as i64).into()
     }
-}
-fn permits(rules: &[JointRule], slot: &Slot, picks: &[Vec<u32>], i: usize, id: u32) -> bool {
-    (slot.repeat || !picks[i].contains(&id))
-        && rules.iter().all(|r| match r {
-            JointRule::Distinct { slots } if slots.contains(&(i as u32)) => !slots
-                .iter()
-                .any(|&j| picks.get(j as usize).is_none_or(|p| p.contains(&id))),
-            JointRule::Total { max, .. } => {
-                picks.iter().map(Vec::len).sum::<usize>() < *max as usize
-            }
-            JointRule::PickedAtMost { candidates, count } => {
-                !candidates.contains(&id)
-                    || picks.iter().flatten().filter(|x| **x == id).count() < *count as usize
-            }
-            _ => true,
-        })
-}
-// Stop-first completion search. Prune impossible cardinality/menace prefixes
-// before branching; ordinary one-slot picks require no combinatorial enumeration.
-fn feasible(slots: &[Slot], rules: &[JointRule], picks: &mut [Vec<u32>], i: usize) -> bool {
-    let total: usize = picks.iter().map(Vec::len).sum();
-    for r in rules {
-        match r {
-            JointRule::Total { min, max } => {
-                let free: usize = slots[i..]
-                    .iter()
-                    .zip(&picks[i..])
-                    .map(|(s, p)| s.max as usize - p.len())
-                    .sum();
-                if total > *max as usize || total + free < *min as usize {
-                    return false;
-                }
-            }
-            JointRule::PickedAtLeast { candidates, count } => {
-                for id in candidates {
-                    let n = picks.iter().flatten().filter(|x| *x == id).count();
-                    if n == 0 || n >= *count as usize {
-                        continue;
-                    }
-                    let possible: usize = slots[i..]
-                        .iter()
-                        .zip(&picks[i..])
-                        .filter(|(s, _)| s.allowed.contains(id))
-                        .map(|(s, p)| {
-                            if s.repeat {
-                                s.max as usize - p.len()
-                            } else {
-                                usize::from(!p.contains(id) && p.len() < s.max as usize)
-                            }
-                        })
-                        .sum();
-                    if n + possible < *count as usize {
-                        return false;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let Some(s) = slots.get(i) else { return true };
-    if picks[i].len() >= s.min as usize && feasible(slots, rules, picks, i + 1) {
-        return true;
-    }
-    if picks[i].len() >= s.max as usize {
-        return false;
-    }
-    for &id in &s.allowed {
-        if permits(rules, s, picks, i, id) {
-            picks[i].push(id);
-            let good = feasible(slots, rules, picks, i);
-            picks[i].pop();
-            if good {
-                return true;
-            }
-        }
-    }
-    false
 }
 type Range = (Quantity, Quantity);
 // A gate is a disjunction: zero in its bucket, or all its prerequisites.

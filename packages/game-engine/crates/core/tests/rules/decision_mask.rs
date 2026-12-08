@@ -50,6 +50,8 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                 JointRule::PickedAtMost { candidates, count } => candidates
                     .iter()
                     .all(|c| picks.iter().flatten().filter(|i| *i == c).count() <= *count as usize),
+                JointRule::Filled { slots, min, max } => (*min as usize..=*max as usize)
+                    .contains(&slots.iter().filter(|s| !picks[**s as usize].is_empty()).count()),
             });
             if legal {
                 break Answer::Pick { picks };
