@@ -20,6 +20,7 @@ const names: EffectNames = {
   players: [0, 1, 2],
   player: (n) => n === 0 ? 'You' : `Seat ${n + 1}`,
   object: (handle) => OBJECTS[handle] ?? null,
+  oracle: (oracleId) => oracleId === 'copied' ? 'Copied Card' : null,
   source: () => ({ name: 'Source Card', image: null, id: 'src' }),
   creatures: () => ['a', 'b'],
   card: (handle) => `card-${handle}`,
@@ -44,6 +45,8 @@ test('every effect arm is said from its structure', () => {
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'non_mana' })).text, 'Non-mana activated abilities can’t be activated');
   const skip = say(effect('untap_skip', { target: target('a'), next: true }, { duration: 'indefinite' }));
   assert.deepEqual([skip.text, skip.endsLabel, skip.affects], ['Doesn’t untap during its controller’s next untap step', 'Through its controller’s next untap step', 'Alpha']);
+  const copy = say(effect('copy', { target: target('a'), copied_oracle_id: 'copied' }));
+  assert.deepEqual([copy.text, copy.affects], ['Copy of Copied Card', 'Alpha']);
 
   const exiled = say(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } }));
   assert.equal(exiled.text, 'If it would die, exile it instead');

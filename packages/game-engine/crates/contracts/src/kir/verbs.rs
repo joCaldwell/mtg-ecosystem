@@ -381,6 +381,10 @@ pub enum Change {
     AllCreatureTypes,
     /// Layer 2.
     Controller { player: PlayerExpr },
+    /// Layer 1 (CR 613.2a, 707.2): the recipient's copiable values become
+    /// those `of` has as the effect begins, and stay fixed while it lasts
+    /// (CR 707.2b, 611.2c). The change list holds nothing else.
+    Copy { of: Ref },
 }
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
@@ -441,6 +445,7 @@ impl Change {
             | Self::SetCardTypes { .. }
             | Self::RemoveCardTypes { .. } => Layer::Type,
             Self::Controller { .. } => Layer::Control,
+            Self::Copy { .. } => Layer::Copy,
         }
     }
 }

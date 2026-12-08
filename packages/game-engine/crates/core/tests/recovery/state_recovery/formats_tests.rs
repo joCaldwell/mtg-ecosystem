@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "0dd747760160aba877b460188e4c74d1e61ae07bcd2537742ae03a2a7f892d27",
+    "8c890ff6ebbccc5b4eec1b1dc0737285b0a2574ce39543812351a199918ec796",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "c2e93e31f88b40e079c6aac87225c9cb667a1043f1c781f0473e500b5801af5d",
+    "316ebe7493a60d1253a35b13d1c285980d4798af0730a875626b8387aa43da6d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -3377,6 +3377,7 @@ fn token_identity_shapes() -> String {
             source: original,
             origin: Some(TokenOrigin {
                 stack_id: StackId(42),
+                key: serde_json::from_value(serde_json::json!({ "card": original.card })).unwrap(),
                 instruction: 0,
                 path: Vec::new(),
             }),
@@ -4202,6 +4203,10 @@ fn settled_action_shapes() -> String {
                             destination: Zone::Exile,
                             applied: vec![MoveReplacementKey::Static {
                                 source: object,
+                                key: serde_json::from_value(
+                                    serde_json::json!({ "card": object.card })
+                                )
+                                .unwrap(),
                                 ability: 0
                             }],
                         }),
