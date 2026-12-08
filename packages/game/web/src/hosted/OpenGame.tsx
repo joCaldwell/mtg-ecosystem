@@ -11,7 +11,8 @@ import styles from "./OpenGame.module.css";
 export function OpenGame({ host, game, deck, onChanged }: {
   host: GameBrowserHost;
   game: GameRecord;
-  deck?: { name: string; thumbnail: ReactNode } | undefined;
+  /** Undefined while the decks load; null once the deck is gone. */
+  deck?: { name: string; thumbnail: ReactNode } | null;
   onChanged(): void;
 }) {
   const { api } = host;
@@ -46,7 +47,7 @@ export function OpenGame({ host, game, deck, onChanged }: {
     {deck?.thumbnail}
     <div className={styles.text}>
       <h3 id="open-game-title">{stopping ? "Your last game is still stopping" : "Game in progress"}</h3>
-      <p>{stopping ? "You can start a new game in a moment." : [deck?.name ?? "Deleted deck", gameStatus(game)].join(" · ")}</p>
+      <p>{stopping ? "You can start a new game in a moment." : [deck === undefined ? null : deck?.name ?? "Deck unavailable", gameStatus(game)].filter(Boolean).join(" · ")}</p>
     </div>
     {stopping ? <Button size="sm" onClick={onChanged}>Check again</Button> : <>
       <Button size="sm" variant="ghost" disabled={ending !== null || resuming} onClick={() => setEnding({ busy: false })}>End</Button>

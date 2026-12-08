@@ -4,14 +4,6 @@
   vertical-align: middle;
 }
 
-.trigger[aria-invalid="true"] {
-  border-color: var(--cut);
-}
-
-.trigger[aria-invalid="true"]:focus-visible {
-  outline-color: var(--cut);
-}
-
 .value {
   display: inline-grid;
   grid-template-columns: minmax(0, max-content);

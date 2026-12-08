@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, type DeckCard } from "../../../api/client.ts";
-import { Stepper } from "../../../ui/index.ts";
+import { ErrorLine, Stepper } from "../../../ui/index.ts";
 import { useDeck } from "../DeckStore.tsx";
 import styles from "./CopiesControl.module.css";
 
@@ -137,6 +137,6 @@ export function CopiesControl({ card }: { card: DeckCard }) {
         }
       }}
     />
-    <span id={errorId} role="status" className={error ? styles.error : "visually-hidden"}>{error}</span>
+    {error && <ErrorLine id={errorId}>{error}</ErrorLine>}
   </div>;
 }

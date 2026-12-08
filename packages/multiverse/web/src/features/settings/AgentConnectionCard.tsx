@@ -61,14 +61,14 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     </Stack>}
     {agent.tokens.map(token => <Row key={token.id} gap={4} justify="between">
       <Stack gap={1} className={styles.value}><Text weight="medium">{token.label}</Text><Text tone="muted" size="sm">{token.prefix}… · {token.revoked_at ? "Revoked" : token.last_used_at ? `Last used ${ago(token.last_used_at)}` : "Never used"}</Text></Stack>
-      {!token.revoked_at && <Button size="sm" tone="cut" icon={<Icon name="close" />} disabled={busy} onClick={() => setRevoking(token.id)}>Revoke</Button>}
+      {!token.revoked_at && <Button size="sm" tone="cut" icon={<Icon name="close" />} disabled={busy} onClick={() => { setError(null); setRevoking(token.id); }}>Revoke</Button>}
     </Row>)}
     {!agent.tokens.length && <Text tone="muted" size="sm">No agent tokens yet.</Text>}
     {agent.mode === "hosted" && <Stack gap={3}>
       <Text as="h3" weight="bold">Connected OAuth apps</Text>
       {(agent.oauth_clients ?? []).map(c=><Row key={c.client_id} gap={4} justify="between">
         <Stack gap={1} className={styles.value}><Text weight="medium">{c.label ?? "OAuth app"}</Text><Text size="sm">{c.client_id}</Text><Text tone="muted" size="sm">{c.last_used_at ? `Last used ${ago(c.last_used_at)}` : "No MCP requests yet"}</Text></Stack>
-        <Button size="sm" tone="cut" icon={<Icon name="close" />} disabled={busy} onClick={()=>setDisconnecting(c.client_id)}>Disconnect</Button>
+        <Button size="sm" tone="cut" icon={<Icon name="close" />} disabled={busy} onClick={() => { setError(null); setDisconnecting(c.client_id); }}>Disconnect</Button>
       </Row>)}
       {!agent.oauth_clients?.length && <Text size="sm" tone="muted">No OAuth apps connected.</Text>}
     </Stack>}
@@ -89,11 +89,11 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     </Stack>
     </div>
   </Stack>
-  {disconnecting !== null && <ConfirmDialog title="Disconnect this OAuth app?" tone="danger" confirmLabel="Disconnect" cancelLabel="Keep app" onClose={()=>setDisconnecting(null)} onConfirm={async()=>{
+  {disconnecting !== null && <ConfirmDialog title="Disconnect this OAuth app?" tone="danger" confirmLabel="Disconnect" cancelLabel="Keep app" onClose={() => { setError(null); setDisconnecting(null); }} onConfirm={async()=>{
     setBusy(true);setError(null);
     try{await api.disconnectClient(disconnecting);setDisconnecting(null);onChanged();}catch(e){setError(`Couldn't disconnect this app. ${errorWords(e)}`);}finally{setBusy(false);}
   }}><Text>Its tokens stop working now.</Text>{error && <ErrorLine>{error}</ErrorLine>}</ConfirmDialog>}
-  {revoking != null && <ConfirmDialog title="Revoke this token?" tone="danger" confirmLabel="Revoke token" cancelLabel="Keep token" onClose={() => setRevoking(null)} onConfirm={revoke}>
+  {revoking != null && <ConfirmDialog title="Revoke this token?" tone="danger" confirmLabel="Revoke token" cancelLabel="Keep token" onClose={() => { setError(null); setRevoking(null); }} onConfirm={revoke}>
     <Text>Its client loses access now; other tokens keep working.</Text>
     {error && <ErrorLine>{error}</ErrorLine>}
   </ConfirmDialog>}

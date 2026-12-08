@@ -39,7 +39,9 @@ export interface DeckStore extends DeckData {
   apply: (payload: Envelope) => void;
   /** Run an API call: applies the response, and on failure shows an error
    *  toast with Try again and resolves null instead of throwing. */
-  run: <T extends Envelope>(fn: () => Promise<T>) => Promise<T | null>;
+  /** Lands a command's result; a failure is an error toast with Try again, or
+   * `stopped`'s words (no retry) for one step of a batch. */
+  run: <T extends Envelope>(fn: () => Promise<T>, stopped?: (words: string) => string) => Promise<T | null>;
   retry: () => void;
 }
 
@@ -75,7 +77,7 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
   }, [deckId, retry]);
   const shown = useRef(false);
   shown.current = data.state !== null;
-  const run = useCallback(async <T extends Envelope>(fn: () => Promise<T>): Promise<T | null> => {
+  const run = useCallback(async <T extends Envelope>(fn: () => Promise<T>, stopped?: (words: string) => string): Promise<T | null> => {
     const generation = lifetime.current;
     try {
       const result = await fn();
@@ -83,7 +85,8 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
       return result;
     } catch (e: unknown) {
       if (lifetime.current === generation)
-        toast(`That change didn't save. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => void run(fn) } });
+        toast(stopped ? stopped(errorWords(e)) : `That change didn't save. ${errorWords(e)}`,
+          { tone: "error", ...(stopped ? {} : { action: { label: "Try again", onAction: () => void run(fn) } }) });
       return null;
     }
   }, [apply, toast]);

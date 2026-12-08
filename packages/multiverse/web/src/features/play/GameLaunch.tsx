@@ -6,6 +6,6 @@ import { gameBrowserHost } from "../../app/game-host.ts";
 export function GameLaunch({ deckId, revision, server, onLaunching, onConflict }: { deckId: number; revision: number; server?: string; onLaunching?(launching: boolean): void; onConflict?(): void }) {
   return <GameGameLaunch host={gameBrowserHost} deckId={deckId} revision={revision} server={server} onLaunching={onLaunching} onConflict={onConflict} />;
 }
-export function OpenGame({ game, deck, onChanged }: { game: GameRecord; deck?: { name: string; thumbnail: ReactNode } | undefined; onChanged(): void }) {
+export function OpenGame({ game, deck, onChanged }: { game: GameRecord; deck?: { name: string; thumbnail: ReactNode } | null; onChanged(): void }) {
   return <GameOpenGame host={gameBrowserHost} game={game} deck={deck} onChanged={onChanged} />;
 }

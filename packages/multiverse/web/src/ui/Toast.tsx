@@ -9,15 +9,25 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import type { ArtRef } from "./Dialog.tsx";
 import styles from "./Toast.module.css";
+import type { ToastView as View } from "./ToastView.tsx";
 
 // The pill itself is not needed for first paint; it loads once the page is up.
+// If its code cannot load (offline, a replaced deploy), the message still shows.
 const loadView = () => import("./ToastView.tsx");
-const ToastView = lazy(() => loadView().then(m => ({ default: m.ToastView })));
+const ToastView = lazy<typeof View>(() => loadView().then(m => ({ default: m.ToastView }), () => ({ default: PlainToast })));
+
+function PlainToast({ id, message, opts, dismiss }: ComponentProps<typeof View>) {
+  return <div className={styles.toast}>
+    <span className={styles.message}>{message}</span>
+    {opts.action && <button type="button" onClick={() => { opts.action!.onAction(); dismiss(id); }}>{opts.action.label}</button>}
+  </div>;
+}
 
 export interface ToastAction {
   label: string;

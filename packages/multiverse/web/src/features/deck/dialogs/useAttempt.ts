@@ -31,12 +31,12 @@ export function useAttempt() {
   const mutate = useCallback(
     async <T extends Envelope>(fn: () => Promise<T>): Promise<T | null> => {
       report("saving");
-      let failure: string | undefined;
+      let failed = false;
       const result = await attempt(async () => {
-        try { return await fn(); } catch (e: unknown) { failure = e instanceof Error ? e.message : String(e); throw e; }
+        try { return await fn(); } catch (e: unknown) { failed = true; throw e; }
       });
       if (result) apply(result);
-      report(result ? "saved" : failure === undefined ? "idle" : "failed", failure);
+      report(result ? "saved" : failed ? "failed" : "idle");
       return result;
     },
     [attempt, apply, report],

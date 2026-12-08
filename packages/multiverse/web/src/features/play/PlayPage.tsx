@@ -36,7 +36,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   }] as const)), [decks.data]);
   // A new game cannot start while one is open: show that game instead of Start.
   const open = games.data ? openGame(games.data.games) : undefined;
-  const openCard = open && <OpenGame game={open} deck={display?.get(open.deck.deck_id)} onChanged={games.reload} />;
+  const openCard = open && <OpenGame game={open} deck={display ? display.get(open.deck.deck_id) ?? null : undefined} onChanged={games.reload} />;
   const [launching, setLaunching] = useState<string | null>(null);
   const [fallback, setFallback] = useState<string>();
   const listed = hostOptions(servers.data);

@@ -8,7 +8,7 @@ export function setGameRequestDispatch(send: typeof fetch) {
 // One HTTP boundary, shared by the small reader client and the editor.
 // The server's errors also serve agents over MCP, so some name IDs, fields or
 // enums. The page shows only plain words: those become a sentence per status.
-const TECHNICAL = /\b[a-z]+_[a-z_]+\b|\b(?:IDs?|ids?)\b|not found|not configured|must be (?:an array|a boolean|true or false|')|\n|#\d+|revision \d+|idempotency|\bHTTP\b|\b(?:GET|POST|PUT|PATCH|DELETE) \//;
+const TECHNICAL = /\b[a-z]+_[a-z_]+\b|\b(?:IDs?|ids?)\b|not found|not configured|\b(?:memory|edit|proposal|token|slot|tag|game|server|item|card|deck) \d+\b|[<>]=|must be (?:an array|a boolean|true or false|')|\n|#\d+|revision \d+|idempotency|\bHTTP\b|\b(?:GET|POST|PUT|PATCH|DELETE) \//;
 function statusWords(status: number): string {
   if (status === 401) return "You're signed out. Sign in again to continue.";
   if (status === 403) return "Your account can't do that here.";
