@@ -162,7 +162,7 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
 }
 
 /// CR 603.4, 601.2, 702.74a: both trigger stages re-derive the
-/// evidence from the exact movement and its committed payment.
+/// evidence from the exact movement and its completing spell's payment.
 fn rejects_forged_entry_history(game: &Game) {
     use mtg_core::{HistoryFact, HistoryId};
 
@@ -174,7 +174,7 @@ fn rejects_forged_entry_history(game: &Game) {
         "other source",
         "wrong caster",
         "unpaid",
-        "missing link",
+        "missing completion",
         "reanimation",
         "other actual",
     ] {
@@ -221,6 +221,7 @@ fn rejects_forged_entry_history(game: &Game) {
                     from,
                     appearance,
                     completed_cast,
+                    completing_spell,
                     ..
                 } = &mut rows[movement].fact
                 else {
@@ -229,7 +230,7 @@ fn rejects_forged_entry_history(game: &Game) {
                 match change {
                     "unknown cast" => *completed_cast = Some(StackId(next_stack_id)),
                     "other successor" => appearance.object.as_mut().unwrap().incarnation += 1,
-                    "missing link" => *completed_cast = None,
+                    "missing completion" => *completing_spell = None,
                     "reanimation" => *from = Some(Zone::Graveyard { owner: PlayerId(0) }),
                     _ => unreachable!(),
                 }
@@ -918,7 +919,7 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
         &mut g,
         0,
         Reason::ChosenObjectCost {
-            action: mtg_contracts::ChosenCostAction::Discard,
+            action: CostChoiceAction::Discard,
         },
     );
     assert_eq!(
@@ -1286,8 +1287,7 @@ fn dash_does_not_return_a_phased_out_permanent() {
     Driver::pay(&mut g, &[1, 2]);
     resolve_all(&mut g);
     let scout = Driver::object(&g, 0);
-    g.phase_out_permanents(phasing::PhaseSelection::Target(scout))
-        .unwrap();
+    g.phase_out_permanents(&[scout]).unwrap();
     let triggered = std::cell::Cell::new(false);
     advance_unchecked(&mut g, &[], |g, d| {
         if g.state.rules.turn.step == TurnStep::End && !g.state.rules.stack.is_empty() {

@@ -25,6 +25,7 @@
 //! A mana child awaiting a color holds the parent credit, an earlier child
 //! credit and the frozen occurrence that caused both matches.
 //! The Saga chapter retains a counter placement receipt and its keyed amount.
+//! The per-counter watcher identifies a unit of a settled entry placement.
 //! The delayed death sample retains its watched battlefield incarnation.
 //! A graveyard cast keeps its original slot and a nonempty pile.
 //! A written mana tap saves an in-progress choice and the settled member receipts.
@@ -32,8 +33,10 @@
 //! A resolving move replacement retains the announced permanent incarnation.
 //! An original modal cast retains the condition read during announcement.
 //! A chosen counter cost retains the announced count and the paid before-fact.
+//! Source-grouped damage retains the group's common dealer as an event object.
+//! A delayed step retains the enclosing event object's incarnation.
 use super::*;
-use mtg_contracts::kir::{Atom, Pred};
+use mtg_contracts::kir::{Atom, CounterKind, EventPattern, Pred};
 use mtg_contracts::{canonical, sha256};
 use mtg_core::testkit::formats::*;
 use serde_json::Value;
@@ -41,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "c1e788220c23c99c2531362b451978181394a687165eca2365e38fe6a5acb2d7",
+    "64ce8308270e13598992a4d813a1676e035b66f6eb29906927ac45333229d988",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "2e0da12e87993adfc81927e411c4ba0795cbca1b49354ec0e46032fd4dcd1c13",
+    "d54811a5828ea2c1049e5225866e14ad074edc582e9439617e042d3fd7d0ff20",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -53,15 +56,20 @@ const WORK_PIN: (u32, &str) = (
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "85179be0f3dee3aa0187aae92b07286a681f80667261c8ed734812fa5cff8c21",
+    "213bc32cc194a69f1a460831d315a85a99e8b7dee48cb63a04ea0dc553675f07",
 );
 
 #[test]
 fn capture_shape_fingerprint_is_pinned_to_capture_version() {
     use crate::search_work::search::shared_history_tests::{
-        format_block_history_capture, format_projection_capture,
+        format_block_history_capture, format_completion_capture, format_projection_capture,
     };
-    let samples = [format_projection_capture(), format_block_history_capture()].map(|wire| {
+    let samples = [
+        format_projection_capture(),
+        format_block_history_capture(),
+        format_completion_capture(),
+    ]
+    .map(|wire| {
         let mut value: Value = serde_json::from_str(&wire).unwrap();
         let battlefield = value["projection"]["battlefield"].as_object_mut().unwrap();
         // Opaque handles index the supplemental root facts.
@@ -1555,6 +1563,30 @@ fn suspended_replacement_order() -> [Game; 4] {
     [pending, rebuilding, accepted, game]
 }
 
+/// A damage-result order keeps the source incarnation even if it has left.
+/// The card witness proves the reachable pending and accepted forms.
+fn damage_counter_order_shapes() -> [String; 2] {
+    let [game, ..] = suspended_replacement_order();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let order = &mut sample["state"]["frame"]["order"];
+    let choice = &mut order["request"]["choice"];
+    assert_eq!(choice["choice"], "order");
+    choice["counter"] = serde_json::json!(CounterKind::MinusOneMinusOne);
+    choice["damage_source"] = serde_json::json!(Driver::object(&game, 2));
+    let mut pending = order["request"].clone();
+    pending["choice"]["damage_source"] = serde_json::json!(Driver::object(&game, 3));
+    let key = pending["choice"]["offered"][0].clone();
+    let mut accepted = sample.clone();
+    accepted["state"]["frame"]["order"]["answers"] = serde_json::json!([{
+        "request": pending,
+        "chosen": { "answer": "order", "key": key },
+    }]);
+    [sample, accepted].map(|sample| {
+        let _: Snapshot = serde_json::from_value(sample.clone()).unwrap();
+        canonical(&sample).unwrap()
+    })
+}
+
 /// CR 903.9b: a spell returning a commander to its owner's hand suspends
 /// the evaluated move on that owner's command-zone choice.
 fn suspended_commander_move() -> Game {
@@ -1793,6 +1825,62 @@ fn saga_chapter() -> Game {
     panic!("Saga chapter did not reach the stack");
 }
 
+fn per_counter_entry_shape() -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mut trigger = catalog
+        .definitions
+        .iter()
+        .find(|definition| definition.name == "The Birth of Meletis")
+        .unwrap()
+        .triggered[0]
+        .clone();
+    trigger.chapter = None;
+    trigger.condition = TriggerCondition::on(EventPattern::CountersPlaced {
+        object: Pred::default(),
+        counter: CounterKind::Lore,
+        placer: None,
+        per_counter: true,
+    });
+    let watcher = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Sol Ring")
+        .unwrap();
+    watcher.triggered.push(trigger);
+    watcher.source_labels = None;
+    watcher.capabilities = watcher.requirements();
+    let prepared = Board::new(catalog, "formats-per-counter-entry")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("The Birth of Meletis", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .empty_libraries()
+        .prepare();
+    let mut game = Game::new(prepared);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2]);
+    for _ in 0..8 {
+        let decision = Driver::request(&mut game, u64::MAX);
+        if decision.reason == Reason::OrderTriggers {
+            assert!(game.state.rules.pending_triggers.iter().any(|trigger| {
+                matches!(
+                    trigger.witness,
+                    TriggerEventWitness::CounterChanged {
+                        ordinal: Some(0),
+                        ..
+                    }
+                )
+            }));
+            assert_restorable(&game);
+            return game;
+        }
+        assert_eq!(decision.reason, Reason::Priority);
+        Driver::pass(&mut game);
+    }
+    panic!("entry did not produce its per-counter trigger");
+}
+
 /// CR 606.4, 733.1: a loyalty ability on the stack, whose source facts
 /// carry the planeswalker's loyalty counters as captured at activation. The
 /// planeswalker is a synthetic retype of Darksteel Relic with loyalty 3 and
@@ -1884,6 +1972,27 @@ fn loyalty_activation() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
+/// CR 702.26b, g, k: a committed phase-out batch, and a member that phased
+/// out with a host that has since left, which names no host.
+fn phase_out_shapes() -> [String; 2] {
+    let mut game = Game::with_trace(
+        Board::new(FixtureCatalog::Witness.get().clone(), "formats-phase-out")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .libraries("Forest", 3)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    let bears = Driver::object(&game, 0);
+    game.phase_out_permanents(&[bears]).unwrap();
+    let raw = game.snapshot().unwrap();
+    let mut sample: Value = serde_json::from_str(&raw).unwrap();
+    assert!(raw.contains("\"phase_out\""));
+    sample["state"]["objects"]["0"]["phased_out"] =
+        serde_json::to_value(PhaseReturn::Stranded).unwrap();
+    [raw, serde_json::to_string(&sample).unwrap()]
+}
+
 /// The kernel can suspend during APNAP choice collection, while asking for a
 /// value, or with a chosen value or revealed objects bound in the child. Check these private frame shapes through the real decoder.
 fn kernel_choice_shapes() -> impl Iterator<Item = String> {
@@ -1953,13 +2062,15 @@ fn repeatable_cost_shapes() -> [Game; 2] {
         .as_mut()
         .unwrap()
         .optional_additional_costs
-        .push(mtg_contracts::OptionalAdditionalManaCost {
+        .push(mtg_contracts::OptionalCostDeclaration {
             identity: mtg_contracts::KICKER_COST.into(),
             source_block: 0,
-            mana: ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            },
+            terms: vec![mtg_contracts::CostTerm::Mana {
+                cost: ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                },
+            }],
             repeatable: true,
             permanent_completion: None,
         });
@@ -1990,7 +2101,7 @@ fn repeatable_cost_shapes() -> [Game; 2] {
 /// CR 702.96: the targetless alternative is a required announcement when
 /// the printed spell cannot bind a target.
 fn targetless_cost_shapes() -> [Game; 2] {
-    use mtg_contracts::{OVERLOAD_COST, OptionalAdditionalManaCost, kir};
+    use mtg_contracts::{OVERLOAD_COST, OptionalCostDeclaration, kir};
     let mut catalog = FixtureCatalog::Base.get().clone();
     let spell = catalog
         .definitions
@@ -2011,13 +2122,15 @@ fn targetless_cost_shapes() -> [Game; 2] {
         0,
     )];
     spell.alternative_spell = Some(alternate);
-    spell.alternative_cost = Some(OptionalAdditionalManaCost {
+    spell.alternative_cost = Some(OptionalCostDeclaration {
         identity: OVERLOAD_COST.into(),
         source_block: 0,
-        mana: ManaCost {
-            generic: 2.into(),
-            colored: vec![Color::U],
-        },
+        terms: vec![mtg_contracts::CostTerm::Mana {
+            cost: ManaCost {
+                generic: 2.into(),
+                colored: vec![Color::U],
+            },
+        }],
         repeatable: false,
         permanent_completion: None,
     });
@@ -2049,13 +2162,15 @@ fn registered_permanent_completion() -> Game {
         .find(|definition| definition.name == "Grizzly Bears")
         .unwrap();
     bears.source_labels = None;
-    bears.alternative_cost = Some(mtg_contracts::OptionalAdditionalManaCost {
+    bears.alternative_cost = Some(mtg_contracts::OptionalCostDeclaration {
         identity: mtg_contracts::DASH_COST.into(),
         source_block: 0,
-        mana: ManaCost {
-            generic: 0.into(),
-            colored: vec![Color::G],
-        },
+        terms: vec![mtg_contracts::CostTerm::Mana {
+            cost: ManaCost {
+                generic: 0.into(),
+                colored: vec![Color::G],
+            },
+        }],
         repeatable: false,
         permanent_completion: Some(mtg_contracts::PermanentCompletion {
             grant_haste: true,
@@ -2183,6 +2298,7 @@ fn registered_death_watch() -> Game {
         node: Node::Delayed {
             event: DelayedEvent::target_dies_this_turn(0),
             capture_from: None,
+            capture_event_object: None,
             program: Box::new(
                 SpellProgram::instructions(SpellTiming::Instant).with_instructions([
                     Instruction::act(
@@ -2224,6 +2340,117 @@ fn registered_death_watch() -> Game {
     );
     assert_restorable(&game);
     game
+}
+
+/// CR 603.7c: a delayed step's saved capture contains the bound incarnation.
+fn registered_event_capture() -> Game {
+    use mtg_contracts::kir::{DelayedEvent, EventObjectRole, EventPattern, Node, SetExpr};
+
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let source = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    source.source_labels = None;
+    source.triggered.push(TriggeredAbility {
+        chapter: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition: TriggerCondition::on(EventPattern::DealsDamage {
+            source: Pred::source(),
+            combat: true,
+            recipient: None,
+            permanent_recipient: Some(Pred::creatures()),
+        }),
+        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+            Instruction::Kernel {
+                source_block: 0,
+                node: Node::Delayed {
+                    event: DelayedEvent::step(
+                        mtg_contracts::BeginningStep::EndOfCombat,
+                        PlayerExpr::EachPlayer,
+                        false,
+                    ),
+                    capture_from: None,
+                    capture_event_object: Some(EventObjectRole::Damaged),
+                    program: Box::new(
+                        SpellProgram::instructions(SpellTiming::Instant).with_instructions([
+                            Instruction::act(
+                                Verb::Destroy {
+                                    what: SetExpr::Captured {},
+                                    regeneration_forbidden: false,
+                                },
+                                0,
+                            ),
+                        ]),
+                    ),
+                },
+            },
+        ]),
+        modal: None,
+    });
+    source.capabilities = source.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-delayed-event-object")
+            .step(TurnStep::BeginningCombat)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    let attacker = Driver::object(&game, 0);
+    let blocker = Driver::object(&game, 1);
+    for _ in 0..64 {
+        let decision = Driver::request(&mut game, u64::MAX);
+        if !game.state.rules.resolution_triggers.is_empty() {
+            let wire: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+            let row = wire["state"]["resolution_triggers"]
+                .as_object()
+                .unwrap()
+                .values()
+                .next()
+                .unwrap();
+            assert_eq!(row["capture"], serde_json::json!({"event_object": blocker}));
+            assert_restorable(&game);
+            return game;
+        }
+        let answer = match decision.reason {
+            Reason::Priority => decision.select(Candidate::Action {
+                action: Action::Pass,
+            }),
+            Reason::Attackers => decision.attack(vec![(attacker, PlayerId(1))]),
+            Reason::Blockers => decision.block(vec![(blocker, attacker)]),
+            reason => panic!("unexpected decision {reason:?}"),
+        };
+        game.respond(decision.player, decision.id, answer).unwrap();
+    }
+    panic!("delayed capture not registered");
+}
+
+#[test]
+fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() {
+    for (game, expected) in [
+        (
+            registered_death_watch(),
+            "delayed watch is missing its target capture",
+        ),
+        (
+            registered_move_capture(),
+            "resolution trigger has no capture producer",
+        ),
+    ] {
+        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
+        let mut rows = serde_json::to_value(&forged.state.rules.resolution_triggers).unwrap();
+        let event_object = Driver::object(&game, 1);
+        rows.as_object_mut().unwrap().values_mut().next().unwrap()["capture"] =
+            serde_json::json!({"event_object": event_object});
+        forged.state.rules.resolution_triggers = serde_json::from_value(rows).unwrap();
+        forged.state_sha256 = digest(&forged.state).unwrap();
+        let error = Game::restore(game.prepared.as_ref().clone(), &canonical(&forged).unwrap())
+            .err()
+            .expect("event capture restored without its selector");
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 /// CR 400.7j, 603.7c: the capture and its committed instruction receipt.
@@ -2270,6 +2497,7 @@ fn registered_exile_capture() -> Game {
                 false,
             ),
             capture_from: Some(0),
+            capture_event_object: None,
             program: Box::new(delayed),
         },
     });
@@ -2870,6 +3098,98 @@ fn chosen_mana_counter_removal_shapes() -> Vec<Game> {
     vec![pending, ordered, game]
 }
 
+/// CR 614.12a, 707.2: two token copies of an opponent's pay-life land,
+/// each asked as it is created, before it exists: pending the first
+/// question, and pending the second with the first's answer recorded.
+fn token_copy_entry_shapes() -> Vec<Game> {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let land = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Swamp")
+        .unwrap();
+    land.source_labels = None;
+    land.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
+    });
+    land.capabilities = land.requirements();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let program = spell.spell.as_mut().unwrap();
+    // "Create two tokens that are copies of target land."
+    program.targets = serde_json::from_value(serde_json::json!([{
+        "slot": 0, "selection_id": "line:0:7", "chooser": "controller",
+        "stage": "announcement", "domain": "battlefield_permanent",
+        "filter": {"types": ["land"], "non_types": [], "non_colors": [], "opponent": false}
+    }]))
+    .unwrap();
+    program.instructions = serde_json::from_value(serde_json::json!([{
+        "op": "kernel", "source_block": 0,
+        "node": {"do": {
+            "verb": "create_tokens",
+            "controller": {"player": "is", "who": {"ref": "controller", "role": "spell_controller"}},
+            "count": {"amount": "fixed", "value": "2"},
+            "token": {"token": "copy", "original": {"ref": "target", "slot": 0}}
+        }}
+    }]))
+    .unwrap();
+    spell.capabilities = spell.requirements();
+    catalog.validate().unwrap();
+    let mut game = Game::new(
+        Board::new(catalog, "formats-token-copy-entry")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Swamp", 2, 2, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let land = Driver::object(&game, 2);
+    Driver::pick_object(&mut game, land);
+    Driver::pay(&mut game, &[1]);
+    let mut asked = vec![];
+    loop {
+        let d = Driver::request(&mut game, u64::MAX);
+        match d.reason {
+            Reason::Priority if game.state.rules.stack.is_empty() => break,
+            Reason::Priority => Driver::pass(&mut game),
+            Reason::OptionalEffect => {
+                asked.push(game.fork());
+                Driver::answer(
+                    &mut game,
+                    u64::MAX,
+                    d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
+                );
+            }
+            reason => panic!("unexpected {reason:?}"),
+        }
+    }
+    let [first, second] = <[Game; 2]>::try_from(asked).ok().unwrap();
+    assert!(
+        first
+            .snapshot()
+            .unwrap()
+            .contains(r#""choice":"entry_question""#)
+    );
+    assert!(
+        second
+            .snapshot()
+            .unwrap()
+            .contains(r#""answer":"entry_question""#)
+    );
+    assert_eq!(game.state.rules.players[0].life, 36.into());
+    for sample in [&first, &second, &game] {
+        assert_restorable(sample);
+    }
+    vec![first, second, game]
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     // Games are chained as heap `Vec`s, never inline arrays: an inline array
@@ -2896,6 +3216,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_move_capture(),
             registered_exile_capture(),
             registered_death_watch(),
+            registered_event_capture(),
             installed_move_replacement_shape(false),
             restricted_mana_pool(),
             suspended_copy_targets(false),
@@ -2916,9 +3237,11 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(chosen_cost_shapes())
         .chain(chosen_counter_removal_shapes())
         .chain(chosen_mana_counter_removal_shapes())
+        .chain(token_copy_entry_shapes())
         .chain(written_mana_tap_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
+        .chain(std::iter::once_with(per_counter_entry_shape))
         .chain(Vec::from(repeatable_cost_shapes()))
         .chain(Vec::from(targetless_cost_shapes()))
         .chain(Vec::from(super::kernel_control_tests::suspended_votes()))
@@ -2926,7 +3249,9 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
+        .chain(damage_counter_order_shapes())
         .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
+        .chain(opening_action_shapes())
         .chain([
             pending_batch_shape(),
             suspended_evaluated_procedure_shape(),
@@ -2987,6 +3312,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             token_identity_shapes(),
             spell_capture_shape(),
         ])
+        .chain(phase_out_shapes())
         .collect::<Vec<_>>();
     for raw in &samples {
         let value: Value = serde_json::from_str(raw).unwrap();
@@ -3001,12 +3327,14 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     );
 }
 
-/// CR 707.2, 708.2: copies record their original appearance.
-/// CR 603.7c: created tokens record their producing instruction.
+/// CR 707.2, 708.2: copies record their original appearance and the
+/// printed card their values came from. CR 603.7c: created tokens record
+/// their producing instruction.
 fn token_identity_shapes() -> String {
     use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
     let game = suspended_copy_targets(false);
     let original = game.state.rules.stack[0].source.unwrap();
+    let printed = FixtureCatalog::Base.get().definitions[0].oracle_id.clone();
     let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     value["state"]["tokens"] = serde_json::json!({
         "100000": TokenIdentity {
@@ -3016,6 +3344,7 @@ fn token_identity_shapes() -> String {
                 original,
                 stack_id: StackId(42),
                 original_face_down: true,
+                copied_oracle_id: None,
             },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         },
@@ -3027,6 +3356,37 @@ fn token_identity_shapes() -> String {
                 path: Vec::new(),
             }),
             spec: TokenTemplate::Predefined { kind: mtg_contracts::PredefinedToken::Treasure },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100002": TokenIdentity {
+            source: original,
+            origin: None,
+            spec: TokenTemplate::TokenCopy {
+                original,
+                original_face_down: true,
+                copied_oracle_id: None,
+            },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100003": TokenIdentity {
+            source: original,
+            origin: None,
+            spec: TokenTemplate::TokenCopy {
+                original,
+                original_face_down: false,
+                copied_oracle_id: Some(printed.clone()),
+            },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        },
+        "100004": TokenIdentity {
+            source: original,
+            origin: None,
+            spec: TokenTemplate::SpellCopy {
+                original,
+                stack_id: StackId(43),
+                original_face_down: false,
+                copied_oracle_id: Some(printed),
+            },
             definition: FixtureCatalog::Base.get().definitions[0].clone(),
         }
     });
@@ -3492,6 +3852,51 @@ fn pending_batch_shape() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
+/// CR 103.6: the opening-actions setup queue, and a trace of one seat's
+/// opening action and its finish.
+fn opening_action_shapes() -> Vec<String> {
+    let game = representatives().remove(0);
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let setup = &mut sample["state"]["match_state"]["setup"];
+    assert!(setup.is_object(), "match snapshot has no setup");
+    setup["phase"] = serde_json::json!({"phase": "opening_actions", "players": [2, 3, 0, 1]});
+    let queued = serde_json::to_string(&sample).unwrap();
+    let game = mid_resolution();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let player = PlayerId(2);
+    let setup = |action, outcome| {
+        (
+            ProposedEvent::Setup { action },
+            EventFacts {
+                setup: Some(outcome),
+                ..Default::default()
+            },
+        )
+    };
+    let receipts = vec![
+        setup(
+            SetupAction::OpeningAction {
+                player,
+                object: Some(Driver::object(&game, 0)),
+            },
+            SetupOutcome::Moved {
+                player,
+                moves: vec![],
+                bottom: vec![],
+            },
+        ),
+        setup(
+            SetupAction::OpeningAction {
+                player,
+                object: None,
+            },
+            SetupOutcome::OpeningActionsDone { player },
+        ),
+    ];
+    sample["trace"]["records"] = serde_json::json!([batch_shape(&game, receipts)]);
+    vec![queued, serde_json::to_string(&sample).unwrap()]
+}
+
 /// Exercise receipt shapes independently of a legal replay.
 fn batch_shape(game: &Game, receipts: Vec<(ProposedEvent, EventFacts)>) -> TraceRecord {
     let before = game.trace().batches().next().unwrap().before.clone();
@@ -3621,6 +4026,14 @@ fn damage_settlement_shape(redirected: bool) -> String {
                 },
                 cancelled: vec![DamageId(1)],
                 life_gains: vec![],
+                placements: if redirected {
+                    vec![DamagePlacement {
+                        hits: vec![damage],
+                        placer: PlayerId(0),
+                    }]
+                } else {
+                    vec![]
+                },
             }),
             ..Default::default()
         },
@@ -4137,7 +4550,13 @@ fn source_grouped_damage_shape() -> Game {
         matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
     );
     let sample: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let amount = &sample["state"]["pending_triggers"][0]["order_reads"]["amount"];
+    let trigger = &sample["state"]["pending_triggers"][0];
+    let facts = &trigger["binding"]["objects"]["dealt_damage"]["facts"];
+    assert_eq!(facts["object"], serde_json::to_value(source).unwrap());
+    for member in trigger["witness"]["members"].as_array().unwrap() {
+        assert_eq!(&member["witness"]["match_source"], facts);
+    }
+    let amount = &trigger["order_reads"]["amount"];
     assert_eq!(amount["value"], "2");
     assert_eq!(amount["objects"].as_array().unwrap().len(), 1);
     g

@@ -33,6 +33,9 @@ mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
+mod opening_hand;
+#[cfg(test)]
+mod opening_hand_tests;
 mod printed;
 mod printed_keywords;
 pub(crate) mod probe;
@@ -348,7 +351,9 @@ fn quoted_trigger(
         index: site.block,
         typed: site.typed,
         context: Context::Triggered,
+        optional_placement: None,
         vars: site.vars,
+        trigger: None,
     };
     control::apply(
         &peeled,
@@ -1569,6 +1574,9 @@ fn compose_face(
                         }
                         definition.characteristics.all_creature_types = true;
                         return Ok(());
+                    } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
+                        definition.opening_hand_action =
+                            Some(opening_hand::begin(action, &definition)?);
                     } else {
                         let site = QuotedSite {
                             card: &card,
@@ -1580,7 +1588,13 @@ fn compose_face(
                             vars: &vars,
                         };
                         let quoted = |ability: &ast::Ability| quoted_ability(ability, &site);
-                        let abilities = lower_static(effect, &StaticSite { quoted: &quoted })?;
+                        let abilities = lower_static(
+                            effect,
+                            &StaticSite {
+                                quoted: &quoted,
+                                block: label,
+                            },
+                        )?;
                         labels.statics.extend(abilities.iter().map(|_| label));
                         definition.static_abilities.extend(abilities);
                     }
@@ -1598,12 +1612,23 @@ fn compose_face(
                     ])?;
                     ability_word(word, &result.lines[block].text)?;
                     slots.clear();
+                    let optional_placement = definition.spell.as_ref().and_then(|program| {
+                        let [cost] = program.optional_additional_costs.as_slice() else {
+                            return None;
+                        };
+                        cost.terms
+                            .iter()
+                            .any(|term| term.chosen_counter_placement().is_some())
+                            .then(|| cost.identity.clone())
+                    });
                     let site = control::Site {
                         resolution,
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Spell,
+                        optional_placement: optional_placement.as_deref(),
                         vars: &vars,
+                        trigger: None,
                     };
                     if modal::declared(effects) {
                         if definition.modal_spell.is_some() {
@@ -1724,7 +1749,9 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Activated,
+                        optional_placement: None,
                         vars: &vars,
+                        trigger: None,
                     };
                     control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
                         Ok(lower(prefix)?.instructions)
@@ -1808,7 +1835,9 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Activated,
+                            optional_placement: None,
                             vars: &vars,
+                            trigger: None,
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             effects,
@@ -1945,7 +1974,9 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Activated,
+                            optional_placement: None,
                             vars: &vars,
+                            trigger: None,
                         };
                         control::apply(
                             &peeled,
@@ -1978,7 +2009,6 @@ fn compose_face(
                     } = &**ability;
                     ability_word(word, &result.lines[block].text)?;
                     for (field, present) in [
-                        ("optional", optional.is_some()),
                         ("cost-modifications", cost_modifications.is_some()),
                         ("variable-constraints", variable_constraints.is_some()),
                     ] {
@@ -1993,7 +2023,11 @@ fn compose_face(
                         .spell
                         .as_mut()
                         .ok_or_else(|| unsupported("additional-cost", "source"))?;
-                    costs::spell_additional(costs, &result.lines[block].text, spell)?;
+                    if optional.is_some() {
+                        costs::optional_additional(costs, &result.lines[block].text, block, spell)?;
+                    } else {
+                        costs::spell_additional(costs, &result.lines[block].text, spell)?;
+                    }
                 }
                 ast::Ability::Chapter(ability) => {
                     let ast::AbilityChapter {
@@ -2006,7 +2040,9 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
+                        optional_placement: None,
                         vars: &vars,
+                        trigger: None,
                     };
                     let abilities = sagas::chapters(
                         &card,
@@ -2053,7 +2089,9 @@ fn compose_face(
                             index: block,
                             typed: &typed_blocks[block],
                             context: Context::Triggered,
+                            optional_placement: None,
                             vars: &vars,
+                            trigger: None,
                         };
                         let (mut ability, modal) = modal::lower_ability(
                             effects,
@@ -2090,7 +2128,9 @@ fn compose_face(
                         index: block,
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
+                        optional_placement: None,
                         vars: &vars,
+                        trigger: None,
                     };
                     // Read the original payment and body before peeling control.
                     let ability = if exile_pair.is_some_and(|(_, leave)| leave == block) {
@@ -2122,6 +2162,15 @@ fn compose_face(
                             )
                         };
                         let mut ability = lower(&peeled.sentences)?;
+                        // CR 603.2, 608.2c: a resolving "if" may read the
+                        // source this lowered event proves.
+                        let site = control::Site {
+                            trigger: Some(control::Trigger {
+                                roles: crate::operands::EventRoles::of(ability.condition.pattern()),
+                                zone: ability.functioning_zone,
+                            }),
+                            ..site
+                        };
                         control::apply(
                             &peeled,
                             &site,
@@ -2245,6 +2294,7 @@ fn compose_face(
     let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
     keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
+    opening_hand::entry_admitted(&definition)?;
     Ok(assemble::finish(definition, labels))
 }
 

@@ -556,6 +556,8 @@ pub(crate) struct Scope {
     pub(crate) floor: Floor,
     /// CR 603.7c: the enclosing instruction whose result this ability captured.
     pub(crate) captured_result: Option<u32>,
+    /// CR 603.7c: the enclosing event role captured by this delayed ability.
+    pub(crate) captured_event_object: Option<kir::EventObjectRole>,
 }
 
 /// CR 603.2: the roles a trigger's lowered event pattern supplies to its
@@ -568,6 +570,7 @@ pub(crate) struct Scope {
 pub(crate) struct EventRoles {
     players: u16,
     objects: u16,
+    battlefield_objects: u16,
     source_objects: u16,
     amount: Option<kir::EventAmountRole>,
 }
@@ -579,9 +582,13 @@ impl EventRoles {
             .filter(|&role| pattern.supplies_player(role))
             .fold(0, |bits, role| bits | (1 << role as u16));
         let mut objects = 0;
+        let mut battlefield_objects = 0;
         let mut source_objects = 0;
         for role in kir::EventObjectRole::ALL {
             let bit = 1 << role as u16;
+            if pattern.supplies_battlefield_object(role) {
+                battlefield_objects |= bit;
+            }
             if pattern.supplies_object(role) {
                 objects |= bit;
                 if pattern
@@ -595,6 +602,7 @@ impl EventRoles {
         Self {
             players,
             objects,
+            battlefield_objects,
             source_objects,
             amount: pattern
                 .supplies_amount(kir::EventAmountRole::Occurrence)
@@ -608,6 +616,10 @@ impl EventRoles {
 
     pub(crate) fn supplies_object(self, role: kir::EventObjectRole) -> bool {
         self.objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
+        self.battlefield_objects & (1 << role as u16) != 0
     }
 
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
@@ -1440,7 +1452,8 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
 }
 
 /// CR 601.2i: the cast pattern supplies the stack zone. Its spell filter
-/// reads only frozen characteristics and fixed stack mana value comparisons.
+/// reads only frozen characteristics and fixed stack mana value comparisons;
+/// "multicolored" is two or more of those frozen colours (CR 105.2b).
 pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     lower_printed_filter(filter, Some(0))
 }
@@ -1471,6 +1484,7 @@ fn lower_printed_filter(
                         | "supertypes"
                         | "colors"
                         | "colorless"
+                        | "multicolored"
                         | "properties"
                         | "all_of"
                         | "any_of"
@@ -2034,10 +2048,19 @@ pub(crate) fn lower_creature_token(
             return Err(unsupported("effects.token.keywords", "repeated changeling"));
         }
     };
+    // CR 702.16a: a token's fixed-colour protection lowers through the
+    // printed creature's mapping (each colour an independent ability).
     let keywords = keywords
         .iter()
         .filter(|k| !changeling(k))
         .map(|k| {
+            if k.keyword == "protection" && crate::compose::keywords::parameters(k) == ["from"] {
+                return crate::compose::keywords::fixed_color_protection(
+                    CardKind::Creature,
+                    k.from.as_deref().unwrap_or_default(),
+                    None,
+                );
+            }
             if !crate::compose::keywords::bare(k) {
                 return Err(unsupported(
                     "effects.token.keywords",
@@ -2047,9 +2070,11 @@ pub(crate) fn lower_creature_token(
             KeywordAbility::deserialize(
                 serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&k.keyword),
             )
+            .map(|k| vec![k])
             .map_err(|_| unsupported("effects.token.keywords", "unsupported keyword"))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?
+        .concat();
     let token = CreatureToken {
         additional_types,
         colors,

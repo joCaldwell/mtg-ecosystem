@@ -338,9 +338,13 @@ fn facts(
                 controller, spec, ..
             } => {
                 players.insert(*controller);
-                // CR 608.2m, 707.2: a copy reads the original's incarnation.
+                // CR 608.2m, 707.2: a copy reads a present original's
+                // incarnation. A departed source is read from its kept facts
+                // (CR 608.2h) and is no longer an object this event affects.
                 // A recipe belongs to the invocation even after its source leaves.
-                if let TokenCreationSpec::Copy { original } = spec {
+                if let TokenCreationSpec::Copy { original } = spec
+                    && txn.is_battlefield_object(*original)
+                {
                     objects.insert(*original);
                 }
             }
@@ -425,7 +429,20 @@ fn facts(
                         libraries.insert(*player);
                         objects.extend(bottom);
                     }
-                    SetupAction::Declare { .. } | SetupAction::Finish => {}
+                    SetupAction::OpeningAction { object, .. } => {
+                        objects.extend(object);
+                    }
+                    // CR 103.6a, 302.6: finishing readies the starting
+                    // player's permanents.
+                    SetupAction::Finish => objects.extend(
+                        txn.state
+                            .rules
+                            .objects
+                            .values()
+                            .filter(|o| o.zone == Zone::Battlefield)
+                            .map(|o| o.id),
+                    ),
+                    SetupAction::Declare { .. } => {}
                 }
             }
             ProposedEvent::CreateEffect { effect } => {
@@ -460,9 +477,7 @@ fn facts(
                 if let ProposedEvent::Damage { group } = event {
                     for d in &group.entries {
                         let appearance = txn.damage_source_appearance(d)?;
-                        if appearance.keywords.contains(&KeywordAbility::Lifelink)
-                            && txn.is_live(appearance.controller)
-                        {
+                        if txn.is_live(appearance.controller) {
                             players.insert(appearance.controller);
                         }
                         // Consumed damage-time properties remain distinct
@@ -590,6 +605,14 @@ fn facts(
             | ProposedEvent::Tap { object }
             | ProposedEvent::Move { object, .. } => {
                 objects.insert(*object);
+            }
+            // CR 702.26g: the attachments the closure adds change too.
+            ProposedEvent::PhaseOut { objects: selected } => {
+                objects.extend(
+                    txn.phase_out_members(selected)?
+                        .into_iter()
+                        .map(|(id, _)| id),
+                );
             }
             ProposedEvent::LeaveGame {
                 object,
@@ -892,8 +915,9 @@ fn commit_batch_inner(
     }) {
         // CR 111.1, 707.2: a copy is created only by a resolving
         // instruction whose node holds a `Copy` recipe with this event's
-        // count and entry, for its controller.
-        let [
+        // count and entry, for its controller. CR 119.4, 614.12a: only the
+        // life its controller pays as it enters precedes it.
+        let Some((
             ProposedEvent::CreateTokens {
                 controller,
                 source,
@@ -901,10 +925,16 @@ fn commit_batch_inner(
                 spec: TokenCreationSpec::Copy { .. },
                 tapped,
             },
-        ] = events.as_slice()
+            payments,
+        )) = events.split_last()
         else {
             return Err("copy creation is one creation event".into());
         };
+        if !payments.iter().all(
+            |event| matches!(event, ProposedEvent::LoseLife { player, .. } if player == controller),
+        ) {
+            return Err("copy creation is one creation event".into());
+        }
         let frame = txn.kernel_root()?;
         let entry = txn.entry(frame.stack_id)?;
         let (node, block) = txn.resolving_node(frame)?;
@@ -1000,7 +1030,11 @@ fn commit_batch_inner(
     } else {
         None
     };
-    if payment.iter().flatten().any(|term| term.pays_counters()) {
+    if payment
+        .iter()
+        .flatten()
+        .any(|term| term.pays_source_counters())
+    {
         let (BatchCause::AbilityActivation { source, .. }
         | BatchCause::ManaActivation { source, .. }) = cause
         else {
@@ -1318,6 +1352,13 @@ fn apply_leaf(
 ) -> Result<(), String> {
     // A procedure outside a batch (setup) records no lineage.
     txn.quantity_log.clear();
+    // CR 702.26: only a resolving instruction (or a test board) phases
+    // permanents out.
+    if matches!(proposed, ProposedEvent::PhaseOut { .. })
+        && !matches!(cause, BatchCause::Instruction { .. } | BatchCause::Fixture)
+    {
+        return Err("phase-out requires an instruction batch".into());
+    }
     let producer = if let ProposedEvent::AddMana {
         player,
         source,
@@ -1451,22 +1492,25 @@ fn apply_leaf(
             ActivatedAbilityIdentity::Granted { .. } => false,
         };
     }
-    let mut quantities = std::mem::take(&mut txn.quantity_log);
+    let quantities = std::mem::take(&mut txn.quantity_log);
     let id = OccurrenceId {
         batch,
         path: path.to_vec(),
     };
-    let counter_changes =
-        txn.committed_counter_changes(prior, &id, cause, proposed, &actual, &quantities)?;
-    quantities.retain(|row| !row.applied.is_empty());
-    out.push(OccurrenceResult {
+    let mut occurrence = OccurrenceResult {
         id,
         before,
         proposed: proposed.clone(),
         actual,
-        counter_changes,
+        counter_changes: vec![],
         quantities,
-    });
+    };
+    occurrence.counter_changes = txn.committed_counter_changes(prior, cause, &occurrence)?;
+    let damage = occurrence.actual.damage.is_some();
+    occurrence
+        .quantities
+        .retain(|row| !row.applied.is_empty() || (damage && row.counter.is_some()));
+    out.push(occurrence);
     Ok(())
 }
 

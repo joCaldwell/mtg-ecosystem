@@ -2,8 +2,8 @@
 //! The projection has no authoritative object IDs or unpublished card facts.
 use super::*;
 use crate::engine::history_query::{
-    CompletedSpell, HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId, HistoryLedger,
-    HistoryRecord,
+    CompletedSpell, CompletionCosts, HistoryAppearance, HistoryCastFacts, HistoryFact, HistoryId,
+    HistoryLedger, HistoryRecord,
 };
 use mtg_contracts::kir::HistoryCombatRole;
 use mtg_contracts::mana_spend::RestrictedMana;
@@ -37,6 +37,14 @@ struct ProjectedAppearance {
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
+}
+
+/// CR 107.3m, 601.2b, 707.10: the public choices of the completing spell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectedCompletion {
+    x: Quantity,
+    costs: CompletionCosts,
 }
 
 impl ProjectedAppearance {
@@ -92,10 +100,8 @@ enum ProjectedHistoryFact {
         from: Option<Zone>,
         to: Option<Zone>,
         appearance: Box<ProjectedAppearance>,
-        /// CR 107.3m, 601.2b: the public X of the spell whose resolution
-        /// made this entry.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        completing_x: Option<Quantity>,
+        completion: Option<ProjectedCompletion>,
     },
     Declared {
         role: HistoryCombatRole,
@@ -163,7 +169,7 @@ impl SampledWorldProjection {
                     from,
                     to,
                     appearance,
-                    completing_x,
+                    completion,
                 } => HistoryFact::Moved {
                     from: *from,
                     to: *to,
@@ -171,14 +177,14 @@ impl SampledWorldProjection {
                     // Capture has no pending invocation and the departed
                     // spell incarnation has no sampled live identity.
                     completed_cast: None,
-                    // The sample's own stack ID names the completed spell;
-                    // its X is public (CR 107.3m, 601.2b).
-                    completing_spell: completing_x.as_ref().map(|x| {
+                    // The sample assigns this public receipt its own stack ID.
+                    completing_spell: completion.as_ref().map(|receipt| {
                         let stack_id = StackId(next_stack_id);
                         next_stack_id += 1;
                         CompletedSpell {
                             stack_id,
-                            x: x.clone(),
+                            x: receipt.x.clone(),
+                            costs: receipt.costs.clone(),
                         }
                     }),
                     exiling_instruction: None,
@@ -488,8 +494,12 @@ fn project_sampled_world(
                 ProjectedHistoryFact::Discarded { cycled: *cycled }
             }
             HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
-            // Sampled worlds have no live triggers to restore from these receipts.
-            HistoryFact::CountersPlaced { .. } | HistoryFact::TargetUpdate { .. } => continue,
+            // Sampled worlds restore no live trigger from these receipts, and
+            // a condition reading a counter placement or a sacrifice never
+            // earns Search (`HistoryEvent::sampled`).
+            HistoryFact::CountersPlaced { .. }
+            | HistoryFact::Sacrificed { .. }
+            | HistoryFact::TargetUpdate { .. } => continue,
             HistoryFact::Activated { from } => ProjectedHistoryFact::Activated { from: *from },
             HistoryFact::Moved {
                 from,
@@ -501,7 +511,10 @@ fn project_sampled_world(
                 from: *from,
                 to: *to,
                 appearance: project(appearance, "move")?,
-                completing_x: completing_spell.as_ref().map(|spell| spell.x.clone()),
+                completion: completing_spell.as_ref().map(|spell| ProjectedCompletion {
+                    x: spell.x.clone(),
+                    costs: spell.costs.clone(),
+                }),
             },
             HistoryFact::Declared {
                 role,
@@ -612,5 +625,64 @@ mod tests {
         );
         shift(&mut game, 6);
         assert_eq!(projection(&game), first);
+    }
+
+    /// CR 603.4: a sampled world keeps no counter placement; a condition
+    /// reading one never earns Search.
+    #[test]
+    fn counter_placements_stay_out_of_the_sampled_history() {
+        use crate::engine::actuals::{
+            CounterChange, CounterHolder, CounterPlacementRoute, EventId,
+        };
+        let mut game = Game::new(
+            Board::new(FixtureCatalog::Match.get().clone(), "projection-counters")
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .empty_libraries()
+                .prepare(),
+        );
+        let history = |game: &Game| {
+            let QueryResult::Complete(QueryValue::Observation(observation)) =
+                game.observe(PlayerId(0), Budget::unlimited())
+            else {
+                panic!("projection observation");
+            };
+            game.project_sampled_world(&observation).unwrap().history
+        };
+        let before = history(&game);
+        let bears = game.object_id(CardId(0)).unwrap();
+        game.rules_mut().history.push(HistoryRecord {
+            id: HistoryId::Actual(EventId {
+                occurrence: OccurrenceId {
+                    batch: 1,
+                    path: vec![],
+                },
+                member: 0,
+            }),
+            turn: 1,
+            combat: None,
+            player: PlayerId(0),
+            fact: HistoryFact::CountersPlaced {
+                change: Box::new(CounterChange {
+                    holder: CounterHolder::Permanent {
+                        object: bears,
+                        controller: PlayerId(0),
+                    },
+                    counter: mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+                    previous: 0.into(),
+                    current: 1.into(),
+                    placed_by: vec![PlayerId(0)],
+                    timestamp: None,
+                    with_entry: None,
+                }),
+                holder: None,
+                route: CounterPlacementRoute::Instruction,
+            },
+        });
+        assert_eq!(history(&game), before);
+        let placed = mtg_contracts::kir::HistoryEvent::CountersPlaced {
+            holder: mtg_contracts::kir::Pred::default(),
+        };
+        assert!(!placed.sampled());
     }
 }

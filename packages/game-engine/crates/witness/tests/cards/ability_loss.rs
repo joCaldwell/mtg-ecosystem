@@ -53,6 +53,11 @@ const MIGHTSTONES_ANIMATION: &str = record!("de68a69a-0c4e-43b9-821d-2fe2269b5e4
 const LIVING_LANDS: &str = record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 const YAVIMAYA: &str = record!("8dd5f5af-d2d8-4356-8617-8381081b930c");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
+const PRISMATIC_OMEN: &str = record!("d90882ae-6572-4214-8d9c-0bdfb75f9be2");
+const DRYAD_OF_THE_ILYSIAN_GROVE: &str = record!("bdbde5d0-f5e4-44da-b27c-b4ad6f374cc9");
+const NYLEAS_PRESENCE: &str = record!("93fe5eed-520f-467a-8e27-6f40eaa727e8");
+const LEYLINE_OF_THE_GUILDPACT: &str = record!("6b2e6a51-b9e6-4848-b7d7-98f02f2b897f");
+const ROGUES_PASSAGE: &str = record!("f29dc596-2121-4421-8463-15f6c2e8b9b3");
 
 const ALL: &[&str] = &[
     KENRITHS_TRANSFORMATION,
@@ -89,6 +94,10 @@ const ALL: &[&str] = &[
     LIVING_LANDS,
     YAVIMAYA,
     TURN_TO_FROG,
+    PRISMATIC_OMEN,
+    DRYAD_OF_THE_ILYSIAN_GROVE,
+    NYLEAS_PRESENCE,
+    ROGUES_PASSAGE,
 ];
 
 fn lowered(raw: &str) -> Definition {
@@ -1708,4 +1717,176 @@ fn cor10_a_pt_static_on_a_noncreature_applies_to_nothing() {
     assert_eq!(c.kind, CardKind::Land);
     assert!(c.subtypes.is_empty() && c.power.is_none() && c.toughness.is_none());
     checked(&g);
+}
+
+/// Tap land `id` for `color` at priority, answering its colour choice.
+fn float(g: &mut Game, id: u32, color: Color) {
+    let object = object(g, id);
+    Driver::action(g, Action::ActivateMana { object });
+    let d = Driver::request(g, u64::MAX);
+    assert_eq!(
+        d.reason,
+        Reason::ManaColor {
+            source: Some(object)
+        }
+    );
+    let answer = d.pick_one(&Candidate::Color { color }).unwrap();
+    g.respond(d.player, d.id, answer).unwrap();
+}
+
+const BASIC_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+const FIVE: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
+
+/// CR 205.1b, 305.6-7: Prismatic Omen makes each land its controller
+/// controls every basic land type in addition to its other types: a
+/// nonbasic land keeps its printed {C} ability and taps for each colour,
+/// and that mana pays a spell. An opponent's land is unchanged. A land
+/// that enters later has the types at once (CR 613.7, 611.3a), and all
+/// lose them when the Omen leaves.
+#[test]
+fn prismatic_omen_makes_your_lands_every_basic_land_type() {
+    let mut g = game(&[
+        ("Rogue's Passage", 0, B),
+        ("Forest", 1, B),
+        ("Prismatic Omen", 0, H),
+        ("Command Tower", 0, H),
+        ("Regress", 0, H),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+    ]);
+    let (passage, theirs) = (object(&g, 0), object(&g, 1));
+    assert_eq!(g.mana_abilities(passage).unwrap(), vec![Color::C]);
+    cast_on(&mut g, 2, &[], &[5, 6]);
+    let omen = object(&g, 2);
+    let with_own = [&FIVE[..], &[Color::C]].concat();
+    let c = g.characteristics(passage).unwrap();
+    assert_eq!(c.subtypes, BASIC_TYPES);
+    assert!(!c.has_type(CardKind::Creature));
+    assert_eq!(g.mana_abilities(passage).unwrap(), with_own);
+    assert_eq!(g.characteristics(theirs).unwrap().subtypes, ["Forest"]);
+    assert_eq!(g.mana_abilities(theirs).unwrap(), vec![Color::G]);
+    let tower = object(&g, 3);
+    Driver::action(&mut g, Action::PlayLand { object: tower });
+    settle(&mut g, &[]);
+    let tower = g.object_id(CardId(3)).unwrap();
+    assert_eq!(g.characteristics(tower).unwrap().subtypes, BASIC_TYPES);
+    // The Forests pay {U} only through the added Island type.
+    for (land, color) in [(7, Color::U), (8, Color::G), (9, Color::G)] {
+        float(&mut g, land, color);
+    }
+    cast_on(&mut g, 4, &[omen], &[]);
+    assert_eq!(
+        g.zone(object(&g, 2)),
+        Some(Zone::Hand { owner: PlayerId(0) })
+    );
+    for land in [passage, tower] {
+        assert!(g.characteristics(land).unwrap().subtypes.is_empty());
+    }
+    assert_eq!(g.mana_abilities(passage).unwrap(), vec![Color::C]);
+    assert_eq!(
+        g.characteristics(object(&g, 5)).unwrap().subtypes,
+        ["Forest"]
+    );
+    checked(&g);
+}
+
+/// CR 613.7, 613.8a: neither Blood Moon nor Prismatic Omen changes what
+/// the other applies to or does, so the later one decides a nonbasic
+/// land's types. Omen later: the land is a Mountain and every basic land
+/// type, with only their mana abilities (CR 305.7: Blood Moon removed its
+/// printed {C}). Blood Moon later: it is a Mountain only. A basic land is
+/// every basic land type either way.
+#[test]
+fn blood_moon_and_prismatic_omen_follow_timestamps() {
+    for (first, second) in [
+        ("Blood Moon", "Prismatic Omen"),
+        ("Prismatic Omen", "Blood Moon"),
+    ] {
+        let g = game(&[
+            ("Rogue's Passage", 0, B),
+            ("Forest", 0, B),
+            (first, 0, B),
+            (second, 0, B),
+        ]);
+        let (passage, forest) = (object(&g, 0), object(&g, 1));
+        let subtypes = |land| g.characteristics(land).unwrap().subtypes;
+        let mana = |land| g.mana_abilities(land).unwrap();
+        use Color::{B as Bk, G as Gr, R, U, W};
+        if second == "Prismatic Omen" {
+            assert_eq!(
+                subtypes(passage),
+                ["Mountain", "Plains", "Island", "Swamp", "Forest"]
+            );
+            assert_eq!(mana(passage), [R, W, U, Bk, Gr]);
+        } else {
+            assert_eq!(subtypes(passage), ["Mountain"]);
+            assert_eq!(mana(passage), [R]);
+        }
+        assert_eq!(
+            subtypes(forest),
+            ["Forest", "Plains", "Island", "Swamp", "Mountain"],
+            "{first} then {second}"
+        );
+        assert_eq!(mana(forest), [Gr, W, U, Bk, R]);
+        checked(&g);
+    }
+}
+
+/// CR 303.4, 305.6: Nylea's Presence makes only the land it enchants,
+/// here an opponent's, every basic land type; it keeps its printed {C}.
+#[test]
+fn nyleas_presence_makes_the_enchanted_land_every_basic_land_type() {
+    let mut g = game(&[
+        ("Rogue's Passage", 1, B),
+        ("Nylea's Presence", 0, H),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+    ]);
+    let (theirs, forest) = (object(&g, 0), object(&g, 2));
+    cast_on(&mut g, 1, &[theirs], &[2, 3]);
+    let c = g.characteristics(theirs).unwrap();
+    assert_eq!(c.subtypes, BASIC_TYPES);
+    assert_eq!(
+        g.mana_abilities(theirs).unwrap(),
+        [&FIVE[..], &[Color::C]].concat()
+    );
+    assert_eq!(g.characteristics(forest).unwrap().subtypes, ["Forest"]);
+    assert_eq!(g.mana_abilities(forest).unwrap(), vec![Color::G]);
+}
+
+/// CR 305.6: "every basic land type in addition to its other types" lowers
+/// as the five basic land types, for lands you control and for an
+/// enchanted land (the compiler's own test refuses every other form).
+/// Their continuous static keeps them out of the search tier, as Urborg.
+/// Leyline of the Guildpact lowers whole, with its opening-hand action
+/// (CR 103.6a).
+#[test]
+fn every_basic_land_type_lowers_as_the_five_basic_land_types() {
+    use mtg_contracts::kir::{ExecutionTier, SubtypeFamily, SubtypeOp};
+    let added = [Change::Subtypes {
+        op: SubtypeOp::Add,
+        family: SubtypeFamily::Land,
+        subtypes: BASIC_TYPES.map(String::from).to_vec(),
+    }];
+    for raw in [
+        PRISMATIC_OMEN,
+        DRYAD_OF_THE_ILYSIAN_GROVE,
+        NYLEAS_PRESENCE,
+        LEYLINE_OF_THE_GUILDPACT,
+    ] {
+        let d = lowered(raw);
+        let found = d.static_abilities.iter().any(
+            |a| matches!(&a.effect, StaticEffect::Continuous { changes, .. } if changes == &added),
+        );
+        assert!(found, "{}: {:#?}", d.name, d.static_abilities);
+        let tiers = definition_tiers(&d).unwrap();
+        assert!(!tiers.admits(ExecutionTier::Search), "{}", d.name);
+    }
+    assert_eq!(
+        lowered(LEYLINE_OF_THE_GUILDPACT).opening_hand_action,
+        Some(mtg_contracts::OpeningHandAction::BeginOnBattlefield)
+    );
 }

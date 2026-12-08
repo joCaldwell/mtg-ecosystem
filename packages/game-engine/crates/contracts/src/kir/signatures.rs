@@ -25,6 +25,8 @@ pub enum EvaluatedVerb {
     Move,
     AdditionalLandPlays,
     TapStatus,
+    /// CR 702.26b, d, g, h.
+    PhaseOut,
     Counter,
     Destroy,
     ChangeFace,
@@ -207,9 +209,8 @@ impl OperandSlot {
     }
 }
 
-/// CR 701.26, 608.2b, 608.2h: tap and untap consume the same set of live
-/// permanents. The executor reads either a singleton, simultaneous targets
-/// or a battlefield query, with the same availability rules for both verbs.
+/// CR 603.7c, 701.8: a destruction step can read a checked capture as
+/// well as a singleton, simultaneous targets or a battlefield query.
 const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     field: "what",
     accepts: &[
@@ -218,6 +219,7 @@ const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
         OperandClass::Target,
         OperandClass::EventObject,
         OperandClass::Measure,
+        OperandClass::StepResult,
     ],
     quantity: None,
     absent: Absent::SkipMember,
@@ -527,6 +529,11 @@ const TAP_STATUS: VerbSignature = VerbSignature {
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[],
 };
+/// CR 702.26b, d, g, h: the selected permanents phase out together.
+const PHASE_OUT: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::PhaseOut,
+    ..TAP_STATUS
+};
 const DESTROY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Destroy,
     slots: &[BATTLEFIELD_SUBJECTS],
@@ -684,6 +691,9 @@ pub enum Evaluated<'a> {
         what: &'a SetExpr,
         tap: bool,
     },
+    PhaseOut {
+        what: &'a SetExpr,
+    },
     Destroy {
         what: &'a SetExpr,
         regeneration_forbidden: bool,
@@ -734,6 +744,7 @@ impl<'a> Evaluated<'a> {
             Self::Search { search, .. } => Some(&search.maximum),
             Self::Move { .. }
             | Self::TapStatus { .. }
+            | Self::PhaseOut { .. }
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
@@ -776,10 +787,12 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. } | Self::Destroy { what, .. } => OperandClass::sets(what)
-                .into_iter()
-                .map(|class| (slot(0), class))
-                .collect(),
+            Self::TapStatus { what, .. } | Self::PhaseOut { what } | Self::Destroy { what, .. } => {
+                OperandClass::sets(what)
+                    .into_iter()
+                    .map(|class| (slot(0), class))
+                    .collect()
+            }
             Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
                 vec![(slot(0), OperandClass::set(what))]
             }
@@ -870,6 +883,7 @@ impl Verb {
                     tap: matches!(self, Self::Tap { .. }),
                 },
             )),
+            Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
             Self::Destroy {
                 what,
                 regeneration_forbidden,
@@ -1057,8 +1071,9 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
 }
 
 /// CR 608.2e–f: the straight-line player bodies the executor can perform
-/// one action at a time, across all members. Draws whose quantities are
-/// already settled read them in APNAP order (CR 121.2c).
+/// one action at a time, across all members. A draw's count, settled by
+/// an earlier step or read from the member, is fixed for every member
+/// before the first of them draws in APNAP order (CR 121.2c, 608.2h).
 pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
     let member = |player: &PlayerExpr| matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if *id == var);
     let steps = match body {
@@ -1074,7 +1089,13 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                     token: TokenSpec::Creature { .. } | TokenSpec::Predefined { .. },
                     ..
                 } => member(controller),
-                Verb::Draw { player, amount } => member(player) && settled_player_quantity(amount),
+                // CR 121.2c, 608.2h: each member's count is read before
+                // the first draw; the members then draw in APNAP order.
+                Verb::Draw { player, amount } => {
+                    member(player)
+                        && (settled_player_quantity(amount)
+                            || super::check::member_amount(var, amount))
+                }
                 Verb::Discard { player, amount, .. }
                 | Verb::Sacrifice {
                     player,
@@ -1334,6 +1355,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::PutCounters
                     | V::Move
                     | V::TapStatus
+                    | V::PhaseOut
                     | V::Destroy
                     | V::Shuffle
                     | V::PartitionLibrary,

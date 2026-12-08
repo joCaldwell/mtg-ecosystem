@@ -3,8 +3,14 @@
 // mode, against a fresh copy of the seed database, serving a web build made
 // outside the repository.
 //
-//   node serve.ts [--port 8830] [--seed <CHECKS_ROOT>/seed/seed.db] [--dist <dir>]
+//   node serve.ts [--port 8830] [--seed <seed.db>] [--dist <dir>]
 //   node serve.ts --build-only [--build-dir <dir>]     prints the dist path
+//
+// --port 0 takes a free port from the operating system; the ready line names
+// the origin. --seed defaults to this checkout's seed (lib/paths.mjs).
+//
+// A seed at another schema than this checkout's is refused before anything
+// starts; rebuild the seeds with seed.ts.
 //
 // Sessions are mocked the way test/sharing-http.test.ts and
 // test/permissions.test.ts do it, through createApp's resolveUiActor seam: the
@@ -15,12 +21,14 @@
 // Rate limits are raised in-process: a check makes hundreds of requests a
 // minute as one user, which a real person never does.
 
-import { CHECKS_ROOT } from "./lib/paths.mjs";
-import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { CHECKS_ROOT, seedPaths } from "./lib/paths.mjs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { createServer, type AddressInfo } from "node:net";
+import { DatabaseSync } from "node:sqlite";
 import { FROZEN_NOW, installClock, installRandom, installSqliteClock } from "./lib/determinism.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -56,19 +64,25 @@ if (flag("build-only")) {
   process.exit(0);
 }
 
-const PORT = Number(arg("port", "8830"));
+// The port is bound here, before the origin, auth and work folder are made from
+// it, and the app later listens on this same socket: nothing else can take the
+// port in between.
+const reserved = createServer();
+await new Promise<void>((done, fail) => {
+  reserved.once("error", fail);
+  reserved.listen(Number(arg("port", "8830")), "127.0.0.1", done);
+});
+const PORT = (reserved.address() as AddressInfo).port;
 const DEFAULT_USER = arg("default-user");
 if (DEFAULT_USER !== undefined && !/^[1-9]\d*$/.test(DEFAULT_USER)) throw new Error("Invalid fixture default user");
-const SEED = resolve(arg("seed", join(CHECKS_ROOT, "seed", "seed.db"))!);
-if (!existsSync(SEED)) throw new Error(`No seed database at ${SEED}; run node seed.ts first`);
+const SEED = resolve(arg("seed") ?? seedPaths().default);
+const REBUILD = "sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts";
+if (!existsSync(SEED)) throw new Error(`No seed database at ${SEED}; build the seeds: ${REBUILD}`);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const work = join(CHECKS_ROOT, "serve", String(PORT));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(join(work, "data"), { recursive: true });
-const dist = arg("dist") ? resolve(arg("dist")!) : buildWeb(join(work, "build"));
 const runtimeDb = join(work, "runtime.db");
-copyFileSync(SEED, runtimeDb);
-
 const env = {
   DECKBUILDER_MODE: "hosted",
   DECKBUILDER_PUBLIC_ORIGIN: ORIGIN,
@@ -86,6 +100,23 @@ Object.assign(process.env, env);
 delete process.env.DECKBUILDER_CLAIM_CODE;
 delete process.env.DECKBUILDER_INVITES_REQUIRED;
 delete process.env.DECKBUILDER_TRUST_PROXY;
+
+// src/db.ts reads DECKBUILDER_DATA at import, so it is imported only now.
+const { SCHEMA_VERSION } = await import("../src/db.ts");
+// openDb upgrades a seed at schema 21 in place without a word (src/db.ts
+// assertOurs), so the seed's own version is checked here instead.
+{
+  const seed = new DatabaseSync(SEED, { readOnly: true });
+  let found: string | null = null;
+  try {
+    found = (seed.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | undefined)?.value ?? null;
+  } catch { /* no meta table */ } finally { seed.close(); }
+  if (found !== String(SCHEMA_VERSION))
+    throw new Error(`${SEED} is at schema ${found ?? "unknown"}, not ${SCHEMA_VERSION}; rebuild the seeds: ${REBUILD}`);
+}
+
+const dist = arg("dist") ? resolve(arg("dist")!) : buildWeb(join(work, "build"));
+copyFileSync(SEED, runtimeDb);
 
 installClock(); // frozen at FROZEN_NOW: writes made during capture read "just now"
 installRandom(0x5e7e);
@@ -120,7 +151,22 @@ const app = createApp(db, {
     return id ? { user_id: id, via: "ui", label: "ui" } : null;
   },
 });
-await new Promise<void>(r => app.server.listen(PORT, "127.0.0.1", r));
+await new Promise<void>(r => app.server.listen(reserved, r));
+// Work folders of servers that have stopped, removed before the ready line so
+// a check never waits on the deletion. A folder is removed only while
+// this process holds its port, so no server can be using it or start on it
+// meanwhile; a port still held is skipped.
+for (const name of readdirSync(dirname(work))) {
+  if (!/^\d+$/.test(name) || name === String(PORT)) continue;
+  const probe = createServer();
+  const held = await new Promise<boolean>(done => {
+    probe.once("error", () => done(false));
+    probe.listen(Number(name), "127.0.0.1", () => done(true));
+  });
+  if (!held) continue;
+  rmSync(join(dirname(work), name), { recursive: true, force: true });
+  await new Promise(done => probe.close(done));
+}
 process.stderr.write(`CHECKS READY ${ORIGIN} dist=${dist} now=${FROZEN_NOW}\n`);
 
 let closing = false;

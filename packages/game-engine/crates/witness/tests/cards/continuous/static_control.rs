@@ -309,16 +309,14 @@ fn phased_out_control_auras_grant_nothing() {
     ];
     let mut g = game(&cards, &[(0, 1)]);
     let aura = object(&g, 0);
-    g.phase_out_permanents(phasing::PhaseSelection::Target(aura))
-        .unwrap();
+    g.phase_out_permanents(&[aura]).unwrap();
     g.reconcile_controllers().unwrap();
     assert_eq!(controller(&g, 1), PlayerId(1));
     valid(&g);
 
     let mut g = game(&cards, &[(0, 1)]);
     let bears = object(&g, 1);
-    g.phase_out_permanents(phasing::PhaseSelection::Target(bears))
-        .unwrap();
+    g.phase_out_permanents(&[bears]).unwrap();
     g.reconcile_controllers().unwrap();
     assert!(!on_battlefield(&g, 0) && !on_battlefield(&g, 1));
     // Seat 0's untap step, after seat 3's turn.

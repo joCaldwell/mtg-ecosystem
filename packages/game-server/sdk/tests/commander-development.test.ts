@@ -58,6 +58,8 @@ test('uses supplied combat slots and ordered opening cards',()=>{
  o.view.objects[0].attack_ready=false;assert.deepEqual(choose(o),{answer:'pick',picks:[[]]});
  assert.deepEqual(choose(observation(decision({reason:'bottom_opening'},[{candidate:'object',object:'a'}],{shape:'order',items:[0],min:1,max:1}))),{answer:'order',order:[0]});
  assert.deepEqual(choose(observation(pick({reason:'opening_hand',mulligans_taken:0,bottom_if_mulligan:0},[{candidate:'flag',flag:'keep'}],[slot([0])]))),expectedPick(0));
+ assert.deepEqual(choose(observation(pick({reason:'opening_hand_action'},[],[slot([],0,0)]))),{answer:'pick',picks:[[]]});
+ assert.deepEqual(choose(observation(pick({reason:'opening_hand_action'},[{candidate:'object',object:'a'}],[slot([0],0,1)]))),{answer:'pick',picks:[[]]});
  const bad=manifest();bad.decks[2].commander='different';assert.throws(()=>choose(observation(),bad),/commander_policy_unsupported/);
 });
 test('callback retains private bindings and sends the six indexed decisions once through GameClient',async()=>{

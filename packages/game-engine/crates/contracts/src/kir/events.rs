@@ -84,13 +84,15 @@ pub enum EventPattern {
         threshold: u32,
         increasing: bool,
     },
-    /// CR 122.6, 603.2c: each permanent receiving a positive amount of
-    /// this kind supplies one occurrence, including placement on entry.
+    /// CR 122.6, 603.2c: placement on a permanent, including on entry.
+    /// A placement supplies one occurrence, or one per counter placed.
     CountersPlaced {
         object: Pred,
         counter: CounterKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placer: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        per_counter: bool,
     },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
@@ -260,6 +262,19 @@ impl EventPattern {
         })
     }
 
+    /// CR 603.10a: a leaves-the-battlefield or sacrifice event, which the
+    /// game checks in the state immediately before it. A "one or more" group
+    /// looks back when its members do.
+    pub fn looks_back(&self) -> bool {
+        self.alternatives().any(|event| match event {
+            Self::Grouped { pattern, .. } => pattern.looks_back(),
+            event => matches!(
+                event,
+                Self::Dies { .. } | Self::Sacrifices { .. } | Self::LeavesBattlefield { .. }
+            ),
+        })
+    }
+
     pub fn casts_source(&self) -> bool {
         match self {
             Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),
@@ -376,13 +391,19 @@ impl EventPattern {
         )
     }
 
-    /// A match-time gate reads the event the source observed (CR 603.2).
+    /// CR 603.2, 603.10: a printed "while" is read in the state immediately
+    /// after its event. A look-back event ([`Self::looks_back`], CR 603.10a)
+    /// would read it before the event, and a cast event as the spell becomes
+    /// cast (CR 601.2i); neither has a gate reader.
     pub fn supports_trigger_gate(&self) -> bool {
-        self.alternatives().all(|event| {
-            event.taps_for_mana()
-                || matches!(event,
-                Self::Attacks { attacker: object, .. } | Self::Blocks { blocker: object }
-                if *object == Pred::source())
+        !self.looks_back() && !self.observes_cast()
+    }
+
+    /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.
+    pub fn observes_cast(&self) -> bool {
+        self.alternatives().any(|event| match event {
+            Self::Grouped { pattern, .. } => pattern.observes_cast(),
+            event => matches!(event, Self::Cast { .. }),
         })
     }
 
@@ -440,34 +461,55 @@ impl EventPattern {
         }
     }
 
-    /// Each alternative must supply the exact role read by the body.
+    /// CR 603.2c: each alternative must supply the exact role read by
+    /// the body. A source-keyed damage group has one dealer.
     pub fn supplies_object(&self, role: EventObjectRole) -> bool {
-        self.alternatives().all(|event| {
-            if role == EventObjectRole::ZoneChangeSuccessor {
+        self.alternatives().all(|event| match event {
+            Self::Grouped {
+                by: EventGroupBy::Source,
+                pattern,
+            } if role == EventObjectRole::DealtDamage => pattern.supplies_object(role),
+            _ if role == EventObjectRole::ZoneChangeSuccessor => {
                 matches!(event, Self::Enters { .. } | Self::Dies { .. })
-            } else {
-                event.object_role_predicate(role).is_some()
             }
+            _ => event.object_role_predicate(role).is_some(),
         })
     }
 
-    /// CR 110.1, 510.1a, 603.2c: each leaf of a real group supplies a
-    /// battlefield appearance in this role. Combat damage comes from
-    /// creatures. Noncombat damage may instead come from a spell.
-    pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
+    /// CR 110.1, 120.2, 510.1a: a live permanent action requires a
+    /// battlefield appearance. A damage dealer can also be a spell unless
+    /// the event observes combat or identifies the observer's attached
+    /// permanent. A characteristic filter alone does not prove a zone.
+    pub fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
         use EventObjectRole as Role;
-        self.alternatives().all(|event| {
-            let Self::Grouped { pattern, .. } = event else {
-                return false;
-            };
-            pattern.alternatives().all(|member| {
-                // A zone-change successor needs a move receipt. An entry
-                // witness for a newly created token has no such receipt.
-                member.object_role_predicate(role).is_some()
-                    && role != Role::CastSpell
-                    && (role != Role::DealtDamage
-                        || matches!(member, Self::DealsDamage { combat: true, .. }))
+        self.supplies_object(role)
+            && self.alternatives().all(|event| match (event, role) {
+                (Self::Grouped { pattern, .. }, Role::DealtDamage) => {
+                    pattern.supplies_battlefield_object(role)
+                }
+                (Self::DealsDamage { combat, source, .. }, Role::DealtDamage) => {
+                    *combat
+                        || source.0.contains(&Atom::Is {
+                            object: Ref::AttachedTo,
+                        })
+                }
+                (
+                    _,
+                    Role::Entered
+                    | Role::Damaged
+                    | Role::Attacked
+                    | Role::CombatCounterpart
+                    | Role::ManaProducer,
+                ) => true,
+                _ => false,
             })
+    }
+
+    /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
+    /// appearance in this role.
+    pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
+        self.alternatives().all(|event| {
+            matches!(event, Self::Grouped { pattern, .. } if pattern.supplies_battlefield_object(role))
         })
     }
 
@@ -569,6 +611,16 @@ impl EventPattern {
             }
             _ => None,
         }
+    }
+
+    pub fn matches_each_counter_placed(&self) -> bool {
+        matches!(
+            self,
+            Self::CountersPlaced {
+                per_counter: true,
+                ..
+            }
+        )
     }
 
     /// The predicate on the event's object, when the event has one.
@@ -909,6 +961,18 @@ fn check_event_branches(
             if !counter.admitted() && *counter != CounterKind::Loyalty =>
         {
             return Err(KirError::Unaudited("counter placement kind".into()));
+        }
+        EventPattern::CountersPlaced {
+            per_counter: true,
+            placer: Some(_),
+            ..
+        } => {
+            return Err(KirError::Scope("per-counter placement by a player".into()));
+        }
+        event if event.matches_each_counter_placed() && depth > 0 => {
+            return Err(KirError::Scope(
+                "per-counter placement requires its own event".into(),
+            ));
         }
         // Spending a unit names an independent ability slot (CR 106.6).
         event if event.taps_for_mana() && depth > 0 => {

@@ -32,27 +32,6 @@ impl RulesTxn {
         historical_granted_keyword(self, keyword)
     }
 
-    /// Structural lower bound for witnesses that retain only an identity.
-    /// The replay journal authenticates the exact layer-4 history.
-    #[inline]
-    pub(in crate::engine) fn historical_creature_possible(
-        &self,
-        printed: &Characteristics,
-    ) -> bool {
-        historical_creature_possible(self, printed)
-    }
-
-    /// `historical_creature_possible` for one object: also a card with morph,
-    /// which may have been a face-down 2/2 creature when the history was
-    /// made (CR 708.2a, 708.8). Replay authenticates which it was.
-    #[inline]
-    pub(in crate::engine) fn object_creature_possible(
-        &self,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        object_creature_possible(self, object)
-    }
-
     /// `validate_characteristic_identity` for captured facts, whose transform
     /// count names the face they were captured with (CR 712.18).
     /// CR 122.1, 608.2h: retained counters feed last-known reads, so they
@@ -160,23 +139,6 @@ fn continuous_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change>
 fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
     txn.continuous_change_vocabulary().any(
         |change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&keyword)),
-    )
-}
-
-fn historical_creature_possible(txn: &RulesTxn, printed: &Characteristics) -> bool {
-    // CR 110.4, 613.1d: only a layer-4 effect makes a noncreature a creature;
-    // instants and sorceries never become permanents.
-    printed.has_type(CardKind::Creature)
-            || (!matches!(printed.kind, CardKind::Instant | CardKind::Sorcery)
-                && txn.continuous_change_vocabulary().any(|change| {
-                    matches!(change, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature))
-                }))
-}
-
-fn object_creature_possible(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    Ok(
-        txn.historical_creature_possible(&txn.copiable_definition(object)?.characteristics)
-            || txn.definition(object.card)?.face_down.is_some(),
     )
 }
 
@@ -435,6 +397,33 @@ fn prepared_damage_source_matches(
     })
 }
 
+/// CR 120.1, 615, 702.16e: an intrinsic protection row's protector, read
+/// from the facts kept as the damage was prevented, never the live object
+/// (it may have left): the recipient itself, on the battlefield then, and a
+/// permanent that could be dealt damage, by the executor's own type test
+/// (`damageable_permanent_type`). Marked damage is a mark, not a type
+/// (CR 120.6), so it is only checked for sign.
+fn kept_protector(
+    txn: &RulesTxn,
+    d: &PreparedDamage,
+    source: ObjectId,
+    protector: &ObjectBefore,
+) -> bool {
+    d.recipient == (DamageRecipient::Permanent { object: source })
+        && protector.object == source
+        && protector.zone == Zone::Battlefield
+        && RulesTxn::damageable_permanent_type(&protector.characteristics)
+        && protector.controller.0 < 4
+        && protector.default_controller.0 < 4
+        && !protector.marked_damage.is_negative()
+        && txn
+            .state
+            .rules
+            .cards
+            .get(&source.card)
+            .is_some_and(|card| card.owner == protector.owner)
+}
+
 fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String> {
     let existing_limit = txn
         .damage_limit()
@@ -585,12 +574,39 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         let mut redirected = None;
         let (after, prevented) = match &a.effect {
             EffectKey::IntrinsicProtectionFromEverything { source } => {
-                // The recipient may since have departed. The original
-                // occurrence binds its incarnation and retained copiable
-                // identity. Restore replays the accepted inputs.
-                if d.recipient != (DamageRecipient::Permanent { object: *source })
-                    || !txn.printed_protection_from_everything(*source)?
-                    || a.qualification.is_some()
+                // CR 615, 702.16e, 702.16j: the protector's facts kept as the
+                // damage was prevented, never the recipient as it is now (it
+                // may have left). Protection from everything has no
+                // damage-source test, so only the source's identity is read.
+                //
+                // "The kept keywords hold it" is "printed and not lost" only
+                // because protection from everything is never granted,
+                // removed or forbidden: no static grant (`statics.rs`
+                // static keyword grants), static removal or ban
+                // (`removable_keywords`), temporary grant
+                // (`supported_temporary_keywords`) or resolved removal
+                // executor admits it, and `current_keywords` starts empty
+                // when printed abilities are lost. Admitting any of those
+                // must revisit this check.
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing consumed protection-from-everything facts")?;
+                let protector = &qualification.effect_source;
+                txn.validate_fact_identity(protector)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
+                if !kept_protector(txn, &d, *source, protector)
+                    || !txn
+                        .fact_definition(
+                            protector.object,
+                            protector.transforms,
+                            protector.face_down,
+                        )?
+                        .keywords
+                        .contains(&KeywordAbility::ProtectionFromEverything)
+                    || !protector
+                        .keywords
+                        .contains(&KeywordAbility::ProtectionFromEverything)
                 {
                     return Err("invalid intrinsic prevention prefix".into());
                 }
@@ -606,19 +622,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 txn.validate_source_appearance(&d, &qualification.damage_source)?;
                 // Replay proves the already-consumed recipient and damage-time
                 // colors even when either object or its color provider left.
-                if d.recipient != (DamageRecipient::Permanent { object: *source })
-                    || protector.object != *source
-                    || protector.zone != Zone::Battlefield
-                    || !protector.characteristics.has_type(CardKind::Creature)
-                    || protector.controller.0 >= 4
-                    || protector.default_controller.0 >= 4
-                    || protector.marked_damage.is_negative()
-                    || txn
-                        .state
-                        .rules
-                        .cards
-                        .get(&source.card)
-                        .is_none_or(|card| card.owner != protector.owner)
+                if !kept_protector(txn, &d, *source, protector)
                     || !protector
                         .keywords
                         .iter()

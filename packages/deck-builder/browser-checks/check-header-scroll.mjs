@@ -4,10 +4,12 @@
 // Frame data is evidence, not a hardware mouse/trackpad certification.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { closeBrowser } from './lib/browser.mjs';
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { seedPaths } from './lib/paths.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const arg = (key, fallback) => { const i = process.argv.indexOf(`--${key}`); return i >= 0 ? process.argv[i + 1] : fallback; };
 const regressionsOnly = process.argv.includes('--regressions-only');
@@ -15,7 +17,7 @@ const externalOrigin = process.argv.includes('--origin') ? arg('origin') : null;
 const dist = arg('dist');
 if (!externalOrigin && (!dist || dist === process.argv[0])) throw Error('--dist or --origin required');
 const port = process.argv.includes('--port') ? Number(arg('port')) : 8841;
-const seed = process.argv.includes('--seed') ? arg('seed') : `${process.env.HOME}/.cache/deck-builder-browser-checks/seed-tokens/seed.db`;
+const seed = process.argv.includes('--seed') ? arg('seed') : seedPaths().default;
 const info = JSON.parse(readFileSync(resolve(dirname(seed), 'seed.json')));
 const origin = externalOrigin ?? `http://127.0.0.1:${port}`;
 assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname), 'Disposable loopback fixture only');
@@ -194,6 +196,6 @@ try {
     console.log(`Frame samples: ${out}`);
   }
 } finally {
-  await browser?.close();
+  await closeBrowser(browser);
   server?.kill('SIGTERM');
 }

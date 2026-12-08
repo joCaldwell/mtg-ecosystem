@@ -297,6 +297,8 @@ const TABLE: &[(&str, KeywordAbility)] = &[
     ("haste", KeywordAbility::Haste),
     ("lifelink", KeywordAbility::Lifelink),
     ("deathtouch", KeywordAbility::Deathtouch),
+    ("wither", KeywordAbility::Wither),
+    ("infect", KeywordAbility::Infect),
     ("indestructible", KeywordAbility::Indestructible),
     // CR 702.13, 702.28, 702.31, 702.36, 702.118: evasion abilities.
     ("intimidate", KeywordAbility::Intimidate),
@@ -404,7 +406,7 @@ const NAMED: &[&str] = &[
 
 /// The parameters one keyword instance prints, by archived field name in
 /// archived (sorted) order. Exhaustive over `ast::KeywordInstance`.
-fn parameters(keyword: &ast::KeywordInstance) -> Vec<&'static str> {
+pub(crate) fn parameters(keyword: &ast::KeywordInstance) -> Vec<&'static str> {
     let ast::KeywordInstance {
         keyword: _,
         cost,
@@ -615,7 +617,7 @@ pub(crate) fn fixed_color_grant(
 }
 
 // CR 702.16a,g,h: each printed color is an independent protection ability.
-fn fixed_color_protection(
+pub(crate) fn fixed_color_protection(
     kind: CardKind,
     from: &[ast::ProtectionScope],
     text: Option<&str>,
@@ -1155,11 +1157,13 @@ pub(super) fn evoke(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::EVOKE_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Evoke", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Evoke", text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })
@@ -1171,11 +1175,13 @@ pub(super) fn dash(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::DASH_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Dash", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Dash", text)?,
+        }],
         repeatable: false,
         permanent_completion: Some(mtg_contracts::PermanentCompletion {
             grant_haste: true,
@@ -1382,11 +1388,13 @@ pub(super) fn overload(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::OVERLOAD_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Overload", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Overload", text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })
@@ -1396,16 +1404,18 @@ pub(super) fn alternative_mana(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
+) -> Result<OptionalCostDeclaration, Failure> {
     let name = match keyword.keyword.as_str() {
         mtg_contracts::SPECTACLE_COST => "Spectacle",
         mtg_contracts::DISTURB_COST => "Disturb",
         _ => return Err(invalid("keyword", "missing alternative mana keyword name")),
     };
-    Ok(OptionalAdditionalManaCost {
+    Ok(OptionalCostDeclaration {
         identity: keyword.keyword.clone(),
         source_block: block,
-        mana: keyword_mana(keyword, name, text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, name, text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })
@@ -1552,16 +1562,18 @@ pub(super) fn kicker(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
+) -> Result<OptionalCostDeclaration, Failure> {
     let repeatable = keyword.keyword == "multikicker";
-    Ok(OptionalAdditionalManaCost {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::KICKER_COST.into(),
         source_block: block,
-        mana: keyword_mana(
-            keyword,
-            if repeatable { "Multikicker" } else { "Kicker" },
-            text,
-        )?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(
+                keyword,
+                if repeatable { "Multikicker" } else { "Kicker" },
+                text,
+            )?,
+        }],
         repeatable,
         permanent_completion: None,
     })
@@ -1572,11 +1584,13 @@ pub(super) fn buyback(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalAdditionalManaCost, Failure> {
-    Ok(OptionalAdditionalManaCost {
+) -> Result<OptionalCostDeclaration, Failure> {
+    Ok(OptionalCostDeclaration {
         identity: mtg_contracts::BUYBACK_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Buyback", text)?,
+        terms: vec![CostTerm::Mana {
+            cost: keyword_mana(keyword, "Buyback", text)?,
+        }],
         repeatable: false,
         permanent_completion: None,
     })
@@ -2156,10 +2170,13 @@ pub(super) fn triggered_instances_printed(
     }
     let mut parsed = Vec::new();
     for (block, ability) in abilities.iter().enumerate() {
-        let ast::Ability::Keywords(ability) = ability else {
-            continue;
+        let keywords: Vec<&ast::KeywordInstance> = match ability {
+            ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
+            // CR 113.10: a keyword a static grants to spells as they are cast.
+            ast::Ability::Static(ability) => crate::rules::spell_grant_keywords(&ability.effect),
+            _ => continue,
         };
-        for keyword in &ability.keywords {
+        for keyword in keywords {
             let name = keyword.keyword.as_str();
             if let Some((name, parameterized)) = TRIGGERED.iter().find(|(n, _)| *n == name) {
                 let item = match (parameterized, keyword.amount.as_deref()) {
@@ -2406,34 +2423,20 @@ fn storm_copies() -> kir::Node {
     })
 }
 
-/// The complete defining trigger of one printed triggered keyword.
-/// "This creature" forms apply to creature cards only; "this permanent"
-/// forms to permanent cards. Pinned rules text:
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(super) fn triggered(
-    card: &Card<'_>,
-    keyword: &ast::KeywordInstance,
+/// CR 601.2i, 702.40a, 702.85a: the spell's own cast trigger of a cast
+/// keyword, printed or granted (CR 113.10), which functions on the stack.
+/// Storm is defined for instant and sorcery spells only; `None` for any
+/// other keyword or a permanent spell's storm.
+pub(crate) fn cast_keyword_trigger(
+    keyword: &str,
+    permanent: bool,
     block: u32,
-) -> Result<TriggeredAbility, Failure> {
-    use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
-    let source = || unsupported("keyword", format!("keyword:{}:source", keyword.keyword));
-    let creature = card.has_type(CardKind::Creature);
-    let permanent = !matches!(card.kind, CardKind::Instant | CardKind::Sorcery);
-    let n = amount(keyword).unwrap_or(1);
+) -> Option<TriggeredAbility> {
+    use kir::{Atom, Pred, Ref};
+    let you = PlayerExpr::you(Context::Triggered);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    let this = SetExpr::One {
-        object: Ref::Source,
-    };
-    let pattern = match keyword.keyword.as_str() {
-        "storm" if !permanent => {
-            program.instructions.push(kernel(storm_copies(), block));
-            EventPattern::Cast {
-                caster: PlayerExpr::you(Context::Triggered),
-                spell: Pred::source(),
-                targets_source: false,
-                target: Pred::default(),
-            }
-        }
+    match keyword {
+        "storm" if !permanent => program.instructions.push(kernel(storm_copies(), block)),
         // CR 702.85a, 202.3e: exile until a nonland card with lesser mana
         // value than the cast spell; it may be cast free while the trigger
         // resolves (only its front face, so the resulting spell has that
@@ -2457,18 +2460,46 @@ pub(super) fn triggered(
                     },
                 },
             ]);
-            let you = PlayerExpr::you(Context::Triggered);
             program.instructions.push(kernel(
                 crate::rules::exile_until_cast(you.clone(), found, false),
                 block,
             ));
-            EventPattern::Cast {
-                caster: you,
-                spell: Pred::source(),
-                targets_source: false,
-                target: Pred::default(),
-            }
         }
+        _ => return None,
+    }
+    Some(trigger_on(
+        EventPattern::Cast {
+            caster: you,
+            spell: Pred::source(),
+            targets_source: false,
+            target: Pred::default(),
+        },
+        program,
+    ))
+}
+
+/// The complete defining trigger of one printed triggered keyword.
+/// "This creature" forms apply to creature cards only; "this permanent"
+/// forms to permanent cards. Pinned rules text:
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+pub(super) fn triggered(
+    card: &Card<'_>,
+    keyword: &ast::KeywordInstance,
+    block: u32,
+) -> Result<TriggeredAbility, Failure> {
+    use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
+    let source = || unsupported("keyword", format!("keyword:{}:source", keyword.keyword));
+    let creature = card.has_type(CardKind::Creature);
+    let permanent = !matches!(card.kind, CardKind::Instant | CardKind::Sorcery);
+    let n = amount(keyword).unwrap_or(1);
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    let this = SetExpr::One {
+        object: Ref::Source,
+    };
+    if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, permanent, block) {
+        return Ok(trigger);
+    }
+    let pattern = match keyword.keyword.as_str() {
         // CR 702.101a–b: one white or black mana per trigger, followed by
         // simultaneous loss and gain from the amount actually lost.
         "extort" if permanent => {

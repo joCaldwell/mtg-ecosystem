@@ -201,7 +201,7 @@ fn characteristic_power_toughness(
         return Ok(());
     };
     let mut lost = None;
-    for effect in txn.static_abilities_in(source, FunctioningZone::Any) {
+    for effect in txn.static_abilities_in(source, FunctioningZone::Any)? {
         let StaticEffect::DefinePowerToughness { power, toughness } = effect else {
             continue;
         };
@@ -280,47 +280,59 @@ fn characteristic_amount(
         Amount::Distinct {
             set,
             characteristic,
-        } => {
-            use mtg_contracts::kir::DistinctCharacteristic as D;
-            let mut seen = BTreeSet::new();
-            // CR 205.2a: card types are counted over every represented
-            // type (`CardKind::CARD_TYPES`, exhaustive by construction).
-            let mut types = [false; CardKind::CARD_TYPES.len()];
-            for (_, c) in txn.characteristic_set(source, set)? {
-                match characteristic {
-                    D::CardType => {
-                        for kind in
-                            std::iter::once(c.kind).chain(c.additional_types.iter().copied())
-                        {
-                            types[kind.card_type_index()] = true;
-                        }
-                    }
-                    // CR 205.3i: the five basic land types.
-                    D::BasicLandType => seen.extend(
-                        c.subtypes
-                            .iter()
-                            .filter(|s| {
-                                matches!(
-                                    s.as_str(),
-                                    "Plains" | "Island" | "Swamp" | "Mountain" | "Forest"
-                                )
-                            })
-                            .cloned(),
-                    ),
-                    // CR 105.1: colorless is not a color.
-                    D::Color => seen.extend(
-                        c.colors
-                            .iter()
-                            .filter(|color| **color != Color::C)
-                            .map(|color| format!("{color:?}")),
-                    ),
-                }
-            }
-            let card_types = types.iter().filter(|counted| **counted).count();
-            Quantity::from((seen.len() + card_types) as i64)
-        }
+        } => distinct_values(
+            *characteristic,
+            txn.characteristic_set(source, set)?.iter().map(|(_, c)| c),
+        )?,
         _ => return Err("characteristic-defining amount has no evaluation".into()),
     })
+}
+
+/// CR 105.1, 205.2a, 205.3i: how many different values of `characteristic`
+/// the objects with these characteristics have among them. The static and
+/// effect readers share it.
+pub(crate) fn distinct_values<'a>(
+    characteristic: mtg_contracts::kir::DistinctCharacteristic,
+    objects: impl IntoIterator<Item = &'a Characteristics>,
+) -> Result<Quantity, String> {
+    use mtg_contracts::kir::DistinctCharacteristic as D;
+    let mut seen = BTreeSet::new();
+    // CR 205.2a: card types are counted over every represented
+    // type (`CardKind::CARD_TYPES`, exhaustive by construction).
+    let mut types = [false; CardKind::CARD_TYPES.len()];
+    for c in objects {
+        match characteristic {
+            D::CardType => {
+                for kind in std::iter::once(c.kind).chain(c.additional_types.iter().copied()) {
+                    types[kind.card_type_index()] = true;
+                }
+            }
+            // CR 205.3i: the five basic land types.
+            D::BasicLandType => seen.extend(
+                c.subtypes
+                    .iter()
+                    .filter(|s| {
+                        matches!(
+                            s.as_str(),
+                            "Plains" | "Island" | "Swamp" | "Mountain" | "Forest"
+                        )
+                    })
+                    .cloned(),
+            ),
+            // CR 105.1: colorless is not a color.
+            D::Color => seen.extend(
+                c.colors
+                    .iter()
+                    .filter(|color| **color != Color::C)
+                    .map(|color| format!("{color:?}")),
+            ),
+            D::Power => {
+                return Err("distinct power requires a layer-7 condition read".into());
+            }
+        }
+    }
+    let card_types = types.iter().filter(|counted| **counted).count();
+    Ok(Quantity::from((seen.len() + card_types) as i64))
 }
 
 fn characteristic_set(

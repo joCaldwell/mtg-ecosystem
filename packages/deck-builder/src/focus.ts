@@ -21,22 +21,20 @@ function stored(db: Database, actor: Actor): StoredFocus | null {
   try { return JSON.parse(getSetting(db, actor, "focus") ?? "null"); } catch { return null; }
 }
 
-/** Legacy callers can report without a token, but cannot clear/steal a leased tab. */
-export function setFocus(db: Database, actor: Actor, deckId: number | null, selected: string[] = [], report?: FocusReport): boolean {
+/** Each report names its tab; another tab cannot clear or steal a live lease without a claim. */
+export function setFocus(db: Database, actor: Actor, deckId: number | null, selected: string[], report: FocusReport): boolean {
   requireUi(actor, "report the deck in agent context");
   if (deckId != null) requireDeckOwner(db, actor, deckId);
   const old = stored(db, actor), now = Date.now();
-  if (report) {
-    if (typeof report.tab_id !== "string" || !report.tab_id || report.tab_id.length > 128 || !Number.isSafeInteger(report.sequence) || report.sequence < 0 || (report.claim !== undefined && typeof report.claim !== "boolean"))
-      throw new ServiceError("Focus needs a tab ID and a nonnegative sequence");
-    const own = old?.tab_id === report.tab_id;
-    if (own && report.sequence <= (old.sequence ?? -1)) return false;
-    if (deckId === null && !own) return false;
-    const occupied = old?.deck_id != null && now - old.at < EXPIRE_MS;
-    if (deckId !== null && !report.claim && occupied && !own) return false;
-    // A late heartbeat cannot resurrect a tab after its clear.
-    if (deckId !== null && !report.claim && own && old.deck_id === null) return false;
-  } else if (old?.tab_id && old.deck_id !== null && now - old.at < EXPIRE_MS) return false;
+  if (typeof report?.tab_id !== "string" || !report.tab_id || report.tab_id.length > 128 || !Number.isSafeInteger(report.sequence) || report.sequence < 0 || (report.claim !== undefined && typeof report.claim !== "boolean"))
+    throw new ServiceError("Focus needs a tab ID and a nonnegative sequence");
+  const own = old?.tab_id === report.tab_id;
+  if (own && report.sequence <= (old.sequence ?? -1)) return false;
+  if (deckId === null && !own) return false;
+  const occupied = old?.deck_id != null && now - old.at < EXPIRE_MS;
+  if (deckId !== null && !report.claim && occupied && !own) return false;
+  // A late heartbeat cannot resurrect a tab after its clear.
+  if (deckId !== null && !report.claim && own && old.deck_id === null) return false;
   setSetting(db, actor, "focus", JSON.stringify({ deck_id: deckId, selected: selected.slice(0, 50), at: now, ...report }));
   return true;
 }

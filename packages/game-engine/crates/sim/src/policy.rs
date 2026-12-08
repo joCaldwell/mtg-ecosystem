@@ -16,6 +16,12 @@ mod mana_policy_tests;
 use crate::mana_spend::payment;
 pub(crate) use mana_policy::available_tap;
 
+/// CR 702.26b: a phased-out permanent is treated as though it doesn't
+/// exist, so only a battlefield object that is phased in is in play.
+pub(crate) fn in_play(object: &mtg_core::VisibleObject) -> bool {
+    object.zone == Zone::Battlefield && !object.phased_out
+}
+
 #[cfg(test)]
 fn insert_mana_fixture(catalog: &mut Catalog, definition: mtg_contracts::Definition) {
     let oracle_id = definition.oracle_id.clone();
@@ -53,10 +59,9 @@ fn tap_payment_plan<'a>(
         .objects
         .iter()
         .filter(|object| {
-            object.zone == Zone::Battlefield
+            in_play(object)
                 && object.controller == view.viewer
                 && !object.tapped
-                && !object.phased_out
                 && object
                     .characteristics
                     .as_ref()
@@ -1082,6 +1087,14 @@ impl Strategy<'_> {
                     picks: vec![vec![*n]],
                 }
             }
+            // CR 103.6: take every opening-hand action, first offered card
+            // first.
+            (Reason::OpeningHandAction, Shape::Pick { slots, .. }) => Answer::Pick {
+                picks: slots
+                    .iter()
+                    .map(|s| s.allowed.iter().take(1).copied().collect())
+                    .collect(),
+            },
             (Reason::LegendRule { .. }, Shape::Pick { slots, .. }) => Answer::Pick {
                 picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
             },
@@ -1138,7 +1151,7 @@ impl Strategy<'_> {
             }
             (
                 Reason::ChosenObjectCost {
-                    action: mtg_contracts::ChosenCostAction::Tap,
+                    action: mtg_core::CostChoiceAction::Tap,
                 },
                 Shape::Pick { slots, .. },
             ) if o
@@ -1163,7 +1176,7 @@ impl Strategy<'_> {
             }
             (
                 Reason::ChosenObjectCost {
-                    action: mtg_contracts::ChosenCostAction::Tap,
+                    action: mtg_core::CostChoiceAction::Tap,
                 },
                 Shape::Pick { slots, rules },
             ) if self

@@ -44,8 +44,8 @@ function predictMove(held: PlaytestView, action: PlaytestAction): PlaytestView |
 const moved = (view: PlaytestView | null) => (view?.session.frame as unknown as { moved: string[] }).moved;
 
 /** How the server answers writes: lean (the change from the table the write
- * was sent against, as the backend's `?reply=lean`) or whole, as a server
- * from before lean replies does. Each harness test runs both ways. */
+ * was sent against) or whole, when only the whole table says it exactly.
+ * Each harness test runs both ways. */
 let replies: "lean" | "full" = "lean";
 const both = (name: string, run: () => Promise<void>) => {
   for (const mode of ["lean", "full"] as const) test(`${name} (${mode} replies)`, () => { replies = mode; return run(); });

@@ -185,6 +185,12 @@ fn prepared_arc_frozen_payment_journal_matches_owned_oracle_at_every_budget_boun
 
 fn setup_and_empty_combat_policy(r: &Decision<Rules>) -> Answer {
     match r.clone() {
+        Decision {
+            reason: Reason::OpeningHandAction,
+            ..
+        } => Answer::Pick {
+            picks: vec![vec![]],
+        },
         found @ Decision {
             reason: Reason::OpeningHand { .. },
             ..

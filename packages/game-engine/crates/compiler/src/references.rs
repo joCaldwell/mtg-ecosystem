@@ -30,6 +30,16 @@ pub(crate) struct Resolved {
 }
 
 impl Resolved {
+    pub(crate) fn event_object_role(&self) -> Option<mtg_contracts::kir::EventObjectRole> {
+        let RefEntry::Ref(entry) = &self.entry else {
+            return None;
+        };
+        let ResolvedRef::EventObject(object) = entry.r#ref.as_ref() else {
+            return None;
+        };
+        crate::resolution::object_role(&object.role)
+    }
+
     /// The event participant proved for this exact mention.
     pub(crate) fn event_role(&self) -> Option<mtg_contracts::kir::EventPlayerRole> {
         let RefEntry::Ref(entry) = &self.entry else {

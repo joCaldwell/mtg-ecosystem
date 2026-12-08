@@ -1,5 +1,6 @@
 use super::*;
-use mtg_contracts::kir::PlayerAction;
+use crate::engine::counter_placement::SettledCounterPlacement;
+use mtg_contracts::kir::{CounterKind, PlayerAction};
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
@@ -146,8 +147,9 @@ impl RulesTxn {
     pub(in crate::engine) fn write_damage(
         &mut self,
         tx: &DamageGroup,
+        before: &PreEventFacts,
     ) -> Result<EventFacts, String> {
-        write_damage(self, tx)
+        write_damage(self, tx, before)
     }
 }
 
@@ -419,6 +421,12 @@ fn damage_application(
             {
                 return Err("wrong intrinsic protection source".into());
             }
+            // CR 615, 702.16e: the protector as it prevented the damage is
+            // kept, so a later read never asks the recipient as it is now.
+            qualification = Some(Box::new(DamageReplacementQualification {
+                effect_source: txn.object_before(*source)?,
+                damage_source: txn.damage_source_appearance(d)?,
+            }));
             (Quantity::zero(), d.amount.clone())
         }
         EffectKey::IntrinsicProtectionFromColor { source, color } => {
@@ -839,24 +847,96 @@ fn apply_effect_event(
     }
 }
 
-fn write_damage(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<EventFacts, String> {
-    let mut actual = vec![];
-    let mut source_appearances = BTreeMap::new();
+#[derive(Default)]
+struct DamageTotals {
+    total: Quantity,
+    ordinary: Quantity,
+    creature: bool,
+}
+
+struct CounterGroup {
+    chooser: PlayerId,
+    witness: DamagePlacement,
+    amount: Quantity,
+}
+
+fn write_damage(
+    txn: &mut RulesTxn,
+    tx: &DamageGroup,
+    before: &PreEventFacts,
+) -> Result<EventFacts, String> {
+    let mut hits = vec![];
     let mut cancelled = vec![];
-    let mut totals: BTreeMap<(u8, u32), Quantity> = BTreeMap::new();
+    let mut totals: BTreeMap<DamageRecipient, DamageTotals> = BTreeMap::new();
     let mut commanders: BTreeMap<(CardId, PlayerId), Quantity> = BTreeMap::new();
+    let mut counter_groups = BTreeMap::new();
+    let mut gains: BTreeMap<(ObjectId, PlayerId), Quantity> = BTreeMap::new();
+    let mut deathtouch = BTreeSet::new();
     for d in &tx.entries {
         if d.amount.is_negative() || d.original_amount <= Quantity::zero() {
             return Err("invalid final damage quantity".into());
         }
-        if txn.recipient_chooser(&d.recipient)?.is_none() {
+        let Some(chooser) = txn.recipient_chooser(&d.recipient)? else {
             cancelled.push(d.id);
             continue;
-        }
+        };
         if d.amount == Quantity::zero() {
             continue;
         }
-        let key = match d.recipient {
+
+        // CR 608.2h, 702.2e, 702.15c, 702.80b, 702.90d: all damage
+        // keywords and the placer use the same current or last-known source.
+        let appearance = before
+            .damage_sources
+            .get(d.id.0 as usize)
+            .ok_or("missing damage-time source appearance")?;
+        txn.validate_fact_identity(appearance)?;
+        if appearance.object != d.source.object
+            || appearance.owner != d.source.owner
+            || appearance.default_controller != d.source.default_controller
+            || appearance.zone != d.source.zone
+            || appearance.controller.0 >= 4
+            || appearance.default_controller.0 >= 4
+            || appearance.marked_damage.is_negative()
+            || txn
+                .state
+                .rules
+                .cards
+                .get(&appearance.object.card)
+                .is_none_or(|card| card.owner != appearance.owner)
+        {
+            return Err("invalid damage-time source appearance".into());
+        }
+
+        let mut infect = false;
+        let mut wither = false;
+        let mut has_lifelink = false;
+        let mut has_deathtouch = false;
+        for keyword in &appearance.keywords {
+            match keyword {
+                KeywordAbility::Infect => infect = true,
+                KeywordAbility::Wither => wither = true,
+                KeywordAbility::Lifelink => has_lifelink = true,
+                KeywordAbility::Deathtouch => has_deathtouch = true,
+                _ => {}
+            }
+        }
+
+        let total = match totals.entry(d.recipient) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(DamageTotals {
+                creature: match d.recipient {
+                    DamageRecipient::Permanent { object } => txn.is_battlefield_creature(object)?,
+                    DamageRecipient::Player { .. } => false,
+                },
+                ..Default::default()
+            }),
+        };
+        total.total.add(&d.amount);
+
+        // CR 120.3a–f: choose the life/mark/counter result for each hit.
+        // Loyalty, lifelink, deathtouch and commander damage read the full hit.
+        let places_counters = match d.recipient {
             DamageRecipient::Player { player } => {
                 if tx.kind == DamageKind::Combat
                     && txn
@@ -869,15 +949,43 @@ fn write_damage(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<EventFacts, Stri
                     commanders
                         .entry((d.source.object.card, player))
                         .or_default()
-                        .add(&d.amount)
+                        .add(&d.amount);
                 }
-                (0, u32::from(player.0))
+                infect
             }
-            DamageRecipient::Permanent { object } => (1, object.card.0),
+            DamageRecipient::Permanent { object } => {
+                if total.creature && has_deathtouch {
+                    deathtouch.insert(object);
+                }
+                total.creature && (wither || infect)
+            }
         };
-        totals.entry(key).or_default().add(&d.amount);
-        source_appearances.insert(d.id, txn.damage_source_appearance(d)?);
-        actual.push(ActualDamage {
+        if places_counters {
+            let group = counter_groups
+                .entry((d.recipient, d.source.object))
+                .or_insert_with(|| CounterGroup {
+                    chooser,
+                    witness: DamagePlacement {
+                        hits: vec![],
+                        placer: appearance.controller,
+                    },
+                    amount: Quantity::zero(),
+                });
+            if group.witness.placer != appearance.controller {
+                return Err("inconsistent damage-time source controller".into());
+            }
+            group.witness.hits.push(d.id);
+            group.amount.add(&d.amount);
+        } else {
+            total.ordinary.add(&d.amount);
+        }
+        if has_lifelink && txn.is_live(appearance.controller) {
+            gains
+                .entry((d.source.object, appearance.controller))
+                .or_default()
+                .add(&d.amount);
+        }
+        hits.push(ActualDamage {
             id: d.id,
             source: d.source.clone(),
             controller: d.controller,
@@ -885,38 +993,63 @@ fn write_damage(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<EventFacts, Stri
             amount: d.amount.clone(),
         });
     }
-    // The entire group was validated above, before any recipient/history write.
-    let gain_prior = txn.fork();
+
+    // CR 120.4c: replacements for results share the state before any result.
+    let prior = txn.fork();
+    let placements = settle_damage_placements(txn, &prior, counter_groups)?;
     let mut results = vec![];
-    for ((kind, id), amount) in totals {
-        if kind == 0 {
-            let player = PlayerId(id as u8);
-            // CR 120.3a, 119.8: the damage is dealt, but a player who can't
-            // lose life keeps their total.
-            let (previous, current) =
-                if gain_prior.player_restricted(player, PlayerAction::LoseLife)? {
-                    let life = txn.state.rules.players[player.0 as usize].life.clone();
-                    (life.clone(), life)
-                } else {
-                    txn.rules_mut().players[player.0 as usize].lose_life(&amount)
-                };
-            results.push(DamageResult {
-                recipient: DamageRecipient::Player { player },
-                previous,
-                current,
-            });
-        } else {
-            let object = txn
-                .state
-                .rules
-                .objects
-                .get(&CardId(id))
-                .ok_or("missing final damage object")?
-                .id;
-            if let Some(result) = txn.apply_permanent_damage(object, &amount)? {
-                results.push(result);
+    for (recipient, total) in totals {
+        match recipient {
+            DamageRecipient::Player { player } => {
+                // CR 119.8: a player who can't lose life keeps their total.
+                let (previous, current) =
+                    if prior.player_restricted(player, PlayerAction::LoseLife)? {
+                        let life = txn.state.rules.players[player.0 as usize].life.clone();
+                        (life.clone(), life)
+                    } else {
+                        txn.rules_mut().players[player.0 as usize].lose_life(&total.ordinary)
+                    };
+                results.push(DamageResult {
+                    recipient,
+                    previous,
+                    current,
+                });
+            }
+            DamageRecipient::Permanent { object } => {
+                if let Some(result) = txn.apply_permanent_damage(
+                    object,
+                    prior
+                        .is_battlefield_planeswalker(object)
+                        .then_some(&total.total),
+                    total.creature.then_some(&total.ordinary),
+                )? {
+                    results.push(result);
+                }
             }
         }
+    }
+
+    for object in deathtouch {
+        txn.rules_mut()
+            .objects
+            .get_mut(&object.card)
+            .ok_or("missing deathtouch recipient")?
+            .deathtouch_damage = true;
+    }
+    // CR 702.15e: one life gain per source, including a source that hits
+    // several recipients at the same time.
+    let mut life_gains = vec![];
+    for ((source, player), amount) in gains {
+        let application = prior.replace_life_gain(player, Some(source), &amount);
+        let application = txn.defer_replacement(application)?;
+        let change = txn.apply_life_gain(application)?;
+        life_gains.push(LifelinkGain {
+            source,
+            player,
+            amount: change.amount(),
+            previous: change.previous,
+            current: change.current,
+        });
     }
     // Freeze the balances for the native trace. Publication writes the
     // commander ledger from the same positive combat damage members.
@@ -940,17 +1073,85 @@ fn write_damage(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<EventFacts, Stri
             current,
         });
     }
-    let life_gains = txn.damage_keywords(&actual, &source_appearances, &gain_prior)?;
     txn.consume_prevention_shields(tx)?;
     Ok(EventFacts {
         damage: Some(DamageSettlement {
             transaction: tx.id,
-            hits: actual,
+            hits,
             results,
             commander_damage,
             cancelled,
             life_gains,
+            placements,
         }),
         ..Default::default()
     })
+}
+
+fn settle_damage_placements(
+    txn: &mut RulesTxn,
+    prior: &RulesTxn,
+    groups: BTreeMap<(DamageRecipient, ObjectId), CounterGroup>,
+) -> Result<Vec<DamagePlacement>, String> {
+    // CR 616.1: ask affected controllers in APNAP order. For one chooser,
+    // visit individual sources in order, even across different holders.
+    let rank: BTreeMap<_, _> = prior
+        .apnap_seats()
+        .enumerate()
+        .map(|(index, player)| (player, index))
+        .collect();
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|((recipient, source), group)| (rank[&group.chooser], *source, *recipient));
+
+    let mut permanents = BTreeMap::<ObjectId, Vec<_>>::new();
+    let mut placements = Vec::with_capacity(groups.len());
+    for ((recipient, source), group) in groups {
+        match recipient {
+            DamageRecipient::Permanent { object } => {
+                let counter = CounterAmount {
+                    counter: CounterKind::MinusOneMinusOne,
+                    amount: group.amount,
+                };
+                // CR 120.4c, 614.16: damage itself produces the placement.
+                // A replacement can then make effect-only rules eligible.
+                let application =
+                    prior.counter_placement_application(object, &counter, false, Some(source));
+                let application = txn.defer_replacement(application)?;
+                permanents
+                    .entry(object)
+                    .or_default()
+                    .push((group.witness, application));
+            }
+            DamageRecipient::Player { player } => {
+                txn.settle_player_counter_placement(player, &group.amount, &Quantity::zero())?;
+                txn.record_quantity(replacement::QuantityApplication {
+                    holder: None,
+                    player: Some(player),
+                    counter: Some(recipient.damage_counter()),
+                    original: group.amount.clone(),
+                    amount: group.amount,
+                    applied: vec![],
+                });
+                placements.push(group.witness);
+            }
+        }
+    }
+    for (object, mut group) in permanents {
+        // Stable ordering keeps exact-source applications in order for
+        // placements by the same player on this holder.
+        group.sort_by_key(|(placement, _)| placement.placer);
+        let rows = group
+            .into_iter()
+            .map(|(placement, application)| {
+                let placer = Some(placement.placer);
+                placements.push(placement);
+                SettledCounterPlacement {
+                    placer,
+                    application,
+                }
+            })
+            .collect();
+        txn.settle_counter_placement(object, rows, Some(prior))?;
+    }
+    Ok(placements)
 }

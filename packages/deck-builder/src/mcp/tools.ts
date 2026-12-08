@@ -281,7 +281,7 @@ export const TOOLS: ToolDef[] = [
     input: {
       deck: sharedRef,
       sections: z
-        .array(z.enum(DECK_SECTIONS, { error: (issue) => issue.input === "rulings" ? "'rulings' was renamed to 'decisions'" : undefined }))
+        .array(z.enum(DECK_SECTIONS))
         .optional()
         .describe("Which parts to return. Omit for everything."),
       card_text: z
@@ -1255,11 +1255,8 @@ export const TOOLS: ToolDef[] = [
 
 // ---------- calling a tool without a transport ----------
 
-// A renamed argument's old name gets a specific error.
-const RENAMED_ARGUMENTS: Record<string, string> = { source_ruling: "source_decision" };
-
 /** Every tool rejects an argument it does not define, naming the key, rather
- * than silently dropping it (a renamed key would otherwise "succeed"). The
+ * than silently dropping it. The
  * SDK's own fields (`_meta`) travel beside `arguments`, never inside it. */
 export function inputSchema(tool: ToolDef) {
   return z.strictObject({ ...tool.input, ...(!tool.readOnly ? {
@@ -1268,7 +1265,7 @@ export function inputSchema(tool: ToolDef) {
       expected_edit_version: z.number().int().nonnegative().optional().describe("Edit version you read; also detects slot, tag, brief and other organization changes.") } : {}),
   } : {}) }, {
     error: (issue) => issue.code !== "unrecognized_keys" ? undefined : issue.keys
-      .map((key) => RENAMED_ARGUMENTS[key] ? `'${key}' was renamed to '${RENAMED_ARGUMENTS[key]}'` : `'${key}' is not an argument of ${tool.name}`)
+      .map((key) => `'${key}' is not an argument of ${tool.name}`)
       .join("; "),
   });
 }

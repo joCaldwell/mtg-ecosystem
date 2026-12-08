@@ -960,8 +960,21 @@ pub(super) struct Site<'a> {
     /// The printed (pre-canonical) typed block: operands and instruction paths.
     pub typed: &'a ast::Ability,
     pub context: Context,
+    /// The spell's one preceding optional placement declaration.
+    pub optional_placement: Option<&'a str>,
     /// The block's bound-variable ids.
     pub vars: &'a VarIds,
+    /// A non-modal triggered block's lowered event and functioning zone,
+    /// which let a resolving "if" read the ability's own source.
+    pub trigger: Option<Trigger>,
+}
+
+/// CR 113.6, 603.2: what a triggered block's lowered event proves about its
+/// source.
+#[derive(Clone, Copy)]
+pub(super) struct Trigger {
+    pub roles: crate::operands::EventRoles,
+    pub zone: mtg_contracts::FunctioningZone,
 }
 
 impl Site<'_> {
@@ -976,7 +989,7 @@ impl Site<'_> {
         kind: &Kind,
         body: Node,
         siblings: &[Node],
-        moved_before: bool,
+        (moved_before, source_moved): (bool, bool),
         uses_result: &mut bool,
     ) -> Result<Node, Failure> {
         if let Kind::Instead {
@@ -1011,7 +1024,7 @@ impl Site<'_> {
                 moved_before,
                 read: std::cell::Cell::new(None),
             };
-            let condition = self.condition(path, condition, None, Some(&own))?;
+            let condition = self.condition(path, condition, None, Some(&own), true)?;
             if let Some(slot) = own.read.get() {
                 // CR 608.2b: an illegal target "fails to determine any such
                 // information", which the read reports as false. Under a
@@ -1173,8 +1186,13 @@ impl Site<'_> {
                 condition,
                 unless,
             } => {
-                let condition =
-                    self.condition(path, condition, Some((siblings, uses_result)), None)?;
+                let condition = self.condition(
+                    path,
+                    condition,
+                    Some((siblings, uses_result)),
+                    None,
+                    source_moved,
+                )?;
                 Node::If {
                     condition: if *unless {
                         Cond::Not {
@@ -1342,10 +1360,16 @@ impl Site<'_> {
         printed: &ast::Condition,
         result: Option<(&[Node], &mut bool)>,
         own: Option<&OwnRead>,
+        source_moved: bool,
     ) -> Result<Cond, Failure> {
         let used = std::cell::Cell::new(false);
         let siblings = result.as_ref().map(|(siblings, _)| *siblings);
-        let leaf = |at: &str, clause: &ast::Condition| self.leaf(at, path, clause, siblings, &used);
+        let leaf = |at: &str, clause: &ast::Condition| {
+            if let Some(read) = self.source_counters(clause, source_moved || siblings.is_none())? {
+                return Ok(Some(read));
+            }
+            self.leaf(at, path, clause, siblings, &used)
+        };
         let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| match controller {
             Some(player) => self.controlled(player, filter),
             None => reject("count_condition"),
@@ -1410,6 +1434,59 @@ impl Site<'_> {
             *uses_result |= used.get();
         }
         Ok(condition)
+    }
+
+    /// CR 122.1, 608.2c, 608.2h: "if it has N or more [kind] counters on
+    /// it", where "it" is this triggered ability's own source
+    /// ([`super::condition::names_own_source`]), reads the source's counters
+    /// at this point of the resolution: live while it is on the battlefield,
+    /// as it last existed there once it left or phased out
+    /// (`retain_source_lki`). CAP-46's card-level phase-out must keep that
+    /// `retain_source_lki` call. The source must function from the
+    /// battlefield, where its departure facts are kept (`source_zone`), and
+    /// nothing earlier in this resolution may have moved it, since the kept
+    /// facts would then not be the object "it" names (CR 400.7,
+    /// `source_moved`; `may_move` decides). Unlike the trigger site,
+    /// "any counter" is refused: no admitted sum over kinds exists.
+    fn source_counters(
+        &self,
+        clause: &ast::Condition,
+        source_moved: bool,
+    ) -> Result<Option<Cond>, Failure> {
+        let ast::Condition::IsFilter(is) = clause else {
+            return Ok(None);
+        };
+        let (Some(trigger), Some(constraint)) =
+            (self.trigger, super::condition::counter_comparison(is))
+        else {
+            return Ok(None);
+        };
+        if self.context != Context::Triggered
+            || is.time.is_some()
+            || !super::condition::names_own_source(&is.what, trigger.roles)
+        {
+            return Ok(None);
+        }
+        if trigger.zone != mtg_contracts::FunctioningZone::Battlefield {
+            return reject("condition:source_zone");
+        }
+        if source_moved {
+            return reject("condition:source_moved");
+        }
+        let (counter, cmp, value) =
+            crate::operands::lower_counter_comparison(constraint, "condition")
+                .map_err(|_| unsupported("compose.control", "condition:counter_comparison"))?;
+        let Some(kind) = counter.filter(kir::CounterKind::admitted) else {
+            return reject("condition:counter_kind");
+        };
+        Ok(Some(Cond::Compare {
+            left: kir::Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(kind),
+            },
+            cmp,
+            right: kir::Amount::fixed(value),
+        }))
     }
 
     /// CR 400.7, 608.2h: the step of `nodes` whose result the present-tense
@@ -1698,6 +1775,13 @@ impl Site<'_> {
                     && let Some(check) = turn_facts::kicked_cost(clause) =>
             {
                 check.query.compare(check.cmp, check.value)
+            }
+            C::Variant28(_)
+                if self.context == Context::Spell
+                    && super::costs::this_spell_cost_paid(condition)
+                    && let Some(identity) = self.optional_placement =>
+            {
+                kir::HistoryQuery::paid_cost(identity).compare(kir::Cmp::AtLeast, Quantity::from(1))
             }
             _ => return Ok(None),
         }))
@@ -2022,7 +2106,14 @@ fn repeat(
         None => Cond::All { conditions: vec![] },
         Some((path, printed, unless)) => {
             let mut used = false;
-            let condition = site.condition(path, printed, Some((&members, &mut used)), None)?;
+            // CR 400.7: the body runs before each read, so any member
+            // that may move an object may have moved the source.
+            let moved = instructions
+                .iter()
+                .any(|Instruction::Kernel { node, .. }| may_move(node))
+                || members.iter().any(may_move);
+            let condition =
+                site.condition(path, printed, Some((&members, &mut used)), None, moved)?;
             if *unless {
                 Cond::Not {
                     condition: Box::new(condition),
@@ -2230,7 +2321,7 @@ fn wrap(
         (mut body, linked): (Vec<Node>, bool),
         nodes: &[Node],
         uses_result: &mut bool,
-        (site, first_move): (&Site<'_>, usize),
+        (site, first_move, repeat_moves): (&Site<'_>, usize, bool),
     ) -> Result<Node, Failure> {
         let body = if body.len() == 1 && !linked {
             body.remove(0)
@@ -2242,7 +2333,7 @@ fn wrap(
             child.kind.expect("wrap"),
             body,
             nodes,
-            moved_before,
+            (moved_before, moved_before || repeat_moves),
             uses_result,
         )
     }
@@ -2252,7 +2343,7 @@ fn wrap(
         tree: &Tree<'_>,
         members: &[Node],
         offset: usize,
-        site: (&Site<'_>, usize),
+        site: (&Site<'_>, usize, bool),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -2277,7 +2368,7 @@ fn wrap(
         block: &[Instruction],
         units: &[(usize, &Node)],
         first: &[usize],
-        site: (&Site<'_>, usize),
+        site: (&Site<'_>, usize, bool),
     ) -> Result<(Vec<Node>, bool), Failure> {
         let (mut nodes, mut uses_result) = (vec![], false);
         let mut at = tree.start;
@@ -2313,7 +2404,17 @@ fn wrap(
         }
         Ok((nodes, uses_result))
     }
-    let (mut nodes, linked) = render(&root, &block, &block_units, &first, (site, first_move))?;
+    // CR 400.7, 608.2c: in a repeated block a later member of one pass
+    // runs before the next pass's reads.
+    let repeat_moves =
+        peeled.repeat.is_some() && block_units.iter().any(|(_, node)| may_move(node));
+    let (mut nodes, linked) = render(
+        &root,
+        &block,
+        &block_units,
+        &first,
+        (site, first_move, repeat_moves),
+    )?;
     if linked {
         nodes = vec![Node::Seq(nodes)];
     }
@@ -2389,6 +2490,9 @@ fn may_move(node: &Node) -> bool {
             | V::Search { .. }
             | V::Counter { .. }
             | V::PartitionLibraryTop { .. } => true,
+            // CR 702.26b, d: no zone change, but a later read treats a
+            // phased-out permanent as though it doesn't exist.
+            V::PhaseOut { .. } => true,
             // CR 704.3: damage is acted on by state-based actions, which
             // are not checked while a spell or ability resolves.
             V::RetargetSpell { .. }
@@ -2427,6 +2531,7 @@ fn may_move(node: &Node) -> bool {
                     | ResolutionCost::TapSource
                     | ResolutionCost::PayLife { .. }
                     | ResolutionCost::RemoveSourceCounters { .. }
+                    | ResolutionCost::PlaceCounters { .. }
                     | ResolutionCost::Loyalty { .. } => false,
                 }
         }
@@ -2585,7 +2690,9 @@ mod tests {
             index: 0,
             typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
             context: Context::Spell,
+            optional_placement: None,
             vars: &VarIds::default(),
+            trigger: None,
         };
         let kernel = |node| Instruction::Kernel {
             node,
@@ -3358,5 +3465,64 @@ mod tests {
             chooser: you,
             node: Box::new(Node::Seq(vec![gain, mill])),
         }));
+    }
+
+    const DRAGSTER: &str =
+        include_str!("../../../../tests/fixtures/cards/6aa96a6e-9a88-4662-aa26-b4c16c0ef650.json");
+
+    /// Daredevil Dragster with its end-of-combat ability edited.
+    fn dragster_with(edit: impl FnOnce(&mut Value)) -> crate::compose::tests::EditedSource {
+        crate::compose::tests::edit_source(DRAGSTER, |row| {
+            let result = &mut row["faces"][0]["result"];
+            edit(&mut result["abilities"][0]);
+            result["lines"][0]["ability"] = result["abilities"][0].clone();
+        })
+    }
+
+    /// CR 608.2c, 608.2h: the source's counters are read only when the
+    /// account proves nothing earlier in this resolution may have moved it
+    /// and the kind is one admitted kind, not a sum over every kind.
+    #[test]
+    fn source_counter_reads_reject_each_unproved_guard() {
+        let earlier_mass = dragster_with(|ability| {
+            let effects = &mut ability["effects"];
+            effects[0]["steps"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"effect": "return-to-hand",
+                "what": {"ref": "all", "filter": {"types": ["artifact"]}}, "to": "owner"}));
+            effects[1]["steps"].as_array_mut().unwrap().remove(0);
+        });
+        let kind = dragster_with(|ability| {
+            ability["effects"][1]["condition"]["filter"]["counterConstraints"][0]["counter"] =
+                json!({"type": "time"});
+        });
+        let any_kind = dragster_with(|ability| {
+            ability["effects"][1]["condition"]["filter"]["counterConstraints"][0]["counter"] =
+                json!("any");
+        });
+        let instead = dragster_with(|ability| {
+            let block = &mut ability["effects"][1];
+            let condition = block.as_object_mut().unwrap().remove("condition").unwrap();
+            block.as_object_mut().unwrap().remove("conditionKind");
+            let draw = block["steps"][1].clone();
+            let sacrifice = block["steps"][0].clone();
+            block["steps"] = json!([{"effect": "self-replacement", "original": draw,
+                "condition": condition, "instead": [sacrifice], "targetPolicy": "retain-original"}]);
+        });
+        for (edited, expected) in [
+            // An "instead" site has no ordered siblings to clear the source.
+            (instead, "condition:source_moved"),
+            (earlier_mass, "condition:source_moved"),
+            // A rules counter (CR 122.1, time) has no plain kind to read;
+            // the trigger site's lowering refuses it the same way.
+            (kind, "condition:counter_comparison"),
+            (any_kind, "condition:counter_kind"),
+        ] {
+            match ether_well_compiled(&edited) {
+                CompileResult::Unsupported { reason, .. } => assert_eq!(reason, expected),
+                other => panic!("{expected}: {other:?}"),
+            }
+        }
     }
 }

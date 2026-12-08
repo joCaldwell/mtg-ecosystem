@@ -23,7 +23,7 @@ use mtg_contracts::kir::{
 mod control;
 mod exec;
 pub use control::Task;
-pub(super) use exec::library::{EntryQuestion, EntryReveals};
+pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 608.2h: an upper bound on a resolution count recorded when its step
 /// was performed. Later instructions of the same program may change the
@@ -160,10 +160,11 @@ fn execute_kernel(
     if let Node::Delayed {
         event,
         capture_from,
+        capture_event_object,
         ..
     } = &node
     {
-        return txn.execute_delayed_trigger(frame, event, *capture_from);
+        return txn.execute_delayed_trigger(frame, event, *capture_from, *capture_event_object);
     }
     if node.verb().is_some_and(Verb::is_evaluated) {
         return txn.begin_kernel_control(frame);
@@ -209,10 +210,10 @@ fn execute_kernel(
             amount,
         } => txn.give_counters(frame, &player, counter, &amount, source_block),
         Verb::RemoveCounters {
-            from: Ref::Target { slot },
+            from,
             counter,
             amount,
-        } => txn.remove_counters_from_target(frame, slot, &counter, &amount, source_block),
+        } => txn.remove_counters(frame, &from, &counter, &amount, source_block),
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
         Verb::Attach {
             what: Ref::Source,

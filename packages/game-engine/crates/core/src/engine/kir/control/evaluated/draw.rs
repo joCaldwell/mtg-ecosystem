@@ -120,6 +120,17 @@ fn draw_player(task: &Task) -> Result<PlayerId, String> {
 }
 
 fn step_sequence(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
+    // CR 608.2h: a member whose count was fixed at 0 draws nothing.
+    if let Stage::Step(StepProgress::Sequence { total, result, .. }) = &task.stage
+        && *total == Quantity::zero()
+    {
+        let result = result.clone();
+        return txn.complete_evaluated(
+            &task,
+            Some(result),
+            [InstructionOutcome::Effect { actual: None }],
+        );
+    }
     let player = RulesTxn::draw_player(&task)?;
     if !txn.is_live(player) {
         return txn.draw_result(task, None, None);

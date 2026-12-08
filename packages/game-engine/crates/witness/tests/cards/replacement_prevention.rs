@@ -34,6 +34,8 @@ const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 const ARGIVIAN_BLACKSMITH: &str = record!("80240b6b-d20d-4dfb-a2c5-c272c3b43a70");
 const JUGGERNAUT: &str = record!("4ac9116f-36bc-4d71-b696-d6ee064e1d58");
 const SKILLED_ANIMATOR: &str = record!("6e51a0b2-e07f-4c9d-b055-dd1dcd2e29d4");
+const KEEPER_OF_KOOKUS: &str = record!("97417270-e525-4261-b7d9-0dde3360e666");
+const CRIMSON_ACOLYTE: &str = record!("969626f0-19d9-47ae-8766-4d59269e389c");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -69,6 +71,8 @@ fn seated(cards: &[(&str, u8, Zone)]) -> Game {
         VODALIAN_ZOMBIE,
         KING_TCHALLA,
         JACE_BELEREN,
+        KEEPER_OF_KOOKUS,
+        CRIMSON_ACOLYTE,
     ] {
         catalog.definitions.push(lowered(raw));
     }
@@ -973,4 +977,359 @@ fn replacement_prevention_shield_on_a_creature_prevents_combat_damage() {
     };
     assert!(matches!(&effect.kind,
         ResolvedEffectKind::PreventDamage { remaining: Some(r), .. } if *r == 1.into()));
+}
+
+/// Restores `g` with its one pending fixed-colour protection row moved under
+/// the protection-from-everything key and edited by `forge`, and returns the
+/// refusal.
+fn forged_everything_row(g: &Game, forge: impl Fn(&mut serde_json::Value)) -> String {
+    let mut snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let group = &mut snapshot["state"]["frame"]["batch"]["occurrences"][0]["group"];
+    let rows = group["applications"].as_array_mut().unwrap();
+    let mut colour = rows
+        .iter_mut()
+        .filter(|row| row["effect"]["effect"] == "intrinsic_protection_from_color");
+    let row = colour.next().expect("a fixed-colour row");
+    assert!(colour.next().is_none());
+    let source = row["effect"]["source"].clone();
+    row["effect"] =
+        serde_json::json!({"effect": "intrinsic_protection_from_everything", "source": source});
+    forge(row);
+    snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
+    match Game::restore(g.prepared.as_ref().clone(), &snapshot.to_string()) {
+        Ok(_) => panic!("forged everything row restored"),
+        Err(refusal) => refusal,
+    }
+}
+
+/// CR 615, 702.16e, 702.16j, 800.4a: reader test. No admitted definition
+/// has protection from everything (the executes tier admits it on no card
+/// kind and the testkit validates every catalog), so no game holds the
+/// everything row. Seat 1's Vodalian Zombie blocks a green Bears and its
+/// protection from green prevents the damage while seat 2 still orders
+/// Shieldmate's Blessing and Urza's Armor in the same simultaneous damage;
+/// seat 1 then concedes. That kept colour row, moved under the everything
+/// key, is refused on restore: with no kept protector facts, with the colour
+/// row's facts as they are, and with the kept keywords naming protection
+/// from everything that the protector's definition does not print.
+#[test]
+fn replacement_prevention_everything_row_reads_its_kept_protector() {
+    let mut g = seated(&[
+        ("Vodalian Zombie", 1, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Shieldmate's Blessing", 0, hand(P0)),
+        ("Plains", 0, bf()),
+        ("Urza's Armor", 2, bf()),
+    ]);
+    cast(&mut g, 3, vec![TargetEntity::Player { player: P2 }]);
+    let zombie = object(&g, 0);
+    let (mut conceded, mut after) = (false, 0);
+    for _ in 0..120 {
+        let r = Driver::request(&mut g, u64::MAX);
+        let answer = match &r.reason {
+            Reason::Attackers => r.attack(vec![(object(&g, 1), P1), (object(&g, 2), P2)]),
+            Reason::Blockers if r.player == P1 => r.block(vec![(zombie, object(&g, 1))]),
+            Reason::Blockers => r.block(vec![]),
+            Reason::Replacement { .. } if !conceded => {
+                assert_eq!(r.player, P2);
+                let tx = g.pending_damage().unwrap();
+                assert!(tx.applications.iter().any(|a| matches!(a.effect,
+                    EffectKey::IntrinsicProtectionFromColor { source, .. } if source == zombie)));
+                checked(&g);
+                g.concede(P1).unwrap();
+                conceded = true;
+                continue;
+            }
+            Reason::Replacement { .. } => {
+                assert!(g.state.rules.objects.get(&zombie.card).is_none());
+                checked(&g);
+                let missing = forged_everything_row(&g, |row| {
+                    row.as_object_mut()
+                        .unwrap()
+                        .remove("qualification")
+                        .unwrap();
+                });
+                assert!(
+                    missing.contains("missing consumed protection-from-everything facts"),
+                    "{missing}"
+                );
+                let reused = forged_everything_row(&g, |_| {});
+                assert!(
+                    reused.contains("invalid intrinsic prevention prefix"),
+                    "{reused}"
+                );
+                let unprinted = forged_everything_row(&g, |row| {
+                    row["qualification"]["effect_source"]["keywords"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push("protection_from_everything".into());
+                });
+                assert!(
+                    unprinted.contains("invalid intrinsic prevention prefix"),
+                    "{unprinted}"
+                );
+                after += 1;
+                r.select(r.candidates[0].clone())
+            }
+            Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => break,
+            Reason::Priority => mtg_witness::temporary::pass(&r),
+            other => panic!("everything row {other:?}"),
+        };
+        g.respond(r.player, r.id, answer).unwrap();
+    }
+    assert!(conceded && after == 1 && !g.is_live(P1));
+    // The Zombie's own damage to the blocked Bears is never prevented.
+    assert_eq!(zone(&g, 1), Zone::Graveyard { owner: P0 });
+    assert_eq!(life(&g, P2), 40.into());
+    for seat in [P0, P2, PlayerId(3)] {
+        assert!(g.is_live(seat));
+    }
+    checked(&g);
+}
+
+/// Decodes `g`'s snapshot, edited by `forge`, under `prepared` through
+/// `Game::read_snapshot`: strict decode, identity and hash, then
+/// `validate_state` (whose pending-batch check reads every damage row), but
+/// no replay of accepted inputs.
+fn read_forged(
+    g: &Game,
+    prepared: &Prepared,
+    forge: impl FnOnce(&mut serde_json::Value),
+) -> Result<Game, String> {
+    let mut snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    forge(&mut snapshot);
+    snapshot["catalog_digest"] = prepared.catalog_digest().into();
+    snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
+    Game::read_snapshot(prepared.clone(), &snapshot.to_string()).map(|(game, _)| game)
+}
+
+/// CR 120.1, 120.3c, 615, 702.16e: constructed-state reader test, not a
+/// card witness. No admitted card at the R7 cut gives a noncreature
+/// permanent protection from a colour, so Crimson Acolyte's resolved
+/// "target creature gains protection from red" is moved by hand from the
+/// Acolyte onto seat 1's Jace Beleren. Keeper of Kookus (red) attacks Jace
+/// and Grizzly Bears attacks seat 2, whose Urza's Armor and Shieldmate's
+/// Blessing make seat 2 order its damage, so the batch waits with Jace's
+/// protection row already applied. Entry points: `Game::validate_state` on
+/// the live game (the pending-batch check) and `Game::read_snapshot` of its
+/// snapshot (decode, hash, `validate_state`), with Jace present and, on the
+/// second pass, after seat 1 concedes and Jace has left; then the batch
+/// settles through `PendingBatch::authorize`. Jace keeps all 3 loyalty.
+/// `Game::restore`, which replays the accepted inputs, refuses the snapshot:
+/// the replay never moves the grant. Journal recovery is not run for the same
+/// reason.
+#[test]
+fn replacement_prevention_protection_on_a_planeswalker_reads_its_kept_facts() {
+    for concede in [false, true] {
+        let mut g = seated(&[
+            ("Crimson Acolyte", 0, bf()),
+            ("Keeper of Kookus", 0, bf()),
+            ("Grizzly Bears", 0, bf()),
+            ("Shieldmate's Blessing", 0, hand(P0)),
+            ("Plains", 0, bf()),
+            ("Plains", 0, bf()),
+            ("Jace Beleren", 1, bf()),
+            ("Urza's Armor", 2, bf()),
+        ]);
+        let [acolyte, keeper, bears, jace] = [0, 1, 2, 6].map(|id| object(&g, id));
+        cast(&mut g, 3, vec![TargetEntity::Player { player: P2 }]);
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object: acolyte,
+                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            },
+        );
+        let r = Driver::request(&mut g, u64::MAX);
+        g.respond(r.player, r.id, r.targets(vec![acolyte])).unwrap();
+        mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
+        let handles: Vec<_> = (0..4)
+            .map(|viewer| g.stored_handle_for(PlayerId(viewer), jace).unwrap())
+            .collect();
+        let grant = g
+            .state
+            .rules
+            .effects
+            .iter_mut()
+            .find(|e| matches!(e.kind, ResolvedEffectKind::Continuous { .. }))
+            .expect("the Acolyte's grant resolved");
+        let ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } = &mut grant.kind
+        else {
+            unreachable!()
+        };
+        assert!(
+            changes
+                .iter()
+                .any(|c| matches!(c, ResolvedChange::AddKeywords { keywords }
+            if keywords.contains(&KeywordAbility::ProtectionFromRed)))
+        );
+        assert_eq!(*targets, vec![acolyte]);
+        *targets = vec![jace];
+        grant.target_handles = handles;
+        g.validate_state().unwrap();
+        let row = EffectKey::IntrinsicProtectionFromColor {
+            source: jace,
+            color: Color::R,
+        };
+        let mut choices = 0;
+        for _ in 0..120 {
+            let r = Driver::request(&mut g, u64::MAX);
+            let answer = match &r.reason {
+                Reason::Attackers => {
+                    let Shape::Pick { slots, .. } = &r.shape else {
+                        panic!("expected pick")
+                    };
+                    let index = |c| r.index(&c).unwrap();
+                    let [k, b] = [keeper, bears].map(|object| index(Candidate::Object { object }));
+                    let [at_jace, at_p2] = [
+                        index(Candidate::Object { object: jace }),
+                        index(Candidate::Player { player: P2 }),
+                    ];
+                    Answer::Pick {
+                        picks: slots
+                            .iter()
+                            .map(|s| match s.subject {
+                                Some(x) if x == k => vec![at_jace],
+                                Some(x) if x == b => vec![at_p2],
+                                _ => vec![],
+                            })
+                            .collect(),
+                    }
+                }
+                Reason::Blockers => r.block(vec![]),
+                Reason::Replacement { .. } => {
+                    assert_eq!(r.player, P2);
+                    let tx = g.pending_damage().unwrap();
+                    assert!(tx.applications.iter().any(|a| a.effect == row));
+                    g.validate_state().unwrap();
+                    read_forged(&g, &g.prepared, |_| {}).unwrap();
+                    // The replay of the accepted inputs never moves the grant.
+                    assert!(
+                        Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).is_err()
+                    );
+                    assert_eq!(
+                        g.state.rules.objects.get(&jace.card).is_none(),
+                        concede && choices == 1
+                    );
+                    if concede && choices == 0 {
+                        g.concede(P1).unwrap();
+                        choices += 1;
+                        continue;
+                    }
+                    choices += 1;
+                    r.select(r.candidates[0].clone())
+                }
+                Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => break,
+                Reason::Priority => mtg_witness::temporary::pass(&r),
+                other => panic!("planeswalker protection {other:?}"),
+            };
+            g.respond(r.player, r.id, answer).unwrap();
+        }
+        assert_eq!(g.state.rules.turn.step, TurnStep::PostcombatMain);
+        assert_eq!(choices, if concede { 2 } else { 1 });
+        if !concede {
+            assert_eq!(loyalty(&g, 6), 3.into());
+        }
+        g.validate_state().unwrap();
+    }
+}
+
+/// CR 615, 702.16e, 702.16j, 800.4a: the accepting side of the
+/// protection-from-everything row, a constructed-state reader test. No
+/// admitted definition prints protection from everything, so the colour row
+/// of `replacement_prevention_everything_row_reads_its_kept_protector` is
+/// moved under the everything key with that keyword added to its kept
+/// facts, and decoded (`Game::read_snapshot`) under a catalog whose Vodalian
+/// Zombie prints it (`unadmitted_definition`, never admitted). It is
+/// accepted with the Zombie present and again after seat 1 concedes and the
+/// Zombie has left. The arm has no creature test of its own; it shares
+/// `kept_protector` with the colour row. The first admitted card with
+/// protection from everything still owes its card witness.
+#[test]
+fn replacement_prevention_everything_row_accepts_its_kept_protector() {
+    let mut g = seated(&[
+        ("Vodalian Zombie", 1, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Grizzly Bears", 0, bf()),
+        ("Shieldmate's Blessing", 0, hand(P0)),
+        ("Plains", 0, bf()),
+        ("Urza's Armor", 2, bf()),
+    ]);
+    cast(&mut g, 3, vec![TargetEntity::Player { player: P2 }]);
+    let zombie = object(&g, 0);
+    let oracle_id = lowered(VODALIAN_ZOMBIE).oracle_id;
+    let printed = unadmitted_definition(&g.prepared, &oracle_id, |d| {
+        d.keywords.push(KeywordAbility::ProtectionFromEverything);
+    });
+    let everything = |snapshot: &mut serde_json::Value| {
+        let group = &mut snapshot["state"]["frame"]["batch"]["occurrences"][0]["group"];
+        // The Zombie's kept facts as a damage source print it too.
+        for entry in group["entries"].as_array_mut().unwrap() {
+            if entry["source"]["object"]["card"] == zombie.card.0 {
+                entry["source"]["keywords"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push("protection_from_everything".into());
+            }
+        }
+        let rows = group["applications"].as_array_mut().unwrap();
+        let row = rows
+            .iter_mut()
+            .find(|row| row["effect"]["effect"] == "intrinsic_protection_from_color")
+            .expect("a fixed-colour row");
+        let source = row["effect"]["source"].clone();
+        let colour = std::mem::replace(
+            &mut row["effect"],
+            serde_json::json!({"effect": "intrinsic_protection_from_everything", "source": source}),
+        );
+        let key = row["effect"].clone();
+        let damage = row["damage"].clone();
+        row["qualification"]["effect_source"]["keywords"]
+            .as_array_mut()
+            .unwrap()
+            .push("protection_from_everything".into());
+        for entry in group["entries"].as_array_mut().unwrap() {
+            if entry["id"] == damage {
+                for applied in entry["applied"].as_array_mut().unwrap() {
+                    if *applied == colour {
+                        *applied = key.clone();
+                    }
+                }
+            }
+        }
+    };
+    let (mut conceded, mut accepted) = (false, 0);
+    for _ in 0..120 {
+        let r = Driver::request(&mut g, u64::MAX);
+        let answer =
+            match &r.reason {
+                Reason::Attackers => r.attack(vec![(object(&g, 1), P1), (object(&g, 2), P2)]),
+                Reason::Blockers if r.player == P1 => r.block(vec![(zombie, object(&g, 1))]),
+                Reason::Blockers => r.block(vec![]),
+                Reason::Replacement { .. } => {
+                    assert_eq!(r.player, P2);
+                    assert_eq!(g.state.rules.objects.get(&zombie.card).is_some(), !conceded);
+                    let read = read_forged(&g, &printed, everything).unwrap();
+                    let tx = read.pending_damage().unwrap();
+                    assert!(tx.applications.iter().any(|a| a.effect
+                        == EffectKey::IntrinsicProtectionFromEverything { source: zombie }));
+                    accepted += 1;
+                    if !conceded {
+                        g.concede(P1).unwrap();
+                        conceded = true;
+                        continue;
+                    }
+                    r.select(r.candidates[0].clone())
+                }
+                Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => break,
+                Reason::Priority => mtg_witness::temporary::pass(&r),
+                other => panic!("everything row {other:?}"),
+            };
+        g.respond(r.player, r.id, answer).unwrap();
+    }
+    assert!(conceded && accepted == 2 && !g.is_live(P1));
+    checked(&g);
 }

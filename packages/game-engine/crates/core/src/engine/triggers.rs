@@ -79,6 +79,25 @@ impl PendingTrigger {
     }
 }
 
+impl TriggerInstance<'_> {
+    fn validate_binding(&self, txn: &RulesTxn) -> Result<(), String> {
+        let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. })
+            || self.witness.shared_counter_change().is_some()
+        {
+            let source = self.source.ok_or("trigger witness has no source")?;
+            Some(txn.effective_trigger(source, self.face, self.ability)?)
+        } else {
+            None
+        };
+        self.binding.validate(
+            txn,
+            self.witness,
+            definition.as_ref().map(|row| row.condition.pattern()),
+            self.controller,
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerPlacement {
@@ -130,7 +149,7 @@ enum TriggerMovement {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum TriggerSubject {
     Object(ObjectId),
-    Counter(ObjectId, kir::CounterKind),
+    Counter(ObjectId, kir::CounterKind, Option<u32>),
     BlockPair(BlockPair),
 }
 
@@ -368,12 +387,14 @@ impl<'a> From<&'a ObjectBefore> for EventObjectEvidence<'a> {
 impl EventBinding {
     pub(super) fn from_witness(
         witness: &TriggerEventWitness,
+        pattern: Option<&EventPattern>,
         observers: &RulesTxn,
         after: &RulesTxn,
     ) -> Result<Self, String> {
         let mut binding = Self::default();
+        let group_source = witness.grouped_damage_source(pattern)?;
         for role in EventObjectRole::ALL {
-            let Some(evidence) = witness.object_evidence(role) else {
+            let Some(evidence) = witness.binding_evidence(role, group_source) else {
                 continue;
             };
             let facts = match evidence.facts {
@@ -429,6 +450,51 @@ impl EventBinding {
         self.amounts.get(&role)
     }
 
+    fn valid_amounts(
+        &self,
+        witness: &TriggerEventWitness,
+        pattern: Option<&EventPattern>,
+        controller: PlayerId,
+    ) -> bool {
+        let (Some(change), Some(pattern)) = (witness.shared_counter_change(), pattern) else {
+            return self.amounts == witness.amount_bindings();
+        };
+        let Some(actual) = self.role_amount(EventAmountRole::Occurrence) else {
+            return false;
+        };
+        let total = change.delta();
+        // The history identifies the positive placers and the whole delta.
+        // Each represented placer contributed at least one counter. Exact
+        // shares are re-derived from the applications in accepted-input replay.
+        pattern.alternatives().any(|event| match event {
+            EventPattern::CountersPlaced {
+                counter, placer, ..
+            } if *counter == change.counter => {
+                let matched = change
+                    .placed_by
+                    .iter()
+                    .copied()
+                    .filter(|&player| {
+                        placer
+                            .as_ref()
+                            .is_none_or(|who| player_in(who, Some(player), controller))
+                    })
+                    .count();
+                let unmatched = change.placed_by.len() - matched;
+                if unmatched == 0 {
+                    return *actual == total;
+                }
+                let mut maximum = total.clone();
+                maximum.subtract(&Quantity::from(unmatched as i64));
+                matched > 0 && *actual >= Quantity::from(matched as i64) && *actual <= maximum
+            }
+            EventPattern::CounterThreshold { counter, .. } if *counter == change.counter => {
+                *actual == total
+            }
+            _ => false,
+        })
+    }
+
     /// CR 603.10a: the pre-event observer's battlefield appearance, kept
     /// by the pending or stacked trigger even after the successor moves.
     pub(super) fn departure_facts(&self, role: EventObjectRole) -> Option<&ObjectBefore> {
@@ -455,6 +521,13 @@ impl EventBinding {
                 .filter(|facts| facts.zone == row.facts.zone)
                 .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
         )
+    }
+
+    /// CR 603.7c: a delayed permanent action keeps the occurrence's
+    /// incarnation even when it has already left the battlefield.
+    pub(super) fn battlefield_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
+        let facts = &self.objects.get(&role)?.facts;
+        (facts.zone == Zone::Battlefield).then_some(facts.object)
     }
 
     /// CR 400.7: acting on an event object requires the same incarnation
@@ -497,8 +570,11 @@ impl EventBinding {
         row: &EventObjectBinding,
         facts: &ObjectBefore,
     ) -> bool {
+        // CR 608.2h: a battlefield or stack appearance (the cast spell)
+        // keeps its last-known facts once it leaves that zone.
         row.facts.object == facts.object
-            && row.facts.zone == Zone::Battlefield
+            && matches!(row.facts.zone, Zone::Battlefield | Zone::Stack)
+            && facts.zone == row.facts.zone
             && (!witness.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
     }
 
@@ -510,9 +586,15 @@ impl EventBinding {
         }
     }
 
-    fn validate(&self, game: &RulesTxn, witness: &TriggerEventWitness) -> Result<(), String> {
+    fn validate(
+        &self,
+        game: &RulesTxn,
+        witness: &TriggerEventWitness,
+        pattern: Option<&EventPattern>,
+        controller: PlayerId,
+    ) -> Result<(), String> {
         if self.players != witness.player_bindings(self.frozen_controller(witness))
-            || self.amounts != witness.amount_bindings()
+            || !self.valid_amounts(witness, pattern, controller)
             || self
                 .players
                 .values()
@@ -520,8 +602,12 @@ impl EventBinding {
         {
             return Err("invalid triggered event binding".into());
         }
+        let group_source = witness.grouped_damage_source(pattern)?;
         for role in EventObjectRole::ALL {
-            let (row, evidence) = (self.objects.get(&role), witness.object_evidence(role));
+            let (row, evidence) = (
+                self.objects.get(&role),
+                witness.binding_evidence(role, group_source),
+            );
             let (row, evidence) = match (row, evidence) {
                 (None, None) => continue,
                 (Some(row), Some(evidence)) => (row, evidence),
@@ -555,7 +641,6 @@ impl EventBinding {
             }
             if let Some(last) = &row.last_known {
                 if !Self::tracks_departure(witness, role, row, last)
-                    || last.zone != Zone::Battlefield
                     || last.owner != facts.owner
                     || last.default_controller != facts.default_controller
                 {
@@ -675,6 +760,8 @@ pub enum TriggerEventWitness {
         member: EventId,
         change: Box<CounterChange>,
         holder: Box<ObjectBefore>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ordinal: Option<u32>,
     },
     /// CR 603.6a, 603.10: an entry whose pattern read the entering
     /// permanent's characteristics, with the facts it was matched on.
@@ -902,6 +989,7 @@ pub struct DeclaredAttacker {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum WitnessMember {
     Actual(EventId),
+    CounterUnit { member: EventId, ordinal: u32 },
     BlockPair(BlockPair),
 }
 
@@ -913,6 +1001,7 @@ struct BlockPair {
 
 struct ActualTriggerContext<'a> {
     prior: &'a RulesTxn,
+    occurrence: &'a OccurrenceResult,
     members: &'a [Actual],
     all: &'a [Vec<Actual>],
     public_order: &'a [ObjectId],
@@ -921,6 +1010,17 @@ struct ActualTriggerContext<'a> {
 }
 
 impl TriggerEventWitness {
+    fn shared_counter_change(&self) -> Option<&CounterChange> {
+        match self {
+            Self::CounterChanged {
+                change,
+                ordinal: None,
+                ..
+            } if change.placed_by.len() > 1 => Some(change),
+            _ => None,
+        }
+    }
+
     fn attack_defender_key(&self) -> Option<AttackDefenderKey> {
         match self {
             Self::AttackDeclared {
@@ -947,6 +1047,14 @@ impl TriggerEventWitness {
         find_actual: impl FnOnce() -> Option<EventId>,
     ) -> Option<WitnessMember> {
         match self {
+            Self::CounterChanged {
+                member,
+                ordinal: Some(ordinal),
+                ..
+            } => Some(WitnessMember::CounterUnit {
+                member: member.clone(),
+                ordinal: *ordinal,
+            }),
             Self::CounterChanged { member, change, .. } => Some(WitnessMember::Actual(
                 change.with_entry.as_ref().unwrap_or(member).clone(),
             )),
@@ -1034,6 +1142,45 @@ impl TriggerEventWitness {
             | Self::ResolutionPerformed { .. } => None,
         }
     }
+    fn binding_evidence<'a>(
+        &'a self,
+        role: EventObjectRole,
+        group_source: Option<&'a ObjectBefore>,
+    ) -> Option<EventObjectEvidence<'a>> {
+        if role == EventObjectRole::DealtDamage
+            && let Some(facts) = group_source
+        {
+            return Some(facts.into());
+        }
+        self.object_evidence(role)
+    }
+
+    /// CR 603.2c, 608.2h: the group's single dealer has one appearance.
+    /// The same projection authenticates the binding when it is restored.
+    fn grouped_damage_source(
+        &self,
+        pattern: Option<&EventPattern>,
+    ) -> Result<Option<&ObjectBefore>, String> {
+        let role = EventObjectRole::DealtDamage;
+        let Self::Grouped { members, .. } = self else {
+            return Ok(None);
+        };
+        if !pattern.is_some_and(|event| event.supplies_object(role)) {
+            return Ok(None);
+        }
+        let mut sources = members
+            .iter()
+            .map(|member| member.witness.object_evidence(role).and_then(|e| e.facts));
+        let source = sources
+            .next()
+            .flatten()
+            .ok_or("missing grouped damage source")?;
+        if !sources.all(|member| member == Some(source)) {
+            return Err("inconsistent grouped damage source facts".into());
+        }
+        Ok(Some(source))
+    }
+
     fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
         use EventObjectRole as Role;
         let appearance = |id, zone| EventObjectEvidence {
@@ -1215,6 +1362,9 @@ impl TriggerEventWitness {
     fn occurrence_amount(&self) -> Option<Quantity> {
         match self {
             Self::DamageDealt { damage, .. } => Some(damage.amount.clone()),
+            Self::CounterChanged {
+                ordinal: Some(_), ..
+            } => Some(1.into()),
             Self::CounterChanged { change, .. } if change.current > change.previous => {
                 Some(change.delta())
             }
@@ -1362,27 +1512,35 @@ fn cast_spell_holds(
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
+    cast_facts_hold(txn, spell, cast.stack_id, &cast.spell, you, live, identity)
+}
+
+/// [`cast_spell_holds`] for the spell `facts` cast as `stack_id`.
+pub(in crate::engine) fn cast_facts_hold(
+    txn: &RulesTxn,
+    spell: &Pred,
+    stack_id: StackId,
+    facts: &ObjectBefore,
+    you: PlayerId,
+    live: bool,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> bool {
     let mana_value = txn
         .state
         .rules
         .history
-        .cast(cast.stack_id)
+        .cast(stack_id)
         .map(|cast| &cast.mana_value);
-    let facts = Frozen {
-        facts: &cast.spell,
+    let frozen = Frozen {
+        facts,
         token: false,
         commander: None,
         live,
     };
-    predicate_holds(
-        spell,
-        Some(cast.spell.object),
-        identity,
-        &|atom| match atom {
-            Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
-            atom => query::matches_atom(&facts, you, atom) == Tri::Yes,
-        },
-    )
+    predicate_holds(spell, Some(facts.object), identity, &|atom| match atom {
+        Atom::ManaValue { cmp, value } => query::compare(mana_value, *cmp, value),
+        atom => query::matches_atom(&frozen, you, atom) == Tri::Yes,
+    })
 }
 
 /// CR 122.6, 603.2c, 614.6: the settled placement has its own actor and
@@ -1405,8 +1563,9 @@ fn counter_pattern_holds(
             object,
             counter,
             placer,
+            ..
         } if change.current > change.previous
-            && change.placed_by.is_some_and(|player| {
+            && change.placed_by.iter().copied().any(|player| {
                 placer
                     .as_ref()
                     .is_none_or(|who| player_in(who, Some(player), you))

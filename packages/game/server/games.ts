@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import type { GameAdmission, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameLaunchResult, GamePause, GameRecord, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { GameAdmission, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sameIdentity = (a: GameIdentity, b: GameIdentity) => a.catalog_sha256 === b.catalog_sha256 && a.profile === b.profile && a.engine_build_id === b.engine_build_id && a.server_build_id === b.server_build_id;
@@ -17,7 +17,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   // servers. Each record resolves its adapter; an away server has none.
   const adapterFor = (game: { server?: string }): NativeGameAdapter | undefined => game.server ? options.servers?.adapter(game.server) : options.native;
   const browserQualified = (game: { server?: string }, adapter: NativeGameAdapter): boolean =>
-    game.server ? options.servers?.browser_session_qualified(adapter.identity) === true : options.browser_session_qualified === true;
+    game.server ? options.servers?.browser_session_qualified(game.server) === true : options.browser_session_qualified === true;
   const timeout = options.operation_timeout_ms ?? 10_000;
   const thinkTime = options.human_think_time_ms ?? 30 * 60_000;
   const lifetime = options.game_lifetime_ms ?? 8 * 60 * 60_000;
@@ -193,9 +193,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function away(record: GameRecord, server: string): Promise<GameRecord> {
     const live = record.state === "provisioning" || record.state === "active";
     if (!await sql(() => ports.servers.exists(server))) {
-      // Removing a server revokes its key; the server stops its own games when
-      // the site refuses it, so there is nothing left to acknowledge here.
-      if (live) { record.state = "interrupted"; record.pause = "native_unavailable"; }
+      // Removing a server revokes its key and ends its games, paused ones too,
+      // with no result; the server stops its own games when the site refuses
+      // it, so there is nothing left to acknowledge here.
+      if (record.state !== "completed" && record.state !== "interrupted") { record.state = "interrupted"; record.pause = "native_unavailable"; record.outcome = null; }
       record.consumers_stopped = true; record.absent_since = null;
       await save(record); owned.delete(record.id); return record;
     }
@@ -270,7 +271,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function resume(actor: Actor, id: string): Promise<GameLaunchResult> {
     const initial = await sql(() => read(actor, id));
     const native = adapterFor(initial);
-    if (initial.server && !native && !closed) return { admission: unavailable("native_unavailable"), game: initial };
+    // A removed server's game ends here even if its removal never finished.
+    if (initial.server && !native && !closed) return { admission: unavailable("native_unavailable"), game: await run(initial) };
     if (closed || !native?.lifecycle_qualified || !browserQualified(initial, native)) return { admission: unavailable("session_incomplete"), game: initial };
     // Reconcile the immutable game deck, never the mutable library deck.
     const admitted = await check(initial.deck, initial.server);
@@ -279,6 +281,72 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const result = await run(game, actor);
     await sql(() => read(actor, id));
     return { admission: admitted, game: result };
+  }
+  const ended = (game: GameRecord) => game.state === "completed" || game.state === "interrupted";
+  const ownedOn = (actor: Actor, server: string) => sql(() => {
+    owns(actor, server);
+    return (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC").all(actor.user_id) as { record_json: string }[])
+      .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server === server);
+  });
+  /** The owner pauses every game on one server. Like absence, the pause counts
+   * toward neither lifetime nor think time; Resume restarts the same match. */
+  async function pauseServer(actor: Actor, server: string): Promise<{ paused: number }> {
+    let paused = 0;
+    for (const game of (await ownedOn(actor, server)).filter(game => !ended(game) && game.pause !== "owner_paused")) {
+      // Queue behind this game's supervision, and hold its slot so a sweep
+      // cannot reconcile a stale snapshot over the pause.
+      const existing = inflight.get(game.id);
+      const task = (async () => {
+        await existing?.catch(() => {});
+        const record = await sql(() => transaction(() => {
+          const current = read(actor, game.id);
+          // A fault pause stays a fault; only a pause for absence becomes the owner's.
+          if (ended(current) || current.pause === "owner_paused" || current.state === "paused" && (current.pause !== "native_unavailable" || current.absent_since == null)) return null;
+          current.state = "paused"; current.pause = "owner_paused"; current.absent_since ??= now();
+          writeRecord(current);
+          return current;
+        }));
+        if (!record) return game;
+        paused++;
+        const native = adapterFor(record);
+        if (native && !record.consumers_stopped) {
+          // A failed stop stays owned; supervision retries it.
+          owned.set(record.id, record);
+          try { await pause(native, record, "owner_paused"); } catch { /* retried */ }
+        }
+        return record;
+      })().finally(() => { if (inflight.get(game.id) === task) inflight.delete(game.id); });
+      inflight.set(game.id, task);
+      await task;
+    }
+    return { paused };
+  }
+  /** A removed server's games end now, paused ones included, with no result. */
+  async function serverRemoved(server: string): Promise<void> {
+    const games = await sql(() => (db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[])
+      .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server === server && !ended(game)));
+    await Promise.allSettled(games.map(async game => { await inflight.get(game.id)?.catch(() => {}); await run(game); }));
+  }
+  /** The owner's servers with their status and the games that have not ended. */
+  async function servers(actor: Actor): Promise<GameServersView> {
+    const { records, games } = await sql(() => {
+      authorize(actor);
+      const games = (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC").all(actor.user_id) as { record_json: string }[])
+        .map(row => JSON.parse(row.record_json) as GameRecord).filter(game => game.server && !ended(game));
+      return { records: ports.servers.list(actor), games };
+    });
+    return {
+      site_host: options.native !== undefined,
+      servers: records.map(server => ({
+        id: server.id, name: server.name, platform: server.platform, version: server.version, last_seen_at: server.last_seen_at,
+        ...(options.servers?.status(server.id) ?? { status: "offline" as const, engine_build_id: null, needed_version: null }),
+        games: games.filter(game => game.server === server.id),
+      })),
+    };
+  }
+  async function restartServer(actor: Actor, server: string): Promise<{ restarted: boolean }> {
+    await sql(() => owns(actor, server));
+    return { restarted: options.servers?.restart(server) ?? false };
   }
   async function drainStopJobs(): Promise<void> {
     const jobs = await sql(() => db.prepare("SELECT id,target_json FROM game_stop_jobs").all() as { id: string; target_json: string }[]);
@@ -300,10 +368,15 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (closed || !options.native?.lifecycle_qualified && !options.servers) return;
     const rows = await sql(() => db.prepare("SELECT record_json FROM game_launches").all() as { record_json: string }[]);
     const records = rows.map(row => JSON.parse(row.record_json) as GameRecord);
+    // A game whose server record is gone ends, paused or not, even when its
+    // removal was interrupted or predates this process.
+    const servers = new Set(records.flatMap(r => r.server && !ended(r) ? [r.server] : []));
+    const removed = new Set<string>();
+    for (const server of servers) if (!options.servers?.adapter(server) && !await sql(() => ports.servers.exists(server))) removed.add(server);
     // One queue per adapter: games on one host run in turn, but a server that
     // never answers cannot stall supervision of the site's or anyone else's.
     const queues = new Map<string, GameRecord[]>();
-    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || !record.consumers_stopped || owned.has(record.id)) {
+    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || !record.consumers_stopped || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
       const key = record.server ?? "", queue = queues.get(key);
       if (queue) queue.push(record); else queues.set(key, [record]);
     }
@@ -311,7 +384,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     await drainStopJobs();
   }
   return {
-    admission, launch, resume,
+    admission, launch, resume, servers, pauseServer, restartServer, serverRemoved,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);

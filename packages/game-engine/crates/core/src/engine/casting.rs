@@ -79,6 +79,19 @@ pub(super) struct ResolutionCast {
 }
 
 impl RulesTxn {
+    /// CR 601.2a-b, 708.4: the copiable values of the spell or permanent a
+    /// proposal would put on the stack or battlefield: its chosen face, or
+    /// the face-down characteristics. A proposal names its card and face;
+    /// it never answers from an incarnation that has left.
+    #[inline]
+    pub(super) fn proposal_definition(
+        &self,
+        object: ObjectId,
+        face_down: bool,
+    ) -> Result<&Definition, String> {
+        proposal_definition(self, object, face_down)
+    }
+
     #[inline]
     pub(super) fn announcement_mana_frame(&mut self, cast: Casting) -> Result<Frame, String> {
         announcement_mana_frame(self, cast)
@@ -607,6 +620,11 @@ fn priority_spell_with_grant(
         return Err(RuleError::illegal("invalid or unsupported cast"));
     }
     let program = definition.spell.as_ref().ok_or("missing cast program")?;
+    if txn.cast_prohibited(player, &definition.characteristics)? {
+        return Err(RuleError::illegal(
+            "a rule says this player can't cast this spell",
+        ));
+    }
     // CR 601.2/702.8a: only the permission authority supplies timing/zone
     // access. Global prohibitions still apply to every eventual authority.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -697,7 +715,7 @@ fn priority_spell_with_grant(
         ));
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None)?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
     {
         return Err(RuleError::illegal(
             "no legal mode selection for this proposal",
@@ -744,6 +762,12 @@ fn face_down_announcement(
         .spell
         .as_ref()
         .ok_or("missing face-down program")?;
+    // CR 708.4: a face-down spell has only its face-down characteristics.
+    if txn.cast_prohibited(player, &face_down.characteristics)? {
+        return Err(RuleError::illegal(
+            "a rule says this player can't cast this spell",
+        ));
+    }
     if program.timing == SpellTiming::MainPhase
         && !txn.main_phase_action(player)
         && !txn.has_flash_permission(object, CardFace::Front, true, player)?
@@ -805,7 +829,7 @@ fn quote_face_cast_cost(
         face: proposal.face,
         ..proposal.original_object
     };
-    let definition = txn.copiable_definition(source)?;
+    let definition = txn.proposal_definition(source, proposal.face_down)?;
     txn.validate_ordinary_cast_quote(definition, viewer)?;
     if !proposal.ordinary_graveyard()
         && matches!(proposal.cast_from, Zone::Graveyard { .. })
@@ -851,7 +875,7 @@ fn quote_optional_cast_cost(
         face: proposal.face,
         ..proposal.original_object
     };
-    let definition = txn.copiable_definition(source)?;
+    let definition = txn.proposal_definition(source, proposal.face_down)?;
     txn.validate_ordinary_cast_quote(definition, viewer)?;
     let program = definition
         .spell
@@ -903,7 +927,10 @@ fn quote_hybrid_face_cast_cost(
     };
     // CR 601.2b: the quote prices one complete announcement, one
     // alternative per printed symbol.
-    let symbols = &txn.copiable_definition(source)?.characteristics.hybrid_mana;
+    let symbols = &txn
+        .proposal_definition(source, proposal.face_down)?
+        .characteristics
+        .hybrid_mana;
     if symbols.is_empty() != hybrid.is_empty() {
         return Err("hybrid quote requires one choice per printed symbol".into());
     }
@@ -939,7 +966,7 @@ fn quote_face_alternative_cast_cost(
         face: proposal.face,
         ..proposal.original_object
     };
-    let definition = txn.copiable_definition(source)?;
+    let definition = txn.proposal_definition(source, proposal.face_down)?;
     let Some(alternative) = txn.alternative_cost_offer(
         definition,
         proposal.cast_from,
@@ -1056,14 +1083,17 @@ fn resolution_spell_announcement(
     let Some(program) = definition.spell.as_ref() else {
         return Ok(None);
     };
-    if txn
-        .spell_proposal_obstacle(program, player, &definition.characteristics)?
-        .is_some()
+    // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
+    // one a rule can prohibit; the card stays where it is.
+    if txn.cast_prohibited(player, &definition.characteristics)?
+        || txn
+            .spell_proposal_obstacle(program, player, &definition.characteristics)?
+            .is_some()
     {
         return Ok(None);
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None)?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
     {
         return Ok(None);
     }
@@ -1259,14 +1289,36 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         return Err("spell announcement binding invariant".into());
     }
     let definition = txn.stack_definition(stack)?;
-    if definition.modal_spell.is_some() && stack.mode_mask.is_none() {
+    let optional_first = definition
+        .modal_spell
+        .as_ref()
+        .and_then(|modal| modal.conditional_count.as_ref())
+        .is_some_and(|range| {
+            matches!(
+                range.condition,
+                mtg_contracts::ModalCountCondition::SelectedOptionalCost { .. }
+            )
+        });
+    let modes_pending = definition.modal_spell.is_some() && stack.mode_mask.is_none();
+    if modes_pending && !optional_first {
         return Ok(Frame::ChooseModes { cast });
     }
     definition.spell.as_ref().ok_or("missing spell")?;
     if !txn.optional_cost_declarations(stack)?.is_empty()
         && stack.selected_additional_costs.is_none()
     {
-        return Ok(Frame::AdditionalCosts { cast });
+        if !txn.offered_optional_costs(stack)?.is_empty() {
+            return Ok(Frame::AdditionalCosts { cast });
+        }
+        txn.rules_mut()
+            .stack
+            .last_mut()
+            .ok_or("missing spell")?
+            .selected_additional_costs = Some(Vec::new());
+        return txn.spell_announcement_frame(cast);
+    }
+    if modes_pending {
+        return Ok(Frame::ChooseModes { cast });
     }
     if !definition.characteristics.hybrid_mana.is_empty() && stack.hybrid_colors.is_empty() {
         return Ok(Frame::HybridCost { cast });
@@ -1461,7 +1513,7 @@ fn play_permissions(
     }
     if matches!(object.zone, Zone::Graveyard { .. }) && !land {
         let local = txn
-            .static_abilities_in(object, FunctioningZone::Graveyard)
+            .static_abilities_in(object, FunctioningZone::Graveyard)?
             .map(|effect| (object, effect));
         for (source, effect) in local.chain(txn.battlefield_statics(None)?) {
             if source.controller == player
@@ -1704,7 +1756,7 @@ fn quote_granted_cast_cost(
         face,
         ..proposal.original_object
     };
-    txn.validate_ordinary_cast_quote(txn.copiable_definition(spell)?, player)?;
+    txn.validate_ordinary_cast_quote(txn.proposal_definition(spell, proposal.face_down)?, player)?;
     txn.casting_cost(spell, player, proposal.cast_from, None, false, true)
 }
 fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
@@ -1730,7 +1782,7 @@ fn validate_cast_permission(txn: &RulesTxn, player: PlayerId) -> Result<(), Stri
     if !txn.is_live(player) {
         return Err("departed player cannot cast spells".into());
     }
-    if txn.stack_restricts_actions() {
+    if txn.stack_restricts_actions()? {
         return Err("a spell on the stack prohibits casting".into());
     }
     Ok(())
@@ -1915,4 +1967,15 @@ fn reverse_cast(
         reason: reason.into(),
     })?;
     Ok(())
+}
+fn proposal_definition(
+    txn: &RulesTxn,
+    object: ObjectId,
+    face_down: bool,
+) -> Result<&Definition, String> {
+    txn.copiable_values(CopiableView::Spell {
+        original: object,
+        face_down,
+    })?
+    .current()
 }

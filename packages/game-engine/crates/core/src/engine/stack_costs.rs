@@ -538,44 +538,29 @@ fn pay_loyalty_counters(
     if *change == zero {
         return Ok(());
     }
-    let controller = txn.current(object)?.controller;
-    let kind = mtg_contracts::kir::CounterKind::Loyalty;
-    // CR 118.11, 614.16: a cost's placement is not produced by an
-    // effect; only any-origin quantity replacements see it.
-    let placed = if *change > zero {
-        // `creature` answers the printed recipient noun (replacement::applies).
-        let creature = txn.is_battlefield_creature(object)?;
-        let application = txn.replace_quantity(
-            replacement::QuantityMember::Counters {
-                holder: object,
-                controller,
-                creature,
-                counter: &kind,
-                shown: Some(object),
-            },
-            change,
+    let counter = mtg_contracts::kir::CounterKind::Loyalty;
+    if *change > zero {
+        txn.place_counters(
+            object,
+            &[CounterAmount {
+                counter,
+                amount: change.clone(),
+            }],
             false,
-        );
-        Some(txn.defer_replacement(application)?)
-    } else {
-        None
-    };
-    // Loyalty is a balance with no stack timestamp.
-    let source = txn
-        .rules_mut()
-        .objects
-        .get_mut(&object.card)
-        .ok_or("missing loyalty source")?;
-    if let Some(placed) = placed {
-        source.loyalty_counters.add(&placed.amount);
-        txn.record_quantity(placed);
+            None,
+        )
     } else {
         let mut removed = zero;
         removed.subtract(change);
-        source.pay_counters(&kind, &removed)?;
+        txn.rules_mut()
+            .objects
+            .get_mut(&object.card)
+            .ok_or("missing loyalty source")?
+            .pay_counters(&counter, &removed)
+            .map(|_| ())
     }
-    Ok(())
 }
+
 fn stamp_loyalty_use(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String> {
     let turn = txn.state.rules.turn.number;
     txn.rules_mut()

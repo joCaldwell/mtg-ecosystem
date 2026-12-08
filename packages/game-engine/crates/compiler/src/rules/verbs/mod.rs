@@ -31,6 +31,7 @@ mod life;
 pub(crate) mod look;
 mod mill;
 mod move_zone;
+mod phasing;
 mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
@@ -73,6 +74,7 @@ pub(crate) struct StepCx<'a> {
     pub x_consumed: bool,
     pub result_from: Option<usize>,
     pub captured_result: Option<u32>,
+    pub captured_event_object: Option<kir::EventObjectRole>,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
 }
@@ -575,6 +577,7 @@ fn pilot_amount_relative(
         ast::Amount::CounterCount(count) => {
             crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
         }
+        ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
         ast::Amount::AttributeExtremum(extremum) => {
             crate::operands::lower_greatest(extremum, cx.context, "amount", |filter| {
@@ -629,6 +632,41 @@ fn pilot_amount_relative(
         }
         _ => Err(operand("amount", variant(amount))),
     }
+}
+
+/// CR 105.2, 202.2, 608.2h: the number of colours one object has, or the
+/// objects of a set have among them, read as the effect is applied ("for
+/// each of that spell's colors", "for each color among permanents you
+/// control"). One object is a set of one; a set is the one the same filter
+/// would count. Other characteristics stay rejected here.
+fn pilot_distinct(
+    cx: &mut StepCx<'_>,
+    distinct: &ast::AmountDistinctCount,
+    subject: Option<&PlayerExpr>,
+) -> Result<Amount, Failure> {
+    use ast::AmountDistinctCountCharacteristic as C;
+    let ast::AmountDistinctCount {
+        characteristic,
+        among,
+    } = distinct;
+    let characteristic = match characteristic {
+        C::Color => kir::DistinctCharacteristic::Color,
+        _ => return Err(operand("amount", "distinct_count:characteristic")),
+    };
+    let set = match among.as_ref() {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => SetExpr::One {
+            object: pilot_object(cx, among)?,
+        },
+        ast::ObjectRef::Each(each) => match pilot_count(cx, &each.filter, subject)? {
+            Amount::Count { set } => set,
+            _ => return Err(operand("amount", "distinct_count:among")),
+        },
+        _ => return Err(operand("amount", "distinct_count:among")),
+    };
+    Ok(Amount::Distinct {
+        set,
+        characteristic,
+    })
 }
 
 fn pilot_x_binding(
@@ -830,6 +868,7 @@ pub(crate) fn append_spell_effects(
                 x_consumed: false,
                 result_from: None,
                 captured_result: scope.captured_result,
+                captured_event_object: scope.captured_event_object,
                 vars,
             },
             sentence,
@@ -866,6 +905,7 @@ pub(crate) fn append_spell_effects(
                 x_consumed: false,
                 result_from: None,
                 captured_result: scope.captured_result,
+                captured_event_object: scope.captured_event_object,
                 vars,
             };
             if let Some((range, subjects)) = &member_sequence
@@ -1351,6 +1391,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 cx.source_block,
                 cx.program,
                 watched_target,
+                cx.event,
             )
         }
         // CR 603.12: the body of the payment it reads, or a reader of the
@@ -1432,6 +1473,14 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 transform::lower(cx, &e.what, who, e.optional.is_some())
             }
             ast::EffectVariant25Effect::Convert => Err(unlowered(s)),
+        },
+        // CR 610.4: "phases out until ..." and phasing in stay refused.
+        E::Variant37(e) => match e.effect {
+            ast::EffectVariant37Effect::PhaseOut => {
+                reads_only(s, &["what"])?;
+                phasing::phase_out(cx, &e.what)
+            }
+            ast::EffectVariant37Effect::PhaseIn => Err(unlowered(s)),
         },
         E::Destroy(e) => {
             reads_only(s, &["what", "optional", "regenerationForbidden"])?;
@@ -1668,7 +1717,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::SetDayNight(_)
         | E::Attach(_)
         | E::Unattach(_)
-        | E::Variant37(_)
         | E::SelfReplacement(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
@@ -1852,6 +1900,7 @@ mod tests {
             x_consumed: false,
             result_from: None,
             captured_result: None,
+            captured_event_object: None,
             vars: &crate::compose::vars::VarIds::default(),
         };
         let player = PlayerExpr::target(0);

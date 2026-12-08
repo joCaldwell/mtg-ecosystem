@@ -224,6 +224,9 @@ fn naturally_paid_cast_and_combat_histories_survive_store_ipc_and_recovery() {
                     .map(|s| s.allowed.iter().take(s.min as usize).copied().collect())
                     .collect(),
             },
+            (Reason::OpeningHandAction, _) => Answer::Pick {
+                picks: vec![vec![]],
+            },
             other => panic!("unexpected decision {other:?}"),
         };
         let input = CommandEnvelope {

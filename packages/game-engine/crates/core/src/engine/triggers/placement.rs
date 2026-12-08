@@ -264,7 +264,7 @@ fn followup_event_binding(
     txn: &RulesTxn,
     witness: &TriggerEventWitness,
 ) -> Result<EventBinding, String> {
-    EventBinding::from_witness(witness, txn, txn)
+    EventBinding::from_witness(witness, None, txn, txn)
 }
 
 fn enqueue_trigger(
@@ -491,6 +491,18 @@ fn begin_trigger_placement(
             order: vec![],
         },
     };
+    // CR 117.5, 800.4a: an input accepted for the resumed decision before a
+    // departure's stabilization (a pass, say) is stale once triggers are put
+    // on the stack first; its player decides again afterwards.
+    if txn
+        .state
+        .rules
+        .pending
+        .as_ref()
+        .is_some_and(|p| txn.validate_pending(p).is_err())
+    {
+        txn.rules_mut().pending = None;
+    }
     Ok(true)
 }
 
@@ -547,7 +559,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .position(|t| t.id == id)
                     .ok_or("missing ordered trigger")?;
                 let trigger = txn.rules_mut().pending_triggers.remove(index);
-                trigger.binding.validate(txn, &trigger.witness)?;
+                trigger.instance().validate_binding(txn)?;
                 txn.validate_match_condition(
                     &trigger.instance(),
                     trigger.match_condition.as_ref(),

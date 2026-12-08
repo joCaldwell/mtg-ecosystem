@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { opt, originArg, stubExternal } from './lib/browser.mjs';
+import { opt, originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8862');
 const out = opt('out') ? resolve(opt('out')) : null;
@@ -65,8 +65,8 @@ try {
     if (out) await page.screenshot({ path: join(out, 'setup-1440.png'), fullPage: true });
   });
 
-  await check('Old /play/preview links land on Play setup with their deck', async () => {
-    await page.goto(`/play/preview?deck=${deck.id}`);
+  await check('A /play?deck= link lands on Play setup with its deck', async () => {
+    await page.goto(`/play?deck=${deck.id}`);
     await heading(page, 'New game');
     assert.ok((await page.getByRole('combobox', { name: 'Your deck', exact: true }).innerText()).includes(deck.name));
     assert.deepEqual(await (await owner.request.get(`/api/decks/${deck.id}`)).json(), before, 'Setup must not change the builder deck');
@@ -158,5 +158,5 @@ try {
   if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'failed', checks, error: String(error) }, null, 2) + '\n');
   throw error;
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

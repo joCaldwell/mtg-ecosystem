@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { BROWSER_ARGS, VIEWPORTS, newContext, opt, originArg, watchPage, settle, scrollUntilVisible, axe } from "./lib/browser.mjs";
+import { BROWSER_ARGS, VIEWPORTS, newContext, opt, originArg, watchPage, settle, scrollUntilVisible, axe, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8853");
 const deckId = Number(opt("deck") ?? 2);
@@ -199,4 +199,4 @@ try {
   const report = { results, deck_data_unchanged: true, shared_popup_escape_back_close_distinct: true, shared_draft_dom_preserved_across_resize: true, stale_named_card_ignored_desktop_and_phone: true };
   if (opt("report")) writeFileSync(opt("report"), JSON.stringify(report, null, 2) + "\n");
   console.log(JSON.stringify(report));
-} finally { await browser.close(); }
+} finally { await closeBrowser(browser); }

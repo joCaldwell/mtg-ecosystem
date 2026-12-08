@@ -1,7 +1,5 @@
-// A stored solo table: reading and checking the saved row, and converting a
-// row saved before history steps (schema 20) to them (schema 21).
-import { z } from "zod";
-import { framesOf, stepsOf } from "./history.ts";
+// A stored solo table: reading and checking the saved row.
+import { framesOf } from "./history.ts";
 import { frameSchema, sessionSchema, uiSchema, ZONES } from "./model.ts";
 import type { Frame, PlaytestSession } from "./model.ts";
 
@@ -25,13 +23,16 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       o.id !== id ||
       !s.cards[o.oracle_id] ||
       (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
-      // Seats exist; a board-only seat owns only tokens; off the
-      // battlefield the owner controls; a creature attacks a live player other than its
+      // Seats exist; a board-only seat owns only tokens; the controller is
+      // the last seat given control, or else the owner, as off the
+      // battlefield; a face-down permanent sits with the creatures (CR
+      // 708.2a); a creature attacks a live player other than its
       // controller (CR 508.1b).
       o.owner > seats ||
       o.controller > seats ||
       o.control.some((seat) => seat > seats) ||
-      (o.control.length > 0 && o.control.at(-1) !== o.controller) ||
+      o.controller !== (o.control.at(-1) ?? o.owner) ||
+      (o.face_down && o.row !== "creatures") ||
       (o.owner !== 0 && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
       (o.attacking !== null &&
@@ -56,7 +57,6 @@ function checkSession(s: PlaytestSession, deckId: number): void {
  * whole, the history steps by shape (undo and redo check each frame they
  * restore). Throws when it does not read. */
 export function parseSession(json: string, deckId: number): PlaytestSession {
-  // The parsed copy carries defaults for fields added within format 1.
   const s = sessionSchema.parse(JSON.parse(json)) as PlaytestSession;
   checkSession(s, deckId);
   checkFrame(s, s.frame);
@@ -71,20 +71,4 @@ export function checkHistory(s: PlaytestSession): void {
     if (!frameSchema.safeParse(f).success) throw Error();
     checkFrame(s, f);
   }
-}
-
-const framedSchema = sessionSchema.extend({ past: z.array(frameSchema).max(100), future: z.array(frameSchema).max(100) });
-/** A table saved with whole frames as its history (schema 20 and before),
- * read as that build read it, then saved with history steps: undo and redo
- * restore exactly the frames that build restored. Throws when that build
- * could not read it either. */
-export function convertFramed(json: string, deckId: number): string {
-  const s = framedSchema.parse(JSON.parse(json)) as unknown as Omit<PlaytestSession, "past" | "future"> & { past: Frame[]; future: Frame[] };
-  const converted = { ...s, past: stepsOf(s.frame, s.past), future: stepsOf(s.frame, s.future) } as PlaytestSession;
-  checkSession(converted, deckId);
-  for (const f of [s.frame, ...s.past, ...s.future]) checkFrame(s, f);
-  // The steps restore exactly these frames, or the conversion stops.
-  if (JSON.stringify(framesOf(converted)) !== JSON.stringify({ past: s.past, future: s.future }))
-    throw new Error("History steps do not restore the saved frames");
-  return JSON.stringify(converted);
 }

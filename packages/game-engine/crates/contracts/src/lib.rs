@@ -3,7 +3,8 @@
 #![cfg(not(doctest))]
 mod activation_cost;
 pub use activation_cost::{
-    ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm, ObjectCost,
+    ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm, CounterPlacementSubject,
+    ObjectCost,
 };
 
 mod basic_landwalk;
@@ -320,6 +321,8 @@ pub enum Capability {
     /// CR 702.37, 708: cast face down as a 2/2 for {3} and turn face up for
     /// the morph or megamorph cost as a special action.
     FaceDownCastV1,
+    /// CR 103.6: an action taken from the opening hand before the first turn.
+    OpeningHandActionV1,
     EnterAsCopyOfPermanentEnteredThisTurnV1,
     CastArtifactV1,
     PermanentManaV1,
@@ -365,6 +368,8 @@ pub enum Capability {
     SplitV1,
     /// CR 701.27a,f: an ability of a permanent transforms that permanent.
     TransformSourceV1,
+    /// CR 702.26: a resolving instruction phases permanents out.
+    PhaseOutV1,
 
     BasicLandManaV1,
     LandPlayV1,
@@ -547,6 +552,10 @@ pub enum Capability {
     // Admitted by `composition`, not by a whole-card family. A plain comment:
     // a documented variant would change the published enum schema shape.
     ComposedAbilityV1,
+    // CR 707.2, 707.8a, 708.2: a token copy of a battlefield permanent not
+    // proved a token, or of an ability's source as it last existed (CR
+    // 608.2h; `kir::copy_capabilities`).
+    PermanentCopyTokensV1,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -845,7 +854,7 @@ impl CreatureToken {
             || self
                 .keywords
                 .iter()
-                .any(|k| k.basic_landwalk_type().is_some() || k.fixed_protection_color().is_some())
+                .any(|k| k.basic_landwalk_type().is_some())
             || self.keywords.contains(&KeywordAbility::Flash)
             || self.keywords.contains(&KeywordAbility::Indestructible)
             // CR 702.25a: a token recipe carries no flanking trigger.
@@ -1068,6 +1077,8 @@ pub enum Duration {
 pub enum QuantityModification {
     /// "that many plus N"
     Add { amount: Quantity },
+    /// CR 107.1b, 614.6: "that many minus N", with a floor of zero.
+    Subtract { amount: Quantity },
     /// "twice/three times that many"
     Multiply { factor: Quantity },
     /// Skip the individual draw that would otherwise be attempted.
@@ -1076,7 +1087,7 @@ pub enum QuantityModification {
 impl QuantityModification {
     pub fn validate(&self) -> Result<(), String> {
         let valid = match self {
-            Self::Add { amount } => *amount > Quantity::zero(),
+            Self::Add { amount } | Self::Subtract { amount } => *amount > Quantity::zero(),
             Self::Multiply { factor } => *factor >= Quantity::from(2),
             Self::Skip => true,
         };
@@ -1089,6 +1100,10 @@ impl QuantityModification {
         let mut result = value.clone();
         match self {
             Self::Add { amount } => result.add(amount),
+            Self::Subtract { amount } => {
+                result.subtract(amount);
+                return result.max(Quantity::zero());
+            }
             Self::Multiply { factor } => result.multiply(factor),
             Self::Skip => return Quantity::zero(),
         }
@@ -1099,6 +1114,7 @@ impl QuantityModification {
         matches!(
             (self, other),
             (Self::Add { .. }, Self::Add { .. })
+                | (Self::Subtract { .. }, Self::Subtract { .. })
                 | (Self::Multiply { .. }, Self::Multiply { .. })
                 | (Self::Skip, Self::Skip)
         )
@@ -1163,20 +1179,29 @@ pub struct EscapeCost {
     #[schemars(range(min = 1))]
     pub exile_other: u32,
 }
-/// CR 702.33a/e: one source-bound optional fixed mana declaration. The
+/// CR 702.33a/e: one source-bound optional cost declaration. The
 /// identity names the exact archived keyword; conditions cannot link by position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct OptionalAdditionalManaCost {
+pub struct OptionalCostDeclaration {
     pub identity: String,
     pub source_block: u32,
-    pub mana: ManaCost,
+    pub terms: Vec<CostTerm>,
     /// CR 601.2b, 702.33c: the caster may announce this cost more than once.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repeatable: bool,
     /// An effect of resolving a permanent spell whose alternative cost was paid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permanent_completion: Option<PermanentCompletion>,
+}
+
+impl OptionalCostDeclaration {
+    pub fn mana_only(&self) -> Option<&ManaCost> {
+        match self.terms.as_slice() {
+            [CostTerm::Mana { cost }] => Some(cost),
+            _ => None,
+        }
+    }
 }
 
 /// CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
@@ -1191,7 +1216,7 @@ pub struct PermanentCompletion {
 #[serde(deny_unknown_fields)]
 pub struct SpellProgram {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub optional_additional_costs: Vec<OptionalAdditionalManaCost>,
+    pub optional_additional_costs: Vec<OptionalCostDeclaration>,
     /// CR 601.2f–h: required printed additional costs on every cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_costs: Vec<CostTerm>,
@@ -1242,9 +1267,16 @@ pub struct ModalSpell {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConditionalModeCount {
-    pub condition: kir::Cond,
+    pub condition: ModalCountCondition,
     pub min: u32,
     pub max: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ModalCountCondition {
+    Board(kir::Cond),
+    SelectedOptionalCost { optional_cost: String },
 }
 
 /// Cost added to the spell's total for its mode announcement (CR 601.2b,
@@ -1433,7 +1465,7 @@ impl RemoveCounterCost {
         self.kind.admitted()
             && match &self.amount {
                 CounterCostAmount::Fixed(amount) => *amount > Quantity::zero(),
-                CounterCostAmount::Chosen { minimum } => *minimum == Quantity::zero(),
+                CounterCostAmount::Chosen { minimum } => *minimum >= Quantity::zero(),
             }
     }
 }
@@ -1948,6 +1980,10 @@ pub enum KeywordAbility {
     Haste,
     Lifelink,
     Deathtouch,
+    // CR 702.80, 702.90: these keywords determine the results of damage.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    Wither,
+    Infect,
     Indestructible,
     Trample,
     #[serde(rename = "first strike")]
@@ -1994,6 +2030,8 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "haste" => Ok(Self::Haste),
             "lifelink" => Ok(Self::Lifelink),
             "deathtouch" => Ok(Self::Deathtouch),
+            "wither" => Ok(Self::Wither),
+            "infect" => Ok(Self::Infect),
             "indestructible" => Ok(Self::Indestructible),
             "trample" => Ok(Self::Trample),
             "first strike" => Ok(Self::FirstStrike),
@@ -2031,6 +2069,8 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "haste",
                     "lifelink",
                     "deathtouch",
+                    "wither",
+                    "infect",
                     "indestructible",
                     "trample",
                     "first strike",
@@ -2144,6 +2184,16 @@ impl FaceDownCast {
     }
 }
 
+/// CR 103.6: an action a card lets its owner take with it from their
+/// opening hand after the mulligans, before the first turn.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OpeningHandAction {
+    /// CR 103.6a: the owner puts the card onto the battlefield.
+    BeginOnBattlefield,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
@@ -2189,11 +2239,15 @@ pub struct Definition {
     /// or the command zone, or under a normal exile-cast permission when the
     /// alternative changes the program. Its identity names the keyword.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alternative_cost: Option<OptionalAdditionalManaCost>,
+    pub alternative_cost: Option<OptionalCostDeclaration>,
     /// Instructions and targets for the same spell when its alternative
     /// casting cost changes the rules text (CR 612, 702.96a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternative_spell: Option<SpellProgram>,
+    /// CR 103.6: the action this card lets its owner take with it from
+    /// their opening hand once the mulligans are done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_hand_action: Option<OpeningHandAction>,
     pub oracle_id: String,
     pub name: String,
     pub characteristics: Characteristics,
@@ -2311,7 +2365,7 @@ impl Definition {
         self.alternative_cost
             .as_ref()
             .filter(|cost| cost.identity == DISTURB_COST && self.transforms())
-            .map(|cost| &cost.mana)
+            .and_then(OptionalCostDeclaration::mana_only)
     }
 
     /// Executable versions of the spell program. For a modal spell the base
@@ -2346,22 +2400,25 @@ impl Definition {
             })
     }
 
-    /// CR 113.10a: the triggered abilities this face's statics grant in
-    /// quotes, in static and change order.
+    /// CR 113.10a: the triggered abilities this face's statics grant, in
+    /// quotes or as a spell's cast keyword, in static and change order.
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
-        self.static_abilities
-            .iter()
-            .filter_map(|s| match &s.effect {
-                kir::StaticEffect::Continuous { changes, .. } => Some(changes),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|change| match change {
-                kir::Change::GrantAbility {
-                    ability: kir::GrantedAbility::Triggered(a),
-                } => Some(a),
-                _ => None,
-            })
+        self.static_abilities.iter().flat_map(|s| match &s.effect {
+            kir::StaticEffect::Continuous { changes, .. } => changes
+                .iter()
+                .filter_map(|change| match change {
+                    kir::Change::GrantAbility {
+                        ability: kir::GrantedAbility::Triggered(a),
+                    } => Some(a),
+                    _ => None,
+                })
+                .collect(),
+            kir::StaticEffect::Rule {
+                rule: kir::StaticRule::SpellAbility(grant),
+                ..
+            } => vec![&grant.ability],
+            _ => vec![],
+        })
     }
 
     pub fn requirements(&self) -> BTreeSet<Capability> {
@@ -2434,6 +2491,8 @@ impl Definition {
             .and_then(|cost| cost.permanent_completion.as_ref())
         {
             set.extend(kir::node_capabilities(&completion.delayed));
+            // The delayed node announces no targets of its own.
+            kir::copy_capabilities(&[], &completion.delayed, &mut set);
         }
         for program in self.spell_programs() {
             add_program_requirements(&mut set, program);
@@ -2599,6 +2658,9 @@ impl Definition {
         }
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
+        }
+        if self.opening_hand_action.is_some() {
+            set.insert(Capability::OpeningHandActionV1);
         }
         if let Some(back) = &self.back_face {
             set.insert(match self.layout {
@@ -2830,7 +2892,11 @@ pub fn supported_temporary_keywords(keywords: &[KeywordAbility]) -> bool {
                 || keyword.fixed_protection_color().is_some()
                 || matches!(
                     keyword,
-                    KeywordAbility::Shroud | KeywordAbility::Fear | KeywordAbility::Intimidate
+                    KeywordAbility::Shroud
+                        | KeywordAbility::Fear
+                        | KeywordAbility::Intimidate
+                        | KeywordAbility::Wither
+                        | KeywordAbility::Infect
                 ))
                 && !keywords[..index].contains(keyword)
         })
@@ -2934,6 +3000,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         KeywordAbility::Haste => Capability::HasteV1,
         KeywordAbility::Lifelink => Capability::LifelinkV1,
         KeywordAbility::Deathtouch => Capability::DeathtouchV1,
+        KeywordAbility::Wither | KeywordAbility::Infect => Capability::MinusOneCountersV1,
         KeywordAbility::Indestructible => Capability::IndestructibleV1,
         KeywordAbility::Trample => Capability::TrampleV1,
         KeywordAbility::FirstStrike => Capability::FirstStrikeV1,
@@ -3057,6 +3124,7 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
     for instruction in &program.instructions {
         let Instruction::Kernel { node, .. } = instruction;
         set.extend(kir::node_capabilities(node));
+        kir::copy_capabilities(&program.targets, node, set);
         add_kernel_leaf_requirements(set, &program.targets, node);
         if let Some((_, program)) = node.resolution_followup() {
             add_program_requirements(set, program);

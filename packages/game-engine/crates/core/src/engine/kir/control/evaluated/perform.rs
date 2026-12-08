@@ -295,9 +295,15 @@ fn perform_step(
                 .ok_or("invalid evaluated signature")?;
             // CR 608.2c: an amount that reads the player member is read for
             // each live member, hit-major, all before any damage is dealt;
-            // a member's absent amount deals it nothing.
+            // a member's absent amount deals it nothing, and a group with
+            // no live member is dealt nothing at all.
             let members = match txn.player_action_members(&task)? {
-                Some(members) if hits.iter().any(|hit| hit.amount.as_fixed().is_none()) => members,
+                Some(members) if hits.iter().any(|hit| hit.amount.as_fixed().is_none()) => {
+                    if members.is_empty() {
+                        return txn.complete_evaluated(&task, Some(performed), [empty]);
+                    }
+                    members
+                }
                 _ => vec![],
             };
             let mut amounts = Vec::with_capacity(hits.len() * members.len().max(1));
@@ -492,31 +498,26 @@ pub(super) fn perform_tokens(
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
-    // CR 111.1, 608.2b, 707.2: a copy reads its original as the
-    // step is performed; an original that left is not copied. The
-    // checker admits a copy for its one controller only.
+    // CR 111.1, 608.2b, 707.2: a copy reads its original as the step is
+    // performed; a target or chosen original that left, or a target that
+    // became illegal, is not copied. CR 608.2h, 400.7: the ability's own
+    // source is copied as it last existed once it has left, even if it
+    // returned as a new object (`token_copy_view`). The checker admits a
+    // copy for its one controller only.
     let spec = match token {
         mtg_contracts::kir::TokenSpec::Copy { original } => {
-            let [(controller, _)] = quantities.as_slice() else {
+            if quantities.len() != 1 {
                 return Err("token copy names one creator".into());
-            };
+            }
             match txn.evaluated_object(task, original)? {
-                Resolved::Present(original)
-                    if txn.is_controlled_token(*controller, original)? =>
+                Resolved::Present(object)
+                    if txn.is_battlefield_object(object)
+                        || matches!(original, mtg_contracts::kir::Ref::Source) =>
                 {
-                    TokenCreationSpec::Copy { original }
+                    TokenCreationSpec::Copy { original: object }
                 }
-                // CR 400.7, 608.2b: an original that left, or a target
-                // that became illegal, is not copied.
-                Resolved::Present(original) if !txn.is_battlefield_object(original) => {
+                Resolved::Present(_) | Resolved::Absent(_) => {
                     return txn.complete_evaluated(task, None, [empty]);
-                }
-                Resolved::Absent(_) => return txn.complete_evaluated(task, None, [empty]),
-                // Any face of a present token is copied (CR 707.8a), so a
-                // present original the checker admitted is always a token
-                // its creator controls.
-                Resolved::Present(_) => {
-                    return Err("token copy original is not a token its creator controls".into());
                 }
             }
         }
@@ -1165,6 +1166,15 @@ fn finish_kernel_counters<'a>(
     let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
         return Err("missing kernel counter task".into());
     };
+    // A saved result carries only what the step's signature projects: a
+    // proliferate (`EXISTING_COUNTERS`) projects no objects, and a later step
+    // in its sequence, such as a second proliferate, reads none.
+    let projects_objects = txn
+        .node_at(&task)?
+        .0
+        .verb()
+        .and_then(kir::producer_signature)
+        .is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
     let mut result = StepResult::default();
     let mut amount = Quantity::zero();
     let mut events = vec![];
@@ -1192,7 +1202,7 @@ fn finish_kernel_counters<'a>(
                 continue;
             }
         };
-        if !result.objects.iter().any(|o| o.prior == object) {
+        if projects_objects && !result.objects.iter().any(|o| o.prior == object) {
             result.objects.push(ResultObject {
                 prior: object,
                 successor: None,

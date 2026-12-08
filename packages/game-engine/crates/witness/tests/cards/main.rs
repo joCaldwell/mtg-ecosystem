@@ -6,9 +6,11 @@ mod antecedents;
 mod attachments;
 mod attack_costs;
 mod card_movement;
+mod cast_prohibitions;
 mod changeling;
 mod characteristic_pt;
 mod coin_flips;
+mod colour_counts;
 mod combat_history;
 mod combat_restrictions;
 mod committed_event_roles;
@@ -28,6 +30,7 @@ mod detain;
 mod dice_and_random_picks;
 mod end_of_combat;
 mod entry_color_mana;
+mod entry_costs;
 mod entry_replacements;
 mod entry_x;
 mod evaluated_moves;
@@ -36,6 +39,7 @@ mod evasion_rules;
 mod face_down;
 mod grammar_batch_two;
 mod granted_activated;
+mod granted_cast_keywords;
 mod granted_triggered;
 mod history_operand;
 mod host_events;
@@ -54,6 +58,7 @@ mod mode_results;
 mod move_replacements;
 mod moved_conditions;
 mod moved_reads;
+mod multicolored_casts;
 mod names;
 mod nested_results;
 mod next_step_permissions;
@@ -64,8 +69,11 @@ mod per_part_counters;
 mod per_part_damage;
 mod per_player;
 mod per_player_amounts;
+mod permanent_copies;
 mod permanents_mana;
+mod phase_out;
 mod planeswalker;
+mod player_activation_bans;
 mod player_condition_bindings;
 mod player_counts;
 mod player_rules;
@@ -83,9 +91,11 @@ mod reveal_until;
 mod sagas;
 mod search_projection;
 mod simultaneous_sets;
+mod source_copies;
 mod source_exclusion;
 mod source_host;
 mod source_pronouns;
+mod spell_copy_rows;
 mod split;
 mod step_results;
 mod subtype_pump;
@@ -239,6 +249,30 @@ fn rejects_at(manifest: &str, raw: &str, path: &str, reason: &str) {
             if actual_path == path && actual == reason),
         "expected {path} rejection {reason}, got {result:?}"
     );
+}
+
+/// CR 122.1, 608.2i: whether `seat` put a counter this turn on a permanent
+/// that was a creature just after the placement, as a trigger condition that
+/// player controls reads it.
+#[track_caller]
+fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
+    use mtg_contracts::kir::{self, HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery};
+    let query = HistoryQuery {
+        window: kir::HistoryWindow::Turn,
+        player: HistoryPlayer::Controller,
+        event: HistoryEvent::CountersPlaced {
+            holder: kir::Pred(vec![kir::Atom::Type {
+                kind: mtg_contracts::CardKind::Creature,
+            }]),
+        },
+        aggregate: HistoryAggregate::Exists {},
+    };
+    query.check_at(kir::HistoryReader::Trigger).unwrap();
+    let read = g
+        .read_controller_history(&query, mtg_core::testkit::PlayerId(seat))
+        .unwrap();
+    assert!(read <= 1.into());
+    read == 1.into()
 }
 
 /// CR 701.34a: answers proliferate's two nested picks for `seat`, passing

@@ -1,11 +1,9 @@
 import type { ApplicationFactory } from "./application.ts";
-import { join } from "node:path";
 import { createHostedAuth } from "./auth.ts";
 import { createApp } from "./app.ts";
 import { DATA_DIR, DEFAULT_DB_PATH, openDb } from "./db.ts";
 import { createJobs } from "./jobs.ts";
 import { acquireProcessLock } from "./process-lock.ts";
-import { migrateLegacyToken } from "./tokens.ts";
 import { getMode, type Mode } from "./mode.ts";
 
 export interface HostOptions {
@@ -36,7 +34,6 @@ export async function createHost(options: HostOptions = {}) {
   let jobs: ReturnType<typeof createJobs> | undefined;
   try {
     db = openDb(databasePath);
-    if (mode === "local") migrateLegacyToken(db, join(dataDirectory, "agent-token"));
     if (options.backgroundJobs !== false) jobs = createJobs(db, {
       dbPath: databasePath, dataDir: dataDirectory,
       onChange: () => app?.notifyAll({ kind: "jobs" }),

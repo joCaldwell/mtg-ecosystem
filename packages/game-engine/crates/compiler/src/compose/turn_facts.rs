@@ -81,11 +81,16 @@ fn life(
     let player = actor(who).ok_or_else(|| reject("life_change:who"))?;
     let (cmp, value) =
         fixed_comparison(comparison).ok_or_else(|| reject("life_change:comparison"))?;
+    // CR 119.3: "a player" or "an opponent" names one player's total, never
+    // a sum across players. The maximum answers only a positive lower bound.
     let aggregate = match player {
         HistoryPlayer::Controller => HistoryAggregate::Sum {
             field: HistoryField::Amount {},
         },
         _ if (cmp, value) == (Cmp::AtLeast, 1) => HistoryAggregate::Exists {},
+        _ if cmp == Cmp::AtLeast && value > 1 => HistoryAggregate::MaxPerPlayer {
+            field: Some(HistoryField::Amount {}),
+        },
         _ => return Err(reject("life_change:per_player_amount")),
     };
     Ok(Check {
@@ -108,7 +113,7 @@ fn action(
     clause: &ast::ConditionPlayerActionHistory,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Check, Failure> {
-    use ast::PlayerHistoryActionVariant0Action::{CreateToken, Discard};
+    use ast::PlayerHistoryActionVariant0Action::{CreateToken, Discard, Sacrifice};
     use ast::{ObjectFilterCls as Class, PlayerHistoryAction as Action};
     let ast::ConditionPlayerActionHistory {
         who,
@@ -118,10 +123,16 @@ fn action(
     } = clause;
     let player = actor(who).ok_or_else(|| reject("player_action_history:who"))?;
     let event = match action.as_ref() {
+        Action::PutCounters(put) => {
+            return counters_placed(put, player, comparison, *during, reject);
+        }
         Action::Variant2(action)
             if action.action == ast::PlayerHistoryActionVariant2Action::Draw =>
         {
             HistoryEvent::Draw {}
+        }
+        Action::Variant0(action) if action.action == Sacrifice => {
+            return sacrificed(&action.what, player, comparison, *during, reject);
         }
         Action::Variant0(action) => match action.action {
             Discard if unqualified(&action.what, Class::Card) => {
@@ -152,6 +163,77 @@ fn action(
     )
 }
 
+// CR 122.1, 122.6: "if you put a counter on a creature this turn" asks
+// whether the controller placed any counter on a permanent that matched as it
+// was just after the placement (CR 608.2i). Only existence this turn is read.
+fn counters_placed(
+    put: &ast::PlayerHistoryActionPutCounters,
+    player: HistoryPlayer,
+    comparison: &ast::Comparison,
+    during: ast::ConditionLifeChangeDuring,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<Check, Failure> {
+    let reject = |detail: &str| reject(&format!("player_action_history:{detail}"));
+    if player != HistoryPlayer::Controller {
+        return Err(reject("counter_placer"));
+    }
+    if !matches!(
+        *put.counter,
+        ast::ObjectFilterCounterConstraintsItemCounter::Any
+    ) {
+        return Err(reject("counter_kind"));
+    }
+    let ast::PlayerHistoryActionPutCountersOn::Filter(on) = put.on.as_ref() else {
+        return Err(reject("counter_holder"));
+    };
+    let holder = crate::operands::lower_event_filter(&on.filter)?;
+    if during != ast::ConditionLifeChangeDuring::ThisTurn {
+        return Err(reject("counters_window"));
+    }
+    if fixed_comparison(comparison) != Some((Cmp::AtLeast, 1)) {
+        return Err(reject("counter_count"));
+    }
+    Ok(Check::occurred(HistoryQuery {
+        aggregate: HistoryAggregate::Exists {},
+        ..HistoryQuery::count(
+            HistoryWindow::Turn,
+            HistoryEvent::CountersPlaced { holder },
+            player,
+        )
+    }))
+}
+
+// CR 701.21a: "if you sacrificed a Food this turn" asks whether the
+// controller sacrificed a permanent that matched as it last existed on the
+// battlefield (CR 608.2h). Only existence this turn is read.
+fn sacrificed(
+    what: &ast::ObjectFilter,
+    player: HistoryPlayer,
+    comparison: &ast::Comparison,
+    during: ast::ConditionLifeChangeDuring,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<Check, Failure> {
+    let reject = |detail: &str| reject(&format!("player_action_history:{detail}"));
+    if player != HistoryPlayer::Controller {
+        return Err(reject("sacrificer"));
+    }
+    let object = crate::operands::lower_event_filter(what)?;
+    if during != ast::ConditionLifeChangeDuring::ThisTurn {
+        return Err(reject("sacrifice_window"));
+    }
+    if fixed_comparison(comparison) != Some((Cmp::AtLeast, 1)) {
+        return Err(reject("sacrifice_count"));
+    }
+    Ok(Check::occurred(HistoryQuery {
+        aggregate: HistoryAggregate::Exists {},
+        ..HistoryQuery::count(
+            HistoryWindow::Turn,
+            HistoryEvent::Sacrifice { object },
+            player,
+        )
+    }))
+}
+
 fn unqualified(filter: &ast::ObjectFilter, class: ast::ObjectFilterCls) -> bool {
     filter.cls == Some(class) && present_fields(filter) == ["cls"]
 }
@@ -169,7 +251,7 @@ fn count_occurrences(
         if check.cmp != Cmp::AtLeast || check.value < 1.into() {
             return Err(reject("per_player_count"));
         }
-        check.query.aggregate = HistoryAggregate::MaxCountPerPlayer {};
+        check.query.aggregate = HistoryAggregate::MaxPerPlayer { field: None };
     }
     Ok(check)
 }
@@ -435,7 +517,10 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
             if matches!(who.as_ref(), PlayerRef::APlayer(_))
                 && matches!(comparison.op, ast::ComparisonOp::Ge | ast::ComparisonOp::Gt) =>
         {
-            (HistoryPlayer::Any, HistoryAggregate::MaxCountPerPlayer {})
+            (
+                HistoryPlayer::Any,
+                HistoryAggregate::MaxPerPlayer { field: None },
+            )
         }
         _ => return None,
     };
@@ -796,8 +881,9 @@ fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
     }
 }
 
-/// CR 400.7d, 601.2, 603.4: origin belongs to the cast that became
-/// the permanent; a cast trigger reads the paid costs of its event's spell.
+/// CR 400.7d, 601.2b, 603.4, 707.10: own entry reads the origin of the
+/// cast or the paid cost of the completing spell. A cast trigger reads
+/// the paid costs of its event's spell.
 pub(super) fn trigger_cast(
     pattern: &kir::EventPattern,
     refs: &[RefEntry],
@@ -822,10 +908,11 @@ pub(super) fn trigger_cast(
             )))
         }
         ast::Condition::Kicked(kicked)
-            if matches!(pattern, kir::EventPattern::Cast { .. })
-                && !pattern.casts_source()
-                && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
-                    if object.role == object_role_label(kir::EventObjectRole::CastSpell)) =>
+            if (*pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path))
+                || (matches!(pattern, kir::EventPattern::Cast { .. })
+                    && !pattern.casts_source()
+                    && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
+                        if object.role == object_role_label(kir::EventObjectRole::CastSpell))) =>
         {
             kicked_cost(kicked)
         }

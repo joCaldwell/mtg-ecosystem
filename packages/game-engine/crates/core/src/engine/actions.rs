@@ -333,7 +333,13 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
         && let Some(modal) = txn.modal_declaration(top)?
     {
         let source = txn.targeting_characteristics(top)?;
-        return txn.modal_has_selection(modal, top.controller, &source, Some(top.source_id()?));
+        return txn.modal_has_selection(
+            modal,
+            top.controller,
+            &source,
+            Some(top.source_id()?),
+            top.selected_additional_costs.as_deref().unwrap_or_default(),
+        );
     }
     let program = txn.program_for(top)?;
     let source = txn.targeting_source(
@@ -533,7 +539,7 @@ fn validate_activation(
     object: ObjectId,
     identity: ability_layers::ActivatedKey,
 ) -> Result<(), String> {
-    if txn.stack_restricts_actions() {
+    if txn.stack_restricts_actions()? {
         return Err("a spell on the stack prohibits nonmana activation".into());
     }
     let source = txn.current(object)?;
@@ -541,7 +547,9 @@ fn validate_activation(
     if !txn.is_live(player)
         || match ability.functioning_zone {
             // CR 113.10, 305.7: a permanent without its abilities has
-            // none to activate.
+            // none to activate. CR 602.2: only its controller activates
+            // (the published `activation_ban` relies on it; an "any player
+            // may activate" permission is rejected by the compiler).
             // A granted ability exists only while its grant applies.
             FunctioningZone::Battlefield => {
                 !source.present_on_battlefield()
@@ -555,10 +563,11 @@ fn validate_activation(
     {
         return Err("invalid activated ability source/permission".into());
     }
-    // CR 602.5, 101.2: a prohibition beats the permission to activate.
-    // The reader is battlefield-only, so hand and graveyard abilities pass.
-    if txn.activation_prohibited(object, false)? {
-        return Err("a static ability prohibits activating this ability".into());
+    // CR 602.5, 101.2: a prohibition beats the permission to activate. The
+    // object rule reaches only battlefield permanents; a player rule with no
+    // source description also reaches hand and graveyard abilities.
+    if txn.activation_forbidden(player, object, false)? {
+        return Err("a rule prohibits activating this ability".into());
     }
     if ability.program.timing == SpellTiming::MainPhase && !txn.main_phase_action(player) {
         return Err("activation requires sorcery timing".into());
@@ -590,7 +599,7 @@ fn validate_activation(
     let source = txn.color_layer(object)?;
     if !match &ability.modal {
         // CR 700.2a: a modal ability needs one selection with legal targets.
-        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object))?,
+        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[])?,
         None => txn.has_target_domain(&ability.program, player, source.as_ref(), Some(object))?,
     } {
         return Err("no eligible ability targets".into());

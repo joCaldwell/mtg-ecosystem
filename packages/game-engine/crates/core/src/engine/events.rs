@@ -131,7 +131,9 @@ pub enum BatchCause {
 impl BatchCause {
     fn rules(&self) -> Vec<String> {
         let rules: &[&str] = match self {
-            Self::Setup => &["103.5", "103.5c", "103.8c", "903.6", "903.7"],
+            Self::Setup => &[
+                "103.5", "103.5c", "103.6", "103.6a", "103.8c", "903.6", "903.7",
+            ],
             Self::AbilityActivation { .. } => &["602.2", "701.17", "113.7a"],
             Self::CommanderReturn => &["903.9a", "903.9b"],
             Self::LinkedReturn => &["303.4f", "400.7", "610.3c", "610.3d"],
@@ -428,10 +430,18 @@ pub struct OccurrenceResult {
     pub actual: EventFacts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counter_changes: Vec<CounterChange>,
-    /// CR 614.5, 614.16: the members a quantity replacement modified, with
-    /// their original counts and the instances applied in order.
+    /// CR 614.5, 614.16: replacement evidence, including all damage
+    /// counter applications so their results can be joined to placements.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quantities: Vec<replacement::QuantityApplication>,
+}
+
+impl OccurrenceResult {
+    pub(super) fn counter_applications(
+        &self,
+    ) -> impl Iterator<Item = &replacement::QuantityApplication> {
+        self.quantities.iter().filter(|row| row.counter.is_some())
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -615,6 +625,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::ChangeFace { .. }
             | ProposedEvent::ReverseManaActivation { .. }
             | ProposedEvent::CleanupEffects
+            | ProposedEvent::PhaseOut { .. }
     ) || matches!(event, ProposedEvent::CreateEffect { effect }
             if effect.kind.control_change().is_some())
 }
@@ -640,7 +651,11 @@ fn access(
 
         ProposedEvent::CreateTokens { spec, .. } => {
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
-            if let TokenCreationSpec::Copy { original } = spec {
+            // CR 707.2, 608.2h: a present original's row; a departed source
+            // is read from its stack entry's kept facts, not a card row.
+            if let TokenCreationSpec::Copy { original } = spec
+                && game.is_battlefield_object(*original)
+            {
                 reads.insert(FactKey::Object(original.card));
             }
             (reads, BTreeSet::from([FactKey::TokenAllocation]))
@@ -809,6 +824,19 @@ fn access(
         | ProposedEvent::Tap { object }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
+            (keys.clone(), keys)
+        }
+        // CR 702.26d, f, g: every member of the closure changes status, and
+        // an "as long as" effect that reads one ends.
+        ProposedEvent::PhaseOut { objects } => {
+            let mut keys = BTreeSet::from([FactKey::Effects]);
+            keys.extend(objects.iter().map(|object| FactKey::Object(object.card)));
+            keys.extend(
+                game.phase_out_members(objects)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(object, _)| FactKey::Object(object.card)),
+            );
             (keys.clone(), keys)
         }
         ProposedEvent::AddMana { player, source, .. } => (

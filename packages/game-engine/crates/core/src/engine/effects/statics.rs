@@ -1,5 +1,8 @@
 use super::*;
-use mtg_contracts::kir::{ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction};
+use mtg_contracts::kir::{
+    ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction,
+    restriction_filter_matches,
+};
 
 impl RulesTxn {
     /// CR 613.7m: the APNAP rank a static source's timestamp was given.
@@ -219,12 +222,21 @@ impl RulesTxn {
         battlefield_statics(self, sources)
     }
 
+    /// [`Self::battlefield_statics`] naming each static ability.
+    #[inline]
+    pub(in crate::engine) fn battlefield_statics_keyed<'a>(
+        &'a self,
+        sources: Option<&'a [CardId]>,
+    ) -> Result<Vec<(&'a Object, ability_layers::StaticKey, &'a StaticEffect)>, String> {
+        battlefield_statics_keyed(self, sources)
+    }
+
     #[inline]
     pub(in crate::engine) fn static_abilities_in<'a>(
         &'a self,
         source: &'a Object,
         zone: FunctioningZone,
-    ) -> impl Iterator<Item = &'a StaticEffect> + 'a {
+    ) -> Result<impl Iterator<Item = &'a StaticEffect> + 'a, String> {
         static_abilities_in(self, source, zone)
     }
 
@@ -318,19 +330,29 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
+    /// The battlefield's static rules plus `target`'s own stack statics,
+    /// read from `definition`: the spell's values at the moment the caller
+    /// asks about (a live spell, or a proposal's face or face-down values).
     #[inline]
     pub(super) fn spell_static_rules<'a>(
         &'a self,
         target: &'a Object,
+        definition: &'a Definition,
     ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
-        spell_static_rules(self, target)
+        spell_static_rules(self, target, definition)
     }
 
-    /// CR 602.5, 101.2: the widest activation ban the live battlefield
-    /// statics put on `object` now. A prohibition names permanents (CR
-    /// 109.2), so an object off the battlefield, such as a card in hand or
-    /// a graveyard, has none. `sources` limits the statics read as in the
-    /// other `*_with_sources` queries.
+    /// CR 602.5, 101.2: the widest activation ban on `object` now, for the
+    /// one player who can activate its abilities: the object rule's ban and
+    /// the ban its controller's player rules put on it. Published per object
+    /// (`VisibleObject::activation_ban`), so it holds only while no ability
+    /// of a battlefield permanent can be activated by another player (CR
+    /// 602.2): the compiler rejects an activation `permission` ("any player
+    /// may activate"), and every activation check requires the controller.
+    /// Admitting that permission first publishes this ban per activator.
+    /// An object off the battlefield, such as a card in hand or a graveyard,
+    /// has none. `sources` limits the statics read as in the other
+    /// `*_with_sources` queries.
     #[inline]
     pub(in crate::engine) fn activation_ban_with_sources(
         &self,
@@ -340,16 +362,18 @@ impl RulesTxn {
         activation_ban(self, object, sources)
     }
 
-    /// CR 602.5, 101.2: whether an ability of `object` can't be activated
-    /// now. "Can't" beats any permission to activate. Every place an
-    /// activation can begin reads this.
+    /// CR 602.5, 101.2: whether `player` can't begin to activate an
+    /// ability of `object` now: the object rule's ban on `object` or a ban
+    /// `player`'s player rules put on it. "Can't" beats any permission to
+    /// activate. Every place an activation can begin reads this.
     #[inline]
-    pub(in crate::engine) fn activation_prohibited(
+    pub(in crate::engine) fn activation_forbidden(
         &self,
+        player: PlayerId,
         object: ObjectId,
         mana_ability: bool,
     ) -> Result<bool, String> {
-        activation_prohibited(self, object, mana_ability)
+        activation_forbidden(self, player, object, mana_ability)
     }
 
     /// CR 101.2: the actions `player` can't take now, each once, in
@@ -376,10 +400,31 @@ impl RulesTxn {
         player_restricted(self, player, action)
     }
 
+    /// CR 101.2, 601.3, 601.3e, 708.4: whether a rule says `player` can't
+    /// cast a spell with `spell`, the characteristics of the proposal's
+    /// chosen face or its face-down characteristics. Read where a cast
+    /// begins, where a resolution casts, and when a departure rechecks a
+    /// proposal (CR 800.4a); never after payment (CR 601.2e).
+    ///
+    /// (D) The filter is read on those copiable values alone:
+    /// characteristic changes reach only battlefield permanents, so CR
+    /// 601.3e's continuous effects add nothing. Admitting a cast choice
+    /// that changes a read value (bestow, CR 702.103b; prototype, CR
+    /// 718.3b) or an off-battlefield characteristic change first moves
+    /// this read after that choice (CR 601.3a, 601.2e).
+    #[inline]
+    pub(in crate::engine) fn cast_prohibited(
+        &self,
+        player: PlayerId,
+        spell: &Characteristics,
+    ) -> Result<bool, String> {
+        cast_prohibited(self, player, spell)
+    }
+
     /// CR 702.61a–c: a completed spell restricts actions anywhere on the
     /// stack, even when a triggered ability is above it.
     #[inline]
-    pub(in crate::engine) fn stack_restricts_actions(&self) -> bool {
+    pub(in crate::engine) fn stack_restricts_actions(&self) -> Result<bool, String> {
         stack_restricts_actions(self)
     }
 
@@ -878,6 +923,16 @@ fn battlefield_statics<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<(&'a Object, &'a StaticEffect)>, String> {
+    Ok(battlefield_statics_keyed(txn, sources)?
+        .into_iter()
+        .map(|(source, _, effect)| (source, effect))
+        .collect())
+}
+
+fn battlefield_statics_keyed<'a>(
+    txn: &'a RulesTxn,
+    sources: Option<&'a [CardId]>,
+) -> Result<Vec<(&'a Object, ability_layers::StaticKey, &'a StaticEffect)>, String> {
     let setters = txn.land_type_setters(sources);
     let alive = txn.alive_removals(sources)?;
     let screen = setters || !alive.is_empty();
@@ -892,7 +947,7 @@ fn battlefield_statics<'a>(
                 continue;
             }
         }
-        statics.push((source, effect));
+        statics.push((source, key, effect));
     }
     Ok(statics)
 }
@@ -901,16 +956,13 @@ fn static_abilities_in<'a>(
     txn: &'a RulesTxn,
     source: &'a Object,
     zone: FunctioningZone,
-) -> impl Iterator<Item = &'a StaticEffect> + 'a {
-    txn.copiable_definition(source.id)
-        .into_iter()
-        .flat_map(move |definition| {
-            definition
-                .static_abilities
-                .iter()
-                .filter(move |ability| ability.functioning_zone == zone)
-                .map(|ability| &ability.effect)
-        })
+) -> Result<impl Iterator<Item = &'a StaticEffect> + 'a, String> {
+    Ok(txn
+        .copiable_definition(source.id)?
+        .static_abilities
+        .iter()
+        .filter(move |ability| ability.functioning_zone == zone)
+        .map(|ability| &ability.effect))
 }
 
 fn unpack_static_rule<'a>(
@@ -1090,15 +1142,72 @@ fn combat_statics(
         .collect())
 }
 
-fn activation_prohibited(
+fn activation_forbidden(
     txn: &RulesTxn,
+    player: PlayerId,
     object: ObjectId,
     mana_ability: bool,
 ) -> Result<bool, String> {
-    Ok(activation_ban(txn, object, None)?.is_some_and(|ban| ban.forbids(mana_ability)))
+    let ban = object_activation_ban(txn, object, None)?
+        .max(player_activation_ban(txn, player, object, None)?);
+    Ok(ban.is_some_and(|ban| ban.forbids(mana_ability)))
 }
 
 fn activation_ban(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Option<ActivationBan>, String> {
+    let Ok(target) = txn.current(object) else {
+        return Ok(None);
+    };
+    if !target.present_on_battlefield() {
+        return Ok(None);
+    }
+    let controller = target.controller;
+    Ok(object_activation_ban(txn, object, sources)?
+        .max(player_activation_ban(txn, controller, object, sources)?))
+}
+
+/// CR 602.5, 109.2: the widest ban `player`'s player rules put on
+/// activating `object`'s abilities. A rule with no source description
+/// covers every zone; one with a description covers a battlefield
+/// permanent whose current characteristics it matches.
+fn player_activation_ban(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+) -> Result<Option<ActivationBan>, String> {
+    let mut widest = None;
+    for action in player_restrictions(txn, player, sources)? {
+        let PlayerAction::Activate {
+            abilities,
+            sources: described,
+        } = action
+        else {
+            continue;
+        };
+        let applies = match &described {
+            None => true,
+            Some(filter) => {
+                txn.current(object)?.present_on_battlefield()
+                    && restriction_filter_matches(
+                        filter,
+                        &*txn.color_layer_with_sources(object, sources)?,
+                    )
+                    .ok_or("unread activation prohibition filter")?
+            }
+        };
+        if applies {
+            widest = widest.max(Some(abilities));
+        }
+    }
+    Ok(widest)
+}
+
+/// CR 602.5, 101.2: the widest ban the object rule puts on `object`.
+fn object_activation_ban(
     txn: &RulesTxn,
     object: ObjectId,
     sources: Option<&[CardId]>,
@@ -1159,7 +1268,7 @@ fn player_restrictions(
             StaticRule::PlayerRestriction(PlayerRestriction {
                 player: who,
                 action,
-            }) if txn.static_player(who, source.controller, player) => Some(*action),
+            }) if txn.static_player(who, source.controller, player) => Some(action.clone()),
             _ => None,
         })
         .collect();
@@ -1173,7 +1282,7 @@ fn player_restrictions(
                 ResolvedEffectKind::PlayerRestriction { players, action }
                     if players.contains(&player) =>
                 {
-                    Some(*action)
+                    Some(action.clone())
                 }
                 _ => None,
             }),
@@ -1189,6 +1298,21 @@ fn player_restricted(
     action: PlayerAction,
 ) -> Result<bool, String> {
     Ok(player_restrictions(txn, player, None)?.contains(&action))
+}
+
+fn cast_prohibited(
+    txn: &RulesTxn,
+    player: PlayerId,
+    spell: &Characteristics,
+) -> Result<bool, String> {
+    for action in player_restrictions(txn, player, None)? {
+        if let PlayerAction::Cast { spells } = action
+            && restriction_filter_matches(&spells, spell).ok_or("unread cast prohibition filter")?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn static_land_allowance(
@@ -1259,37 +1383,43 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
 fn spell_static_rules<'a>(
     txn: &'a RulesTxn,
     target: &'a Object,
+    definition: &'a Definition,
 ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
+    // CR 601.2f, 708.4: a spell's own statics are those of the values it
+    // has, so a face-down proposal has none of its printed face's.
+    let own = definition
+        .static_abilities
+        .iter()
+        .filter(|ability| ability.functioning_zone == FunctioningZone::Stack)
+        .map(move |ability| (target, &ability.effect));
     Ok(txn
-        .live_static_rules(
-            txn.battlefield_statics(None)?.into_iter().chain(
-                txn.static_abilities_in(target, FunctioningZone::Stack)
-                    .map(move |e| (target, e)),
-            ),
-        )?
+        .live_static_rules(txn.battlefield_statics(None)?.into_iter().chain(own))?
         .into_iter())
 }
 
-fn stack_restricts_actions(txn: &RulesTxn) -> bool {
-    txn.state.rules.stack.iter().any(|entry| {
-        entry.kind.is_spell()
+fn stack_restricts_actions(txn: &RulesTxn) -> Result<bool, String> {
+    for entry in &txn.state.rules.stack {
+        let Some(source) = entry.source.and_then(|source| txn.current(source).ok()) else {
+            continue;
+        };
+        if entry.kind.is_spell()
             && txn.stack_entry_complete(entry)
-            && entry
-                .source
-                .and_then(|source| txn.current(source).ok())
-                .is_some_and(|source| {
-                    txn.static_abilities_in(source, FunctioningZone::Stack)
-                        .any(|effect| {
-                            matches!(
-                                effect,
-                                StaticEffect::Rule {
-                                    rule: StaticRule::RestrictStackActions,
-                                    condition: None,
-                                }
-                            )
-                        })
+            && txn
+                .static_abilities_in(source, FunctioningZone::Stack)?
+                .any(|effect| {
+                    matches!(
+                        effect,
+                        StaticEffect::Rule {
+                            rule: StaticRule::RestrictStackActions,
+                            condition: None,
+                        }
+                    )
                 })
-    })
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn has_uncounterable_static(
@@ -1298,11 +1428,14 @@ fn has_uncounterable_static(
     caster: PlayerId,
 ) -> Result<bool, String> {
     let object = txn.current(target)?;
-    let characteristics = &txn.copiable_definition(target)?.characteristics;
-    Ok(txn.spell_static_rules(object)?.any(|(source, rule)| {
-        matches!(rule, StaticRule::CantBeCountered { affects }
+    let definition = txn.copiable_definition(target)?;
+    let characteristics = &definition.characteristics;
+    Ok(txn
+        .spell_static_rules(object, definition)?
+        .any(|(source, rule)| {
+            matches!(rule, StaticRule::CantBeCountered { affects }
                 if txn.static_matches(affects, source, object, characteristics, caster))
-    }))
+        }))
 }
 
 fn static_cost_changes(
@@ -1316,15 +1449,18 @@ fn static_cost_changes(
         .objects
         .get(&proposed.card)
         .ok_or("missing spell object")?;
+    let face_down = txn.is_face_down(proposed);
     let object = Object {
         entry_selection: None,
         id: proposed,
         controller: caster,
+        face_down,
         ..object.clone()
     };
-    let characteristics = &txn.copiable_definition(proposed)?.characteristics;
+    let definition = txn.proposal_definition(proposed, face_down)?;
+    let characteristics = &definition.characteristics;
     let mut changes = Vec::new();
-    for (source, rule) in txn.spell_static_rules(&object)? {
+    for (source, rule) in txn.spell_static_rules(&object, definition)? {
         let StaticRule::SpellCost {
             affects,
             caster: who,
@@ -1365,15 +1501,15 @@ fn has_flash_permission(
         face_down,
         ..object.clone()
     };
-    // CR 708.4: a face-down cast reads the face-down spell's values.
-    let characteristics = if face_down {
-        &face_down::face_down_definition().characteristics
-    } else {
-        &txn.copiable_definition(object.id)?.characteristics
-    };
-    Ok(txn.spell_static_rules(&object)?.any(|(source, rule)| {
-        matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
+    // CR 708.4: a face-down cast reads the face-down spell's values, its
+    // statics included.
+    let definition = txn.proposal_definition(object.id, face_down)?;
+    let characteristics = &definition.characteristics;
+    Ok(txn
+        .spell_static_rules(&object, definition)?
+        .any(|(source, rule)| {
+            matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
                 if txn.static_player(who, source.controller, caster)
                     && txn.static_matches(affects, source, &object, characteristics, caster))
-    }))
+        }))
 }

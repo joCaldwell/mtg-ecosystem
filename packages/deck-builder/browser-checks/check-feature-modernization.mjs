@@ -1,7 +1,7 @@
 // Runs only against a disposable loopback browser-checks fixture.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-import { originArg, stubExternal } from "./lib/browser.mjs";
+import { originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8873");
 const browser = await chromium.launch({ headless: true });
@@ -151,4 +151,4 @@ try {
   });
   assert.deepEqual(pageErrors, []);
   console.log(JSON.stringify({ browser: browser.version(), checks }, null, 2));
-} finally { await context.close(); await browser.close(); }
+} finally { await closeBrowser(browser); }

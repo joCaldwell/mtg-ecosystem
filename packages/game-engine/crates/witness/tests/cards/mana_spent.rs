@@ -510,8 +510,7 @@ fn path_of_ancestry_ignores_a_phased_out_commander() {
         let mut game = Game::new(prepared);
         if phase_out {
             let commander = Driver::object(&game, 0);
-            game.phase_out_permanents(phasing::PhaseSelection::Target(commander))
-                .unwrap();
+            game.phase_out_permanents(&[commander]).unwrap();
         }
         let path = Driver::object(&game, 1);
         tap(&mut game, 1, 1, Color::G);

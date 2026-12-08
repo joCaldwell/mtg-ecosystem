@@ -206,6 +206,32 @@ pub enum Action<S: Space> {
     },
 }
 
+/// The action displayed for an object selected to pay a checked cost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CostChoiceAction {
+    Discard,
+    ExileFromGraveyard,
+    Sacrifice,
+    Tap,
+    PlaceCounters {
+        counter: mtg_contracts::kir::CounterKind,
+        amount: Quantity,
+    },
+}
+
+impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
+    fn from(action: mtg_contracts::ChosenCostAction) -> Self {
+        use mtg_contracts::ChosenCostAction;
+        match action {
+            ChosenCostAction::Discard => Self::Discard,
+            ChosenCostAction::ExileFromGraveyard => Self::ExileFromGraveyard,
+            ChosenCostAction::Sacrifice => Self::Sacrifice,
+            ChosenCostAction::Tap => Self::Tap,
+        }
+    }
+}
+
 /// Describes why a decision was issued. During execution a rule may inspect a
 /// recomputed reason. Only the shape determines whether an answer is legal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -254,10 +280,13 @@ pub enum Reason<S: Space> {
         bottom_if_mulligan: u8,
     },
     BottomOpening,
+    /// CR 103.6: pick a card in your kept opening hand to take its opening-hand
+    /// action with, or none to finish.
+    OpeningHandAction,
     Sacrifice,
     SacrificeCost,
     ChosenObjectCost {
-        action: mtg_contracts::ChosenCostAction,
+        action: CostChoiceAction,
     },
     ForcedSacrifice {
         previous: Vec<(PlayerId, S::Object)>,
@@ -375,6 +404,7 @@ impl<S: Space> Reason<S> {
             Self::Replacement { .. } => 44,
             Self::OrderCosts => 45,
             Self::CounterRemovalCost { .. } => 46,
+            Self::OpeningHandAction => 47,
         }
     }
 }

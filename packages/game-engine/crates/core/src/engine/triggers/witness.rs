@@ -463,6 +463,12 @@ fn collect_trigger_witness_staged(
                     && observers.is_live(object.controller)
                 {
                     let mut matched_witness = entry_witness.unwrap_or_else(|| witness.clone());
+                    if pattern.matches_each_counter_placed()
+                        && let TriggerEventWitness::CounterChanged { ordinal, .. } =
+                            &mut matched_witness
+                    {
+                        *ordinal = Some(0);
+                    }
                     if let TriggerEventWitness::CardDrawn {
                         controller_at_match,
                         ..
@@ -574,8 +580,49 @@ fn collect_trigger_witness_staged(
                     // CR 603.2, 603.4: the condition read as the event occurs:
                     // the occurrence's own condition, read only now, or the
                     // first of an intervening "if"'s two reads.
-                    let mut binding =
-                        EventBinding::from_witness(&matched_witness, observers, &after)?;
+                    let mut binding = EventBinding::from_witness(
+                        &matched_witness,
+                        Some(definition.condition.pattern()),
+                        observers,
+                        &after,
+                    )?;
+                    if let EventPattern::CountersPlaced {
+                        placer: Some(placer),
+                        ..
+                    } = pattern
+                        && let Some(change) = matched_witness.shared_counter_change()
+                        && let CounterHolder::Permanent { object: holder, .. } = change.holder
+                    {
+                        let occurrence = before
+                            .as_ref()
+                            .ok_or("missing counter occurrence")?
+                            .occurrence;
+                        let damage = occurrence
+                            .actual
+                            .damage
+                            .as_ref()
+                            .ok_or("missing shared damage placement")?;
+                        // CR 603.2, 608.2h: "that many" on a qualified
+                        // placement is the amount put by the matching players.
+                        // The commit authenticated this join and its whole delta.
+                        let mut amount = Quantity::zero();
+                        for (placement, application) in damage
+                            .placements
+                            .iter()
+                            .zip(occurrence.counter_applications())
+                        {
+                            if application.holder == Some(holder)
+                                && application.counter.as_ref() == Some(&change.counter)
+                                && player_in(placer, Some(placement.placer), you)
+                            {
+                                amount.add(&application.amount);
+                            }
+                        }
+                        if amount <= Quantity::zero() {
+                            return Err("matching counter placement has no amount".into());
+                        }
+                        binding.amounts.insert(EventAmountRole::Occurrence, amount);
+                    }
                     let condition = choices::match_condition(definition)?;
                     let match_condition = condition
                         .as_ref()
@@ -621,6 +668,21 @@ fn collect_trigger_witness_staged(
                             continue;
                         }
                     }
+                    // CR 603.2c: the placement has one occurrence per
+                    // settled counter. A once-per-turn ability uses only one.
+                    let mut copies = 1;
+                    if let TriggerEventWitness::CounterChanged {
+                        ordinal: Some(_),
+                        change,
+                        ..
+                    } = &matched_witness
+                        && use_key.is_none()
+                    {
+                        let requested = change.delta().to_usize().unwrap_or(usize::MAX);
+                        txn.preflight_trigger_emission(requested)?;
+                        copies = u32::try_from(requested)
+                            .map_err(|_| "counter trigger count outside stack capacity")?;
+                    }
                     if let (Some(context), Some(key)) = (&mut before, member_key) {
                         context.seen.insert(key);
                     }
@@ -643,15 +705,36 @@ fn collect_trigger_witness_staged(
                         .granted()
                         .map(|grant| observers.object_before(grant.grantor))
                         .transpose()?;
-                    txn.enqueue_trigger(
-                        ability,
-                        source_facts.controller,
-                        Some(source_facts),
-                        grantor,
-                        death_controller,
-                        match_condition,
-                        (event.clone(), matched_witness, binding),
-                    )?;
+                    let rows = std::iter::repeat_n(
+                        (
+                            source_facts,
+                            grantor,
+                            match_condition,
+                            matched_witness,
+                            binding,
+                        ),
+                        copies as usize,
+                    );
+                    for (index, (source_facts, grantor, match_condition, mut witness, binding)) in
+                        (0..copies).zip(rows)
+                    {
+                        if let TriggerEventWitness::CounterChanged {
+                            ordinal: Some(ordinal),
+                            ..
+                        } = &mut witness
+                        {
+                            *ordinal = index;
+                        }
+                        txn.enqueue_trigger(
+                            ability,
+                            source_facts.controller,
+                            Some(source_facts),
+                            grantor,
+                            death_controller,
+                            match_condition,
+                            (event.clone(), witness, binding),
+                        )?;
+                    }
 
                     // A single witness can satisfy multiple alternatives (CR 603.2c).
                     break;

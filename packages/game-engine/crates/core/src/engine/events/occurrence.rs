@@ -147,6 +147,9 @@ fn apply_move(
         return Err("token cannot move again after leaving battlefield".into());
     }
     txn.retain_source_lki(*object)?;
+    if o.zone == Zone::Battlefield && o.phased_out.is_some() {
+        txn.strand_indirect_members(*object);
+    }
     if let Zone::Hand { owner: p }
     | Zone::Graveyard { owner: p }
     | Zone::Library { owner: p }
@@ -504,9 +507,7 @@ fn apply_occurrence_leaf(
             if !matches!(authority, BatchAuthority::PlaceCounters) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            let recipient = &mut _txn.rules_mut().players[player.0 as usize];
-            recipient.poison_counters.add(poison);
-            recipient.energy_counters.add(energy);
+            _txn.settle_player_counter_placement(*player, poison, energy)?;
             EventFacts::default()
         }
         ProposedEvent::PutCounters { object, counters } => {
@@ -516,52 +517,8 @@ fn apply_occurrence_leaf(
             ) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            // The staged allocation checks which permanents this instruction
-            // permits. Proliferate can add to a formerly animated land.
-            if !_txn.current(*object)?.present_on_battlefield()
-                || counters.is_empty()
-                || counters.iter().any(|c| c.amount <= Quantity::zero())
-                || counters.windows(2).any(|w| w[0].counter >= w[1].counter)
-            {
-                return Err("invalid counter placement".into());
-            }
-            // CR 614.1a, 614.16: each kind is one member a quantity
-            // replacement may modify; a resolving effect's placement is
-            // produced by an effect, precombat-main lore is not.
-            let prior = entry_state.unwrap_or(_txn);
             let effect = matches!(authority, BatchAuthority::PlaceCounters);
-            let controller = prior.current(*object)?.controller;
-            // `creature` answers the printed recipient noun (replacement::applies).
-            let creature = prior.is_battlefield_creature(*object)?;
-            let mut placed = vec![];
-            for c in counters {
-                let application = entry_state.unwrap_or(_txn).replace_quantity(
-                    replacement::QuantityMember::Counters {
-                        holder: *object,
-                        controller,
-                        creature,
-                        counter: &c.counter,
-                        shown: Some(*object),
-                    },
-                    &c.amount,
-                    effect,
-                );
-                placed.push(_txn.defer_replacement(application)?);
-            }
-            // CR 613.7c: existing counters of the same kind share the
-            // timestamp of the new placement.
-            let timestamp = _txn.allocate_timestamp(movement.prior)?;
-            let o = _txn
-                .rules_mut()
-                .objects
-                .get_mut(&object.card)
-                .ok_or("missing counter recipient")?;
-            for (c, application) in counters.iter().zip(&placed) {
-                o.add_counters(&c.counter, &application.amount, timestamp);
-            }
-            for application in placed {
-                _txn.record_quantity(application);
-            }
+            _txn.place_counters(*object, counters, effect, entry_state)?;
             EventFacts::default()
         }
         ProposedEvent::PayCounterCost { object, cost } => {
@@ -570,6 +527,14 @@ fn apply_occurrence_leaf(
             }
             _txn.current(*object)?;
             match cost {
+                CounterCost::Place { counters } => {
+                    _txn.place_counters(
+                        *object,
+                        std::slice::from_ref(counters),
+                        false,
+                        entry_state,
+                    )?;
+                }
                 CounterCost::Remove { counters } => {
                     _txn.rules_mut()
                         .objects
@@ -613,10 +578,26 @@ fn apply_occurrence_leaf(
         | ProposedEvent::CeaseSpellCopy { object }) => {
             _txn.apply_token_cessation(*object, event)?
         }
-        ProposedEvent::Setup { action } => EventFacts {
-            setup: Some(_txn.apply_setup_action(action)?),
-            ..Default::default()
-        },
+        ProposedEvent::Setup { action } => {
+            let setup = _txn.apply_setup_action(action)?;
+            // CR 103.6a, 603.6a: a card begun on the battlefield enters it,
+            // so its move is published like any other entry and abilities
+            // trigger on it; they wait for the first priority (CR 603.3b).
+            let movement = match (action, &setup) {
+                (
+                    SetupAction::OpeningAction {
+                        object: Some(_), ..
+                    },
+                    SetupOutcome::Moved { moves, .. },
+                ) => moves.first().cloned(),
+                _ => None,
+            };
+            EventFacts {
+                setup: Some(setup),
+                movement,
+                ..Default::default()
+            }
+        }
         ProposedEvent::Damage { group } => {
             if !matches!(
                 authority,
@@ -624,7 +605,7 @@ fn apply_occurrence_leaf(
             ) {
                 return Err("damage requires checked settlement authority".into());
             }
-            _txn.write_damage(group)?
+            _txn.write_damage(group, before.ok_or("missing damage before-state")?)?
         }
         event @ (ProposedEvent::CreateEffect { .. } | ProposedEvent::CleanupEffects) => {
             _txn.apply_effect_event(event, entry_state)?
@@ -786,6 +767,7 @@ fn apply_occurrence_leaf(
                         creature: true,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
+                        damage_source: None,
                     },
                     &1.into(),
                     true,
@@ -1316,6 +1298,7 @@ fn apply_occurrence_leaf(
                         creature: face_up.is_battlefield_creature(*object)?,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
+                        damage_source: None,
                     },
                     &Quantity::from(1),
                     true,
@@ -1348,6 +1331,9 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        // CR 702.26b: every selected member is a present permanent; the
+        // instruction dropped any that were not.
+        ProposedEvent::PhaseOut { objects } => _txn.apply_phase_out(objects)?,
         ProposedEvent::Tap { object } => {
             let o = _txn.current(*object)?;
             if !o.present_on_battlefield() || o.tapped {
@@ -1454,12 +1440,17 @@ fn apply_occurrence_leaf(
             object,
             departing_owner,
         } => {
-            let from = _txn.current(*object)?.zone;
+            let leaving = _txn.current(*object)?;
+            let (from, phased) = (leaving.zone, leaving.phased_out.is_some());
             _txn.retain_source_lki(*object)?;
             if _txn.state.rules.cards[&object.card].owner != *departing_owner
                 || _txn.is_live(*departing_owner)
             {
                 return Err("invalid leave-game ownership/status".into());
+            }
+            // CR 702.26k.
+            if from == Zone::Battlefield && phased {
+                _txn.strand_indirect_members(*object);
             }
             _txn.rules_mut()
                 .commander_returns

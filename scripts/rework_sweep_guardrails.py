@@ -226,6 +226,7 @@ def one_enum(enums, name, optional=False):
 
 KIR_VARIANT_ENUMS = ('Verb', 'Node', 'StaticEffect', 'StaticRule', 'Atom', 'Destination',
                      'EventPattern', 'Payment', 'Amount')
+SINGLE_PRODUCER_ENUMS = (*KIR_VARIANT_ENUMS, 'QuantityModification')
 
 
 def single_producer_kir_variants(sources, groups):
@@ -235,8 +236,8 @@ def single_producer_kir_variants(sources, groups):
     calls to builders in other crates.
     """
     constructors = defaultdict(list)
-    variants = {enum: set(groups[enum]) for enum in KIR_VARIANT_ENUMS}
-    pattern = re.compile(r'\b(' + '|'.join(KIR_VARIANT_ENUMS) + r')::([A-Z]\w*)\b')
+    variants = {enum: set(groups.get(enum, ())) for enum in SINGLE_PRODUCER_ENUMS}
+    pattern = re.compile(r'\b(' + '|'.join(SINGLE_PRODUCER_ENUMS) + r')::([A-Z]\w*)\b')
     delimiters = re.compile(r'\blet\b|\bmatches!|=>|(?<![=!<>])=(?!=)|[;{}()[\],]')
     for path, code in sources.items():
         if (not path.startswith('compiler/src/') or '/tests/' in path
@@ -1521,7 +1522,7 @@ def guardrails(crates):
     fingerprint = hashlib.sha256()
     enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent', 'ObjectSet', 'ManaSpendRestriction',
                   'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason',
-                  *KIR_VARIANT_ENUMS, *CLOSED_KIR_VOCABULARY}
+                  *SINGLE_PRODUCER_ENUMS, *CLOSED_KIR_VOCABULARY}
     for path in sorted(crates.glob('*/src/**/*.rs')):
         name = path.relative_to(crates).as_posix()
         raw = path.read_bytes()
@@ -1631,7 +1632,9 @@ def guardrails(crates):
                                       'enum ResolvedEffectKind', 'ResolvedEffectKind', dead_effects)
     visible_carriers = retired_carriers(sources, 'view/src/effects.rs',
                                        'visible_effects! {', 'VisibleEffect', dead_effects)
-    single_producers = single_producer_kir_variants(sources, groups)
+    quantity_modifications = one_enum(enums, 'QuantityModification', optional=True)
+    single_producers = single_producer_kir_variants(
+        sources, {**groups, 'QuantityModification': quantity_modifications})
     return {
         'source_sha256': fingerprint.hexdigest(),
         'kernel_cells': {'count': len(cells), 'names': cells, 'declared_total': len(declared_cells),
@@ -1703,7 +1706,8 @@ def guardrails(crates):
         'mechanic_named_variants': {group: {'count': len(members), 'names': members,
                                            'all_variants': sorted(groups[group])}
                                     for group, members in names.items()},
-        'single_producer_kir_variants': {'count': len(single_producers), 'sites': single_producers},
+        'single_producer_kir_variants': {'count': len(single_producers), 'sites': single_producers,
+                                         'quantity_modifications': sorted(quantity_modifications)},
     }
 
 

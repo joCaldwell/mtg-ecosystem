@@ -4,7 +4,8 @@
 // wrapping / stack drop bands, and library look count prompt / staging / Escape.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
-import { originArg, stubExternal } from "./lib/browser.mjs";
+import { expandView } from "../src/playtest/lean.ts";
+import { originArg, stubExternal, closeBrowser } from "./lib/browser.mjs";
 
 const base = originArg("http://127.0.0.1:8830");
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
@@ -15,7 +16,9 @@ const api = async (method, path = "", body) => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.equal(response.ok, true, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
-  return (await response.json()).playtest;
+  const data = await response.json();
+  // A write answers with its change from the table it was sent against.
+  return "playtest_lean" in data ? expandView(view, data.playtest_lean) : data.playtest;
 };
 let view;
 const act = async (action) => {
@@ -248,5 +251,5 @@ try {
   assert.deepEqual(errors, []);
   console.log("PASS: playtest table (counters, library look, lanes/wrap/stack drops).");
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

@@ -30,6 +30,13 @@ const BLOOD_FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+/// "When this artifact enters, put a -1/-1 counter on each creature target
+/// player controls. / {4}, {T}: Proliferate twice."
+const CONTAGION_ENGINE: &str = record!("482bd55a-ba73-4722-8643-94fa12818515");
+/// "When Roalesk dies, proliferate, then proliferate again."
+const ROALESK: &str = record!("ca4936cf-48d4-4469-9243-8dbf8ec4cdca");
+/// "When this creature enters, investigate twice."
+const WAVESIFTER: &str = record!("d1ec1e4e-faa6-4afc-9e00-a3327105c11b");
 /// "Whenever you cast an artifact, instant, or sorcery spell, copy that
 /// spell. ... This ability triggers only once each turn. (A copy of a
 /// permanent spell becomes a token.)"
@@ -403,6 +410,50 @@ fn investigate_clue_activation_sacrifices_the_artifact_and_draws() {
     checked(&game);
 }
 
+/// CR 608.2c, 701.16a: "investigate twice" is two investigates. Each Clue
+/// is its own creation, with its own recorded origin (CR 111.1).
+#[test]
+fn investigate_twice_creates_two_clues_from_two_performances() {
+    let mut scenario = board(&[WAVESIFTER]);
+    scenario = add(scenario, "Wavesifter", 0, true);
+    for land in ["Forest", "Forest", "Forest", "Forest", "Island"] {
+        scenario = add(scenario, land, 0, false);
+    }
+    let mut game = Game::new(scenario.prepare());
+    cast(&mut game, "Wavesifter", 0);
+    // Cast for its mana cost, not evoked: no additional cost.
+    let decision = choice(&mut game, Reason::AdditionalCosts);
+    pick(&mut game, &decision, &[]);
+    pay(
+        &mut game,
+        0,
+        &["Forest", "Forest", "Forest", "Forest", "Island"],
+    );
+    empty_stack(&mut game);
+    let clues: Vec<_> = tokens(&game)
+        .into_iter()
+        .filter(|id| {
+            game.copiable_definition(*id)
+                .is_ok_and(|d| d.name == "Clue Token")
+        })
+        .collect();
+    assert_eq!(clues.len(), 2, "{clues:?}");
+    let origins: Vec<_> = clues
+        .iter()
+        .map(|clue| {
+            game.state.rules.tokens[&clue.card]
+                .origin
+                .clone()
+                .expect("a created Clue records its origin")
+        })
+        .collect();
+    assert_eq!(origins[0].stack_id, origins[1].stack_id);
+    assert_eq!(origins[0].instruction, origins[1].instruction);
+    assert_ne!(origins[0].path, origins[1].path);
+    assert_recoverable((&game).into());
+    checked(&game);
+}
+
 #[test]
 fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
     let mut scenario = board(&[EYES_IN_THE_SKIES, WAKE_THE_REFLECTIONS]);
@@ -610,7 +661,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
         assert!(game.state.rules.history.records.iter().any(|row| {
             matches!(&row.fact, mtg_core::HistoryFact::CountersPlaced { change, route, holder: None }
                 if change.holder == (CounterHolder::Player { player: PlayerId(1) })
-                    && change.placed_by == Some(PlayerId(0)) && change.delta() == 1.into()
+                    && change.placed_by == [PlayerId(0)] && change.delta() == 1.into()
                     && matches!(&change.counter, mtg_contracts::kir::CounterKind::Named { name } if name == kind)
                     && serde_json::to_value(route).unwrap() == "instruction")
         }));
@@ -699,6 +750,175 @@ fn proliferate_asks_about_one_live_player_and_allows_choosing_none() {
     empty_stack(&mut game);
     assert_eq!(game.state.rules.players[1].poison_counters, 1.into());
     checked(&game);
+}
+
+fn battlefield(game: &Game, name: &str, player: u8) -> Vec<ObjectId> {
+    let mut found: Vec<_> = game
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|object| {
+            object.zone == Zone::Battlefield
+                && object.controller == PlayerId(player)
+                && game
+                    .copiable_definition(object.id)
+                    .is_ok_and(|d| d.name == name)
+        })
+        .map(|object| object.id)
+        .collect();
+    found.sort_by_key(|id| id.card.0);
+    found
+}
+
+fn counters(game: &Game, object: ObjectId) -> (Quantity, Quantity) {
+    let current = game.current(object).unwrap();
+    (
+        current.plus_one_counters.clone(),
+        current.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne),
+    )
+}
+
+/// Contagion Engine, "Proliferate twice": CR 608.2c, 701.34a. Each pass is a
+/// whole proliferate, the second choosing anew and seeing the counters the
+/// first gave; nothing is checked between them (CR 704.3), so a creature
+/// the first pass leaves at 0 toughness is still there to be chosen again,
+/// and dies only once the ability has resolved (CR 704.5f).
+#[test]
+fn contagion_engine_proliferates_twice_each_pass_whole() {
+    let mut scenario = board(&[PROLOGUE_TO_PHYRESIS, TITANIAS_BOON, CONTAGION_ENGINE]);
+    for (name, seat, hand) in [
+        ("Prologue to Phyresis", 0, true),
+        ("Titania's Boon", 0, true),
+        ("Contagion Engine", 0, true),
+        ("Grizzly Bears", 0, false),
+        ("Grizzly Bears", 0, false),
+        ("Grizzly Bears", 0, false),
+        ("Grizzly Bears", 1, false),
+    ] {
+        scenario = add(scenario, name, seat, hand);
+    }
+    for _ in 0..12 {
+        scenario = add(scenario, "Island", 0, false);
+    }
+    for _ in 0..4 {
+        scenario = add(scenario, "Forest", 0, false);
+    }
+    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+    cast(&mut game, "Prologue to Phyresis", 0);
+    pay(&mut game, 0, &["Island", "Island"]);
+    empty_stack(&mut game);
+    cast(&mut game, "Titania's Boon", 0);
+    pay(&mut game, 0, &["Forest", "Forest", "Forest", "Forest"]);
+    empty_stack(&mut game);
+    cast(&mut game, "Contagion Engine", 0);
+    pay(&mut game, 0, &["Island"; 6]);
+    let targets = loop {
+        let request = Driver::request(&mut game, 1);
+        if matches!(request.reason, Reason::Targets { .. }) {
+            break request;
+        }
+        assert_eq!(request.reason, Reason::Priority, "{request:?}");
+        Driver::pass(&mut game);
+    };
+    pick(
+        &mut game,
+        &targets,
+        &[Candidate::Player {
+            player: PlayerId(1),
+        }],
+    );
+    empty_stack(&mut game);
+    let [both, first, neither] = battlefield(&game, "Grizzly Bears", 0)[..] else {
+        panic!("three Bears for seat 0");
+    };
+    let [shrinking] = battlefield(&game, "Grizzly Bears", 1)[..] else {
+        panic!("one Bears for seat 1");
+    };
+    for bears in [both, first, neither] {
+        assert_eq!(counters(&game, bears), (1.into(), 0.into()));
+    }
+    assert_eq!(counters(&game, shrinking), (0.into(), 1.into()));
+    let opponents = [PlayerId(1), PlayerId(2), PlayerId(3)];
+
+    let engine = card(&game, "Contagion Engine", 0, false);
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object: engine,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    pay(&mut game, 0, &["Island"; 4]);
+    crate::proliferate(
+        &mut game,
+        0,
+        &[
+            (both, true),
+            (first, true),
+            (neither, false),
+            (shrinking, true),
+        ],
+        Some((&opponents, &[PlayerId(1)])),
+    );
+    // Between the passes: the first gave its counters, the second has not
+    // yet asked anything, and no state-based action has run.
+    let pending = Driver::request(&mut game, u64::MAX);
+    assert_eq!(pending.reason, Reason::OptionalEffect, "{pending:?}");
+    assert!(!game.state.rules.stack.is_empty());
+    assert_eq!(counters(&game, both), (2.into(), 0.into()));
+    assert_eq!(counters(&game, first), (2.into(), 0.into()));
+    assert_eq!(counters(&game, neither), (1.into(), 0.into()));
+    assert_eq!(counters(&game, shrinking), (0.into(), 2.into()));
+    assert_eq!(
+        game.characteristics(shrinking).unwrap().toughness,
+        Some(0.into())
+    );
+    assert_eq!(game.state.rules.players[1].poison_counters, 2.into());
+    checked(&game);
+    // The second pass offers the same holders, the 0-toughness Bears among
+    // them, and chooses anew.
+    crate::proliferate(
+        &mut game,
+        0,
+        &[
+            (both, true),
+            (first, false),
+            (neither, false),
+            (shrinking, true),
+        ],
+        Some((&opponents, &[PlayerId(1)])),
+    );
+    empty_stack(&mut game);
+    assert_eq!(counters(&game, both), (3.into(), 0.into()));
+    assert_eq!(counters(&game, first), (2.into(), 0.into()));
+    assert_eq!(counters(&game, neither), (1.into(), 0.into()));
+    // CR 704.5f: the 0-toughness Bears dies once the ability has resolved.
+    assert!(battlefield(&game, "Grizzly Bears", 1).is_empty());
+    assert_eq!(game.state.rules.players[1].poison_counters, 3.into());
+    assert_eq!(game.state.rules.players[2].poison_counters, 1.into());
+    assert_eq!(game.state.rules.players[3].poison_counters, 1.into());
+    assert_recoverable((&game).into());
+    checked(&game);
+}
+
+/// "proliferate, then proliferate again" lowers to the same two whole
+/// passes, each with its own bound names.
+#[test]
+fn roalesk_dies_trigger_lowers_as_two_separate_proliferates() {
+    let mtg_compiler::CompileResult::Lowered { definition } = compile(ROALESK) else {
+        panic!("Roalesk lowers whole");
+    };
+    let rendered = serde_json::to_value(&definition.triggered)
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        rendered
+            .matches("\"verb\":\"add_existing_counters\"")
+            .count(),
+        2,
+        "{rendered}"
+    );
 }
 
 #[test]
@@ -1124,7 +1344,7 @@ fn matterweaver_copies_bloods_activation_and_no_creator_traits() {
     assert_eq!(
         choice.reason,
         Reason::ChosenObjectCost {
-            action: ChosenCostAction::Discard
+            action: CostChoiceAction::Discard
         }
     );
     Driver::pick_object(&mut game, discard);

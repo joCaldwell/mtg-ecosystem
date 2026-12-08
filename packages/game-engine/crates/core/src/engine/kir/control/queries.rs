@@ -531,8 +531,9 @@ fn player_action_members(
 
 /// CR 608.2c, 608.2h: the member tasks of a player action whose members
 /// were fixed when its amounts were read, each with the binding and seat
-/// ordinal [`player_action_members`] gave it. A member who has since left
-/// still names its own seat (CR 800.4a); any other list rejects.
+/// ordinal [`player_action_members`] gave it. Every seat still in the game
+/// and in the domain was read, so it is among them; a member who has since
+/// left still names its own seat (CR 800.4a). Any other list rejects.
 fn saved_member_tasks(
     txn: &RulesTxn,
     task: &Task,
@@ -559,6 +560,12 @@ fn saved_member_tasks(
         let mut member = task.with_player(var, player)?;
         member.iterations.push(ordinal as u32);
         tasks.push(member);
+    }
+    if seats
+        .iter()
+        .any(|seat| txn.is_live(*seat) && domain.contains(seat) && !members.contains(seat))
+    {
+        return Err("saved members differ from their player action".into());
     }
     Ok(tasks)
 }

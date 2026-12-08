@@ -1,15 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { openDb } from "../src/db.ts";
-import { exportAccount } from "../src/accounts.ts";
 import { ServiceError } from "../src/errors.ts";
-import { framedSession, restoreFrame, stepTo } from "../src/playtest/history.ts";
+import { framesOf, restoreFrame, stepTo } from "../src/playtest/history.ts";
 import type { Frame } from "../src/playtest/model.ts";
 import { changePlaytest, getPlaytest, readPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
-import type { PlaytestAction } from "../src/playtest/service.ts";
+import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import type { Database } from "../src/sqlite.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
@@ -85,7 +80,7 @@ function play(t: ReturnType<typeof table>, seed: number, count: number, endUndos
   let past: string[] = [], future: string[] = [];
   let view = t.view;
   // Frames as a reread gives them: a write's own reply may order keys otherwise.
-  const reread = () => framedSession(getPlaytest(t.db, OWNER, t.deck)!.session);
+  const reread = () => { const s = getPlaytest(t.db, OWNER, t.deck)!.session; return { frame: s.frame, ...framesOf(s) }; };
   let current = JSON.stringify(reread().frame);
   let undos = 0, trimmed = false, crossed = 0;
   for (let i = 0; i < count; i++) {
@@ -163,74 +158,46 @@ test("undo and redo restore exactly the frames whole-frame history kept, across 
   }
 });
 
-test("schema 21 converts a long game saved with whole frames: undo and redo restore its exact frames; an unreadable table keeps its bytes", () => {
-  const dir = mkdtempSync(join(tmpdir(), "playtest-history-"));
-  try {
-    const t = table();
-    const { current, past, future } = play(t, 11, 220, 6);
-    assert.ok(past.length >= 40 && future.length >= 1, `a long game with redo left (${past.length}, ${future.length})`);
-    // The row as the build before stored it: the session with whole frames.
-    const session = getPlaytest(t.db, OWNER, t.deck)!.session;
-    const framedRow = JSON.stringify({ ...session, past: past.map((x) => JSON.parse(x)), future: future.map((x) => JSON.parse(x)) });
-    assert.equal(framedRow, JSON.stringify(framedSession(session)), "the framed shape is that build's JSON");
-    // A table that build could not read either: a frame names an object no zone holds.
-    const broken = JSON.parse(framedRow);
-    broken.deck_id = t.other;
-    broken.past[3].objects.ghost = { ...Object.values(broken.past[3].objects)[0] as object, id: "ghost" };
-    const brokenRow = JSON.stringify(broken);
-    const save = t.db.prepare("INSERT INTO playtest_sessions (deck_id, user_id, payload_json) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET payload_json = excluded.payload_json");
-    save.run(t.deck, OWNER.user_id, framedRow);
-    save.run(t.other, OWNER.user_id, brokenRow);
-    t.db.prepare("UPDATE meta SET value = '20' WHERE key = 'schema_version'").run();
-    const path = join(dir, "old.db");
-    writeFileSync(path, t.db.serialize());
-    t.db.close();
-
-    const db = openDb(path);
-    try {
-      assert.equal((db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, "22");
-      assert.deepEqual(db.prepare("SELECT deck_id, user_id, payload_json FROM playtest_unreadable").all().map((x) => ({ ...x })),
-        [{ deck_id: t.other, user_id: OWNER.user_id, payload_json: brokenRow }]);
-      assert.equal(getPlaytest(db, OWNER, t.other), null);
-      const stored = (db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json;
-      assert.ok(stored.length * 5 < framedRow.length, `steps are a small part of whole frames (${stored.length} of ${framedRow.length})`);
-      assert.equal(JSON.stringify(framedSession(getPlaytest(db, OWNER, t.deck)!.session)), framedRow, "nothing else changes");
-      // Account export carries both.
-      const exported = JSON.stringify(exportAccount(db, OWNER).tables);
-      assert.ok(exported.includes(JSON.stringify(stored).slice(1, 200)) && exported.includes(JSON.stringify(brokenRow).slice(1, 200)));
-      // Undo to the start, then redo to the end: each frame is the old build's.
-      const act = (action: PlaytestAction) => {
-        const held = getPlaytest(db, OWNER, t.deck)!;
-        changePlaytest(db, OWNER, t.deck, { session_id: held.session.id, expected_version: held.session.version, action });
-        return getPlaytest(db, OWNER, t.deck)!;
-      };
-      const frames = [...past, current, ...[...future].reverse()];
-      let at = past.length;
-      while (at > 0) assert.equal(JSON.stringify(act({ type: "undo" }).session.frame), frames[--at], `undo to ${at}`);
-      while (at < frames.length - 1) assert.equal(JSON.stringify(act({ type: "redo" }).session.frame), frames[++at], `redo to ${at}`);
-    } finally {
-      db.close();
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("a history step that does not restore answers as an unreadable table, never a server error", () => {
+test("a history step that does not restore is caught where it would be restored, never misread or a server error", () => {
   const t = table();
   const act = (action: PlaytestAction) => {
     const v = getPlaytest(t.db, OWNER, t.deck)!;
-    return changePlaytest(t.db, OWNER, t.deck, { session_id: v.session.id, expected_version: v.session.version, action }, { steps: false, lean: true });
+    return changePlaytest(t.db, OWNER, t.deck, { session_id: v.session.id, expected_version: v.session.version, action }, "lean");
   };
   act({ type: "keep" });
   act({ type: "draw", count: 1 });
-  const stored = JSON.parse((t.db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json);
-  stored.past[0] = { s: [9999, 1, []] };
-  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(stored), t.deck);
+  act({ type: "draw", count: 1 });
+  act({ type: "undo" }); // a past and a future
+  const row = () => (t.db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json;
+  const breakStep = (list: "past" | "future") => {
+    const stored = JSON.parse(row());
+    stored[list][0] = { s: [9999, 1, []] };
+    t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(stored), t.deck);
+    return stored as { id: string; version: number };
+  };
   const unreadable = (f: () => unknown) => assert.throws(f, (e) => e instanceof ServiceError && e.status === 422);
-  unreadable(() => readPlaytest(t.db, OWNER, t.deck));
-  unreadable(() => act({ type: "draw", count: 1 }));
-  unreadable(() => act({ type: "new-game" }));
-  unreadable(() => { act({ type: "undo" }); act({ type: "undo" }); });
-  assert.ok(readPlaytest(t.db, OWNER, t.deck, null, { steps: true }));
+  const cold = () => (readPlaytest(t.db, OWNER, t.deck) as { playtest: PlaytestView | null }).playtest;
+  // A bad redo step: a cold read and a held reread answer without restoring
+  // it, redo is refused, and an ordinary action discards it.
+  const s = breakStep("future");
+  assert.equal(cold()?.session.future.length, 1);
+  assert.deepEqual(readPlaytest(t.db, OWNER, t.deck, `${s.id}:${s.version}`), { playtest_held: { id: s.id, version: s.version } });
+  unreadable(() => act({ type: "redo" }));
+  act({ type: "draw", count: 1 });
+  assert.equal(getPlaytest(t.db, OWNER, t.deck)!.session.future.length, 0);
+  // A bad undo step: reads answer, undo is refused, and replacing the table
+  // checks every frame and keeps the bytes.
+  breakStep("past");
+  assert.ok(cold());
+  unreadable(() => { for (let i = 0; i < 4; i++) act({ type: "undo" }); });
+  const bytes = row(), v = getPlaytest(t.db, OWNER, t.deck)!.session;
+  startPlaytest(t.db, OWNER, t.deck, { mode: "commander", replace: true, session_id: v.id, expected_version: v.version });
+  assert.deepEqual(t.db.prepare("SELECT payload_json FROM playtest_unreadable WHERE deck_id = ?").all(t.deck).map((r) => (r as { payload_json: string }).payload_json), [bytes]);
+});
+
+test("a held reread of a row that is not JSON answers as an unreadable table", () => {
+  const t = table();
+  const s = t.view.session;
+  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run("{not json", t.deck);
+  assert.throws(() => readPlaytest(t.db, OWNER, t.deck, `${s.id}:${s.version}`), (e) => e instanceof ServiceError && e.status === 422);
 });

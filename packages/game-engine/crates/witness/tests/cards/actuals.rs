@@ -545,13 +545,17 @@ fn reversed_treasure(mode: TraceMode, rest_in_peace: bool) -> (Game, ActualJourn
         } else {
             Zone::Graveyard { owner: P0 }
         };
+        // CR 701.21a: an exile replacing the destination leaves the
+        // Treasure sacrificed.
         assert!(matches!(
             ledger_facts(&receipt.ledger, P0).as_slice(),
             [HistoryFact::Moved {
                 from: Some(Zone::Battlefield),
                 to: Some(actual),
+                appearance,
                 ..
-            }] if *actual == destination
+            }, HistoryFact::Sacrificed { appearance: sacrificed }]
+                if *actual == destination && appearance == sacrificed
         ));
         let departure = journal
             .actuals
@@ -657,129 +661,96 @@ fn reversed_mana_sacrifice_restores_the_prior_ledger_and_synthesizes_no_trigger(
     }
 }
 
-/// CR 111.13, 608.3: a resolving copy of a permanent spell becomes a token
-/// without being created. On the same resolution, the writer publishes a
-/// move and a token entry with no creation facet when the resolving object
-/// is a spell copy; the reducer leaves created-token history unchanged
-/// while counting the entry, and Impact Tremors sees the token enter. No
-/// runtime instruction copies a permanent spell yet, so the copy is forged
-/// on the published state.
+/// CR 111.13, 608.3: Jin's copy of an artifact creature spell becomes a
+/// token without being created. Its entry still triggers Impact Tremors.
 #[test]
 fn resolving_permanent_spell_copy_enters_as_a_token_without_creation() {
-    let p = prepared(&[IMPACT_TREMORS], |b| {
+    const JIN: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
+    let p = prepared(&[IMPACT_TREMORS, JIN], |b| {
         b.permanent_or_hand("Impact Tremors", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Darksteel Myr", 0, 0, true)
+            .permanent_or_hand("Jin-Gitaxias, Progress Tyrant", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
     });
     let mut g = Game::with_trace(p, TraceMode::Detailed);
+    let tremors = Driver::object(&g, 0);
     Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3]);
+    Driver::pay(&mut g, &[3, 4, 5]);
     Driver::request(&mut g, u64::MAX);
-    let spell = g.state.rules.stack.last().unwrap().clone();
-    let before = g.fork();
-    open_journal(&mut g);
-    resolve(&mut g, spell.id);
-    let journal = take_journal(&mut g);
-    let batch = g
-        .trace
-        .records
-        .iter()
-        .find_map(|record| match &record.record {
-            EvidenceRecord::Batch { batch }
-                if matches!(batch.cause, BatchCause::SpellCompletion { stack_id, .. }
-                    if stack_id == spell.id) =>
-            {
-                Some((**batch).clone())
-            }
-            _ => None,
-        })
-        .unwrap();
-    let real = g
-        .canonical_actuals(&before, &batch.cause, &batch.occurrences)
-        .unwrap();
-    // The published actual is the writer's: an ordinary card enters.
-    assert_eq!(
-        real.0,
-        journal
-            .actuals
-            .iter()
-            .filter(|a| a.id.occurrence.batch == batch.batch_id)
-            .cloned()
-            .collect::<Vec<_>>()
-    );
-    let [entry] = &real.0[..] else {
-        panic!("one resolution member")
+    let [original, jin_trigger] = &g.state.rules.stack[..] else {
+        panic!("artifact spell and Jin's copy trigger")
     };
-    assert_eq!(
-        entry.facet(FacetKind::Moved).map(|f| match f {
-            Facet::Moved { how, .. } => *how,
-            _ => unreachable!(),
-        }),
-        Some(MoveKind::Resolved { stack_id: spell.id })
-    );
-    assert!(matches!(
-        entry.facet(FacetKind::Entered),
-        Some(Facet::Entered { token: false, .. })
-    ));
+    let (original, jin_trigger) = (original.id, jin_trigger.id);
+    resolve(&mut g, jin_trigger);
+    let copy = g.state.rules.stack.last().unwrap().id;
+    assert_ne!(copy, original);
 
-    let mut copy = g.fork();
-    let bears = copy
-        .prepared
-        .catalog
-        .definitions
-        .iter()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap()
-        .clone();
-    std::sync::Arc::make_mut(&mut copy.state.rules.tokens).insert(
-        spell.source.unwrap().card,
-        tokens::TokenIdentity {
-            origin: None,
-            source: spell.source.unwrap(),
-            spec: tokens::TokenTemplate::SpellCopy {
-                original: spell.source.unwrap(),
-                stack_id: spell.id,
-                original_face_down: false,
-            },
-            definition: bears,
-        },
-    );
-    let (actuals, delta) = copy
-        .canonical_actuals(&before, &batch.cause, &batch.occurrences)
-        .unwrap();
-    let [entry] = &actuals[..] else {
-        panic!("one resolution member")
-    };
-    let kinds = entry.facets.iter().map(Facet::kind).collect::<Vec<_>>();
-    assert_eq!(kinds, [FacetKind::Moved, FacetKind::Entered]);
-    assert!(matches!(
-        entry.facet(FacetKind::Entered),
-        Some(Facet::Entered {
-            token: true,
-            controller: P0,
-            ..
-        })
-    ));
-    assert!(matches!(ledger_facts(&delta, P0).as_slice(),
-        [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }]
-            if appearance.characteristics.has_type(CardKind::Creature)));
-    assert_eq!(delta, real.1);
-    // "Whenever a creature you control enters" sees the token enter.
-    let tremors = Driver::object(&copy, 0);
-    copy.state.rules.pending_triggers.clear();
-    copy.collect_triggers(&batch.cause, &before, &batch.occurrences)
-        .unwrap();
-    let [trigger] = &copy.state.rules.pending_triggers[..] else {
-        panic!("one entry trigger")
-    };
-    assert_eq!(trigger.source, Some(tremors));
-    assert!(
-        matches!(&trigger.witness, TriggerEventWitness::Entered { movement: Some(movement), .. }
-        if movement.destination == Zone::Battlefield && movement.successor.card == spell.source.unwrap().card)
-    );
-    checked(&g);
-    assert_recoverable((&g).into());
+    for (stack_id, token) in [(copy, true), (original, false)] {
+        let source = g.state.rules.stack.last().unwrap().source.unwrap();
+        let before = g.fork();
+        open_journal(&mut g);
+        resolve(&mut g, stack_id);
+        let journal = take_journal(&mut g);
+        let batch = g
+            .trace
+            .records
+            .iter()
+            .find_map(|record| match &record.record {
+                EvidenceRecord::Batch { batch }
+                    if matches!(batch.cause, BatchCause::SpellCompletion { stack_id: id, .. }
+                        if id == stack_id) =>
+                {
+                    Some((**batch).clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let (actuals, delta) = g
+            .canonical_actuals(&before, &batch.cause, &batch.occurrences)
+            .unwrap();
+        assert_eq!(
+            actuals,
+            journal
+                .actuals
+                .iter()
+                .filter(|a| a.id.occurrence.batch == batch.batch_id)
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        let [entry] = &actuals[..] else {
+            panic!("one resolution member")
+        };
+        let kinds = entry.facets.iter().map(Facet::kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [FacetKind::Moved, FacetKind::Entered]);
+        assert!(matches!(
+            entry.facet(FacetKind::Moved),
+            Some(Facet::Moved { how: MoveKind::Resolved { stack_id: id }, .. }) if *id == stack_id
+        ));
+        assert!(matches!(
+            entry.facet(FacetKind::Entered),
+            Some(Facet::Entered { token: entered_as_token, controller: P0, .. })
+                if *entered_as_token == token
+        ));
+        assert!(matches!(ledger_facts(&delta, P0).as_slice(),
+            [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, completed_cast,
+                completing_spell: Some(completion), .. }]
+                if appearance.characteristics.has_type(CardKind::Creature)
+                    && completion.stack_id == stack_id
+                    && *completed_cast == (!token).then_some(stack_id)));
+        let tremors_trigger = g.state.rules.stack.last().unwrap();
+        assert_eq!(tremors_trigger.source, Some(tremors));
+        assert!(matches!(
+            &tremors_trigger.kind,
+            StackKind::Triggered { witness: TriggerEventWitness::Entered { movement: Some(movement), .. }, .. }
+                if movement.destination == Zone::Battlefield && movement.successor.card == source.card
+        ));
+        let trigger_id = tremors_trigger.id;
+        checked(&g);
+        assert_recoverable((&g).into());
+        resolve(&mut g, trigger_id);
+    }
 }
 
 const HISTORY_OF_BENALIA: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
@@ -900,7 +871,7 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         }
     );
     assert_eq!(change.counter, CounterKind::Loyalty);
-    assert_eq!(change.placed_by, Some(P0));
+    assert_eq!(change.placed_by, [P0]);
     assert_eq!(
         (change.previous.clone(), change.current.clone()),
         (3.into(), 4.into())
@@ -1035,8 +1006,8 @@ fn loyalty_actuals(mode: TraceMode) -> (Game, ActualJournal) {
         && actual.entrant() == Some(jace)
         && actual.group == entry.group));
     assert_eq!(placed.delta(), 3.into());
-    assert_eq!(placed.placed_by, Some(P0));
-    assert_eq!(removed.placed_by, None);
+    assert_eq!(placed.placed_by, [P0]);
+    assert!(removed.placed_by.is_empty());
     assert_eq!(
         removed.holder,
         CounterHolder::Permanent {
@@ -1168,7 +1139,7 @@ fn paid_counter_cost(mode: TraceMode) -> (Game, ActualJournal) {
         (placed.previous.clone(), placed.current.clone()),
         (0.into(), 1.into())
     );
-    assert_eq!(placed.placed_by, Some(P0));
+    assert_eq!(placed.placed_by, [P0]);
     assert!(journal.ledger.is_empty());
     (g, journal)
 }

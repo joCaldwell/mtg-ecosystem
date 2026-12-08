@@ -2,6 +2,202 @@
 use super::*;
 
 #[test]
+fn distinct_power_requires_a_trigger_and_a_creature_set() {
+    let amount = |kind| Amount::Distinct {
+        set: SetExpr::battlefield(Pred(vec![Atom::Type { kind }])),
+        characteristic: DistinctCharacteristic::Power,
+    };
+    let condition = |kind| Cond::Compare {
+        left: amount(kind),
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(3),
+    };
+    let pattern = EventPattern::your_upkeep();
+    let trigger = CondSite::Trigger { pattern: &pattern };
+    assert!(check_cond(trigger, &condition(CardKind::Creature)).is_ok());
+    assert!(
+        check_cond(trigger, &condition(CardKind::Artifact))
+            .unwrap_err()
+            .to_string()
+            .contains("distinct_power_of_noncreatures")
+    );
+    for site in [
+        CondSite::Activation { source: true },
+        CondSite::Duration { recipient: None },
+        CondSite::Entry,
+        CondSite::Static,
+    ] {
+        assert!(
+            check_cond(site, &condition(CardKind::Creature))
+                .unwrap_err()
+                .to_string()
+                .contains("distinct_power_site")
+        );
+    }
+    assert!(check_cond(CondSite::SpellAnnouncement, &condition(CardKind::Creature)).is_err());
+    assert!(!super::statics::cda_amount(&amount(CardKind::Creature)));
+}
+
+/// CR 105.2, 400.2, 608.2h: an effect counts the colours of one event
+/// object, a public appearance. A bound object or pool can hold a card no
+/// other seat sees; sets and card types have no effect-site reader.
+#[test]
+fn distinct_colours_at_an_effect_read_only_public_objects() {
+    let distinct = |set, characteristic| {
+        gain(
+            PlayerExpr::you(Context::Triggered),
+            Amount::Distinct {
+                set,
+                characteristic,
+            },
+        )
+    };
+    let colours = |set| distinct(set, DistinctCharacteristic::Color);
+    let spell_object = || SetExpr::One {
+        object: Ref::EventObject {
+            role: EventObjectRole::CastSpell,
+        },
+    };
+    let cast = TriggerCondition::on(EventPattern::Cast {
+        caster: PlayerExpr::you(Context::Triggered),
+        spell: Pred::default(),
+        targets_source: false,
+        target: Pred::default(),
+    });
+    let dies = TriggerCondition::on(EventPattern::self_dies());
+    let triggered = |event| Env {
+        in_combat: false,
+        granted: false,
+        context: Context::Triggered,
+        source_zone: crate::FunctioningZone::Battlefield,
+        targets: &[],
+        event,
+        announced_x: false,
+        single_cost_object: false,
+        chosen_counter_removal: false,
+    };
+    check(&colours(spell_object()), &triggered(Some(&cast))).unwrap();
+    // The event must supply the object.
+    assert!(matches!(
+        check(&colours(spell_object()), &triggered(Some(&dies))),
+        Err(KirError::Scope(_))
+    ));
+    assert!(matches!(
+        check(&colours(spell_object()), &triggered(None)),
+        Err(KirError::Scope(_))
+    ));
+    for characteristic in [
+        DistinctCharacteristic::CardType,
+        DistinctCharacteristic::BasicLandType,
+    ] {
+        assert_eq!(
+            check(
+                &distinct(spell_object(), characteristic),
+                &triggered(Some(&cast))
+            ),
+            Err(KirError::Type(
+                "distinct card or land types outside a static or condition".into()
+            ))
+        );
+    }
+    // A bound object may be a card in a hand or library.
+    assert_eq!(
+        check(
+            &colours(SetExpr::One {
+                object: Ref::BoundVar { id: 1 },
+            }),
+            &triggered(Some(&cast))
+        ),
+        Err(KirError::Scope(
+            "distinct colours of an object not every seat sees".into()
+        ))
+    );
+    // CR 105.2, 400.2: the permanents a battlefield set matches are public.
+    let you = PlayerExpr::you(Context::Triggered);
+    let yours = SetExpr::battlefield(Pred(vec![Atom::ControlledBy {
+        player: you.clone(),
+    }]));
+    check(&colours(yours.clone()), &triggered(Some(&cast))).unwrap();
+    check(&colours(yours.clone()), &triggered(None)).unwrap();
+    // A hidden zone, or a pool or nested set that can hold a hidden card,
+    // never reaches the count; another public zone has no reader.
+    for (set, refusal) in [
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Hand { of: you.clone() },
+                filter: Pred::default(),
+            },
+            KirError::Scope("distinct colours among cards no other seat sees".into()),
+        ),
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Library { of: you.clone() },
+                filter: Pred::default(),
+            },
+            KirError::Scope("distinct colours among cards no other seat sees".into()),
+        ),
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Anywhere,
+                filter: Pred::default(),
+            },
+            KirError::Scope("distinct colours among cards no other seat sees".into()),
+        ),
+        (
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id: 1 },
+            },
+            KirError::Scope("distinct colours of a set that can hold a hidden card".into()),
+        ),
+        (
+            SetExpr::Union {
+                parts: vec![
+                    yours.clone(),
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { id: 1 },
+                    },
+                ],
+            },
+            KirError::Scope("distinct colours of a set that can hold a hidden card".into()),
+        ),
+        (
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of: you.clone() },
+                filter: Pred::default(),
+            },
+            KirError::Type("distinct colours of a set outside the battlefield".into()),
+        ),
+    ] {
+        assert_eq!(
+            check(&colours(set.clone()), &triggered(Some(&cast))),
+            Err(refusal),
+            "{set:?}"
+        );
+    }
+    // CR 105.2: no filter reads a colour count per candidate, so one inside
+    // a comparison is refused, not read.
+    let compared = SetExpr::battlefield(Pred(vec![Atom::Power {
+        cmp: Cmp::AtMost,
+        value: Amount::Times {
+            factor: 2.into(),
+            of: Box::new(Amount::Distinct {
+                set: yours,
+                characteristic: DistinctCharacteristic::Color,
+            }),
+        },
+    }]));
+    assert_eq!(
+        check(
+            &gain(you, Amount::Count { set: compared }),
+            &triggered(None)
+        ),
+        Err(KirError::Type(
+            "distinct count inside a filter comparison".into()
+        ))
+    );
+}
+
+#[test]
 fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
     let entry = EventPattern::self_enters();
     let pair = |first, second| EventPattern::AnyOf {
@@ -27,6 +223,7 @@ fn event_alternatives_check_each_branch_and_intersect_scalar_roles() {
         object: Pred::default(),
         counter: CounterKind::Loyalty,
         placer: Some(PlayerExpr::you(Context::Triggered)),
+        per_counter: false,
     };
     assert!(placement.supplies_amount(EventAmountRole::Occurrence));
     let mixed = pair(placement, entry.clone());
@@ -217,6 +414,7 @@ fn antecedent_movement_scan_checks_explicit_references_in_nested_verbs() {
         node: Node::Delayed {
             event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
             capture_from: None,
+            capture_event_object: None,
             program: Box::new(program),
         },
         source_block: 0,
@@ -754,12 +952,14 @@ fn chosen_counter_removal_binds_only_an_activated_cost_amount() {
             amount: crate::CounterCostAmount::Chosen { minimum },
         },
     };
-    let cost = crate::ActivationCost(vec![chosen(0.into())]);
-    assert!(cost.validate_terms(crate::FunctioningZone::Battlefield, false));
-    assert!(!cost.validate_terms(crate::FunctioningZone::Battlefield, true));
-    assert!(!cost.validate_terms(crate::FunctioningZone::Hand, false));
+    let [zero, one] = [0, 1].map(|minimum| crate::ActivationCost(vec![chosen(minimum.into())]));
+    for cost in [&zero, &one] {
+        assert!(cost.validate_terms(crate::FunctioningZone::Battlefield, false));
+        assert!(!cost.validate_terms(crate::FunctioningZone::Battlefield, true));
+        assert!(!cost.validate_terms(crate::FunctioningZone::Hand, false));
+    }
     for terms in [
-        vec![chosen(1.into())],
+        vec![chosen((-1).into())],
         vec![chosen(0.into()), chosen(0.into())],
     ] {
         assert!(
@@ -813,7 +1013,7 @@ fn chosen_counter_removal_binds_only_an_activated_cost_amount() {
         assert!(check(&read_wrong_role, &env).is_err());
     }
     let payment = ResolutionCost::RemoveSourceCounters {
-        cost: cost.removed_counters().unwrap().clone(),
+        cost: zero.removed_counters().unwrap().clone(),
     };
     let pass = Box::new(gain(you.clone(), Amount::fixed(1)));
     for node in [
@@ -982,6 +1182,7 @@ fn control_rejects_unsupported_operands_and_children() {
         Node::Delayed {
             event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
             capture_from: None,
+            capture_event_object: None,
             program: Box::new(crate::SpellProgram::instructions(
                 crate::SpellTiming::Instant,
             )),
@@ -2747,6 +2948,75 @@ fn resolved_prevention_source_filters_reject_object_identity() {
     }
 }
 
+/// CR 119.3, 603.4: one player's greatest settled life total is read only
+/// by a trigger condition; every other reader and every other weight
+/// refuses it by name. An unweighted maximum keeps its admissions.
+#[test]
+fn weighted_per_player_maximum_is_trigger_only_life() {
+    let activation = CondSite::Activation { source: true };
+    let trigger = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let query = |event, field| HistoryQuery {
+        window: HistoryWindow::Turn,
+        player: HistoryPlayer::Any,
+        event,
+        aggregate: HistoryAggregate::MaxPerPlayer { field },
+    };
+    let lost = query(
+        HistoryEvent::Life { gain: false },
+        Some(HistoryField::Amount {}),
+    );
+    let cond = lost.clone().compare(Cmp::AtLeast, 4.into());
+    assert_eq!(check_cond(trigger, &cond), Ok(()));
+    let only_trigger = KirError::Unaudited(
+        "history: weighted per-player maximum is read only by a trigger".into(),
+    );
+    assert_eq!(check_cond(activation, &cond), Err(only_trigger.clone()));
+    assert_eq!(lost.check(), Err(only_trigger.clone()));
+    assert_eq!(lost.check_at(HistoryReader::Candidate), Err(only_trigger));
+
+    let life_only =
+        KirError::Unaudited("history: per-player maximum weighs only life amounts".into());
+    for weighted in [
+        query(
+            HistoryEvent::Damage {
+                source: Pred::default(),
+                combat: false,
+            },
+            Some(HistoryField::Amount {}),
+        ),
+        query(
+            HistoryEvent::Cast {
+                filter: HistoryCast::default(),
+            },
+            Some(HistoryField::ManaValue {}),
+        ),
+        query(
+            HistoryEvent::Cast {
+                filter: HistoryCast::default(),
+            },
+            Some(HistoryField::ManaSpent { color: Color::R }),
+        ),
+        query(
+            HistoryEvent::Life { gain: false },
+            Some(HistoryField::ManaValue {}),
+        ),
+    ] {
+        let cond = weighted.compare(Cmp::AtLeast, 2.into());
+        assert_eq!(
+            check_cond(trigger, &cond),
+            Err(life_only.clone()),
+            "{cond:?}"
+        );
+    }
+
+    let discards =
+        query(HistoryEvent::Discard { cycled: false }, None).compare(Cmp::AtLeast, 2.into());
+    assert_eq!(check_cond(trigger, &discards), Ok(()));
+    assert_eq!(check_cond(activation, &discards), Ok(()));
+}
+
 /// CR 602.5, 603.4: a site admits only what its reader supplies. Evidence
 /// records exact quantities, so any comparison of an admitted read is exact.
 #[test]
@@ -3711,7 +3981,7 @@ fn another_player_decides_only_as_one_player() {
 }
 
 #[test]
-fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
+fn source_damage_groups_supply_the_dealer_and_amount() {
     let damage = |recipient| EventPattern::DealsDamage {
         source: Pred::source(),
         combat: true,
@@ -3726,12 +3996,15 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
     check_event(&source, false).unwrap();
     assert!(source.supplies_amount(EventAmountRole::Occurrence));
     assert!(!source.supplies_player(EventPlayerRole::DamagedPlayer));
-    assert!(!source.supplies_object(EventObjectRole::DealtDamage));
+    assert!(source.supplies_object(EventObjectRole::DealtDamage));
+    assert!(!source.supplies_object(EventObjectRole::Damaged));
 
     assert!(check_event(&damage(None), false).is_err());
     for by in [EventGroupBy::Event, EventGroupBy::Recipient] {
         assert!(check_event(&grouped(by, damage(None)), false).is_err());
-        check_event(&grouped(by, damage(Some(PlayerExpr::EachPlayer))), false).unwrap();
+        let group = grouped(by, damage(Some(PlayerExpr::EachPlayer)));
+        check_event(&group, false).unwrap();
+        assert!(!group.supplies_object(EventObjectRole::DealtDamage));
     }
     assert!(
         check_event(
@@ -3740,6 +4013,59 @@ fn unqualified_damage_groups_supply_amount_without_a_recipient_or_object() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn grouped_dealer_controller_reads_allow_a_spell_but_permanent_actions_need_a_proof() {
+    use EventObjectRole as Role;
+    let group = |source, combat| EventPattern::Grouped {
+        by: EventGroupBy::Source,
+        pattern: Box::new(EventPattern::DealsDamage {
+            source,
+            combat,
+            recipient: None,
+            permanent_recipient: None,
+        }),
+    };
+    let dealer = Ref::EventObject {
+        role: Role::DealtDamage,
+    };
+    let read = Node::Do(Verb::GainLife {
+        player: PlayerExpr::ControllerOf { object: dealer },
+        amount: Amount::Var {
+            of: Ref::EventAmount,
+        },
+    });
+    let damage = Node::Do(Verb::damage(
+        Ref::Source,
+        DamageTo::Ref { who: dealer },
+        Amount::fixed(1),
+    ));
+    let move_to_hand = Node::Do(Verb::Move {
+        what: SetExpr::One { object: dealer },
+        to: Destination::OwnerHand,
+    });
+    let spells = Pred(vec![Atom::AnyType {
+        kinds: vec![crate::CardKind::Instant, crate::CardKind::Sorcery],
+    }]);
+    for (source, combat) in [
+        (Pred::default(), false),
+        (spells, false),
+        (Pred::default(), true),
+    ] {
+        let pattern = group(source, combat);
+        check_event(&pattern, false).unwrap();
+        let event = TriggerCondition::on(pattern);
+        let env = Env {
+            context: Context::Triggered,
+            source_zone: crate::FunctioningZone::Battlefield,
+            event: Some(&event),
+            ..spell(&[])
+        };
+        check(&read, &env).unwrap();
+        assert_eq!(check(&damage, &env).is_ok(), combat);
+        assert_eq!(check(&move_to_hand, &env).is_ok(), combat);
+    }
 }
 
 #[test]
@@ -4072,9 +4398,29 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
             .contains(&Capability::ResolutionObjectChoiceV1)
     );
     assert_eq!(requirements.capabilities, node_capabilities(&populate));
-    // A nontoken original is not proved to have only copiable token values.
+    let copies = |node: &Node| {
+        let mut out = BTreeSet::new();
+        crate::kir::copy_capabilities(&[], node, &mut out);
+        out
+    };
+    assert!(copies(&populate).is_empty());
+    // CR 707.2: a chosen nontoken permanent is copied too, and needs the
+    // wider capability beside populate's.
+    let permanent = choose(controlled(false), copy.clone());
+    check(&permanent, &triggered).unwrap();
+    assert_eq!(
+        copies(&permanent),
+        BTreeSet::from([Capability::PermanentCopyTokensV1])
+    );
+    // An object chosen outside the battlefield is not a permanent.
+    let graveyard = SetExpr::Matching {
+        zone: ZoneExpr::Graveyard {
+            of: PlayerExpr::you(Context::Triggered),
+        },
+        filter: Pred(vec![]),
+    };
     assert!(matches!(
-        check(&choose(controlled(false), copy), &triggered),
+        check(&choose(graveyard, copy), &triggered),
         Err(KirError::Unaudited(_))
     ));
 
@@ -4150,6 +4496,152 @@ fn object_choices_admit_token_copies_and_live_result_attachments() {
         },
     ]);
     assert!(check(&any_number, &triggered).is_err());
+}
+
+/// CR 111.1, 707.2, 608.2h: an activated or triggered ability that
+/// functions on the battlefield may copy its own source, read as it last
+/// existed once it has left, even as a trigger that looks back (CR
+/// 603.10a), and needs `PermanentCopyTokensV1`. A spell, a quoted grant's
+/// grantor and a source in another zone stay refused.
+#[test]
+fn token_copies_of_the_source_admit_battlefield_abilities_only() {
+    let copy = |context, original| {
+        Node::Do(Verb::CreateTokens {
+            controller: PlayerExpr::you(context),
+            count: Amount::fixed(1),
+            token: TokenSpec::Copy { original },
+            tapped: true,
+        })
+    };
+    let ability = |context, source_zone, event| Env {
+        context,
+        source_zone,
+        event,
+        ..spell(&[])
+    };
+    let upkeep = TriggerCondition::on(EventPattern::your_upkeep());
+    let dies = TriggerCondition::on(EventPattern::self_dies());
+    let battlefield = crate::FunctioningZone::Battlefield;
+    for env in [
+        ability(Context::Activated, battlefield, None),
+        ability(Context::Triggered, battlefield, Some(&upkeep)),
+        ability(Context::Triggered, battlefield, Some(&dies)),
+    ] {
+        let node = copy(env.context, Ref::Source);
+        let requirements = check(&node, &env).unwrap();
+        assert!(requirements.capabilities.contains(&Capability::PopulateV1));
+        assert_eq!(requirements.capabilities, node_capabilities(&node));
+        let mut copies = BTreeSet::new();
+        crate::kir::copy_capabilities(&[], &node, &mut copies);
+        assert_eq!(copies, BTreeSet::from([Capability::PermanentCopyTokensV1]));
+    }
+    for (env, original, refusal) in [
+        (spell(&[]), Ref::Source, "spell source as an object operand"),
+        (
+            ability(Context::Activated, crate::FunctioningZone::Graveyard, None),
+            Ref::Source,
+            "token copy of an object not proved a permanent",
+        ),
+        (
+            Env {
+                granted: true,
+                ..ability(Context::Activated, battlefield, None)
+            },
+            Ref::Grantor,
+            "token copy of an object not proved a permanent",
+        ),
+    ] {
+        assert_eq!(
+            check(&copy(env.context, original), &env),
+            Err(KirError::Unaudited(refusal.into()))
+        );
+    }
+}
+
+/// CR 111.2, 115.1: an announced player, any player or an opponent,
+/// creates tokens it owns and controls. A target slot that names an object
+/// fails the type check, and a copy stays its ability controller's alone.
+#[test]
+fn an_announced_player_creates_tokens() {
+    let treasures = |controller| {
+        Node::Do(Verb::CreateTokens {
+            controller,
+            count: Amount::fixed(2),
+            token: TokenSpec::Predefined {
+                kind: serde_json::from_value(serde_json::json!("treasure")).unwrap(),
+            },
+            tapped: false,
+        })
+    };
+    for domain in [TargetDomain::AnyPlayer, TargetDomain::OpponentPlayer] {
+        let targets = [TargetSpec::new(0, "line:0:1", domain)];
+        let requirements = check(&treasures(PlayerExpr::target(0)), &spell(&targets)).unwrap();
+        assert!(
+            requirements
+                .capabilities
+                .contains(&Capability::PredefinedArtifactTokensV1)
+        );
+    }
+    let creature = creature_target();
+    assert_eq!(
+        check(&treasures(PlayerExpr::target(0)), &spell(&creature)),
+        Err(KirError::Type("player is a Object".into()))
+    );
+    let opponent = [TargetSpec::new(0, "line:0:1", TargetDomain::OpponentPlayer)];
+    let copy = Node::Do(Verb::CreateTokens {
+        controller: PlayerExpr::target(0),
+        count: Amount::fixed(1),
+        token: TokenSpec::Copy {
+            original: Ref::Source,
+        },
+        tapped: false,
+    });
+    let activated = Env {
+        context: Context::Activated,
+        source_zone: crate::FunctioningZone::Battlefield,
+        ..spell(&opponent)
+    };
+    assert_eq!(
+        check(&copy, &activated),
+        Err(KirError::Unaudited("token copy controller".into()))
+    );
+}
+
+/// CR 702.16a: a creature token recipe may carry fixed-colour protection,
+/// which needs the printed keyword's capability; protection from each colour
+/// and from everything stay outside the recipe.
+#[test]
+fn a_creature_token_carries_fixed_color_protection() {
+    let centaur = |keywords| crate::CreatureToken {
+        additional_types: vec![],
+        colors: vec![Color::G],
+        subtypes: vec!["Centaur".into()],
+        all_creature_types: false,
+        power: 3.into(),
+        toughness: 3.into(),
+        keywords,
+    };
+    let node = Node::Do(Verb::CreateTokens {
+        controller: PlayerExpr::you(Context::Spell),
+        count: Amount::fixed(2),
+        token: TokenSpec::Creature {
+            spec: centaur(vec![KeywordAbility::ProtectionFromBlack]),
+        },
+        tapped: false,
+    });
+    let requirements = check(&node, &spell(&[])).unwrap();
+    assert!(
+        requirements
+            .capabilities
+            .contains(&Capability::FixedColorProtectionV1)
+    );
+    assert_eq!(requirements.capabilities, node_capabilities(&node));
+    for keyword in [
+        KeywordAbility::ProtectionFromEachColor,
+        KeywordAbility::ProtectionFromEverything,
+    ] {
+        assert!(centaur(vec![keyword]).validate().is_err());
+    }
 }
 
 /// CR 608.2c, 111.1: a token recipe is read at its exact node address, and
@@ -4432,6 +4924,7 @@ fn delayed_programs_cannot_observe_mana_production() {
             this_turn: false,
         },
         capture_from: None,
+        capture_event_object: None,
         program: Box::new(program),
     };
     assert_eq!(
@@ -4834,4 +5327,517 @@ fn an_unscoped_sum_reads_a_tally() {
         )),
     };
     check(&gain(crowded, Amount::fixed(1)), &spell(&[])).unwrap();
+}
+
+/// CR 122.1, 608.2i: a counter placement is read only by a trigger, only as
+/// existence this turn, and only through the holder's retained appearance.
+#[test]
+fn counter_placement_is_trigger_existence_this_turn() {
+    let trigger = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let creature = Pred(vec![Atom::Type {
+        kind: CardKind::Creature,
+    }]);
+    let query = |window, aggregate, holder: Pred| HistoryQuery {
+        window,
+        player: HistoryPlayer::Controller,
+        event: HistoryEvent::CountersPlaced { holder },
+        aggregate,
+    };
+    let placed = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        creature.clone(),
+    );
+    let cond = placed.clone().compare(Cmp::AtLeast, 1.into());
+    assert_eq!(check_cond(trigger, &cond), Ok(()));
+    assert_eq!(placed.check_at(HistoryReader::Trigger), Ok(()));
+
+    let only_trigger =
+        KirError::Unaudited("history: counter placement is read only by a trigger".into());
+    assert_eq!(
+        check_cond(CondSite::Activation { source: true }, &cond),
+        Err(only_trigger.clone())
+    );
+    for reader in [
+        HistoryReader::Shared,
+        HistoryReader::Candidate,
+        HistoryReader::Activation,
+    ] {
+        assert_eq!(
+            placed.check_at(reader),
+            Err(only_trigger.clone()),
+            "{reader:?}"
+        );
+    }
+
+    let only_exists = KirError::Unaudited(
+        "history: counter placement is read only as existence this turn".into(),
+    );
+    for other in [
+        query(
+            HistoryWindow::PreviousTurn,
+            HistoryAggregate::Exists {},
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Combat,
+            HistoryAggregate::Exists {},
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Count {},
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+            creature.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::MaxPerPlayer { field: None },
+            creature.clone(),
+        ),
+    ] {
+        let cond = other.clone().compare(Cmp::AtLeast, 1.into());
+        assert_eq!(
+            check_cond(trigger, &cond),
+            Err(only_exists.clone()),
+            "{other:?}"
+        );
+    }
+
+    let tapped = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        Pred(vec![Atom::Tapped]),
+    );
+    assert_eq!(
+        tapped.check_at(HistoryReader::Trigger),
+        Err(KirError::Unaudited(
+            "history: predicate needs facts absent from retained appearance: Tapped".into()
+        ))
+    );
+}
+
+/// CR 701.21a, 602.5, 603.4: a sacrifice is read by a trigger or an
+/// activation, only as existence this turn, through the permanent's last
+/// battlefield appearance. Search never reads it.
+#[test]
+fn sacrifice_is_trigger_or_activation_existence_this_turn() {
+    let trigger = CondSite::Trigger {
+        pattern: &EventPattern::your_upkeep(),
+    };
+    let artifact = Pred(vec![Atom::Type {
+        kind: CardKind::Artifact,
+    }]);
+    let query = |window, aggregate, object: Pred| HistoryQuery {
+        window,
+        player: HistoryPlayer::Controller,
+        event: HistoryEvent::Sacrifice { object },
+        aggregate,
+    };
+    let sacrificed = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        artifact.clone(),
+    );
+    assert!(!sacrificed.event.sampled());
+    let cond = sacrificed.clone().compare(Cmp::AtLeast, 1.into());
+    for site in [trigger, CondSite::Activation { source: true }] {
+        assert_eq!(check_cond(site, &cond), Ok(()), "{site:?}");
+    }
+    for reader in [HistoryReader::Trigger, HistoryReader::Activation] {
+        assert_eq!(sacrificed.check_at(reader), Ok(()), "{reader:?}");
+    }
+    let unread =
+        KirError::Unaudited("history: sacrifice is read only by a trigger or an activation".into());
+    for reader in [HistoryReader::Shared, HistoryReader::Candidate] {
+        assert_eq!(
+            sacrificed.check_at(reader),
+            Err(unread.clone()),
+            "{reader:?}"
+        );
+    }
+
+    let only_exists =
+        KirError::Unaudited("history: sacrifice is read only as existence this turn".into());
+    for other in [
+        query(
+            HistoryWindow::PreviousTurn,
+            HistoryAggregate::Exists {},
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Combat,
+            HistoryAggregate::Exists {},
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Count {},
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+            artifact.clone(),
+        ),
+        query(
+            HistoryWindow::Turn,
+            HistoryAggregate::MaxPerPlayer { field: None },
+            artifact.clone(),
+        ),
+    ] {
+        let cond = other.clone().compare(Cmp::AtLeast, 1.into());
+        for site in [trigger, CondSite::Activation { source: true }] {
+            assert_eq!(
+                check_cond(site, &cond),
+                Err(only_exists.clone()),
+                "{site:?} {other:?}"
+            );
+        }
+    }
+
+    let tapped = query(
+        HistoryWindow::Turn,
+        HistoryAggregate::Exists {},
+        Pred(vec![Atom::Tapped]),
+    );
+    assert_eq!(
+        tapped.check_at(HistoryReader::Activation),
+        Err(KirError::Unaudited(
+            "history: predicate needs facts absent from retained appearance: Tapped".into()
+        ))
+    );
+}
+
+/// CR 608.2c, 608.2h: a resolving "if" reads its triggered source's counters
+/// of one admitted kind. The read is the resolving site's alone; any other
+/// kind, referent, context, zone or nested program is refused by name.
+#[test]
+fn a_resolving_if_reads_only_its_triggered_sources_admitted_counters() {
+    use crate::FunctioningZone::{Battlefield, Graveyard};
+    use crate::{Instruction, SpellProgram, SpellTiming};
+
+    let targets = creature_target();
+    let triggered = Env {
+        context: Context::Triggered,
+        source_zone: Battlefield,
+        ..spell(&targets)
+    };
+    let you = || PlayerExpr::you(Context::Triggered);
+    let read = |object, counter| Node::If {
+        condition: Cond::Compare {
+            left: Amount::CountersOn { object, counter },
+            cmp: Cmp::AtLeast,
+            right: Amount::fixed(2),
+        },
+        then: Box::new(gain(you(), Amount::fixed(1))),
+        otherwise: None,
+    };
+    let velocity = || {
+        Some(CounterKind::Named {
+            name: "velocity".into(),
+        })
+    };
+    let rejected = |node: &Node, env: &Env, detail: &str| match check(node, env) {
+        Err(KirError::Unaudited(found)) => assert_eq!(found, detail),
+        other => panic!("{detail}: {other:?}"),
+    };
+    check(
+        &read(Ref::Source, velocity()),
+        &Env {
+            targets: &[],
+            ..triggered
+        },
+    )
+    .unwrap();
+    check(
+        &Node::If {
+            condition: Cond::Not {
+                condition: Box::new(Cond::Compare {
+                    left: Amount::CountersOn {
+                        object: Ref::Source,
+                        counter: Some(CounterKind::PlusOnePlusOne),
+                    },
+                    cmp: Cmp::Exactly,
+                    right: Amount::fixed(4),
+                }),
+            },
+            then: Box::new(gain(you(), Amount::fixed(1))),
+            otherwise: None,
+        },
+        &Env {
+            targets: &[],
+            ..triggered
+        },
+    )
+    .unwrap();
+    let bare = Env {
+        targets: &[],
+        ..triggered
+    };
+    for counter in [None, Some(CounterKind::Loyalty)] {
+        rejected(&read(Ref::Source, counter), &bare, "condition:counter_kind");
+    }
+    rejected(
+        &read(Ref::Target { slot: 0 }, velocity()),
+        &triggered,
+        "condition:counter_object",
+    );
+    for env in [
+        Env {
+            context: Context::Activated,
+            ..bare
+        },
+        Env {
+            source_zone: Graveyard,
+            ..bare
+        },
+    ] {
+        rejected(
+            &read(Ref::Source, velocity()),
+            &env,
+            "condition:source_zone",
+        );
+    }
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions.push(Instruction::Kernel {
+        node: read(Ref::Source, velocity()),
+        source_block: 0,
+    });
+    let reflexive = Node::Seq(vec![
+        Node::Do(Verb::Mill {
+            player: you(),
+            amount: Amount::fixed(1),
+        }),
+        Node::Reflexive {
+            when: ReflexiveWhen::Performed { step: 0 },
+            program: Box::new(program),
+        },
+    ]);
+    rejected(&reflexive, &bare, "condition:source_zone");
+    // A choice bound shares the control-amount audit, which keeps refusing.
+    let set = SetExpr::Matching {
+        zone: ZoneExpr::Graveyards,
+        filter: Pred::default(),
+    };
+    let size = Amount::Count { set: set.clone() };
+    let bounded = |maximum| Node::Choose {
+        var: 1,
+        chooser: ChoiceBy::decision(you()),
+        domain: ChoiceDomain::Objects {
+            set: set.clone(),
+            minimum: size.clone(),
+            maximum,
+        },
+        body: Box::new(Node::ForEach {
+            var: 2,
+            over: Domain::Objects {
+                set: SetExpr::Pool {
+                    pool: Ref::BoundVar { id: 1 },
+                },
+            },
+            body: Box::new(gain(
+                PlayerExpr::OwnerOf {
+                    object: Ref::BoundVar { id: 2 },
+                },
+                Amount::fixed(1),
+            )),
+        }),
+    };
+    check(&bounded(size.clone()), &bare).unwrap();
+    let source_counters = Amount::CountersOn {
+        object: Ref::Source,
+        counter: velocity(),
+    };
+    rejected(&bounded(source_counters), &bare, "control amount");
+}
+
+/// CR 603.10a: a "one or more" group of deaths looks back like one death,
+/// so a printed "while" on it is refused as on a single death.
+#[test]
+fn a_grouped_death_looks_back() {
+    let death = EventPattern::Dies {
+        object: Pred::creatures(),
+    };
+    let grouped = |pattern: EventPattern| EventPattern::Grouped {
+        pattern: Box::new(pattern),
+        by: EventGroupBy::Event,
+    };
+    let entry = EventPattern::Enters {
+        object: Pred::creatures(),
+    };
+    assert!(death.looks_back());
+    assert!(grouped(death.clone()).looks_back());
+    assert!(
+        EventPattern::AnyOf {
+            first: Box::new(grouped(entry.clone())),
+            second: Box::new(grouped(death.clone())),
+        }
+        .looks_back()
+    );
+    assert!(!grouped(entry).looks_back());
+    let monarch = Cond::Designated {
+        players: PlayerExpr::you(Context::Triggered),
+        designation: PlayerDesignation::Monarch,
+    };
+    assert!(check_trigger_gate(&grouped(death), &monarch).is_err());
+}
+
+/// Reader test, not a card witness: a printed "while" admits what an
+/// intervening "if" on the same event admits at its first read (CR 603.2,
+/// 603.10). Encumbered Reejerey's and Reluctant Dounguard's -1/-1 counter on
+/// the source is read after a tap and after another creature enters; a
+/// targeting trigger reads no condition (CR 601.2c), and a cast has no gate
+/// reader (CR 601.2i).
+#[test]
+fn a_gate_admits_what_an_intervening_if_first_reads() {
+    let counter = Cond::Compare {
+        left: Amount::CountersOn {
+            object: Ref::Source,
+            counter: Some(CounterKind::MinusOneMinusOne),
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(1),
+    };
+    let tapped = EventPattern::BecomesTapped {
+        object: Pred::source(),
+        activator: None,
+    };
+    let enters = EventPattern::Enters {
+        object: Pred::creatures(),
+    };
+    for pattern in [&tapped, &enters] {
+        assert_eq!(check_trigger_gate(pattern, &counter), Ok(()), "{pattern:?}");
+        assert_eq!(
+            check_cond(CondSite::Trigger { pattern }, &counter),
+            Ok(()),
+            "{pattern:?}"
+        );
+    }
+    let targeted = EventPattern::BecomesTarget {
+        object: Pred::source(),
+        by: PlayerExpr::opponents(Context::Triggered),
+        kind: TargetingKind::SpellOrAbility,
+    };
+    assert!(check_trigger_gate(&targeted, &counter).is_err());
+    let cast = EventPattern::Cast {
+        caster: PlayerExpr::opponents(Context::Triggered),
+        spell: Pred::default(),
+        targets_source: false,
+        target: Pred::default(),
+    };
+    let monarch = Cond::Designated {
+        players: PlayerExpr::you(Context::Triggered),
+        designation: PlayerDesignation::Monarch,
+    };
+    assert!(check_trigger_gate(&cast, &monarch).is_err());
+}
+
+/// The cast prohibition reader and its compile-time admission agree: an
+/// admitted filter always reads, and an unadmitted one is the reader's
+/// error, never a silent match (CR 601.3).
+#[test]
+fn cast_spell_filter_admission_is_what_the_reader_reads() {
+    let spell = crate::Characteristics {
+        kind: CardKind::Creature,
+        additional_types: vec![],
+        subtypes: vec!["Golem".into()],
+        all_creature_types: false,
+        basic: false,
+        legendary: false,
+        snow: false,
+        hybrid_mana: vec![],
+        mana_cost: crate::ManaCost {
+            generic: Quantity::from(3),
+            colored: vec![],
+        },
+        colors: vec![],
+        color_identity: vec![],
+        power: Some(Quantity::from(3)),
+        toughness: Some(Quantity::from(4)),
+        loyalty: None,
+        front_face_mana_value: None,
+    };
+    let read = [
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        Atom::NotType {
+            kind: CardKind::Creature,
+        },
+        Atom::AnyType {
+            kinds: vec![CardKind::Instant, CardKind::Sorcery],
+        },
+        Atom::Subtype {
+            subtype: "Golem".into(),
+        },
+        Atom::NotSubtype {
+            subtype: "Golem".into(),
+        },
+        Atom::Color {
+            color: crate::Color::U,
+        },
+        Atom::NotColor {
+            color: crate::Color::U,
+        },
+        Atom::Legendary,
+        Atom::NotLegendary,
+        Atom::Basic,
+        Atom::NotBasic,
+    ];
+    let unread = [
+        Atom::Tapped,
+        Atom::Token,
+        Atom::AnyOf {
+            alternatives: vec![],
+        },
+        Atom::ManaValue {
+            cmp: Cmp::AtMost,
+            value: Amount::fixed(3),
+        },
+    ];
+    let mut filters: Vec<Pred> = read
+        .iter()
+        .chain(&unread)
+        .map(|atom| Pred(vec![atom.clone()]))
+        .collect();
+    filters.push(Pred(vec![]));
+    filters.push(Pred(vec![read[0].clone(), read[5].clone()]));
+    filters.push(Pred(vec![read[0].clone(), unread[0].clone()]));
+    filters.push(Pred(vec![Atom::AnyOf {
+        alternatives: vec![Pred(vec![read[5].clone()]), Pred(vec![read[2].clone()])],
+    }]));
+    filters.push(Pred(vec![Atom::AnyOf {
+        alternatives: vec![Pred(vec![read[5].clone()]), Pred(vec![unread[1].clone()])],
+    }]));
+    for filter in &filters {
+        assert_eq!(
+            restriction_filter_admitted(filter),
+            restriction_filter_matches(filter, &spell).is_some(),
+            "{filter:?}"
+        );
+        let activate = PlayerAction::Activate {
+            abilities: ActivationBan::All,
+            sources: Some(filter.clone()),
+        };
+        assert_eq!(activate.admitted(), restriction_filter_admitted(filter));
+    }
+    // CR 602.5: a ban that describes no source reads no filter.
+    assert!(
+        PlayerAction::Activate {
+            abilities: ActivationBan::NonMana,
+            sources: None,
+        }
+        .admitted()
+    );
 }

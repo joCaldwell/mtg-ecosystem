@@ -74,6 +74,18 @@ pub enum HistoryEvent {
         cycled: bool,
     },
     CreateToken {},
+    /// CR 122.1, 122.6, 608.2i: the player put one or more counters on a
+    /// permanent matching `holder` as it was just after the placement.
+    /// Counters a player gets have no permanent holder and never match.
+    CountersPlaced {
+        holder: Pred,
+    },
+    /// CR 701.21a: the player sacrificed a permanent matching `object` as it
+    /// last existed on the battlefield. A replacement that changes only where
+    /// the permanent goes leaves it sacrificed.
+    Sacrifice {
+        object: Pred,
+    },
 }
 
 #[derive(
@@ -127,9 +139,31 @@ pub enum HistoryPhase {
 pub enum HistoryAggregate {
     Exists {},
     Count {},
-    Sum { field: HistoryField },
+    Sum {
+        field: HistoryField,
+    },
     DistinctDefenders {},
-    MaxCountPerPlayer {},
+    /// CR 119.3, 800.4i: the greatest total over the players the occurrences
+    /// are keyed to, departed players included. With no field each matched
+    /// occurrence weighs one; with a field it weighs that recorded value.
+    MaxPerPlayer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field: Option<HistoryField>,
+    },
+}
+
+/// The reader a query is checked for. [`HistoryQuery::check_at`] admits
+/// some forms for one reader only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryReader {
+    /// Effect amounts and predicate atoms.
+    Shared,
+    /// A predicate atom bound to one candidate.
+    Candidate,
+    /// An intervening or triggered condition (CR 603.4).
+    Trigger,
+    /// An activation restriction (CR 602.5).
+    Activation,
 }
 
 #[derive(
@@ -150,6 +184,15 @@ pub enum HistoryField {
     Amount {},
     ManaValue {},
     ManaSpent { color: Color },
+}
+
+impl HistoryEvent {
+    /// Whether a sampled search world keeps the rows this event reads. The
+    /// projection drops counter placements and sacrifices, whose subjects
+    /// are raw objects.
+    pub fn sampled(&self) -> bool {
+        !matches!(self, Self::CountersPlaced { .. } | Self::Sacrifice { .. })
+    }
 }
 
 impl HistoryQuery {
@@ -304,14 +347,11 @@ impl HistoryQuery {
     /// readable in the selected window. Callers additionally prove their
     /// context supplies any required anchors and reference bindings.
     pub fn check(&self) -> Result<(), KirError> {
-        self.check_in(false)
+        self.check_at(HistoryReader::Shared)
     }
 
-    pub(super) fn check_for_candidate(&self) -> Result<(), KirError> {
-        self.check_in(true)
-    }
-
-    fn check_in(&self, binds_candidate: bool) -> Result<(), KirError> {
+    pub fn check_at(&self, reader: HistoryReader) -> Result<(), KirError> {
+        let binds_candidate = reader == HistoryReader::Candidate;
         use HistoryAggregate::*;
         use HistoryEvent::*;
         use HistoryWindow::*;
@@ -325,6 +365,30 @@ impl HistoryQuery {
         {
             return Err(error("cast window requires a cast occurrence"));
         }
+        if let CountersPlaced { .. } = self.event {
+            // CR 603.4: only a trigger condition reads a placement, and only
+            // whether one occurred this turn.
+            if reader != HistoryReader::Trigger {
+                return Err(error("counter placement is read only by a trigger"));
+            }
+            if self.aggregate != (Exists {}) || self.window != Turn {
+                return Err(error(
+                    "counter placement is read only as existence this turn",
+                ));
+            }
+        }
+        if let Sacrifice { .. } = self.event {
+            // CR 603.4, 602.5b: a trigger condition and an activation
+            // restriction read whether a sacrifice occurred this turn.
+            if !matches!(reader, HistoryReader::Trigger | HistoryReader::Activation) {
+                return Err(error(
+                    "sacrifice is read only by a trigger or an activation",
+                ));
+            }
+            if self.aggregate != (Exists {}) || self.window != Turn {
+                return Err(error("sacrifice is read only as existence this turn"));
+            }
+        }
         match (&self.aggregate, &self.event) {
             (Count {} | Exists {}, _)
             | (
@@ -334,7 +398,7 @@ impl HistoryQuery {
                     ..
                 },
             )
-            | (MaxCountPerPlayer {}, _)
+            | (MaxPerPlayer { field: None }, _)
             | (
                 Sum {
                     field: HistoryField::Amount {},
@@ -348,6 +412,23 @@ impl HistoryQuery {
                 Cast { .. },
             ) if self.window != CastInProgress
                 || matches!(self.aggregate, Count {} | Exists {}) => {}
+            // CR 119.3: one player's settled life change, in points. Only a
+            // trigger condition's reader is witnessed for it.
+            (
+                MaxPerPlayer {
+                    field: Some(HistoryField::Amount {}),
+                },
+                Life { .. },
+            ) if self.window != CastInProgress => {
+                if reader != HistoryReader::Trigger {
+                    return Err(error(
+                        "weighted per-player maximum is read only by a trigger",
+                    ));
+                }
+            }
+            (MaxPerPlayer { field: Some(_) }, _) => {
+                return Err(error("per-player maximum weighs only life amounts"));
+            }
             _ => return Err(error("aggregate field is unavailable for occurrence")),
         }
         let appearance = match &self.event {
@@ -405,6 +486,8 @@ impl HistoryQuery {
                 Some(participant)
             }
             Damage { source, .. } => Some(source),
+            CountersPlaced { holder } => Some(holder),
+            Sacrifice { object } => Some(object),
             Activate { .. } | Life { .. } | Draw {} | Discard { .. } | CreateToken {} => None,
         };
         if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {

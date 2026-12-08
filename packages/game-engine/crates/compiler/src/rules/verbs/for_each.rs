@@ -142,10 +142,11 @@ pub(super) fn member_loop(
 /// when another of its operands names that group's member: "deals damage
 /// to each player equal to the number of lands they control", "each
 /// player loses 1 life for each creature they control", "each opponent
-/// and each creature they control". Without the binding such a mention
+/// and each creature they control", "each player draws a card for each
+/// creature card in their graveyard". Without the binding such a mention
 /// has no member to read and rejects (`referent::bound_ref`). The verbs
-/// whose amounts or recipients may read the member are damage and life
-/// loss; any other instruction, and a group whose member is already bound
+/// whose amounts or recipients may read the member are damage, life loss
+/// and draw; any other instruction, and a group whose member is already bound
 /// (an enclosing "for each player"), lowers as before.
 pub(super) fn named_member<'s>(
     cx: &StepCx<'_>,
@@ -170,6 +171,7 @@ pub(super) fn named_member<'s>(
         {
             vec![life.who.as_ref()]
         }
+        ast::Effect::Draw(draw) => vec![draw.who.as_ref()],
         _ => vec![],
     };
     let mut named = groups.into_iter().filter_map(|group| {

@@ -1,5 +1,5 @@
-// Against a disposable fixture server whose seed has a token catalog only
-// (node serve.ts --port 8830 --seed <seed with token_catalog>): a seat's token
+// Against a disposable fixture server on the browser-check seed, which has a
+// token catalog (node serve.ts --port 8830): a seat's token
 // button opens the token search under that seat, yours or an opponent's; it
 // finds catalog tokens by name and by Scryfall syntax, Enter creates the
 // highlighted token for that seat and Escape returns focus to the button.
@@ -8,7 +8,8 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-import { originArg, stubExternal } from './lib/browser.mjs';
+import { expandView } from '../src/playtest/lean.ts';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2);
@@ -20,14 +21,16 @@ const api = async (method, path = '', body) => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.equal(response.ok, true, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
-  return (await response.json()).playtest;
+  const data = await response.json();
+  // A write answers with its change from the table it was sent against.
+  return 'playtest_lean' in data ? expandView(view, data.playtest_lean) : data.playtest;
 };
-// The standard seed has no token catalog, so token searches return only cards.
+// A seed without a token catalog returns only cards from token searches.
 {
   const response = await fetch(`${base}/api/search?q=treasure&filter=off&tokens=on`, { headers: { Cookie: 'checks_user=1' } });
   const found = response.ok ? await response.json() : [];
   if (!found.some((c) => c.name === 'Treasure' && /\bToken\b/.test(c.type_line ?? ''))) {
-    console.error('This check needs a seed with a token catalog: serve.ts --seed ~/.cache/deck-builder-browser-checks/seed-tokens/seed.db');
+    console.error('This check needs a seed with a token catalog; rebuild the seeds: sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts');
     process.exit(2);
   }
 }
@@ -181,5 +184,5 @@ try {
   }
   console.log('check-playtest-token: ok');
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

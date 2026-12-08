@@ -7,7 +7,7 @@
 //   node check-copies.mjs [--origin http://127.0.0.1:8871]
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-import { BROWSER_ARGS, VIEWPORTS, newContext, originArg, watchPage, scrollUntilVisible, settle } from './lib/browser.mjs';
+import { BROWSER_ARGS, VIEWPORTS, newContext, originArg, watchPage, scrollUntilVisible, settle, closeBrowser } from './lib/browser.mjs';
 
 const origin = originArg('http://127.0.0.1:8871');
 const browser = await chromium.launch({ args: BROWSER_ARGS });
@@ -295,4 +295,4 @@ try {
     await context.close();
   }
   console.log('check-copies passed');
-} finally { await browser.close(); }
+} finally { await closeBrowser(browser); }

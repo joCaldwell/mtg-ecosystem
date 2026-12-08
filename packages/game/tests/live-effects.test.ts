@@ -97,6 +97,14 @@ test('every effect arm is said from its structure', () => {
   assert.equal(some.affects, 'Seat 2');
   assert.equal(say(effect('player_restriction', { players: [1], action: 'win_game' })).text, 'Can’t win the game');
   assert.equal(say(effect('player_restriction', { players: [1], action: 'lose_life' })).text, 'Can’t lose life');
+  assert.equal(say(effect('player_restriction', { players: [1, 2], action: { cast: { spells: [] } } })).text, 'Can’t cast spells');
+  assert.equal(say(effect('player_restriction', { players: [1], action: { cast: { spells: [{ atom: 'type', kind: 'creature' }] } } })).text,
+    'Can’t cast creature spells');
+  const kinds = (...names: ('artifact' | 'creature' | 'enchantment')[]) => [{ atom: 'any_of' as const, alternatives: names.map((kind) => [{ atom: 'type' as const, kind }]) }];
+  assert.equal(say(effect('player_restriction', { players: [1], action: { activate: { abilities: 'all', sources: kinds('artifact', 'creature', 'enchantment') } } })).text,
+    'Can’t activate abilities of artifacts, creatures, or enchantments');
+  assert.equal(say(effect('player_restriction', { players: [1], action: { activate: { abilities: 'non_mana', sources: null } } })).text,
+    'Can’t activate abilities that aren’t mana abilities');
 
   const unpreventable = say(effect('damage_cant_be_prevented', { kind: 'all' }));
   assert.equal(unpreventable.text, 'Damage can’t be prevented');
@@ -370,6 +378,8 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   const restricted = (action: Arm<'player_restriction'>['action']) => mark(effect('player_restriction', { players: [1], action }));
   assert.deepEqual(['gain_life', 'win_game', 'lose_life', 'lose_game'].map((a) => restricted(a as Arm<'player_restriction'>['action'])),
     ['nolife/bad', 'close/bad', 'shield/good', 'shield/good']);
+  assert.equal(restricted({ cast: { spells: [] } }), 'ban/bad');
+  assert.equal(restricted({ activate: { abilities: 'non_mana', sources: null } }), 'ban/bad');
   const combat = (restriction: Arm<'combat_prohibition'>['restriction']) => mark(effect('combat_prohibition', { affects: { scope: 'target', target: target('a') }, restriction }));
   assert.deepEqual((['cant_attack', 'cant_block', 'cant_attack_or_block', 'can_block_only_flying'] as const).map(combat), ['ban/bad', 'ban/bad', 'ban/bad', 'ban/bad']);
   assert.deepEqual((['cant_be_blocked', 'unlimited_blocks', 'attack_as_though_no_defender'] as const).map(combat), ['attack/good', 'attack/good', 'attack/good']);

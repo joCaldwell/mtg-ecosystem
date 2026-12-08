@@ -436,7 +436,9 @@ fn conditional_modal_counts_require_printed_permission_and_the_spell_site() {
             index: 0,
             typed: &typed,
             context: Context::Spell,
+            optional_placement: None,
             vars: &vars,
+            trigger: None,
         };
         let Err(failure) = printed(&spell.effects, &text, header, &site) else {
             panic!("unproved conditional mode count lowered");

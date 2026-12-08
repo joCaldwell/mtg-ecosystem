@@ -1123,7 +1123,16 @@ fn handle_for(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Result<ObjectHa
     txn.object_handle_id(viewer, id).map(ObjectHandle::from)
 }
 fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, String> {
-    let effective = txn.copiable_definition(object)?;
+    // CR 708.2a, 708.5: a present source shows its copiable values, so a
+    // face-down one names no card and its card is not read. A source that
+    // has left names its card, whichever face it had: CR 708.9 revealed a
+    // face-down permanent as it left, and a face-down spell, which has no
+    // abilities (CR 708.2), is never an ability's source.
+    let effective = if txn.current(object).is_ok() {
+        txn.copiable_definition(object)?
+    } else {
+        txn.definition(object.card)?
+    };
     if !effective.oracle_id.starts_with("token:") {
         return Ok(&effective.oracle_id);
     }
@@ -1408,7 +1417,12 @@ fn project_visible_object<H: Clone + Ord>(
             .collect(),
         restrictions,
         activation_ban,
-        token,
+        // CR 708.2a: the printed card a copy shows goes with identity, like
+        // `oracle_id` and `faces`.
+        token: token.map(|token| VisibleToken {
+            copied_oracle_id: token.copied_oracle_id.filter(|_| identified),
+            ..token
+        }),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -1428,19 +1442,18 @@ fn project_visible_object<H: Clone + Ord>(
         marked_damage: object.marked_damage.clone(),
         attack_ready: object.attack_ready,
         handle: handle(object.id)?,
-        // A copy can show the original printed Oracle ID. An instruction-defined
-        // token has only its public handle and visible token template.
-        oracle_id: if !identified
-            || txn
-                .state
-                .rules
-                .tokens
-                .get(&object.id.card)
-                .is_some_and(|t| !t.is_copy())
-        {
-            String::new()
-        } else {
-            physical.oracle_id.clone()
+        // CR 707.2, 111.13: a copy of a spell is not a token until it becomes
+        // a permanent, so while `token` is unpublished its row names the
+        // printed card whose values it has; none for a copy of a face-down
+        // spell (CR 708.2). Where `token` is published it alone names the
+        // copied card, and a token's own made-up id is never published.
+        oracle_id: match txn.state.rules.tokens.get(&object.id.card) {
+            _ if !identified => String::new(),
+            None => physical.oracle_id.clone(),
+            Some(copy) if !copy.is_token(object) => {
+                copy.spec.copied_oracle_id().unwrap_or_default().to_owned()
+            }
+            Some(_) => String::new(),
         },
         owner: physical.owner,
         controller: object.controller,
@@ -1491,6 +1504,7 @@ fn object_core(
             name: token.definition.name.clone(),
             keywords: token.definition.keywords.clone(),
             mana_template,
+            copied_oracle_id: token.spec.copied_oracle_id().map(str::to_owned),
         })
     } else {
         None

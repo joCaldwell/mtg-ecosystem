@@ -158,6 +158,46 @@ fn lower_current<'a>(fixture: impl Into<Fixture<'a>>) -> Result<Definition, Fail
     lower(accepted_manifest(CURRENT).unwrap(), fixture)
 }
 
+#[test]
+fn distinct_power_stays_at_the_intervening_condition() {
+    const WARDENS: &str =
+        include_str!("../../../../tests/fixtures/cards/0604ed6c-a85f-41da-a163-0c414e57d133.json");
+    const LEINORE: &str =
+        include_str!("../../../../tests/fixtures/cards/cd47eedd-57cb-460d-b339-4785f63a5475.json");
+    const ATLAS: &str =
+        include_str!("../../../../tests/fixtures/cards/cb923c4d-1d2e-4039-90bb-72d1981b9738.json");
+    let constraints = |constraint| {
+        edit_source(WARDENS, |row| {
+            let face = &mut row["faces"][0]["result"];
+            face["abilities"][1]["condition"]["groupConstraints"] = json!([constraint]);
+            face["lines"][1]["ability"] = face["abilities"][1].clone();
+        })
+    };
+    for constraint in [
+        json!({"constraint": "pairwise-different", "property": "mana-value"}),
+        json!({"constraint": "pairwise-different", "property": "controller"}),
+        json!({"constraint": "shared-value", "characteristic": "creature-type"}),
+    ] {
+        let failure = lower_current(&constraints(constraint)).unwrap_err();
+        assert_eq!(failure.path, "abilities.condition", "{failure:?}");
+        assert!(failure.reason.contains("controls_subset"), "{failure:?}");
+    }
+    let definition = lower_current(ATLAS).unwrap();
+    assert!(matches!(
+        definition.activated[0]
+            .restriction
+            .as_ref()
+            .and_then(|restriction| restriction.condition.as_ref()),
+        Some(kir::Cond::Measured {
+            measure: kir::Measure::SharedName { .. },
+            ..
+        })
+    ));
+    let failure = lower_current(LEINORE).unwrap_err();
+    assert_eq!(failure.path, "compose.control");
+    assert_eq!(failure.reason, "condition:distinct_power:resolution_site");
+}
+
 const GROUPED_MEMBERS_CARDS: [&str; 2] = [
     include_str!("../../../../tests/fixtures/cards/9f2f12cc-0adb-482d-bbce-05e4ce8850c4.json"),
     include_str!("../../../../tests/fixtures/cards/c598d97f-fec6-4238-8eed-8051e9541d31.json"),
@@ -402,7 +442,7 @@ fn action_history_requires_an_unqualified_subject_and_exact_player_aggregate() {
     assert_eq!(check.query.player, kir::HistoryPlayer::Opponents);
     assert_eq!(
         check.query.aggregate,
-        kir::HistoryAggregate::MaxCountPerPlayer {}
+        kir::HistoryAggregate::MaxPerPlayer { field: None }
     );
     assert_eq!(
         check.query.event,
@@ -420,6 +460,46 @@ fn action_history_requires_an_unqualified_subject_and_exact_player_aggregate() {
         panic!("a discard row cannot read its card's type");
     };
     assert_eq!(error.reason, "player_action_history:subject");
+}
+
+#[test]
+fn life_amount_for_one_of_many_players_is_their_greatest_settled_total() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let mut archive = json!({
+        "condition": "life-change", "who": {"player": "a-player"}, "change": "lost",
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 4}},
+        "during": "this-turn"
+    });
+    let weighted = kir::HistoryAggregate::MaxPerPlayer {
+        field: Some(kir::HistoryField::Amount {}),
+    };
+    for (who, player) in [
+        ("a-player", kir::HistoryPlayer::Any),
+        ("an-opponent", kir::HistoryPlayer::Opponents),
+    ] {
+        archive["who"]["player"] = json!(who);
+        let check = lower(archive.clone()).unwrap().unwrap();
+        assert_eq!(check.query.player, player);
+        assert_eq!(check.query.aggregate, weighted);
+        assert_eq!(check.query.event, kir::HistoryEvent::Life { gain: false });
+        assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 4.into()));
+    }
+
+    archive["comparison"]["value"]["value"] = json!(1);
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Exists {});
+
+    // CR 119.3: a maximum cannot say every player stayed below or at a total.
+    for op in ["eq", "le", "lt"] {
+        archive["comparison"] = json!({"op": op, "value": {"amount": "fixed", "value": 4}});
+        let Err(error) = lower(archive.clone()) else {
+            panic!("{op}: a maximum cannot establish one player's exact or bounded total");
+        };
+        assert_eq!(error.reason, "life_change:per_player_amount");
+    }
 }
 
 #[test]
@@ -449,11 +529,16 @@ fn event_gates_read_designations_on_supported_events() {
     );
     let opponent_attacks_you = json!({"trigger":"player-attacks","who":{"player":"an-opponent"},
         "per":"declaration","whom":{"player":"you"}});
+    // CR 603.2, 603.10: Emberwilde Captain's "an opponent attacks you while
+    // you're the monarch" reads the monarch after the declaration.
+    let (pattern, condition) = read(gate(opponent_attacks_you, monarch)).unwrap();
+    assert!(matches!(pattern, EventPattern::AttackDeclaration { .. }));
     assert_eq!(
-        read(gate(opponent_attacks_you, monarch))
-            .unwrap_err()
-            .reason,
-        "trigger:event_gated:designation"
+        condition,
+        Some(kir::Cond::Designated {
+            players: kir::PlayerExpr::you(Context::Triggered),
+            designation: kir::PlayerDesignation::Monarch,
+        })
     );
     let dinosaur = json!({"condition":"control","who":{"player":"you"},
         "what":{"ref":"filter","filter":{"subtypes":["Dinosaur"]},
@@ -663,6 +748,28 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
             "{bad}"
         );
     }
+}
+
+#[test]
+fn per_counter_placement_with_a_placer_is_located() {
+    let creature = card(CardKind::Creature);
+    sourced_trigger(
+        json!({
+            "trigger": "counter-change",
+            "direction": "put",
+            "counter": {"type": "+1/+1"},
+            "on": {"recipient": "object", "what": {"ref": "this", "noun": "creature"}},
+            "match": {"counters": "each", "recipients": "each"},
+            "by": {"player": "you"}
+        }),
+        json!([]),
+        |trigger, _| {
+            assert_eq!(
+                events::pattern(&creature, trigger).unwrap_err().reason,
+                "trigger:counter-change:by",
+            );
+        },
+    );
 }
 
 fn read_intervening(raw: &serde_json::Value, pattern: &EventPattern) -> Result<kir::Cond, Failure> {
@@ -969,24 +1076,33 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
 }
 
 #[test]
-fn chosen_source_counter_cost_requires_one_kind_and_an_open_zero_based_range() {
+fn chosen_source_counter_cost_requires_one_kind_and_an_open_range() {
     let cost = |count, from, counter| json!([{"cost":"remove-counters","counter":{"type":counter},"count":count,"from":from}]);
     let chosen = json!({"amount":"chosen","minimum":0});
     let source = json!({"ref":"this","noun":"artifact"});
-    assert_eq!(
-        sourced_costs(cost(chosen.clone(), source.clone(), "charge")).unwrap(),
-        ActivationCost(vec![CostTerm::RemoveSourceCounters {
-            cost: RemoveCounterCost {
-                kind: kir::CounterKind::Named {
-                    name: "charge".into()
+    for minimum in [0, 1, 2] {
+        assert_eq!(
+            sourced_costs(cost(
+                json!({"amount":"chosen","minimum":minimum}),
+                source.clone(),
+                "charge"
+            ))
+            .unwrap(),
+            ActivationCost(vec![CostTerm::RemoveSourceCounters {
+                cost: RemoveCounterCost {
+                    kind: kir::CounterKind::Named {
+                        name: "charge".into()
+                    },
+                    amount: CounterCostAmount::Chosen {
+                        minimum: minimum.into(),
+                    },
                 },
-                amount: CounterCostAmount::Chosen { minimum: 0.into() },
-            },
-        }])
-    );
+            }])
+        );
+    }
     for (count, reason) in [
         (
-            json!({"amount":"chosen","minimum":1}),
+            json!({"amount":"chosen","minimum":-1}),
             "operand:amount:chosen_counter_removal_minimum",
         ),
         (
@@ -1367,6 +1483,27 @@ fn printed_counter_multipliers_require_the_name_and_the_count() {
         |effects| effects[0]["steps"][1]["amount"] = json!({"amount": "fixed", "value": 1}),
         suffix,
     );
+}
+
+/// CR 105.1, 608.2h: "Draw a card for each color among permanents you
+/// control" proves the printed factor and the counted characteristic.
+#[test]
+fn printed_distinct_counts_require_the_factor_and_the_characteristic() {
+    let soul =
+        include_str!("../../../../tests/fixtures/cards/eb014442-5935-4333-8078-ee4896dce653.json");
+    assert!(lower(accepted_manifest(CURRENT).unwrap(), soul).is_ok());
+    let rejects = |change: fn(&mut serde_json::Value)| {
+        let changed = changed(soul, |row| {
+            change(&mut row["faces"][0]["result"]["abilities"][1]["effects"][0]["steps"][0]);
+        });
+        let failure = lower(accepted_manifest(CURRENT).unwrap(), &changed).unwrap_err();
+        assert_eq!(failure.path, "account");
+        assert_eq!(failure.reason, "account:printed:count:/effects/0/steps/0");
+    };
+    rejects(|step| step["amount"]["factors"][1]["characteristic"] = json!("card-type"));
+    rejects(|step| step["amount"]["factors"][1]["characteristic"] = json!("basic-land-type"));
+    rejects(|step| step["amount"]["factors"][0]["value"] = json!(2));
+    rejects(|step| step["amount"] = json!({"amount": "fixed", "value": 1}));
 }
 
 #[test]
@@ -2530,6 +2667,7 @@ fn mana_replacements_reject_qualified_and_noncommuting_shapes_by_name() {
     };
     let site = StaticSite {
         quoted: &|_| panic!("the replacement has no quoted ability"),
+        block: 0,
     };
     let error = lower_static(&ability.effect, &site).unwrap_err();
     assert_eq!(
@@ -3448,6 +3586,60 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
     );
 }
 
+/// CR 305.6: "every basic land type in addition to its other types"
+/// (Prismatic Omen) lowers as the five basic land types; every other
+/// non-list form of that item, and a set or remove of it, is refused by
+/// name.
+#[test]
+fn every_basic_land_type_is_the_only_unlisted_addition() {
+    let archive = accepted_manifest(CURRENT).unwrap();
+    let omen = card_fixture!("d90882ae-6572-4214-8d9c-0bdfb75f9be2");
+    assert!(lower(archive, omen).is_ok());
+    let code = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let row = changed(omen, |row| {
+            edit(
+                &mut row["faces"][0]["result"]["abilities"][0]["effect"]["modifiers"][0]["change"]
+                    ["subtypes"][0],
+            )
+        });
+        let failure = lower(archive, Fixture::from(&row)).unwrap_err();
+        crate::coverage::reason_code(&failure.path, &failure.reason, None)
+    };
+    for (edit, expected) in [
+        // Every land type (Omo, Queen of Vesuva).
+        (json!({"all": true}), "static:modifier:type-operands"),
+        // Every nonbasic land type (Planar Nexus).
+        (
+            json!({"all": true, "basic": false}),
+            "static:modifier:type-operands",
+        ),
+        (
+            json!({"choice": "fresh-choice", "category": "basic-land-type",
+                "who": {"player": "you"}, "when": "effect-created"}),
+            "static:modifier:type-operands",
+        ),
+    ] {
+        assert_eq!(
+            code(&|item| item["types"] = edit.clone()),
+            expected,
+            "{edit}"
+        );
+    }
+    for operation in ["set", "remove"] {
+        assert_eq!(
+            code(&|item| item["operation"] = json!(operation)),
+            "static:modifier:type-operands",
+            "{operation}"
+        );
+    }
+    // A creature family keeps its own every-type reading (CR 205.3m), and
+    // "every basic creature type" is no form.
+    assert_eq!(
+        code(&|item| item["family"] = json!("creature")),
+        "static:modifier:type-operands"
+    );
+}
+
 /// CR 603.2: a typed trigger outside the reviewed forms rejects at the
 /// field no reviewed form reads; a shape the typed AST does not hold never
 /// decodes.
@@ -3916,6 +4108,7 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
                 kir::Node::Delayed {
                     event,
                     capture_from,
+                    capture_event_object: None,
                     program,
                 },
             source_block,
@@ -4093,6 +4286,7 @@ fn delayed_move_of_a_created_token_captures_its_creation() {
                     kir::Node::Delayed {
                         event,
                         capture_from,
+                        capture_event_object: None,
                         program: body,
                     },
                 ..
@@ -4325,7 +4519,9 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         index: 0,
         typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
         context: Context::Spell,
+        optional_placement: None,
         vars: &crate::compose::vars::VarIds::default(),
+        trigger: None,
     };
     let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
         Ok(lower(prefix)?.instructions)
@@ -4611,6 +4807,7 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
             1,
             &SpellProgram::instructions(SpellTiming::Instant),
             None,
+            crate::operands::EventRoles::default(),
         ),
         Err(failure) if failure.unsupported && failure.path == "effects.steps" && failure.reason == "verb:create-delayed-trigger:departure_capture"
     ));
@@ -6349,4 +6546,301 @@ fn coin_flips_reject_every_unsupported_shape() {
         }),
         "verb:flip-coin:repeated_outcome"
     );
+}
+
+const THE_GAFFER: &str =
+    include_str!("../../../../tests/fixtures/cards/a177295e-3b58-4e46-a1cb-fc003a7a0848.json");
+const LASTING_TARFIRE: &str =
+    include_str!("../../../../tests/fixtures/cards/ff5502d2-37f5-4ad5-bee2-3a03ec973268.json");
+
+/// CR 122.1, 608.2i: "if you put a counter on a creature this turn" is the
+/// controller's placement existence this turn over the holder's appearance
+/// just after it; every other placer, kind, holder, window and count refuses.
+#[test]
+fn counter_placement_lowers_only_your_any_counter_this_turn() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let archive = json!({
+        "condition": "player-action-history", "who": {"player": "you"},
+        "action": {"action": "put-counters", "counter": "any",
+            "on": {"match": "filter", "filter": {"types": ["creature"]}}},
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 1}},
+        "during": "this-turn"
+    });
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::Turn);
+    assert_eq!(check.query.player, kir::HistoryPlayer::Controller);
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Exists {});
+    assert_eq!(
+        check.query.event,
+        kir::HistoryEvent::CountersPlaced {
+            holder: Pred(vec![kir::Atom::Type {
+                kind: CardKind::Creature
+            }])
+        }
+    );
+    assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 1.into()));
+
+    for (path, value, reason) in [
+        ("/who/player", json!("an-opponent"), "counter_placer"),
+        ("/action/counter", json!({"type": "+1/+1"}), "counter_kind"),
+        (
+            "/action/on",
+            json!({"match": "object", "what": {"ref": "this", "noun": "creature"}}),
+            "counter_holder",
+        ),
+        ("/during", json!("last-turn"), "counters_window"),
+        ("/comparison/value/value", json!(2), "counter_count"),
+        ("/comparison/op", json!("eq"), "counter_count"),
+    ] {
+        let mut changed = archive.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let Ok(clause) = ast::Condition::deserialize(changed) else {
+            panic!("{path}: the archive shape must deserialize");
+        };
+        let Err(error) =
+            turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+        else {
+            panic!("{path}: must refuse");
+        };
+        assert_eq!(error.reason, format!("player_action_history:{reason}"));
+    }
+}
+
+/// CR 603.4: the search projection drops counter placements, so a trigger
+/// condition reading one never earns Search, nested or not. The Gaffer's own
+/// condition over life gained keeps the tier it earns.
+#[test]
+fn unsampled_history_conditions_never_earn_search() {
+    use kir::{Cond, ExecutionTier, unqualified};
+    fn condition(d: &mut Definition) -> &mut Option<kir::Cond> {
+        let TriggerCondition::Event { intervening_if, .. } = &mut d.triggered[0].condition;
+        intervening_if
+    }
+    let lowered = |raw| {
+        let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
+            panic!("fixture must lower");
+        };
+        definition
+    };
+    let read = |d: &Definition| unqualified(d, ExecutionTier::Search).unwrap().1;
+    let gaffer = lowered(THE_GAFFER);
+    assert!(!read(&gaffer), "a sampled history read earns Search");
+    let placed = condition(&mut lowered(LASTING_TARFIRE)).clone().unwrap();
+    for read_placement in [
+        placed.clone(),
+        Cond::Not {
+            condition: Box::new(placed.clone()),
+        },
+        Cond::All {
+            conditions: vec![
+                condition(&mut gaffer.clone()).clone().unwrap(),
+                Cond::Not {
+                    condition: Box::new(placed.clone()),
+                },
+            ],
+        },
+    ] {
+        let mut changed = gaffer.clone();
+        *condition(&mut changed) = Some(read_placement);
+        assert!(read(&changed), "a counter placement must keep Search out");
+    }
+}
+
+/// CR 608.2c, 701.16a, 701.34a, 701.36a: a printed fixed count of two or
+/// more is that many performances of any keyword action, each its own
+/// lowering; "X times" and a count below two stay refused by name.
+#[test]
+fn a_printed_keyword_action_count_is_that_many_performances() {
+    const WAVESIFTER: &str =
+        include_str!("../../../../tests/fixtures/cards/d1ec1e4e-faa6-4afc-9e00-a3327105c11b.json");
+    let definition = lower_current(WAVESIFTER).unwrap();
+    let [mtg_contracts::Instruction::Kernel { node, .. }] =
+        definition.triggered[0].program.instructions.as_slice()
+    else {
+        panic!("one instruction: {:?}", definition.triggered[0].program);
+    };
+    let kir::Node::Seq(nodes) = node else {
+        panic!("a sequence: {node:?}");
+    };
+    assert_eq!(nodes.len(), 2);
+    for node in nodes {
+        assert!(
+            matches!(
+                node,
+                kir::Node::Do(kir::Verb::CreateTokens {
+                    token: kir::TokenSpec::Predefined {
+                        kind: mtg_contracts::PredefinedToken::Clue
+                    },
+                    ..
+                })
+            ),
+            "{node:?}"
+        );
+    }
+    let edited = |action: &str, times: serde_json::Value| {
+        edit_source(WAVESIFTER, |row| {
+            let face = &mut row["faces"][0]["result"];
+            face["abilities"][1]["effects"][0]["steps"][0]["action"] = json!(action);
+            face["abilities"][1]["effects"][0]["steps"][0]["times"] = times;
+            face["lines"][1]["ability"] = face["abilities"][1].clone();
+        })
+    };
+    for (action, times, reason) in [
+        (
+            "investigate",
+            json!({"amount": "fixed", "value": 1}),
+            "investigate:count",
+        ),
+        (
+            "proliferate",
+            json!({"amount": "fixed", "value": 1}),
+            "proliferate:count",
+        ),
+        (
+            "populate",
+            json!({"amount": "fixed", "value": 0}),
+            "populate:count",
+        ),
+    ] {
+        let failure = lower_current(&edited(action, times)).unwrap_err();
+        assert!(failure.reason.contains(reason), "{action}: {failure:?}");
+    }
+    // CR 608.2c: a printed fixed count unrolls for every keyword action,
+    // each pass its own lowering with its own bound names.
+    for (action, passes) in [("proliferate", 2), ("populate", 3)] {
+        let definition =
+            lower_current(&edited(action, json!({"amount": "fixed", "value": passes})))
+                .unwrap_or_else(|failure| panic!("{action}: {failure:?}"));
+        let [mtg_contracts::Instruction::Kernel { node, .. }] =
+            definition.triggered[0].program.instructions.as_slice()
+        else {
+            panic!("one instruction: {:?}", definition.triggered[0].program);
+        };
+        let kir::Node::Seq(nodes) = node else {
+            panic!("a sequence: {node:?}");
+        };
+        assert_eq!(nodes.len(), passes, "{action}");
+        // Each pass is its own whole choice, a sibling binder scope; the
+        // depth-indexed ids (`VarIds::bind`) repeat across siblings.
+        for node in nodes {
+            assert!(
+                matches!(node, kir::Node::Choose { .. }),
+                "{action}: {node:?}"
+            );
+            assert_eq!(node, &nodes[0], "{action}: the passes differ");
+        }
+    }
+    // "investigate X times, where X is ...".
+    let failure = lower_current(include_str!(
+        "../../../../tests/fixtures/cards/24038629-7c12-45ef-8ec4-0d2bb3e2265c.json"
+    ))
+    .unwrap_err();
+    assert!(
+        failure.reason.contains("investigate:count_not_fixed"),
+        "{failure:?}"
+    );
+}
+
+const ELANOR_GARDNER: &str =
+    include_str!("../../../../tests/fixtures/cards/ad4c39d6-a8b3-4dd9-816d-09761fc9651d.json");
+const DETECTIVES_SATCHEL: &str =
+    include_str!("../../../../tests/fixtures/cards/e4ecfccd-b8b4-4b18-b989-30de79b4971e.json");
+
+/// CR 701.21a: "if you've sacrificed an artifact this turn" is the
+/// controller's sacrifice existence this turn over the permanent's last
+/// battlefield appearance; every other sacrificer, window and count refuses.
+/// Both printed readers lower whole and never earn Search.
+#[test]
+fn sacrifice_history_lowers_only_your_sacrifice_this_turn() {
+    let lower = |value| {
+        let clause = ast::Condition::deserialize(value).unwrap();
+        turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+    };
+    let archive = json!({
+        "condition": "player-action-history", "who": {"player": "you"},
+        "action": {"action": "sacrifice", "what": {"types": ["artifact"]}},
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 1}},
+        "during": "this-turn"
+    });
+    let check = lower(archive.clone()).unwrap().unwrap();
+    assert_eq!(check.query.window, kir::HistoryWindow::Turn);
+    assert_eq!(check.query.player, kir::HistoryPlayer::Controller);
+    assert_eq!(check.query.aggregate, kir::HistoryAggregate::Exists {});
+    assert_eq!(
+        check.query.event,
+        kir::HistoryEvent::Sacrifice {
+            object: Pred(vec![kir::Atom::Type {
+                kind: CardKind::Artifact
+            }])
+        }
+    );
+    assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 1.into()));
+
+    for (path, value, reason) in [
+        ("/who/player", json!("an-opponent"), "sacrificer"),
+        ("/during", json!("last-turn"), "sacrifice_window"),
+        ("/comparison/value/value", json!(2), "sacrifice_count"),
+        ("/comparison/op", json!("eq"), "sacrifice_count"),
+    ] {
+        let mut changed = archive.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let Ok(clause) = ast::Condition::deserialize(changed) else {
+            panic!("{path}: the archive shape must deserialize");
+        };
+        let Err(error) =
+            turn_facts::lower(&clause, &|what| unsupported("abilities.condition", what))
+        else {
+            panic!("{path}: must refuse");
+        };
+        assert_eq!(error.reason, format!("player_action_history:{reason}"));
+    }
+
+    for raw in [ELANOR_GARDNER, DETECTIVES_SATCHEL] {
+        let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
+            panic!("fixture must lower");
+        };
+        let (_, unqualified) = kir::unqualified(&definition, kir::ExecutionTier::Search).unwrap();
+        assert!(
+            unqualified,
+            "{}: a sacrifice read keeps Search out",
+            definition.name
+        );
+    }
+}
+
+/// CR 113.7, 608.2c: a triggered removal of counters acts on its own source
+/// only. Reluctant Dounguard's "remove a -1/-1 counter from this creature"
+/// lowers; read as "it" (the creature that entered), as "each creature you
+/// control" or as "all -1/-1 counters", it is refused.
+#[test]
+fn a_triggered_counter_removal_admits_only_its_source() {
+    const DOUNGUARD: &str =
+        include_str!("../../../../tests/fixtures/cards/162dcfa0-36e4-41cd-8322-08e810ff04d4.json");
+    lower_current(DOUNGUARD).unwrap();
+    let one = json!({"amount": "fixed", "value": 1});
+    for (from, count) in [
+        (json!({"ref": "it"}), one.clone()),
+        (
+            json!({"ref": "each", "filter": {"types": ["creature"], "control": "you"}}),
+            one,
+        ),
+        (json!({"ref": "this", "noun": "creature"}), json!("all")),
+    ] {
+        let edited = edit_source(DOUNGUARD, |row| {
+            let result = &mut row["faces"][0]["result"];
+            let step = &mut result["abilities"][1]["effects"][0]["steps"][0];
+            assert_eq!(step["effect"], "remove-counters");
+            step["from"] = from.clone();
+            step["count"] = count.clone();
+            result["lines"][1]["ability"] = result["abilities"][1].clone();
+        });
+        assert_eq!(
+            lower_current(&edited).unwrap_err().reason,
+            "verb:remove-counters:counter_kind_or_amount",
+            "{from} {count}"
+        );
+    }
 }

@@ -31,7 +31,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from inputs import current_archive
-from rework_sweep_guardrails import KIR_VARIANT_ENUMS, binder_guardrails, guardrails
+from rework_sweep_guardrails import SINGLE_PRODUCER_ENUMS, binder_guardrails, guardrails
 
 ROOT = Path(__file__).resolve().parents[1]
 ACCEPTED = Path(__file__).with_name('accepted-single-producer-variants.json')
@@ -85,7 +85,7 @@ def entries(row):
     """The row's named sites, as strings."""
     found = set()
     for key, value in row.items():
-        if key in ('count', 'all_variants'):
+        if key in ('count', 'all_variants', 'quantity_modifications'):
             continue
         if isinstance(value, dict):
             found.update(f'{name}: {site}' for name, site in value.items())
@@ -96,7 +96,13 @@ def entries(row):
 
 def declared(counts, variant):
     enum, _, name = variant.partition('::')
-    return name in counts[GROUPED].get(enum, {}).get('all_variants', ())
+    return name in enum_variants(counts, enum)
+
+
+def enum_variants(counts, enum):
+    if enum == 'QuantityModification':
+        return counts[SINGLE].get('quantity_modifications', ())
+    return counts[GROUPED].get(enum, {}).get('all_variants', ())
 
 
 def load_accepted(path=ACCEPTED):
@@ -104,7 +110,7 @@ def load_accepted(path=ACCEPTED):
         listed = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as error:
         raise Failure(f'{path.name}: {error}') from None
-    shape = re.compile(r'(' + '|'.join(KIR_VARIANT_ENUMS) + r')::[A-Z]\w*')
+    shape = re.compile(r'(' + '|'.join(SINGLE_PRODUCER_ENUMS) + r')::[A-Z]\w*')
     seen = {}
     for entry in listed if isinstance(listed, list) else [listed]:
         if (not isinstance(entry, dict) or set(entry) != {'variant', 'item'}
@@ -156,9 +162,9 @@ def compare_guardrails(base, head, accepted):
 
 def kir_variant_changes(base, head):
     added, removed = [], []
-    for enum in KIR_VARIANT_ENUMS:
-        old = set(base[GROUPED].get(enum, {}).get('all_variants', ()))
-        new = set(head[GROUPED].get(enum, {}).get('all_variants', ()))
+    for enum in SINGLE_PRODUCER_ENUMS:
+        old = set(enum_variants(base, enum))
+        new = set(enum_variants(head, enum))
         added += [f'{enum}::{name}' for name in sorted(new - old)]
         removed += [f'{enum}::{name}' for name in sorted(old - new)]
     return added, removed

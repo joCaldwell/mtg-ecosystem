@@ -352,9 +352,7 @@ fn sacrifice_rechecks_control_subtype_and_departure_during_selection() {
     assert_restorable(&paid);
 
     let mut phased = game.fork();
-    phased
-        .phase_out_permanents(phasing::PhaseSelection::Target(stolen))
-        .unwrap();
+    phased.phase_out_permanents(&[stolen]).unwrap();
     // A choice cannot pay with an object that phased out after the offer.
     let recheck = Driver::request(&mut phased, u64::MAX);
     assert_eq!(recheck.candidates, [Candidate::Object { object: source }]);
@@ -598,9 +596,10 @@ fn chosen_sacrifice_restores_each_exile_redirect() {
             let Frame::Mana { cast } = &mut invalid.state.rules.frame else {
                 panic!("open spell payment");
             };
-            let [row] = cast.mana_activations[0].ledger.records.as_mut_slice() else {
-                panic!("the cost published one movement fact");
+            let [row, sacrificed] = cast.mana_activations[0].ledger.records.as_mut_slice() else {
+                panic!("the cost published its movement and its sacrifice");
             };
+            assert!(matches!(sacrificed.fact, HistoryFact::Sacrificed { .. }));
             let HistoryFact::Moved { to, .. } = &mut row.fact else {
                 panic!("the cost has a movement facet");
             };

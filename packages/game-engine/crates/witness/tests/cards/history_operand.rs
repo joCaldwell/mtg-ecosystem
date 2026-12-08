@@ -12,7 +12,6 @@ macro_rules! record {
 }
 
 const BLITZBALL: &str = record!("75719f87-ce1a-40d6-ac5a-5ebf0c936c84");
-const DRAGSTER: &str = record!("6aa96a6e-9a88-4662-aa26-b4c16c0ef650");
 const DESECRATE_REALITY: &str = record!("c9cd57f6-1f69-4ea1-9672-ca944759c7e8");
 const MONDRONEN_SHAMAN: &str = record!("f94cb722-7e46-4569-b474-9654ecf7ec14");
 const ELDEST_REBORN: &str = record!("44ed4c0c-a012-4895-a547-b04150553bba");
@@ -124,7 +123,7 @@ fn shaman_reads_each_players_casts_in_the_previous_turn() {
         (&definition, HistoryAggregate::Count {}),
         (
             definition.face(CardFace::Back).unwrap(),
-            HistoryAggregate::MaxCountPerPlayer {},
+            HistoryAggregate::MaxPerPlayer { field: None },
         ),
     ] {
         assert!(face.triggered.iter().any(|ability| {
@@ -180,9 +179,6 @@ fn shaman_reads_each_players_casts_in_the_previous_turn() {
 #[test]
 fn independent_limits_still_report_the_printed_clause_that_blocks_the_card() {
     for (raw, expected_path, expected_reason) in [
-        // CR 608.2h: "if it has two or more velocity counters" reads the
-        // Vehicle itself, which no target slot binds.
-        (DRAGSTER, "compose.control", "unbound_previous_card"),
         (DESECRATE_REALITY, "operand", "operand:target_filter:parity"),
         (
             ELDEST_REBORN,

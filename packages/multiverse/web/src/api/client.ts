@@ -1,4 +1,4 @@
-import type { GameAdmission, GameLaunchResult, GameRecord } from "@multiverse/game/contracts";
+import type { GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -35,7 +35,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, Lean
 // a contract change fails typechecking instead of failing at runtime.
 
 
-export type { GameAdmission, GameRecord, GameLaunchResult };
+export type { GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -137,13 +137,18 @@ type StateResponse = { state: DeckState; command?: CommandMeta };
 export type Outcome = "accept" | "reject";
 
 export const api = {
-  gameAdmission: (deck_id: number, expected_revision: number) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { deck_id, expected_revision }),
-  launchGame: (deck_id: number, expected_revision: number, request_id: string) => request<GameLaunchResult>("POST", "/api/games", { deck_id, expected_revision, request_id }),
+  /** `server_id` names one of the owner's servers; omitted, the site's own host. */
+  gameAdmission: (deck_id: number, expected_revision: number, server_id?: string) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { deck_id, expected_revision, ...(server_id ? { server_id } : {}) }),
+  launchGame: (deck_id: number, expected_revision: number, request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { deck_id, expected_revision, request_id, ...(server_id ? { server_id } : {}) }),
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
   humanGameSeat: (id: string, signal?: AbortSignal) => request<{ bootstrap_file: string }>("POST", `/api/games/${id}/seat`, {}, signal),
-  servers: () => request<{ servers: GameServerRecord[] }>("GET", "/api/servers"),
+  gameServers: () => request<GameServersView>("GET", "/api/games/servers"),
+  pauseServer: (id: string) => request<{ paused: number }>("POST", `/api/games/servers/${id}/pause`, {}),
+  restartServer: (id: string) => request<{ restarted: boolean }>("POST", `/api/games/servers/${id}/restart`, {}),
+  renameServer: (id: string, name: string) => request<{ server: GameServerRecord }>("PATCH", `/api/servers/${id}`, { name }),
+  removeServer: (id: string) => request<{ ok: boolean }>("DELETE", `/api/servers/${id}`),
   serverPairing: (code: string) => request<{ pairing: PairingDetails }>("POST", "/api/servers/connect/preview", { code }),
   connectServer: (code: string, name: string) => request<{ server: GameServerRecord }>("POST", "/api/servers/connect", { code, name }),
   disconnectClient: (client_id:string) => request<{ok:boolean}>("DELETE","/api/account/oauth",{client_id}),
@@ -162,13 +167,12 @@ export const api = {
   /** With the table this tab holds, an unchanged one is not sent again. */
   getPlaytest: (deckId: number, held?: { id: string; version: number }) =>
     request<{ playtest: PlaytestView | null } | { playtest_held: { id: string; version: number } }>("GET",
-      `/api/decks/${deckId}/playtest?history=steps${held ? `&held=${encodeURIComponent(`${held.id}:${held.version}`)}` : ""}`),
-  startPlaytest: (deckId: number, mode: Mode, previous?: PlaytestView, replace = false) => request<{ playtest: PlaytestView }>("POST", `/api/decks/${deckId}/playtest?history=steps`, { mode, replace, session_id: previous?.session.id, expected_version: previous?.session.version }),
-  // Tables keep their undo history as steps (`history=steps`), and writes ask
-  // for lean replies: the change from the table they were sent against. A
-  // server from before either answers with whole frames or the whole table.
-  playtestAction: (deckId: number, sessionId: string, version: number, action: PlaytestAction) => request<PlaytestReply>("POST", `/api/decks/${deckId}/playtest/actions?history=steps&reply=lean`, { session_id: sessionId, expected_version: version, action }),
-  playtestUi: (deckId: number, sessionId: string, version: number, ui: PlaytestUiPatch) => request<PlaytestReply>("PATCH", `/api/decks/${deckId}/playtest/ui?history=steps&reply=lean`, { session_id: sessionId, expected_version: version, ui }),
+      `/api/decks/${deckId}/playtest${held ? `?held=${encodeURIComponent(`${held.id}:${held.version}`)}` : ""}`),
+  startPlaytest: (deckId: number, mode: Mode, previous?: PlaytestView, replace = false) => request<{ playtest: PlaytestView }>("POST", `/api/decks/${deckId}/playtest`, { mode, replace, session_id: previous?.session.id, expected_version: previous?.session.version }),
+  // A write answers with its change from the table it was sent against, or
+  // the whole table when only that says it exactly.
+  playtestAction: (deckId: number, sessionId: string, version: number, action: PlaytestAction) => request<PlaytestReply>("POST", `/api/decks/${deckId}/playtest/actions`, { session_id: sessionId, expected_version: version, action }),
+  playtestUi: (deckId: number, sessionId: string, version: number, ui: PlaytestUiPatch) => request<PlaytestReply>("PATCH", `/api/decks/${deckId}/playtest/ui`, { session_id: sessionId, expected_version: version, ui }),
   playtestObservation: (deckId: number, input: { session_id: string; request_id: string; text: string; oracle_id: string | null; deck_revision?: number }) => request<{ memory: Memory }>("POST", `/api/decks/${deckId}/playtest/observations`, input),
 
   // ---------- decks ----------

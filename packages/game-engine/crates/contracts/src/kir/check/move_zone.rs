@@ -77,6 +77,20 @@ impl Walk<'_, '_> {
             (SetExpr::Captured {}, Destination::Exile | Destination::OwnerHand) => {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 400.3, 400.7: return the live battlefield object of the
+            // event to its owner's hand.
+            (
+                SetExpr::One {
+                    object: Ref::EventObject { role },
+                },
+                Destination::OwnerHand,
+            ) if self
+                .env
+                .event
+                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 110.2a, 603.7c: the validated delayed return names its
             // captured member and the owner of that same object.
             (

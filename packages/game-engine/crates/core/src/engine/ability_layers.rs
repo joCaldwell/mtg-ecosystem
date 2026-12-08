@@ -26,8 +26,12 @@
 //! Creature-subtype additions may depend on an earlier resolved animation.
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::history_query::{HistoryContext, HistoryId};
 use super::*;
-use mtg_contracts::kir::{Change, GrantedAbility, Layer, Scope, SubtypeFamily, SubtypeOp};
+use mtg_contracts::kir::{
+    Change, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, Layer, Scope,
+    SpellAbilityGrant, StaticRule, SubtypeFamily, SubtypeOp,
+};
 
 /// One battlefield static ability of one incarnation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -528,8 +532,94 @@ fn object_triggered_abilities(
             abilities.push((EffectiveTriggerAbility::Granted { grant, face }, ability));
         }
     }
+    for (grant, ability) in spell_granted_triggers(txn, object)? {
+        let face = txn.current(grant.grantor)?.face();
+        abilities.push((EffectiveTriggerAbility::Granted { grant, face }, ability));
+    }
     Ok(abilities)
 }
+
+/// CR 113.10, 601.2i, 611.3a: the cast triggers battlefield statics give
+/// a spell on the stack, read against the cast that put it there: its
+/// caster, the zone it was cast from, and its characteristics and mana
+/// value (with X, CR 202.3e) as it became cast. A copy was never cast
+/// (CR 707.10), so it records no cast and has none.
+fn spell_granted_triggers(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(GrantKey, &mtg_contracts::TriggeredAbility)>, String> {
+    if txn.current(object)?.zone != Zone::Stack {
+        return Ok(vec![]);
+    }
+    let Some(entry) = txn
+        .state
+        .rules
+        .stack
+        .iter()
+        .find(|entry| entry.kind.is_spell() && entry.source == Some(object))
+    else {
+        return Ok(vec![]);
+    };
+    let Some(cast) = txn.state.rules.history.cast(entry.id) else {
+        return Ok(vec![]);
+    };
+    let caster = entry.controller;
+    let facts = txn.object_before(object)?;
+    let mut grants = vec![];
+    for (source, key, effect) in txn.battlefield_statics_keyed(None)? {
+        let Some(StaticRule::SpellAbility(grant)) = txn.unpack_static_rule(source, effect)? else {
+            continue;
+        };
+        if txn.static_player(&grant.caster, source.controller, caster)
+            && grant
+                .from
+                .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
+            && triggers::cast_facts_hold(
+                txn,
+                &grant.spells,
+                entry.id,
+                &facts,
+                source.controller,
+                txn.is_live(caster),
+                &|_| None,
+            )
+            && nth_cast(txn, grant, entry.id, caster, source.controller)?
+        {
+            grants.push((key.grant(0), &grant.ability));
+        }
+    }
+    Ok(grants)
+}
+/// CR 611.3a: whether the spell is the caster's `nth` cast this turn from
+/// the grant's zone, counting every cast of the turn up to and including
+/// it, whether or not the grantor was there.
+fn nth_cast(
+    txn: &RulesTxn,
+    grant: &SpellAbilityGrant,
+    cast: StackId,
+    caster: PlayerId,
+    controller: PlayerId,
+) -> Result<bool, String> {
+    let Some(nth) = grant.nth else {
+        return Ok(true);
+    };
+    let query = HistoryQuery::casts(
+        HistoryWindow::EventPrefix,
+        HistoryPlayer::EventPlayer,
+        HistoryCast {
+            from: grant.from,
+            ..HistoryCast::default()
+        },
+    );
+    let event = HistoryId::Cast(cast);
+    let context = HistoryContext {
+        event_player: Some(caster),
+        event: Some(&event),
+        ..HistoryContext::for_controller(controller)
+    };
+    Ok(txn.read_history(&query, context)? == i64::from(nth).into())
+}
+
 fn granted_abilities<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
@@ -595,22 +685,35 @@ pub(in crate::engine) fn granted_triggered(
     definition: &Definition,
     grant: GrantKey,
 ) -> Result<&mtg_contracts::TriggeredAbility, String> {
-    let change = match &definition
+    let static_ability = definition
         .static_abilities
         .get(grant.static_ability as usize)
-        .ok_or("missing granting static")?
-        .effect
-    {
+        .ok_or("missing granting static")?;
+    static_granted_triggered(static_ability, grant.change)
+        .ok_or_else(|| "grant names no triggered ability".into())
+}
+
+/// The ability a static grant names: a quoted triggered grant at its
+/// change, or a spell's cast trigger (`StaticRule::SpellAbility`), whose
+/// only grant is change 0.
+fn static_granted_triggered(
+    static_ability: &mtg_contracts::StaticAbility,
+    change: u32,
+) -> Option<&mtg_contracts::TriggeredAbility> {
+    match &static_ability.effect {
         mtg_contracts::kir::StaticEffect::Continuous { changes, .. } => {
-            changes.get(grant.change as usize)
+            match changes.get(change as usize) {
+                Some(Change::GrantAbility {
+                    ability: GrantedAbility::Triggered(ability),
+                }) => Some(ability),
+                _ => None,
+            }
         }
+        mtg_contracts::kir::StaticEffect::Rule {
+            rule: StaticRule::SpellAbility(grant),
+            ..
+        } if change == 0 => Some(&grant.ability),
         _ => None,
-    };
-    match change {
-        Some(Change::GrantAbility {
-            ability: GrantedAbility::Triggered(ability),
-        }) => Ok(ability),
-        _ => Err("grant names no triggered ability".into()),
     }
 }
 

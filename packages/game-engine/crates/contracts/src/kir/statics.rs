@@ -218,14 +218,14 @@ pub enum StaticRule {
     ActivationProhibition(ActivationProhibition<Scope>),
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
+    /// CR 113.10, 601.2i: matching spells have a cast-trigger ability.
+    SpellAbility(SpellAbilityGrant),
 }
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
 /// enforced where the action would happen.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerAction {
     /// CR 119.7: the life gain doesn't happen and isn't an event.
     GainLife,
@@ -237,6 +237,101 @@ pub enum PlayerAction {
     /// makes a player win (guarded by `no_verb_makes_a_player_win_the_game`),
     /// and CR 104.2a's last-player win overrides this rule.
     WinGame,
+    /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
+    /// matches, by any permission; an empty filter is every spell. The
+    /// filter reads only what [`restriction_filter_matches`] reads.
+    Cast { spells: Pred },
+    /// CR 602.5, 101.2: the player can't begin to activate an activated
+    /// ability `abilities` covers (a mana ability is one, CR 605.1a).
+    /// `sources: None` describes no source, so it covers every activated
+    /// ability the player could begin to activate, in every zone (Abeyance:
+    /// "can't activate abilities that aren't mana abilities"). `Some`
+    /// describes the source by type with no zone, so it means a permanent
+    /// on the battlefield (CR 109.2) whose current characteristics
+    /// [`restriction_filter_matches`] admits (Grand Abolisher: "abilities of
+    /// artifacts, creatures, or enchantments"). Triggered abilities and
+    /// special actions are not activated (CR 603.2, 116.1).
+    Activate {
+        abilities: ActivationBan,
+        sources: Option<Pred>,
+    },
+}
+
+/// CR 601.3, 601.3e, 708.4, 109.2: whether a player rule's filter admits
+/// an object: for a cast, the characteristics of the proposal's chosen face
+/// (the half, face or Adventure) or its face-down characteristics; for an
+/// activation, the source permanent's current characteristics as the player
+/// begins to activate. `None` for an atom the filter may not read.
+///
+/// (D) The filter reads only values fixed once the face is chosen (CR
+/// 601.2a), so the cast is offered, begun and refused on one reading and
+/// no later proposal choice (X, a mode, a cost) changes it. Two cast
+/// choices would change these values and both are refused today: bestow
+/// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
+/// colour, CR 718.3b). Admitting either, or a characteristic change that
+/// reaches a spell off the battlefield (CR 601.3e), first moves the read
+/// after that choice (CR 601.3a, 601.2e). A split spell is its cast half
+/// (CR 709.3b); fuse, whose spell has both halves' characteristics (CR
+/// 702.102b), is rejected when the card compiles, and admitting it reads
+/// the combined halves here.
+pub fn restriction_filter_matches(spells: &Pred, spell: &crate::Characteristics) -> Option<bool> {
+    spells.0.iter().try_fold(true, |all, atom| {
+        let matched = match atom {
+            Atom::Type { kind } => spell.has_type(*kind),
+            Atom::NotType { kind } => !spell.has_type(*kind),
+            Atom::AnyType { kinds } => kinds.iter().any(|k| spell.has_type(*k)),
+            Atom::Subtype { subtype } => spell.has_subtype(subtype),
+            Atom::NotSubtype { subtype } => !spell.has_subtype(subtype),
+            Atom::Color { color } => spell.colors.contains(color),
+            Atom::NotColor { color } => !spell.colors.contains(color),
+            Atom::Legendary => spell.legendary,
+            Atom::NotLegendary => !spell.legendary,
+            Atom::Basic => spell.basic,
+            Atom::NotBasic => !spell.basic,
+            Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
+                alternatives.iter().try_fold(false, |any, alternative| {
+                    Some(restriction_filter_matches(alternative, spell)? || any)
+                })?
+            }
+            _ => return None,
+        };
+        Some(all && matched)
+    })
+}
+
+/// Whether [`restriction_filter_matches`] reads every atom of `spells`: the same
+/// arms, kept beside it.
+pub fn restriction_filter_admitted(spells: &Pred) -> bool {
+    spells.0.iter().all(|atom| match atom {
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Color { .. }
+        | Atom::NotColor { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Basic
+        | Atom::NotBasic => true,
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(restriction_filter_admitted)
+        }
+        _ => false,
+    })
+}
+
+impl PlayerAction {
+    /// Whether every operand of the action is one its reader reads.
+    pub fn admitted(&self) -> bool {
+        match self {
+            Self::Cast { spells } => restriction_filter_admitted(spells),
+            Self::Activate { sources, .. } => {
+                sources.as_ref().is_none_or(restriction_filter_admitted)
+            }
+            Self::GainLife | Self::LoseLife | Self::LoseGame | Self::WinGame => true,
+        }
+    }
 }
 
 /// CR 101.2: "[players] can't [action]." "Life total can't change" is two
@@ -247,6 +342,76 @@ pub enum PlayerAction {
 pub struct PlayerRestriction {
     pub player: PlayerExpr,
     pub action: PlayerAction,
+}
+
+/// CR 113.10, 601.2i, 611.3a: each spell `caster` casts that matches
+/// `spells` (and, when stated, was cast from `from` and is the caster's
+/// `nth` such cast this turn) has `ability`, a
+/// trigger on its own cast (CR 702.40a, 702.85a). The rule is read as the
+/// spell becomes cast, so the trigger is the spell's own and an instance
+/// of each grant triggers (CR 702.85c). A copy is never cast (CR 707.10).
+///
+/// (D) `spells` reads the spell's characteristics as it became cast, and
+/// its mana value with the announced X (CR 202.3e), so it admits only
+/// [`spell_grant_filter_admitted`] atoms. (D) `nth` counts the turn's
+/// casts by zone alone, so it stands only with an empty `spells`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpellAbilityGrant {
+    pub caster: PlayerExpr,
+    pub spells: Pred,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<HistoryZone>,
+    /// "The first spell [caster] casts [from zone] each turn": the spell is
+    /// the caster's `nth` cast this turn from `from`, counting every cast
+    /// of the turn (CR 611.3a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nth: Option<u32>,
+    pub ability: crate::TriggeredAbility,
+}
+
+/// Whether a granted cast trigger's spell filter reads only what a cast
+/// spell's reader reads: the face-fixed atoms of [`restriction_filter_matches`]
+/// and a fixed mana value.
+pub fn spell_grant_filter_admitted(spells: &Pred) -> bool {
+    spells.0.iter().all(|atom| match atom {
+        Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(spell_grant_filter_admitted)
+        }
+        atom => restriction_filter_admitted(&Pred(vec![atom.clone()])),
+    })
+}
+
+impl SpellAbilityGrant {
+    /// CR 601.2i, 113.10: the caster is bound, the filter is read, the zone
+    /// is one a spell is cast from, and the ability is exactly a trigger on
+    /// its holder's own cast with no condition, limit or window (each would
+    /// key a use row or gate by a printed index the grant does not have).
+    pub fn admitted(&self) -> bool {
+        let a = &self.ability;
+        player_is_bound(&self.caster)
+            && spell_grant_filter_admitted(&self.spells)
+            && !matches!(self.from, Some(HistoryZone::Any | HistoryZone::Battlefield))
+            && self
+                .nth
+                .is_none_or(|nth| (1..=4).contains(&nth) && self.spells.is_empty())
+            && a.functioning_zone == crate::FunctioningZone::Stack
+            && a.chapter.is_none()
+            && a.modal.is_none()
+            && a.condition.intervening_if().is_none()
+            && a.condition.match_if().is_none()
+            && !a.condition.once_each_turn()
+            && !a.condition.your_turn()
+            && *a.condition.pattern()
+                == EventPattern::Cast {
+                    caster: PlayerExpr::you(Context::Triggered),
+                    spell: Pred::source(),
+                    targets_source: false,
+                    target: Pred::default(),
+                }
+            && !granted_program_creates_trigger(&a.program)
+    }
 }
 
 /// CR 602.5, 605.1a: the activated abilities a prohibition forbids. The
@@ -667,7 +832,8 @@ impl StaticRule {
             | Self::MaximumHandSize { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
-            | Self::PlayerRestriction(_) => vec![],
+            | Self::PlayerRestriction(_)
+            | Self::SpellAbility(_) => vec![],
         }
     }
 }
@@ -1055,15 +1221,23 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
                 && !colors.is_empty()
                 && colors.iter().all(|c| *c != Color::C)
         }
-        Amount::Distinct { set, .. } => {
-            matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set)
-        }
+        Amount::Distinct {
+            set,
+            characteristic:
+                DistinctCharacteristic::CardType
+                | DistinctCharacteristic::BasicLandType
+                | DistinctCharacteristic::Color,
+        } => matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set),
         Amount::CountPlayers { .. }
         | Amount::History { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
         | Amount::CountersOn { .. }
         | Amount::Total { .. }
+        | Amount::Distinct {
+            characteristic: DistinctCharacteristic::Power,
+            ..
+        }
         | Amount::Greatest { .. }
         | Amount::LifeOf { .. }
         | Amount::PlayerCounters { .. }
@@ -2268,8 +2442,11 @@ impl crate::StaticAbility {
                     StaticRule::ActivationProhibition(ActivationProhibition {
                         affects, ..
                     }) => on_battlefield && scope_valid(affects, definition, Layer::Ability),
-                    StaticRule::PlayerRestriction(PlayerRestriction { player, .. }) => {
-                        on_battlefield && player_is_bound(player)
+                    StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
+                        on_battlefield && player_is_bound(player) && action.admitted()
+                    }
+                    StaticRule::SpellAbility(grant) => {
+                        on_battlefield && condition.is_none() && grant.admitted()
                     }
                     // CR 614.1a: tokens only multiply in the first tranche;
                     // counter kinds are object counters (CR 122.1).

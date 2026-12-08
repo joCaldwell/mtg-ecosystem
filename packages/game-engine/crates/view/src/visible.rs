@@ -318,6 +318,11 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub marked_damage: Quantity,
     pub attack_ready: bool,
     pub handle: H,
+    /// The printed card this object shows (CR 203.1); for a copy of a spell
+    /// that is not a token, the card whose values it has (CR 707.2, 111.13).
+    /// Empty for a token (`token` names any copied card), a copy of a
+    /// face-down spell (CR 708.2) and an object whose identity this viewer is
+    /// not shown.
     pub oracle_id: String,
     pub owner: PlayerId,
     pub controller: PlayerId,
@@ -687,6 +692,9 @@ pub struct TurnState {
 pub enum VisibleSetupPhase {
     Declare,
     Bottom,
+    /// CR 103.6: players take opening-hand actions. Names no player, so no
+    /// seat learns who is asked or who holds such a card.
+    OpeningActions,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -925,6 +933,14 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "mtg_contracts::PredefinedToken")]
     pub mana_template: Option<mtg_contracts::PredefinedToken>,
+    /// CR 707.2, 707.3: for a copy, the Oracle ID of the printed card whose
+    /// copiable values it has, fixed as the copy was made, so the table can
+    /// draw that card with the object's `faces` (CR 707.8a). Display only
+    /// (CR 203.1). Absent for a token made from a recipe, for a copy of a
+    /// face-down object and any later copy of that copy (CR 708.2), and for
+    /// an object whose identity this viewer is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_oracle_id: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]

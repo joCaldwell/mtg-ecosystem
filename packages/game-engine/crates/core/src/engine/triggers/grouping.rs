@@ -9,7 +9,8 @@
 //! parent node in the same batch, the only shape one simultaneous publication
 //! has; no two members describe the same entrant or damage hit; each member
 //! matches a branch of the pattern, and recipient grouping names its player.
-//! Source grouping requires every hit to name the same source incarnation.
+//! Source grouping requires all hits to agree on the full source appearance
+//! projected into the event binding.
 //! Restore proves only that the saved members are a shape one publication
 //! could produce, not that they are its complete matching set, that the first
 //! is its first matching member, or that a shared parent was simultaneous
@@ -93,10 +94,11 @@ impl RulesTxn {
         &self,
         member: &Actual,
         pattern: &EventPattern,
+        by: EventGroupBy,
         controller: PlayerId,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        grouped_member(self, member, pattern, controller, identity)
+        grouped_member(self, member, pattern, by, controller, identity)
     }
 
     #[inline]
@@ -104,10 +106,11 @@ impl RulesTxn {
         &self,
         member: &Actual,
         pattern: &EventPattern,
+        by: EventGroupBy,
         controller: PlayerId,
         identity: &impl Fn(&Ref) -> Option<ObjectId>,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        grouped_primitive(self, member, pattern, controller, identity)
+        grouped_primitive(self, member, pattern, by, controller, identity)
     }
 
     #[inline]
@@ -159,7 +162,7 @@ fn grouped_match(
     // A group is only emitted from its first matching member. The group
     // boundary comes from settlement, so ordered siblings are independent.
     if txn
-        .grouped_member(seed, pattern, controller, identity)?
+        .grouped_member(seed, pattern, by, controller, identity)?
         .is_none()
     {
         return Ok(None);
@@ -174,7 +177,7 @@ fn grouped_match(
             && player.is_none_or(|player| damage_player(member) == Some(player))
             && source.is_none_or(|source| damage_source(member) == Some(source))
     }) {
-        if let Some(witness) = txn.grouped_member(member, pattern, controller, identity)? {
+        if let Some(witness) = txn.grouped_member(member, pattern, by, controller, identity)? {
             if matching.is_empty() && member.id != seed.id {
                 return Ok(None);
             }
@@ -204,14 +207,6 @@ fn valid_grouped_match(
     let Some(first) = members.first() else {
         return Ok(false);
     };
-    let damage_source = if *by == EventGroupBy::Source {
-        let Some(source) = witnessed_damage_source(&first.witness) else {
-            return Ok(false);
-        };
-        Some(source)
-    } else {
-        None
-    };
     if members.len() > txn.damage_limit()
         || player.is_some() != (*by == EventGroupBy::Recipient)
         || members.windows(2).any(|pair| pair[0].id >= pair[1].id)
@@ -235,8 +230,6 @@ fn valid_grouped_match(
                     .player_for_role(kir::EventPlayerRole::DamagedPlayer, None)
                     != Some(player)
             })
-            || damage_source
-                .is_some_and(|source| witnessed_damage_source(&member.witness) != Some(source))
             || matches!(&member.witness, TriggerEventWitness::ZoneChange { member: id, .. }
                     if *id != member.id)
             || !pattern.alternatives().any(|branch| {
@@ -258,11 +251,12 @@ fn grouped_member(
     txn: &RulesTxn,
     member: &Actual,
     pattern: &EventPattern,
+    by: EventGroupBy,
     controller: PlayerId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
     for branch in pattern.alternatives() {
-        if let Some(witness) = txn.grouped_primitive(member, branch, controller, identity)? {
+        if let Some(witness) = txn.grouped_primitive(member, branch, by, controller, identity)? {
             return Ok(Some(witness));
         }
     }
@@ -272,6 +266,7 @@ fn grouped_primitive(
     txn: &RulesTxn,
     member: &Actual,
     pattern: &EventPattern,
+    by: EventGroupBy,
     controller: PlayerId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> Result<Option<TriggerEventWitness>, String> {
@@ -310,7 +305,9 @@ fn grouped_primitive(
             else {
                 return Ok(None);
             };
-            let appearance = if pred.reads_characteristics() {
+            // CR 603.10, 608.2h: a group that supplies its dealer keeps the
+            // same appearance whether the matching branch needed it or not.
+            let appearance = if by == EventGroupBy::Source || pred.reads_characteristics() {
                 txn.settled_damage_source(hit, resolving_source.as_deref())?
             } else {
                 None
@@ -339,13 +336,15 @@ fn settled_damage_source(
     resolving_source: Option<&ObjectBefore>,
 ) -> Result<Option<Box<ObjectBefore>>, String> {
     // CR 603.10: read the current battlefield appearance after damage.
-    // CR 113.7a, 608.2h: if a resolving instruction's dealer has left,
-    // the damage-time receipt carries its last battlefield appearance.
+    // CR 113.7a, 608.2h: if a resolving instruction's dealer has left or
+    // phased out (CR 702.26b), the damage-time receipt carries its last
+    // battlefield appearance.
     let source = damage.source.object;
     match txn.current(source) {
         Ok(object) if object.present_on_battlefield() => {
             txn.object_before(source).map(Box::new).map(Some)
         }
+        Ok(object) if object.phased_out.is_some() => Ok(resolving_source.cloned().map(Box::new)),
         Ok(_) => Ok(None),
         Err(_) => Ok(resolving_source.cloned().map(Box::new)),
     }

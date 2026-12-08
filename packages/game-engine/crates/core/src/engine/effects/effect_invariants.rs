@@ -30,15 +30,17 @@ impl RulesTxn {
     }
 
     /// Structural validation for a captured set. Replay authenticates the
-    /// exact membership at resolution (CR 611.2c).
+    /// exact membership at resolution (CR 611.2c). Every member was a
+    /// permanent as it was captured, which a permanent is by being on the
+    /// battlefield, whatever its types (CR 110.1, 110.4c), so no face of a
+    /// member is read: the caller checks where each one is now.
     #[inline]
     pub(super) fn valid_set_effect_targets(
         &self,
         effect: &ResolvedEffect,
         targets: &[ObjectId],
-        admissible: impl Fn(&Characteristics) -> bool,
     ) -> bool {
-        valid_set_effect_targets(self, effect, targets, admissible)
+        valid_set_effect_targets(self, effect, targets)
     }
 
     /// CR 608.2c, 611.2c: a later sequence member's effect over the set
@@ -53,16 +55,6 @@ impl RulesTxn {
         targets: &[ObjectId],
     ) -> bool {
         captured_by_sibling(self, effect, targets)
-    }
-
-    // CR 110.4: a permanent capture admits printed permanent types only.
-    #[inline]
-    pub(super) fn valid_permanent_capture(
-        &self,
-        effect: &ResolvedEffect,
-        targets: &[ObjectId],
-    ) -> bool {
-        valid_permanent_capture(self, effect, targets)
     }
 
     #[inline]
@@ -725,21 +717,13 @@ fn valid_resolved_changes(
             })
 }
 
-fn valid_set_effect_targets(
-    txn: &RulesTxn,
-    effect: &ResolvedEffect,
-    targets: &[ObjectId],
-    admissible: impl Fn(&Characteristics) -> bool,
-) -> bool {
+fn valid_set_effect_targets(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
     effect.target_handles.len() == targets.len() * 4
         && targets.len() <= txn.event_group_limit()
         && targets.iter().collect::<BTreeSet<_>>().len() == targets.len()
-        && targets.iter().all(|object| {
-            txn.state.rules.cards.contains_key(&object.card)
-                && txn
-                    .copiable_definition(object)
-                    .is_ok_and(|definition| admissible(&definition.characteristics))
-        })
+        && targets
+            .iter()
+            .all(|object| txn.state.rules.cards.contains_key(&object.card))
 }
 
 fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
@@ -759,19 +743,6 @@ fn captured_by_sibling(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[Objec
         })
 }
 
-fn valid_permanent_capture(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
-    txn.valid_set_effect_targets(effect, targets, |printed| {
-        matches!(
-            printed.kind,
-            CardKind::Creature
-                | CardKind::Artifact
-                | CardKind::Enchantment
-                | CardKind::Land
-                | CardKind::Planeswalker
-        )
-    })
-}
-
 fn valid_continuous_capture(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
@@ -779,7 +750,7 @@ fn valid_continuous_capture(
     targets: &[ObjectId],
 ) -> bool {
     !targets.is_empty()
-        && txn.valid_permanent_capture(effect, targets)
+        && txn.valid_set_effect_targets(effect, targets)
         && targets.iter().all(|id| {
             txn.state.rules.objects.get(&id.card).map_or_else(
                 || {
@@ -801,6 +772,9 @@ fn valid_continuous_capture(
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             } => targets.len() == 1,
+            // CR 603.7c, 611.2c: the admitted delayed continuous effect
+            // captures one event object. Replay proves its exact identity.
+            SetExpr::Captured {} => targets.len() == 1,
             // CR 115.3, 608.2b: distinct members of the announced group,
             // at most one per slot.
             SetExpr::Targets { slots } => {

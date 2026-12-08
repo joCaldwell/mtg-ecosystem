@@ -942,6 +942,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
         E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
+        E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         _ => matches!(
             effect,
             E::AddMana(_)
@@ -1060,7 +1061,9 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
         effect,
         S::AdditionalLandPlays(_)
             | S::AsEnters(_)
+            | S::BeginOnBattlefield(_)
             | S::Cant(_)
+            | S::CastSpellAbilities(_)
             | S::CdaPt(_)
             | S::CdaTypes(_)
             | S::CombatRule(_)
@@ -1155,6 +1158,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::Status(_)
             | C::TurnOf(_)
             | C::VoteResult(_)
+            | C::Variant28(_)
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
@@ -1168,9 +1172,11 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
     matches!(
         cost,
         C::Discard(_)
+            | C::Blight(_)
             | C::Exile(_)
             | C::Mana(_)
             | C::PayLife(_)
+            | C::PutCounters(_)
             | C::RemoveCounters(_)
             | C::Reveal(_)
             | C::Sacrifice(_)
@@ -1350,7 +1356,9 @@ fn relation(field: &str, word: &str) -> Relation {
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
         // turn, the next turn, any or every player's, a damage recipient.
-        ("during", "this-combat" | "this-turn" | "this-game" | "last-turn")
+        // A prohibition's "during [whose] turn" names its player in
+        // `whose`, which this account reads.
+        ("during", "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
         | ("turn", "next")
@@ -3619,8 +3627,7 @@ impl<'a> Walker<'a> {
             if matches!(
                 cost,
                 Some(
-                    ast::Cost::Blight(_)
-                        | ast::Cost::Choice(_)
+                    ast::Cost::Choice(_)
                         | ast::Cost::CollectEvidence(_)
                         | ast::Cost::Forage(_)
                         | ast::Cost::Waterbend(_)

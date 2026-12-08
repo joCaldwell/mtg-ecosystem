@@ -9,7 +9,7 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CHECKS_ROOT } from "./lib/paths.mjs";
+import { CHECKS_ROOT, seedPaths } from "./lib/paths.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => {
@@ -18,11 +18,9 @@ const arg = (name, fallback) => {
 };
 const flag = (name) => process.argv.includes(`--${name}`);
 
-const SEEDS = {
-  default: join(CHECKS_ROOT, "seed", "seed.db"),
-  tokens: join(CHECKS_ROOT, "seed-tokens", "seed.db"),
-  longNotes: join(CHECKS_ROOT, "long-note-fixture-v1", "seed.db"),
-};
+// All built by one command: sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts
+const { default: defaultSeed, longNotes } = seedPaths();
+const SEEDS = { default: defaultSeed, longNotes };
 
 /** @type {Array<{ file: string; seed: keyof typeof SEEDS; mode: "shared" | "isolated"; args?: (ctx: { origin: string; seedPath: string }) => string[] }>} */
 const SUITE = [
@@ -41,14 +39,14 @@ const SUITE = [
   { file: "check-modern-primitives.mjs", seed: "default", mode: "shared" },
   {
     file: "check-header-scroll.mjs",
-    seed: "tokens",
+    seed: "default",
     mode: "shared",
     args: ({ origin, seedPath }) => ["--regressions-only", "--seed", seedPath, "--origin", origin],
   },
   { file: "check-playtest-new-game.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-log.mjs", seed: "default", mode: "isolated" },
   { file: "check-deck-dialog-workflows.mjs", seed: "default", mode: "isolated" },
-  { file: "check-playtest-token.mjs", seed: "tokens", mode: "isolated" },
+  { file: "check-playtest-token.mjs", seed: "default", mode: "isolated" },
   { file: "check-card-controls.mjs", seed: "default", mode: "isolated" },
   { file: "check-playtest-optimistic.mjs", seed: "default", mode: "isolated" },
   { file: "check-agent-contact.mjs", seed: "default", mode: "isolated" },
@@ -67,7 +65,7 @@ const only = arg("only") ? new RegExp(arg("only")) : null;
 const selected = SUITE.filter((entry) => !only || only.test(entry.file));
 if (selected.length === 0) throw new Error(`No browser checks matched --only ${arg("only")}`);
 for (const key of new Set(selected.map((e) => e.seed))) {
-  if (!existsSync(SEEDS[key])) throw new Error(`Missing required seed (${key}): ${SEEDS[key]}`);
+  if (!existsSync(SEEDS[key])) throw new Error(`Missing required seed (${key}): ${SEEDS[key]}; build the seeds: sh scripts/engine-env.sh node packages/deck-builder/browser-checks/seed.ts`);
 }
 
 const concurrency = Math.max(1, Number(arg("concurrency", String(Math.min(4, availableParallelism())))));
@@ -93,24 +91,23 @@ if (!dist) {
 }
 
 const activeServers = new Set();
-let nextPort = 18830 + (process.pid % 4000) * 10;
+/** A server on a port the operating system picks (serve.ts --port 0); its ready line names the origin. */
 async function startServer(seedPath) {
-  const port = nextPort++;
-  const origin = `http://127.0.0.1:${port}`;
-  const proc = spawn(process.execPath, [join(HERE, "serve.ts"), "--port", String(port), "--seed", seedPath, "--dist", dist], {
+  const proc = spawn(process.execPath, [join(HERE, "serve.ts"), "--port", "0", "--seed", seedPath, "--dist", dist], {
     cwd: HERE,
     stdio: ["ignore", "ignore", "pipe"],
   });
   activeServers.add(proc);
-  await new Promise((done, reject) => {
+  const origin = await new Promise((done, reject) => {
     let err = "";
-    const timer = setTimeout(() => { proc.kill("SIGKILL"); reject(new Error(`serve.ts (${port}) timed out: ${err}`)); }, 30_000);
+    const timer = setTimeout(() => { proc.kill("SIGKILL"); reject(new Error(`serve.ts timed out: ${err}`)); }, 30_000);
     proc.stderr.on("data", (d) => {
       err += String(d);
-      if (err.includes("CHECKS READY")) { clearTimeout(timer); done(); }
+      const ready = err.match(/CHECKS READY (http:\/\/127\.0\.0\.1:\d+) /);
+      if (ready) { clearTimeout(timer); done(ready[1]); }
     });
     proc.once("error", (e) => { clearTimeout(timer); reject(e); });
-    proc.once("exit", (code) => { clearTimeout(timer); reject(new Error(`serve.ts (${port}) exited ${code}: ${err}`)); });
+    proc.once("exit", (code) => { clearTimeout(timer); reject(new Error(`serve.ts exited ${code}: ${err}`)); });
   });
   return {
     origin,

@@ -178,6 +178,11 @@ function opening(lines: Lines, before: View | null, view: View): void {
       lines.add(p.player, [`Kept ${kept}`], { kept });
     }
   }
+  // CR 103.6a: a card begun on the battlefield from its owner's opening hand.
+  const begun = new Set((before?.objects ?? []).filter((o) => o.zone.zone === 'battlefield').map((o) => o.handle));
+  for (const object of view.objects) {
+    if (object.zone.zone === 'battlefield' && !begun.has(object.handle)) lines.add(object.controller, ['Began with ', { object }, ' on the battlefield']);
+  }
 }
 
 const sameZone = (a: VisibleObject, b: VisibleObject) => a.zone.zone === b.zone.zone && ('owner' in a.zone ? a.zone.owner : -1) === ('owner' in b.zone ? b.zone.owner : -1);
@@ -228,9 +233,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const arrived = view.objects.filter((o) => { const prior = was.get(o.handle); return o.zone.zone !== 'library' && !(prior && sameZone(prior, o)); });
   const source = new Map<VisibleObject, VisibleObject>();
   for (const o of arrived) { const prior = was.get(o.handle); if (prior && free.delete(prior)) source.set(o, prior); }
+  const copy = (o: VisibleObject, v: View) => o.zone.zone === 'stack' && !!spellEntry(v, o.handle)?.spell_copy;
   // Without a shared handle, the arrival with the fewest possible sources
   // pairs first, so a land drop beside an identical land dying keeps both.
-  const options = new Map(arrived.filter((o) => !source.has(o)).map((o) => [o, [...free].filter((g) => pairs(g, o))] as const));
+  // A copy of a spell names its original's card but is never that card: it
+  // is made on the stack and ceases to exist there (CR 707.10, 707.10a).
+  const options = new Map(arrived.filter((o) => !source.has(o) && !copy(o, view))
+    .map((o) => [o, [...free].filter((g) => !copy(g, before) && pairs(g, o))] as const));
   for (const [o, list] of [...options].sort(([, a], [, b]) => a.length - b.length)) {
     const from = list.find((g) => free.has(g));
     if (from) { free.delete(from); source.set(o, from); }
@@ -239,7 +248,6 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const moves: Move[] = [...free].map((g) => ({ from: g, to: null, source: g.zone.zone }));
   for (const o of arrived) { const from = source.get(o) ?? null; moves.push({ from, to: o, source: from?.zone.zone ?? null }); }
 
-  const copy = (o: VisibleObject, v: View) => o.zone.zone === 'stack' && !!spellEntry(v, o.handle)?.spell_copy;
   // A land played this turn: the active player's land count went up.
   const landDrop = (o: VisibleObject) => o.zone.zone === 'battlefield' && isType(o, 'land') && o.controller === view.active
     && view.turn.number === before.turn.number && view.turn.lands_played > before.turn.lands_played;

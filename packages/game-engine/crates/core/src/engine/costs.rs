@@ -270,7 +270,9 @@ fn validate_hybrid_colors(
     colors: &[HybridPayment],
 ) -> Result<(), String> {
     stack_costs::validate_hybrid_choice(
-        &txn.copiable_definition(source)?.characteristics.hybrid_mana,
+        &txn.proposal_definition(source, txn.is_face_down(source))?
+            .characteristics
+            .hybrid_mana,
         colors,
     )
 }
@@ -295,7 +297,8 @@ fn construct_spell_cost(
     hybrid: Option<&[HybridPayment]>,
     lock: &CostLock,
 ) -> Result<ManaCost, String> {
-    let definition = txn.copiable_definition(source)?;
+    // CR 601.2f, 708.4: the spell as proposed, face down when cast so.
+    let definition = txn.proposal_definition(source, txn.is_face_down(source))?;
     let program = definition
         .spell
         .as_ref()
@@ -348,17 +351,21 @@ fn construct_spell_cost(
             {
                 return Err("alternative cost announced outside its casting route".into());
             }
-            alternative = Some(cost.mana.clone());
+            alternative = Some(
+                cost.mana_only()
+                    .ok_or("alternative cost must be mana")?
+                    .clone(),
+            );
             continue;
         }
-        additional.push(
+        additional.extend(
             program
                 .optional_additional_costs
                 .iter()
                 .find(|c| c.identity == *identity)
                 .ok_or("foreign additional cost")?
-                .mana
-                .clone(),
+                .mana_only()
+                .cloned(),
         );
     }
     let mut cost = total_cost(

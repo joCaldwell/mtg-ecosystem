@@ -326,14 +326,27 @@ fn bind_mana_production(
 }
 
 fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String> {
-    let ability = if let Some(paid) = &a.paid
-        && paid.chosen_sacrifice.is_some()
-        && paid.source.object == a.source
-        && paid.ability == a.slot.identity()
-    {
-        txn.mana_receipt_printed_ability(paid)
-    } else {
-        txn.mana_ability_at(a.source, a.slot()).ok()
+    // CR 113.7a, 608.2h: once paid, the activation's ability exists apart
+    // from its source. A printed ability whose source left to pay the cost
+    // (a chosen sacrifice, or its own) is read from the facts its receipt
+    // kept as it was activated. A granted ability whose recipient or
+    // grantor has since left keeps the ability it was activated as.
+    let paid = a
+        .paid
+        .as_ref()
+        .filter(|paid| paid.source.object == a.source && paid.ability == a.slot.identity());
+    let ability = match (a.slot(), paid) {
+        (ManaSlot::Granted(grant), Some(_))
+            if txn.current(a.source).is_err() || txn.current(grant.grantor).is_err() =>
+        {
+            Some(a.ability.clone())
+        }
+        (ManaSlot::Printed(_), Some(paid))
+            if paid.chosen_sacrifice.is_some() || txn.current(a.source).is_err() =>
+        {
+            txn.mana_receipt_printed_ability(paid)
+        }
+        _ => txn.mana_ability_at(a.source, a.slot()).ok(),
     };
     Ok(ability.as_ref() == Some(&a.ability) && a.rider as usize <= a.ability.riders.len())
 }
@@ -550,11 +563,13 @@ fn validate_mana_condition_receipt(
         record.player != receipt.player
             || !receipt.cost_events.contains(id)
             || !match &record.fact {
+                // CR 701.21a: a sacrifice row shares its departure's actual.
                 history_query::HistoryFact::Moved {
                     from: Some(Zone::Battlefield),
                     appearance,
                     ..
-                } => {
+                }
+                | history_query::HistoryFact::Sacrificed { appearance } => {
                     (receipt.sacrificed && appearance.object == Some(receipt.source.object))
                         || receipt
                             .chosen_sacrifice
@@ -652,9 +667,11 @@ fn validate_mana_condition_receipt(
     let Some(evidence) = &receipt.condition else {
         return Ok(());
     };
-    // A token that ceased to exist after its activation keeps no
-    // definition to compare with; any other source does.
-    let definition = match txn.copiable_definition(source) {
+    // The condition is the ability's as it was activated: the face its
+    // receipt kept (CR 113.7a). A token that ceased to exist after its
+    // activation keeps no definition to compare with; any other source does.
+    let before = &receipt.source;
+    let definition = match txn.fact_definition(before.object, before.transforms, before.face_down) {
         Ok(definition) => definition,
         Err(_) if txn.current(source).is_err() => return Ok(()),
         Err(e) => return Err(e),

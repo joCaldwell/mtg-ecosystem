@@ -22,6 +22,7 @@ const DAUTHI_MERCENARY: &str = record!("1b57c480-e2c5-44cd-820f-e208041bfd18");
 const UNDERCITY_SHADE: &str = record!("28f3d535-9503-4d35-aeed-d3e59259f760");
 const FURTIVE_HOMUNCULUS: &str = record!("6b59ffa2-5c8b-4549-aa09-2f2a5cabc5af");
 const DRYAD_SOPHISTICATE: &str = record!("7cf59255-0ad7-4ca8-bc95-f3a8cc2643d5");
+const PRISMATIC_OMEN: &str = record!("d90882ae-6572-4214-8d9c-0bdfb75f9be2");
 
 const KEYWORD_SOURCES: &[&str] = &[
     WEI_STRIKE_FORCE,
@@ -219,6 +220,33 @@ fn swampwalk_reads_the_defending_players_lands() {
         let d = attack(&mut g, &[0]);
         let offered = offered(&g, &d);
         if swamp {
+            assert_eq!(offered[&1], Vec::<u32>::new());
+            refuses(&mut g, &d, &[(1, 0)]);
+        } else {
+            assert_eq!(offered[&1], vec![0]);
+            accepts(&mut g, &d, &[(1, 0)]);
+        }
+    }
+}
+
+/// CR 702.14c, 305.6: Prismatic Omen makes the defending player's Island a
+/// Swamp too, so swampwalk is unblockable; the Omen's controller's land
+/// types alone decide it, not the attacker's.
+#[test]
+fn swampwalk_reads_a_land_made_every_basic_land_type() {
+    for omen in [0, 1] {
+        let mut g = game(
+            &[WHISPERING_SHADE, PRISMATIC_OMEN],
+            &[
+                ("Whispering Shade", 0, B),
+                ("Grizzly Bears", 1, B),
+                ("Island", 1, B),
+                ("Prismatic Omen", omen, B),
+            ],
+        );
+        let d = attack(&mut g, &[0]);
+        let offered = offered(&g, &d);
+        if omen == 1 {
             assert_eq!(offered[&1], Vec::<u32>::new());
             refuses(&mut g, &d, &[(1, 0)]);
         } else {

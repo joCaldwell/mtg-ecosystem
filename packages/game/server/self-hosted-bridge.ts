@@ -3,7 +3,7 @@
 // lifecycle on this machine. Losing the site stops every local game without
 // ending it, so the site can resume it exactly after reconnecting.
 import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest } from "../shared/contracts.ts";
-import { CLOSE, OPERATIONS, RELAY_LIMITS, RELAY_VERSION, type RelayOperation } from "./relay-protocol.ts";
+import { CLOSE, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
   /** wss://… (or ws://127.0.0.1… for a local site) relay URL. */
@@ -13,11 +13,16 @@ export interface BridgeOptions {
   human_origin: string;
   server_version: string;
   platform: string;
+  /** payloadDigest of the download this runs from; null from a checkout. */
+  payload_sha256: string | null;
   log(line: string): void;
   /** The site refused the key; returns true when it was removed for good. */
   revoked(): Promise<boolean>;
+  /** After each hello: whether the site needs another build, and the
+   * download it offers then. */
+  update?(required: boolean, release: ServerRelease | null): void;
 }
-const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "completed", "shutdown", "owner_deleted"]);
+const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "completed", "shutdown", "owner_deleted"]);
 const gameId = (value: unknown) => typeof value === "object" && value !== null && typeof (value as GameStopTarget).id === "string" && /^[a-f0-9]{32}$/.test((value as GameStopTarget).id);
 
 /** Runs until the key is revoked or `signal` aborts; reconnects otherwise. */
@@ -36,6 +41,8 @@ export async function runBridge(options: BridgeOptions, signal: AbortSignal): Pr
       const outcome = await session(options, games, signal, () => { failures = 0; });
       await stopAll();
       if (signal.aborted) break;
+      // The owner restarted this server: every seat stopped; connect again now.
+      if (outcome === "restart") { options.log("Restarting…"); continue; }
       if (outcome === "revoked" || await options.revoked().catch(() => false)) return "revoked";
       failures++;
       // Jittered exponential backoff, 1–30 s, keeps a site restart from being
@@ -48,7 +55,7 @@ export async function runBridge(options: BridgeOptions, signal: AbortSignal): Pr
   } finally { await stopAll(); }
 }
 
-function session(options: BridgeOptions, games: Map<string, GameStopTarget>, signal: AbortSignal, connected: () => void): Promise<"revoked" | "connected" | "failed"> {
+function session(options: BridgeOptions, games: Map<string, GameStopTarget>, signal: AbortSignal, connected: () => void): Promise<"revoked" | "restart" | "connected" | "failed"> {
   return new Promise(resolve => {
     // Node's WebSocket client (undici) sends the key as a header, never in the
     // URL: https://nodejs.org/api/globals.html#class-websocket
@@ -63,7 +70,8 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
     socket.addEventListener("open", () => {
       opened = true; connected(); quiet();
       send({ type: "hello", version: RELAY_VERSION, server_version: options.server_version, platform: options.platform,
-        identity: options.adapter.identity, human_origin: options.human_origin, lifecycle_qualified: options.adapter.lifecycle_qualified });
+        identity: options.adapter.identity, human_origin: options.human_origin, lifecycle_qualified: options.adapter.lifecycle_qualified,
+        payload_sha256: options.payload_sha256 });
       options.log("Connected.");
     });
     socket.addEventListener("message", event => {
@@ -72,6 +80,10 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
       try { message = JSON.parse(String(event.data)); } catch { return socket.close(CLOSE.protocol, "json"); }
       if (message.type === "ping") return send({ type: "pong" });
       if (message.type === "cancel" && typeof message.id === "number") return inflight.get(message.id)?.abort();
+      if (message.type === "update") {
+        const { required, release } = message as { required?: unknown; release?: unknown };
+        return options.update?.(required === true, required === true ? parseRelease(release) : null);
+      }
       if (message.type !== "request" || typeof message.id !== "number" || !OPERATIONS.includes(message.op as RelayOperation) || typeof message.args !== "object" || message.args === null) return socket.close(CLOSE.protocol, "request");
       const id = message.id, controller = new AbortController();
       inflight.set(id, controller);
@@ -87,7 +99,7 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
     socket.addEventListener("close", event => {
       clearTimeout(silence); signal.removeEventListener("abort", abort);
       for (const controller of inflight.values()) controller.abort();
-      resolve(event.code === CLOSE.revoked ? "revoked" : opened ? "connected" : "failed");
+      resolve(event.code === CLOSE.revoked ? "revoked" : event.code === CLOSE.restart ? "restart" : opened ? "connected" : "failed");
     });
     socket.addEventListener("error", () => { /* close follows */ });
   });

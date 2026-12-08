@@ -29,6 +29,12 @@ fn root() -> Game {
         }
         let response = match &r {
             Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
+            Decision {
                 player,
                 reason:
                     Reason::OpeningHand {
@@ -451,6 +457,63 @@ pub(crate) fn format_projection_capture() -> String {
     canonical(capture.data()).unwrap()
 }
 
+pub(crate) fn format_completion_capture() -> String {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    bears.source_labels = None;
+    bears
+        .spell
+        .as_mut()
+        .unwrap()
+        .optional_additional_costs
+        .push(OptionalCostDeclaration {
+            identity: KICKER_COST.into(),
+            source_block: 0,
+            terms: vec![CostTerm::Mana {
+                cost: ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                },
+            }],
+            repeatable: false,
+            permanent_completion: None,
+        });
+    bears.capabilities = bears.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "format-search-completion")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .libraries("Forest", 92)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let d = Driver::request(&mut game, 1);
+    assert_eq!(d.reason, Reason::AdditionalCosts);
+    game.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
+        .unwrap();
+    Driver::pay(&mut game, &[1, 2, 3]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    let witness = SearchWorldWitness::new(&game);
+    let capture = witness.capture(PlayerId(0), Budget::unlimited()).unwrap();
+    let wire = canonical(capture.data()).unwrap();
+    assert!(
+        wire.contains(r#""completion":{"costs":{"face":"front","oracle_id":"#),
+        "{wire}"
+    );
+    assert!(wire.contains(r#""selected":["kicker"]"#), "{wire}");
+    wire
+}
+
 pub(crate) fn block_history_shape() -> Game {
     use mtg_contracts::kir::{CombatRequirement, Scope, StaticEffect, StaticRule};
 
@@ -589,6 +652,96 @@ fn sampled_block_history_retains_anonymous_departed_counterparts() {
                             if first.object.is_none() && first.characteristics.legendary
                                 && second.object.is_none() && !second.characteristics.legendary))
             }));
+        }
+    }
+}
+
+/// CR 119.3, 800.4i: a player who lost four life and then left still has
+/// the greatest settled loss this turn. The sampled world installs the same
+/// public life rows, so the live and sampled reads agree.
+#[test]
+fn sampled_world_keeps_a_departed_players_settled_life_loss() {
+    use mtg_contracts::kir::{
+        HistoryAggregate, HistoryEvent, HistoryField, HistoryPlayer, HistoryQuery, HistoryWindow,
+    };
+
+    let mut game = Game::new(
+        Board::new(FixtureCatalog::Witness.get().clone(), "departed-life-loss")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Sign in Blood", 0, 0, true)
+            .permanent_or_hand("Sign in Blood", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            // The search root admits a viewer library of 92 with no draws.
+            .libraries("Forest", 92)
+            .prepare(),
+    );
+    for (card, swamps) in [(0, [2, 3]), (1, [4, 5])] {
+        Driver::cast(&mut game, CardId(card));
+        let decision = Driver::request(&mut game, u64::MAX);
+        let answer = decision.entity_targets(vec![TargetEntity::Player {
+            player: PlayerId(1),
+        }]);
+        game.respond(decision.player, decision.id, answer).unwrap();
+        Driver::pay(&mut game, &swamps);
+        loop {
+            Driver::request(&mut game, u64::MAX);
+            if game.state.rules.stack.is_empty() {
+                break;
+            }
+            Driver::pass(&mut game);
+        }
+    }
+    game.concede(PlayerId(1)).unwrap();
+    assert_eq!(Driver::request(&mut game, u64::MAX).player, PlayerId(0));
+    assert_eq!(game.state.rules.players[1].life, 36.into());
+    let query = HistoryQuery {
+        window: HistoryWindow::Turn,
+        event: HistoryEvent::Life { gain: false },
+        player: HistoryPlayer::Any,
+        aggregate: HistoryAggregate::MaxPerPlayer {
+            field: Some(HistoryField::Amount {}),
+        },
+    };
+    query
+        .check_at(mtg_contracts::kir::HistoryReader::Trigger)
+        .unwrap();
+    assert_eq!(
+        game.read_controller_history(&query, PlayerId(0)),
+        Ok(4.into())
+    );
+
+    let witness = SearchWorldWitness::new(&game);
+    for quantum in [1, u64::MAX] {
+        let budget = Budget::new(quantum);
+        let capture = witness.capture(PlayerId(0), budget).unwrap();
+        let proposal = crate::search_adversarial::proposal(&capture, false);
+        let mut outcome = witness.build(&capture, proposal, budget);
+        let sample = loop {
+            match outcome {
+                SampleBuildOutcome::Complete { game, .. } => break game,
+                SampleBuildOutcome::Incomplete { work, .. } => outcome = work.resume(budget),
+                SampleBuildOutcome::Rejected(reason) => panic!("sample build: {reason:?}"),
+            }
+        };
+        let snapshot = sample.snapshot().unwrap();
+        let mut outcome = witness.restore(&capture, &snapshot, budget);
+        let restored = loop {
+            match outcome {
+                SampleRestoreOutcome::Complete(game) => break game,
+                SampleRestoreOutcome::Incomplete { work, .. } => outcome = work.resume(budget),
+                SampleRestoreOutcome::Rejected(reason) => panic!("sample restore: {reason:?}"),
+            }
+        };
+        for world in [&sample, &restored] {
+            assert_eq!(
+                world
+                    .test_game()
+                    .read_controller_history(&query, PlayerId(0)),
+                Ok(4.into())
+            );
         }
     }
 }

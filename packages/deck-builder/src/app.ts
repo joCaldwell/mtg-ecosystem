@@ -84,7 +84,7 @@ import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
 import { linkPreview, withPreview } from "./preview.ts";
-import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard, playtestFor, type PlaytestWire } from "./playtest/service.ts";
+import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
 import { playerStats } from "./stats.ts";
 import { logging } from "./logging.ts";
 import { CARD_IMAGE_ROUTE, createCardImages, type CardImageOptions } from "./card-images.ts";
@@ -276,14 +276,11 @@ export function createApp(db: Database, opts: AppOptions = {}) {
 
   publicRoute(/^\/api\/cards\/([0-9a-z-]+)\/table$/, (viewer, [id]) => ({ card: tableCard(db, viewer, id) }));
   // Owner's private solo table: capability-layer permissions and validation.
-  // History steps, lean replies and held rereads are opt-in, so a tab from
-  // before them keeps whole frames and whole tables.
-  const wire = (url: URL): PlaytestWire =>
-    ({ steps: url.searchParams.get("history") === "steps", lean: url.searchParams.get("reply") === "lean" });
-  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held"), wire(url)));
-  route("POST", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], body, url) => ({ playtest: playtestFor(startPlaytest(db, actor, num(id), body), wire(url)) }));
-  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body, url) => changePlaytest(db, actor, num(id), body, wire(url)));
-  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body, url) => savePlaytestUi(db, actor, num(id), body, wire(url)));
+  // History comes as steps; a write answers lean when it can.
+  route("GET", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], _body, url) => readPlaytest(db, actor, num(id), url.searchParams.get("held")));
+  route("POST", /^\/api\/decks\/(\d+)\/playtest$/, (actor, [id], body) => ({ playtest: startPlaytest(db, actor, num(id), body) }));
+  route("POST", /^\/api\/decks\/(\d+)\/playtest\/actions$/, (actor, [id], body) => changePlaytest(db, actor, num(id), body, "lean"));
+  route("PATCH", /^\/api\/decks\/(\d+)\/playtest\/ui$/, (actor, [id], body) => savePlaytestUi(db, actor, num(id), body, "lean"));
   route("POST", /^\/api\/decks\/(\d+)\/playtest\/observations$/, (actor, [id], body) => ({ memory: saveObservation(db, actor, num(id), body) }));
 
   // ---------- cards in a deck ----------
@@ -625,7 +622,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const reportFocus: Handler = (actor, _p, body) => {
     const before = getFocus(db, actor);
     const accepted = setFocus(db, actor, body.deck_id ?? null, Array.isArray(body.selected) ? body.selected.map(String) : [],
-      body.tab_id === undefined ? undefined : { tab_id: body.tab_id, sequence: body.sequence, claim: body.claim });
+      { tab_id: body.tab_id, sequence: body.sequence, claim: body.claim });
     const focus = getFocus(db, actor);
     // A renewal of the same deck and selection changes nothing anyone shows; only real changes refetch.
     const changed = before?.stale !== focus?.stale || before?.deck_id !== focus?.deck_id || before?.selected.join("\n") !== focus?.selected.join("\n");
@@ -652,7 +649,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     if (pathname.startsWith("/mcp") || /^\/(api|\.well-known)(\/|$)/.test(pathname)) return false;
     const file = resolve(root, pathname === "/" ? "index.html" : pathname.slice(1));
     if (!file.startsWith(root + sep)) return false;
-    const appRoute = opts.isApplicationPath?.(pathname) ?? /^\/(?:decks|play(?:\/preview)?|inbox|memories|profile|activity|settings|design|signin|consent|privacy|terms|deck\/[^/]+(?:\/(?:review|playtest))?|[du]\/[^/]+)?$/.test(pathname);
+    const appRoute = opts.isApplicationPath?.(pathname) ?? /^\/(?:decks|play|inbox|memories|profile|activity|settings|design|signin|consent|privacy|terms|deck\/[^/]+(?:\/(?:review|playtest))?|[du]\/[^/]+)?$/.test(pathname);
     const target = existsSync(file) && statSync(file).isFile() ? file :
       appRoute && !extname(pathname) ? join(root, "index.html") : null;
     if (!target || !existsSync(target)) return false;

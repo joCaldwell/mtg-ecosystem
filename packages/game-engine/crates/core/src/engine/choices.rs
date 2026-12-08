@@ -276,6 +276,7 @@ fn trigger_ctx<'a>(
     Ok(CondCtx::Trigger(TriggerRead {
         controller: instance.controller,
         source: instance.source.ok_or("missing trigger source")?,
+        face: instance.face,
         last_known: instance
             .source_facts
             .ok_or("missing trigger source facts")?,

@@ -8,9 +8,9 @@ import { accountInfo } from "./accounts.ts";
 import { databaseGate } from "./auth-database.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
-import { recordServerConnection, requireOwnedServer, serverExists, type GameServerPrincipal } from "./servers.ts";
+import { listServers, recordServerConnection, recordServerDisconnection, requireOwnedServer, serverExists, type GameServerPrincipal, type GameServerRecord } from "./servers.ts";
 export { ServiceError } from "./errors.ts";
-export type { GameServerPrincipal } from "./servers.ts";
+export type { GameServerPrincipal, GameServerRecord } from "./servers.ts";
 /** Self-hosted servers dial this WebSocket path with their host key. */
 export const SERVER_RELAY_PATH = "/api/servers/relay";
 export type { Actor } from "./actor.ts";
@@ -42,6 +42,9 @@ export function applicationPorts(db: Database) {
       requireOwned: (actor: Actor, id: unknown): string => requireOwnedServer(db, actor, id).id,
       exists: (id: string): boolean => serverExists(db, id),
       connected: (id: string, version: string): void => recordServerConnection(db, id, version),
+      disconnected: (id: string): void => recordServerDisconnection(db, id),
+      /** The owner's servers, oldest first. */
+      list: (actor: Actor): GameServerRecord[] => listServers(db, actor),
     },
   };
 }

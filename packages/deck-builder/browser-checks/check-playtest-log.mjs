@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { expandView } from '../src/playtest/lean.ts';
-import { originArg, stubExternal } from './lib/browser.mjs';
+import { originArg, stubExternal, closeBrowser } from './lib/browser.mjs';
 
 const base = originArg('http://127.0.0.1:8830');
 const DECK = Number(process.env.CHECKS_DECK ?? 2), OPPONENT_DECK = Number(process.env.CHECKS_OPPONENT_DECK ?? 3);
@@ -31,7 +31,7 @@ const api = async (method, path = '', body) => {
 };
 let view;
 const act = async (action) => {
-  view = await api('POST', '/actions?reply=lean', { session_id: view.session.id, expected_version: view.session.version, action });
+  view = await api('POST', '/actions', { session_id: view.session.id, expected_version: view.session.version, action });
 };
 const f = () => view.session.frame;
 const typeOf = (id) => { const c = view.session.cards[f().objects[id].oracle_id]; return c.faces?.[0]?.type_line ?? c.type_line ?? ''; };
@@ -94,6 +94,7 @@ await act({ type: 'mill', count: 2 });
 const normalLog = view.session.log.length;
 
 const browser = await chromium.launch({ headless: true });
+try {
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' });
 await context.addCookies([{ name: 'checks_user', value: '1', url: base }]);
 await stubExternal(context, base, { realImages: !!shots });
@@ -273,5 +274,5 @@ await page.locator('aside[aria-label]').filter({ has: page.getByLabel('Playtest 
 // The stored log is what the API returned before the panel was opened.
 assert.deepEqual((await api('GET')).session.log, stored);
 assert.deepEqual(errors, []);
-await browser.close();
+} finally { await closeBrowser(browser); }
 console.log('check-playtest-log: ok');

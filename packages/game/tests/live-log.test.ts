@@ -61,6 +61,16 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   assert.equal(panel.totals.label, 'Game');
 });
 
+test('a card begun on the battlefield from an opening hand is logged for its controller', () => {
+  const setup = (objects: VisibleObject[]) => view({
+    objects,
+    setup: { round: 0, phase: 'opening_actions', players: [{ player: 0, kept: true, mulligans_taken: 0 }, { player: 1, kept: true, mulligans_taken: 0 }] } as unknown as NonNullable<View['setup']>,
+  });
+  const relic = card('r', 'relic', field, 1);
+  const log = read(setup([]), setup([relic]), view({ turn: 1, step: 'upkeep', objects: [relic] }));
+  assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Began with [Relic] on the battlefield']);
+});
+
 test('a table opened mid-game says where the log starts and logs nothing before it', () => {
   const log = read(view({ turn: 5, objects: [card('a', 'alpha', field)] }));
   assert.equal(log.since, 5);
@@ -118,6 +128,30 @@ test('deaths, discards, mills and tokens read by where a card came from', () => 
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
   players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
   assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
+});
+
+test('a copy of a spell names its original card but never pairs with that card\'s move', () => {
+  // Core names the card a copy of a spell has the values of (CR 707.2); the
+  // copy ceases to exist off the stack (CR 707.10a), so the card arriving in
+  // the graveyard is the original's.
+  const copied = { spell_copy: true };
+  const a = view({ objects: [card('s1', 'bolt', stack)], stack: [spell('s1')] });
+  const b = view({ objects: [card('c1', 'bolt', stack), card('c2', 'bolt', stack), card('s1', 'bolt', stack)],
+    stack: [spell('s1'), spell('c1', 0, copied), spell('c2', 0, copied)] });
+  const c = view({ objects: [card('c1', 'bolt', stack), card('g1', 'bolt', yard())], stack: [spell('c1', 0, copied)] });
+  assert.deepEqual(lines(read(a, b, c)), ['You: Copied [Zap]', 'You: Copied [Zap]', 'You: Resolved [Zap]']);
+});
+
+test('a created token copy is shown with the art of the card core names; a recipe token has none', () => {
+  // Core names the printed card a copy shows (CR 707.2); the log draws it like the table.
+  const url = 'https://cards.scryfall.io/normal/front/0/0/00000000-0000-0000-0000-000000000000.jpg';
+  const art = { cards: metadata.cards.map((c) => (c.oracle_id === 'bear' ? { ...c, faces: [{ ...c.faces[0]!, image_url: url }] } : c)) } as PresentationArtifact;
+  const b = view({ objects: [card('t1', '', field, 0, { names: ['Bear'], token: { name: 'Bear', keywords: [], copied_oracle_id: 'bear' } }),
+    card('t2', '', field, 0, { names: ['Gem'], token: { name: 'Gem', keywords: [] } })] });
+  const log = read(view(), b);
+  const parts = liveLogPanel(log, log.view!, art).turns.flatMap((turn) => turn.runs().flatMap((run) => run.lines.flatMap((line) => line.parts)))
+    .filter((part) => typeof part !== 'string');
+  assert.deepEqual(parts.map((part) => [part.name, part.image]), [['Bear', url], ['Gem', null]]);
 });
 
 test('a card fetched from another player\'s library is not a draw', () => {

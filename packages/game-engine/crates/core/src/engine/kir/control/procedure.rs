@@ -61,6 +61,13 @@ fn evaluate_procedure(
             };
             txn.kernel_tap_objects(frame, objects, tap, block)
         }
+        Evaluated::PhaseOut { what } => {
+            let objects = match txn.evaluated_objects(&task, what)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            };
+            txn.kernel_phase_out(frame, objects, block)
+        }
         Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
         Evaluated::ChangeFace { .. } => txn.kernel_change_source_face(frame, block),
         Evaluated::Destroy { what, .. } => {

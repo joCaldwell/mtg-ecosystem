@@ -39,6 +39,11 @@ pub(crate) enum CopiableView<'a> {
 pub(crate) struct CopiableValues<'d> {
     pub(crate) definition: &'d Definition,
     pub(crate) face: CardFace,
+    /// The card whose printed values these are; `None` for face-down
+    /// characteristics, which come from no card (CR 708.2). A copy effect
+    /// in layer 1 that changes the values must change this with them, so
+    /// [`RulesTxn::copied_oracle_id`] names the card the values came from.
+    pub(crate) card: Option<CardId>,
 }
 
 impl<'d> CopiableValues<'d> {
@@ -115,6 +120,36 @@ impl RulesTxn {
         stack_definition(self, entry)
     }
 
+    /// CR 707.2, 707.8a, 708.2: the definition a token copy of `original`
+    /// has, with no face. A copy of a transforming or modal double-faced
+    /// permanent has the whole card whichever face was up, and any other
+    /// permanent has one face that never changes, so the definition does
+    /// not depend on how often `original` had transformed; the face that
+    /// was up is the token's own (`ObjectId::face`). Restoring a token copy
+    /// reads this and no face of `original`.
+    #[inline]
+    pub(crate) fn copied_definition(
+        &self,
+        original: ObjectId,
+        face_down: bool,
+    ) -> Result<CopiableValues<'_>, String> {
+        copied_definition(self, original, face_down)
+    }
+
+    /// CR 707.2, 707.3, 708.2: the Oracle ID of the printed card a copy made
+    /// from `values` shows, read from that one copiable-values read. Values
+    /// from no card (face down) name none. Values from a token name what
+    /// that token saved as it was made: a recipe token or a copy of a
+    /// face-down original names none, so nothing unknown when a copy was
+    /// made is learned later. Display only (CR 203.1).
+    #[inline]
+    pub(crate) fn copied_oracle_id(
+        &self,
+        values: &CopiableValues<'_>,
+    ) -> Result<Option<String>, String> {
+        copied_oracle_id(self, values)
+    }
+
     /// The definition captured facts were taken from: the face-down
     /// characteristics, or the face a transforming permanent had up.
     #[inline]
@@ -146,6 +181,40 @@ impl RulesTxn {
     ) -> Result<&Definition, String> {
         face_definition(self, card, face)
     }
+}
+
+fn copied_oracle_id(txn: &RulesTxn, values: &CopiableValues<'_>) -> Result<Option<String>, String> {
+    let Some(card) = values.card else {
+        return Ok(None);
+    };
+    Ok(match txn.state.rules.tokens.get(&card) {
+        Some(token) => token.spec.copied_oracle_id().map(str::to_owned),
+        None => Some(
+            txn.state
+                .rules
+                .cards
+                .get(&card)
+                .ok_or("copied card has no physical identity")?
+                .oracle_id
+                .clone(),
+        ),
+    })
+}
+
+#[inline]
+fn copied_definition(
+    txn: &RulesTxn,
+    original: ObjectId,
+    face_down: bool,
+) -> Result<CopiableValues<'_>, String> {
+    copiable_values(
+        txn,
+        CopiableView::Fact {
+            source: original,
+            transforms: 0,
+            face_down,
+        },
+    )
 }
 
 fn copiable_values<'txn>(
@@ -188,6 +257,7 @@ fn copiable_values<'txn>(
                 return Ok(CopiableValues {
                     definition: txn.face_definition(source.card, entry.program_face())?,
                     face: CardFace::Front,
+                    card: Some(source.card),
                 });
             }
             (
@@ -206,6 +276,7 @@ fn copiable_values<'txn>(
         return Ok(CopiableValues {
             definition: face_down::face_down_definition(),
             face: CardFace::Front,
+            card: None,
         });
     }
     let root = txn.definition(card)?;
@@ -222,11 +293,13 @@ fn copiable_values<'txn>(
         CopiableValues {
             definition: root,
             face,
+            card: Some(card),
         }
     } else {
         CopiableValues {
             definition: selected,
             face: CardFace::Front,
+            card: Some(card),
         }
     })
 }
@@ -244,16 +317,11 @@ fn copiable_definition(
     {
         return copiable_values(txn, CopiableView::Live(id))?.current();
     }
-    departed_definition(txn, id)
-}
-/// An id that names no live object: the printed face it names. Callers use
-/// this both for a prospective face (a cast or entry proposal builds the id
-/// with the face it would have) and for an incarnation that has left, where
-/// it is the face that incarnation entered with. That is wrong only for an
-/// incarnation that transformed or was face down before it left, which the
-/// id does not record (CR 712.18, 708.2).
-fn departed_definition(txn: &RulesTxn, id: ObjectId) -> Result<&Definition, String> {
-    txn.face_definition(id.card, id.face)
+    // COR-20 rule 1: an id that names no live object has no copiable values
+    // of its own. A caller reads the moment it means: a proposal's face
+    // (`proposal_definition`), facts kept as it was (`fact_definition`), or
+    // a card's printed face (`face_definition`).
+    Err(format!("{id:?} names no live object"))
 }
 /// CR 201.2, 707.2, 613.1a: an object's names are copiable values. Rules
 /// text compares the exact Oracle name: printings with another printed or

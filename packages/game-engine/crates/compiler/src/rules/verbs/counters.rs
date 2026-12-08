@@ -108,7 +108,10 @@ pub(super) fn player(
     }))
 }
 
-/// CR 122.1, 609.3: the fixed one-lore removal on an announced permanent.
+/// CR 122.1, 609.3: remove a fixed number of counters from an announced
+/// permanent, or of any kind from the exact source of an activated or
+/// triggered ability that the account names (CR 113.7, 608.2c). Any other
+/// recipient is refused.
 pub(super) fn remove(
     cx: &mut StepCx<'_>,
     from: &ast::ObjectRef,
@@ -120,20 +123,22 @@ pub(super) fn remove(
     let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = counter else {
         return Err(reject());
     };
-    if counter.r#type != "lore" {
-        return Err(reject());
-    }
     let ast::CostRemoveCountersCount::Amount(count) = count else {
         return Err(reject());
     };
     let amount = fixed_positive_amount(count)?;
-    if amount != Quantity::from(1) {
+    let counter = object_counter_kind(&counter.r#type).map_err(|_| reject())?;
+    let from = if cx.context != Context::Spell && crate::references::names_source(from) {
+        kir::Ref::Source
+    } else if matches!(from, ast::ObjectRef::Target(_)) {
+        let slot = bind_printed_target(cx.program, cx.slots, from, TargetRequirement::Permanent)?;
+        kir::Ref::Target { slot }
+    } else {
         return Err(reject());
-    }
-    let from = bind_printed_target(cx.program, cx.slots, from, TargetRequirement::Permanent)?;
+    };
     Ok(cx.act(Verb::RemoveCounters {
-        from: kir::Ref::Target { slot: from },
-        counter: kir::CounterKind::Lore,
+        from,
+        counter,
         amount,
     }))
 }

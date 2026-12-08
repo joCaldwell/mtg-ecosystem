@@ -193,14 +193,17 @@ impl Object {
             )
             .chain(self.counters.iter().map(|stack| stack.kind.clone()))
     }
-    /// CR 122.1, 613.7c: add `amount` counters of `kind`; every counter of
-    /// that kind takes `timestamp`. Returns the previous count.
+    /// CR 122.1, 613.7c: a positive placement gives every counter of
+    /// that kind `timestamp`. Returns the previous count.
     pub(in crate::engine) fn add_counters(
         &mut self,
         kind: &mtg_contracts::kir::CounterKind,
         amount: &Quantity,
         timestamp: u64,
     ) -> Quantity {
+        if *amount == Quantity::zero() {
+            return self.counter_count(kind);
+        }
         if *kind == mtg_contracts::kir::CounterKind::PlusOnePlusOne {
             let previous = self.plus_one_counters.clone();
             self.plus_one_counters.add(amount);

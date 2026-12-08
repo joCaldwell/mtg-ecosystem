@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { exportAccount } from "../src/accounts.ts";
-import { playtestHistorySteps } from "../src/db.ts";
-import { framedSession } from "../src/playtest/history.ts";
+import { ServiceError } from "../src/errors.ts";
+import { framesOf, stepsOf } from "../src/playtest/history.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
 
@@ -39,63 +39,72 @@ function store(t: ReturnType<typeof table>, edit: (stored: any) => void) {
   edit(stored);
   t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(stored), t.deck);
 }
-/** Rewrites the stored payload the way an older build left it, with whole
- * frames as its history, then upgrades it as opening the database does
- * (schema 21). Returns the older build's bytes. */
+/** Rewrites the stored payload with every frame in reach: edits the table
+ * with its history as whole frames, then stores that history as the steps
+ * between them. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function storeFramed(t: ReturnType<typeof table>, edit: (stored: any) => void): string {
-  const stored = JSON.parse(JSON.stringify(framedSession(t.view.session)));
+function storeFramed(t: ReturnType<typeof table>, edit: (stored: any) => void): void {
+  const s = getPlaytest(t.db, OWNER, t.deck)!.session;
+  const stored = JSON.parse(JSON.stringify({ ...s, ...framesOf(s) }));
   edit(stored);
-  const raw = JSON.stringify(stored);
-  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(raw, t.deck);
-  playtestHistorySteps(t.db);
-  return raw;
+  const steps = { ...stored, past: stepsOf(stored.frame, stored.past), future: stepsOf(stored.frame, stored.future) };
+  t.db.prepare("UPDATE playtest_sessions SET payload_json = ? WHERE deck_id = ?").run(JSON.stringify(steps), t.deck);
 }
 /** The saved table with its history as whole frames. */
-const framed = (t: { db: ReturnType<typeof testDb>; deck: number }) => framedSession(getPlaytest(t.db, OWNER, t.deck)!.session);
+const framed = (t: { db: ReturnType<typeof testDb>; deck: number }) => {
+  const s = getPlaytest(t.db, OWNER, t.deck)!.session;
+  return { ...s, ...framesOf(s) };
+};
+const unreadable = (f: () => unknown) => assert.throws(f, (e) => e instanceof ServiceError && e.status === 422);
+/** The stored row, as bytes. */
+const row = (t: { db: ReturnType<typeof testDb>; deck: number }) =>
+  (t.db.prepare("SELECT payload_json FROM playtest_sessions WHERE deck_id = ?").get(t.deck) as { payload_json: string }).payload_json;
+/** Replaces an unreadable table and returns the bytes kept for it. */
+function replaceKept(t: ReturnType<typeof table>): string[] {
+  const before = (t.db.prepare("SELECT count(*) AS n FROM playtest_unreadable").get() as { n: number }).n;
+  startPlaytest(t.db, OWNER, t.deck, { mode: "practice", replace: true });
+  return (t.db.prepare("SELECT payload_json FROM playtest_unreadable ORDER BY rowid").all() as { payload_json: string }[])
+    .slice(before).map((r) => r.payload_json);
+}
 
-test("a session saved before engine-shaped fields parses with defaults and canonical counters", () => {
+test("stored counter names merge into canonical kinds", () => {
   const t = table();
   const id = t.view.session.frame.zones.hand[0];
-  t.act({ type: "draw", count: 1 });
-  t.act({ type: "undo" }); // a populated future
-  storeFramed(t, (stored) => {
-    // The first format-1 sessions had no player state or engine-shaped fields,
-    // and stored counters under whatever name was typed.
-    for (const f of [stored.frame, ...stored.past, ...stored.future]) {
-      delete f.player;
-      for (const o of Object.values(f.objects) as Record<string, unknown>[])
-        for (const key of ["owner", "controller", "face_down", "summoning_sick"]) delete o[key];
-    }
-    stored.frame.objects[id].counters = { "+1/+1": 2, "−1/−1": 1, Charge: 3, Doom: 1, constructor: 2 };
-  });
-  const read = framed(t);
-  assert.deepEqual(read.frame.player, { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} });
-  // Every frame gets the defaults.
-  for (const f of [read.frame, ...read.past, ...read.future]) assert.deepEqual(f.player.counters, {});
-  const obj = read.frame.objects[id];
-  assert.deepEqual([obj.owner, obj.controller, obj.face_down, obj.summoning_sick], [0, 0, false, false]);
-  assert.deepEqual({ ...obj.counters }, { p1p1: 2, m1m1: 1, charge: 3, Doom: 1, constructor: 2 });
-  assert.ok(read.cards["id-atraxa"].image_normal !== undefined, "card images survive parsing");
-  // The migrated session keeps working, and undo frames stay independent.
-  t.act({ type: "player-counter", name: "energy", delta: 1 });
-  t.act({ type: "undo" });
-  t.act({ type: "redo" });
-  assert.deepEqual(t.view.session.frame.player.counters, { energy: 1 });
-  assert.deepEqual(framedSession(t.view.session).past.at(-1)!.player.counters, {});
+  store(t, (stored) => { stored.frame.objects[id].counters = { "+1/+1": 2, "−1/−1": 1, Charge: 3, Doom: 1, constructor: 2 }; });
+  assert.deepEqual({ ...framed(t).frame.objects[id].counters }, { p1p1: 2, m1m1: 1, charge: 3, Doom: 1, constructor: 2 });
 });
 
-test("merged counter names that would overflow keep the older table's exact bytes instead of converting it", () => {
+test("a stored table missing any field, in its current frame or one its history restores, is unreadable and kept on replace", () => {
+  // Every field a stored table must hold, by where it sits.
+  const fields: [string, (stored: any) => object][] = [
+    ...["owner", "controller", "face_down", "summoning_sick", "attacking", "control"].map((k) =>
+      [k, (f: any) => Object.values(f.objects)[0] as object] as [string, (stored: any) => object]),
+    ...["step", "player", "opponents", "day_night", "revealed", "stats", "active", "phase", "fired"].map((k) =>
+      [k, (f: any) => f] as [string, (stored: any) => object]),
+    ...["top_revealed", "commander_damage"].map((k) => [k, (f: any) => f.player] as [string, (stored: any) => object]),
+    ...["counters", "monarch", "initiative", "commander_damage", "defeated_turn", "deck", "opening", "top_revealed"].map((k) =>
+      [k, (f: any) => f.opponents[0]] as [string, (stored: any) => object]),
+  ];
+  for (const [key, at] of fields) {
+    for (const where of ["frame", "past"] as const) {
+      const t = table([], 1);
+      t.act({ type: "draw", count: 1 });
+      storeFramed(t, (stored) => { delete (at(where === "frame" ? stored.frame : stored.past.at(-1)) as Record<string, unknown>)[key]; });
+      const bytes = row(t);
+      if (where === "frame") unreadable(() => getPlaytest(t.db, OWNER, t.deck));
+      else {
+        // Reads answer without restoring the history; undo is refused.
+        assert.ok(getPlaytest(t.db, OWNER, t.deck));
+        unreadable(() => t.act({ type: "undo" }));
+      }
+      assert.deepEqual(replaceKept(t), [bytes], `${key} missing from the ${where} is kept on replace`);
+    }
+  }
   const t = table();
-  t.act({ type: "draw", count: 1 });
-  t.act({ type: "undo" });
-  const raw = storeFramed(t, (stored) => {
-    const f = stored.future[0], id = f.zones.hand[0];
-    f.objects[id].counters = { Charge: 1000000, charge: 1 };
-  });
-  assert.equal(getPlaytest(t.db, OWNER, t.deck), null);
-  assert.deepEqual(t.db.prepare("SELECT deck_id, user_id, payload_json FROM playtest_unreadable").all().map((r) => ({ ...r })),
-    [{ deck_id: t.deck, user_id: OWNER.user_id, payload_json: raw }]);
+  store(t, (stored) => { delete stored.log; });
+  const bytes = row(t);
+  unreadable(() => getPlaytest(t.db, OWNER, t.deck));
+  assert.deepEqual(replaceKept(t), [bytes]);
 });
 
 test("prototype names are ordinary counters; __proto__ is refused", () => {
@@ -209,39 +218,6 @@ const shown = (t: ReturnType<typeof table>) => {
   const s = t.view.session;
   return s.log.filter((e) => e.step <= s.frame.step && e.kind !== "keep");
 };
-
-test("a session saved before the log, day/night and top-revealed parses, undoes and redoes", () => {
-  const t = table();
-  t.act({ type: "draw", count: 1 });
-  t.act({ type: "draw", count: 1 });
-  t.act({ type: "undo" }); // a populated past and future
-  storeFramed(t, (stored) => {
-    delete stored.log;
-    for (const f of [stored.frame, ...stored.past, ...stored.future]) {
-      delete f.step;
-      delete f.day_night;
-      delete f.player.top_revealed;
-    }
-  });
-  const read = framed(t);
-  const frames = [read.frame, ...read.past, ...read.future];
-  assert.ok(read.past.length > 0 && read.future.length === 1);
-  assert.deepEqual(read.log, []);
-  for (const f of frames) assert.deepEqual([f.step, f.day_night, f.player.top_revealed], [0, "neither", false]);
-  // Redo and undo still swap the stored frames, and the log starts with the next action.
-  const hand = read.frame.zones.hand.length;
-  t.act({ type: "redo" });
-  assert.equal(ids(t).hand.length, hand + 1);
-  t.act({ type: "undo" });
-  t.act({ type: "mill", count: 2 });
-  assert.equal(t.view.session.frame.step, 1);
-  assert.deepEqual(shown(t).map((e) => [e.kind, e.count]), [["mill", 2]]);
-  t.act({ type: "undo" });
-  assert.deepEqual(shown(t), []);
-  assert.equal(t.view.session.log.length, 1, "the undone entry waits for redo");
-  t.act({ type: "redo" });
-  assert.equal(shown(t).length, 1);
-});
 
 test("a session with a log, past and future round-trips unchanged", () => {
   const t = table();
@@ -497,7 +473,7 @@ test("a token copy of a face-down permanent is a nameless face-up 2/2", () => {
   assert.equal(reload(t).cards[card.oracle_id].name, "", "the session keeps the copy's card");
 });
 
-test("game totals live in the frames: undo, redo, log trimming and older sessions", () => {
+test("game totals live in the frames: undo, redo, log trimming, and a stored count start", () => {
   const t = table();
   t.act({ type: "draw", count: 2 });
   t.act({ type: "move", ids: [find(t, "hand", "id-forest")], zone: "battlefield", intent: "land" });
@@ -515,13 +491,14 @@ test("game totals live in the frames: undo, redo, log trimming and older session
   assert.equal(t.view.session.log.length, 10000);
   assert.ok(!t.view.session.log.some((e) => e.kind === "draw"));
   assert.deepEqual(t.view.session.frame.stats, { drawn: 2, lands: 1, spells: 0, since_turn: null });
-  // A session saved before the totals counts from the turn it was read.
+  // A table whose totals began counting late (schema step 21 saved some)
+  // keeps the turn they began, in every frame.
   t.act({ type: "next-turn" });
-  t.act({ type: "next-turn" });
-  storeFramed(t, (stored) => { for (const f of [stored.frame, ...stored.past]) delete f.stats; });
+  storeFramed(t, (stored) => { for (const f of [stored.frame, ...stored.past]) f.stats.since_turn = 2; });
   const read = reload(t);
-  assert.deepEqual(read.frame.stats, { drawn: 0, lands: 0, spells: 0, since_turn: 3 });
-  assert.equal(read.past.at(-1)!.stats.since_turn, 2);
+  assert.equal(read.frame.stats.since_turn, 2);
+  t.act({ type: "undo" });
+  assert.equal(t.view.session.frame.stats.since_turn, 2);
 });
 
 test("log entries state what actually happened", () => {
@@ -572,14 +549,24 @@ test("the service enforces what each intent means, whatever the client sends", (
   assert.equal(spells(), before + 2);
 });
 
-test("a face-down permanent saved in another lane reloads in the creature row", () => {
+test("a face-down permanent sits with the creatures; a stored one in another lane is unreadable, in any frame", () => {
+  for (const where of ["frame", "past"] as const) {
+    const t = table();
+    const land = find(t, "hand", "id-forest");
+    t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
+    t.act({ type: "face-down", ids: [land], face_down: true });
+    t.act({ type: "tap", ids: [land], tapped: true });
+    storeFramed(t, (stored) => { (where === "frame" ? stored.frame : stored.past.at(-1)).objects[land].row = "lands"; });
+    const bytes = row(t);
+    if (where === "frame") unreadable(() => getPlaytest(t.db, OWNER, t.deck));
+    else unreadable(() => t.act({ type: "undo" }));
+    assert.deepEqual(replaceKept(t), [bytes]);
+  }
   const t = table();
   const land = find(t, "hand", "id-forest");
   t.act({ type: "move", ids: [land], zone: "battlefield", intent: "land" });
   t.act({ type: "face-down", ids: [land], face_down: true });
-  // An older build left it in the land lane.
-  store(t, (stored) => { stored.frame.objects[land].row = "lands"; });
-  assert.equal(reload(t).frame.objects[land].row, "creatures");
+  assert.equal(t.view.session.frame.objects[land].row, "creatures");
   // Moving it to another lane keeps it with the creatures while face down.
   t.act({ type: "move", ids: [land], zone: "battlefield", row: "lands" });
   assert.equal(t.view.session.frame.objects[land].row, "creatures");
@@ -652,7 +639,7 @@ const commander = (t: ReturnType<typeof table>) => {
 };
 const seat = (t: ReturnType<typeof table>, n: number) => t.view.session.frame.opponents[n - 1];
 
-test("a new player goldfishes alone; a new game keeps the opponents last chosen; older sessions have none", () => {
+test("a new player goldfishes alone; a new game keeps the opponents last chosen", () => {
   const t = table();
   assert.deepEqual(t.view.session.frame.opponents, []);
   assert.ok(!shown(t).some((e) => e.kind === "opponents"));
@@ -670,22 +657,6 @@ test("a new player goldfishes alone; a new game keeps the opponents last chosen;
   add(t.db, other, "id-forest", { quantity: 20 });
   assert.equal(startPlaytest(t.db, OWNER, other, { mode: "practice" }).session.frame.opponents.length, 3);
   assert.throws(() => changePlaytest(t.db, OWNER, t.deck, { session_id: again.session.id, expected_version: again.session.version, action: { type: "opponents", count: 6 } }));
-});
-
-test("a session saved before dummy opponents has none, in every frame", () => {
-  const t = table([], 3);
-  t.act({ type: "draw", count: 1 });
-  t.act({ type: "undo" });
-  storeFramed(t, (stored) => {
-    for (const f of [stored.frame, ...stored.past, ...stored.future]) {
-      delete f.opponents;
-      for (const o of Object.values(f.objects) as Record<string, unknown>[]) { delete o.attacking; delete o.control; }
-    }
-  });
-  const read = reload(t);
-  assert.deepEqual(read.frame.opponents, []);
-  assert.deepEqual([Object.values(read.frame.objects)[0].attacking, Object.values(read.frame.objects)[0].control], [null, []]);
-  for (const f of [read.frame, ...read.past, ...read.future]) assert.deepEqual(f.opponents, []);
 });
 
 test("an attack mark is the player's: any permanent on the battlefield, at a player in the game other than its controller", () => {
@@ -1111,21 +1082,21 @@ test("at the largest safe version the combat preview shows the same refusal as c
     (e: Error) => !!preview && "refused" in preview && e.message === preview.refused);
 });
 
-test("a session saved before control history keeps who controls each permanent, in every frame", () => {
-  const t = table(["id-squadron-hawk"], 3);
-  const [hawk] = field(t, "id-squadron-hawk");
-  t.act({ type: "control", ids: [hawk], seat: 2 });
-  t.act({ type: "tap", ids: [hawk], tapped: true });
-  t.act({ type: "undo" });
-  storeFramed(t, (stored) => {
-    for (const f of [stored.frame, ...stored.past, ...stored.future])
-      for (const o of Object.values(f.objects) as Record<string, unknown>[]) delete o.control;
-  });
-  const read = reload(t);
-  assert.deepEqual([read.frame.objects[hawk].control, read.future[0].objects[hawk].control, read.past.at(-1)!.objects[hawk].control], [[2], [2], []]);
-  // Seat 2 marked out returns it to you, as it would have before the save.
-  t.act({ type: "out", seat: 2 });
-  assert.deepEqual([t.view.session.frame.objects[hawk].controller, t.view.session.frame.objects[hawk].control], [0, []]);
+test("a stored permanent controlled by another seat with no control history is unreadable, in any frame", () => {
+  for (const where of ["frame", "past", "future"] as const) {
+    const t = table(["id-squadron-hawk"], 3);
+    const [hawk] = field(t, "id-squadron-hawk");
+    t.act({ type: "control", ids: [hawk], seat: 2 });
+    t.act({ type: "tap", ids: [hawk], tapped: true });
+    t.act({ type: "tap", ids: [hawk], tapped: false });
+    t.act({ type: "undo" });
+    // Without the history, seat 2 leaving could not give it back.
+    storeFramed(t, (stored) => { (where === "frame" ? stored.frame : stored[where].at(-1)).objects[hawk].control = []; });
+    const bytes = row(t);
+    if (where === "frame") unreadable(() => getPlaytest(t.db, OWNER, t.deck));
+    else unreadable(() => t.act({ type: where === "past" ? "undo" : "redo" }));
+    assert.deepEqual(replaceKept(t), [bytes]);
+  }
 });
 
 test("the opponent count a new game seats is the one last chosen, whichever session saved last", () => {
@@ -1338,24 +1309,14 @@ test("proliferate reaches each chosen opponent's player counters, by seat", () =
   assert.throws(() => t.act({ type: "proliferate", ids: [], player: false, seats: [2] }), /left the game/);
 });
 
-test("a session saved before seat decks loads with board-only seats; a board-only seat owning a card is refused", () => {
+test("a stored board-only seat owning a card is refused", () => {
   const t = table([], 1);
-  t.act({ type: "draw", count: 1 });
-  storeFramed(t, (stored) => {
-    for (const f of [stored.frame, ...stored.past]) {
-      delete f.active;
-      for (const o of f.opponents) for (const key of ["deck", "opening", "top_revealed"]) delete o[key];
-    }
-  });
-  const read = getPlaytest(t.db, OWNER, t.deck)!.session;
-  assert.equal(read.frame.active, 0);
-  assert.deepEqual([read.frame.opponents[0]!.deck, read.frame.opponents[0]!.opening, read.frame.opponents[0]!.top_revealed], [null, null, false]);
   t.act({ type: "seat-deck", seat: 1, deck_id: t.deck });
   store(t, (stored) => { stored.frame.opponents[0].deck = null; });
   assert.throws(() => getPlaytest(t.db, OWNER, t.deck), /start a new session/);
 });
 
-test("the turn's step is saved with each frame: steps draw and untap on request, next turn lands on untap, older sessions sit in main", () => {
+test("the turn's step is saved with each frame: steps draw and untap on request, next turn lands on untap", () => {
   const t = table([], 1);
   const f = () => t.view.session.frame;
   assert.equal(f().phase, "main");
@@ -1385,16 +1346,9 @@ test("the turn's step is saved with each frame: steps draw and untap on request,
   assert.deepEqual([f().phase, f().objects[land].tapped], ["untap", false]);
   t.act({ type: "next-turn" });
   assert.equal(f().phase, "untap");
-  // A session saved before the step tracker reads every frame as main.
-  storeFramed(t, (stored) => { for (const fr of [stored.frame, ...stored.past]) delete fr.phase; });
-  const read = framed(t);
-  assert.ok([read.frame, ...read.past].every((fr) => fr.phase === "main"));
-  t.act({ type: "phase", phase: "combat" });
-  t.act({ type: "undo" });
-  assert.equal(f().phase, "main");
 });
 
-test("step automation runs at most once a turn: stepping back and forward again neither draws nor untaps twice, undo restores it, older frames have run none", () => {
+test("step automation runs at most once a turn: stepping back and forward again neither draws nor untaps twice, undo restores it", () => {
   const t = table([], 1);
   const f = () => t.view.session.frame;
   const land = f().zones.hand.find((id) => f().objects[id].oracle_id === "id-forest")!;
@@ -1419,10 +1373,6 @@ test("step automation runs at most once a turn: stepping back and forward again 
   // The next turn starts a fresh record.
   t.act({ type: "next-turn", untap: false });
   assert.deepEqual(f().fired, { untap: false, draw: false });
-  // A frame saved before the record has run nothing.
-  storeFramed(t, (stored) => { for (const fr of [stored.frame, ...stored.past]) delete fr.fired; });
-  assert.ok([framed(t).frame, ...framed(t).past]
-    .every((fr) => !fr.fired.untap && !fr.fired.draw));
 });
 
 test("an active seat that leaves keeps its turn without acting: the step moves, nothing draws or untaps, and next turn passes on", () => {

@@ -1,7 +1,7 @@
 // Browser-side helpers for the checks: deterministic contexts, settling,
 // real-input scrolling, screenshots and accessibility.
 
-import { CHECKS_ROOT } from "./paths.mjs";
+import { CACHE, privateName, publish } from "./paths.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,11 +9,27 @@ import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const AXE_SOURCE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
-const IMAGE_CACHE = join(CHECKS_ROOT, "cache", "images");
+const IMAGE_CACHE = join(CACHE, "images");
 /** The only external origins a check may load: card images and mana symbol SVGs (web/src/mtg/manaSymbols.ts). */
 const IMAGE_HOSTS = ["https://cards.scryfall.io/", "https://svgs.scryfall.io/"];
 const PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
 const EMPTY_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>');
+
+/**
+ * Closes a check's browser, on its failing path too (call it from `finally`).
+ * Every page and context route is removed first with Playwright's
+ * `unrouteAll({ behavior: "ignoreErrors" })`, so a route handler still
+ * running (a `route.fetch` the closing browser disposes) cannot fail the
+ * check; an assertion that already failed is still what the check reports.
+ */
+export async function closeBrowser(browser) {
+  if (!browser) return;
+  for (const context of browser.contexts()) {
+    for (const page of context.pages()) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+    await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+  }
+  await browser.close();
+}
 
 /** Read `--name VALUE` from argv. */
 export function opt(name, fallback) {
@@ -177,7 +193,9 @@ export async function newContext(browser, { origin, vp, user, frozenNow, notes }
         notes.imageFailures.add(url);
         return route.fulfill({ status: 404, body: "" });
       }
-      writeFileSync(file, body);
+      const partial = privateName(file);
+      writeFileSync(partial, body);
+      publish(partial, file);
     }
     const contentType = url.includes(".svg") ? "image/svg+xml" : url.includes(".png") ? "image/png" : "image/jpeg";
     return route.fulfill({ status: 200, contentType, body: readFileSync(file) });

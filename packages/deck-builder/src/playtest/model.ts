@@ -821,7 +821,7 @@ export function applyAction(
     if (!step) throw new ServiceError(`Nothing to ${action.type}`);
     let next: Frame;
     try {
-      // Read as a current frame is, with defaults for fields added since.
+      // Read as a current frame is.
       next = frameSchema.parse(restoreFrame(session.frame, step)) as Frame;
     } catch {
       throw new ServiceError(UNREADABLE, 422);
@@ -1526,19 +1526,17 @@ const faceSchema = z.object({
   toughness: z.string().nullable().optional(),
   loyalty: z.string().nullable().optional(),
 });
-// Fields added after the first saved sessions take defaults, so those
-// sessions still parse as format 1 (docs/play-table.md).
 const objectSchema = z.object({
   id: z.string(),
   oracle_id: z.string(),
   token: z.boolean(),
   role: z.enum(["card", "commander", "companion"]),
-  owner: z.number().int().min(0).default(0),
-  controller: z.number().int().min(0).default(0),
+  owner: z.number().int().min(0),
+  controller: z.number().int().min(0),
   tapped: z.boolean(),
   face: z.number().int().min(0),
-  face_down: z.boolean().default(false),
-  summoning_sick: z.boolean().default(false),
+  face_down: z.boolean(),
+  summoning_sick: z.boolean(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -1561,25 +1559,16 @@ const objectSchema = z.object({
   toughness: z.string().nullable(),
   attached_to: z.string().nullable(),
   cast_count: z.number().int().min(0),
-  attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable().default(null),
-  control: z.array(z.number().int().min(0).max(MAX_OPPONENTS)).max(MAX_OPPONENTS + 1).default(() => []),
-  // A face-down permanent sits with the creatures (CR 708.2a), whatever lane
-  // an older session saved it in. A session saved before control history
-  // keeps its known control effect: a controller other than the owner is
-  // the one seat that was given control.
-}).transform((obj) => {
-  const row = obj.face_down && obj.row !== "creatures" ? ("creatures" as const) : obj.row;
-  const control = obj.control.length === 0 && obj.controller !== obj.owner ? [obj.controller] : obj.control;
-  return row === obj.row && control === obj.control ? obj : { ...obj, row, control };
+  attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable(),
+  control: z.array(z.number().int().min(0).max(MAX_OPPONENTS)).max(MAX_OPPONENTS + 1),
 });
 const openingObject = z.object({
   stage: z.enum(["choosing", "playing"]),
   mulligans: z.number().int().min(0),
   bottom: z.array(z.string()).max(7),
 });
-const frameObject = z.object({
-  // Frames saved before the log are step 0: the log starts after them.
-  step: z.number().int().min(0).default(0),
+export const frameSchema = z.object({
+  step: z.number().int().min(0),
   objects: z.record(z.string(), objectSchema),
   zones: z.object({
     library: z.array(z.string()),
@@ -1597,28 +1586,23 @@ const frameObject = z.object({
       counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
       monarch: z.boolean(),
       initiative: z.boolean(),
-      top_revealed: z.boolean().default(false),
-      commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)).default(() => ({})),
-    })
-    // A factory: each frame gets its own player and counter map.
-    .default(() => ({ counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} })),
-  // Sessions saved before dummy opponents have none.
+      top_revealed: z.boolean(),
+      commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),
+    }),
   opponents: z.array(z.object({
     name: z.string().min(1).max(60),
     life: integer,
-    counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer).default(() => ({})),
-    monarch: z.boolean().default(false),
-    initiative: z.boolean().default(false),
-    commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)).default(() => ({})),
-    defeated_turn: z.number().int().min(0).nullable().default(null),
-    // Seats saved before decks are board-only.
-    deck: z.object({ id: z.number().int().min(1), name: z.string().max(200) }).nullable().default(null),
-    opening: openingObject.nullable().default(null),
-    top_revealed: z.boolean().default(false),
-  })).max(MAX_OPPONENTS).default(() => []),
-  day_night: z.enum(DAY_NIGHT).default("neither"),
-  revealed: z.string().nullable().default(null),
-  // Sessions saved before the totals get them through frameSchema below.
+    counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
+    monarch: z.boolean(),
+    initiative: z.boolean(),
+    commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),
+    defeated_turn: z.number().int().min(0).nullable(),
+    deck: z.object({ id: z.number().int().min(1), name: z.string().max(200) }).nullable(),
+    opening: openingObject.nullable(),
+    top_revealed: z.boolean(),
+  })).max(MAX_OPPONENTS),
+  day_night: z.enum(DAY_NIGHT),
+  revealed: z.string().nullable(),
   stats: z.object({
     drawn: z.number().int().min(0),
     lands: z.number().int().min(0),
@@ -1626,22 +1610,12 @@ const frameObject = z.object({
     since_turn: z.number().int().min(0).nullable(),
   }),
   turn: z.number().int().min(0),
-  active: z.number().int().min(0).max(MAX_OPPONENTS).default(0),
-  // Sessions saved before the step tracker are mid-turn.
-  phase: z.enum(PHASES).default("main"),
-  // Frames saved before it have run no step automation.
-  fired: z.object({ untap: z.boolean(), draw: z.boolean() }).default(() => ({ untap: false, draw: false })),
+  active: z.number().int().min(0).max(MAX_OPPONENTS),
+  phase: z.enum(PHASES),
+  fired: z.object({ untap: z.boolean(), draw: z.boolean() }),
   opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
   game: z.object({ step: z.number().int().min(0), deck_revision: z.number().int().min(0) }).optional(),
 });
-// A frame saved before the game totals starts them at zero, counting from
-// its turn; one saved during the opening hand has missed nothing.
-export const frameSchema = z.preprocess((raw) => {
-  if (!raw || typeof raw !== "object" || "stats" in raw) return raw;
-  const turn = (raw as { turn?: unknown }).turn;
-  const since = typeof turn === "number" && turn > 0 ? turn : null;
-  return { ...raw, stats: { drawn: 0, lands: 0, spells: 0, since_turn: since } };
-}, frameObject);
 const logSchema = z.object({
   step: z.number().int().min(1),
   turn: z.number().int().min(0),
@@ -1686,7 +1660,6 @@ export const sessionSchema = z.object({
   frame: frameSchema,
   past: z.array(historyStepSchema).max(100),
   future: z.array(historyStepSchema).max(100),
-  // A factory: sessions saved before the log get their own empty log.
-  log: z.array(logSchema).max(LOG_LIMIT).default(() => []),
+  log: z.array(logSchema).max(LOG_LIMIT),
   ui: uiSchema.required(),
 });

@@ -11,7 +11,7 @@
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the committed cast on a self-entry |
+//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the triggering cast or completing spell |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | current-state reader for the caster | the existence of a commander they control |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
@@ -127,36 +127,14 @@ pub fn check_cond(site: CondSite<'_>, cond: &Cond) -> Result<(), KirError> {
 /// CR 603.2: a printed "while" is part of the trigger event. The ability
 /// triggers only if the condition holds as the event occurs; unlike an
 /// intervening "if" (CR 603.4) it is never checked again as the ability
-/// resolves. The rules core reads it once, as it checks the event
-/// (CR 603.10: the game state immediately after the event).
-///
-/// A source attack or block (CR 508.3a, 509.3a), or a paid tap for mana
-/// (CR 106.12a), can read the controller's permanent count or a designation
-/// at matching. The declaration or activation has paid its costs by then.
+/// resolves. The rules core reads it once, as it checks the event, with the
+/// reader and the state of an intervening "if"'s first read (CR 603.10: the
+/// game state immediately after the event). So a gate admits exactly what
+/// that first read admits on the same event, on any event that is read after
+/// it ([`EventPattern::supports_trigger_gate`]).
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
     require(pattern.supports_trigger_gate(), "trigger gate event")?;
-    check_cond(CondSite::Trigger { pattern }, cond)?;
-    fn controlled(set: &SetExpr) -> bool {
-        matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
-        if filter.0.iter().any(|atom| {
-            matches!(atom, Atom::ControlledBy { player } if player.is_you())
-        }))
-    }
-    fn at_match(cond: &Cond) -> bool {
-        match cond {
-            Cond::Not { condition } => at_match(condition),
-            Cond::Exists { set } => controlled(set),
-            Cond::Compare {
-                left: Amount::Count { set },
-                right: Amount::Fixed { .. },
-                ..
-            } => controlled(set),
-            // CR 725.3: designations are read at the committed event.
-            Cond::Designated { .. } => true,
-            _ => false,
-        }
-    }
-    require(at_match(cond), "trigger gate predicate")
+    check_cond(CondSite::Trigger { pattern }, cond)
 }
 
 fn unread(what: &str) -> KirError {
@@ -336,6 +314,27 @@ impl Checker<'_> {
     /// Whether the amount can read as absent, or why the site can't read it.
     fn amount(&self, amount: &Amount) -> Result<bool, KirError> {
         if let Amount::Fixed { .. } = amount {
+            return Ok(false);
+        }
+        if let Amount::Distinct {
+            set,
+            characteristic: DistinctCharacteristic::Power,
+        } = amount
+        {
+            require(
+                matches!(self.site, CondSite::Trigger { .. }),
+                "distinct_power_site",
+            )?;
+            let SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } = set
+            else {
+                return Err(unread("distinct_power_set"));
+            };
+            // CR 208.3, 613.4: each member must have fully derived power.
+            require(filter.only_creatures(), "distinct_power_of_noncreatures")?;
+            self.board(filter)?;
             return Ok(false);
         }
         match self.site {
@@ -589,25 +588,39 @@ impl Checker<'_> {
             | CondSite::Resolution { .. }
             | CondSite::Duration { .. }
             | CondSite::SpellAnnouncement => Err(unread("history")),
-            CondSite::Trigger { .. } | CondSite::Activation { .. } => {
+            CondSite::Trigger { .. } => self.turn_history(query, super::HistoryReader::Trigger),
+            CondSite::Activation { .. } => {
                 require(
-                    matches!(
-                        query.window,
-                        HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
-                    ) && !matches!(
-                        query.player,
-                        HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
-                    ) && !(matches!(self.site, CondSite::Activation { .. })
-                        && matches!(query.aggregate, HistoryAggregate::DistinctDefenders {})),
+                    !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}),
                     "history",
                 )?;
-                query.check()
+                self.turn_history(query, super::HistoryReader::Activation)
             }
         }
     }
 
-    /// CR 400.7d, 601.2, 603.4: a cast trigger reads its event's cast;
-    /// a self-entry reads the cast that became its source, when present.
+    /// CR 500: a turn-relative window over the controller's seats.
+    fn turn_history(
+        &self,
+        query: &HistoryQuery,
+        reader: super::HistoryReader,
+    ) -> Result<(), KirError> {
+        require(
+            matches!(
+                query.window,
+                HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
+            ) && !matches!(
+                query.player,
+                HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
+            ),
+            "history",
+        )?;
+        query.check_at(reader)
+    }
+
+    /// CR 400.7d, 601.2, 603.4, 707.10: a cast trigger reads its event's
+    /// cast. Self-entry reads the completing spell for a positive paid
+    /// cost test and the cast for origin or mana.
     fn committed_cast(
         &self,
         query: &HistoryQuery,
@@ -617,23 +630,23 @@ impl Checker<'_> {
         let CondSite::Trigger { pattern } = self.site else {
             return Err(unread("committed_cast"));
         };
+        let paid = !negated
+            && query
+                .paid_identity()
+                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || *query == HistoryQuery::paid_cost(crate::EVOKE_COST)
+                || paid
                 || query.entry_mana_test(Cmp::AtLeast, value));
-        let event_paid = matches!(pattern, EventPattern::Cast { .. })
-            && !pattern.casts_source()
-            && !negated
-            && query
-                .paid_identity()
-                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
+        let event_paid =
+            matches!(pattern, EventPattern::Cast { .. }) && !pattern.casts_source() && paid;
         require(
             *value == Quantity::from(1) && (own_entry || event_paid),
             "committed_cast",
         )?;
-        query.check()
+        query.check_at(super::HistoryReader::Trigger)
     }
 }
 

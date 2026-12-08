@@ -10,8 +10,9 @@ export interface GameBrowserHost {
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
   api: {
-    gameAdmission(deckId: number, revision: number): Promise<{ admission: GameAdmission }>;
-    launchGame(deckId: number, revision: number, requestId: string): Promise<GameLaunchResult>;
+    /** `server` names one of the owner's servers; omitted, the site's own host. */
+    gameAdmission(deckId: number, revision: number, server?: string): Promise<{ admission: GameAdmission }>;
+    launchGame(deckId: number, revision: number, requestId: string, server?: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<{ bootstrap_file: string }>;

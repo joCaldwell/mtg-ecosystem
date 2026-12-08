@@ -127,7 +127,7 @@ fn paid_permanent_completion<'txn>(
         return Ok(None);
     }
     Ok(txn
-        .copiable_definition(spell.source_id()?)?
+        .stack_definition(spell)?
         .alternative_cost
         .as_ref()
         .filter(|cost| {

@@ -7,13 +7,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { CHECKS_ROOT } from "./lib/paths.mjs";
-import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage } from "./lib/browser.mjs";
+import { seedPaths } from "./lib/paths.mjs";
+import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8855");
 const out = opt("out");
 if (out) mkdirSync(out, { recursive: true });
-const fixture = JSON.parse(readFileSync(join(CHECKS_ROOT, "long-note-fixture-v1", "coverage.json"), "utf8"));
+const fixture = JSON.parse(readFileSync(seedPaths().coverage, "utf8"));
 const deckId = fixture.deck;
 const api = async (path, method = "GET", body) => {
   const res = await fetch(origin + path, {
@@ -167,5 +167,5 @@ try {
   assert.deepEqual((await api(`/api/decks/${deckId}`)).state, before, "long & filtered maybe checks are read-only");
   console.log("PASS: long and filtered Maybe list (compact rows, full note/links, search filter, selection preservation, axe).");
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

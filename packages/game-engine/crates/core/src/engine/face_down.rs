@@ -17,6 +17,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     graveyard_costs: vec![],
     alternative_cost: None,
     alternative_spell: None,
+    opening_hand_action: None,
     face_down: None,
     // CR 708.2a: no text, so no delve, convoke or improvise.
     delve: false,

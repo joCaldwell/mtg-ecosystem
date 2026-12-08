@@ -5,6 +5,10 @@ use mtg_core::HistoryFact;
 const NEST: &str = record!("1f21cf59-6390-44b4-ab2e-ef290dfd8c85");
 const HAPATRA: &str = record!("a8ddea1c-8d80-49c1-a5b4-630d5e51d66e");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
+const FLOURISHING_DEFENSES: &str = record!("f1b26eb1-6337-42d6-a475-53ad6427f00f");
+
+#[path = "per_counter_triggers.rs"]
+mod per_counter;
 
 fn zenith_game(watcher: &str, card: &str, watcher_seat: u8) -> Game {
     let prepared = board(&[
@@ -80,7 +84,7 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
                     matches!(&row.witness, TriggerEventWitness::CounterChanged { change, .. }
                 if matches!(change.holder, CounterHolder::Permanent { object, .. }
                     if object == Driver::object(&g, holder))
-                    && change.placed_by == Some(PlayerId(0)))
+                    && change.placed_by == [PlayerId(0)])
                         && json["state"]["pending_triggers"][i]["binding"]["amounts"]["occurrence"]
                             == serde_json::to_value(Quantity::from(amount)).unwrap()
                 })
@@ -110,7 +114,7 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
                 triggers[0]["witness"]["change"]["holder"] =
                     triggers[1]["witness"]["change"]["holder"].clone();
             }
-            "placer" => triggers[0]["witness"]["change"]["placed_by"] = 1.into(),
+            "placer" => triggers[0]["witness"]["change"]["placed_by"] = serde_json::json!([1]),
             "missing_receipt" => {
                 json["state"]["history"]["records"]
                     .as_array_mut()
@@ -208,6 +212,7 @@ fn general_watcher(counter: CounterKind, extras: &[&str], step: TurnStep) -> Boa
         object: Pred::default(),
         counter,
         placer: Some(PlayerExpr::you(Context::Triggered)),
+        per_counter: false,
     });
     watch.triggered.push(trigger);
     watch.source_labels = None;
@@ -230,7 +235,7 @@ fn saw_placement(
     assert!(
         g.state.rules.history.records.iter().any(|row| {
             matches!(&row.fact, HistoryFact::CountersPlaced { change, route, .. }
-            if change.counter == kind && change.placed_by == Some(player)
+            if change.counter == kind && change.placed_by == [player]
                 && serde_json::to_value(route).unwrap() == route_name
                 && matches!(change.holder, CounterHolder::Permanent { object: holder, .. }
                     if holder == object))
@@ -268,7 +273,9 @@ fn entry_and_positive_loyalty_cost_reach_the_general_matcher() {
     );
     settle(&mut g);
     assert_eq!(token_counts(&g), [3, 2]);
-    saw_placement(&g, jace, PlayerId(0), CounterKind::Loyalty, "loyalty_cost");
+    saw_placement(&g, jace, PlayerId(0), CounterKind::Loyalty, "cost");
+    // Entry and cost placements on a noncreature planeswalker.
+    assert!(!crate::placed_on_creature(&g, 0));
 }
 
 #[test]
@@ -336,6 +343,8 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                     assert_eq!(g.state.rules.stack.len(), 1);
                     assert_eq!(g.top().unwrap().source, Some(other));
                     saw_placement(&g, other, PlayerId(1), CounterKind::Lore, "main_phase_lore");
+                    // CR 714.3b: a lore counter on a noncreature Saga.
+                    assert!(!crate::placed_on_creature(&g, 1));
                     opponent_chapter = true;
                 }
                 // Seats 2 and 3 have no Saga: neither chapter goes on the
@@ -369,6 +378,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                             .any(|row| row.source == Some(Driver::object(&g, 0)))
                     );
                     saw_placement(&g, own, PlayerId(0), CounterKind::Lore, "main_phase_lore");
+                    assert!(!crate::placed_on_creature(&g, 0));
                     assert!(opponent_chapter);
                     assert_recoverable_pending(&g);
                     settle(&mut g);

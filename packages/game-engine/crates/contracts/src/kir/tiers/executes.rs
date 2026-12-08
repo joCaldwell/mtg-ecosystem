@@ -94,12 +94,46 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                     !c.identity.is_empty()
                         && !matches!(c.identity.as_str(), crate::EVOKE_COST | crate::DASH_COST)
                         && c.permanent_completion.is_none()
-                        && mana_ok(&c.mana)
-                        && (c.mana.generic > Quantity::zero() || !c.mana.colored.is_empty())
+                        && match c.terms.as_slice() {
+                            [CostTerm::Mana { cost }] => {
+                                mana_ok(cost)
+                                    && (cost.generic > Quantity::zero() || !cost.colored.is_empty())
+                            }
+                            [term] if term.chosen_counter_placement().is_some() => {
+                                !c.repeatable
+                                    && p.additional_costs.is_empty()
+                                    && p.optional_additional_costs.len() == 1
+                                    && ActivationCost(c.terms.clone())
+                                        .validate_terms(FunctioningZone::Battlefield, false)
+                            }
+                            _ => false,
+                        }
                         && !p.optional_additional_costs[..n]
                             .iter()
                             .any(|o| o.identity == c.identity)
                 }))
+}
+
+fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
+    match c {
+        kir::Cond::Compare { .. } => {
+            if let Some(identity) =
+                kir::HistoryQuery::compared(c).and_then(|(query, _, _)| query.paid_identity())
+            {
+                out.push(identity);
+            }
+        }
+        kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
+            paid_cost_reads(condition, out)
+        }
+        kir::Cond::All { conditions } => conditions.iter().for_each(|c| paid_cost_reads(c, out)),
+        kir::Cond::Exists { .. }
+        | kir::Cond::Among { .. }
+        | kir::Cond::Designated { .. }
+        | kir::Cond::Decision { .. }
+        | kir::Cond::Satisfies { .. }
+        | kir::Cond::Measured { .. } => {}
+    }
 }
 
 /// The optional-cost identities a node reads. The engine announces all
@@ -107,27 +141,6 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
 /// (CR 601.2c, 702.33d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
-    fn cond<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
-        match c {
-            kir::Cond::Compare { .. } => {
-                if let Some(identity) =
-                    kir::HistoryQuery::compared(c).and_then(|(query, _, _)| query.paid_identity())
-                {
-                    out.push(identity);
-                }
-            }
-            kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
-                cond(condition, out)
-            }
-            kir::Cond::All { conditions } => conditions.iter().for_each(|c| cond(c, out)),
-            kir::Cond::Exists { .. }
-            | kir::Cond::Among { .. }
-            | kir::Cond::Designated { .. }
-            | kir::Cond::Decision { .. }
-            | kir::Cond::Satisfies { .. }
-            | kir::Cond::Measured { .. } => {}
-        }
-    }
     match node {
         kir::Node::Do(_) => Ok(()),
         kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
@@ -137,7 +150,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
             otherwise,
         } => {
             let before = out.len();
-            cond(condition, out);
+            paid_cost_reads(condition, out);
             if out.len() != before
                 && (!kir::target_slots(then).is_empty()
                     || otherwise
@@ -171,7 +184,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
         // Later passes run only while `again` holds, so a paid-cost read in it
         // gates the body like an If condition does.
         kir::Node::Repeat { body, again, .. } => {
-            cond(again, out);
+            paid_cost_reads(again, out);
             cost_conditions(body, out)
         }
         kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
@@ -758,6 +771,7 @@ fn validate_target_bindings(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
                         | kir::Verb::Untap { what }
+                        | kir::Verb::PhaseOut { what }
                         | kir::Verb::Move { what, .. }
                     ) if *what == kir::SetExpr::target(slot))
                         && !matches!(node, kir::Node::Do(verb)
@@ -1288,10 +1302,26 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     {
         return cell("trigger", "target_announcement:once_each_turn");
     }
-    if let Some(condition) = a.condition.intervening_if()
-        && kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err()
-    {
-        return cell("trigger", format!("{key}:intervening_if"));
+    if let Some(condition) = a.condition.intervening_if() {
+        if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {
+            return cell("trigger", format!("{key}:intervening_if"));
+        }
+        // CR 607.2i, 702.33e, 702.74a: a self-entry condition reads
+        // a cost declared by its own face. A cast trigger can read a
+        // different spell's declaration.
+        if *pattern == kir::EventPattern::self_enters() {
+            let mut paid = Vec::new();
+            paid_cost_reads(condition, &mut paid);
+            if paid.iter().any(|id| {
+                !d.spell
+                    .iter()
+                    .flat_map(|spell| &spell.optional_additional_costs)
+                    .chain(&d.alternative_cost)
+                    .any(|cost| cost.identity == *id)
+            }) {
+                return cell("trigger", "undeclared_cost_condition");
+            }
+        }
     }
     let zone = pattern.functioning_zone().expect("checked event zone");
     let source_kind = match zone {
@@ -1344,6 +1374,11 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
 /// The keyword row (CR 702): evergreen keywords with no parameters.
 fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     use KeywordAbility as K;
+    // CR 702.80c, 702.90e: either keyword works in any zone, including on
+    // an instant or another noncreature object that can deal damage.
+    if matches!(k, K::Wither | K::Infect) {
+        return true;
+    }
     let kind = if d.characteristics.subtypes == ["Vehicle"] {
         CardKind::Creature
     } else {
@@ -1896,7 +1931,16 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || d.graveyard_costs
             .iter()
             .any(|term| term.chosen_object().is_some());
-    if chosen_graveyard_cost && d.spell_programs().any(|p| p.printed_sacrifice().is_some()) {
+    if chosen_graveyard_cost
+        && d.spell_programs().any(|p| {
+            p.printed_sacrifice().is_some()
+                || p.optional_additional_costs.iter().any(|cost| {
+                    cost.terms
+                        .iter()
+                        .any(|term| term.chosen_counter_placement().is_some())
+                })
+        })
+    {
         return cell("keyword", "graveyard-cast-payment");
     }
     if !d.graveyard_costs.is_empty() {
@@ -1982,6 +2026,8 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "alternative-program");
     }
+    let valid_alternative_mana =
+        |mana: &ManaCost| !mana.generic.is_negative() && !mana.colored.contains(&Color::C);
     match &d.alternative_cost {
         None if evoke_triggers.is_empty() => {}
         Some(cost)
@@ -1994,8 +2040,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 )
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && !cost.mana.generic.is_negative()
-                && !cost.mana.colored.contains(&Color::C)
+                && cost.mana_only().is_some_and(valid_alternative_mana)
                 && matches!(evoke_triggers.as_slice(), [t]
                     if **t == TriggeredAbility::evoke_sacrifice(cost.source_block)) => {}
         // CR 702.109a, 603.7d: dash alone admits a delayed trigger created by
@@ -2008,8 +2053,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && c.kind == CardKind::Creature
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && !cost.mana.generic.is_negative()
-                && !cost.mana.colored.contains(&Color::C)
+                && cost.mana_only().is_some_and(valid_alternative_mana)
                 && cost
                     .permanent_completion
                     .as_ref()
@@ -2035,7 +2079,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
                 && d.modal_spell.is_none()
-                && !cost.mana.generic.is_negative()
+                && cost
+                    .mana_only()
+                    .is_some_and(|mana| !mana.generic.is_negative())
                 && d.spell
                     .as_ref()
                     .zip(d.alternative_spell.as_ref())
@@ -2055,7 +2101,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && c.kind == CardKind::Creature
-                && !cost.mana.generic.is_negative()
+                && cost
+                    .mana_only()
+                    .is_some_and(|mana| !mana.generic.is_negative())
                 && d.transforms()
                 && d.back_face.as_ref().is_some_and(|back| {
                     (back.characteristics.kind == CardKind::Creature
@@ -2071,8 +2119,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && d.spell.is_some()
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && !cost.mana.generic.is_negative()
-                && !cost.mana.colored.contains(&Color::C) => {}
+                && cost.mana_only().is_some_and(valid_alternative_mana) => {}
         _ => return cell("keyword", "alternative-cost"),
     }
     // CR 702.30a: an echo trigger is exactly the keyword's own ability on a
@@ -2268,8 +2315,26 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         {
             return cell("modal", "conditional-count-shape");
         }
-        kir::check_cond(kir::CondSite::SpellAnnouncement, &range.condition)
-            .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
+        match &range.condition {
+            crate::ModalCountCondition::Board(condition) => {
+                kir::check_cond(kir::CondSite::SpellAnnouncement, condition)
+                    .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
+            }
+            crate::ModalCountCondition::SelectedOptionalCost { optional_cost }
+                if modal.min == 1
+                    && modal.max == 1
+                    && range.min == 2
+                    && range.max == 2
+                    && count == 2
+                    && matches!(base.optional_additional_costs.as_slice(), [declaration]
+                        if declaration.identity == *optional_cost
+                            && matches!(declaration.terms.as_slice(), [term]
+                                if term.chosen_counter_placement().is_some()))
+                    && spell_costs(base, Context::Spell) => {}
+            crate::ModalCountCondition::SelectedOptionalCost { .. } => {
+                return cell("modal", "conditional-count-cost");
+            }
+        }
     }
     let choices = modal.announced_choices();
     if !(2..=ModalSpell::MAX_MODES).contains(&count)
@@ -2286,7 +2351,13 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
         || !base.additional_costs.is_empty()
-        || !base.optional_additional_costs.is_empty()
+        || (!base.optional_additional_costs.is_empty()
+            && !modal.conditional_count.as_ref().is_some_and(|range| {
+                matches!(
+                    range.condition,
+                    crate::ModalCountCondition::SelectedOptionalCost { .. }
+                )
+            }))
     {
         return cell("modal", "announcement_shape");
     }

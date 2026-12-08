@@ -1,7 +1,7 @@
 //! CR 111.4, 111.10a–c,f,g, 601.2h, 614.6 and 707.2.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::{ChosenCostAction, PredefinedToken};
+use mtg_contracts::PredefinedToken;
 use mtg_core::HistoryFact;
 use std::collections::BTreeSet;
 
@@ -180,8 +180,7 @@ fn mana_template_omits_a_token_copy_and_a_phased_out_original() {
 
     // CR 702.26b: use the engine phasing fixture to check the same incarnation
     // while phased out and again at the controller's untap.
-    g.phase_out_permanents(phasing::PhaseSelection::Target(original.id))
-        .unwrap();
+    g.phase_out_permanents(&[original.id]).unwrap();
     assert!(g.current(original.id).unwrap().phased_out.is_some());
     assert_eq!(mana_template(&g, P0, original.id), None);
     assert_eq!(
@@ -333,7 +332,7 @@ fn finish_discard_cost(g: &mut Game, discard: ObjectId) {
     assert_eq!(
         choice.reason,
         Reason::ChosenObjectCost {
-            action: ChosenCostAction::Discard
+            action: CostChoiceAction::Discard
         },
     );
     assert_recoverable_pending(g);

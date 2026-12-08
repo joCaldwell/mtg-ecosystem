@@ -158,7 +158,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn printed_entry_choice(definition: &Definition) -> Option<EntryChoice> {
+    pub(super) fn printed_entry_choice(definition: &Definition) -> Option<EntryChoice> {
         printed_entry_choice(definition)
     }
 
@@ -204,8 +204,8 @@ impl RulesTxn {
     }
 
     /// CR 119.4 and 614.1c: the decision paying `entrant`'s entry life
-    /// cost, with the entrant as the slot's subject so the answer binds to
-    /// it. Paying is allowed even when the entrant enters tapped anyway:
+    /// cost, with the entrant, when it exists, as the slot's subject so the
+    /// answer binds to it. Paying is allowed even when the entrant enters tapped anyway:
     /// "If an effect puts this land onto the battlefield tapped, you may pay
     /// 2 life, but it still enters tapped." (Lorwyn Eclipsed release notes,
     /// https://magic.wizards.com/en/news/feature/lorwyn-eclipsed-release-notes)
@@ -213,19 +213,19 @@ impl RulesTxn {
     pub(in crate::engine) fn entry_payment_decision(
         &self,
         controller: PlayerId,
-        entrant: ObjectId,
+        entrant: Option<ObjectId>,
     ) -> Decision<Rules> {
         entry_payment_decision(self, controller, entrant)
     }
 
     /// CR 701.20a, 614.12: decline, or pick the one hand card to reveal as
-    /// `entrant` enters. The entrant is the slot's subject; only the
+    /// `entrant` enters. An existing entrant is the slot's subject; only the
     /// controller sees the offered hand cards, possibly none.
     #[inline]
     pub(in crate::engine) fn entry_reveal_decision(
         &self,
         controller: PlayerId,
-        entrant: ObjectId,
+        entrant: Option<ObjectId>,
         cards: &[ObjectId],
     ) -> Decision<Rules> {
         entry_reveal_decision(self, controller, entrant, cards)
@@ -576,6 +576,7 @@ fn entry_counters(
             creature,
             counter,
             shown: shown.map(|o| o.id),
+            damage_source: None,
         },
         amount,
         true,
@@ -712,22 +713,23 @@ fn entry_choice_open(
 fn entry_payment_decision(
     txn: &RulesTxn,
     controller: PlayerId,
-    entrant: ObjectId,
+    entrant: Option<ObjectId>,
 ) -> Decision<Rules> {
+    let mut candidates = vec![
+        Candidate::Flag { flag: Flag::Accept },
+        Candidate::Flag {
+            flag: Flag::Decline,
+        },
+    ];
+    candidates.extend(entrant.map(|object| Candidate::Object { object }));
     txn.decision(
         controller,
         Reason::OptionalEffect,
-        vec![
-            Candidate::Flag { flag: Flag::Accept },
-            Candidate::Flag {
-                flag: Flag::Decline,
-            },
-            Candidate::Object { object: entrant },
-        ],
+        candidates,
         Shape::Pick {
             slots: vec![Slot {
                 role: SlotRole::Choice,
-                subject: Some(2),
+                subject: entrant.map(|_| 2),
                 allowed: vec![0, 1],
                 min: 1,
                 max: 1,
@@ -740,22 +742,21 @@ fn entry_payment_decision(
 fn entry_reveal_decision(
     txn: &RulesTxn,
     controller: PlayerId,
-    entrant: ObjectId,
+    entrant: Option<ObjectId>,
     cards: &[ObjectId],
 ) -> Decision<Rules> {
-    let mut candidates = vec![
-        Candidate::Flag {
-            flag: Flag::Decline,
-        },
-        Candidate::Object { object: entrant },
-    ];
+    let mut candidates = vec![Candidate::Flag {
+        flag: Flag::Decline,
+    }];
+    candidates.extend(entrant.map(|object| Candidate::Object { object }));
+    let first = candidates.len() as u32;
     candidates.extend(
         cards
             .iter()
             .map(|object| Candidate::Object { object: *object }),
     );
     let mut allowed = vec![0];
-    allowed.extend(2..candidates.len() as u32);
+    allowed.extend(first..candidates.len() as u32);
     txn.decision(
         controller,
         Reason::OptionalEffect,
@@ -763,7 +764,7 @@ fn entry_reveal_decision(
         Shape::Pick {
             slots: vec![Slot {
                 role: SlotRole::Choice,
-                subject: Some(1),
+                subject: entrant.map(|_| 1),
                 allowed,
                 min: 1,
                 max: 1,
@@ -782,11 +783,11 @@ fn entry_choice_decision(
     Ok(match choice {
         EntryChoice::Life(amount) => txn
             .can_pay_entry_life(controller, amount)?
-            .then(|| txn.entry_payment_decision(controller, entrant)),
+            .then(|| txn.entry_payment_decision(controller, Some(entrant))),
         EntryChoice::Reveal(filter) => {
             let cards = txn.entry_reveal_candidates(controller, entrant, filter);
             txn.is_live(controller)
-                .then(|| txn.entry_reveal_decision(controller, entrant, &cards))
+                .then(|| txn.entry_reveal_decision(controller, Some(entrant), &cards))
         }
     })
 }
@@ -849,7 +850,7 @@ fn battlefield_entry_payment_source(
     // Bind the explanation to the card's current handle and use the
     // prospective face only for its printed name and entry cost.
     let face = entry_face(entry.object, &entry.cause);
-    let definition = txn.copiable_definition(face).ok()?;
+    let definition = txn.proposal_definition(face, txn.is_face_down(face)).ok()?;
     let consequence = if entry.force_tapped {
         "It enters tapped either way."
     } else {

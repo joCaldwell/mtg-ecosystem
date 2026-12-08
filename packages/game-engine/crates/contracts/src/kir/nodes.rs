@@ -493,6 +493,9 @@ pub enum Node {
         /// each token its creation made (CR 111.1, 400.7, 603.7c).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capture_from: Option<u32>,
+        /// CR 603.7c: the enclosing trigger's battlefield object in this role.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_event_object: Option<EventObjectRole>,
         program: Box<SpellProgram>,
     },
     /// CR 603.12: create a separate trigger upon performing an action.
@@ -752,7 +755,8 @@ impl Node {
             Verb::Destroy { what, .. }
             | Verb::Move { what, .. }
             | Verb::Tap { what }
-            | Verb::Untap { what } => one(what)?,
+            | Verb::Untap { what }
+            | Verb::PhaseOut { what } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {

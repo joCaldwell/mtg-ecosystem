@@ -8,15 +8,54 @@ pub(super) fn lower(
     who: &ast::PlayerRef,
     times: Option<&ast::Amount>,
 ) -> Result<Instruction, Failure> {
-    if !matches!(who, ast::PlayerRef::You(_)) || times.is_some() {
+    if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step(
             "keyword-action",
-            &format!("{}:actor_or_count", action.as_str()),
+            &format!("{}:actor", action.as_str()),
         ));
     }
-    let player = PlayerExpr::you(cx.context);
+    // CR 608.2c: a printed fixed count ("investigate twice", "proliferate
+    // twice") performs the action that many times in the printed order, each
+    // its own whole performance: a sequence of that many separate lowerings,
+    // each choice its own sibling binder scope and each creation its own node
+    // address (core `TokenOrigin`). A later performance chooses anew and sees
+    // what the earlier ones did; nothing is checked between them, since
+    // state-based actions wait until the ability has resolved (CR 704.3).
+    // "X times", "that many times" and a computed count stay refused by name.
+    let count = match times {
+        None => 1,
+        Some(ast::Amount::Fixed(n)) if n.value >= 2 => usize::try_from(n.value)
+            .map_err(|_| step("keyword-action", &format!("{}:count", action.as_str())))?,
+        Some(ast::Amount::Fixed(_)) => {
+            return Err(step(
+                "keyword-action",
+                &format!("{}:count", action.as_str()),
+            ));
+        }
+        Some(_) => {
+            return Err(step(
+                "keyword-action",
+                &format!("{}:count_not_fixed", action.as_str()),
+            ));
+        }
+    };
+    let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx, action)).collect();
+    let node = if count == 1 {
+        nodes.pop().expect("one lowering")
+    } else {
+        kir::Node::Seq(nodes)
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
+}
+
+/// One performance of a keyword action by its controller.
+fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> kir::Node {
     use ast::EffectVariant52Action as Action;
-    let node = match action {
+    let player = PlayerExpr::you(cx.context);
+    match action {
         Action::Investigate => kir::Node::Do(Verb::CreateTokens {
             controller: player,
             count: Amount::fixed(1),
@@ -121,11 +160,7 @@ pub(super) fn lower(
                 }),
             }
         }
-    };
-    Ok(Instruction::Kernel {
-        source_block: cx.source_block,
-        node,
-    })
+    }
 }
 
 pub(super) fn fight(

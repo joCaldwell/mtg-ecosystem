@@ -115,15 +115,87 @@ pub enum HistoryFact {
         holder: Option<Box<ObjectBefore>>,
         route: CounterPlacementRoute,
     },
+    /// CR 701.21a: the record's player sacrificed this permanent. It shares
+    /// its actual with the departure's `Moved` row and its appearance.
+    Sacrificed {
+        appearance: Box<HistoryAppearance>,
+    },
 }
 
-/// CR 107.3m, 608.3f, 707.10: the resolving spell that became a permanent
-/// and the value of X chosen for it (zero when none was chosen).
+/// CR 107.3m, 400.7d, 608.3f, 707.10: the resolving spell that became a
+/// permanent, its chosen X and its announced costs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompletedSpell {
     pub stack_id: StackId,
     pub x: Quantity,
+    pub costs: CompletionCosts,
+}
+
+/// CR 607.2i, 702.33e: the declaration owner and the choices made from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionCosts {
+    pub oracle_id: String,
+    pub face: CardFace,
+    pub selected: Vec<String>,
+}
+
+impl CompletedSpell {
+    pub(super) fn from_entry(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
+        let source = entry.source_id()?;
+        let facts = entry
+            .source_facts
+            .as_ref()
+            .ok_or("missing spell source facts")?;
+        let (definition, face) = completion_owner(txn, source, facts.face_down)?;
+        Ok(Self {
+            stack_id: entry.id,
+            x: entry.x.clone().unwrap_or_default(),
+            costs: CompletionCosts {
+                oracle_id: definition.oracle_id.clone(),
+                face,
+                selected: entry.selected_additional_costs.clone().unwrap_or_default(),
+            },
+        })
+    }
+}
+
+/// The catalog face behind a spell or its copied entrant. Each spell copy's
+/// token definition has a new ID, but the immutable token provenance leads
+/// to the declaration it copied (CR 607.2i, 707.10). Face-down values have
+/// their own definition and reveal no printed identity (CR 708.2a).
+pub(super) fn completion_owner(
+    txn: &RulesTxn,
+    mut source: ObjectId,
+    mut face_down: bool,
+) -> Result<(&Definition, CardFace), String> {
+    while !face_down {
+        let Some(token) = txn.state.rules.tokens.get(&source.card) else {
+            return Ok((txn.definition(source.card)?, source.face));
+        };
+        let tokens::TokenTemplate::SpellCopy {
+            original,
+            original_face_down,
+            ..
+        } = token.spec
+        else {
+            return Err("completing spell has non-spell token provenance".into());
+        };
+        if original.card >= source.card {
+            return Err("completing spell has unordered copy provenance".into());
+        }
+        source = ObjectId {
+            face: if token.definition.back_face.is_some() {
+                source.face
+            } else {
+                original.face
+            },
+            ..original
+        };
+        face_down = original_face_down;
+    }
+    Ok((face_down::face_down_definition(), CardFace::Front))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +282,20 @@ impl HistoryLedger {
         }
     }
 
+    /// CR 603.10a: the object as it last existed on the battlefield,
+    /// leaving in this exact event. History keeps this turn's and the
+    /// previous turn's rows, so a pending or stacked trigger finds it.
+    pub(super) fn departed_appearance(&self, member: &EventId) -> Option<&HistoryAppearance> {
+        self.records.iter().rev().find_map(|row| match &row.fact {
+            HistoryFact::Moved {
+                from: Some(Zone::Battlefield),
+                appearance,
+                ..
+            } if matches!(&row.id, HistoryId::Actual(id) if id == member) => Some(&**appearance),
+            _ => None,
+        })
+    }
+
     /// The committed cast identified by this exact battlefield entry.
     pub(super) fn completed_cast(&self, member: &EventId, change: &MoveOutcome) -> Option<StackId> {
         if change.from != Zone::Stack || change.destination != Zone::Battlefield {
@@ -241,27 +327,37 @@ impl HistoryLedger {
         member: &EventId,
         change: &MoveOutcome,
     ) -> Result<Quantity, String> {
-        let row = self
-            .records
+        Ok(self
+            .entry_completion(member, change)?
+            .map_or_else(Quantity::zero, |spell| spell.x.clone()))
+    }
+
+    /// CR 400.7d: a completion belongs to this exact entry occurrence and
+    /// successor. An entry without a resolving spell has no completion.
+    pub(super) fn entry_completion(
+        &self,
+        member: &EventId,
+        change: &MoveOutcome,
+    ) -> Result<Option<&CompletedSpell>, String> {
+        self.records
             .iter()
             .rev()
             .find_map(|row| match &row.fact {
                 HistoryFact::Moved {
+                    from,
                     to: Some(Zone::Battlefield),
                     appearance,
                     completing_spell,
                     ..
                 } if matches!(&row.id, HistoryId::Actual(id) if id == member)
+                    && *from == Some(change.from)
                     && appearance.object == Some(change.successor) =>
                 {
-                    Some(completing_spell)
+                    Some(completing_spell.as_ref())
                 }
                 _ => None,
             })
-            .ok_or("missing witnessed entry history")?;
-        Ok(row
-            .as_ref()
-            .map_or_else(Quantity::zero, |spell| spell.x.clone()))
+            .ok_or_else(|| "missing witnessed entry history".into())
     }
 
     pub(super) fn charge(&self) -> usize {
@@ -403,6 +499,87 @@ fn validate_history_appearance(
         &fact.characteristics,
     )
 }
+
+fn validate_completion(
+    txn: &RulesTxn,
+    spell: &CompletedSpell,
+    appearance: &HistoryAppearance,
+    cast: Option<(u64, &HistoryCastFacts)>,
+    turn: u64,
+) -> Result<(), String> {
+    let invalid = || "snapshot history completing spell movement invariant".to_owned();
+    let costs = &spell.costs;
+    let face_down = face_down::face_down_definition();
+    let root = if costs.oracle_id == face_down.oracle_id {
+        face_down
+    } else {
+        txn.prepared
+            .catalog
+            .definition_by_oracle_id(&costs.oracle_id)
+            .ok_or_else(invalid)?
+    };
+    let face = root.face(costs.face).ok_or_else(invalid)?;
+    let program = state::spell_program(face, None, Some(&costs.selected)).map_err(|_| invalid())?;
+    optional_costs::validate_cost_selections(
+        program
+            .optional_additional_costs
+            .iter()
+            .chain(&face.alternative_cost),
+        &costs.selected,
+    )
+    .map_err(|_| invalid())?;
+    let matches_owner = |definition: &Definition, face: CardFace| {
+        definition.oracle_id == costs.oracle_id && face == costs.face
+    };
+
+    if let Some((cast_turn, cast)) = cast {
+        let (previous, entrant) = cast
+            .spell
+            .object
+            .zip(appearance.object)
+            .ok_or_else(invalid)?;
+        let (owner, face) = completion_owner(txn, previous, cast.spell.face_down)?;
+        let mut mana_value = cast.spell.characteristics.printed_mana_value();
+        mana_value.add(&spell.x);
+        if cast_turn != turn
+            || previous.card != entrant.card
+            || previous.incarnation.checked_add(1) != Some(entrant.incarnation)
+            || !matches_owner(owner, face)
+            || cast.paid_costs != costs.selected
+            || cast.mana_value != mana_value
+        {
+            return Err(invalid());
+        }
+    } else if let Some(entrant) = appearance.object
+        && let Some(token) = txn.state.rules.tokens.get(&entrant.card)
+    {
+        // CR 707.10: a copy keeps the decision but has no cast record.
+        // Check its entry and declaration structurally. Verified journal
+        // replay proves which valid selection was actually copied.
+        let tokens::TokenTemplate::SpellCopy {
+            original,
+            original_face_down,
+            stack_id,
+            ..
+        } = token.spec
+        else {
+            return Err(invalid());
+        };
+        let (owner, face) = completion_owner(txn, original, original_face_down)?;
+        if stack_id != spell.stack_id || entrant.incarnation != 1 || !matches_owner(owner, face) {
+            return Err(invalid());
+        }
+    } else if txn
+        .sampled_history_origin
+        .is_none_or(|origin| turn > origin)
+    {
+        // A native entrant came from a retained cast or a spell copy.
+        // Search's public rows have their own IDs for casts and completions.
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let history = &rules.history;
@@ -419,8 +596,9 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     let mut previous_turn = turn.saturating_sub(1);
     let mut seen = BTreeSet::new();
     let mut casts = BTreeMap::new();
-    let mut completed = BTreeSet::new();
+    let mut counter_placements = BTreeMap::new();
     let mut carriers = BTreeSet::new();
+    let mut departures = BTreeMap::new();
     for record in history.records.iter() {
         if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
             return Err(invalid());
@@ -441,17 +619,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         return Err("snapshot mana trigger units exceed committed payment".into());
                     }
                 }
-                casts.insert(
-                    *id,
-                    (
-                        record.turn,
-                        cast.spell.object,
-                        (
-                            cast.spell.characteristics.printed_mana_value(),
-                            &cast.mana_value,
-                        ),
-                    ),
-                );
+                casts.insert(*id, (record.turn, cast.as_ref()));
                 id.0 < rules.next_stack_id
                     && cast.spell.zone == Zone::Stack
                     && cast.spell.controller == record.player
@@ -559,54 +727,48 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         {
                             return Err("snapshot history exiling instruction invariant".into());
                         }
-                        if let Some(stack_id) = completed_cast {
-                            let valid = *from == Some(Zone::Stack)
-                                && *to == Some(Zone::Battlefield)
-                                && casts.get(stack_id).is_some_and(|&(cast_turn, spell, _)| {
-                                    cast_turn == record.turn
-                                        && spell.zip(appearance.object).is_some_and(
-                                            |(spell, entrant)| {
-                                                spell.card == entrant.card
-                                                    && spell.incarnation.checked_add(1)
-                                                        == Some(entrant.incarnation)
-                                            },
-                                        )
-                                })
-                                && completed.insert(*stack_id);
-                            if !valid {
-                                return Err(
-                                    "snapshot history completed cast movement invariant".into()
-                                );
-                            }
-                        }
                         // CR 608.3f, 707.10: exactly a Stack-to-battlefield
                         // entry names its completing spell, once, and a
-                        // retained cast join names the same spell. A
-                        // retained cast's mana value fixes its X (CR 202.3e).
-                        // A copy of a spell was never cast (CR 707.10), so
-                        // its carrier has no cast row: its X is checked only
-                        // for shape here (non-negative, one carrier per stack
-                        // id), not against a cast.
+                        // retained cast join names the same spell.
                         let resolved = *from == Some(Zone::Stack) && *to == Some(Zone::Battlefield);
                         let carrier = completing_spell.as_ref().is_some_and(|spell| {
                             spell.stack_id.0 < rules.next_stack_id
                                 && !spell.x.is_negative()
-                                && completed_cast.is_none_or(|cast| cast == spell.stack_id)
-                                && casts.get(&spell.stack_id).is_none_or(
-                                    |(_, _, (printed, mana_value))| {
-                                        let mut value = printed.clone();
-                                        value.add(&spell.x);
-                                        &&value == mana_value
-                                    },
-                                )
+                                && completed_cast.is_none_or(|cast| {
+                                    cast == spell.stack_id && casts.contains_key(&cast)
+                                })
                                 && carriers.insert(spell.stack_id)
                         });
-                        if resolved != carrier || (completing_spell.is_some() && !resolved) {
+                        if resolved != carrier
+                            || (!resolved
+                                && (completed_cast.is_some() || completing_spell.is_some()))
+                        {
                             return Err(
                                 "snapshot history completing spell movement invariant".into()
                             );
                         }
+                        if let Some(spell) = completing_spell {
+                            validate_completion(
+                                txn,
+                                spell,
+                                appearance,
+                                casts.get(&spell.stack_id).copied(),
+                                record.turn,
+                            )?;
+                        }
+                        if *from == Some(Zone::Battlefield) {
+                            departures.insert(id, (appearance, record.turn, record.combat));
+                        }
                         0
+                    }
+                    // CR 701.21a: a sacrifice follows its own departure row,
+                    // by the controller, with the same appearance.
+                    HistoryFact::Sacrificed { appearance }
+                        if appearance.controller == record.player
+                            && departures.get(id)
+                                == Some(&(appearance, record.turn, record.combat)) =>
+                    {
+                        6
                     }
                     HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
                         txn.validate_history_appearance(source, record.turn)?;
@@ -631,7 +793,12 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                         || record.player == controller)
                             }
                             (CounterHolder::Player { player }, None) => {
-                                valid_player(player) && *route == CounterPlacementRoute::Instruction
+                                valid_player(player)
+                                    && matches!(
+                                        route,
+                                        CounterPlacementRoute::Instruction
+                                            | CounterPlacementRoute::Damage
+                                    )
                             }
                             _ => false,
                         };
@@ -643,16 +810,32 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                             CounterPlacementRoute::Megamorph => {
                                 change.counter == CounterKind::PlusOnePlusOne
                             }
-                            CounterPlacementRoute::LoyaltyCost => {
-                                change.counter == CounterKind::Loyalty
+                            CounterPlacementRoute::Cost => {
+                                matches!(change.holder, CounterHolder::Permanent { .. })
+                                    && (change.counter == CounterKind::Loyalty
+                                        || change.counter.admitted())
                             }
                             CounterPlacementRoute::Entry | CounterPlacementRoute::Instruction => {
                                 true
                             }
+                            CounterPlacementRoute::Damage => {
+                                let recipient = match change.holder {
+                                    CounterHolder::Permanent { object, .. } => {
+                                        DamageRecipient::Permanent { object }
+                                    }
+                                    CounterHolder::Player { player } => {
+                                        DamageRecipient::Player { player }
+                                    }
+                                };
+                                change.counter == recipient.damage_counter()
+                            }
                         };
                         if !valid_holder
                             || !valid_kind
-                            || change.placed_by != Some(record.player)
+                            || !change.placed_by.contains(&record.player)
+                            || !change.placed_by.is_sorted_by(|left, right| left < right)
+                            || (*route != CounterPlacementRoute::Damage
+                                && change.placed_by != [record.player])
                             || change.previous.is_negative()
                             || change.current <= change.previous
                             || change
@@ -668,7 +851,14 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         {
                             return Err(invalid());
                         }
-                        6
+                        let facts = (change, holder, route, record.turn, record.combat);
+                        let (prior, players) = counter_placements
+                            .entry(id)
+                            .or_insert_with(|| (facts, BTreeSet::new()));
+                        if *prior != facts || !players.insert(record.player) {
+                            return Err(invalid());
+                        }
+                        continue;
                     }
                     _ => return Err(invalid()),
                 };
@@ -679,6 +869,11 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
         if !valid {
             return Err(invalid());
         }
+    }
+    if counter_placements.values().any(|((change, ..), players)| {
+        !players.iter().copied().eq(change.placed_by.iter().copied())
+    }) {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -879,7 +1074,7 @@ fn read_history(
     };
 
     let mut total = Quantity::zero();
-    let mut by_player = [0u64; 4];
+    let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
@@ -898,11 +1093,17 @@ fn read_history(
             HistoryAggregate::Exists {} => return Ok(1.into()),
             HistoryAggregate::Count {} => total.add(&1.into()),
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
-            HistoryAggregate::MaxCountPerPlayer {} => {
-                let count = by_player
+            // CR 119.3, 800.4i: keyed to the player the occurrence belongs
+            // to, live or departed. A life row's player lost or gained it.
+            HistoryAggregate::MaxPerPlayer { field } => {
+                let weight = match field {
+                    Some(field) => record.field(*field)?,
+                    None => 1.into(),
+                };
+                by_player
                     .get_mut(record.player.0 as usize)
-                    .ok_or("invalid history seat")?;
-                *count = count.checked_add(1).ok_or("history count overflow")?;
+                    .ok_or("invalid history seat")?
+                    .add(&weight);
             }
             HistoryAggregate::DistinctDefenders {} => {
                 if let HistoryFact::Declared {
@@ -918,9 +1119,7 @@ fn read_history(
     }
     Ok(match query.aggregate {
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
-        HistoryAggregate::MaxCountPerPlayer {} => {
-            Quantity::from_u64(by_player.into_iter().max().unwrap_or(0))
-        }
+        HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
 }
@@ -936,17 +1135,20 @@ fn history_matches(
         face: CardFace::Front,
         ..id
     };
-    let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
+    let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
         triggers::predicate_holds(
             filter,
-            appearance.object.map(same_incarnation),
+            object.map(same_incarnation),
             &|r| {
                 (r == &Ref::Source)
                     .then_some(context.source.map(same_incarnation))
                     .flatten()
             },
-            &|atom| atom.matches_characteristics(&appearance.characteristics) == Some(true),
+            &|atom| atom.matches_characteristics(characteristics) == Some(true),
         )
+    };
+    let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
+        holds(filter, appearance.object, &appearance.characteristics)
     };
     match (event, &record.fact) {
         (HistoryEvent::Cast { filter }, HistoryFact::Cast { cast }) => {
@@ -1054,7 +1256,33 @@ fn history_matches(
         (HistoryEvent::Discard { cycled }, HistoryFact::Discarded { cycled: actual }) => {
             !cycled || *actual
         }
+        // CR 122.1, 608.2i: the holder as it was just after the placement;
+        // a player holding counters is no permanent.
+        (
+            HistoryEvent::CountersPlaced { holder },
+            HistoryFact::CountersPlaced {
+                holder: Some(facts),
+                ..
+            },
+        ) => holds(holder, Some(facts.object), &facts.characteristics),
+        // CR 701.21a, 608.2h: the permanent as it last existed on the
+        // battlefield.
+        (HistoryEvent::Sacrifice { object }, HistoryFact::Sacrificed { appearance }) => {
+            appearance_holds(object, appearance)
+        }
         _ => false,
+    }
+}
+
+#[cfg(feature = "testkit")]
+impl Game {
+    /// A history amount as a condition `controller` controls reads it.
+    pub fn read_controller_history(
+        &self,
+        query: &HistoryQuery,
+        controller: PlayerId,
+    ) -> Result<Quantity, String> {
+        self.read_history(query, HistoryContext::for_controller(controller))
     }
 }
 
@@ -1264,7 +1492,7 @@ mod tests {
     }
 }
 
-fn zone_matches(zone: HistoryZone, actual: Option<Zone>, actor: PlayerId) -> bool {
+pub(super) fn zone_matches(zone: HistoryZone, actual: Option<Zone>, actor: PlayerId) -> bool {
     match (zone, actual) {
         (HistoryZone::Any, _)
         | (HistoryZone::Battlefield, Some(Zone::Battlefield))

@@ -150,6 +150,15 @@ pub struct DamageSettlement {
     pub cancelled: Vec<DamageId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub life_gains: Vec<LifelinkGain>,
+    pub placements: Vec<DamagePlacement>,
+}
+
+/// CR 120.3b,d: one source's positive final hits to one recipient.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamagePlacement {
+    pub hits: Vec<DamageId>,
+    pub placer: PlayerId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

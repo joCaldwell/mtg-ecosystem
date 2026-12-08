@@ -11,7 +11,9 @@
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{ExilingInstruction, HistoryFact, HistoryId};
-use mtg_contracts::kir::{self, DelayedEvent, EventPattern, Node, PlayerExpr, TokenSpec};
+use mtg_contracts::kir::{
+    self, DelayedEvent, EventObjectRole, EventPattern, Node, PlayerExpr, TokenSpec,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -51,6 +53,8 @@ enum Capture {
     Exiled { exiled: Vec<ObjectId> },
     /// CR 603.7c: a legal announced target's incarnation at registration.
     Watched { watched: ObjectId },
+    /// CR 603.7c: the original battlefield incarnation in the creator's event.
+    EventObject { event_object: ObjectId },
 }
 
 impl Capture {
@@ -60,6 +64,7 @@ impl Capture {
             Self::Created { created } => created.as_slice(),
             Self::Exiled { exiled } => exiled.as_slice(),
             Self::Watched { watched } => std::slice::from_ref(watched),
+            Self::EventObject { event_object } => std::slice::from_ref(event_object),
         }
     }
 }
@@ -306,14 +311,6 @@ impl RulesTxn {
         register_resolution_trigger(self, frame, capture)
     }
 
-    #[inline]
-    fn permanent_completion(
-        &self,
-        source: ObjectId,
-    ) -> Result<&mtg_contracts::PermanentCompletion, String> {
-        permanent_completion(self, source)
-    }
-
     /// CR 603.7c, 608.3: capture the battlefield incarnation produced by a
     /// resolving permanent spell. Its paid cost supplies the registered body.
     #[inline]
@@ -352,8 +349,9 @@ impl RulesTxn {
         frame: Resolving,
         event: &DelayedEvent,
         capture_from: Option<u32>,
+        capture_event_object: Option<EventObjectRole>,
     ) -> Result<(), String> {
-        execute_delayed_trigger(self, frame, event, capture_from)
+        execute_delayed_trigger(self, frame, event, capture_from, capture_event_object)
     }
 
     #[inline]
@@ -426,7 +424,7 @@ fn resolution_trigger_root<'a>(
     row: &'a ResolutionTrigger,
 ) -> Result<&'a Node, String> {
     if row.creator_program == CreatorProgram::PermanentCompletion {
-        return Ok(&txn.permanent_completion(row.source)?.delayed);
+        return Ok(&permanent_completion(creator_definition(txn, row)?)?.delayed);
     }
     let definition = creator_definition(txn, row)?;
     let program = row
@@ -550,11 +548,12 @@ fn register_resolution_trigger(
     txn.check_history_capacity()?;
     Ok(())
 }
+/// CR 702.109a, 702.152a: the completion the resolved spell's paid
+/// alternative cost set up, read from the face it resolved as.
 fn permanent_completion(
-    txn: &RulesTxn,
-    source: ObjectId,
+    definition: &Definition,
 ) -> Result<&mtg_contracts::PermanentCompletion, String> {
-    txn.copiable_definition(source)?
+    definition
         .alternative_cost
         .as_ref()
         .and_then(|cost| cost.permanent_completion.as_ref())
@@ -666,6 +665,7 @@ fn execute_delayed_trigger(
     frame: Resolving,
     event: &DelayedEvent,
     capture_from: Option<u32>,
+    capture_event_object: Option<EventObjectRole>,
 ) -> Result<(), String> {
     if let Some(slot) = event.watched_target() {
         // CR 608.2b, 603.7c: registration uses the legal announced
@@ -675,6 +675,14 @@ fn execute_delayed_trigger(
         {
             txn.register_resolution_trigger(&frame, Some(Capture::Watched { watched }))?;
         }
+    } else if let Some(role) = capture_event_object {
+        let event_object = txn
+            .entry(frame.stack_id)?
+            .kind
+            .event_binding()?
+            .battlefield_object_at_match(role)
+            .ok_or("missing delayed capture event object")?;
+        txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_object }))?;
     } else if let Some(producer) = capture_from {
         let outcome = frame
             .outcomes
@@ -1001,7 +1009,7 @@ fn collect_delayed_triggers(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
-    let binding = triggers::EventBinding::from_witness(witness, before, txn)?;
+    let binding = triggers::EventBinding::from_witness(witness, None, before, txn)?;
     for creator in ready {
         txn.fire_resolution_trigger(
             creator,
@@ -1271,6 +1279,43 @@ fn validate_resolution_trigger_invocation(
     Ok(())
 }
 
+fn valid_capture_incarnation(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.face_definition(object.card, object.face).is_ok()
+        && txn
+            .state
+            .rules
+            .objects
+            .get(&object.card)
+            .is_none_or(|current| object.incarnation <= current.id.incarnation)
+}
+
+fn validate_event_capture(
+    txn: &RulesTxn,
+    creator: StackId,
+    row: &ResolutionTrigger,
+    role: EventObjectRole,
+) -> Result<(), String> {
+    let Some(Capture::EventObject { event_object }) = row.capture else {
+        return Err("delayed trigger is missing its event object capture".into());
+    };
+    // The creator's binding is available on the stack or while detached.
+    // After its release, accepted-input replay proves the registration.
+    if !txn.state.rules.cards.contains_key(&event_object.card)
+        || !valid_capture_incarnation(txn, event_object)
+        || txn.entry(creator).is_ok_and(|entry| {
+            entry
+                .kind
+                .event_binding()
+                .ok()
+                .and_then(|binding| binding.battlefield_object_at_match(role))
+                != Some(event_object)
+        })
+    {
+        return Err("delayed event object capture invariant".into());
+    }
+    Ok(())
+}
+
 fn validate_death_watch(
     txn: &RulesTxn,
     creator: StackId,
@@ -1286,11 +1331,7 @@ fn validate_death_watch(
         .cards
         .get(&watched.card)
         .ok_or("delayed watch target has no card identity")?;
-    if txn.copiable_definition(watched).is_err()
-        || rules
-            .objects
-            .get(&watched.card)
-            .is_some_and(|object| object.id.incarnation < watched.incarnation)
+    if !valid_capture_incarnation(txn, watched)
         || txn
             .entry(creator)
             .is_ok_and(|entry| txn.bound_object_target(entry, slot as usize) != Some(&watched))
@@ -1393,6 +1434,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             Node::Delayed {
                 event,
                 capture_from: None,
+                capture_event_object: None,
                 ..
             } if let Some(slot) = event.watched_target() => {
                 validate_death_watch(txn, creator, row, event, slot)?;
@@ -1400,13 +1442,16 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             Node::Delayed {
                 event,
                 capture_from,
+                capture_event_object,
                 ..
             } => {
                 // CR 111.1, 603.7c: the instruction whose result was captured.
                 let producer = capture_from
                     .map(|index| txn.resolution_trigger_producer(row, index))
                     .transpose()?;
-                if let Some((index, block, slot)) =
+                if let Some(role) = capture_event_object {
+                    validate_event_capture(txn, creator, row, *role)?;
+                } else if let Some((index, block, slot)) =
                     capture_from
                         .zip(producer)
                         .and_then(|(index, (instruction, targets))| {
@@ -1420,7 +1465,11 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     validate_exile_capture(txn, creator, row, index, block, slot)?;
                 } else if matches!(
                     row.capture,
-                    Some(Capture::Exiled { .. } | Capture::Watched { .. })
+                    Some(
+                        Capture::Exiled { .. }
+                            | Capture::Watched { .. }
+                            | Capture::EventObject { .. }
+                    )
                 ) {
                     return Err("resolution trigger has no capture producer".into());
                 } else if let Some(Capture::Created { created }) = &row.capture {
@@ -1472,7 +1521,9 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                         || !movement.successor.face.is_front()
                         || capture_target.incarnation.checked_add(1)
                             != Some(movement.successor.incarnation)
-                        || txn.copiable_definition(capture_target).is_err()
+                        || txn
+                            .face_definition(capture_target.card, capture_target.face)
+                            .is_err()
                         || txn.current(movement.previous).is_ok()
                         || rules
                             .objects

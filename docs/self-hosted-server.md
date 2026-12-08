@@ -57,10 +57,49 @@ and each key is bound to the one site it paired with. Relay limits live in
 `packages/game/server/relay-protocol.ts`. Losing the server pauses its games
 without a result; absence counts toward neither lifetime nor think time, and a
 reconnect resumes the same match. Think time runs on the site's clock only.
-Removing a server interrupts its games without a result. The server needs a
+Removing a server interrupts its games without a result. Pausing a server's
+games stops their seats with `owner_paused`, which counts like absence, and only
+Resume restarts them. Restart ends the connection; the server stops its seats,
+reconnects at once and its games resume. The server needs a
 logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
 is `packages/game/browser-checks/self-hosted-witness.ts`.
+
+**Download and updates.** The download is `multiverse-server-linux-x64.tar.gz`
+(ustar), a bundled runtime: the release `mtg-server` (catalog embedded), the
+pinned official Node (`inputs.lock.json`), the server and seat consumers bundled
+by esbuild, and `build.json`. That names the commit, its release number (the
+commit's committer time), the exact identity, every file's SHA-256 and the payload
+digest over every file but `mtg-server`. Releases come from merged main. The
+build exports the commit into the fixed root `/var/tmp/multiverse-server-build`
+with empty `RUSTFLAGS`, so two builds of one commit give the same bytes.
+
+Self-hosted builds qualify through this audited packaged run. Unpack the build's
+archive, run the witness on it, and add its exact identity and
+payload digest to `approvedServerBuilds` in `qualification.ts`, citing the
+receipt. Then publish that archive:
+
+```sh
+sh scripts/engine-env.sh node scripts/server-release.mjs build --commit <main sha> --out <dir>
+tar -xzf <dir>/multiverse-server-linux-x64.tar.gz -C <unpacked>
+sh scripts/engine-env.sh node packages/game/browser-checks/self-hosted-witness.ts \
+  --server <unpacked>/multiverse-server/multiverse-server --out <receipt>
+sh scripts/engine-env.sh node scripts/server-release.mjs publish --out <dir>
+```
+
+`publish` reads `build.json` from the archive. It refuses a build
+`qualification.ts` does not approve or a release number not above the tracked
+one. It creates the GitHub release `server-<commit12>` with `SHA256SUMS` and
+writes `packages/game/server/release.json`; commit that and deploy the site.
+
+After every hello the site says whether it needs another build and offers that
+release. The server keeps the offer only while it is required and newer than
+itself, and `multiverse-server update` installs it. The site names the URL (this
+repository's releases only), size and SHA-256, and GitHub supplies the bytes, so
+neither alone changes what runs. `update` unpacks the bytes it hashed, accepting
+only regular files and directories under `multiverse-server/`. It checks every
+digest against `build.json` and swaps by rename. One install-level lock keeps an
+update apart from every server run from that install, whatever its `--data`.
 
 ## Phases
 
@@ -77,8 +116,5 @@ is `packages/game/browser-checks/self-hosted-witness.ts`.
 
 ## Open questions
 
-- Phase 1: how the download packages the Node seat consumers (a single
-  executable versus a bundled runtime), and how updates are published and
-  verified.
 - Phase 2: how the lifecycle binding generalizes from one human seat to several
   without weakening seat isolation or exact recovery.

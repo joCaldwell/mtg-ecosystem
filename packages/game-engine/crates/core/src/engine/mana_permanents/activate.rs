@@ -279,9 +279,11 @@ fn validate_permanent_mana_costs(
     let index = slot.printed();
     // CR 602.5, 605.1a: a ban that covers mana abilities forbids printed
     // and granted slots alike (CR 101.2a).
-    if txn.activation_prohibited(source, true)? {
+    if txn.activation_forbidden(player, source, true)? {
         return Err("a static ability prohibits activating this mana ability".into());
     }
+    // CR 602.2: only the controller activates; the published
+    // `activation_ban` relies on it.
     if !o.present_on_battlefield()
         || o.controller != player
         || !txn.is_live(player)
@@ -602,7 +604,9 @@ fn permanent_mana_request(
                 .action
             {
                 ChosenCostAction::Sacrifice => Reason::SacrificeCost,
-                action => Reason::ChosenObjectCost { action },
+                action => Reason::ChosenObjectCost {
+                    action: action.into(),
+                },
             },
             txn.next_mana_cost_objects(a)?,
             1,

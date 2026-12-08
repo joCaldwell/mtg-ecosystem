@@ -27,6 +27,7 @@ pub(crate) use mana::{
     mana_production_supported,
 };
 pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider};
+pub(crate) use tokens::copy_capabilities;
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -144,16 +145,18 @@ impl Default for DerivedRequirements {
 
 /// The single scope-and-type checker for kernel nodes.
 pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError> {
-    check_with_capture(node, env, false)
+    check_with_capture(node, env, None)
 }
 
+/// `nested` is `Some(capture)` for a delayed or reflexive program's body.
 fn check_with_capture(
     node: &Node,
     env: &Env<'_>,
-    capture: bool,
+    nested: Option<bool>,
 ) -> Result<DerivedRequirements, KirError> {
     let mut walk = Walk::new(env);
-    walk.capture = capture;
+    walk.capture = nested == Some(true);
+    walk.nested_trigger = nested.is_some();
     walk.node(node, false)?;
     if node.uses_continuation() {
         walk.out.capabilities.insert(Capability::KernelControlV1);
@@ -263,7 +266,7 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
                     }
                 ) =>
         {
-            query.check_for_candidate()
+            query.check_at(super::HistoryReader::Candidate)
         }
         Atom::AnyOf { alternatives }
             if alternatives.len() >= 2 && alternatives.iter().all(|a| !a.0.is_empty()) =>
@@ -349,9 +352,10 @@ pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
 /// player loop bound as `var`, reads only that member. The loop's variable
 /// is its one reference: no other bound variable, no step result (a count
 /// taken after an earlier member acted), and no fixed player beside the
-/// member ("you", the source or its controller). It counts no hidden zone
-/// by characteristics (CR 400.2, 402.3: of a hand only its size is
-/// public), so no seat learns more than it can see.
+/// member ("you", the source or its controller), a history count's actor
+/// included. It counts no hidden zone by characteristics (CR 400.2, 402.3:
+/// of a hand only its size is public), so no seat learns more than it can
+/// see.
 pub fn member_amount(var: u32, amount: &Amount) -> bool {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
@@ -380,6 +384,20 @@ fn counts_hidden_characteristics(amount: &Amount) -> bool {
             minuend,
             subtrahend,
         } => counts_hidden_characteristics(minuend) || counts_hidden_characteristics(subtrahend),
+        _ => false,
+    }
+}
+
+/// Whether `amount` counts distinct values of a characteristic anywhere.
+fn counts_distinct(amount: &Amount) -> bool {
+    match amount {
+        Amount::Distinct { .. } => true,
+        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_distinct(of),
+        Amount::Sum { terms } => terms.iter().any(counts_distinct),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => counts_distinct(minuend) || counts_distinct(subtrahend),
         _ => false,
     }
 }
@@ -490,6 +508,9 @@ struct Walk<'a, 'e> {
     scan: bool,
     /// CR 603.7c: the enclosing delayed ability supplies a captured result.
     capture: bool,
+    /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
+    /// may keep no source facts.
+    nested_trigger: bool,
     /// When scanning event subjects, whether any reference was found.
     event_subject: Option<bool>,
     event_reads: Option<EventReads>,
@@ -505,9 +526,10 @@ struct Walk<'a, 'e> {
     absent_reads: Option<BTreeSet<AbsentRead>>,
     /// Player binder of the current action-wise sequence.
     player_group: Option<u32>,
-    /// Variables of enclosing object `Choose` nodes whose domain is
-    /// battlefield tokens only (CR 111.1), so a copy reads a token.
-    token_choices: Vec<u32>,
+    /// Variables of enclosing object `Choose` nodes over the battlefield,
+    /// with the set each binds from, so a token copy's original is proved a
+    /// permanent (CR 111.1, 707.2; [`tokens::copy_original`]).
+    permanent_choices: Vec<(u32, SetExpr)>,
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
@@ -602,6 +624,19 @@ impl StepProducer {
     }
 }
 
+/// CR 400.2, 608.2h: whether every seat sees the appearance an effect reads
+/// for this event object: a permanent, a spell, or the object as it last
+/// existed in one of those public zones. Exhaustive, so a role that can name
+/// a hidden card (a drawn card) is classified here before it reaches a
+/// characteristic read.
+fn public_event_object(role: EventObjectRole) -> bool {
+    use EventObjectRole::*;
+    match role {
+        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | Attacked
+        | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
+    }
+}
+
 fn scope<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Scope(detail.into()))
 }
@@ -665,6 +700,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             env,
             scan: false,
             capture: false,
+            nested_trigger: false,
             event_subject: None,
             event_reads: None,
             bound: vec![],
@@ -672,7 +708,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
-            token_choices: vec![],
+            permanent_choices: vec![],
             graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
@@ -692,6 +728,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             env,
             scan: true,
             capture: false,
+            nested_trigger: false,
             event_subject,
             event_reads: None,
             bound: vec![],
@@ -699,7 +736,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             reads: BTreeSet::new(),
             absent_reads: None,
             player_group: None,
-            token_choices: vec![],
+            permanent_choices: vec![],
             graveyard_pools: vec![],
             single_choices: vec![],
             own_library: vec![],
@@ -966,7 +1003,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !event.supplies_object(*role) {
                     return scope(format!("event does not bind object {role:?}"));
                 }
-                RefKind::Object
+                if matches!(event, EventPattern::Grouped { .. })
+                    && !event.supplies_battlefield_object(*role)
+                {
+                    RefKind::StackOrBattlefield
+                } else {
+                    RefKind::Object
+                }
             }
         };
         Ok(found)
@@ -1047,7 +1090,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,
-                    &[RefKind::Object, RefKind::StackObject],
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                    ],
                     "controlled object",
                 )
                 .map(drop),
@@ -1115,8 +1162,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
-                | Atom::History { .. }
                 | Atom::Counters { .. } => {}
+                Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {
                     if kinds.is_empty() {
                         return kind("empty type alternatives");
@@ -1128,9 +1175,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 }
                 Atom::ControlledBy { player } | Atom::OwnedBy { player } => self.player(player)?,
+                // CR 105.2, 608.2h: a filter compares each candidate with
+                // its value; no candidate reader counts colours, so a colour
+                // count there is refused rather than read as zero.
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
-                | Atom::ManaValue { value, .. } => self.amount(value)?,
+                | Atom::ManaValue { value, .. } => {
+                    if counts_distinct(value) {
+                        return kind("distinct count inside a filter comparison");
+                    }
+                    self.amount(value)?
+                }
                 // CR 608.2c: "the rest" excludes an enclosing pick's pool;
                 // the set audit admits that pool only where core reads it.
                 Atom::IsNot { object } => {
@@ -1408,6 +1463,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         reads.players.insert(EventPlayerRole::Caster);
                     }
                 }
+                self.history_reads(query);
                 self.history_query(query, false)
             }
             Amount::Times { of, .. } | Amount::Half { of, .. } => self.amount(of),
@@ -1430,8 +1486,41 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
             Amount::CountPlayers { players } => self.player(players),
-            // CR 604.3: characteristic-defining values have no kernel reader.
-            Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
+            // CR 105.2, 608.2h: an effect reads the colours of one public
+            // event object, or of the permanents a battlefield set matches,
+            // as it is applied; every object it reads is public (CR 400.2).
+            // Card and land types, other zones, pools, bound and step
+            // objects have no reader here; a pool or a bound object can hold
+            // a card no other seat sees.
+            Amount::Distinct {
+                set,
+                characteristic,
+            } => {
+                if *characteristic != DistinctCharacteristic::Color {
+                    return kind("distinct card or land types outside a static or condition");
+                }
+                match set {
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    } if public_event_object(*role) => self.set(set),
+                    SetExpr::One { .. } => {
+                        scope("distinct colours of an object not every seat sees")
+                    }
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    } => self.set(set),
+                    SetExpr::Matching { zone, .. }
+                        if zone.hidden() || *zone == ZoneExpr::Anywhere =>
+                    {
+                        scope("distinct colours among cards no other seat sees")
+                    }
+                    SetExpr::Matching { .. } => {
+                        kind("distinct colours of a set outside the battlefield")
+                    }
+                    _ => scope("distinct colours of a set that can hold a hidden card"),
+                }
+            }
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
@@ -1757,6 +1846,82 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(())
     }
 
+    /// CR 608.2h: when scanning, the references a history query reads
+    /// ([`member_amount`]): "you" for an actor or defender that is the
+    /// controller or their opponents and for "during your turn", the event's
+    /// caster for the event player, and an object an appearance names
+    /// ("other than this spell"). Any player and the counted candidate's
+    /// controller are no fixed reference.
+    fn history_reads(&mut self, query: &HistoryQuery) {
+        fn named(pred: &Pred, out: &mut BTreeSet<Ref>) {
+            for atom in &pred.0 {
+                match atom {
+                    Atom::Is { object } | Atom::IsNot { object } => {
+                        out.insert(*object);
+                    }
+                    Atom::AnyOf { alternatives } => {
+                        alternatives.iter().for_each(|pred| named(pred, out))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !self.scan {
+            return;
+        }
+        let you = Ref::Controller {
+            role: self.env.context.controller_role(),
+        };
+        let mut players = vec![query.player];
+        let mut preds = Vec::new();
+        match &query.event {
+            HistoryEvent::Cast { filter } => {
+                if filter.own_turn {
+                    self.reads.insert(you);
+                }
+                if filter.exclude_invocation {
+                    self.reads.insert(Ref::Source);
+                }
+                preds.push(&filter.spell);
+            }
+            HistoryEvent::Move { object, .. } => preds.push(object),
+            HistoryEvent::CombatDeclaration {
+                participant,
+                defender,
+                counterpart,
+                ..
+            } => {
+                players.extend(*defender);
+                preds.push(participant);
+                preds.extend(counterpart);
+            }
+            HistoryEvent::Damage { source, .. } => preds.push(source),
+            HistoryEvent::CountersPlaced { holder } => preds.push(holder),
+            HistoryEvent::Sacrifice { object } => preds.push(object),
+            HistoryEvent::Activate { .. }
+            | HistoryEvent::Life { .. }
+            | HistoryEvent::Draw {}
+            | HistoryEvent::Discard { .. }
+            | HistoryEvent::CreateToken {} => {}
+        }
+        for player in players {
+            match player {
+                HistoryPlayer::Controller | HistoryPlayer::Opponents => {
+                    self.reads.insert(you);
+                }
+                HistoryPlayer::EventPlayer => {
+                    self.reads.insert(Ref::EventPlayer {
+                        role: EventPlayerRole::Caster,
+                    });
+                }
+                HistoryPlayer::Any | HistoryPlayer::CandidateController => {}
+            }
+        }
+        for pred in preds {
+            named(pred, &mut self.reads);
+        }
+    }
+
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
         query.check()?;
         if self.scan {
@@ -1987,6 +2152,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::Destroy { what, .. }
             | Verb::Tap { what }
             | Verb::Untap { what }
+            | Verb::PhaseOut { what }
             | Verb::GrantPlay { what, .. }
             | Verb::Play { what, .. } => self.set(what),
             Verb::InstallReplacement {
@@ -2178,7 +2344,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
             }
             Verb::InstallRule { rule, .. } => match rule {
-                InstallableRule::Player(PlayerRestriction { player, .. }) => self.player(player),
+                InstallableRule::Player(PlayerRestriction { player, action }) => {
+                    if !action.admitted() {
+                        return unaudited(match action {
+                            PlayerAction::Activate { .. } => "player_restriction:activate:sources",
+                            _ => "player_restriction:cast:spell_filter",
+                        });
+                    }
+                    self.player(player)
+                }
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
@@ -2925,10 +3099,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                         RefKind::Pool
                     },
                 )?;
-                let tokens = matches!(from, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
-                    if filter.0.contains(&Atom::Token));
-                if tokens {
-                    self.token_choices.push(*var);
+                let permanents = matches!(
+                    from,
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    }
+                );
+                if permanents {
+                    self.permanent_choices.push((*var, from.clone()));
                 }
                 let single = minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
                 if single {
@@ -2946,8 +3125,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if single {
                     self.single_choices.pop();
                 }
-                if tokens {
-                    self.token_choices.pop();
+                if permanents {
+                    self.permanent_choices.pop();
                 }
                 self.bound.pop();
                 result
@@ -3129,6 +3308,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Delayed {
                 event,
                 capture_from,
+                capture_event_object,
                 program,
             } => {
                 if self.scan {
@@ -3146,11 +3326,63 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !program.targets.is_empty() {
                     return unaudited("delayed trigger targets");
                 }
+                if capture_event_object.is_some()
+                    && (capture_from.is_some() || event.watched_target().is_some())
+                {
+                    return unaudited("delayed trigger has multiple capture producers");
+                }
                 self.delayed(event)?;
                 let child = resolution_trigger_body(program)?;
                 let condition = event
                     .this_turn
                     .then(|| TriggerCondition::on(event.pattern.clone()));
+                if let Some(role) = capture_event_object {
+                    // CR 603.7c/e: the intrinsic creator proves the identity
+                    // and zone. The delayed body reads only the captured set.
+                    if self.env.context != Context::Triggered
+                        || self.env.granted
+                        || !self.env.event.is_some_and(|condition| {
+                            condition.pattern().supplies_battlefield_object(*role)
+                        })
+                    {
+                        return unaudited(
+                            "delayed capture needs an intrinsic trigger's battlefield event object",
+                        );
+                    }
+                    let uses_capture = match child {
+                        Node::Do(Verb::Destroy {
+                            what: SetExpr::Captured {},
+                            ..
+                        }) => true,
+                        Node::Do(Verb::Continuous {
+                            what: what @ SetExpr::Captured {},
+                            changes,
+                            ..
+                        }) => ContinuousKind::of(what, changes) == ContinuousKind::Control,
+                        // CR 120.1, 603.7c: the single bound incarnation is
+                        // the recipient of the directed damage instruction.
+                        Node::ForEach {
+                            var,
+                            over:
+                                Domain::Objects {
+                                    set: SetExpr::Captured {},
+                                },
+                            body,
+                        } => matches!(
+                            body.as_ref(),
+                            Node::Do(Verb::Damage { hits, .. })
+                                if matches!(hits.as_slice(), [hit]
+                                    if hit.to == [DamageTo::Ref { who: Ref::BoundVar { id: *var } }])
+                        ),
+                        _ => false,
+                    };
+                    if !uses_capture {
+                        return unaudited("delayed event capture body");
+                    }
+                    self.resolution_trigger_child(program, child, true)?;
+                    self.resolution_trigger();
+                    return Ok(());
+                }
                 if condition.is_some() && capture_from.is_some() {
                     return unaudited("delayed watch with a prior result capture");
                 }
@@ -3333,7 +3565,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         };
         let mut used = BTreeSet::new();
         for child in children {
-            let admitted = check_with_capture(child, &env, capture)?;
+            let admitted = check_with_capture(child, &env, Some(capture))?;
             used.extend(admitted.target_slots);
             self.out.tiers = self.out.tiers.meet(admitted.tiers);
             self.out.capabilities.extend(admitted.capabilities);
@@ -3640,6 +3872,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Counter { .. }
             | Verb::Tap { .. }
             | Verb::Untap { .. }
+            | Verb::PhaseOut { .. }
             | Verb::Search { .. }
             | Verb::Shuffle { .. }
             | Verb::PartitionLibraryTop { .. }
@@ -3652,18 +3885,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 counter,
                 amount,
             } => match from {
-                Ref::Target { slot }
-                    if *counter == CounterKind::Lore
-                        && *amount == Quantity::from(1)
-                        && matches!(
-                            self.domain(*slot)?,
-                            TargetDomain::BattlefieldPermanent
-                                | TargetDomain::ControlledBattlefieldPermanent
-                        ) =>
+                // CR 113.6, 113.7: the source of an activated or triggered
+                // ability that functions on the battlefield.
+                Ref::Source
+                    if self.env.context != Context::Spell
+                        && self.env.source_zone == FunctioningZone::Battlefield
+                        && counter.admitted()
+                        && *amount > Quantity::zero() =>
                 {
                     Ok(())
                 }
-                _ => unaudited("lore counter removal recipient"),
+                Ref::Target { slot }
+                    if counter.admitted()
+                        && *amount > Quantity::zero()
+                        && self.domain(*slot)?.is_battlefield_permanent() =>
+                {
+                    Ok(())
+                }
+                _ => unaudited("counter removal recipient or amount"),
             },
             Verb::Continuous {
                 what,
@@ -3923,11 +4162,43 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 }
 
+impl Walk<'_, '_> {
+    /// CR 122.1, 608.2c, 608.2h: a resolving "if" reads its own triggered
+    /// source's counters of one admitted kind. The executor reads the live
+    /// source, or the facts kept when it left or phased out from the
+    /// battlefield (`retain_source_lki`), so the read is never absent.
+    /// Only a top-level triggered ability functioning from the battlefield
+    /// keeps those facts; a delayed or reflexive program's are optional.
+    /// Unlike the trigger site ([`super::CondSite::Trigger`]), "any counter"
+    /// is refused: no admitted sum over kinds exists. This arm is the
+    /// resolving site's alone; choice bounds and costs still refuse it.
+    fn source_counters(&self, object: &Ref, counter: Option<&CounterKind>) -> Result<(), KirError> {
+        if !counter.is_some_and(CounterKind::admitted) {
+            return unaudited("condition:counter_kind");
+        }
+        if *object != Ref::Source {
+            return unaudited("condition:counter_object");
+        }
+        if self.env.context != Context::Triggered
+            || self.env.source_zone != FunctioningZone::Battlefield
+            || self.nested_trigger
+        {
+            return unaudited("condition:source_zone");
+        }
+        Ok(())
+    }
+}
+
 /// CR 608.2c, 608.2h: the resolving frame's operand audits for
 /// [`super::check_cond`].
 impl ResolutionScope for Walk<'_, '_> {
     fn amount(&self, amount: &Amount, members: &[u32]) -> Result<(), KirError> {
-        self.audit_control_amount(amount, members)
+        match amount {
+            Amount::CountersOn { object, counter } => {
+                self.source_counters(object, counter.as_ref())
+            }
+            _ => self.audit_control_amount(amount, members),
+        }
     }
 
     fn membership(
@@ -4066,6 +4337,10 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             out.insert(Capability::TransformSourceV1);
         }
         Verb::Untap { what } => tap::untap_capabilities(what, out),
+        // CR 702.26.
+        Verb::PhaseOut { .. } => {
+            out.insert(Capability::PhaseOutV1);
+        }
         Verb::CreateTokens { token, .. } => tokens::capabilities(token, out),
         Verb::PutCounters { parts } => {
             for part in parts {

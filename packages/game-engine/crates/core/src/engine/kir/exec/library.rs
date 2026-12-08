@@ -37,8 +37,11 @@ impl SearchBounds {
     }
 }
 
-/// What a battlefield search asks next (CR 303.4f, 614.1c).
-pub(in crate::engine) enum EntryQuestion {
+/// What a battlefield search asks next (CR 303.4f, 614.1c). A token copy
+/// asks the same questions while it is created (CR 614.12a, 707.5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "question", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntryQuestion {
     /// The host a found Aura enters attached to.
     Attach {
         aura: ObjectId,
@@ -51,6 +54,15 @@ pub(in crate::engine) enum EntryQuestion {
         entrant: ObjectId,
         cards: Vec<ObjectId>,
     },
+}
+
+/// The answer to one [`EntryQuestion`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "entry", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntryAnswer {
+    Attach { host: AttachmentHost },
+    Pay { pays: bool },
+    Reveal { card: Option<ObjectId> },
 }
 
 /// CR 701.20a, 614.12: each asked entrant's reveal, `None` when declined.
@@ -102,11 +114,15 @@ impl RulesTxn {
         entry_hosts(self, aura, foreign)
     }
 
-    /// CR 303.4a: check whether a departed host could have been legal.
-    /// Replay authenticates the selected host and its layered types.
+    /// CR 303.4f, 800.4a: whether `aura` could have been answered onto a
+    /// host that has since left with its departed owner. The host was a
+    /// legal one when chosen: the answer was accepted only from
+    /// `entry_hosts`, and restore replays that answer. So this reads no face
+    /// of the host, only that the Aura's own front face (the face it enters
+    /// with, CR 712.8a) enchants a permanent.
     #[inline]
-    fn historical_host_compatible(&self, aura: ObjectId, host: ObjectId) -> Result<bool, String> {
-        historical_host_compatible(self, aura, host)
+    fn departed_host_admissible(&self, aura: ObjectId) -> Result<bool, String> {
+        departed_host_admissible(self, aura)
     }
 
     /// CR 303.4f-g, 304.4, 307.4: the found cards that enter, each Aura on
@@ -193,7 +209,36 @@ impl RulesTxn {
         player: PlayerId,
         question: EntryQuestion,
     ) -> Decision<Rules> {
-        entry_question_decision(self, player, question)
+        entry_question_decision(self, player, question, true)
+    }
+
+    /// The same question about an entrant that doesn't exist yet, such as
+    /// a token being created: no slot names it (CR 111.1, 614.12a).
+    #[inline]
+    pub(in crate::engine) fn unshown_entry_question_decision(
+        &self,
+        player: PlayerId,
+        question: EntryQuestion,
+    ) -> Decision<Rules> {
+        entry_question_decision(self, player, question, false)
+    }
+
+    /// Parse the answer to one card-entry question.
+    #[inline]
+    pub(in crate::engine) fn entry_question_answer(
+        question: &EntryQuestion,
+        input: &PendingInput,
+    ) -> Result<EntryAnswer, String> {
+        entry_question_answer(question, input)
+    }
+
+    /// Whether `answer` is one `question` offers.
+    #[inline]
+    pub(in crate::engine) fn entry_answer_offered(
+        question: &EntryQuestion,
+        answer: &EntryAnswer,
+    ) -> bool {
+        entry_answer_offered(question, answer)
     }
 
     /// Record the answer to one card-entry question.
@@ -364,7 +409,8 @@ fn entry_hosts(
     if !characteristics.has_supported_aura_subtypes() {
         return Ok(None);
     }
-    if txn.aura_enchants_player(aura)? {
+    let definition = txn.copiable_definition(aura)?;
+    if RulesTxn::aura_enchants_player(definition) {
         return Ok(Some(
             txn.live_players()
                 .into_iter()
@@ -379,7 +425,7 @@ fn entry_hosts(
         if object.id != aura
             && object.present_on_battlefield()
             && txn.is_live(object.controller)
-            && txn.enchant_allows(aura, object.id, you)?
+            && txn.enchant_allows(definition, object.id, you)?
             && txn.protected_from(object.id, &characteristics) == Ok(false)
         {
             hosts.push(AttachmentHost::Object(object.id));
@@ -388,32 +434,17 @@ fn entry_hosts(
     hosts.sort();
     Ok(Some(hosts))
 }
-fn historical_host_compatible(
-    txn: &RulesTxn,
-    aura: ObjectId,
-    host: ObjectId,
-) -> Result<bool, String> {
-    let printed = &txn.copiable_definition(host)?.characteristics;
+fn departed_host_admissible(txn: &RulesTxn, aura: ObjectId) -> Result<bool, String> {
     Ok(txn
-        .copiable_definition(aura)?
+        .face_definition(aura.card, CardFace::Front)?
         .spell
         .as_ref()
         .and_then(|spell| spell.targets.first())
-        .is_some_and(|spec| match spec.domain {
-            // A departed host's controller at the choice is not kept, so
-            // replay reads only the restriction's types.
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
-                spec.filter.as_ref().is_some_and(|filter| {
-                    filter.types.is_empty()
-                        || filter.types.iter().any(|kind| match kind {
-                            // CR 303.4f: the Aura can enter only attached to a
-                            // legal host. Replay proves its type at entry.
-                            CardKind::Creature => txn.historical_creature_possible(printed),
-                            _ => printed.has_type(*kind),
-                        })
-                })
-            }
-            _ => false,
+        .is_some_and(|spec| {
+            matches!(
+                spec.domain,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            )
         }))
 }
 fn search_entrants(
@@ -467,7 +498,7 @@ fn next_entry_question(
             let chosen = match *host {
                 AttachmentHost::Player { player } => {
                     txn.state.rules.original_seating.contains(&player)
-                        && txn.aura_enchants_player(*object)?
+                        && RulesTxn::aura_enchants_player(txn.copiable_definition(*object)?)
                 }
                 AttachmentHost::Object(id) => match txn.state.rules.objects.get(&id.card) {
                     Some(current) => current.id == id && legal.contains(host),
@@ -477,7 +508,7 @@ fn next_entry_question(
                             .cards
                             .get(&id.card)
                             .is_some_and(|card| !txn.is_live(card.owner))
-                            && txn.historical_host_compatible(*object, id)?
+                            && txn.departed_host_admissible(*object)?
                     }
                 },
             };
@@ -592,11 +623,14 @@ fn valid_entry_answers(
         // CR 303.4f: the chosen host is still the exact permanent the
         // Aura could enchant, or left with its departed owner; read by
         // printed definitions, so this holds after the searcher left.
+        // COR-20: the Aura is read as the library card's face it was chosen
+        // as, never as a live object.
+        let face = txn.face_definition(aura.card, aura.face)?;
         let Some(host) = host.object() else {
             if !host
                 .player()
                 .is_some_and(|player| txn.state.rules.original_seating.contains(&player))
-                || !txn.aura_enchants_player(*aura)?
+                || !RulesTxn::aura_enchants_player(face)
             {
                 return Ok(false);
             }
@@ -606,7 +640,7 @@ fn valid_entry_answers(
             Some(current) => {
                 current.id == host
                     && current.present_on_battlefield()
-                    && txn.enchant_allows(*aura, host, txn.state.rules.cards[&aura.card].owner)?
+                    && txn.enchant_allows(face, host, txn.state.rules.cards[&aura.card].owner)?
                     && txn.protected_from(host, printed) == Ok(false)
             }
             None => {
@@ -615,7 +649,7 @@ fn valid_entry_answers(
                     .cards
                     .get(&host.card)
                     .is_some_and(|card| !txn.is_live(card.owner))
-                    && txn.historical_host_compatible(*aura, host)?
+                    && txn.departed_host_admissible(*aura)?
             }
         };
         if !chosen {
@@ -781,10 +815,13 @@ fn entry_question_decision(
     txn: &RulesTxn,
     player: PlayerId,
     question: EntryQuestion,
+    shown: bool,
 ) -> Decision<Rules> {
     match question {
         EntryQuestion::Attach { aura, hosts } => {
-            let mut candidates = vec![Candidate::Object { object: aura }];
+            let subject = shown.then_some(Candidate::Object { object: aura });
+            let first = u32::from(shown);
+            let mut candidates: Vec<_> = subject.into_iter().collect();
             candidates.extend(hosts.iter().map(|host| match *host {
                 AttachmentHost::Object(object) => Candidate::Object { object },
                 AttachmentHost::Player { player } => Candidate::Player { player },
@@ -796,8 +833,8 @@ fn entry_question_decision(
                 Shape::Pick {
                     slots: vec![Slot {
                         role: SlotRole::Choice,
-                        subject: Some(0),
-                        allowed: (1..=hosts.len() as u32).collect(),
+                        subject: shown.then_some(0),
+                        allowed: (first..first + hosts.len() as u32).collect(),
                         min: 1,
                         max: 1,
                         repeat: false,
@@ -806,10 +843,46 @@ fn entry_question_decision(
                 },
             )
         }
-        EntryQuestion::Pay { entrant } => txn.entry_payment_decision(player, entrant),
-        EntryQuestion::Reveal { entrant, cards } => {
-            txn.entry_reveal_decision(player, entrant, &cards)
+        EntryQuestion::Pay { entrant } => {
+            txn.entry_payment_decision(player, shown.then_some(entrant))
         }
+        EntryQuestion::Reveal { entrant, cards } => {
+            txn.entry_reveal_decision(player, shown.then_some(entrant), &cards)
+        }
+    }
+}
+fn entry_question_answer(
+    question: &EntryQuestion,
+    input: &PendingInput,
+) -> Result<EntryAnswer, String> {
+    Ok(match question {
+        EntryQuestion::Attach { hosts: legal, .. } => {
+            let host = match *input.one()? {
+                Candidate::Object { object } => AttachmentHost::Object(object),
+                Candidate::Player { player } => AttachmentHost::Player { player },
+                _ => return Err("expected an attachment host".into()),
+            };
+            if !legal.contains(&host) {
+                return Err("entry host is not a legal host".into());
+            }
+            EntryAnswer::Attach { host }
+        }
+        EntryQuestion::Pay { .. } => EntryAnswer::Pay {
+            pays: input.flag(Flag::Accept)?,
+        },
+        EntryQuestion::Reveal { cards, .. } => EntryAnswer::Reveal {
+            card: RulesTxn::entry_reveal_answer(input, cards)?,
+        },
+    })
+}
+fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool {
+    match (question, answer) {
+        (EntryQuestion::Attach { hosts, .. }, EntryAnswer::Attach { host }) => hosts.contains(host),
+        (EntryQuestion::Pay { .. }, EntryAnswer::Pay { .. }) => true,
+        (EntryQuestion::Reveal { cards, .. }, EntryAnswer::Reveal { card }) => {
+            card.is_none_or(|card| cards.contains(&card))
+        }
+        _ => false,
     }
 }
 fn answer_entry_question(
@@ -819,22 +892,15 @@ fn answer_entry_question(
     paid: &mut Vec<(ObjectId, bool)>,
     revealed: &mut EntryReveals,
 ) -> Result<(), String> {
-    match question {
-        EntryQuestion::Attach { aura, hosts: legal } => {
-            let host = match *input.one()? {
-                Candidate::Object { object } => AttachmentHost::Object(object),
-                Candidate::Player { player } => AttachmentHost::Player { player },
-                _ => return Err("expected an attachment host".into()),
-            };
-            if !legal.contains(&host) {
-                return Err("entry host is not a legal host".into());
-            }
+    match (entry_question_answer(&question, input)?, question) {
+        (EntryAnswer::Attach { host }, EntryQuestion::Attach { aura, .. }) => {
             hosts.push((aura, host));
         }
-        EntryQuestion::Pay { entrant } => paid.push((entrant, input.flag(Flag::Accept)?)),
-        EntryQuestion::Reveal { entrant, cards } => {
-            revealed.push((entrant, RulesTxn::entry_reveal_answer(input, &cards)?));
+        (EntryAnswer::Pay { pays }, EntryQuestion::Pay { entrant }) => paid.push((entrant, pays)),
+        (EntryAnswer::Reveal { card }, EntryQuestion::Reveal { entrant, .. }) => {
+            revealed.push((entrant, card));
         }
+        _ => return Err("entry answer for another question".into()),
     }
     Ok(())
 }
