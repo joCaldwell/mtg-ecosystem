@@ -18,10 +18,6 @@
   min-width: 0;
 }
 
-/* Centre the label on its capitals, not its line box, so it lines up with
-   the chevron. */
-.current { text-box: trim-both cap alphabetic; }
-
 .sizer,
 .current {
   grid-area: 1 / 1;
