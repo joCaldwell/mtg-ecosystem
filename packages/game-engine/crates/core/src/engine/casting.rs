@@ -1471,17 +1471,14 @@ fn play_permission_matches(
             return false;
         };
         let object = Object {
-            id: ObjectId {
-                face,
-                ..object.id
-            },
+            id: ObjectId { face, ..object.id },
             controller: player,
             ..object.clone()
         };
         txn.proposal_definition(object.id, false)
             .and_then(|definition| {
                 let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
-                txn.spell_values(&object, player, definition, &base)
+                txn.spell_values(&object, player, definition, base.into_owned())
             })
             .is_ok_and(|(spell, characteristics)| {
                 txn.spell_scope_matches(scope, source, &spell, &characteristics)

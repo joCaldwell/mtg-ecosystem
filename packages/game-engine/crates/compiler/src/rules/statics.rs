@@ -1012,12 +1012,30 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
 
 fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
     let mut filter = filter.clone();
-    if spell && filter.cls == Some(ast::ObjectFilterCls::Spell) {
-        filter.cls = None;
-    } else if spell && filter.cls.is_some() {
-        return Err(gap("scope:spell-class"));
+    if spell {
+        spell_class(&mut filter)?;
     }
     Ok(Scope::matching(static_filter(&filter)?))
+}
+
+/// CR 109.2: a spell rule's subject and each of its alternatives at any
+/// depth ("Treefolk spells and Shaman spells") are spells. The class is
+/// dropped; any other class ("artifact permanents") is refused.
+fn spell_class(filter: &mut ast::ObjectFilter) -> Result<(), Failure> {
+    match filter.cls {
+        Some(ast::ObjectFilterCls::Spell) => filter.cls = None,
+        Some(_) => return Err(gap("scope:spell-class")),
+        None => {}
+    }
+    for child in filter
+        .any_of
+        .iter_mut()
+        .chain(filter.all_of.iter_mut())
+        .flatten()
+    {
+        spell_class(child)?;
+    }
+    Ok(())
 }
 
 /// CR 611.3a: a set named as alternatives of different classes ("cards

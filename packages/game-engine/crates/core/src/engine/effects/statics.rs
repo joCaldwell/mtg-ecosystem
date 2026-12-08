@@ -91,7 +91,7 @@ impl RulesTxn {
         object: &Object,
         caster: PlayerId,
         definition: &Definition,
-        base: &Characteristics,
+        base: Characteristics,
     ) -> Result<(Object, Characteristics), String> {
         spell_values(self, object, caster, definition, base)
     }
@@ -482,26 +482,51 @@ impl RulesTxn {
 
     #[inline]
     pub(in crate::engine) fn has_uncounterable_static(
-    txn: &RulesTxn,
-    target: ObjectId,
-    caster: PlayerId,
-) -> Result<bool, String> {
-    let definition = txn.copiable_definition(target)?;
-    // CR 611.3a: the spell's values on the stack.
-    let (object, characteristics) = txn.spell_values(
-        txn.current(target)?,
-        caster,
-        definition,
-        &txn.color_layer(target)?,
-    )?;
-    Ok(txn
-        .spell_static_rules(&object, definition, |r| {
-            matches!(r, StaticRule::CantBeCountered { .. })
-        })?
-        .any(|(source, rule)| {
-            matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.spell_scope_matches(affects, source, &object, &characteristics))
-        }))
+        &self,
+        target: ObjectId,
+        caster: PlayerId,
+    ) -> Result<bool, String> {
+        has_uncounterable_static(self, target, caster)
+    }
+
+    /// CR 601.2f: the static changes to `proposed`'s total cost, with
+    /// `targets` announced target instances (zero before 601.2c), and
+    /// whether a reduction among them reads that count.
+    #[inline]
+    pub(in crate::engine) fn static_cost_changes(
+        &self,
+        proposed: ObjectId,
+        caster: PlayerId,
+        targets: u32,
+    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+        static_cost_changes(self, proposed, caster, targets)
+    }
+
+    /// CR 601.2f, 602.2b, 605.1a: the changes battlefield statics make to
+    /// what `activator` pays to activate an ability of `source` that targets
+    /// `targets`, and whether a reduction waits on the targets it chooses.
+    #[inline]
+    pub(in crate::engine) fn static_activation_changes(
+        &self,
+        source: ObjectId,
+        activator: PlayerId,
+        mana_ability: bool,
+        keyword: Option<mtg_contracts::ActivationKeyword>,
+        targets: &[ObjectId],
+    ) -> Result<(Vec<SpellCostChange>, bool), String> {
+        static_activation_changes(self, source, activator, mana_ability, keyword, targets)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn has_flash_permission(
+        &self,
+        object: &Object,
+        face: CardFace,
+        face_down: bool,
+        caster: PlayerId,
+    ) -> Result<bool, String> {
+        has_flash_permission(self, object, face, face_down, caster)
+    }
 }
 
 fn source_rank(txn: &RulesTxn, source: ObjectId) -> u8 {
@@ -719,7 +744,7 @@ fn spell_values(
     object: &Object,
     caster: PlayerId,
     definition: &Definition,
-    base: &Characteristics,
+    base: Characteristics,
 ) -> Result<(Object, Characteristics), String> {
     let spell = Object {
         entry_selection: None,
@@ -727,7 +752,7 @@ fn spell_values(
         zone: Zone::Stack,
         ..object.clone()
     };
-    let mut characteristics = base.clone();
+    let mut characteristics = base;
     txn.defined_power_toughness(&spell, definition, &mut characteristics)?;
     Ok((spell, characteristics))
 }
@@ -1591,17 +1616,21 @@ fn has_uncounterable_static(
     target: ObjectId,
     caster: PlayerId,
 ) -> Result<bool, String> {
-    let object = txn.current(target)?;
     let definition = txn.copiable_definition(target)?;
     // CR 611.3a: the spell's values on the stack.
-    let characteristics = txn.color_layer(target)?;
+    let (object, characteristics) = txn.spell_values(
+        txn.current(target)?,
+        caster,
+        definition,
+        txn.color_layer(target)?.into_owned(),
+    )?;
     Ok(txn
-        .spell_static_rules(object, definition, |r| {
+        .spell_static_rules(&object, definition, |r| {
             matches!(r, StaticRule::CantBeCountered { .. })
         })?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.static_matches(affects, source, object, &characteristics, caster))
+                if txn.spell_scope_matches(affects, source, &object, &characteristics))
         }))
 }
 
@@ -1630,7 +1659,8 @@ fn static_cost_changes(
         &object,
         caster,
         definition,
-        &txn.proposal_characteristics(&object, &definition.characteristics)?,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
     )?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
@@ -1760,7 +1790,8 @@ fn has_flash_permission(
         &object,
         caster,
         definition,
-        &txn.proposal_characteristics(&object, &definition.characteristics)?,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
     )?;
     Ok(txn
         .spell_static_rules(&object, definition, |r| {
