@@ -336,6 +336,7 @@ fn as_enters_reads_exactly_one_unqualified_controller_choice() {
     use kir::EntryChoiceSpec::{Color, CreatureType, Player};
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        keyword: &|_, _| Ok(None),
         block: 0,
     };
     let choose =
@@ -403,6 +404,7 @@ fn static_it_scope_reads_only_the_unscoped_source() {
     use crate::resolution::{RefEntry, ResolvedRef};
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        keyword: &|_, _| Ok(None),
         block: 0,
     };
     let ability = ast::Ability::deserialize(json!({"kind": "static", "effect": {
@@ -465,6 +467,7 @@ fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
     };
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
+        keyword: &|_, _| Ok(None),
         block: 0,
     };
     let lowered = lower_static_fixture(
