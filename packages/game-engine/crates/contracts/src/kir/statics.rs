@@ -1972,9 +1972,10 @@ impl crate::StaticAbility {
                     return invalid("continuous-scope");
                 }
                 // CR 109.2a-b, 611.3a: a scope reaching spells or cards off the
-                // battlefield is admitted for layer 4-5 changes only. They are
-                // idempotent, so an object matched by two members of one
-                // printed group is changed once (CR 613.1d-e).
+                // battlefield is admitted for layer-4 changes the off-battlefield
+                // readers apply (no Land: land play reads printed types). They
+                // are idempotent, so an object matched by two members of one
+                // printed group is changed once (CR 613.1d).
                 if affects.zone().is_some_and(|zone| !zone.is_battlefield())
                     && !(matches!(
                         affects.zone(),
@@ -1985,9 +1986,10 @@ impl crate::StaticAbility {
                         && changes.iter().all(|change| {
                             matches!(
                                 change,
-                                Change::AddTypes { .. }
-                                    | Change::AllCreatureTypes
-                                    | Change::SetColors { .. }
+                                Change::AddTypes { kinds } if !kinds.contains(&CardKind::Land)
+                            ) || matches!(
+                                change,
+                                Change::AllCreatureTypes
                                     | Change::Subtypes {
                                         op: SubtypeOp::Add,
                                         ..
