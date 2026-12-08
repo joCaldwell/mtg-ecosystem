@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2f1019ce6fe6c56f4e55cab13f26e216e1316895a0716f313cb9c7e6e7d3a779",
+    "38cf790c08fc38d2cb5e8d5e55701ff2dbddd9417c55369c75934643e5b329d6",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -2856,6 +2856,7 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
                     object: Ref::Target { slot: 0 },
                 }]),
                 member: None,
+                zone: ZoneExpr::Battlefield,
             },
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,

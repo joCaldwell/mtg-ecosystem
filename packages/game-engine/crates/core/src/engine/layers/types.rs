@@ -13,7 +13,7 @@
 use super::super::ability_layers::{StaticKey, first_layer};
 use super::super::condition::CondCtx;
 use super::super::*;
-use mtg_contracts::kir::{Change, Cond, Layer, Scope, SubtypeFamily, SubtypeOp};
+use mtg_contracts::kir::{Change, Cond, Layer, Scope, SubtypeFamily, SubtypeOp, ZoneExpr};
 use std::borrow::Cow;
 
 /// The layer-4 result of one object.
@@ -254,6 +254,9 @@ pub(in crate::engine) struct Entry {
 #[derive(Clone)]
 pub(in crate::engine) struct Layer4 {
     entries: BTreeMap<ObjectId, Entry>,
+    /// The one object off the battlefield whose layer 4 is read (a live
+    /// object, or a proposed spell); `None` for the battlefield.
+    off: Option<Object>,
 }
 
 /// The layer-4 result of every battlefield object a layer-4 effect reached.
@@ -261,6 +264,20 @@ pub(in crate::engine) struct Layer4 {
 pub(in crate::engine) struct GlobalTypes {
     entries: BTreeMap<ObjectId, Entry>,
     pub(in crate::engine) ambiguous: bool,
+    /// Whether a battlefield static reaches another zone (`Scope::zone`).
+    /// Without one, an object off the battlefield has its copiable values.
+    pub(in crate::engine) zoned: bool,
+}
+
+/// CR 109.2a-b, 611.3a: whether a static scope's zone reaches `object`. A
+/// card exiled face down has no characteristics to change (CR 406.3a).
+pub(in crate::engine) fn zone_reaches(zone: &ZoneExpr, object: &Object) -> bool {
+    match zone {
+        ZoneExpr::Battlefield => object.present_on_battlefield(),
+        ZoneExpr::Stack => object.zone == Zone::Stack,
+        ZoneExpr::NotBattlefield => object.zone != Zone::Battlefield && object.hideaway.is_none(),
+        _ => false,
+    }
 }
 
 impl RulesTxn {
@@ -281,6 +298,16 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn global_types(&self) -> Result<&GlobalTypes, String> {
         global_types(self)
+    }
+
+    /// A proposed spell's types as it would be on the stack (CR 601.3e).
+    #[inline]
+    pub(in crate::engine) fn proposal_types<'a>(
+        &self,
+        object: &Object,
+        printed: &'a Characteristics,
+    ) -> Result<Cow<'a, Characteristics>, String> {
+        proposal_types(self, object, printed)
     }
 
     #[inline]
@@ -345,16 +372,24 @@ impl RulesTxn {
 fn type_layer(txn: &RulesTxn, object: ObjectId) -> Result<TypeLayer<'_>, String> {
     // COR-20 rule 1: an id with no present object has no type layer.
     let live = txn.current(object)?;
+    let global = txn.global_types()?;
     let entry = if live.present_on_battlefield() {
-        txn.global_types()?.entries.get(&object)
+        global.entries.get(&object).map(Cow::Borrowed)
+    } else if global.zoned && live.id == object {
+        off_battlefield_types(txn, live, None)?.map(Cow::Owned)
     } else {
         None
     };
     Ok(match entry {
-        Some(e) => TypeLayer {
+        Some(Cow::Borrowed(e)) => TypeLayer {
             facts: Cow::Borrowed(&e.facts),
             rules_text_removed: e.removed,
             applied: e.applied.clone(),
+        },
+        Some(Cow::Owned(e)) => TypeLayer {
+            facts: Cow::Owned(e.facts),
+            rules_text_removed: e.removed,
+            applied: e.applied,
         },
         None => TypeLayer {
             facts: txn.copiable_characteristics(live)?,
@@ -405,6 +440,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
             });
         }
     }
+    let mut zoned = false;
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
         let StaticEffect::Continuous {
             affects,
@@ -414,6 +450,10 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         else {
             continue;
         };
+        if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
+            zoned = true;
+            continue;
+        }
         // A condition is read with the effect's recipients, in
         // `layer4_application`.
         if first_layer(changes) != Some(Layer::Type) {
@@ -437,6 +477,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     }
     let mut state = Layer4 {
         entries: BTreeMap::new(),
+        off: None,
     };
     effects.sort_by_key(|e| e.order);
     // CR 613.8a(c) never applies: no admitted layer-4 effect is a
@@ -455,7 +496,106 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     Ok(GlobalTypes {
         entries: state.entries,
         ambiguous,
+        zoned,
     })
+}
+
+/// CR 601.3e, 601.2f: a proposed spell's layer 4: `printed` (its proposed
+/// face's values) with the statics that reach spells, read as a spell its
+/// caster controls (`object`, already under the caster).
+fn proposal_types<'a>(
+    txn: &RulesTxn,
+    object: &Object,
+    printed: &'a Characteristics,
+) -> Result<Cow<'a, Characteristics>, String> {
+    if !txn.global_types()?.zoned {
+        return Ok(Cow::Borrowed(printed));
+    }
+    let spell = Object {
+        zone: Zone::Stack,
+        ..object.clone()
+    };
+    Ok(match off_battlefield_types(txn, &spell, Some(printed))? {
+        Some(entry) => Cow::Owned(entry.facts),
+        None => Cow::Borrowed(printed),
+    })
+}
+
+/// CR 611.3a, 613.1d: the layer 4 of one object off the battlefield: its
+/// copiable values (or `seed`, a proposal's) with the battlefield statics
+/// whose zone reaches it, ordered as on the battlefield (CR 613.7-8). No
+/// static functions off the battlefield, so this never feeds a battlefield
+/// static. `None` when no static reaches it.
+fn off_battlefield_types(
+    txn: &RulesTxn,
+    target: &Object,
+    seed: Option<&Characteristics>,
+) -> Result<Option<Entry>, String> {
+    let mut effects: Vec<Eff<'_>> = vec![];
+    for (source, key, effect) in txn.indexed_battlefield_statics(None) {
+        let StaticEffect::Continuous {
+            affects,
+            changes,
+            condition,
+        } = effect
+        else {
+            continue;
+        };
+        if first_layer(changes) != Some(Layer::Type)
+            || !affects
+                .zone()
+                .is_some_and(|zone| zone_reaches(zone, target))
+        {
+            continue;
+        }
+        effects.push(Eff {
+            order: (
+                source.keyword_timestamp.unwrap_or(0),
+                0,
+                source.keyword_rank,
+                effects.len(),
+            ),
+            kind: EffKind::Static {
+                key,
+                source,
+                affects,
+                changes,
+                condition: condition.as_ref(),
+            },
+        });
+    }
+    if effects.is_empty() {
+        return Ok(None);
+    }
+    let mut state = Layer4 {
+        entries: seed
+            .map(|facts| {
+                (
+                    target.id,
+                    Entry {
+                        facts: facts.clone(),
+                        removed: false,
+                        applied: vec![],
+                    },
+                )
+            })
+            .into_iter()
+            .collect(),
+        off: Some(target.clone()),
+    };
+    effects.sort_by_key(|e| e.order);
+    let ambiguous = super::apply_in_dependency_order(
+        effects,
+        &mut state,
+        |e, s| txn.layer4_application(e, s),
+        Vec::is_empty,
+        |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
+        |effects, a, b, apps, s| txn.order_matters(effects, a, b, apps, s),
+    )?;
+    if ambiguous {
+        return Err("ambiguous layer-4 order off the battlefield".into());
+    }
+    Ok(state.entries.remove(&target.id))
 }
 fn order_matters(
     txn: &RulesTxn,
@@ -557,14 +697,12 @@ fn layer4_application(
                 recipients.push(target.id);
             }
         }
-        Scope::Matching { .. } => {
-            for target in txn
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.present_on_battlefield())
-            {
+        Scope::Matching { zone, .. } => {
+            let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
+                Some(off) => Box::new(std::iter::once(off)),
+                None => Box::new(txn.state.rules.objects.values()),
+            };
+            for target in candidates.filter(|o| zone_reaches(zone, o)) {
                 if txn.static_matches(
                     affects,
                     source,

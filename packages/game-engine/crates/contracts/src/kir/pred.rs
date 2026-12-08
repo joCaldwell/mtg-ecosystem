@@ -268,12 +268,27 @@ pub enum ZoneExpr {
     Exile,
     #[serde(deserialize_with = "no_operands")]
     Stack,
+    /// CR 109.2a: every zone but the battlefield, the stack and the command
+    /// zone included ("cards that aren't on the battlefield").
+    #[serde(deserialize_with = "no_operands")]
+    NotBattlefield,
 }
 
 impl ZoneExpr {
     /// CR 400.2: hands and libraries are hidden zones.
     pub fn hidden(&self) -> bool {
-        matches!(self, Self::Hand { .. } | Self::Library { .. })
+        matches!(
+            self,
+            Self::Hand { .. } | Self::Library { .. } | Self::NotBattlefield
+        )
+    }
+
+    pub fn battlefield() -> Self {
+        Self::Battlefield
+    }
+
+    pub fn is_battlefield(&self) -> bool {
+        matches!(self, Self::Battlefield)
     }
 }
 
