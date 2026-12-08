@@ -1630,7 +1630,6 @@ fn object_core(
                 CreatureRestriction::CantBeBlocked,
                 CreatureRestriction::CantAttackOrBlock,
                 CreatureRestriction::CantBlock,
-                CreatureRestriction::CanBlockOnlyFlying,
             ]
             .into_iter()
             .filter(|r| current.contains(r))

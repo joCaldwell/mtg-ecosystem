@@ -370,7 +370,6 @@ export function requirement(rule: Requirement, plural: boolean): string {
     case 'cant_block': return 'can’t block';
     case 'cant_attack_or_block': return 'can’t attack or block';
     case 'cant_be_blocked': return 'can’t be blocked';
-    case 'can_block_only_flying': return 'can block only creatures with flying';
     case 'attack_each_combat': return plural ? 'attack each combat if able' : 'attacks each combat if able';
     case 'assign_combat_damage_with_toughness': return plural
       ? 'assign combat damage equal to their toughness rather than their power'
