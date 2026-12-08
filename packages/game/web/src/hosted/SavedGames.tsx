@@ -12,6 +12,7 @@ function statusLabel(game: GameRecord): string {
   if (game.pause === "human_timeout") return "Interrupted · decision timed out";
   if (game.pause === "lifetime_exceeded") return "Interrupted · game timed out";
   if (game.pause === "owner_paused") return "Paused by you";
+  if (game.pause === "owner_ended") return "Ended by you";
   return {
     active: "In progress", completed: "Complete", interrupted: "Interrupted", paused: "Paused", provisioning: "Preparing game",
   }[game.state];

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { producePresentation } from "@multiverse/game-server-sdk/presentation-producer";
 import { GameClient, parseSeatBootstrap } from "@multiverse/game-server-sdk";
@@ -199,6 +199,8 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
           if (existsSync(lease)) { readPrivate(lease); await joinProcess("flock", ["--exclusive", lease, "/usr/bin/true"]); }
         }
         running.delete(game.id);
+        // The owner removed the game, or deleted their account: nothing of it stays.
+        if (reason === "owner_deleted") rmSync(directory, { recursive: true, force: true });
         stoppingGames.delete(game.id);
         signal.throwIfAborted();
       } catch (error) { diagnostic(game.id, "stop", nativeFailureCause(error, signal, cause)); throw error; }

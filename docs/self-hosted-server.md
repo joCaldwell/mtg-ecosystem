@@ -59,7 +59,11 @@ without a result; absence counts toward neither lifetime nor think time, and a
 reconnect resumes the same match. Think time runs on the site's clock only.
 Removing a server interrupts its games without a result. Pausing a server's
 games stops their seats with `owner_paused`, which counts like absence, and only
-Resume restarts them. Restart ends the connection; the server stops its seats,
+Resume restarts them. Ending a game interrupts it with `owner_ended` and no
+result at once; an away server stops its seats when it reconnects. Removing an
+ended game deletes its record and queues a stop job whose `owner_deleted` stop
+also deletes the host's copy of the game, whenever that host next answers.
+Restart ends the connection; the server stops its seats,
 reconnects at once and its games resume. The server needs a
 logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
