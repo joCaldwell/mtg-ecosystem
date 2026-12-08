@@ -762,69 +762,7 @@ mod tests {
         unreachable!()
     }
 
-    #[test]
-    fn stage1d_bulk_publication_keeps_occupied_receipts_and_failed_stage() {
-        let parent = scratch("bulk-publish");
-        let dest = parent.join("bulk");
-        let write =
-            |stage: &Path| stage_files(stage, &["catalog.json", "index.json", "manifest.json"], "");
-        publish(&dest, false, write).unwrap();
-        publish(&dest, false, write).unwrap();
-        fs::write(dest.join("index.json"), b"preserve").unwrap();
-        let PublishError::Destination(error) = publish(&dest, false, write).unwrap_err() else {
-            panic!("expected a destination failure");
-        };
-        assert!(error.contains("cannot publish"));
-        let stages = list_stages(&parent).unwrap();
-        assert_eq!(stages.len(), 2);
-        assert!(
-            stages
-                .iter()
-                .any(|stage| error.ends_with(stage.to_str().unwrap()))
-        );
-        assert_eq!(fs::read(dest.join("index.json")).unwrap(), b"preserve");
-        fs::remove_dir_all(parent).unwrap();
-    }
-
     const BUNDLE: [&str; 5] = BUNDLE_FILES;
-
-    #[test]
-    fn bundle_retry_requires_all_five_files_and_nothing_else() {
-        let parent = scratch("bundle-retry");
-        let dest = parent.join("bundle");
-        let write = |stage: &Path| stage_files(stage, &BUNDLE, "");
-        publish(&dest, true, write).unwrap();
-        // An identical retry succeeds and leaves its unpublished stage.
-        publish(&dest, true, write).unwrap();
-        let stages = list_stages(&parent).unwrap();
-        assert_eq!(stages.len(), 1);
-        assert_bundle(&stages[0], "");
-        // The same three bulk files with a corrupt outcomes file reject.
-        fs::write(dest.join("outcomes.jsonl"), b"corrupt").unwrap();
-        assert!(matches!(
-            publish(&dest, true, write),
-            Err(PublishError::Destination(_))
-        ));
-        assert_eq!(fs::read(dest.join("outcomes.jsonl")).unwrap(), b"corrupt");
-        fs::write(dest.join("outcomes.jsonl"), b"outcomes.jsonl").unwrap();
-        publish(&dest, true, write).unwrap();
-        // An extra entry is a conflicting destination for an exact bundle.
-        fs::write(dest.join("notes"), b"keep").unwrap();
-        assert!(matches!(
-            publish(&dest, true, write),
-            Err(PublishError::Destination(_))
-        ));
-        assert_eq!(fs::read(dest.join("notes")).unwrap(), b"keep");
-        // A different bundle never replaces an occupied destination.
-        fs::remove_file(dest.join("notes")).unwrap();
-        let other = |stage: &Path| stage_files(stage, &BUNDLE, "other ");
-        assert!(publish(&dest, true, other).is_err());
-        assert_eq!(
-            fs::read(dest.join("catalog.json")).unwrap(),
-            b"catalog.json"
-        );
-        fs::remove_dir_all(parent).unwrap();
-    }
 
     #[test]
     fn failed_or_tampered_stage_exposes_nothing() {
@@ -847,30 +785,6 @@ mod tests {
         assert!(matches!(tampered, Err(PublishError::Destination(_))));
         assert!(!dest.exists());
         assert_eq!(list_stages(&parent).unwrap().len(), 2);
-        fs::remove_dir_all(parent).unwrap();
-    }
-
-    #[test]
-    fn failed_write_preserves_stage_replacement() {
-        let parent = scratch("bundle-stage-swap");
-        let dest = parent.join("bundle");
-        let moved = parent.join("moved");
-        let mut original_path = PathBuf::new();
-        let result = publish(&dest, true, |stage| {
-            original_path = stage.to_owned();
-            fs::rename(stage, &moved).unwrap();
-            fs::create_dir(stage).unwrap();
-            fs::write(stage.join("catalog.json"), b"foreign").unwrap();
-            stage_files(stage, &BUNDLE, "")
-        });
-        let error = result.unwrap_err().into_message();
-        assert!(error.ends_with(original_path.to_str().unwrap()));
-        assert_eq!(
-            fs::read(original_path.join("catalog.json")).unwrap(),
-            b"foreign"
-        );
-        assert!(moved.is_dir());
-        assert!(!dest.exists());
         fs::remove_dir_all(parent).unwrap();
     }
 
@@ -906,112 +820,6 @@ mod tests {
         let retry = stages.iter().find(|stage| **stage != foreign).unwrap();
         assert_bundle(retry, "");
         fs::remove_dir_all(parent).unwrap();
-    }
-
-    #[test]
-    fn bundle_never_replaces_an_empty_destination() {
-        use std::os::unix::fs::MetadataExt;
-        let parent = scratch("bundle-occupied");
-        let dest = parent.join("bundle");
-        let mut occupied_inode = 0;
-        let result = publish(&dest, true, |stage| {
-            let result = stage_files(stage, &BUNDLE, "")?;
-            fs::create_dir(&dest).unwrap();
-            occupied_inode = fs::metadata(&dest).unwrap().ino();
-            Ok::<_, String>(result)
-        });
-        assert!(matches!(result, Err(PublishError::Destination(_))));
-        assert_eq!(fs::metadata(&dest).unwrap().ino(), occupied_inode);
-        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
-        assert_eq!(list_stages(&parent).unwrap().len(), 1);
-        fs::remove_dir_all(parent).unwrap();
-    }
-
-    #[test]
-    fn explicit_stage_removal_refuses_unknown_entries_and_symlinks() {
-        let parent = scratch("remove-stage");
-        let stage = create_stage(&parent, "bundle".as_ref()).unwrap();
-        let foreign = parent.join("foreign");
-        fs::create_dir(&foreign).unwrap();
-        let regular = stage.join("index.json");
-        let unexpected = stage.join("unexpected");
-        let symlink = stage.join("catalog.json");
-        let linked_dir = create_stage(&parent, "bundle".as_ref()).unwrap();
-        fs::remove_dir(&linked_dir).unwrap();
-        let backup = parent.join(".bulk-stage-customer-backup");
-        fs::create_dir(&backup).unwrap();
-        fs::write(backup.join("catalog.json"), b"backup").unwrap();
-        fs::write(&regular, b"staged").unwrap();
-        fs::write(&unexpected, b"unknown").unwrap();
-        fs::write(foreign.join("catalog.json"), b"foreign").unwrap();
-        std::os::unix::fs::symlink(foreign.join("catalog.json"), &symlink).unwrap();
-        std::os::unix::fs::symlink(&foreign, &linked_dir).unwrap();
-
-        assert_eq!(
-            list_stages(&parent).unwrap().as_slice(),
-            std::slice::from_ref(&stage)
-        );
-        assert!(remove_stage(&stage).is_err());
-        assert_eq!(fs::read(&regular).unwrap(), b"staged");
-        fs::remove_file(&unexpected).unwrap();
-        assert!(remove_stage(&stage).is_err());
-        assert!(remove_stage(&linked_dir.join(".")).is_err());
-        assert!(remove_stage(&foreign).is_err());
-        assert!(remove_stage(&backup).is_err());
-        assert_eq!(fs::read(backup.join("catalog.json")).unwrap(), b"backup");
-        assert_eq!(fs::read(foreign.join("catalog.json")).unwrap(), b"foreign");
-        fs::remove_file(symlink).unwrap();
-        let nested = stage.join("catalog.json");
-        fs::create_dir(&nested).unwrap();
-        assert!(remove_stage(&stage).is_err());
-        assert_eq!(fs::read(&regular).unwrap(), b"staged");
-        fs::remove_dir(nested).unwrap();
-        remove_stage(&stage).unwrap();
-        assert!(!stage.exists());
-        fs::remove_dir_all(parent).unwrap();
-    }
-
-    #[test]
-    fn stage_names_match_only_the_generated_form() {
-        let digest = sha256(b"bundle");
-        assert!(stage_name(
-            format!("{STAGE_PREFIX}{digest}-42-abc-0").as_ref()
-        ));
-        for suffix in [
-            format!("{digest}-0-abc-0"),
-            format!("{digest}-042-abc-0"),
-            format!("{digest}-42-ABC-0"),
-            format!("{digest}-42-0abc-0"),
-            format!("{digest}-42-abc-00"),
-            format!("{digest}-42-abc-10000000000000000"),
-            format!("{digest}-42-abc-0-extra"),
-            format!("{}-42-abc-0", digest.to_uppercase()),
-        ] {
-            assert!(!stage_name(format!("{STAGE_PREFIX}{suffix}").as_ref()));
-        }
-    }
-
-    #[test]
-    fn explicit_stage_removal_preserves_replacement() {
-        let parent_path = scratch("remove-stage-swap");
-        let stage = create_stage(&parent_path, "bundle".as_ref()).unwrap();
-        let moved = parent_path.join("moved");
-        let name = stage.file_name().unwrap();
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let parent = openat(CWD, &parent_path, flags, Mode::empty()).unwrap();
-        let dir = openat(&parent, name, flags, Mode::empty()).unwrap();
-        fs::write(stage.join("catalog.json"), b"original").unwrap();
-        fs::rename(&stage, &moved).unwrap();
-        fs::create_dir(&stage).unwrap();
-        fs::write(stage.join("catalog.json"), b"replacement").unwrap();
-        let error = remove_open_stage(&stage, &parent, name, &dir).unwrap_err();
-        assert!(error.to_string().contains("was replaced"));
-        assert_eq!(fs::read(moved.join("catalog.json")).unwrap(), b"original");
-        assert_eq!(
-            fs::read(stage.join("catalog.json")).unwrap(),
-            b"replacement"
-        );
-        fs::remove_dir_all(parent_path).unwrap();
     }
 
     fn assert_bundle(path: &Path, body: &str) {

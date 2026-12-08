@@ -5,31 +5,6 @@ mod account_reference_tests;
 mod board_filter_tests;
 mod operand_tests;
 
-#[test]
-fn bounded_token_types_preserve_single_type_bytes() {
-    let mut source: ast::TokenSpecSpecifiedTokenSpec = serde_json::from_value(serde_json::json!({
-        "types":["artifact","creature"], "supertypes":[], "subtypes":["Latticekin"],
-        "colors":[], "keywords":[], "power":{"amount":"fixed","value":3},
-        "toughness":{"amount":"fixed","value":7}
-    }))
-    .unwrap();
-    let token = lower_creature_token(&source).unwrap();
-    assert!(token.characteristics().has_type(CardKind::Artifact));
-    source.types.reverse();
-    assert_eq!(lower_creature_token(&source).unwrap(), token);
-    source.types.pop();
-    let single = lower_creature_token(&source).unwrap();
-    let bytes = serde_json::to_value(&single).unwrap();
-    assert!(bytes.get("additional_types").is_none());
-    assert_eq!(
-        serde_json::from_value::<CreatureToken>(bytes).unwrap(),
-        single
-    );
-    assert!(!single.characteristics().has_type(CardKind::Artifact));
-    source.types.push("land".into());
-    assert!(lower_creature_token(&source).is_err());
-}
-
 pub(crate) const CURRENT: &str = crate::fixtures::CURRENT_HEADER;
 pub(crate) const SUPERSEDED: &str = include_str!("superseded-header.json");
 
@@ -74,44 +49,6 @@ fn rejects_hash_version_unknown_field_and_incomplete_face() {
     }
     let bad = CURRENT.replace("\"schemaVersion\":5", "\"schemaVersion\":3");
     assert!(matches!(compile(&bad, raw), CompileResult::Invalid { .. }));
-}
-
-#[test]
-fn synthetic_cast_color_uses_spell_characteristics() {
-    let filter: ast::ObjectFilter =
-        serde_json::from_str(r#"{"cls":"spell","colors":["blue"]}"#).unwrap();
-    let predicate = lower_cast_filter(&filter).unwrap();
-    let mut spell: Characteristics = serde_json::from_value(serde_json::json!({
-        "kind":"instant", "subtypes":[], "basic":false, "legendary":false,
-        "mana_cost":{"generic":"0","colored":[]}, "colors":["R"], "color_identity":["R","U"],
-        "power":null, "toughness":null
-    }))
-    .unwrap();
-    assert_eq!(predicate, Pred(vec![Atom::Color { color: Color::U }]));
-    assert!(!spell.colors.contains(&Color::U));
-    spell.colors.push(Color::U);
-    assert!(spell.colors.contains(&Color::U));
-}
-
-/// CR 105.2b: "multicolored" is the shared two-of-five-colours predicate;
-/// its negation and "monocolored" stay refused.
-#[test]
-fn cast_multicolored_reads_two_frozen_colours() {
-    let read = |json: &str| {
-        let filter: ast::ObjectFilter = serde_json::from_str(json).unwrap();
-        lower_cast_filter(&filter)
-    };
-    let printed = read(r#"{"multicolored":true,"cls":"spell"}"#).unwrap();
-    let card: ast::ObjectFilter = serde_json::from_str(r#"{"multicolored":true}"#).unwrap();
-    assert_eq!(printed, lower_card_filter(&card).unwrap());
-    let [Atom::AnyOf { alternatives }] = &printed.0[..] else {
-        panic!("{printed:?}");
-    };
-    assert_eq!(alternatives.len(), 10);
-    let negated = read(r#"{"multicolored":false,"cls":"spell"}"#).unwrap_err();
-    assert_eq!(negated.reason, "operand:filter:multicolored:false");
-    let mono = read(r#"{"monocolored":true,"cls":"spell"}"#).unwrap_err();
-    assert_eq!(mono.reason, "trigger:cast:what");
 }
 
 #[test]

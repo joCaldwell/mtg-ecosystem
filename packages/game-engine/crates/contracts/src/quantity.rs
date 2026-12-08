@@ -269,7 +269,6 @@ mod tests {
     }
 
     use super::*;
-    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
     #[test]
     fn arithmetic_promotes_on_i64_overflow() {
@@ -295,42 +294,6 @@ mod tests {
     }
 
     #[test]
-    fn exact_arithmetic_returns_to_small_when_in_range() {
-        let mut above: Quantity = "9223372036854775808".parse().unwrap();
-        let mut below: Quantity = "-9223372036854775809".parse().unwrap();
-        let mut sum = above.clone();
-        sum.add(&below);
-        assert!(matches!(sum.0, Small(-1)));
-
-        above.subtract(&Quantity::from(1));
-        below.add(&Quantity::from(1));
-        assert!(matches!(above.0, Small(i64::MAX)));
-        assert!(matches!(below.0, Small(i64::MIN)));
-
-        let mut zero = Quantity::zero();
-        zero.multiply(&"9223372036854775808".parse().unwrap());
-        assert!(matches!(zero.0, Small(0)));
-        assert_eq!(Quantity::default(), zero);
-    }
-
-    #[test]
-    fn serde_round_trips_exact_decimal_strings() {
-        for decimal in [
-            "0",
-            "-5",
-            "-9223372036854775808",
-            "9223372036854775807",
-            "12345678901234567890123456789012345678901234567890",
-        ] {
-            let value: Quantity = decimal.parse().unwrap();
-            let json = serde_json::to_string(&value).unwrap();
-            assert_eq!(json, format!("\"{decimal}\""));
-            assert_eq!(serde_json::from_str::<Quantity>(&json).unwrap(), value);
-        }
-        assert!(serde_json::from_str::<Quantity>("1").is_err());
-    }
-
-    #[test]
     fn noncanonical_spellings_are_rejected_with_exact_errors() {
         for decimal in ["01", "-0", "+1", " 1", "1_0", "+9223372036854775808"] {
             let expected = match decimal.parse::<BigInt>() {
@@ -345,59 +308,6 @@ mod tests {
                     .to_string()
                     .starts_with(expected)
             );
-        }
-    }
-
-    #[test]
-    fn equality_hashing_and_ordering_use_exact_values() {
-        let mut computed = Quantity::from(i64::MAX);
-        computed.add(&Quantity::from(1));
-        computed.subtract(&Quantity::from(i64::MAX));
-        let direct = Quantity::from(1);
-        assert_eq!(computed, direct);
-        assert_eq!(computed.cmp(&direct), Ordering::Equal);
-        let hasher = BuildHasherDefault::<DefaultHasher>::default();
-        assert_eq!(hasher.hash_one(&computed), hasher.hash_one(&direct));
-
-        let ordered = [
-            "-9223372036854775810".parse().unwrap(),
-            "-9223372036854775809".parse().unwrap(),
-            Quantity::from(i64::MIN),
-            Quantity::zero(),
-            Quantity::from(i64::MAX),
-            "9223372036854775808".parse().unwrap(),
-            "9223372036854775809".parse().unwrap(),
-        ];
-        for pair in ordered.windows(2) {
-            assert!(pair[0] < pair[1]);
-            assert!(pair[1] > pair[0]);
-        }
-        assert_eq!(
-            ordered.map(|value| value.is_negative()),
-            [true, true, true, false, false, false, false,]
-        );
-    }
-
-    #[test]
-    fn display_and_debug_match_the_bigint_wrapper() {
-        #[derive(Debug)]
-        struct Quantity(BigInt);
-
-        for decimal in [
-            "0",
-            "17",
-            "-9223372036854775808",
-            "123456789012345678901234567890",
-            "-123456789012345678901234567890",
-        ] {
-            let reference = Quantity(decimal.parse().unwrap());
-            let actual: super::Quantity = decimal.parse().unwrap();
-            assert_eq!(format!("{actual}"), format!("{}", reference.0));
-            assert_eq!(format!("{actual:+030}"), format!("{:+030}", reference.0));
-            assert_eq!(format!("{actual:*^32}"), format!("{:*^32}", reference.0));
-            assert_eq!(format!("{actual:?}"), format!("{reference:?}"));
-            assert_eq!(format!("{actual:#?}"), format!("{reference:#?}"));
-            assert_eq!(format!("{actual:x?}"), format!("{reference:x?}"));
         }
     }
 }

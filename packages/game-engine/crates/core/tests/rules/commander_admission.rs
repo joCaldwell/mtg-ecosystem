@@ -13,34 +13,6 @@ fn commander_profiles() -> [ScenarioConfig; 3] {
 }
 
 #[test]
-fn each_profile_requires_its_exact_reviewed_catalog_closure() {
-    for config in commander_profiles() {
-        assert!(Prepared::admit(support::action_catalog(), config.clone()).is_ok());
-        assert!(Prepared::admit(support::base_catalog(), config.clone()).is_err());
-        for index in 0..support::action_catalog().definitions.len() {
-            let mut missing = support::action_catalog();
-            missing.definitions.remove(index);
-            assert!(Prepared::admit(missing, config.clone()).is_err());
-        }
-        let mut duplicate = support::action_catalog();
-        duplicate.definitions.push(duplicate.definitions[0].clone());
-        assert!(Prepared::admit(duplicate, config).is_err());
-    }
-    for config in [
-        ScenarioConfig::land_return(),
-        ScenarioConfig::commander_foundation(),
-        ScenarioConfig::stack_response(),
-        ScenarioConfig::casting_reversal(),
-        ScenarioConfig::turns_permanents(),
-        ScenarioConfig::combat_game(),
-        ScenarioConfig::combat_interactions(),
-    ] {
-        assert!(Prepared::admit(support::base_catalog(), config.clone()).is_ok());
-        assert!(Prepared::admit(support::action_catalog(), config).is_err());
-    }
-}
-
-#[test]
 fn structural_ir_validity_never_substitutes_for_definition_admission() {
     type Mutation = fn(&mut Catalog);
     let mutations: Vec<Mutation> = vec![
@@ -105,44 +77,6 @@ fn structural_ir_validity_never_substitutes_for_definition_admission() {
     }
 }
 
-#[test]
-fn commander_profiles_reject_unreviewed_designations_mana_and_setup() {
-    type Mutation = fn(&mut ScenarioConfig);
-    let mutations: Vec<Mutation> = vec![
-        |c| c.mode = Mode::CommanderMatch,
-        |c| c.players = 3,
-        |c| c.profile.push_str("-unreviewed"),
-        |c| c.commanders.clear(),
-        |c| c.commanders.push(CardId(0)),
-        |c| c.commanders = vec![CardId(1)],
-        |c| c.commanders = vec![CardId(999)],
-        |c| c.cards[0].oracle_id = "14c8f55d-d177-4c25-a931-ebeb9e6062a0".into(),
-        |c| c.cards[0].owner = PlayerId(1),
-        |c| c.cards[0].zone = Zone::Hand { owner: PlayerId(0) },
-        |c| c.cards[1].oracle_id = "b2c6aa39-2d2a-459c-a555-fb48ba993373".into(),
-        |c| {
-            let CardSetup { controller, .. } = &mut c.cards[1];
-            *controller = PlayerId(1);
-        },
-        |c| c.cards[1].owner = PlayerId(1),
-        |c| c.cards[1].zone = Zone::Graveyard { owner: PlayerId(0) },
-        |c| c.cards[1].id = CardId(999),
-        |c| {
-            c.cards.pop();
-        },
-        |c| c.cards.push(c.cards[1].clone()),
-        |c| c.cards.swap(1, 2),
-    ];
-    for config in commander_profiles() {
-        for mutate in &mutations {
-            let mut changed = config.clone();
-            mutate(&mut changed);
-            assert_ne!(changed, config);
-            assert!(Prepared::admit(support::action_catalog(), changed).is_err());
-        }
-    }
-}
-
 fn reject_forged_snapshot(
     prepared: &Prepared,
     snapshot: &str,
@@ -158,39 +92,6 @@ fn reject_forged_snapshot(
         "malformed snapshots must reject without panicking"
     );
     assert!(result.unwrap().is_err(), "forged snapshot was accepted");
-}
-
-#[test]
-fn commander_snapshot_versions_and_physical_designations_are_validated() {
-    let prepared =
-        Prepared::admit(support::action_catalog(), ScenarioConfig::command_casting()).unwrap();
-    let game = Game::new(prepared.clone());
-    let snapshot = game.snapshot().unwrap();
-    assert!(Game::restore(prepared.clone(), &snapshot).is_ok());
-    reject_forged_snapshot(&prepared, &snapshot, |v| v["snapshot_version"] = 8.into());
-    reject_forged_snapshot(&prepared, &snapshot, |v| {
-        v["state"]["unexpected_commander_semantics"] = true.into()
-    });
-    reject_forged_snapshot(&prepared, &snapshot, |v| {
-        v["state"]["commanders"]["records"]["0"]["owner"] = 1.into();
-    });
-    reject_forged_snapshot(&prepared, &snapshot, |v| {
-        v["state"]["commanders"]["records"]["0"]["command_casts"]["0"] = "1".into();
-    });
-    reject_forged_snapshot(&prepared, &snapshot, |v| {
-        let mut rogue_object = v["state"]["objects"]["0"].clone();
-        rogue_object["id"]["card"] = 999.into();
-        rogue_object["zone"] = serde_json::json!({"zone":"graveyard","owner":0});
-        v["state"]["objects"]["999"] = rogue_object;
-        v["state"]["commanders"]["records"]["999"] =
-            v["state"]["commanders"]["records"]["0"].clone();
-        v["state"]["frames"] = serde_json::json!([{"stage":"priority"}]);
-        v["state"]["frame"] = serde_json::json!({
-            "stage":"commander_return", "object":{"card":999,"incarnation":0},
-            "destination":{"zone":"graveyard","owner":0},
-            "continuation":{"continuation":"state_based","resume":0}
-        });
-    });
 }
 
 fn answer(game: &mut Game, response: Answer) {

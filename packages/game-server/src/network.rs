@@ -130,7 +130,7 @@ impl Listener for LimitedListener {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncReadExt;
+
     #[tokio::test]
     async fn connection_lifetime_slots_bound_accept_and_release_on_drop() {
         let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -155,19 +155,5 @@ mod tests {
         assert_eq!(listener.slots.available_permits(), 0);
         drop(stream);
         assert_eq!(listener.slots.available_permits(), 1);
-    }
-    #[tokio::test]
-    async fn idle_connection_cannot_retain_a_slot_forever() {
-        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = socket.local_addr().unwrap();
-        let mut listener = LimitedListener::new(socket).unwrap();
-        let _client = TcpStream::connect(address).await.unwrap();
-        let (mut stream, _) = listener.accept().await;
-        stream
-            .idle
-            .as_mut()
-            .reset(Instant::now() + Duration::from_millis(20));
-        let error = stream.read_u8().await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 }

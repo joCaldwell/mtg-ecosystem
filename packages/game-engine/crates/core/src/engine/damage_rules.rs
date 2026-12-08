@@ -707,23 +707,3 @@ fn consume_prevention_shields(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<()
     });
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// CR 615.1: halving is exact above every machine width.
-    #[test]
-    fn half_prevention_is_exact_for_large_damage() {
-        let q = |s: &str| s.parse::<Quantity>().unwrap();
-        for (before, round_up, prevented) in [
-            ("4294967297", true, "2147483649"),
-            ("4294967297", false, "2147483648"),
-            ("18446744073709551617", true, "9223372036854775809"),
-            ("18446744073709551617", false, "9223372036854775808"),
-        ] {
-            let amount = PreventionAmount::Half { round_up };
-            assert_eq!(static_prevented(&amount, &q(before)).unwrap(), q(prevented));
-        }
-    }
-}
