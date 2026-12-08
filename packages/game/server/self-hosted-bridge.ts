@@ -22,7 +22,7 @@ export interface BridgeOptions {
    * download it offers then. */
   update?(required: boolean, release: ServerRelease | null): void;
 }
-const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "completed", "shutdown", "owner_deleted"]);
+const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "owner_ended", "completed", "shutdown", "owner_deleted"]);
 const gameId = (value: unknown) => typeof value === "object" && value !== null && typeof (value as GameStopTarget).id === "string" && /^[a-f0-9]{32}$/.test((value as GameStopTarget).id);
 
 /** Runs until the key is revoked or `signal` aborts; reconnects otherwise. */

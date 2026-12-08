@@ -39,7 +39,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.end(reply.body); return;
   }
   const body = req.method === "POST" ? await readJson(req) : {};
-  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat))?$/);
+  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);
   if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), server(body.server_id)) });
   if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.list(actor) });
@@ -50,5 +50,8 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   if (match && req.method === "GET" && !match[2]) return json(200, { game: await games.get(actor, match[1]) });
   if (match && req.method === "POST" && match[3] === "resume") return json(200, await games.resume(actor, match[1]));
   if (match && req.method === "POST" && match[3] === "seat") return json(200, await games.humanSeat(actor, match[1]));
+  // The owner ends a game (no result), then removes it once ended.
+  if (match && req.method === "POST" && match[3] === "end") return json(200, { game: await games.endGame(actor, match[1]) });
+  if (match && req.method === "DELETE" && !match[2]) return json(200, await games.removeGame(actor, match[1]));
   return json(404, { error: "Game operation not found" });
 }

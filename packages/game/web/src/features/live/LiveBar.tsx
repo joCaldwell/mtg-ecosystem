@@ -11,11 +11,12 @@ import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
 
 /** The way out of the game: a link where the host has one, and the same
- * place as a command for the ⋯ menu. */
+ * place as a command for the ⋯ menu. `end` asks to end the game for good. */
 export interface LiveBack {
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;
+  readonly end?: (() => void) | undefined;
 }
 
 /** One row of Pass ▾: a yield, Always pass for the top trigger, or Full
@@ -214,6 +215,7 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
     <TableMenu label="Game" {...more.menu} note={menuNote} items={[
       ...menu,
       ...(back ? [{ kind: 'action', id: 'leave', label: 'Leave game', onSelect: back.go } as const] : []),
+      ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End game…', onSelect: back.end } as const] : []),
     ]} />
     {editing && <StopsDialog stops={stops} onChange={onStopsChange} rules={rules} current={setup ? null : { side, step }}
       onClose={() => setEditing(false)} />}
