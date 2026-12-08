@@ -67,7 +67,6 @@ pub(crate) fn shell(
         layout: FaceLayout::Single,
         back_face: None,
         source_labels: None,
-        x_mana_cost: printed_cost.x,
         flashback: None,
         graveyard_costs: vec![],
         face_down: None,
@@ -91,6 +90,7 @@ pub(crate) fn shell(
             all_creature_types: false,
             hybrid_mana: printed_cost.hybrid,
             mana_cost: printed_cost.base,
+            mana_cost_x: printed_cost.x,
             colors,
             color_identity: card.source.color_identity.clone(),
             power,
@@ -238,23 +238,31 @@ pub(crate) fn finish(mut definition: Definition, labels: SourceLabels) -> Defini
 }
 
 /// A printed mana cost: its fixed symbols, its ordered two-color hybrid and
-/// single-color Phyrexian symbols, and whether it begins with one `{X}`.
+/// single-color Phyrexian symbols, and how many `{X}` symbols it begins with.
 pub(crate) struct PrintedSpellCost {
     pub(crate) base: ManaCost,
     pub(crate) hybrid: Vec<ColorHybridSymbol>,
-    pub(crate) x: bool,
+    pub(crate) x: u8,
 }
 
-/// CR 107.3, 107.4e-f, 202.1 and 601.2b/f: X is announced once while casting
-/// and adds that much generic mana; each hybrid or Phyrexian symbol is paid
-/// with one of its listed alternatives. A cost with several X symbols, a
-/// monocolored or Phyrexian-hybrid symbol, or a colorless Phyrexian symbol
-/// has no runtime cost and rejects.
+/// The `{X}` symbols a printed mana cost begins with, and the rest of it.
+pub(crate) fn leading_x(text: &str) -> (u8, &str) {
+    let mut rest = text;
+    let mut count = 0u8;
+    while let Some(after) = rest.strip_prefix("{X}") {
+        count += 1;
+        rest = after;
+    }
+    (count, rest)
+}
+
+/// CR 107.3, 107.3i, 107.4e-f, 202.1 and 601.2b/f: X is announced once while
+/// casting, and each `{X}` adds that much generic mana; each hybrid or
+/// Phyrexian symbol is paid with one of its listed alternatives. An X after
+/// another symbol, a monocolored or Phyrexian-hybrid symbol, or a colorless
+/// Phyrexian symbol has no runtime cost and rejects.
 pub(crate) fn spell_cost(text: &str) -> Result<PrintedSpellCost, Failure> {
-    let (x, rest) = match text.strip_prefix("{X}") {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
+    let (x, rest) = leading_x(text);
     if rest.contains("{X}") {
         return Err(unsupported("source.mana_cost", "repeated or trailing X"));
     }

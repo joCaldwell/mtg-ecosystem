@@ -365,6 +365,7 @@ fn kernel_set(
                 query,
                 HistoryContext {
                     source: entry.source,
+                    candidate: Some(object.id),
                     candidate_controller: Some(object.controller),
                     ..HistoryContext::for_controller(you)
                 },
@@ -637,7 +638,9 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         } => {
             let facts = txn.source_facts(txn.entry(frame.stack_id)?)?;
             let value = match stat {
-                mtg_contracts::kir::Stat::ManaValue => facts.characteristics.printed_mana_value(),
+                mtg_contracts::kir::Stat::ManaValue => {
+                    txn.mana_value_of(facts.object, &facts.characteristics)
+                }
                 mtg_contracts::kir::Stat::Power => facts.characteristics.power.unwrap_or_default(),
                 mtg_contracts::kir::Stat::Toughness => {
                     facts.characteristics.toughness.unwrap_or_default()

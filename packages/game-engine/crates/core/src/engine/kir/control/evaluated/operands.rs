@@ -1568,7 +1568,7 @@ fn evaluated_amount(
             match stat {
                 Stat::Power => facts.characteristics.power.unwrap_or_default(),
                 Stat::Toughness => facts.characteristics.toughness.unwrap_or_default(),
-                Stat::ManaValue => facts.characteristics.printed_mana_value(),
+                Stat::ManaValue => txn.mana_value_of(facts.object, &facts.characteristics),
             }
         }
         Amount::Count { set }

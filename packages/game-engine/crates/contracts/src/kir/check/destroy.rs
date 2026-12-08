@@ -59,25 +59,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                for atom in &filter.0 {
-                    if let Atom::History { query, value, .. } = atom {
-                        if value.is_negative() || query.player != HistoryPlayer::CandidateController
-                        {
-                            return unaudited(
-                                "history requires a candidate controller and nonnegative threshold",
-                            );
-                        }
-                        self.history_query(query, true)?;
-                    }
-                }
-                let ordinary = Pred(
-                    filter
-                        .0
-                        .iter()
-                        .filter(|atom| !matches!(atom, Atom::History { .. }))
-                        .cloned()
-                        .collect(),
-                );
+                let ordinary = self.battlefield_set_history(filter)?;
                 Self::audit_set_filter(
                     &ZoneExpr::Battlefield,
                     &self.without_source_exclusion(&self.without_attachment_host(&ordinary))?,

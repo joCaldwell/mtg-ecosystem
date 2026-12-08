@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "143512dcd6b753c51048fb254fd3b3b4b997a29d2a7c012e1006aa73e2ae23ca",
+    "8c890ff6ebbccc5b4eec1b1dc0737285b0a2574ce39543812351a199918ec796",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -681,7 +681,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
     for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
         forest.activated.push(ActivatedAbility {
             keyword: None,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],
@@ -865,7 +865,7 @@ fn activation_condition_shapes() -> Vec<Game> {
         if d.name == "Forest" {
             d.activated.push(ActivatedAbility {
                 keyword: None,
-                x_mana_cost: false,
+                x_mana: 0,
                 hybrid_mana: vec![],
                 cost: ActivationCost(vec![CostTerm::Mana {
                     cost: ManaCost {
@@ -1383,7 +1383,7 @@ fn suspended_activation_orders() -> Vec<Game> {
     ring.activated.push(ActivatedAbility {
         keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         restriction: None,
         cost,
@@ -1907,7 +1907,7 @@ fn loyalty_activation() -> String {
     walker.characteristics.loyalty = Some(3.into());
     walker.activated.push(ActivatedAbility {
         keyword: None,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
