@@ -558,7 +558,7 @@ fn pattern_holds(
                     let found = entrant.zone == Zone::Battlefield
                         && holds(pred, Some(&facts), you, subject, &identity);
                     if found {
-                        entry_witness = Some(self::entry_witness(entrant, &witness)?);
+                        entry_witness = Some(self::entry_witness(entrant, witness)?);
                     }
                     found
                 } else {
@@ -622,7 +622,7 @@ fn pattern_holds(
                     you, attacker.object, &identity))
         }
         EventPattern::AttackDeclaration { .. } => {
-            attack_declaration_holds(pattern, &witness, you, attached_player, |attacker, pred| {
+            attack_declaration_holds(pattern, witness, you, attached_player, |attacker, pred| {
                 holds(
                     pred,
                     Some(&observers.frozen_event_fact(attacker)),
@@ -676,7 +676,7 @@ fn pattern_holds(
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
         }
-        EventPattern::StepBegins { .. } => step_pattern_holds(pattern, &witness, you),
+        EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, you),
         EventPattern::DealsDamage {
             permanent_recipient,
             ..

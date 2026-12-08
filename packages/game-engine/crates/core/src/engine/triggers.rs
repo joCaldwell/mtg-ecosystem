@@ -187,16 +187,20 @@ struct TriggerMember<'a> {
     repeat: u32,
 }
 
+/// A committed trigger instance: occurrence, source, ability, member and
+/// its additional-trigger repeat (CR 603.2d).
+type CommittedTrigger<'a> = (
+    Option<&'a TriggerOccurrenceId>,
+    Option<ObjectId>,
+    EffectiveTriggerAbility,
+    WitnessMember,
+    u32,
+);
+
 #[derive(Default)]
 struct TriggerOccurrences<'a> {
     members: BTreeSet<TriggerMember<'a>>,
-    committed: BTreeSet<(
-        Option<&'a TriggerOccurrenceId>,
-        Option<ObjectId>,
-        EffectiveTriggerAbility,
-        WitnessMember,
-        u32,
-    )>,
+    committed: BTreeSet<CommittedTrigger<'a>>,
     movements: BTreeSet<(
         ObjectId,
         CardFace,
