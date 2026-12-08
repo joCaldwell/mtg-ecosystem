@@ -12,10 +12,11 @@ macro_rules! record {
     };
 }
 
-const CARDS: [&str; 3] = [
+const CARDS: [&str; 4] = [
     record!("20129459-a386-41eb-899d-1aede3427300"), // Aggravated Assault
     record!("d4f28a4b-d821-4132-bdec-4c528318f8e2"), // Hellkite Charger
     record!("28eb696f-a42c-4444-8139-dfd62029e020"), // Cautious Survivor
+    record!("b7f72e54-7e3a-4720-be69-fc8c5eb4c190"), // Crumbling Colossus
 ];
 
 const P0: PlayerId = PlayerId(0);
@@ -122,7 +123,10 @@ fn play(g: &mut Game, attackers: &[u32], pays: &mut Vec<bool>, stop: impl Fn(&Ga
                 attackers
                     .iter()
                     .map(|id| Driver::object(g, *id))
-                    .filter(|object| !g.state.rules.objects[&object.card].tapped)
+                    .filter(|object| {
+                        g.zone(*object) == Some(Zone::Battlefield)
+                            && !g.state.rules.objects[&object.card].tapped
+                    })
                     .map(|object| (object, P1))
                     .collect(),
             ),
@@ -134,6 +138,9 @@ fn play(g: &mut Game, attackers: &[u32], pays: &mut Vec<bool>, stop: impl Fn(&Ga
                 };
                 d.pick_one(&Candidate::Flag { flag }).unwrap()
             }
+            Reason::OrderTriggers => Answer::Order {
+                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+            },
             Reason::Mana { .. } => {
                 pay_to_priority(g, u64::MAX, vec![]);
                 continue;
@@ -228,13 +235,16 @@ fn added_phases_are_whole_phases() {
     assert_eq!(life(&g, P0), plus(&start, 2));
 
     // Hellkite Charger: paid, it untaps and attacks again in an added
-    // combat; unpaid, the turn has one combat.
+    // combat; unpaid, the turn has one combat. Crumbling Colossus's delayed
+    // "sacrifice it at end of combat", made in the first combat, fires once
+    // at that combat's end (CR 603.7b), so it misses the added combat; the
+    // driver restores and recovers at every position in between.
     for paid in [true, false] {
-        let mut cards = vec![("Hellkite Charger", false)];
+        let mut cards = vec![("Hellkite Charger", false), ("Crumbling Colossus", false)];
         cards.extend(mountains(7));
         let mut g = game(&cards);
         let foe = life(&g, P1);
-        play(&mut g, &[0], &mut vec![paid], |g| {
+        play(&mut g, &[0, 1], &mut vec![paid], |g| {
             g.state.rules.turn.step == TurnStep::End
         });
         let combats = if paid {
@@ -248,7 +258,7 @@ fn added_phases_are_whole_phases() {
         assert_eq!(phases(&g), expected, "paid {paid}");
         assert_eq!(
             life(&g, P1),
-            plus(&foe, if paid { -10 } else { -5 }),
+            plus(&foe, if paid { -17 } else { -12 }),
             "paid {paid}"
         );
     }
