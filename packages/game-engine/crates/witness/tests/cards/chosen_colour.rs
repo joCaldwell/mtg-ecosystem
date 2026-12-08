@@ -13,6 +13,10 @@
 //! CAP-54 cell 3: "the color or colors of your choice" names one to five
 //! colors as the effect is applied (CR 105.4, 608.2d); the object becomes
 //! exactly those colors.
+//!
+//! CAP-61 cell 3: Painter's Servant adds the chosen color to cards in every
+//! zone, spells and permanents (CR 105.3, 611.3a, 613.1e); a later setter
+//! replaces the result (CR 613.7).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{
     Change, ChangeOp, ColorsValue, StaticEffect, Tiers, ValueKind, definition_tiers,
@@ -37,6 +41,10 @@ const ALCHORS_TOMB: &str = record!("61473d8e-45f1-4753-918d-04918a466031");
 /// "As this enchantment enters, choose a color. All nonland permanents are
 /// the chosen color."
 const SHIFTING_SKY: &str = record!("4634fd4e-5b38-4cfb-ab73-bf3b14b3bdee");
+/// "As this creature enters, choose a color. All cards that aren't on the
+/// battlefield, spells, and permanents are the chosen color in addition to
+/// their other colors."
+const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
 /// "Destroy target artifact or enchantment."
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 /// "{T}: Target creature becomes the color or colors of your choice until
@@ -359,8 +367,13 @@ fn sky_game(sky_in_hand: bool) -> Game {
 /// Seat 0 casts Shifting Sky and names `color` as it enters (CR 614.12),
 /// restoring with the entry choice open.
 fn cast_sky(g: &mut Game, color: Color, quantum: u64) {
-    Driver::cast(g, CardId(SKY));
-    Driver::pay(g, &SKY_ISLANDS);
+    cast_naming(g, SKY, &SKY_ISLANDS, color, quantum);
+}
+
+/// Seat 0 casts `card` with `lands` and names `color` as it enters.
+fn cast_naming(g: &mut Game, card: u32, lands: &[u32], color: Color, quantum: u64) {
+    Driver::cast(g, CardId(card));
+    Driver::pay(g, lands);
     for _ in 0..8 {
         let d = Driver::request(g, quantum);
         if d.candidates.contains(&Candidate::Color { color }) {
@@ -374,7 +387,7 @@ fn cast_sky(g: &mut Game, color: Color, quantum: u64) {
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
         Driver::pass(g);
     }
-    panic!("Shifting Sky asked no color");
+    panic!("{card} asked no color");
 }
 
 /// Seat 0 casts `card` from hand, paying with `lands`, aimed at `target`.
@@ -707,4 +720,71 @@ fn the_color_or_colors_of_your_choice() {
         next_turn(&mut g);
         assert_eq!(colors(&g, row.target), row.after_turn);
     }
+}
+
+/// CR 105.3, 611.3a, 613.1e: Painter's Servant names blue and adds it to
+/// permanents (a land too), cards in hand and graveyard, and a spell as it
+/// is cast. Seat 1 still sees nothing of seat 0's hand. A later "becomes
+/// the color of your choice" replaces the added blue (CR 613.7).
+#[test]
+fn painters_servant_adds_its_colour_everywhere() {
+    const PAINTER: u32 = 0;
+    const YARGLE: u32 = 1;
+    const VISIONARY: u32 = 2;
+    const HAND_BEARS: u32 = 3;
+    const DEAD_BEARS: u32 = 4;
+    const ISLANDS: [u32; 2] = [5, 6];
+    const FORESTS: [u32; 2] = [7, 8];
+    let catalog = catalog_of(&[
+        (PAINTERS_SERVANT, Tiers::EXECUTES),
+        (TIDAL_VISIONARY, Tiers::EXECUTES),
+        (YARGLE_AND_MULTANI, Tiers::ALL),
+    ]);
+    let board = Board::new(catalog, "cap61-painters-servant")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Painter's Servant", 0, 0, true)
+        .permanent_or_hand("Yargle and Multani", 1, 1, false)
+        .permanent_or_hand("Tidal Visionary", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false);
+    let mut g = Game::with_trace(
+        board.libraries("Island", 8).seed([61; 32]).prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::request(&mut g, u64::MAX);
+    cast_naming(&mut g, PAINTER, &ISLANDS, Color::U, u64::MAX);
+    for (card, expected) in [
+        (PAINTER, &[Color::U][..]),
+        (YARGLE, &[Color::U, Color::B, Color::G]),
+        (VISIONARY, &[Color::U]),
+        (HAND_BEARS, &[Color::U, Color::G]),
+        (DEAD_BEARS, &[Color::U, Color::G]),
+        (FORESTS[0], &[Color::U]),
+    ] {
+        assert_eq!(colors(&g, card), expected, "card {card}");
+    }
+    let QueryResult::Complete(QueryValue::Observation(observation)) =
+        g.observe(P1, Budget::new(u64::MAX))
+    else {
+        panic!("expected permitted observation");
+    };
+    assert!(observation.view.objects.iter().all(|o| {
+        o.zone != (Zone::Hand { owner: P0 }) || (o.characteristics.is_none() && o.names.is_none())
+    }));
+
+    Driver::cast(&mut g, CardId(HAND_BEARS));
+    Driver::pay(&mut g, &FORESTS);
+    assert_eq!(colors(&g, HAND_BEARS), [Color::U, Color::G]);
+    settle(&mut g);
+
+    activate(&mut g, VISIONARY, YARGLE);
+    let d = colour_ask(&mut g, u64::MAX);
+    name(&mut g, &d, Color::R);
+    settle(&mut g);
+    assert_eq!(colors(&g, YARGLE), [Color::R]);
+    assert_eq!(colors(&g, HAND_BEARS), [Color::U, Color::G]);
 }

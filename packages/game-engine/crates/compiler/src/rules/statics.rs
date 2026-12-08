@@ -1016,6 +1016,38 @@ fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
 /// the stack, and one on "cards that aren't on the battlefield" every other
 /// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
 /// other subject, which [`scope`] lowers.
+/// CR 611.3a: a set named as alternatives of different classes ("cards
+/// that aren't on the battlefield, spells, and permanents"), one per
+/// part, since each class reads its own zones.
+fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
+    let filter = match what {
+        ast::ObjectRef::Each(x) => &x.filter,
+        ast::ObjectRef::All(x) => &x.filter,
+        _ => return None,
+    };
+    let children = filter.any_of.as_ref()?;
+    if present_fields(filter) != ["any_of"]
+        || children.len() < 2
+        || children.iter().any(|child| child.cls.is_none())
+    {
+        return None;
+    }
+    Some(
+        children
+            .iter()
+            .map(|child| {
+                let mut part = what.clone();
+                if let ast::ObjectRef::Each(x) = &mut part {
+                    x.filter = Box::new(child.clone());
+                } else if let ast::ObjectRef::All(x) = &mut part {
+                    x.filter = Box::new(child.clone());
+                }
+                part
+            })
+            .collect(),
+    )
+}
+
 fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
     let mut filter = match what {
         ast::ObjectRef::Each(x) => x.filter.clone(),
@@ -2527,6 +2559,40 @@ fn modify(
     }
     if let Some((filter, cast)) = cast_spells(&x.what) {
         return spell_ability_grant(x, filter, cast, site);
+    }
+    if let Some(parts) = class_alternatives(&x.what) {
+        let mut out = Vec::new();
+        for what in parts {
+            let part = ast::StaticEffectModify {
+                what: Box::new(what),
+                ..x.clone()
+            };
+            out.extend(modify(&part, site)?);
+        }
+        // An object of two classes (a card spell) gets each part's changes;
+        // only additions leave it as one static would (CR 613.1d-e).
+        let additive = |change: &Change| {
+            matches!(
+                change,
+                Change::AddTypes { .. }
+                    | Change::AllCreatureTypes
+                    | Change::Colors {
+                        op: kir::ChangeOp::Add,
+                        ..
+                    }
+                    | Change::Subtypes {
+                        op: kir::ChangeOp::Add,
+                        ..
+                    }
+            )
+        };
+        if !out.iter().all(|s| match &s.effect {
+            StaticEffect::Continuous { changes, .. } => changes.iter().all(additive),
+            _ => false,
+        }) {
+            return Err(gap("scope:class-alternatives"));
+        }
+        return Ok(out);
     }
     let condition = x.condition.as_deref().map(condition).transpose()?;
     let mut affects = match zoned_scope(&x.what)? {

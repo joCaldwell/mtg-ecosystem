@@ -15,6 +15,16 @@ impl RulesTxn {
         structural_characteristics(self, object)
     }
 
+    /// A proposed spell's values as it would be on the stack (CR 601.3e).
+    #[inline]
+    pub(in crate::engine) fn proposal_characteristics<'a>(
+        &self,
+        object: &Object,
+        printed: &'a Characteristics,
+    ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+        proposal_characteristics(self, object, printed)
+    }
+
     #[inline]
     pub(crate) fn color_layer(
         &self,
@@ -219,18 +229,8 @@ fn color_layer_with_sources<'txn>(
         let Change::Colors { op, colors: value } = change else {
             continue;
         };
-        let set = match value {
-            mtg_contracts::kir::ColorsValue::Listed { colors } => colors.as_slice(),
-            // CR 607.2d: the source's entry color; none chosen sets nothing.
-            mtg_contracts::kir::ColorsValue::SourceChosen {} => {
-                match &txn.current(source)?.entry_selection {
-                    Some(EntrySelection::Color { color }) => std::slice::from_ref(color),
-                    _ => continue,
-                }
-            }
-            mtg_contracts::kir::ColorsValue::Chosen { .. } => {
-                return Err("chosen colors in a static".into());
-            }
+        let Some(set) = static_colors(txn.current(source)?, value)? else {
+            continue;
         };
         colors.push(((time, Some(txn.source_rank(source))), *op, set));
     }
@@ -243,6 +243,78 @@ fn color_layer_with_sources<'txn>(
     // CR 613.8a: static color scopes cannot read colors, and a
     // resolved change always affects its captured objects.
     if let Some(colors) = fold_colors(&facts.colors, colors.into_iter().chain(resolved))? {
+        facts.to_mut().colors = colors;
+    }
+    Ok(facts)
+}
+
+/// The colors a static's [`Change::Colors`] names: listed, or (CR 607.2d)
+/// the source's entry color; none chosen names nothing.
+fn static_colors<'a>(
+    source: &'a Object,
+    value: &'a mtg_contracts::kir::ColorsValue,
+) -> Result<Option<&'a [mtg_contracts::Color]>, String> {
+    Ok(match value {
+        mtg_contracts::kir::ColorsValue::Listed { colors } => Some(colors.as_slice()),
+        mtg_contracts::kir::ColorsValue::SourceChosen {} => match &source.entry_selection {
+            Some(EntrySelection::Color { color }) => Some(std::slice::from_ref(color)),
+            _ => None,
+        },
+        mtg_contracts::kir::ColorsValue::Chosen { .. } => {
+            return Err("chosen colors in a static".into());
+        }
+    })
+}
+
+/// CR 601.2f, 601.3e: a proposed spell's values as it would be on the
+/// stack, under its caster (`object`): its proposed face (`printed`) with
+/// the statics that reach spells in layers 4 and 5. No resolved effect
+/// has captured it yet (CR 400.7).
+fn proposal_characteristics<'a>(
+    txn: &RulesTxn,
+    object: &Object,
+    printed: &'a Characteristics,
+) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+    let mut facts = txn.proposal_types(object, printed)?;
+    if !txn.global_types()?.zoned {
+        return Ok(facts);
+    }
+    let spell = Object {
+        zone: Zone::Stack,
+        ..object.clone()
+    };
+    let setters = txn.land_type_setters(None);
+    let mut colors = vec![];
+    for (source, key, effect) in txn.indexed_battlefield_statics(None) {
+        let StaticEffect::Continuous {
+            affects, changes, ..
+        } = effect
+        else {
+            continue;
+        };
+        // The checker admits a zoned scope only without a condition.
+        if !affects
+            .zone()
+            .is_some_and(|zone| crate::engine::layers::types::zone_reaches(zone, &spell))
+            || !changes.iter().any(|c| c.layer() == Layer::Color)
+            || !txn.static_matches(affects, source, &spell, &facts, spell.controller)
+            || !txn.static_exists(source, key, Some(Layer::Color), &[], setters)?
+        {
+            continue;
+        }
+        for change in changes {
+            if let Change::Colors { op, colors: value } = change
+                && let Some(set) = static_colors(source, value)?
+            {
+                let stamp = (
+                    source.keyword_timestamp.unwrap_or(0),
+                    Some(txn.source_rank(source.id)),
+                );
+                colors.push((stamp, *op, set));
+            }
+        }
+    }
+    if let Some(colors) = fold_colors(&facts.colors, colors.into_iter())? {
         facts.to_mut().colors = colors;
     }
     Ok(facts)
