@@ -471,7 +471,7 @@ fn block_rules_permit(
     blocker: ObjectId,
     attacker: ObjectId,
 ) -> Result<bool, String> {
-    for (source, rule) in txn.static_declaration_rules()? {
+    for (source, rule) in txn.static_declaration_rules(|r| matches!(r, StaticRule::Block { .. }))? {
         let permitted = match rule {
             StaticRule::Block {
                 affects,
@@ -502,7 +502,7 @@ fn blocker_count_bounds(txn: &RulesTxn, attacker: ObjectId) -> Result<(u32, Opti
         1
     };
     let mut most: Option<u32> = None;
-    for (source, rule) in txn.static_declaration_rules()? {
+    for (source, rule) in txn.static_declaration_rules(|r| matches!(r, StaticRule::Block { .. }))? {
         if let StaticRule::Block {
             affects,
             restriction,
@@ -526,7 +526,9 @@ fn attack_defender_permitted(
     defender: PlayerId,
     planeswalker: bool,
 ) -> Result<bool, String> {
-    for (source, rule) in txn.static_declaration_rules()? {
+    for (source, rule) in
+        txn.static_declaration_rules(|r| matches!(r, StaticRule::AttackRestriction { .. }))?
+    {
         if let StaticRule::AttackRestriction {
             affects,
             defender: who,

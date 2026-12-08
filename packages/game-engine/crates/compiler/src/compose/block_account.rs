@@ -1087,6 +1087,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::RedirectDamage(_)
             | S::Prohibit(_)
             | S::Replacement(_)
+            | S::UntapStepSuppression(_)
     )
 }
 
@@ -2702,6 +2703,20 @@ impl<'a> Walker<'a> {
         if matches!((field, word), ("to", "hand") | ("owner", "owner"))
             && path.rsplit_once('/').is_some_and(|(cost, _)| {
                 matches!(self.paths.cost(cost), Some(ast::Cost::Return(_)))
+            })
+        {
+            return Ok(());
+        }
+        // CR 502.3: "its controller's untap step" is fixed by the typed
+        // untap-step static and names no player of the block.
+        if (field, word) == ("owner", "each-affected-objects-controller")
+            && path.strip_suffix("/step/owner").is_some_and(|effect| {
+                self.tree.nodes(effect).any(|node| {
+                    matches!(
+                        node,
+                        ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepSuppression(_))
+                    )
+                })
             })
         {
             return Ok(());

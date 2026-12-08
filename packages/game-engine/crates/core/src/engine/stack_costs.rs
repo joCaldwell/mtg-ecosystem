@@ -611,12 +611,8 @@ fn announce_ability(
         .next_stack_id
         .checked_add(1)
         .ok_or("stack ID resource limit")?;
-    let cost_lock = txn.activation_cost_lock(
-        object,
-        player,
-        false,
-        &txn.object_activated(object, ability)?.cost_changes,
-    )?;
+    let cost_lock =
+        txn.activation_cost_lock(object, player, Some(txn.object_activated(object, ability)?))?;
     let total_cost = costs::locked_activation_total(cost.fixed_mana(), cost_lock.as_ref())?;
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
