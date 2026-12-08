@@ -2,3 +2,5 @@
   display: grid;
   gap: var(--s-4);
 }
+.picked { display: flex; align-items: center; gap: var(--s-3); }
+.pickedCard { display: grid; gap: var(--s-1); flex: 1; min-inline-size: 0; }

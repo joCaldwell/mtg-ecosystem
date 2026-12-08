@@ -2,13 +2,13 @@ import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { editTitle } from "../../domain/documents.ts";
 import { RichText } from "../../mtg/index.ts";
-import { Chip, EmptyState, ErrorNote, Loading, Row, Stack, Text } from "../../ui/index.ts";
+import { Chip, EmptyState, ErrorPanel, Loading, Row, Stack, Text } from "../../ui/index.ts";
 import { HistoryEntry } from "./HistoryEntry.tsx";
 
 /** Read-only audit view. Earlier drafts never expose approval controls. */
 export function ProposalHistory({ unreviewed }: { unreviewed: number }) {
   const history = useQuery(api.proposalHistory, [], "inbox");
-  if (history.error) return <ErrorNote>{history.error}</ErrorNote>;
+  if (history.error) return <ErrorPanel title="Couldn't load earlier proposals" onRetry={history.reload}>{history.error}</ErrorPanel>;
   if (!history.data) return <Loading />;
   const { document_edits, proposals } = history.data;
   return <Stack gap={5}>
@@ -18,7 +18,7 @@ export function ProposalHistory({ unreviewed }: { unreviewed: number }) {
     {unreviewed > 0 && <Text tone="soft" size="sm">{unreviewed === 1 ? "1 of your decisions is" : `${unreviewed} of your decisions are`} not yet read by an agent</Text>}
     {!document_edits.length && !proposals.length && <EmptyState icon="log" title="No proposal history yet" />}
     {document_edits.map(edit => <HistoryEntry key={`edit-${edit.id}`} title={`${editTitle(edit)} · #${edit.id}`} status={edit.disposition === "current" ? edit.status : edit.disposition}
-      subject={edit.deck_name ?? "Profile"} author={edit.author_display ?? edit.author} createdAt={edit.created_at}
+      subject={edit.deck_name ?? "About you"} author={edit.author_display ?? edit.author} createdAt={edit.created_at}
       basis={[edit.group_id ? `Edit group #${edit.group_id}` : "", edit.superseded_by ? `Replaced by #${edit.superseded_by}` : ""].filter(Boolean).join(" · ")}>
       <RichText text={edit.reason} />
       <RichText text={edit.payload.content ?? edit.payload.description ?? edit.payload.engine_name ?? ""} />

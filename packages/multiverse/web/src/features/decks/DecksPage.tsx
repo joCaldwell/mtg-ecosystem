@@ -11,7 +11,7 @@ import { CardRef, DeckCard } from "../../mtg/index.ts";
 import {
   Button,
   Chip,
-  ErrorNote,
+  ErrorPanel,
   EmptyState,
   Icon,
   Loading,
@@ -88,7 +88,7 @@ export function DecksPage() {
       }
     >
       <div className={styles.body}>
-        {decks.error && !decks.data && <ErrorNote>{decks.error}</ErrorNote>}
+        {decks.error && !decks.data && <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel>}
         {decks.loading && <Loading />}
         {decks.data &&
           (rows.length === 0 ? (

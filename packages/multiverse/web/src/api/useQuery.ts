@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLive, type LiveScope } from "./live.tsx";
+import { errorWords } from "./transport.ts";
 
 export interface Query<T> {
   /** The last successful result. Kept while a refetch is in flight, so a live
@@ -30,7 +31,7 @@ export function useQuery<T>(load: () => Promise<T>, deps: unknown[], scope: Live
         setData(value);
         setError(null);
       })
-      .catch((e: unknown) => current && setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => current && setError(errorWords(e)))
       .finally(() => current && setLoading(false));
     return () => {
       current = false;

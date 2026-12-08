@@ -3,14 +3,16 @@ import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { href } from "../../app/routes.ts";
 import { ColorIdentity, DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, EmptyState, Loading } from "../../ui/index.ts";
+import type { ReactNode } from "react";
+import { ButtonLink, ErrorPanel, Loading } from "../../ui/index.ts";
 import styles from "./PlayPage.module.css";
 
 /** A later response for another deck cannot replace the keyed selection.
- * `host` is where the game runs; null while no picked host can run one. */
-export function SelectedDeck({ deckId, host, onLaunching }: { deckId: number; host: { server?: string } | null; onLaunching?(launching: boolean): void }) {
+ * `host` is where the game runs; null while no picked host can run one.
+ * `open` is the owner's game in progress, shown in place of Start. */
+export function SelectedDeck({ deckId, host, open, onConflict, onLaunching }: { deckId: number; host: { server?: string } | null; open?: ReactNode; onConflict?(): void; onLaunching?(launching: boolean): void }) {
   const query = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId });
-  if (query.error) return <EmptyState icon="warning" title="This deck could not be loaded" action={<Button variant="primary" onClick={query.reload}>Try again</Button>} />;
+  if (query.error) return <ErrorPanel title="Couldn't load this deck" onRetry={query.reload}>{query.error}</ErrorPanel>;
   if (!query.data) return <div className={styles.lobbyArt}><Loading /></div>;
   const { state } = query.data;
   const commanders = state.cards.filter(card => card.role === "commander" && !card.maybe);
@@ -28,6 +30,6 @@ export function SelectedDeck({ deckId, host, onLaunching }: { deckId: number; ho
         </div>
       </div>
     </DeckArt>
-    {host && <GameLaunch key={`${state.deck.revision}:${host.server ?? ""}`} deckId={deckId} revision={state.deck.revision} server={host.server} onLaunching={onLaunching} />}
+    {open || (host && <GameLaunch key={`${state.deck.revision}:${host.server ?? ""}`} deckId={deckId} revision={state.deck.revision} server={host.server} onConflict={onConflict} onLaunching={onLaunching} />)}
   </>;
 }

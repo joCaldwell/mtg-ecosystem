@@ -2,7 +2,7 @@ import { useVoice } from "../../../app/Preferences.tsx";
 import { useId, useState, type FormEvent } from "react";
 import { api, type Power, type PowerAssessmentInput, type PowerProfile } from "../../../api/client.ts";
 import { emptyPowerProfile } from "../../../domain/power.ts";
-import { Button, Dialog, ErrorNote, Field, Row, Select, Text, TextArea, TextField } from "../../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Row, Select, Text, TextArea, TextField } from "../../../ui/index.ts";
 import { useDeck } from "../DeckStore.tsx";
 import { useAttempt } from "../dialogs/useAttempt.ts";
 import styles from "./PowerPanel.module.css";
@@ -75,7 +75,7 @@ export function PowerEditor({ kind, power, revision, onClose }: {
       <Field label={target ? "Preferences and reasoning" : "Assessment reasoning"} hint={target ? "What matters most to your pod and what tradeoffs you want." : "Explain the win range, key lines, disruption and any observations. Card references use [[Card Name]]."}>
         <TextArea value={notes} required={!target} readOnly={busy} maxLength={6000} rows={4} onChange={e => setNotes(e.target.value)} />
       </Field>
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
       {!target && <Text size="sm" tone="faint" as="p">Card edits will flag it for review.</Text>}
     </form>
   </Dialog>;

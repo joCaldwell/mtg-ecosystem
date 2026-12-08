@@ -1,19 +1,22 @@
-.play { --art-feature-height: 15rem; }
-.playContent {
+.banner { --art-feature-height: 15rem; }
+.bannerContent {
   display: grid;
   align-content: end;
   justify-items: start;
-  gap: var(--s-5);
+  gap: var(--s-4);
   padding: var(--s-8);
 }
-.play h2 {
+.banner h2 {
   margin: 0;
+  max-inline-size: 24ch;
   font-size: clamp(1.6rem, 1.08rem + 2.35vw, 3rem);
   letter-spacing: -.045em;
   line-height: 1.12;
 }
-.actions { display: flex; flex-wrap: wrap; gap: var(--s-3); }
-.actions > a:not(:first-child) { background-color: var(--surface); }
+.meta { margin: 0; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-block-start: var(--s-2); }
+/* The commander search and its results take the caption's width, up to a reading measure. */
+.start { display: grid; gap: var(--s-3); inline-size: min(100%, 32rem); }
 .library { padding-block: var(--s-5) var(--s-7); }
 .heading {
   display: flex;
@@ -48,13 +51,14 @@
 .details { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); color: var(--muted); font-size: var(--text-xs); }
 
 @media (max-width: 959px) {
-  .playContent { padding: var(--s-7); }
+  .bannerContent { padding: var(--s-7); }
   .decks { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 719px) {
-  .play { --art-feature-height: 13rem; }
-  .playContent { padding: var(--s-5); }
+  .banner { --art-feature-height: 13rem; }
+  .bannerContent { padding: var(--s-5); }
   .actions a, .heading a, .decks li > a { min-block-size: var(--tap); }
   .decks li { gap: var(--s-3); }
   .decks .art { inline-size: 3.5rem; }
 }
+.legal { padding-block: var(--s-8) var(--s-7); }

@@ -263,7 +263,7 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
     let [source, first, second, third] = [0, 5, 6, 7].map(|n| Driver::object(&g, n));
     Driver::action(&mut g, activate(source, 0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
-    let exile = reason(ChosenCostAction::ExileFromGraveyard);
+    let exile = reason(ChosenCostAction::EXILE_FROM_GRAVEYARD);
     for object in [first, second, third] {
         let d = expect(&mut g, 0, exile.clone());
         assert_eq!(offered_objects(&d), [object]);

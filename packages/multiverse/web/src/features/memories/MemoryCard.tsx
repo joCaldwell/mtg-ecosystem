@@ -1,9 +1,9 @@
 import { useVoice } from "../../app/Preferences.tsx";
 import { useState } from "react";
-import { api, type Memory, type MemoryRevision } from "../../api/client.ts";
+import { api, errorWords, type Memory, type MemoryRevision } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
 import { CardRef, RichText } from "../../mtg/index.ts";
-import { Box, Button, Byline, Chip, ErrorNote, TextArea } from "../../ui/index.ts";
+import { Box, Button, Byline, Chip, ErrorLine, TextArea } from "../../ui/index.ts";
 import styles from "./MemoryCard.module.css";
 
 /** The names a memory's text already shows as [[references]], folded for comparison. */
@@ -49,7 +49,7 @@ export function MemoryCard({
       onChanged();
     } catch (e) {
       // The server lints [[Card]] references and refuses with suggestions in the message.
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't save this memory. ${errorWords(e)}`);
     } finally {
       setBusy(false);
     }
@@ -80,7 +80,7 @@ export function MemoryCard({
         </div>
       )}
 
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
 
       <div className={styles.meta}>
         {showScope && <Chip>{memory.scope === "global" ? "Global" : (memory.deck_name ?? "Deck")}</Chip>}

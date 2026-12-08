@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type DeckSummary } from "../../api/client.ts";
-import { Button, Dialog, ErrorNote, Select } from "../../ui/index.ts";
+import { api, errorWords, type DeckSummary } from "../../api/client.ts";
+import { Button, Dialog, ErrorLine, Select } from "../../ui/index.ts";
 
 /** Chooses the deck a seat plays: this test's deck (a mirror) or another of
  * the player's own. The server deals it with the same access as opening it. */
@@ -21,7 +21,7 @@ export function SeatDeckDialog({ seatName, current, chosen, busy, onPlay, onClos
     const abort = new AbortController();
     void api.listDecks().then(
       (list) => { if (!abort.signal.aborted) setDecks(list); },
-      (e) => { if (!abort.signal.aborted) setError(e instanceof Error ? e.message : String(e)); },
+      (e) => { if (!abort.signal.aborted) setError(`Couldn't load your other decks. ${errorWords(e)}`); },
     );
     return () => abort.abort();
   }, []);
@@ -34,7 +34,7 @@ export function SeatDeckDialog({ seatName, current, chosen, busy, onPlay, onClos
         <Button variant="primary" disabled={busy || !value} onClick={() => onPlay(Number(value))}>Deal</Button>
       </>}>
       <Select aria-label="Deck" data-autofocus options={options} value={value} onChange={setValue} />
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
     </Dialog>
   );
 }

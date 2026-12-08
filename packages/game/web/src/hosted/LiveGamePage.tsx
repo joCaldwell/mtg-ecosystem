@@ -2,6 +2,7 @@ import { GameSession } from "../app/session.ts";
 import type { GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useState } from "react";
+import { refusalMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
 type Grant = { gameId: string; attempt: number; file?: File; error?: string };
@@ -20,7 +21,7 @@ function savedStatus(game: GameRecord): string {
  * Seat capabilities live only in this mounted grant/File and session memory. */
 export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrowserHost }) {
   const { api, ApiError } = host;
-  const { Button, ButtonLink, ErrorNote, Loading, ConfirmDialog } = host.ui;
+  const { Button, ButtonLink, ErrorLine, ErrorPanel, Loading, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
   const [ending, setEnding] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
@@ -52,7 +53,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         if (denied) { revoked = true; grantAllowed = false; controller.abort(); setGrant(null); again = 0; }
         else again = 5_000;
         setSaved(previous => ({ ...(previous?.gameId === gameId && previous.attempt === attempt && !denied ? previous : {}), gameId, attempt, denied,
-          error: denied ? "This game is no longer available from your account." : "Could not refresh game status. Retrying…" }));
+          error: denied ? "denied" : "unreachable" }));
       } finally { clearTimeout(deadline); }
       if (current && again) nextStatus = setTimeout(() => { void refreshStatus(); }, again);
     }
@@ -60,7 +61,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     void api.humanGameSeat(gameId, controller.signal).then(result => {
       if (!current || controller.signal.aborted || revoked) return;
       if (!grantAllowed) {
-        setGrant({ gameId, attempt, error: "The game changed while it was opening." });
+        setGrant({ gameId, attempt, error: "It changed while it was opening." });
         return;
       }
       if (typeof result.bootstrap_file !== "string" || new TextEncoder().encode(result.bootstrap_file).length > 4096 || !result.bootstrap_file.length) throw new Error("Invalid human grant");
@@ -69,7 +70,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       const file = new File([result.bootstrap_file], "human-seat.json", { type: "application/json" });
       setGrant({ gameId, attempt, file });
     }).catch(() => {
-      if (current && !revoked) setGrant({ gameId, attempt, error: "This game can’t be opened." });
+      if (current && !revoked) setGrant({ gameId, attempt, error: "Check your connection and try again." });
     }).finally(() => clearTimeout(timer));
     return () => {
       current = false;
@@ -82,12 +83,14 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const game = record?.game;
   const inactive = !!game && game.state !== "active";
   const endable = !!game && game.state !== "completed" && game.state !== "interrupted";
+  const denied = record?.denied === true;
+  const retry = () => setAttempt(value => value + 1);
   async function end() {
     setEnding({ busy: true });
     try {
       const { game: ended } = await api.endGame(gameId);
       setSaved({ gameId, attempt, game: ended }); setEnding(null);
-    } catch (error) { setEnding({ busy: false, error: error instanceof Error ? error.message : "Could not end this game." }); }
+    } catch (error) { setEnding({ busy: false, error: refusalMessage(error) ?? "Couldn't end this game. Check your connection and try again." }); }
   }
   // The table's own bar leads back to Play once the session shows.
   const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
@@ -96,17 +99,20 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {current?.file ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
     {inactive && <section className={current?.file ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>{!current?.file && endable && <Button onClick={() => setEnding({ busy: false })}>End game</Button>}</section>}
-    {record?.error && <div className={styles.notice}><ErrorNote>{record.error}</ErrorNote></div>}
-    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} headingLevel={2} interactive={!inactive && record?.denied !== true}
+    {record?.error && (!denied || current?.file || inactive) && <div className={styles.notice}>
+      <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
+    </div>}
+    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} headingLevel={2} interactive={!inactive && !denied}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : inactive ? null
       : <div className={styles.notice}>
-        {current?.error && <ErrorNote>{current.error}</ErrorNote>}
-        {current?.error || record?.denied ? <Button onClick={() => setAttempt(value => value + 1)}>Try again</Button> : <Loading />}
+        {denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
+          : current?.error ? <ErrorPanel title="Couldn't open this game" onRetry={retry}>{current.error}</ErrorPanel>
+          : <Loading />}
       </div>}
     {ending && <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       It ends without a result.
-      {ending.error && <ErrorNote>{ending.error}</ErrorNote>}
+      {ending.error && <ErrorLine>{ending.error}</ErrorLine>}
     </ConfirmDialog>}
   </div>;
 }

@@ -281,14 +281,10 @@
 }
 .bound:hover { border-color: var(--line-hover); }
 .bound:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
-.bound[aria-invalid="true"] { border-color: var(--cut-line); }
 .dash { color: var(--muted); font-size: 1.5rem; }
 .error {
   grid-column: 1 / -1;
-  margin: 0;
-  color: var(--cut);
-  font-size: var(--text-sm);
-  text-align: center;
+  justify-content: center;
 }
 
 /* ---------- the rack ---------- */

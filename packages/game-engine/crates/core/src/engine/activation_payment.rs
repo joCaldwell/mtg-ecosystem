@@ -179,15 +179,17 @@ fn check_cost_term(
         CostTerm::Object {
             cost: ObjectCost::Source { action },
         } => {
-            let allowed = match action {
+            let allowed = match *action {
                 ChosenCostAction::Discard => txn.hand_activation_source_payable(player, source),
-                ChosenCostAction::ExileFromGraveyard => {
+                ChosenCostAction::EXILE_FROM_GRAVEYARD => {
                     txn.graveyard_activation_source_payable(player, source)
                 }
                 ChosenCostAction::Sacrifice => txn
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
-                ChosenCostAction::Tap => false,
+                ChosenCostAction::Exile { .. }
+                | ChosenCostAction::ReturnToHand
+                | ChosenCostAction::Tap => false,
             };
             if !allowed {
                 return Err(ILLEGAL_ORDER.into());
@@ -205,8 +207,9 @@ fn payment_order_label<'a>(
     let action_label = |action, source| match (action, source) {
         (ChosenCostAction::Discard, true) => "Discard this card",
         (ChosenCostAction::Discard, false) => "Discard the chosen cards",
-        (ChosenCostAction::ExileFromGraveyard, true) => "Exile this card",
-        (ChosenCostAction::ExileFromGraveyard, false) => "Exile the chosen cards",
+        (ChosenCostAction::Exile { .. }, true) => "Exile this card",
+        (ChosenCostAction::Exile { .. }, false) => "Exile the chosen cards",
+        (ChosenCostAction::ReturnToHand, _) => "Return the chosen permanents",
         (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
         (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
         (ChosenCostAction::Tap, _) => "Tap the chosen permanents",
@@ -252,19 +255,33 @@ pub struct PaymentOrder {
 const ILLEGAL_ORDER: &str = "cost term cannot be paid in this order";
 
 pub(super) fn object_cost_event(
+    txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,
     action: ChosenCostAction,
-) -> ProposedEvent {
-    match action {
+) -> Result<ProposedEvent, String> {
+    Ok(match action {
         ChosenCostAction::Discard => ProposedEvent::DiscardCard { object, player },
-        ChosenCostAction::ExileFromGraveyard => ProposedEvent::Move {
+        ChosenCostAction::Exile { .. } => ProposedEvent::Move {
             object,
             destination: Zone::Exile,
         },
+        // CR 400.3: a returned permanent goes to its owner's hand.
+        ChosenCostAction::ReturnToHand => ProposedEvent::Move {
+            object,
+            destination: Zone::Hand {
+                owner: txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&object.card)
+                    .ok_or("missing returned cost card")?
+                    .owner,
+            },
+        },
         ChosenCostAction::Sacrifice => ProposedEvent::Sacrifice { object, player },
         ChosenCostAction::Tap => ProposedEvent::Tap { object },
-    }
+    })
 }
 
 pub(super) fn life_cost_event(player: PlayerId, amount: Quantity) -> ProposedEvent {
@@ -287,24 +304,24 @@ impl BoundCostTerm {
         )
     }
 
-    fn group(&self) -> EventGroup {
+    fn group(&self, txn: &RulesTxn) -> Result<EventGroup, String> {
         let player = self.player;
         let source = self.source;
         let proposed = match &self.term {
             CostTerm::TapSource => ProposedEvent::Tap { object: source },
             CostTerm::Object {
                 cost: ObjectCost::Source { action },
-            } => object_cost_event(player, source, *action),
+            } => object_cost_event(txn, player, source, *action)?,
             CostTerm::Object {
                 cost: ObjectCost::Chosen(cost),
             } => {
-                return EventGroup::Simultaneous {
+                return Ok(EventGroup::Simultaneous {
                     occurrences: self
                         .selected
                         .iter()
-                        .map(|&o| object_cost_event(player, o, cost.action))
-                        .collect(),
-                };
+                        .map(|&o| object_cost_event(txn, player, o, cost.action))
+                        .collect::<Result<_, _>>()?,
+                });
             }
             CostTerm::PayLife { amount } => life_cost_event(player, amount.clone()),
             CostTerm::RemoveSourceCounters { cost } => ProposedEvent::PayCounterCost {
@@ -340,7 +357,7 @@ impl BoundCostTerm {
             },
             CostTerm::Mana { .. } => unreachable!("mana has a fixed position in payment"),
         };
-        EventGroup::Occurrence { proposed }
+        Ok(EventGroup::Occurrence { proposed })
     }
 
     pub(super) fn check(&self, txn: &RulesTxn, group: &EventGroup) -> Result<(), String> {
@@ -372,7 +389,7 @@ impl BoundCostTerm {
         } else {
             txn.check_cost_term(self.player, self.source, &self.term)?;
         }
-        if self.group() != *group {
+        if self.group(txn)? != *group {
             return Err("cost term settlement evidence mismatch".into());
         }
         Ok(())
@@ -458,7 +475,7 @@ impl BoundPayment {
         }
         for &index in order {
             let term = &self.terms[index as usize];
-            children.push(term.group());
+            children.push(term.group(txn)?);
             proof.push(Some(term.clone()));
         }
         if children.is_empty() {

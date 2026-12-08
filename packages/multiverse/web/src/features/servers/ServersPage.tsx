@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { api, type DeckSummary, type GameRecord, type GameServerView } from "../../api/client.ts";
+import { api, errorWords, type DeckSummary, type GameRecord, type GameServerView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, Dialog, Dot, EmptyState, ErrorNote, Field, Icon, Loading, Menu, Page, PageHeader, TextField, useToast } from "../../ui/index.ts";
+import { Button, ButtonLink, ConfirmDialog, Dialog, Dot, EmptyState, ErrorLine, ErrorPanel, Field, Icon, Loading, Menu, Page, PageHeader, TextField, useToast } from "../../ui/index.ts";
 import styles from "./ServersPage.module.css";
 
 const live = (game: GameRecord) => game.state === "active" || game.state === "provisioning";
@@ -37,18 +37,27 @@ export function ServersPage() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
 
-  async function act(work: () => Promise<unknown>, done?: string) {
+  /** A page action reports failure as a toast with Try again; a dialog action
+   * reports it inside the dialog, which covers the toast. */
+  async function act(work: () => Promise<unknown>, failed: string, done?: string, retry?: () => void) {
     setBusy(true); setError(null);
     try { await work(); servers.reload(); if (done) toast(done); return true; }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }
+    catch (e) {
+      const message = `${failed} ${errorWords(e)}`;
+      if (retry) toast(message, { tone: "error", action: { label: "Try again", onAction: retry } });
+      else setError(message);
+      return false;
+    }
     finally { setBusy(false); }
   }
   async function resume(game: GameRecord) {
     await act(async () => {
       const result = await api.resumeGame(game.id);
       if (result.game?.state === "active") navigate({ page: "live-game", gameId: game.id });
-    });
+    }, "Couldn't resume this game.", undefined, () => void resume(game));
   }
+  const pause = (server: GameServerView): void => void act(() => api.pauseServer(server.id), `Couldn't pause games on ${server.name}.`, `Paused games on ${server.name}`, () => pause(server));
+  const restart = (server: GameServerView): void => void act(() => api.restartServer(server.id), `Couldn't restart ${server.name}.`, `Restarting ${server.name}`, () => restart(server));
   const close = () => { setRenaming(null); setRemoving(null); setGameAction(null); setError(null); };
   const list = servers.data?.servers;
   const deckById = new Map((decks.data ?? []).map(deck => [deck.id, deck] as const));
@@ -56,45 +65,44 @@ export function ServersPage() {
   return <Page width="md" header={<PageHeader title="Servers" actions={
     <ButtonLink href={href({ page: "server-connect" })}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
     <div className={styles.list}>
-      {servers.error && !list ? <ErrorNote action={<Button size="sm" onClick={servers.reload}>Try again</Button>}>Servers could not be loaded. {servers.error}</ErrorNote> : servers.loading && !list ? <Loading /> : !list?.length
+      {servers.error && !list ? <ErrorPanel title="Couldn't load your servers" onRetry={servers.reload}>{servers.error}</ErrorPanel> : servers.loading && !list ? <Loading /> : !list?.length
         ? <EmptyState icon="globe" title="No servers yet" action={<ButtonLink variant="primary" href={href({ page: "server-connect" })}>Add server</ButtonLink>} />
         : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
           onStart={() => navigate({ page: "play", server: server.id })}
           onRename={() => { setName(server.name); setRenaming(server); }}
-          onPause={() => void act(() => api.pauseServer(server.id), `Paused games on ${server.name}`)}
-          onRestart={() => void act(() => api.restartServer(server.id), `Restarting ${server.name}`)}
+          onPause={() => pause(server)}
+          onRestart={() => restart(server)}
           onRemove={() => setRemoving(server)}
           onResume={game => void resume(game)}
           onEndGame={game => setGameAction({ kind: "end", game, server })}
           onRemoveGame={game => setGameAction({ kind: "remove", game, server })} />)}
-      {error && !renaming && !removing && !gameAction && <ErrorNote>{error}</ErrorNote>}
     </div>
     {renaming && <Dialog title="Rename server" onClose={close} busy={busy} placement={phone ? "sheet" : "center"} footer={<>
       <Button variant="ghost" size={phone ? "touch" : "md"} onClick={close} disabled={busy}>Cancel</Button>
       <Button variant="primary" size={phone ? "touch" : "md"} type="submit" form="rename-server" disabled={busy || !name.trim()}>Save</Button>
     </>}>
-      <form id="rename-server" onSubmit={e => { e.preventDefault(); void act(() => api.renameServer(renaming.id, name)).then(ok => { if (ok) close(); }); }}>
+      <form id="rename-server" onSubmit={e => { e.preventDefault(); void act(() => api.renameServer(renaming.id, name), "Couldn't rename this server.").then(ok => { if (ok) close(); }); }}>
         <Field label="Name"><TextField value={name} onChange={e => setName(e.target.value)} maxLength={60} required autoFocus disabled={busy} /></Field>
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine>{error}</ErrorLine>}
       </form>
     </Dialog>}
     {removing && <ConfirmDialog title={`Remove ${removing.name}?`} tone="danger" confirmLabel="Remove server" cancelLabel="Keep server" busy={busy} sheet={phone} onClose={close}
-      onConfirm={() => void act(() => api.removeServer(removing.id), `Removed ${removing.name}`).then(ok => { if (ok) close(); })}>
+      onConfirm={() => void act(() => api.removeServer(removing.id), `Couldn't remove ${removing.name}.`, `Removed ${removing.name}`).then(ok => { if (ok) close(); })}>
       {removing.games.some(game => !ended(game)) ? "Its games end without a result, and it disconnects." : "It disconnects from your account."}
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
     </ConfirmDialog>}
     {gameAction && (() => {
       const { kind, game, server } = gameAction, deck = deckById.get(game.deck.deck_id)?.name ?? "this game";
       return kind === "end"
         ? <ConfirmDialog title="End this game?" tone="danger" confirmLabel="End game" busy={busy} sheet={phone} onClose={close}
-          onConfirm={() => void act(() => api.endGame(game.id), "Game ended").then(ok => { if (ok) close(); })}>
+          onConfirm={() => void act(() => api.endGame(game.id), "Couldn't end this game.", "Game ended").then(ok => { if (ok) close(); })}>
           {deck} ends without a result.
-          {error && <ErrorNote>{error}</ErrorNote>}
+          {error && <ErrorLine>{error}</ErrorLine>}
         </ConfirmDialog>
         : <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={busy} sheet={phone} onClose={close}
-          onConfirm={() => void act(() => api.removeGame(game.id), "Game removed").then(ok => { if (ok) close(); })}>
+          onConfirm={() => void act(() => api.removeGame(game.id), "Couldn't remove this game.", "Game removed").then(ok => { if (ok) close(); })}>
           It is deleted from your games and from {server.name}.
-          {error && <ErrorNote>{error}</ErrorNote>}
+          {error && <ErrorLine>{error}</ErrorLine>}
         </ConfirmDialog>;
     })()}
   </Page>;

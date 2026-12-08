@@ -133,10 +133,8 @@ fn printed_alternative_terms(terms: &[CostTerm], spell: Option<&SpellProgram>) -
             cost: ObjectCost::Chosen(cost),
         } => {
             chosen += 1;
-            matches!(
-                cost.action,
-                ChosenCostAction::Sacrifice | ChosenCostAction::Discard
-            ) && cost.minimum_power.is_none()
+            cost.action != ChosenCostAction::Tap
+                && cost.minimum_power.is_none()
                 && !cost.another
                 && cost.valid()
         }
@@ -702,7 +700,7 @@ fn validate_target_bindings(
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
         )) || p.has_optional_targets()
-            || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if verb.batches_targets(1))
+            || !targeted.next().is_some_and(|node| node.batches_targets(1))
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
@@ -1098,7 +1096,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         modal_shape(&a.program, modal, true)?;
     }
     if a.cost
-        .has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+        .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
             return cell("activated", "off_battlefield_cost");
@@ -1959,7 +1957,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         return cell("keyword", "convoke:additional-tap-cost");
     }
     if d.delve
-        && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::ExileFromGraveyard)
+        && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }

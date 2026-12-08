@@ -35,6 +35,7 @@ try {
     await page.goto("/decks", { waitUntil: "domcontentloaded" });
     await page.locator("main").getByRole("button", { name: "New deck", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New deck", exact: true });
+    await dialog.getByRole("button", { name: "Start without a commander", exact: true }).click();
     const name = dialog.getByRole("textbox", { name: "Deck name", exact: true });
     const submit = dialog.getByRole("button", { name: "Create deck", exact: true });
     assert.equal(await submit.isEnabled(), true);
@@ -45,7 +46,7 @@ try {
     assert.equal(await name.evaluate(el => el.validity.patternMismatch), true);
     await name.fill("Native validation check");
     assert.equal(await name.evaluate(el => el.validity.valid), true);
-    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     assert.equal(mutations.length, before);
   });
 
@@ -133,13 +134,14 @@ try {
     await list.getByRole("option").first().waitFor();
     assert.equal(await list.locator("button, input, select, textarea, a[href]").count(), 0);
     const actions = page.getByRole("group", { name: `Actions for ${commander.name}`, exact: true });
-    await actions.getByRole("button", { name: "Add as commander", exact: true }).waitFor();
+    // With no commander yet, a card that can lead the deck offers that first.
+    await actions.getByRole("button", { name: /^Add as commander/ }).waitFor();
     await input.focus(); await page.keyboard.press("Tab");
-    assert.equal(await actions.getByRole("button", { name: "Add", exact: true }).evaluate(el => el === document.activeElement), true);
+    assert.equal(await actions.getByRole("button", { name: /^Add as commander/ }).evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await actions.getByRole("button", { name: "Add to the deck", exact: true }).evaluate(el => el === document.activeElement), true);
     await page.keyboard.press("Tab");
     assert.equal(await actions.getByRole("button", { name: /^Add to maybe/ }).evaluate(el => el === document.activeElement), true);
-    await page.keyboard.press("Tab");
-    assert.equal(await actions.getByRole("button", { name: "Add as commander", exact: true }).evaluate(el => el === document.activeElement), true);
     assert(await actions.evaluate(el => {
       const box = el.getBoundingClientRect();
       return box.top >= 0 && box.bottom <= innerHeight;

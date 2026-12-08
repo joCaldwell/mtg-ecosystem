@@ -31,6 +31,7 @@ pub struct HostedMatch {
     pub manifest: PublicManifest,
     pub broker: Broker,
     polls: [Arc<Semaphore>; 4],
+    resumes: [Arc<Semaphore>; 4],
 }
 impl HostedMatch {
     pub fn new(
@@ -46,6 +47,7 @@ impl HostedMatch {
             manifest,
             broker,
             polls: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
+            resumes: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
         })
     }
 }
@@ -292,25 +294,26 @@ async fn events(
     };
     let end = tokio::time::Instant::now() + Duration::from_millis(u64::from(wait));
     loop {
-        match item
+        let page = match item
             .broker
             .call(WorkerCommand::Page { seat, after, limit })
             .await
         {
-            Ok(WorkerReply::Page { page }) => {
-                if !page.entries.is_empty() || tokio::time::Instant::now() >= end {
-                    return json(&page);
-                }
-            }
+            Ok(WorkerReply::Page { page }) => page,
             Ok(WorkerReply::Error { code }) => return worker_failure(code),
             Err(error) => return broker_failure(error),
             _ => return failure(StatusCode::SERVICE_UNAVAILABLE),
+        };
+        // The broker publishes heads before releasing this Page reply, so an
+        // empty page can wait for the next commit without a lost wakeup.
+        if !page.entries.is_empty() {
+            return json(&page);
         }
-        tokio::time::sleep_until(std::cmp::min(
-            end,
-            tokio::time::Instant::now() + Duration::from_millis(100),
-        ))
-        .await;
+        match item.broker.wait_beyond(seat, after, end).await {
+            Ok(true) => {}
+            Ok(false) => return json(&page),
+            Err(error) => return broker_failure(error),
+        }
     }
 }
 async fn execution(
@@ -408,17 +411,44 @@ async fn manifest(
     }
 }
 
-async fn resume(State(host): State<Host>, Path(id): Path<String>, request: Request) -> Response {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeQuery {
+    after: Option<String>,
+    wait_ms: Option<u32>,
+}
+/// With `after`, waits up to `wait_ms` for this seat's stream to pass it, then
+/// answers with the current committed resume either way.
+async fn resume(
+    State(host): State<Host>,
+    Path(id): Path<String>,
+    Query(query): Query<ResumeQuery>,
+    request: Request,
+) -> Response {
     let (item, seat) = match host.authenticate(&id, request.headers()) {
         Ok(value) => value,
         Err(status) => return failure(status),
     };
-    if request.uri().query().is_some() {
-        return failure(StatusCode::BAD_REQUEST);
-    }
+    let wait = match (query.after, query.wait_ms) {
+        (None, None) => None,
+        (Some(after), wait) => match (protocol::Counter::try_from(after), wait.unwrap_or(0)) {
+            (Ok(after), wait) if wait <= 20_000 => Some((after.get(), wait)),
+            _ => return failure(StatusCode::BAD_REQUEST),
+        },
+        (None, Some(_)) => return failure(StatusCode::BAD_REQUEST),
+    };
     match read_body(request.into_body(), 0).await {
         Ok(body) if body.is_empty() => {}
         _ => return failure(StatusCode::BAD_REQUEST),
+    }
+    if let Some((after, wait)) = wait {
+        let Ok(_poll) = item.resumes[usize::from(seat)].clone().try_acquire_owned() else {
+            return failure(StatusCode::TOO_MANY_REQUESTS);
+        };
+        let end = tokio::time::Instant::now() + Duration::from_millis(u64::from(wait));
+        if let Err(error) = item.broker.wait_beyond(seat, after, end).await {
+            return broker_failure(error);
+        }
     }
     match item.broker.resume(seat).await {
         Ok(resume) => match protocol::checked_resume(&resume) {

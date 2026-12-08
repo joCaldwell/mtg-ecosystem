@@ -537,8 +537,13 @@ pub async fn run(root: &Path) -> Result<(), String> {
             }
         }
         let mut ready = false;
+        let mut seen = None;
         while !fenced(root, &alive, binding.generation) && !task.is_finished() && !server.is_finished() {
+            // Re-read the human view only after its stream commits; the bound
+            // keeps fence and exit checks prompt.
+            if let Some(next) = seen && !broker.wait_beyond(0, next, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|_| "native resume unavailable")? { continue; }
             let resume = broker.resume(0).await.map_err(|_| "native resume unavailable")?;
+            seen = Some(resume.next.get());
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; save(&root.join("wait.json"), &waiting)?; }
@@ -549,7 +554,6 @@ pub async fn run(root: &Path) -> Result<(), String> {
                 std::io::stdout().flush().map_err(err)?;
                 ready = true;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Ok(())
     }.await;

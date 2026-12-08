@@ -3,14 +3,13 @@
 // compare it with one of their decks. Fork and compare need a session.
 
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { api, type DeckComparison, type PublicDeckState } from "../../api/client.ts";
+import { api, errorWords, type DeckComparison, type PublicDeckState } from "../../api/client.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { navigate } from "../../app/routes.ts";
 import { creditedArt } from "../../domain/art.ts";
 import { DeckDifferences } from "../deck/index.ts";
-import { Button, Checkbox, Dialog, ErrorNote, Field, Loading, Select, Stack, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
+import { Button, Checkbox, Dialog, ErrorLine, Field, Loading, Select, Stack, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
   const phone = useIsPhone();
@@ -19,17 +18,18 @@ export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckStat
   const [maybe, setMaybe] = useState(false);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
     setText(null);
     setError(null);
     api.publicExport(shared.deck.slug, { categories, includeMaybe: maybe }).then(
-      (r) => current && setText(r.text), (e) => current && setError(message(e)));
+      (r) => current && setText(r.text), (e) => current && setError(`Couldn't load the list. ${errorWords(e)}`));
     return () => { current = false; };
-  }, [shared.deck.slug, categories, maybe]);
+  }, [shared.deck.slug, categories, maybe, attempt]);
   async function copy() {
     if (text == null) return;
-    try { await navigator.clipboard.writeText(text); toast("List copied."); } catch { toast("Select the text and copy it."); }
+    try { await navigator.clipboard.writeText(text); toast("List copied."); } catch { toast("Couldn't copy. Select the text and copy it yourself.", { tone: "error" }); }
   }
   return (
     <Dialog title="Export this list" onClose={onClose} placement={phone ? "sheet" : "center"}
@@ -38,7 +38,7 @@ export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckStat
         <Text tone="muted" as="p">Archidekt's text format, which most deck sites import. The command zone comes first.</Text>
         <Checkbox checked={categories} onChange={setCategories} label="Categories from the owner's slots" />
         {shared.computed.maybe_count > 0 && <Checkbox checked={maybe} onChange={setMaybe} label="Include the maybe list" />}
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine action={{ label: "Try again", onAction: () => setAttempt(n => n + 1) }}>{error}</ErrorLine>}
         {text == null && !error ? <Loading /> : <TextArea readOnly rows={12} value={text ?? ""} aria-label="The list as text" onFocus={(e) => e.currentTarget.select()} />}
       </Stack>
     </Dialog>
@@ -59,11 +59,11 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
       const result = await api.forkShared(shared.deck.slug, name.trim());
       onClose();
       navigate({ page: "deck", deckId: result.state.deck.id });
-    } catch (err) { setError(message(err)); } finally { setBusy(false); }
+    } catch (err) { setError(`Couldn't copy this deck. ${errorWords(err)}`); } finally { setBusy(false); }
   }
   return (
-    <Dialog title="Fork this deck" art={creditedArt(shared.cards.filter((c) => c.role === "commander" && !c.maybe))[0]} onClose={() => { if (!busy) onClose(); }} placement={phone ? "sheet" : "center"}
-      footer={<><Button size={phone ? "touch" : "md"} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button size={phone ? "touch" : "md"} variant="primary" type="submit" form={formId} disabled={busy}>{busy ? "Forking…" : "Fork"}</Button></>}>
+    <Dialog title="Copy to my decks" art={creditedArt(shared.cards.filter((c) => c.role === "commander" && !c.maybe))[0]} onClose={() => { if (!busy) onClose(); }} placement={phone ? "sheet" : "center"}
+      footer={<><Button size={phone ? "touch" : "md"} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button size={phone ? "touch" : "md"} variant="primary" type="submit" form={formId} disabled={busy}>{busy ? "Copying…" : "Copy"}</Button></>}>
       <form id={formId} method="post" onSubmit={submit}>
         <Stack gap={5}>
           <Text tone="muted" as="p">
@@ -73,7 +73,7 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
           <Field label="Name for your fork">
             <TextField name="name" required pattern={".*\\S.*"} disabled={busy} value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} data-autofocus="" />
           </Field>
-          {error && <ErrorNote>{error}</ErrorNote>}
+          {error && <ErrorLine>{error}</ErrorLine>}
         </Stack>
       </form>
     </Dialog>
@@ -88,14 +88,14 @@ export function CompareSharedDialog({ shared, onClose }: { shared: PublicDeckSta
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    api.listDecks().then(d => current && setDecks(d), e => current && setError(message(e)));
+    api.listDecks().then(d => current && setDecks(d), e => current && setError(`Couldn't load your decks. ${errorWords(e)}`));
     return () => { current = false; };
   }, []);
   useEffect(() => {
     if (mine == null) { setDiff(null); return; }
     let current = true;
     setDiff(null); setError(null);
-    api.compareShared(mine, shared.deck.slug).then((d) => current && setDiff(d), (e) => current && setError(message(e)));
+    api.compareShared(mine, shared.deck.slug).then((d) => current && setDiff(d), (e) => current && setError(`Couldn't compare these decks. ${errorWords(e)}`));
     return () => { current = false; };
   }, [mine, shared.deck.slug]);
   return (
@@ -105,8 +105,8 @@ export function CompareSharedDialog({ shared, onClose }: { shared: PublicDeckSta
         <Field label="One of your decks">
           <Select options={[{ value: "", label: "Choose a deck…" }, ...(decks ?? []).map((d) => ({ value: String(d.id), label: d.name }))]} value={String(mine ?? "")} onChange={(value) => setMine(value === "" ? null : Number(value))} data-autofocus="" />
         </Field>
-        {decks && decks.length === 0 && <Text tone="muted" as="p">You have no decks yet. Fork this one to start.</Text>}
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {decks && decks.length === 0 && <Text tone="muted" as="p">You have no decks yet. Copy this one to start.</Text>}
+        {error && <ErrorLine>{error}</ErrorLine>}
         {mine != null && !diff && !error && <Loading />}
         {diff && <DeckDifferences diff={diff} />}
       </Stack>

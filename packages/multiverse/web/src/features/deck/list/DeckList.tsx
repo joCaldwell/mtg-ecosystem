@@ -97,7 +97,7 @@ export function DeckList({ view, emptyAction, EditorEffects }: {
                   bold
                   empty={
                     <p className={styles.hint}>
-                      {readOnly ? "No commander yet." : "No commander yet. Search for a legendary creature above and add it as the commander."}
+                      No commander yet.
                     </p>
                   }
                 />
@@ -144,6 +144,9 @@ export function DeckList({ view, emptyAction, EditorEffects }: {
                 </div>
               ))}
             </div>
+            {/* Only the commander so far: the rest of the deck is the next step. */}
+            {emptyAction && !filter && layout.groups.length === 0 && layout.maybe.length === 0 && layout.companions.length === 0 &&
+              <EmptyState title={`Fill the other ${Math.max(0, 100 - layout.commanders.length)}`} action={emptyAction} />}
             <MaybeList cards={layout.maybe} filter={filter} />
             <TokenList filter={filter} />
           </>

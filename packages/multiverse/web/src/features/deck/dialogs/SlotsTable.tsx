@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { api } from "../../../api/client.ts";
-import { Button, EmptyState, ErrorNote, Table, Text, TextField } from "../../../ui/index.ts";
+import { Button, EmptyState, ErrorLine, Table, Text, TextField } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { restoreFocusAfterRemoval } from "./ConfirmStrip.tsx";
 import { SlotRow, type SlotPatch } from "./SlotRow.tsx";
@@ -63,7 +63,7 @@ export function SlotsTable() {
   return (
     <>
       <Text role="status" className="visually-hidden">{validationStatus}</Text>
-      {error ? <ErrorNote>{error}</ErrorNote> : null}
+      {error ? <ErrorLine>{error}</ErrorLine> : null}
       <Table className={styles.table}>
         <thead>
           <tr>

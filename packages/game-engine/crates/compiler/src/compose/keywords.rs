@@ -1545,7 +1545,7 @@ pub(super) fn mode_cost_instance(
                 if matches!(*cost.what, ast::ObjectRef::SelfObject(_)) {
                     "object_source"
                 } else {
-                    "exile_from_graveyard"
+                    "exile"
                 },
             ));
         }

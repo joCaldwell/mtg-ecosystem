@@ -135,7 +135,7 @@ export function requireOwnedServer(db: Database, actor: Actor, id: unknown): Gam
   requireUi(actor, "use a server");
   const row = typeof id === "string" && /^[a-f0-9]{32}$/.test(id)
     ? db.prepare(`SELECT ${columns} FROM game_servers WHERE id = ? AND user_id = ?`).get(id, actor.user_id) as unknown as GameServerRecord | undefined : undefined;
-  if (!row) throw new ServiceError("Server not found", 404);
+  if (!row) throw new ServiceError("That server is no longer connected to your account.", 404);
   return row;
 }
 export function renameServer(db: Database, actor: Actor, id: unknown, name: unknown): GameServerRecord {

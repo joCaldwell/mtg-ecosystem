@@ -627,6 +627,7 @@ mod tests {
                 tasks_max: 32,
             },
             status: ExecutionStatus::Running,
+            heads: [0; 4],
             read: crate::store::ReadDescriptor {
                 generation: 1,
                 bootstrap_sha256: "a".repeat(64),
@@ -665,6 +666,7 @@ mod tests {
                     tasks_max: ipc::TASKS_MAX,
                 },
                 status: ExecutionStatus::Running,
+                heads: [0; 4],
                 read: f.worker.read_descriptor().unwrap(),
             },
             status: ExecutionStatus::Running,

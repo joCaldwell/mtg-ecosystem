@@ -13,8 +13,7 @@
 }
 
 .targetError {
-  display: block;
-  max-width: 10ch;
+  max-width: 16ch;
   margin-top: var(--s-1);
   white-space: normal;
 }
