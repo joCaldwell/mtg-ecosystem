@@ -61,9 +61,9 @@ export function CommentsPanel({ slug, onCount }: { slug: string; onCount: (count
 
   return <div className={styles.panel}>
     {data.is_owner && <Checkbox checked={data.off} onChange={off => void setOff(off)} label="Turn off comments" />}
-    {data.can_post ? <Composer slug={slug} max={data.max_length} body={body} setBody={setBody} inputRef={composer} onPosted={reload} />
+    {data.can_post ? <Composer slug={slug} avatar={data.avatar} max={data.max_length} body={body} setBody={setBody} inputRef={composer} onPosted={reload} />
       : data.refusal === "signed_out" ? <button type="button" className={styles.prompt} aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to comment")}>Add a comment…</button>
-      : <Text size="sm" tone="muted" as="p">{CLOSED[data.refusal ?? "closed"]}</Text>}
+      : <Text size="sm" tone="muted" as="p">{data.is_owner && data.off ? "Comments are off. Only you see these." : CLOSED[data.refusal ?? "closed"]}</Text>}
     {data.off && !data.is_owner ? null : data.comments.length === 0
       ? <Text size="sm" tone="muted" as="p">{data.off ? "No comments." : "No comments yet."}</Text>
       : <ol className={styles.list}>
@@ -78,8 +78,8 @@ export function CommentsPanel({ slug, onCount }: { slug: string; onCount: (count
   </div>;
 }
 
-function Composer({ slug, max, body, setBody, inputRef, onPosted }: {
-  slug: string; max: number; body: string; setBody: (v: string) => void; inputRef: RefObject<HTMLTextAreaElement | null>; onPosted: () => void;
+function Composer({ slug, avatar, max, body, setBody, inputRef, onPosted }: {
+  slug: string; avatar: DeckComments["avatar"]; max: number; body: string; setBody: (v: string) => void; inputRef: RefObject<HTMLTextAreaElement | null>; onPosted: () => void;
 }) {
   const phone = useIsPhone();
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
@@ -94,6 +94,8 @@ function Composer({ slug, max, body, setBody, inputRef, onPosted }: {
   }
   const left = max - body.length;
   return <form className={styles.composer} method="post" onSubmit={post}>
+    <Avatar art={avatar} />
+    <div className={styles.compose}>
     <TextArea ref={inputRef} rows={2} maxLength={max} value={body} disabled={busy} placeholder="Add a comment…" aria-label="Add a comment"
       onChange={e => setBody(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void post(e); }} />
     <div className={styles.composerRow}>
@@ -101,6 +103,7 @@ function Composer({ slug, max, body, setBody, inputRef, onPosted }: {
       <Button size={phone ? "touch" : "sm"} variant="primary" type="submit" disabled={busy || !text}>{busy ? "Posting…" : "Comment"}</Button>
     </div>
     {error && <ErrorLine>{error}</ErrorLine>}
+    </div>
   </form>;
 }
 

@@ -69,6 +69,8 @@ export function deckComments(db: Database, viewer: Actor | null, slug: string) {
     can_post: why === null,
     refusal: why,
     max_length: COMMENT_LENGTH,
+    /** The composer's face: the poster's own avatar, as their comments show it. */
+    avatar: why === null && me ? face(me) : null,
     comments: visible(db, deck, me).map(c => ({
       id: c.id,
       // A deleted account's replied-to comment keeps its place and nothing else (§19.8).

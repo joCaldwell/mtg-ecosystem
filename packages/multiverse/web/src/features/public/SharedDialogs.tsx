@@ -145,7 +145,7 @@ export function SuggestDialog({ shared, onClose }: { shared: PublicDeckState; on
   function add(card: CardData) { if (!full) setAdds(a => [...a, card]); setQuery(""); }
   async function send(e: FormEvent) {
     e.preventDefault();
-    if (busy || (!count && !note.trim())) return;
+    if (busy || !count) return;
     setBusy(true); setError(null);
     try {
       await api.suggest(shared.deck.slug, { note: note.trim(), add: adds.map(a => a.oracle_id), cut: cuts });
@@ -157,7 +157,7 @@ export function SuggestDialog({ shared, onClose }: { shared: PublicDeckState; on
   return (
     <Dialog title="Suggest changes" onClose={() => { if (!busy) onClose(); }} placement={phone ? "sheet" : "center"}
       footer={<><Button size={size} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button size={size} variant="primary" type="submit" form={formId} disabled={busy || (!count && !note.trim())}>{busy ? "Sending…" : "Send"}</Button></>}>
+        <Button size={size} variant="primary" type="submit" form={formId} disabled={busy || !count}>{busy ? "Sending…" : "Send"}</Button></>}>
       <form id={formId} method="post" onSubmit={send}>
         <Stack gap={5}>
           <Text tone="muted" as="p">@{shared.deck.owner.handle} sees this in their Inbox and decides what to take.</Text>

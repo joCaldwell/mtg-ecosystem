@@ -157,13 +157,20 @@ export function suggestChanges(db: Database, actor: Actor, slug: string, input: 
   requireSuggester(db, actor, deck.id);
   if (deck.category === "archived") throw new ServiceError(`"${deck.name}" is archived, so it takes no suggestions`, 409);
   const ids = (v: unknown) => Array.isArray(v) ? [...new Set(v.map(String))] : [];
-  const items: ProposalItemInput[] = [
+  // A change already waiting for the owner is left out: the owner's pending
+  // proposals are private, so a suggester is never told which ones exist.
+  const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
+    WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`);
+  const asked: ProposalItemInput[] = [
     ...ids(input.add).map(oracle_id => ({ action: "add" as const, oracle_id, reason: "" })),
     ...ids(input.cut).map(oracle_id => ({ action: "cut" as const, oracle_id, reason: "" })),
   ];
+  if (!asked.length) throw new ServiceError("Suggest at least one card to add or cut");
+  const items = asked.filter(i => !waiting.get(deck.id, i.oracle_id, i.action));
   const note = String(input.note ?? "").trim();
   if (note.length > SUGGESTION_NOTE) throw new ServiceError(`Keep the note to ${SUGGESTION_NOTE} characters`);
-  if (items.length > SUGGESTION_ITEMS) throw new ServiceError(`Suggest at most ${SUGGESTION_ITEMS} cards at once`);
+  if (asked.length > SUGGESTION_ITEMS) throw new ServiceError(`Suggest at most ${SUGGESTION_ITEMS} cards at once`);
+  if (!items.length) throw new ServiceError("Those changes are already waiting for the owner. Suggest another card", 409);
   spendAction(db, actor, "suggestion");
   const owner: Actor = { user_id: deck.user_id, via: "ui", label: "ui" };
   const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(actor.user_id) as { handle: string }).handle;
