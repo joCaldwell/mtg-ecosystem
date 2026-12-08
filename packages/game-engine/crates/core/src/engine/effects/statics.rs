@@ -1782,7 +1782,7 @@ fn static_activation_changes(
     }
     // CR 601.2f, 602.2b: read as the cost is determined, on the source's
     // values then, in whatever zone the ability functions.
-    let facts = txn.derived_characteristics(target.id)?;
+    let facts = txn.derived_characteristics_with_sources(target.id, None)?;
     let keywords = txn.current_keywords(target.id)?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
