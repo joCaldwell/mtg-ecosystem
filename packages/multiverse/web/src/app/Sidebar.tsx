@@ -19,9 +19,10 @@ import { useInbox } from "./Inbox.tsx";
 import { href, type PageName, type Route } from "./routes.ts";
 import styles from "./Sidebar.module.css";
 
-const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "play" | "inbox" | "decks" | "memories" | "activity" | "settings" }> = [
+const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe" | "play" | "inbox" | "decks" | "memories" | "activity" | "settings" }> = [
   { page: "home", label: "Home", icon: "home" },
   { page: "decks", label: "My decks", icon: "decks" },
+  { page: "browse", label: "Browse", icon: "globe" },
   { page: "play", label: "Play", icon: "play" },
   { page: "inbox", label: "Inbox", icon: "inbox" },
   { page: "memories", label: "Memories", icon: "memories" },

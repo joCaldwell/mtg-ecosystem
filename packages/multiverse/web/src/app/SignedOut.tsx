@@ -27,6 +27,7 @@ export function SignedOut() {
       </div>
       <nav className={`${sidebar.nav} ${styles.nav}`} aria-label="Sections">
         <a href={href({ page: "home" })} className={sidebar.current} aria-current="page"><Icon name="home" /><span className={sidebar.label}>Home</span></a>
+        <a href={href({ page: "browse" })}><Icon name="globe" /><span className={sidebar.label}>Browse</span></a>
         <button type="button" aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to play")}><Icon name="play" /><span className={sidebar.label}>Play</span></button>
       </nav>
       <div className={styles.foot}><Button variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn()}>Sign in</Button></div>

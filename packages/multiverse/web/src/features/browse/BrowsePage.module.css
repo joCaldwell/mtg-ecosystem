@@ -1,0 +1,24 @@
+/* The My decks roster grid under one row of filters. */
+.body { display: grid; gap: var(--s-6); min-width: 0; padding-bottom: var(--s-8); }
+
+.public { --page-width: var(--public-profile-w); --page-gutter: var(--s-6); }
+.column { width: 100%; max-width: var(--page-width); margin-inline: auto; padding-inline: var(--page-gutter); }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
+.search { flex: 1 1 var(--toolbar-search-min); max-width: var(--toolbar-search-max); min-width: 0; }
+.filter { flex: 0 1 auto; min-width: 0; }
+.sort { margin-inline-start: auto; }
+.count { margin-block-end: calc(-1 * var(--s-3)); }
+
+.roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--deck-card-min)), 1fr)); gap: var(--s-6); padding: 0; margin: 0; list-style: none; }
+.figures { display: inline-flex; flex-wrap: wrap; gap: var(--s-3); color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.more { justify-self: center; }
+
+@media (max-width: 719px) {
+  .public { --page-gutter: var(--s-4); }
+  .search { flex-basis: 100%; max-width: none; }
+  .filter { flex: 1 1 0; }
+  .filter, .filter > * { min-width: 0; }
+  .sort { flex-basis: 100%; margin-inline-start: 0; }
+  .sort > * { flex: 1; }
+}

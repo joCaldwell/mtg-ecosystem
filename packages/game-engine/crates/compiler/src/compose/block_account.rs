@@ -1062,6 +1062,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
     matches!(
         effect,
         S::AdditionalLandPlays(_)
+            | S::AlternativeCost(_)
             | S::AsEnters(_)
             | S::BeginOnBattlefield(_)
             | S::Cant(_)

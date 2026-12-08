@@ -976,6 +976,9 @@ fn quote_face_alternative_cast_cost(
     else {
         return Ok(None);
     };
+    if !optional_costs::payable_in_full(txn, viewer, source, alternative, true)? {
+        return Ok(None);
+    }
     let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
     let cost = txn.construct_spell_cost(
         source,
@@ -1312,7 +1315,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     if !txn.optional_cost_declarations(stack)?.is_empty()
         && stack.selected_additional_costs.is_none()
     {
-        if !txn.offered_optional_costs(stack)?.is_empty() {
+        if !txn.publicly_offered_optional_costs(stack)?.is_empty() {
             return Ok(Frame::AdditionalCosts { cast });
         }
         txn.rules_mut()

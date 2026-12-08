@@ -58,6 +58,9 @@ export function setVisibility(db: Database, actor: Actor, deckId: number, visibi
       }
     }
     db.prepare("UPDATE decks SET visibility = ? WHERE id = ?").run(visibility, deckId);
+    // Newest on Browse means newly Public; staying Public keeps the date.
+    if (visibility !== "public") db.prepare("DELETE FROM public_since WHERE deck_id = ?").run(deckId);
+    else if (deck.visibility !== "public") db.prepare("INSERT OR REPLACE INTO public_since(deck_id) VALUES (?)").run(deckId);
     return sharingOf(db, actor, deckId);
   });
 }

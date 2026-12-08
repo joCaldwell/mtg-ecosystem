@@ -24,7 +24,7 @@ Kind: Architecture.
 ## Responsive layout and navigation
 
 - Narrow screens and touch tablets use touch targets; the sheet is the touch form.
-- Nav order: Home, My decks, Play, Inbox, Memories, Activity, Profile, Settings, then decks.
+- Nav order: Home, My decks, Browse, Play, Inbox, Memories, Activity, Profile, Settings, then decks.
 
 ## Components
 

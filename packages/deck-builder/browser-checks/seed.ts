@@ -65,6 +65,8 @@ const { setProfile } = await import("../src/documents.ts");
 const { remember } = await import("../src/memory.ts");
 const { createToken } = await import("../src/tokens.ts");
 const { createDemo } = await import("../src/demo.ts");
+const { forkDeck } = await import("../src/deck/fork.ts");
+const { recordView } = await import("../src/discover.ts");
 const { callTool } = await import("../src/mcp/tools.ts");
 const { tryResolveCard } = await import("../src/cards.ts");
 const { cardDatabase } = await import("./lib/cards.ts");
@@ -339,6 +341,17 @@ if (sam !== 2 || jordan !== 3) throw new Error(`Unexpected user ids ${sam}, ${jo
 at(1, "21:35");
 const demo = createDemo(db as any, { user_id: jordan, via: "ui", label: "ui" });
 if (demo.missing.length) console.warn(`Sample deck skipped cards not in this card data: ${demo.missing.join(", ")}`);
+
+// Browse (§18.6): a few Public decks from two owners, one copied across owners, with views.
+const JORDAN: Actor = { user_id: jordan, via: "ui", label: "ui" };
+at(1, "21:40");
+setVisibility(db as any, OWNER, kinnan, "public");
+setVisibility(db as any, OWNER, bombadil, "public");
+setVisibility(db as any, JORDAN, demo.deckId, "public");
+const caesarSlug = (db.prepare("SELECT slug FROM decks WHERE id = ?").get(caesar) as { slug: string }).slug;
+forkDeck(db as any, JORDAN, { slug: caesarSlug }, "Hail Caesar (copy)");
+for (const [deck, readers] of [[caesar, 5], [kinnan, 3], [bombadil, 1]] as const)
+  for (let i = 0; i < readers; i++) recordView(db as any, { id: deck, user_id: 1 }, null, { address: `198.51.100.${i}`, userAgent: "Mozilla/5.0 Firefox/140.0" }, new Date(T));
 
 at(0, "16:20");
 tool(CLAUDE, "propose_changes", {
