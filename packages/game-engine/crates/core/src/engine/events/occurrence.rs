@@ -210,7 +210,7 @@ fn apply_move(
         }
     }
     txn.remove_from_combat(*object);
-    txn.remove_regeneration_shields(*object);
+    txn.remove_object_bound_effects(*object);
     txn.remove_graveyard_member(*object, o.zone)?;
     for library in txn.rules_mut().libraries.values_mut() {
         library.retain(|c| *c != object.card);
@@ -1463,7 +1463,7 @@ fn apply_occurrence_leaf(
                 .commander_returns
                 .retain(|id| id.card != object.card);
             _txn.remove_from_combat(*object);
-            _txn.remove_regeneration_shields(*object);
+            _txn.remove_object_bound_effects(*object);
             _txn.remove_graveyard_member(*object, from)?;
             for library in _txn.rules_mut().libraries.values_mut() {
                 library.retain(|c| *c != object.card);

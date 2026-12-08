@@ -42,6 +42,8 @@ test('every effect arm is said from its structure', () => {
 
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'all' })).text, 'Activated abilities can’t be activated');
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'non_mana' })).text, 'Non-mana activated abilities can’t be activated');
+  const skip = say(effect('untap_skip', { target: target('a'), next: true }, { duration: 'indefinite' }));
+  assert.deepEqual([skip.text, skip.endsLabel, skip.affects], ['Doesn’t untap during its controller’s next untap step', 'Through its controller’s next untap step', 'Alpha']);
 
   const exiled = say(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } }));
   assert.equal(exiled.text, 'If it would die, exile it instead');
