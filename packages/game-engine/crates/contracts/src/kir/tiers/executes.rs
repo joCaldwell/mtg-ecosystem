@@ -896,7 +896,7 @@ fn validate_target_bindings(
         {
             use crate::StackTargetClass::Spell;
             if classes.is_empty()
-                || target_count.is_some_and(|count| count != 1 || classes.as_slice() != [Spell])
+                || target_count.is_some_and(|count| count != 1)
                 || classes.windows(2).any(|pair| pair[0] >= pair[1])
                 || predicate.as_ref().is_some_and(|pred| {
                     // CR 109.5: an ability is read only for who controls it.

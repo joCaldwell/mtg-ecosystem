@@ -921,8 +921,9 @@ pub enum Verb {
         count: Amount,
         may_retarget: bool,
     },
-    /// CR 115.7a/d: change the existing announcement of a spell.
-    RetargetSpell {
+    /// CR 115.7a/d: change the announced targets of a spell or ability on
+    /// the stack.
+    RetargetStackObject {
         what: Ref,
         mode: RetargetMode,
     },
