@@ -888,7 +888,7 @@ fn quote_optional_cast_cost(
         return Err("optional cost quote requires a complete nonhybrid announcement".into());
     }
     optional_costs::validate_cost_selections(&program.optional_additional_costs, selected)?;
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
     txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -934,7 +934,7 @@ fn quote_hybrid_face_cast_cost(
     if symbols.is_empty() != hybrid.is_empty() {
         return Err("hybrid quote requires one choice per printed symbol".into());
     }
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
     txn.construct_spell_cost(
         source,
         proposal.cast_from,
@@ -976,7 +976,7 @@ fn quote_face_alternative_cast_cost(
     else {
         return Ok(None);
     };
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from)?;
+    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0)?;
     let cost = txn.construct_spell_cost(
         source,
         proposal.cast_from,

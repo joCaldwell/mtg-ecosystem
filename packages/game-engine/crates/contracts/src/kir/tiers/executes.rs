@@ -426,7 +426,10 @@ fn erase_member_slot(reference: &mut kir::Ref) {
 fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
     use kir::{Amount, PlayerExpr};
     match amount {
-        Amount::Count { .. } | Amount::Greatest { .. } | Amount::Devotion { .. } => return false,
+        Amount::Count { .. }
+        | Amount::Greatest { .. }
+        | Amount::Devotion { .. }
+        | Amount::SpellTargets { .. } => return false,
         // These amounts have no evaluator in a standalone group leaf.
         Amount::CountPlayers { .. }
         | Amount::History { .. }

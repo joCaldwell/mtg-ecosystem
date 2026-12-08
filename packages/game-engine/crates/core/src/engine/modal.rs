@@ -293,7 +293,12 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         return Ok(true);
     }
     let source = entry.source_id()?;
-    let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from)?;
+    // CR 601.2c, 601.2f: a reduction counting targets not yet announced
+    // leaves this quote a bound, not the cost; the payment window checks.
+    if txn.cost_reduced_by_targets(source, entry.controller)? {
+        return Ok(true);
+    }
+    let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from, 0)?;
     let mana = txn.construct_spell_cost(
         source,
         entry.cast_from,

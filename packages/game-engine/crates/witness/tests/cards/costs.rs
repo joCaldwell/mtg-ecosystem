@@ -36,6 +36,7 @@ mod keyword_actions;
 mod modal_and_text_costs;
 mod monocolored_hybrid;
 mod printed_alternatives;
+mod target_counts;
 mod vehicles;
 
 const BLAZE: &str = record!("0596920f-9946-42f4-a03b-24aab67f9f1b");

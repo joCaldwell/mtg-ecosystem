@@ -149,7 +149,7 @@ fn casting_cost(
     without_mana_cost: bool,
     ordinary_graveyard: bool,
 ) -> Result<ManaCost, String> {
-    let lock = txn.cost_lock_inputs(source, caster, from)?;
+    let lock = txn.cost_lock_inputs(source, caster, from, 0)?;
     txn.construct_spell_cost(
         source,
         from,

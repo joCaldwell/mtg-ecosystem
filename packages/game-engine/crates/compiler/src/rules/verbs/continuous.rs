@@ -421,16 +421,20 @@ pub(super) fn modify(
                     Colors::Array(listed) => kir::ColorsValue::Listed {
                         colors: listed.iter().map(color).collect(),
                     },
-                    // CR 105.4, 608.2d: "the color of your choice", named
-                    // as the effect is applied; one color serves every
-                    // recipient.
+                    // CR 105.4, 608.2d: "the color of your choice" names
+                    // one color and "the color or colors of your choice"
+                    // one to five, as the effect is applied; one choice
+                    // serves every recipient.
                     Colors::FreshChoice(choice)
-                        if choice.quantity == Quantity::One
-                            && matches!(*choice.who, ast::PlayerRef::You(_)) =>
+                        if matches!(*choice.who, ast::PlayerRef::You(_)) =>
                     {
                         let bound = vars.bind();
                         let var = bound.id();
-                        chosen = Some((bound, 1, 1));
+                        let maximum = match choice.quantity {
+                            Quantity::One => 1,
+                            Quantity::OneOrMore => 5,
+                        };
+                        chosen = Some((bound, 1, maximum));
                         kir::ColorsValue::Chosen { var }
                     }
                     _ => return Err(step("modify-characteristics", "color_choice")),
