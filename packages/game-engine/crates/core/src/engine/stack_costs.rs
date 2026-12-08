@@ -352,7 +352,8 @@ fn activation_restriction_allows(
         // CR 500.8: an earlier combat phase this turn declared attackers.
         Some(ActivationWindow::YourTurnBeforeAttackers) => {
             own_turn
-                && txn.state.rules.turn.schedule.combats() <= usize::from(step.phase() == Phase::Combat)
+                && txn.state.rules.turn.schedule.combats()
+                    <= usize::from(step.phase() == Phase::Combat)
                 && matches!(
                     step,
                     TurnStep::Upkeep

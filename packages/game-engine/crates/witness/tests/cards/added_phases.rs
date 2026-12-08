@@ -157,7 +157,9 @@ fn at(step: TurnStep, mains: usize) -> impl Fn(&Game) -> bool {
 /// phase, there is an additional combat phase."
 #[test]
 fn added_phases_are_whole_phases() {
-    use Phase::{Beginning as B, Combat as C, Ending as E, PostcombatMain as M, PrecombatMain as PM};
+    use Phase::{
+        Beginning as B, Combat as C, Ending as E, PostcombatMain as M, PrecombatMain as PM,
+    };
     let mountains = |n| std::iter::repeat_n(("Mountain", false), n);
 
     // Assault in the precombat main: its added main is the second main, a
@@ -178,8 +180,23 @@ fn added_phases_are_whole_phases() {
     Driver::request(&mut g, u64::MAX);
     assert_eq!(g.state.rules.turn.lands_played, 1);
     assault(&mut g, 0);
-    play(&mut g, &[1], &mut vec![], |g| g.state.rules.turn.step == TurnStep::End);
-    assert_eq!(phases(&g), [(B, false), (PM, false), (C, true), (M, true), (C, true), (M, true), (C, false), (M, false), (E, false)]);
+    play(&mut g, &[1], &mut vec![], |g| {
+        g.state.rules.turn.step == TurnStep::End
+    });
+    assert_eq!(
+        phases(&g),
+        [
+            (B, false),
+            (PM, false),
+            (C, true),
+            (M, true),
+            (C, true),
+            (M, true),
+            (C, false),
+            (M, false),
+            (E, false)
+        ]
+    );
     assert_eq!(life(&g, P0), plus(&start, 2));
     assert!(life(&g, P1) < foe);
 
@@ -193,8 +210,21 @@ fn added_phases_are_whole_phases() {
         at(TurnStep::PostcombatMain, 2)(g) && life(g, P0) == plus(&start, 2)
     });
     assault(&mut g, 0);
-    play(&mut g, &[1], &mut vec![], |g| g.state.rules.turn.step == TurnStep::End);
-    assert_eq!(phases(&g), [(B, false), (PM, false), (C, false), (M, false), (C, true), (M, true), (E, false)]);
+    play(&mut g, &[1], &mut vec![], |g| {
+        g.state.rules.turn.step == TurnStep::End
+    });
+    assert_eq!(
+        phases(&g),
+        [
+            (B, false),
+            (PM, false),
+            (C, false),
+            (M, false),
+            (C, true),
+            (M, true),
+            (E, false)
+        ]
+    );
     assert_eq!(life(&g, P0), plus(&start, 2));
 
     // Hellkite Charger: paid, it untaps and attacks again in an added
@@ -204,12 +234,22 @@ fn added_phases_are_whole_phases() {
         cards.extend(mountains(7));
         let mut g = game(&cards);
         let foe = life(&g, P1);
-        play(&mut g, &[0], &mut vec![paid], |g| g.state.rules.turn.step == TurnStep::End);
-        let combats = if paid { vec![(C, false), (C, true)] } else { vec![(C, false)] };
+        play(&mut g, &[0], &mut vec![paid], |g| {
+            g.state.rules.turn.step == TurnStep::End
+        });
+        let combats = if paid {
+            vec![(C, false), (C, true)]
+        } else {
+            vec![(C, false)]
+        };
         let mut expected = vec![(B, false), (PM, false)];
         expected.extend(combats);
         expected.extend([(M, false), (E, false)]);
         assert_eq!(phases(&g), expected, "paid {paid}");
-        assert_eq!(life(&g, P1), plus(&foe, if paid { -10 } else { -5 }), "paid {paid}");
+        assert_eq!(
+            life(&g, P1),
+            plus(&foe, if paid { -10 } else { -5 }),
+            "paid {paid}"
+        );
     }
 }

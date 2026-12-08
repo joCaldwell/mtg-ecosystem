@@ -2171,7 +2171,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(player)?;
                 self.amount(amount)
             }
-            // CR 104.2a: a game has one winner, so "wins the game" names one player.
+            // CR 104.2b: a game has one winner, so "wins the game" names one player.
             Verb::GameResult {
                 player,
                 result: PlayerResult::Wins,

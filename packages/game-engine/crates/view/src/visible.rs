@@ -683,7 +683,11 @@ impl PhaseSchedule {
     /// The printed phases of a turn through the one that holds `step`.
     pub fn printed_through(step: TurnStep) -> Self {
         let last = step.phase();
-        let count = Phase::PRINTED.iter().position(|phase| *phase == last).unwrap_or(0) + 1;
+        let count = Phase::PRINTED
+            .iter()
+            .position(|phase| *phase == last)
+            .unwrap_or(0)
+            + 1;
         Self {
             begun: Phase::PRINTED[..count]
                 .iter()

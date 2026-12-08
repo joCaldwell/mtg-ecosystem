@@ -298,8 +298,9 @@ impl ResolutionTrigger {
             });
         }
         if now.number == self.turn {
-            return Ok(rules.turn_owner == self.controller
-                && began_since(now, since_registration, step));
+            return Ok(
+                rules.turn_owner == self.controller && began_since(now, since_registration, step)
+            );
         }
         // The upkeep count once the registering turn's upkeep began.
         let registered_before_upkeep =

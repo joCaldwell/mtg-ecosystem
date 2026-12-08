@@ -41,7 +41,9 @@ pub(super) fn lower(
     let phases = sequence
         .iter()
         .map(|item| match item {
-            ast::EffectAddPhasesSequenceItem::Variant0(item) if fixed_count(&item.count) == Some(1) => {
+            ast::EffectAddPhasesSequenceItem::Variant0(item)
+                if fixed_count(&item.count) == Some(1) =>
+            {
                 match item.phase {
                     ast::EffectAddPhasesSequenceItemVariant0Phase::Main => Ok(AddedPhase::Main),
                     ast::EffectAddPhasesSequenceItemVariant0Phase::Combat => Ok(AddedPhase::Combat),
@@ -51,7 +53,9 @@ pub(super) fn lower(
                 }
             }
             ast::EffectAddPhasesSequenceItem::Variant0(_) => Err(step("add-phases", "phase count")),
-            ast::EffectAddPhasesSequenceItem::OnlyStep(_) => Err(step("add-phases", "added upkeep")),
+            ast::EffectAddPhasesSequenceItem::OnlyStep(_) => {
+                Err(step("add-phases", "added upkeep"))
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     if phases.is_empty() {
