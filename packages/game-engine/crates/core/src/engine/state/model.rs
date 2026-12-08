@@ -391,6 +391,11 @@ pub struct StackInstance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
     pub controller: PlayerId,
+    /// CR 707.10: a copy of an ability saves the controller of the ability
+    /// it copies, as that ability triggered; its own `controller` is the
+    /// copier. The ability's source and event facts are read against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<PlayerId>,
     pub targets: Vec<ObjectId>,
     pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
     pub paid: Option<ManaCost>,

@@ -99,6 +99,9 @@ fn stack_domain(filter: &ast::ObjectFilter, you: &PlayerExpr) -> Result<TargetDo
     use ast::ObjectFilterCls;
 
     let invalid = || step("stack-target", "object classes or spell characteristics");
+    let mut filter = filter.clone();
+    let control = crate::operands::lower_stack_control(filter.control.take(), you)?;
+    let filter = &filter;
     let fields = present_fields(filter);
     let only = |allowed: &[&str]| fields.iter().all(|field| allowed.contains(field));
     let mut classes = BTreeSet::new();
@@ -155,6 +158,7 @@ fn stack_domain(filter: &ast::ObjectFilter, you: &PlayerExpr) -> Result<TargetDo
     if classes.is_empty() {
         return Err(invalid());
     }
+    atoms.extend(control);
     Ok(TargetDomain::Stack {
         classes: classes.into_iter().collect(),
         predicate: (!atoms.is_empty()).then_some(Pred(atoms)),

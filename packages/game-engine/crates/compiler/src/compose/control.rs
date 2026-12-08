@@ -2476,7 +2476,7 @@ fn may_move(node: &Node) -> bool {
     use kir::Verb as V;
     match node {
         Node::Do(verb) => match verb {
-            V::CopySpell { .. }
+            V::CopyStackObject { .. }
             | V::ReturnFromLinkedExile
             | V::Draw { .. }
             | V::Destroy { .. }

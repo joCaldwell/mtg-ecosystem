@@ -28,6 +28,10 @@ fn catalog() -> Catalog {
         record!("d04356f1-0e1a-4689-8e54-f88c4c6dd936"), // Nivix Guildmage
         record!("34778e85-cd02-40c8-855c-4f4529aa458b"), // Izzet Guildmage
         record!("cd271e61-0135-484f-ae02-5aaca57c1124"), // Deluge
+        record!("cf751552-156f-4f81-ac94-9814dce099f9"), // Strionic Resonator
+        record!("3a272fa9-5f28-43a4-95de-10cb511f1b43"), // Kirol, Attentive First-Year
+        record!("6bc8fd7e-7616-484a-ac23-04d37c93733b"), // Piranha Marsh
+        record!("b3b00911-ece7-4484-bc36-f211ce72b6cc"), // Stifle
     ] {
         let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
         else {
@@ -335,4 +339,82 @@ fn filtered_counters_resolve_on_their_targets() {
     resolve_top(&mut game);
     let stack: Vec<_> = game.state.rules.stack.iter().map(|item| item.id).collect();
     assert_eq!(stack, [opt]);
+}
+
+/// Strionic Resonator and Kirol copy their controller's Piranha Marsh
+/// trigger (CR 707.10): the copy is controlled by its copier, keeps its
+/// target player or takes a new one (CR 707.10c), and resolves after Stifle
+/// counters the original, since a copy is independent of it.
+#[test]
+fn triggered_abilities_copy_on_the_stack() {
+    let mut open = game(&[
+        ("Strionic Resonator", P0, false),
+        ("Kirol, Attentive First-Year", P0, false),
+        ("Grizzly Bears", P0, false),
+        ("Island", P0, false),
+        ("Island", P0, false),
+        ("Piranha Marsh", P0, true),
+        ("Stifle", P1, true),
+        ("Island", P1, false),
+    ]);
+    let land = Driver::object(&open, 5);
+    Driver::action(&mut open, Action::PlayLand { object: land });
+    select(&mut open, Candidate::Player { player: P1 });
+    let marsh = open.state.rules.stack[0].id;
+
+    // (row, producer card, the copy's new target player, restore)
+    for (name, card, retarget, restore) in [
+        ("Strionic Resonator", 0, Some(P0), true),
+        ("Kirol", 1, None, false),
+    ] {
+        let mut game = open.fork();
+        activate(&mut game, card, 0);
+        assert_stack_targets(&game, &[marsh], name);
+        select(&mut game, Candidate::Stack { stack: marsh });
+        if card == 0 {
+            Driver::pay(&mut game, &[3, 4]);
+        } else {
+            for creature in [1, 2] {
+                let creature = Driver::object(&game, creature);
+                Driver::pick_object(&mut game, creature);
+            }
+        }
+        // Every seat passes; the copy's controller may choose new targets.
+        let request = loop {
+            let request = Driver::request(&mut game, u64::MAX);
+            if request.reason != Reason::Priority {
+                break request;
+            }
+            Driver::pass(&mut game);
+        };
+        let answer = match retarget {
+            Some(player) => request.pick_one(&Candidate::Player { player }).unwrap(),
+            None => Answer::Pick {
+                picks: vec![vec![]],
+            },
+        };
+        assert_eq!(request.player, P0, "{name}");
+        Driver::answer(&mut game, u64::MAX, answer);
+        Driver::request(&mut game, u64::MAX);
+        let target = retarget.unwrap_or(P1);
+        let copy = game.state.rules.stack.last().unwrap();
+        assert_eq!(copy.controller, P0, "{name}");
+        assert_eq!(copy.player_targets, [target], "{name}");
+        let copy = copy.id;
+
+        Driver::pass(&mut game);
+        cast(&mut game, 6, Some(Candidate::Stack { stack: marsh }), &[7]);
+        if restore {
+            assert_recoverable(JournalCase::from(&game));
+        }
+        resolve_top(&mut game);
+        let stack: Vec<_> = game.state.rules.stack.iter().map(|item| item.id).collect();
+        assert_eq!(stack, [copy], "{name}");
+        resolve_top(&mut game);
+        assert_eq!(
+            game.state.rules.players[usize::from(target.0)].life,
+            Quantity::from(39),
+            "{name}"
+        );
+    }
 }

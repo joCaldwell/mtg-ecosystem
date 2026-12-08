@@ -20,7 +20,7 @@ pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
             mtg_contracts::kir::visit_verbs(node, &mut |verb| {
                 copies |= matches!(
                     verb,
-                    Verb::CopySpell {
+                    Verb::CopyStackObject {
                         what: Ref::EventStackObject,
                         ..
                     }
@@ -73,13 +73,27 @@ pub struct CopyProgress {
 }
 
 struct Copies<'a> {
-    original: ObjectId,
-    original_face_down: bool,
-    definition: &'a Definition,
+    copied: Copied<'a>,
     announcement: SpellAnnouncement,
     copier: PlayerId,
     count: u32,
     may_retarget: bool,
+}
+
+/// CR 707.10: what a copy copies, read from the original.
+enum Copied<'a> {
+    Spell {
+        original: ObjectId,
+        face_down: bool,
+        definition: &'a Definition,
+    },
+    /// CR 113.7a, 707.10: a triggered ability on the stack. The copy has its
+    /// source, face and event; its targets are checked against the source.
+    Ability {
+        entry: &'a StackInstance,
+        program: &'a SpellProgram,
+        characteristics: std::borrow::Cow<'a, Characteristics>,
+    },
 }
 
 impl AnnouncedTarget {
@@ -576,7 +590,7 @@ fn valid_tuple_target(
 }
 fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copies<'txn>>, String> {
     let (node, _) = txn.resolving_node(frame)?;
-    let Some(Verb::CopySpell {
+    let Some(Verb::CopyStackObject {
         what,
         copier,
         count,
@@ -597,57 +611,62 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
         return Ok(None);
     }
     let operand = txn.stack_operand(frame, *what)?;
-    let (original, original_face_down, definition, announcement) =
-        if let Some(cast) = operand.event_cast {
-            let mut announcement = cast
-                .announcement
-                .clone()
-                .ok_or("missing frozen spell announcement")?;
-            if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
-                announcement.targets = freeze_target_tuple(live, txn.program_for(live)?)?;
-            } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
-                announcement.targets.clone_from(&update.after);
-            }
-            (
-                cast.spell.object,
-                cast.spell.face_down,
-                txn.fact_definition(
+    let (copied, announcement) = if let Some(cast) = operand.event_cast {
+        let mut announcement = cast
+            .announcement
+            .clone()
+            .ok_or("missing frozen spell announcement")?;
+        if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
+            announcement.targets = freeze_target_tuple(live, txn.program_for(live)?)?;
+        } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
+            announcement.targets.clone_from(&update.after);
+        }
+        (
+            Copied::Spell {
+                original: cast.spell.object,
+                face_down: cast.spell.face_down,
+                definition: txn.fact_definition(
                     cast.spell.object,
                     cast.spell.transforms,
                     cast.spell.face_down,
                 )?,
-                announcement,
-            )
-        } else if let Some(live) =
-            txn.live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-        {
-            if !live.kind.is_spell() {
-                return Err("spell copy operand is an ability".into());
+            },
+            announcement,
+        )
+    } else if let Some(live) =
+        txn.live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
+    {
+        let copied = match live.kind {
+            StackKind::Spell => {
+                let original = live.source_id()?;
+                Copied::Spell {
+                    original,
+                    face_down: txn.is_face_down(original),
+                    definition: txn.stack_definition(live)?,
+                }
             }
-            let original = live.source_id()?;
-            (
-                original,
-                txn.is_face_down(original),
-                txn.stack_definition(live)?,
-                txn.freeze_spell_announcement(live)?,
-            )
-        } else {
-            return Ok(None);
+            StackKind::Triggered { .. } => Copied::Ability {
+                entry: live,
+                program: txn.program_for(live)?,
+                characteristics: txn.targeting_characteristics(live)?,
+            },
+            StackKind::Activated { .. } => {
+                return Err("copy of an activated ability is not read".into());
+            }
         };
-    check_tuple_domains(state::spell_program(
-        definition,
-        announcement.mode_mask,
-        announcement.costs.as_deref(),
-    )?)?;
-    Ok(Some(Copies {
-        original,
-        original_face_down,
-        definition,
+        (copied, txn.freeze_spell_announcement(live)?)
+    } else {
+        return Ok(None);
+    };
+    let copy = Copies {
+        copied,
         announcement,
         copier,
         count,
         may_retarget: *may_retarget,
-    }))
+    };
+    check_tuple_domains(copy.program()?)?;
+    Ok(Some(copy))
 }
 fn copy_operand_present(txn: &RulesTxn, frame: &Resolving, what: Ref) -> Result<bool, String> {
     let operand = txn.stack_operand(frame, what)?;
@@ -682,7 +701,7 @@ fn validate_copy_choice(
         // CR 800.4a: a concession can remove the chooser or the stack
         // operand while the choice is suspended.
         let (node, _) = txn.resolving_node(frame)?;
-        let Some(Verb::CopySpell {
+        let Some(Verb::CopyStackObject {
             what,
             copier,
             may_retarget: true,
@@ -875,7 +894,7 @@ fn target_alternatives(
                     || match &spell {
                         TargetingSpell::Live(entry) => txn.targeting_characteristics(entry),
                         TargetingSpell::Copy(copy) => {
-                            Ok(std::borrow::Cow::Borrowed(&copy.definition.characteristics))
+                            Ok(std::borrow::Cow::Borrowed(copy.characteristics()))
                         }
                     },
                 )? {
@@ -903,7 +922,7 @@ fn target_alternatives(
                         TargetingSpell::Copy(copy) => txn.object_target_legal_by(
                             row.id,
                             controller,
-                            &copy.definition.characteristics,
+                            copy.characteristics(),
                             None,
                             spec,
                             XBound::Entry(copy.announcement.x.as_ref()),
@@ -1033,7 +1052,9 @@ fn begin_spell_copies(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String
     let count = copy.count;
     let chooser =
         (copy.may_retarget && !copy.announcement.targets.is_empty()).then_some(copy.copier);
-    txn.check_token_capacity(count)?;
+    if matches!(copy.copied, Copied::Spell { .. }) {
+        txn.check_token_capacity(count)?;
+    }
     txn.check_stack_capacity(count as usize)?;
     txn.preflight_stack_ids(u64::from(count))?;
     if let Some(copier) = chooser {
@@ -1050,109 +1071,131 @@ fn begin_spell_copies(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String
         txn.place_spell_copies(frame, &[])
     }
 }
+
+/// What each copy is made from, owned so the copies can be placed.
+enum CopyTemplate {
+    /// CR 707.10f: each spell copy is a new token card on the stack.
+    Spell {
+        original: ObjectId,
+        original_face_down: bool,
+        copied_oracle_id: Option<String>,
+        definition: Definition,
+        face: CardFace,
+    },
+    /// CR 707.10: an ability copy has the original's source, face and
+    /// event; nothing is paid, activated or triggered.
+    Ability(Box<StackInstance>),
+}
+
 fn place_spell_copies(
     txn: &mut RulesTxn,
     frame: Resolving,
     selected: &[AnnouncedTarget],
 ) -> Result<(), String> {
-    let Some(Copies {
-        original,
-        original_face_down,
-        announcement,
-        copier: controller,
-        count,
-        ..
-    }) = txn.copy_plan(&frame)?
-    else {
+    let Some(copy) = txn.copy_plan(&frame)? else {
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     };
-    let values = txn.copiable_values(CopiableView::Spell {
-        original,
-        face_down: original_face_down,
-    })?;
-    let copied_oracle_id = txn.copied_oracle_id(&values)?;
-    let CopiableValues {
-        definition, face, ..
-    } = values;
-    let definition = definition.clone();
-    txn.check_token_capacity(count)?;
+    let controller = copy.copier;
+    let template = match &copy.copied {
+        Copied::Spell {
+            original,
+            face_down,
+            ..
+        } => {
+            let (original, original_face_down) = (*original, *face_down);
+            let values = txn.copiable_values(CopiableView::Spell {
+                original,
+                face_down: original_face_down,
+            })?;
+            let copied_oracle_id = txn.copied_oracle_id(&values)?;
+            CopyTemplate::Spell {
+                original,
+                original_face_down,
+                copied_oracle_id,
+                definition: values.definition.clone(),
+                face: values.face,
+            }
+        }
+        Copied::Ability { entry, .. } => {
+            CopyTemplate::Ability(Box::new(ability_copy(entry, controller)))
+        }
+    };
+    let Copies {
+        announcement,
+        count,
+        ..
+    } = copy;
+    if matches!(template, CopyTemplate::Spell { .. }) {
+        txn.check_token_capacity(count)?;
+    }
     txn.check_stack_capacity(count as usize)?;
     txn.preflight_stack_ids(u64::from(count))?;
     let mut children = Vec::with_capacity(count as usize);
     for index in 0..count {
-        let card = txn.next_token_card()?;
         let id = StackId(txn.state.rules.next_stack_id);
-        txn.rules_mut().next_stack_id += 1;
-        let source = ObjectId {
-            card,
-            face,
-            incarnation: 0,
+        let mut entry = match &template {
+            CopyTemplate::Spell {
+                original,
+                original_face_down,
+                copied_oracle_id,
+                definition,
+                face,
+            } => {
+                let card = txn.next_token_card()?;
+                txn.rules_mut().next_stack_id += 1;
+                let source = ObjectId {
+                    card,
+                    face: *face,
+                    incarnation: 0,
+                };
+                txn.insert_token_definition(
+                    card,
+                    controller,
+                    tokens::TokenIdentity {
+                        source: *original,
+                        origin: None,
+                        spec: TokenTemplate::SpellCopy {
+                            original: *original,
+                            stack_id: id,
+                            original_face_down: *original_face_down,
+                            copied_oracle_id: copied_oracle_id.clone(),
+                        },
+                        definition: tokens::token_copy_definition(definition, card),
+                    },
+                );
+                let object = txn.new_zone_object(
+                    source,
+                    controller,
+                    Zone::Stack,
+                    false,
+                    None,
+                    &Default::default(),
+                );
+                txn.rules_mut().objects.insert(card, object);
+                let effect_source_handles = txn.capture_trigger_source_handles(source)?;
+                let source_facts = Some(txn.object_before(source)?);
+                StackInstance {
+                    effect_source_handles,
+                    source_facts,
+                    source: Some(source),
+                    paid: None,
+                    cast_from: Zone::Stack,
+                    ..copy_entry(StackKind::Spell, controller)
+                }
+            }
+            CopyTemplate::Ability(entry) => {
+                txn.rules_mut().next_stack_id += 1;
+                (**entry).clone()
+            }
         };
-        txn.insert_token_definition(
-            card,
-            controller,
-            tokens::TokenIdentity {
-                source: original,
-                origin: None,
-                spec: TokenTemplate::SpellCopy {
-                    original,
-                    stack_id: id,
-                    original_face_down,
-                    copied_oracle_id: copied_oracle_id.clone(),
-                },
-                definition: tokens::token_copy_definition(&definition, card),
-            },
-        );
-        let object = txn.new_zone_object(
-            source,
-            controller,
-            Zone::Stack,
-            false,
-            None,
-            &Default::default(),
-        );
-        txn.rules_mut().objects.insert(card, object);
-        let effect_source_handles = txn.capture_trigger_source_handles(source)?;
-        let source_facts = Some(txn.object_before(source)?);
-        let mut entry = StackInstance {
-            target_update: None,
-            target_triggers: vec![],
-            mode_mask: announcement.mode_mask,
-            mode_condition: None,
-            alternative_condition: None,
-            cost_lock: None,
-            hybrid_colors: announcement.hybrid.clone(),
-            selected_additional_costs: announcement.costs.clone(),
-            x: announcement.x.clone(),
-            counter_removal: None,
-            death_controller: None,
-            sacrificed: announcement.sacrificed.as_deref().cloned(),
-            sacrificed_set: vec![],
-            chosen_payment: vec![],
-            effect_source_handles,
-            source_facts,
-            entity_targets: vec![],
-            announced_entity_targets: vec![],
-            stack_targets: vec![],
-            announced_stack_targets: vec![],
-            kind: StackKind::Spell,
-            source_face: CardFace::Front,
-            source_transforms: 0,
-            player_targets: vec![],
-            id,
-            source: Some(source),
-            controller,
-            targets: vec![],
-            announced_targets: vec![vec![]; 4],
-            paid: None,
-            mana_uncounterable: false,
-            without_mana_cost: false,
-            cast_children: vec![],
-            departure: StackDeparture::Unchanged,
-            total_cost: zero_mana_cost(),
-            play_permission: None,
-            cast_from: Zone::Stack,
-        };
+        entry.id = id;
+        entry.mode_mask = announcement.mode_mask;
+        entry.hybrid_colors.clone_from(&announcement.hybrid);
+        entry
+            .selected_additional_costs
+            .clone_from(&announcement.costs);
+        entry.x.clone_from(&announcement.x);
+        entry.sacrificed = announcement.sacrificed.as_deref().cloned();
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
         } else {
@@ -1177,13 +1220,87 @@ fn place_spell_copies(
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
 }
 
+/// A copy's entry before its announcement and targets are written.
+fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
+    StackInstance {
+        target_update: None,
+        target_triggers: vec![],
+        mode_mask: None,
+        mode_condition: None,
+        alternative_condition: None,
+        cost_lock: None,
+        hybrid_colors: vec![],
+        selected_additional_costs: None,
+        x: None,
+        counter_removal: None,
+        death_controller: None,
+        sacrificed: None,
+        sacrificed_set: vec![],
+        chosen_payment: vec![],
+        effect_source_handles: vec![],
+        source_facts: None,
+        entity_targets: vec![],
+        announced_entity_targets: vec![],
+        stack_targets: vec![],
+        announced_stack_targets: vec![],
+        kind,
+        source_face: CardFace::Front,
+        source_transforms: 0,
+        player_targets: vec![],
+        id: StackId(0),
+        source: None,
+        controller,
+        copy_of: None,
+        targets: vec![],
+        announced_targets: vec![vec![]; 4],
+        paid: Some(zero_mana_cost()),
+        mana_uncounterable: false,
+        without_mana_cost: false,
+        cast_children: vec![],
+        departure: StackDeparture::Unchanged,
+        total_cost: zero_mana_cost(),
+        play_permission: None,
+        cast_from: Zone::Stack,
+    }
+}
+
+/// CR 113.7a, 603.4, 707.10: a triggered ability's copy keeps what the
+/// ability was as it triggered: its source and face, event, intervening
+/// condition and the controller it triggered for (`copy_of`).
+fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
+    StackInstance {
+        death_controller: original.death_controller,
+        effect_source_handles: original.effect_source_handles.clone(),
+        source_facts: original.source_facts.clone(),
+        source_face: original.source_face,
+        source_transforms: original.source_transforms,
+        source: original.source,
+        copy_of: Some(original.copy_of.unwrap_or(original.controller)),
+        cast_from: original.cast_from,
+        ..copy_entry(original.kind.clone(), copier)
+    }
+}
 impl Copies<'_> {
     fn program(&self) -> Result<&SpellProgram, String> {
-        state::spell_program(
-            self.definition,
-            self.announcement.mode_mask,
-            self.announcement.costs.as_deref(),
-        )
+        match &self.copied {
+            Copied::Spell { definition, .. } => state::spell_program(
+                definition,
+                self.announcement.mode_mask,
+                self.announcement.costs.as_deref(),
+            ),
+            Copied::Ability { program, .. } => Ok(program),
+        }
+    }
+
+    /// CR 115.4, 702.11b: the characteristics a copy's targets are checked
+    /// against: the spell's own, or the ability's source.
+    fn characteristics(&self) -> &Characteristics {
+        match &self.copied {
+            Copied::Spell { definition, .. } => &definition.characteristics,
+            Copied::Ability {
+                characteristics, ..
+            } => characteristics,
+        }
     }
 }
 
@@ -1230,6 +1347,7 @@ mod tuple_tests {
             id: StackId(1),
             source: Some(source),
             controller: PlayerId(0),
+            copy_of: None,
             target_update: None,
             target_triggers: vec![],
             mode_mask: None,
