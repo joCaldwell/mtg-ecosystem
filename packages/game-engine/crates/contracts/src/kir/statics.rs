@@ -422,6 +422,10 @@ pub enum SpellRuleGift {
     /// CR 601.2i, 113.7a, 702.85c: a trigger on the spell's own cast; each
     /// rule's instance triggers, and once triggered it needs neither.
     Trigger { ability: crate::TriggeredAbility },
+    /// CR 101.2: the spell can't be countered; a counter effect leaves it
+    /// on the stack and does the rest it can. (D) Only a `next` rule gives
+    /// it until a card needs a lasting one.
+    CantBeCountered,
 }
 
 impl SpellRule {
@@ -435,6 +439,7 @@ impl SpellRule {
             }
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
+                SpellRuleGift::CantBeCountered => self.next,
             }
     }
 }

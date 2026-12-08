@@ -1809,6 +1809,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
             && txn
                 .stack_definition(instance)
                 .is_ok_and(|d| d.flashback.is_some()),
+        cant_be_countered: txn.spell_cannot_be_countered(instance)?,
         targets,
     })
 }

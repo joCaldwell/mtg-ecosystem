@@ -128,6 +128,8 @@ test('every effect arm is said from its structure', () => {
   assert.equal(theirs.text, `Spells Seat 2 casts gain an ability from Source Card`);
   const next = say(effect('spell_rule', { caster: 0, spells: [{ atom: 'not_type', kind: 'creature' }], next: true, gives: gift }));
   assert.equal(next.text, `The next noncreature spell you cast gains an ability from Source Card`);
+  const kept = say(effect('spell_rule', { caster: 0, spells: [{ atom: 'type', kind: 'creature' }], next: true, gives: { gift: 'cant_be_countered' } }));
+  assert.equal(kept.text, `The next creature spell you cast can't be countered`);
 });
 
 test('every duration is said, with the current turn as "this"', () => {

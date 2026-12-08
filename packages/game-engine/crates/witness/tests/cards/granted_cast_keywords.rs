@@ -57,6 +57,16 @@ const CRACKLING_SPELLSLINGER: &str = r7!("ed7ba558-5341-4c7b-a9c5-b382dee88a13")
 const STORM_FORCE_OF_NATURE: &str = r7!("7c47876d-143f-4e4c-b151-90c099e452a1");
 /// "Counter target spell."
 const COUNTERSPELL: &str = r7!("cc187110-1148-4090-bbb8-e205694a39f5");
+/// "The next creature spell you cast this turn can't be countered. Draw a
+/// card."
+const INSIST: &str = r7!("518684d9-467a-4936-a3d9-17d23db4622c");
+/// "The next instant or sorcery spell you cast this turn can't be
+/// countered. Draw a card."
+const OVERMASTER: &str = r7!("acc842a4-26e8-435a-b717-c1043b581ff8");
+/// "... {U}, {T}: The next spell you cast this turn can't be countered."
+const MISTRISE_VILLAGE: &str = r7!("339f5334-b65a-445a-a016-20e997e0b4bb");
+/// "Counter target spell. Its controller can't cast spells this turn."
+const RENDER_SILENT: &str = r7!("3966bd03-a98e-43b6-a0c0-10d4d81c173c");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -96,6 +106,10 @@ fn board() -> Board {
             DARK_APOSTLE,
             CRACKLING_SPELLSLINGER,
             COUNTERSPELL,
+            INSIST,
+            OVERMASTER,
+            MISTRISE_VILLAGE,
+            RENDER_SILENT,
         ]
         .map(lowered),
     );
@@ -237,6 +251,9 @@ fn grantors_earn_the_executes_tier() {
         DARK_APOSTLE,
         CRACKLING_SPELLSLINGER,
         STORM_FORCE_OF_NATURE,
+        INSIST,
+        OVERMASTER,
+        MISTRISE_VILLAGE,
     ] {
         let definition = lowered(raw);
         assert_eq!(
@@ -971,12 +988,12 @@ fn waiting_rules(g: &Game, seat: PlayerId) -> usize {
         .count()
 }
 
-fn apostle(g: &mut Game, card: u32, lands: &[u32]) {
+fn activate(g: &mut Game, card: u32, index: u32, lands: &[u32]) {
     Driver::action(
         g,
         Action::ActivateAbility {
             object: Driver::object(g, card),
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            ability: ActivatedAbilityIdentity::Printed { index },
         },
     );
     Driver::pay(g, lands);
@@ -1009,7 +1026,7 @@ fn the_next_spell_rule_waits_for_its_own_spell() {
             cards.extend([("Mountain", 0, false); 8]);
             cards.push(("Forest", 0, false));
             let mut g = game(&cards, &["Lightning Bolt"], mode);
-            apostle(&mut g, 0, &[5, 6, 7]);
+            activate(&mut g, 0, 0, &[5, 6, 7]);
             settle(&mut g, quantum);
             assert_eq!(waiting_rules(&g, P1), 1);
             Driver::cast(&mut g, CardId(3));
@@ -1023,7 +1040,7 @@ fn the_next_spell_rule_waits_for_its_own_spell() {
             Driver::pay(&mut g, &[]);
             assert!(g.state.rules.stack.is_empty(), "the cast was reversed");
             assert_eq!(waiting_rules(&g, P1), 1);
-            apostle(&mut g, 1, &[8, 9, 10]);
+            activate(&mut g, 1, 0, &[8, 9, 10]);
             settle(&mut g, quantum);
             Driver::cast(&mut g, CardId(2));
             Driver::pay(&mut g, &[11, 13]);
@@ -1070,6 +1087,118 @@ fn the_next_spell_rule_waits_for_its_own_spell() {
             settle(&mut g, quantum);
             assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 }, "countered");
             assert_eq!(life(&g, 2), Quantity::from(34), "two storm copies");
+        }
+    }
+}
+
+/// Seat 1 answers the spell on top of the stack with `counter` (card
+/// `card`), paying `lands`, and the stack settles.
+fn counter_top(g: &mut Game, quantum: u64, card: u32, lands: &[u32]) {
+    let top = g.state.rules.stack.last().unwrap().id;
+    assert!(
+        observe(g, P1).view.stack.last().unwrap().cant_be_countered,
+        "every seat sees the protection"
+    );
+    Driver::pass(g);
+    Driver::cast(g, CardId(card));
+    let d = Driver::request(g, 1);
+    let a = d.pick_one(&Candidate::Stack { stack: top }).unwrap();
+    g.respond(d.player, d.id, a).unwrap();
+    Driver::pay(g, lands);
+    settle(g, quantum);
+}
+
+/// CR 611.2f, 101.2: a "next spell" rule makes only the first matching
+/// spell uncounterable; a counter effect leaves it on the stack and does
+/// the rest it can. Rows:
+/// - Insist (0; Grizzly Bears 1, Forests 2-4; seat 1's Counterspell 5,
+///   Islands 6-7). The Bears resolve under Counterspell.
+/// - Overmaster (0; Bolts 1-2, Mountains 3-5; seat 1's Render Silent 6,
+///   Plains 7, Islands 8-9). The Bolt resolves under Render Silent, and
+///   its caster still can't cast spells this turn.
+/// - Mistrise Village (0; Island 1, Bolt 2, Mountain 3; seat 1's
+///   Counterspell 4, Islands 5-6). The Bolt resolves under Counterspell.
+#[test]
+fn the_next_spell_cant_be_countered() {
+    for mode in [TraceMode::Off, TraceMode::Detailed] {
+        for quantum in [1, u64::MAX] {
+            let mut g = game(
+                &[
+                    ("Insist", 0, true),
+                    ("Grizzly Bears", 0, true),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                    ("Counterspell", 1, true),
+                    ("Island", 1, false),
+                    ("Island", 1, false),
+                ],
+                &[],
+                mode,
+            );
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, &[2]);
+            settle(&mut g, quantum);
+            assert_eq!(waiting_rules(&g, P1), 1);
+            Driver::cast(&mut g, CardId(1));
+            Driver::pay(&mut g, &[3, 4]);
+            at_priority(&mut g, quantum);
+            assert_eq!(waiting_rules(&g, P1), 0);
+            counter_top(&mut g, quantum, 5, &[6, 7]);
+            assert!(matches!(zone(&g, 1), Zone::Battlefield));
+            assert_eq!(zone(&g, 5), Zone::Graveyard { owner: P1 });
+
+            let mut g = game(
+                &[
+                    ("Overmaster", 0, true),
+                    ("Lightning Bolt", 0, true),
+                    ("Lightning Bolt", 0, true),
+                    ("Mountain", 0, false),
+                    ("Mountain", 0, false),
+                    ("Mountain", 0, false),
+                    ("Render Silent", 1, true),
+                    ("Plains", 1, false),
+                    ("Island", 1, false),
+                    ("Island", 1, false),
+                ],
+                &[],
+                mode,
+            );
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, &[3]);
+            settle(&mut g, quantum);
+            bolt(&mut g, 1, 4);
+            at_priority(&mut g, quantum);
+            counter_top(&mut g, quantum, 6, &[7, 8, 9]);
+            assert_eq!(life(&g, 1), Quantity::from(37), "the Bolt resolved");
+            let d = Driver::request(&mut g, quantum);
+            assert_eq!((d.reason.clone(), d.player), (Reason::Priority, P0));
+            let cast = Candidate::Action {
+                action: Action::Cast {
+                    card: Driver::object(&g, 2),
+                },
+            };
+            assert!(!d.candidates.contains(&cast), "Render Silent's rest");
+
+            let mut g = game(
+                &[
+                    ("Mistrise Village", 0, false),
+                    ("Island", 0, false),
+                    ("Lightning Bolt", 0, true),
+                    ("Mountain", 0, false),
+                    ("Counterspell", 1, true),
+                    ("Island", 1, false),
+                    ("Island", 1, false),
+                ],
+                &[],
+                mode,
+            );
+            activate(&mut g, 0, 0, &[1]);
+            settle(&mut g, quantum);
+            bolt(&mut g, 2, 3);
+            at_priority(&mut g, quantum);
+            counter_top(&mut g, quantum, 4, &[5, 6]);
+            assert_eq!(life(&g, 1), Quantity::from(37), "the Bolt resolved");
         }
     }
 }
