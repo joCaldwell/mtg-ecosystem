@@ -338,6 +338,7 @@ fn as_enters_reads_exactly_one_unqualified_controller_choice() {
         quoted: &|_| unreachable!("no quoted ability"),
         keyword: &|_, _| Ok(None),
         block: 0,
+        cause: &|_| unreachable!("no additional-triggers cause"),
     };
     let choose =
         |category| json!({"effect":"choose-value","who":{"player":"you"},"category":category});
@@ -406,6 +407,7 @@ fn static_it_scope_reads_only_the_unscoped_source() {
         quoted: &|_| unreachable!("no quoted ability"),
         keyword: &|_, _| Ok(None),
         block: 0,
+        cause: &|_| unreachable!("no additional-triggers cause"),
     };
     let ability = ast::Ability::deserialize(json!({"kind": "static", "effect": {
         "static": "modify", "what": {"ref": "it"},
@@ -469,6 +471,7 @@ fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
         quoted: &|_| unreachable!("no quoted ability"),
         keyword: &|_, _| Ok(None),
         block: 0,
+        cause: &|_| unreachable!("no additional-triggers cause"),
     };
     let lowered = lower_static_fixture(
         &reveal(hand(

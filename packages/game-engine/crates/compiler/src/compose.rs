@@ -1671,12 +1671,20 @@ fn compose_face(
                         let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| {
                             granted_keyword(grant, affects, label, &site)
                         };
+                        // CR 603.2d: the cause is a trigger event, lowered as one.
+                        let cause = |trigger: &ast::Trigger| match events::pattern(&card, trigger)? {
+                            (event, None) => Ok(event),
+                            (_, Some(_)) => {
+                                Err(unsupported("static", "static:additional-triggers:gated-cause"))
+                            }
+                        };
                         let abilities = lower_static(
                             effect,
                             &StaticSite {
                                 quoted: &quoted,
                                 keyword: &keyword,
                                 block: label,
+                                cause: &cause,
                             },
                         )?;
                         labels.statics.extend(abilities.iter().map(|_| label));

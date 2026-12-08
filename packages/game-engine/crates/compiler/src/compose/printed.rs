@@ -363,6 +363,13 @@ impl Carriers {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 603.2d: "If [event] causes a triggered ability ... to
+            // trigger" prints its cause as the static's "if".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node
+                && x.cause.is_some()
+            {
+                clauses.push((format!("{path}/cause"), PrintedClause::Condition));
+            }
             // CR 502.3: "doesn't untap during [its controller's] untap step"
             // prints the step the rule changes as its "during".
             if let ast::AbilityNode::StaticEffect(

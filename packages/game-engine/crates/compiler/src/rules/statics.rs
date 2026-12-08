@@ -35,6 +35,9 @@ pub(crate) struct StaticSite<'a> {
     pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
+    /// Lowers the event an additional-triggers static names (CR 603.2d),
+    /// through the one trigger-event lowering.
+    pub cause: &'a dyn Fn(&ast::Trigger) -> Result<kir::EventPattern, Failure>,
 }
 
 /// CR 205.3m: "is every creature type" (archived as setting or adding all
@@ -599,7 +602,7 @@ pub(crate) fn lower_static(
         S::Prohibit(x) => game_prohibition(&x.prohibition)?,
         S::CastLimit(_) => return Err(gap("cast-limit")),
         S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
-        S::AdditionalTriggers(_) => return Err(gap("additional-triggers")),
+        S::AdditionalTriggers(x) => additional_triggers(x, site)?,
         S::TriggerSuppression(_) => return Err(gap("trigger-suppression")),
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::PlayPermission(x) => cast_permission(&x.permission)?,
@@ -961,6 +964,74 @@ pub(super) fn activate_prohibition(
         Some(other) => return Err(format!("prohibit:activate:sources:{}", variant(other))),
     };
     Ok((who, PlayerAction::Activate { abilities, sources }))
+}
+
+/// CR 603.2d: "If [event] causes a triggered ability of a permanent you
+/// control to trigger, that ability triggers an additional time." The
+/// count is read where the event's triggers are collected, from the
+/// statics just after the event (CR 603.10). A printed static with no
+/// cause reaches look-back triggers and targets chosen before costs
+/// (CR 603.10a, 601.2c, 601.2h), and is refused.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+fn additional_triggers(
+    effect: &ast::StaticEffectAdditionalTriggers,
+    site: &StaticSite<'_>,
+) -> Result<StaticAbility, Failure> {
+    let ast::StaticEffectAdditionalTriggers {
+        abilities,
+        cause,
+        additional,
+        condition,
+    } = effect;
+    let Some(cause) = cause else {
+        return Err(gap("additional-triggers:no-cause"));
+    };
+    if condition.is_some() {
+        return Err(gap("additional-triggers:condition"));
+    }
+    if abilities.cls != Some(ast::ObjectFilterCls::Ability)
+        || abilities.ability_kind != Some(ast::ObjectFilterAbilityKind::Triggered)
+        || present_fields(abilities) != ["cls", "ability_kind", "ability_source"]
+    {
+        return Err(gap("additional-triggers:abilities"));
+    }
+    let Some(source) = abilities.ability_source.as_deref() else {
+        return Err(gap("additional-triggers:abilities"));
+    };
+    let ast::ObjectRef::Filter(source) = source else {
+        return Err(gap("additional-triggers:ability-source"));
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = &**source
+    else {
+        return Err(gap("additional-triggers:ability-source"));
+    };
+    if !matches!(&**count, ast::Amount::Fixed(one) if one.value == 1) {
+        return Err(gap("additional-triggers:ability-source"));
+    }
+    let affects = matching(filter, false)?;
+    let cause = (site.cause)(cause)?;
+    if kir::check_additional_trigger_cause(&cause).is_err() {
+        return Err(gap("additional-triggers:cause"));
+    }
+    let count = u32::try_from(*additional)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| gap("additional-triggers:count"))?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::AdditionalTriggers {
+            affects,
+            cause,
+            count,
+        },
+        None,
+    ))
 }
 
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
@@ -3992,6 +4063,7 @@ mod tests {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
             keyword: &|_, _| Ok(None),
             block: 0,
+            cause: &|_| unreachable!("no additional-triggers cause"),
         };
         lower_static(&effect, &site).map_err(|error| error.reason)
     }
@@ -4055,6 +4127,7 @@ mod tests {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
             keyword: &|_, _| Ok(None),
             block: 0,
+            cause: &|_| unreachable!("no additional-triggers cause"),
         };
         assert_eq!(
             lower_static(&conditional, &site).unwrap_err().reason,
@@ -4082,6 +4155,7 @@ mod tests {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
             keyword: &|_, _| Ok(None),
             block: 0,
+            cause: &|_| unreachable!("no additional-triggers cause"),
         };
         lower_static(&effect, &site).map_err(|error| error.reason)
     }
