@@ -198,7 +198,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       { id: 'exile', label: 'Exile', count: exile.length, top: exile.length === 1 ? card(exile[0]!) : null },
     ],
     stack,
-    ...(decision?.reason.reason === 'opening_hand' ? { handReveal: 'full' as const } : {}),
+    ...(decision?.reason.reason === 'opening_hand' || decision?.reason.reason === 'opening_hand_action' ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
   };
 }

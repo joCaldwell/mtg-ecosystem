@@ -276,7 +276,7 @@ mod tests {
     use std::io::Cursor;
 
     // The separate activation payment step advances the replay boundary.
-    const KRENKO_BOUNDARY: u64 = 4442;
+    const KRENKO_BOUNDARY: u64 = 4446;
 
     fn live_journal(records: &[serde_json::Value]) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(evidence.outcome, format!("resource_truncation: {FAULT}"));
         assert_eq!(
             (evidence.turns, evidence.rule_steps, evidence.decisions),
-            (41, KRENKO_BOUNDARY, 1542)
+            (41, KRENKO_BOUNDARY, 1546)
         );
         assert_eq!(evidence.winner, None);
         let evidence: Evidence<DynamicMatchConfig> =
@@ -378,7 +378,7 @@ mod tests {
                 assert_eq!(report["outcome_verification"], "resource_truncation");
                 assert_eq!(report["resource_fault"], resource_fault);
                 assert_eq!(report["diagnostic_stop_reason_verified"], true);
-                assert_eq!(report["accepted_inputs"], 1542);
+                assert_eq!(report["accepted_inputs"], 1546);
                 assert_eq!(report["rule_boundary"], KRENKO_BOUNDARY);
                 assert_eq!(report["state_sha256"], evidence.final_state_sha256);
             });
@@ -475,7 +475,7 @@ mod tests {
                 assert_eq!(report["outcome_verification"], "nonterminal_stop_only");
                 assert_eq!(report["diagnostic_stop_reason_verified"], false);
                 assert_eq!(report["resource_fault"], serde_json::Value::Null);
-                assert_eq!(report["accepted_inputs"], 1541);
+                assert_eq!(report["accepted_inputs"], 1545);
                 footer["outcome"] = format!("resource_truncation: {FAULT}").into();
                 assert!(replay(&footer).is_err());
             });

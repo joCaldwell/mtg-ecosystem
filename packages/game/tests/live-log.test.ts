@@ -61,6 +61,16 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   assert.equal(panel.totals.label, 'Game');
 });
 
+test('a card begun on the battlefield from an opening hand is logged for its controller', () => {
+  const setup = (objects: VisibleObject[]) => view({
+    objects,
+    setup: { round: 0, phase: 'opening_actions', players: [{ player: 0, kept: true, mulligans_taken: 0 }, { player: 1, kept: true, mulligans_taken: 0 }] } as unknown as NonNullable<View['setup']>,
+  });
+  const relic = card('r', 'relic', field, 1);
+  const log = read(setup([]), setup([relic]), view({ turn: 1, step: 'upkeep', objects: [relic] }));
+  assert.deepEqual(lines(log), ['You: Kept 7', 'Seat 2: Kept 7', 'Seat 2: Began with [Relic] on the battlefield']);
+});
+
 test('a table opened mid-game says where the log starts and logs nothing before it', () => {
   const log = read(view({ turn: 5, objects: [card('a', 'alpha', field)] }));
   assert.equal(log.since, 5);
