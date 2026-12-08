@@ -218,6 +218,9 @@ export interface CheckPhase {
 // These verify the verifier against tiny fixtures/fake workers. Routine engine
 // behavior checks retain the live guards below without rerunning these suites.
 const harnessSelfTests: CheckPhase[] = [
+  // Node strips types without checking them, so a dropped import in the gate
+  // scripts only fails at run time; the tooling tests' fakes never reach some paths.
+  { label: "gate-typecheck", command: "node", args: ["node_modules/typescript/bin/tsc", "-p", "scripts/tsconfig.json"] },
   { label: "tooling-tests", command: "node", args: ["--test", "scripts/check-engine-driver.test.ts", "scripts/engine-environment.test.ts"] },
   { label: "storage-safety", command: "python3", args: ["-B", "scripts/test-engine-storage.py"] },
   { label: "frozen-input-store", command: "python3", args: ["-B", "scripts/test-inputs.py"] },
@@ -263,7 +266,7 @@ export const cachePrune: CheckPhase = { label: "cache-prune", command: "python3"
 export function nativeEnvironment(root: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const selected = spawnSync("python3", ["-B", "scripts/engine-cache.py", "path"], { cwd: root, env: base, encoding: "utf8" });
   if (selected.status !== 0) throw new Error("Cannot select Cargo target; run engine:doctor.");
-  const env = { ...base, CARGO_TARGET_DIR: selected.stdout.trim() };
+  const env: NodeJS.ProcessEnv = { ...base, CARGO_TARGET_DIR: selected.stdout.trim() };
   delete env.RUST_MIN_STACK;
   return env;
 }

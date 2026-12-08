@@ -32,7 +32,7 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
   const labels = (mode: keyof typeof engineCheckPlans) => engineCheckPlans[mode].phases.map(phase => phase.label);
   const guards = ["structure-guard", "documentation-guard", "generated-ast-guard",
     "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"];
-  const suites = ["tooling-tests", "storage-safety", "frozen-input-store", "worktree-safety", "structure-tests", "cache-tests",
+  const suites = ["gate-typecheck", "tooling-tests", "storage-safety", "frozen-input-store", "worktree-safety", "structure-tests", "cache-tests",
     "check-cached-tests", "deck-harness-tests", "rework-sweep-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
     "blocker-probe-tests", "documentation-tests"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
