@@ -156,10 +156,12 @@ fn reveal_event(raw: &str) -> DelayedEvent {
     let Some(OpeningHandAction::Reveal { program }) = definition.opening_hand_action else {
         panic!("{} lowered no reveal", definition.name);
     };
-    let [Instruction::Kernel {
-        node: Node::Delayed { event, .. },
-        ..
-    }] = program.instructions.as_slice()
+    let [
+        Instruction::Kernel {
+            node: Node::Delayed { event, .. },
+            ..
+        },
+    ] = program.instructions.as_slice()
     else {
         panic!("{} reveal is not one delayed trigger", definition.name);
     };
@@ -238,6 +240,9 @@ fn the_first_turn_refuses_outside_a_reveal() {
             ability["effects"][0]["steps"][0]["trigger"]["turn"] = json!({"turn": "first"});
         }
     });
-    assert_eq!(lowered(&edit_source(PIGEONS, |_| {})).opening_hand_action, None);
+    assert_eq!(
+        lowered(&edit_source(PIGEONS, |_| {})).opening_hand_action,
+        None
+    );
     assert_eq!(reason(&first), "account:relation:turn=first");
 }

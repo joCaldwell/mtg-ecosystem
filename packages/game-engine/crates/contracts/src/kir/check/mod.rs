@@ -3447,8 +3447,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     (
                         None,
                         Node::Do(
-                            Verb::AddMana { player, .. }
-                            | Verb::PartitionLibraryTop { player, .. },
+                            Verb::AddMana { player, .. } | Verb::PartitionLibraryTop { player, .. },
                         ),
                     ) if *player == PlayerExpr::you(Context::Triggered) && !event.this_turn => {
                         let step = TriggerCondition::on(event.pattern.clone());

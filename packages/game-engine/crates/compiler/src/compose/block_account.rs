@@ -3733,8 +3733,10 @@ impl<'a> Walker<'a> {
                         you
                     };
                     self.word(at.as_str(), key.as_str(), value, you)?;
-                    if matches!(relation(key, value, self.opening_hand), Relation::MovedOwner)
-                        && field != Some(key.as_str())
+                    if matches!(
+                        relation(key, value, self.opening_hand),
+                        Relation::MovedOwner
+                    ) && field != Some(key.as_str())
                         && tree.word(index, key) == Some(value)
                     {
                         owners.push(key.as_str());
