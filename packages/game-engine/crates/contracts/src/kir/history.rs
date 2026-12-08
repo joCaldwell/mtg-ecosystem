@@ -117,6 +117,8 @@ pub enum HistoryZone {
     Hand,
     OwnHand,
     Graveyard,
+    /// CR 404.1: the graveyard of the player the reader passes.
+    OwnGraveyard,
     Exile,
     Command,
 }
@@ -216,11 +218,15 @@ impl HistoryQuery {
 
     pub fn event_prefix(pattern: &EventPattern, player: HistoryPlayer) -> Option<Self> {
         let event = match pattern {
+            // A zoned cast is no unzoned count (`HistoryCast.from` has no
+            // negation), so it has no prefix.
             EventPattern::Cast {
                 caster,
                 spell,
                 targets_source: false,
                 target,
+                from: None,
+                not_from: None,
             } if target.is_empty()
                 && (player == HistoryPlayer::EventPlayer
                     || player == HistoryPlayer::Any && *caster == PlayerExpr::EachPlayer) =>

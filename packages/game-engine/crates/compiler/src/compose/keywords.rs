@@ -2642,6 +2642,8 @@ pub(crate) fn cast_keyword_trigger(
             spell: Pred::source(),
             targets_source: false,
             target: Pred::default(),
+            from: None,
+            not_from: None,
         },
         program,
     ))
@@ -2712,6 +2714,8 @@ pub(super) fn triggered(
                 spell: Pred::default(),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             }
         }
         // CR 702.108a: "Whenever you cast a noncreature spell, this
@@ -2725,6 +2729,8 @@ pub(super) fn triggered(
                 }]),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             }
         }
         // CR 702.45a: "Whenever this creature blocks or becomes blocked, it

@@ -32,17 +32,42 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<Pred, Failure> {
 pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
     let spell = cast_operands(cast)?;
     let caster = event_caster(&cast.who)?;
-    if cast.not_from.is_some() {
-        return Err(unsupported(
-            "trigger.cast.origin",
-            "unsupported cast-origin predicate",
-        ));
+    // CR 601.2a: "your" zones are the ability controller's, whoever casts.
+    let zone = |zone: &Option<Box<ast::ZoneRef>>, field| {
+        zone.as_deref()
+            .map(|zone| cast_origin(zone).ok_or_else(|| trigger_field("cast", field)))
+            .transpose()
+    };
+    let (from, not_from) = (zone(&cast.from, "from")?, zone(&cast.not_from, "notFrom")?);
+    if from.is_some() && not_from.is_some() {
+        return Err(trigger_field("cast", "notFrom"));
     }
     Ok(EventPattern::Cast {
         caster,
         spell,
         targets_source: false,
         target: Pred::default(),
+        from,
+        not_from,
+    })
+}
+
+/// CR 601.2a: the zone a spell is cast from, as printed. "Your" zones
+/// are the zones of the player the reader passes; an owner the vocabulary
+/// can't say, a library, or a position within a zone has none.
+pub(crate) fn cast_origin(zone: &ast::ZoneRef) -> Option<kir::HistoryZone> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if zone.position.is_some() || zone.depth.is_some() {
+        return None;
+    }
+    Some(match (zone.zone, zone.owner.as_deref()) {
+        (ast::Zone::Hand, Some(Owner::Your)) => kir::HistoryZone::OwnHand,
+        (ast::Zone::Graveyard, Some(Owner::Your)) => kir::HistoryZone::OwnGraveyard,
+        (ast::Zone::Hand, None | Some(Owner::Any)) => kir::HistoryZone::Hand,
+        (ast::Zone::Graveyard, None | Some(Owner::Any)) => kir::HistoryZone::Graveyard,
+        (ast::Zone::Exile, None) => kir::HistoryZone::Exile,
+        (ast::Zone::Command, None) => kir::HistoryZone::Command,
+        _ => return None,
     })
 }
 

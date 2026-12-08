@@ -1531,6 +1531,18 @@ pub(super) fn holds<F: ObjectFacts>(
     })
 }
 
+/// CR 601.2a: the zone `cast` was cast from against a cast pattern's
+/// `from`/`not_from`, "your" zones read for the ability's controller `you`.
+pub(in crate::engine) fn cast_zone_holds(
+    from: Option<mtg_contracts::kir::HistoryZone>,
+    not_from: Option<mtg_contracts::kir::HistoryZone>,
+    cast: &CastOccurrence,
+    you: PlayerId,
+) -> bool {
+    let at = |zone| history_query::zone_matches(zone, Some(cast.cast_from), you);
+    from.is_none_or(at) && not_from.is_none_or(|zone| !at(zone))
+}
+
 /// CR 601.2i, 202.3e, 708.2: use the spell's frozen appearance and the
 /// mana value of the committed cast, including announced X.
 fn cast_spell_holds(

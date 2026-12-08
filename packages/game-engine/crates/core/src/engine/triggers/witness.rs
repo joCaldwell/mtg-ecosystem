@@ -253,10 +253,12 @@ fn collect_trigger_witness_staged(
                         spell,
                         targets_source,
                         target,
-                        ..
+                        from,
+                        not_from,
                     } => {
                         matches!(&witness, TriggerEventWitness::SpellCast { cast }
                             if player_in(caster, Some(cast.caster), you)
+                                && cast_zone_holds(*from, *not_from, cast, you)
                                 && (!*targets_source || cast.targets.contains(&object.id))
                                 // CR 601.2c, 115.9b: a targeted permanent as
                                 // cast; a card in another zone, or a target
