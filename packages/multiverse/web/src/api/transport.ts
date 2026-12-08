@@ -61,8 +61,9 @@ export async function request<T>(method: string, path: string, body?: unknown, s
   try { return await send(); }
   catch (error) {
     // A dropped response can follow a committed write. Retry the same command
-    // once with its original identity; HTTP errors already have a clear result.
-    if (!key || signal?.aborted || error instanceof ApiError || (error instanceof Error && error.name === "AbortError")) throw error;
+    // once with its original identity; HTTP errors already have a clear result
+    // (status 0 is the network failure above, not an HTTP answer).
+    if (!key || signal?.aborted || (error instanceof ApiError && error.status !== 0) || (error instanceof Error && error.name === "AbortError")) throw error;
     return send();
   }
 }
