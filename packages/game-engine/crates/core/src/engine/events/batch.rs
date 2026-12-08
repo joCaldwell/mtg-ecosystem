@@ -595,7 +595,11 @@ fn facts(
             }
             // CR 702.26g: the attachments the closure adds change too.
             ProposedEvent::PhaseOut { objects: selected } => {
-                objects.extend(txn.phase_out_members(selected)?.into_iter().map(|(id, _)| id));
+                objects.extend(
+                    txn.phase_out_members(selected)?
+                        .into_iter()
+                        .map(|(id, _)| id),
+                );
             }
             ProposedEvent::LeaveGame {
                 object,

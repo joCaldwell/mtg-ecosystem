@@ -89,7 +89,8 @@ impl PhasingSchedule {
                 current = *attached_to;
             }
         }
-        self.members.extend(changes.iter().map(|(&id, &status)| (id, status)));
+        self.members
+            .extend(changes.iter().map(|(&id, &status)| (id, status)));
         Ok(changes.into_iter().collect())
     }
 
@@ -186,7 +187,11 @@ impl RulesTxn {
             .map(|o| o.id.card)
             .collect();
         for card in stranded {
-            let o = self.rules_mut().objects.get_mut(&card).expect("stranded member");
+            let o = self
+                .rules_mut()
+                .objects
+                .get_mut(&card)
+                .expect("stranded member");
             o.phased_out = Some(PhaseReturn::Stranded);
             o.attached_to = None;
             o.attachment_timestamp = None;

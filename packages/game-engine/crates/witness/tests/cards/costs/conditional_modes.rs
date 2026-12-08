@@ -265,8 +265,7 @@ fn drown_mode_offer_reads_present_commanders_by_current_controller() {
         }
         if phased {
             let object = Driver::object(&game, 1);
-            game.phase_out_permanents(&[object])
-                .unwrap();
+            game.phase_out_permanents(&[object]).unwrap();
         }
         Driver::cast(&mut game, CardId(0));
         if phased {

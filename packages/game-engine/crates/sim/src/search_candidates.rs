@@ -163,7 +163,7 @@ pub fn funding(
         .iter()
         .filter(|o| {
             o.controller == view.viewer
-                && o.zone == Zone::Battlefield
+                && crate::policy::in_play(o)
                 && !o.tapped
                 && land_color(catalog, &o.oracle_id).is_some()
         })
@@ -419,7 +419,7 @@ pub fn generate(
         coalesced_basic_hand_copies: 0,
         standalone_mana_actions_omitted: view.objects.iter().any(|o| {
             o.controller == view.viewer
-                && o.zone == Zone::Battlefield
+                && crate::policy::in_play(o)
                 && !o.tapped
                 && land_color(catalog, &o.oracle_id).is_some()
         }),

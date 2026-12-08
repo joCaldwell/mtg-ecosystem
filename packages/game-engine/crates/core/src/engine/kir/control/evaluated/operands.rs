@@ -1670,7 +1670,9 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             };
             for object in objects {
                 // CR 702.26b: a phased-out permanent can't be destroyed.
-                if txn.current(object).is_ok_and(|o| o.present_on_battlefield())
+                if txn
+                    .current(object)
+                    .is_ok_and(|o| o.present_on_battlefield())
                     && !txn.has_keyword(object, KeywordAbility::Indestructible)?
                 {
                     return Ok(true);

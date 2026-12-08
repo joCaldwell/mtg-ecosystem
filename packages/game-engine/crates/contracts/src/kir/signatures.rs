@@ -787,12 +787,12 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. }
-            | Self::PhaseOut { what }
-            | Self::Destroy { what, .. } => OperandClass::sets(what)
-                .into_iter()
-                .map(|class| (slot(0), class))
-                .collect(),
+            Self::TapStatus { what, .. } | Self::PhaseOut { what } | Self::Destroy { what, .. } => {
+                OperandClass::sets(what)
+                    .into_iter()
+                    .map(|class| (slot(0), class))
+                    .collect()
+            }
             Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
                 vec![(slot(0), OperandClass::set(what))]
             }

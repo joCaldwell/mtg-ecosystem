@@ -69,7 +69,10 @@ fn kernel_phase_out(
 ) -> Result<(), String> {
     let objects: Vec<ObjectId> = objects
         .into_iter()
-        .filter(|&object| txn.current(object).is_ok_and(Object::present_on_battlefield))
+        .filter(|&object| {
+            txn.current(object)
+                .is_ok_and(Object::present_on_battlefield)
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
