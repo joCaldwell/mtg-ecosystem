@@ -1767,9 +1767,10 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
     let prowess = keyword(json!({"keyword":"prowess"}));
     let afterlife = keyword(json!({"keyword":"afterlife","amount":1}));
     let soulshift = keyword(json!({"keyword":"soulshift","amount":2}));
-    assert!(keywords::triggered(&card(CardKind::Artifact), &prowess, 0).is_err());
-    assert!(keywords::triggered(&card(CardKind::Artifact), &afterlife, 0).is_ok());
-    assert!(keywords::triggered(&card(CardKind::Instant), &soulshift, 0).is_err());
+    let holder = |kind| keywords::Holder::of(&card(kind));
+    assert!(keywords::triggered(holder(CardKind::Artifact), &prowess, 0).is_err());
+    assert!(keywords::triggered(holder(CardKind::Artifact), &afterlife, 0).is_ok());
+    assert!(keywords::triggered(holder(CardKind::Instant), &soulshift, 0).is_err());
 }
 
 fn abilities(raw: serde_json::Value) -> Vec<ast::Ability> {

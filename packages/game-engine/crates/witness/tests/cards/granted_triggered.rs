@@ -1,6 +1,8 @@
 //! Quoted triggered abilities granted by statics: Infernal Scarring, Dormant
 //! Sliver, Kataki, War's Wage, Retaliation, Diamond Pick-Axe, Curious Inquiry
-//! and Opaline Sliver from exact current-cut source. The recipient has the
+//! and Opaline Sliver from exact current-cut source, and keywords with a
+//! cost or number granted by Winged Boots, Bronze Guardian and Cyberman
+//! Patrol (CR 702.21a, 702.130a). The recipient has the
 //! ability and its controller controls the trigger (CR 113.10a, 603.3a);
 //! each grant is its own ability, so two grantors give two triggers (CR
 //! 113.2c, 613.1f). A trigger that has triggered is independent of its
@@ -8,7 +10,7 @@
 //! does not trigger (CR 603.10, 613.1f). Pinned CR 113.2c, 113.7a, 113.10a,
 //! 603.2, 603.3a, 603.6a, 603.10a, 613.1f, 701.21a, 702.3b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Change, StaticEffect, Tiers, definition_tiers};
+use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect, Tiers, definition_tiers};
 use mtg_core::GrantedAbilityId;
 use mtg_core::testkit::*;
 
@@ -49,6 +51,14 @@ const OPALINE_SLIVER: &str = record!("a871b03e-0218-4c15-8ad8-c8284b5be45f");
 const MYSTIC_SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
 /// "Destroy target artifact or enchantment."
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+/// "Equipped creature has flying and ward {4}. / Equip {1}"
+const WINGED_BOOTS: &str = record!("a178a789-1f5f-46ca-a90b-574bd236a671");
+/// "Double strike / Ward {2} / Other artifacts you control have ward {2}.
+/// / Bronze Guardian's power is equal to the number of artifacts you
+/// control."
+const BRONZE_GUARDIAN: &str = record!("922a030c-857b-4c61-93df-b70ebb32abd3");
+/// "Artifact creatures you control have afflict 3."
+const CYBERMAN_PATROL: &str = record!("1e51fab7-3ca5-4fbb-a1e9-b39c842895e8");
 /// "Flying"
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 
@@ -84,6 +94,9 @@ fn catalog_with(dormant: Definition) -> Catalog {
             DISENCHANT,
             ORNITHOPTER,
             ACT_OF_AGGRESSION,
+            WINGED_BOOTS,
+            BRONZE_GUARDIAN,
+            CYBERMAN_PATROL,
         ]
         .map(lowered),
     );
@@ -467,5 +480,125 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
     let (seat0, seat1) = (hand(&g, 0), hand(&g, 1));
     settle(&mut g);
     assert_eq!((hand(&g, 0), hand(&g, 1)), (seat0 + 1, seat1 + 1));
+    checked(&g);
+}
+
+/// The ability card `grantor`'s first grant gives (CR 113.10).
+fn granted_ability(g: &Game, grantor: u32) -> GrantedAbility {
+    let grant = grant_of(g, grantor);
+    let d = g.definition(CardId(grantor)).unwrap();
+    let StaticEffect::Continuous { changes, .. } =
+        &d.static_abilities[grant.static_ability as usize].effect
+    else {
+        unreachable!()
+    };
+    let Change::GrantAbility { ability } = &changes[grant.change as usize] else {
+        unreachable!()
+    };
+    ability.clone()
+}
+
+/// CR 702.21a, 113.10, 702.130a: a keyword with a cost or number that a
+/// static grants is the ability its rule defines. Bronze Guardian gives
+/// Ornithopter ward {2} and equipped Winged Boots give it ward {4}; seat 1's
+/// Lightning Bolt triggers each ward once, both controlled by seat 0 (CR
+/// 113.2c, 603.3a), and seat 1 pays each cost separately. Every seat sees
+/// each granted ward with its own cost on Ornithopter. Cyberman Patrol gives
+/// itself afflict 3: blocked, it makes the defending player lose 3 life.
+#[test]
+fn granted_keywords_carry_their_cost_or_number() {
+    let mut g = game(&[
+        ("Bronze Guardian", 0, false),
+        ("Winged Boots", 0, false),
+        ("Ornithopter", 0, false),
+        ("Island", 0, false),
+        ("Lightning Bolt", 1, true),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+        ("Mountain", 1, false),
+    ]);
+    let (boots, thopter) = (Driver::object(&g, 1), Driver::object(&g, 2));
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: boots,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    Driver::pick_object(&mut g, thopter);
+    Driver::pay(&mut g, &[3]);
+    settle(&mut g);
+    let (guardian, boots) = (grant_of(&g, 0), grant_of(&g, 1));
+    let wards = [granted_ability(&g, 0), granted_ability(&g, 1)];
+    assert_ne!(wards[0], wards[1]);
+    for seat in [P0, P1] {
+        let QueryResult::Complete(QueryValue::Observation(view)) =
+            g.observe(seat, Budget::unlimited())
+        else {
+            panic!("observation");
+        };
+        let handle = g
+            .visible_object(seat, g.current(thopter).unwrap())
+            .unwrap()
+            .unwrap()
+            .handle;
+        let seen = &view
+            .view
+            .objects
+            .iter()
+            .find(|o| o.handle == handle)
+            .unwrap()
+            .granted_abilities;
+        let mut seen: Vec<_> = seen.iter().map(|a| a.ability.clone()).collect();
+        seen.sort_by_key(|a| a != &wards[0]);
+        assert_eq!(seen, wards.to_vec());
+    }
+    Driver::pass(&mut g);
+    cast_on(&mut g, 4, thopter, &[5]);
+    let mut lands = vec![6, 7, 8, 9, 10, 11];
+    let mut paid = vec![];
+    for _ in 0..2 {
+        let d = drive(
+            &mut g,
+            |_, d| d.reason == Reason::OptionalEffect,
+            |_, _| None,
+        );
+        assert_eq!(d.player, P1);
+        let (grant, controller) = *stacked(&g).last().unwrap();
+        assert_eq!(controller, P0);
+        let cost = if grant == guardian { 2 } else { 4 };
+        g.respond(
+            d.player,
+            d.id,
+            d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
+        )
+        .unwrap();
+        let pay: Vec<u32> = lands.drain(..cost).collect();
+        Driver::pay(&mut g, &pay);
+        paid.push(grant);
+    }
+    paid.sort();
+    let mut both = vec![guardian, boots];
+    both.sort();
+    assert_eq!(paid, both);
+    settle(&mut g);
+    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
+    checked(&g);
+
+    let mut g = game(&[("Cyberman Patrol", 0, false), ("Grizzly Bears", 1, false)]);
+    let (patrol, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    drive(
+        &mut g,
+        |g, d| settled(g, d) && g.state.rules.players[1].life == Quantity::from(37),
+        |_, d| match d.reason {
+            Reason::Attackers => Some(d.attack(vec![(patrol, P1)])),
+            Reason::Blockers => Some(d.block(vec![(bears, patrol)])),
+            _ => None,
+        },
+    );
     checked(&g);
 }
