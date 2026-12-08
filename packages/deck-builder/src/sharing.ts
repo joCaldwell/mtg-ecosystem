@@ -11,7 +11,9 @@ import { isUniqueViolation, ServiceError } from "./errors.ts";
 import { isAdmin, profileWithheld, withheldSql } from "./safety.ts";
 import type { DeckCategory, Visibility } from "./deck/service.ts";
 
-const VISIBILITIES: readonly Visibility[] = ["private", "unlisted", "public"];
+const VISIBILITIES: readonly Visibility[] = ["private", "playgroups", "unlisted", "public"];
+/** What the owner's playgroups read (§18.8): their feeds list these decks. */
+const GROUP_READ: readonly Visibility[] = ["playgroups", "public"];
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 export const SLUG_LENGTH = 10;
 /** A slug as the app issues it; anything else is not a link to a deck. */
@@ -46,7 +48,7 @@ export function setVisibility(db: Database, actor: Actor, deckId: number, visibi
   const deck = requireDeckOwner(db, actor, deckId, "change who can see this deck");
   requireUi(actor, "change who can see a deck");
   if (!VISIBILITIES.includes(visibility))
-    throw new ServiceError("Visibility must be 'private', 'unlisted' or 'public'");
+    throw new ServiceError("Visibility must be 'private', 'playgroups', 'unlisted' or 'public'");
   return withTransaction(db, () => {
     if (visibility !== "private" && !deck.slug) {
       for (let attempt = 0; ; attempt++) {
@@ -62,6 +64,9 @@ export function setVisibility(db: Database, actor: Actor, deckId: number, visibi
     // Newest on Browse means newly Public; staying Public keeps the date.
     if (visibility !== "public") db.prepare("DELETE FROM public_since WHERE deck_id = ?").run(deckId);
     else if (deck.visibility !== "public") db.prepare("INSERT OR REPLACE INTO public_since(deck_id) VALUES (?)").run(deckId);
+    // A playgroup feed shows a deck as shared when it first becomes readable there.
+    if (!GROUP_READ.includes(visibility)) db.prepare("DELETE FROM group_since WHERE deck_id = ?").run(deckId);
+    else if (!GROUP_READ.includes(deck.visibility)) db.prepare("INSERT OR REPLACE INTO group_since(deck_id) VALUES (?)").run(deckId);
     return sharingOf(db, actor, deckId);
   });
 }
@@ -97,13 +102,13 @@ export interface PublicProfile {
 
 /** A fork's parent as a viewer may see it (§18.4), looked up live: linked
  * while the parent is public, named without its link while unlisted (the
- * link is its owner's to give out), and absent once private or gone. The
+ * link is its owner's to give out), and absent once private, Playgroups-only or gone. The
  * forker's own deck keeps the full snapshot. */
 export function publicParent(db: Database, snapshot: { owner_handle: string; slug: string; name: string } | null): { owner_handle: string; slug: string | null; name: string } | null {
   if (!snapshot) return null;
   const parent = db.prepare(`SELECT d.name, d.visibility, u.handle FROM decks d JOIN users u ON u.id = d.user_id WHERE d.slug = ? AND u.deleted_at IS NULL AND NOT ${withheldSql("d", "u")}`)
     .get(snapshot.slug) as { name: string; visibility: string; handle: string } | undefined;
-  if (!parent || parent.visibility === "private") return null;
+  if (!parent || !["unlisted", "public"].includes(parent.visibility)) return null;
   return { owner_handle: parent.handle, slug: parent.visibility === "public" ? snapshot.slug : null, name: parent.name };
 }
 

@@ -13,6 +13,7 @@ import { familyOrder } from "../../domain/familyOrder.ts";
 import { CardRef, DeckArt, DeckCard } from "../../mtg/index.ts";
 import { Chip, EmptyState, ErrorPanel, Icon, Loading, Text } from "../../ui/index.ts";
 import styles from "./PhoneDecks.module.css";
+import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
 function PhoneDeckRow({ deck, fork }: { deck: DeckSummary; fork: boolean }) {
   const { deckWaiting } = useInbox();
@@ -24,7 +25,7 @@ function PhoneDeckRow({ deck, fork }: { deck: DeckSummary; fork: boolean }) {
       {i > 0 && " + "}<CardRef name={name} onOpen={() => navigate(route)} />
     </Fragment>) : <Text tone="faint">no commander</Text>}
     lineage={fork && deck.parent_name ? `Fork of ${deck.parent_name}` : undefined}>
-    {deck.visibility !== "private" && <span className={styles.shared} role="img" aria-label={deck.visibility === "public" ? "Public" : "Unlisted"}><Icon name={deck.visibility === "public" ? "globe" : "link"} size={12} /></span>}
+    {deck.visibility !== "private" && <span className={styles.shared} role="img" aria-label={VISIBILITY_LABEL[deck.visibility]}><Icon name={VISIBILITY_ICON[deck.visibility]} size={12} /></span>}
     {pending && <Chip data-deck-waiting={deck.category !== "archived" || undefined} tone={deck.category === "archived" ? "neutral" : "agent"}>{waiting !== null && `${waiting} `}waiting</Chip>}
   </DeckCard>;
 }

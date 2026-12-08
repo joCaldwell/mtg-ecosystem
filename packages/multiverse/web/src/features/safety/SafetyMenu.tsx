@@ -49,7 +49,7 @@ export function SafetyMenu({ handle, slug, deckName, size }: { handle: string; s
     {reported && <Chip>Reported</Chip>}
     {rel.blocked && <Chip>Blocked</Chip>}
     <Menu icon="more" label="More" variant="ghost" size={size ?? (phone ? "touch" : "sm")} align="end" items={items} />
-    {open && "report" in open && <ReportDialog kind={open.report} handle={handle} slug={slug} deckName={deckName}
+    {open && "report" in open && <ReportDialog target={open.report === "deck" ? { kind: "deck", slug: slug!, name: deckName, handle } : { kind: "profile", handle }}
       onClose={() => setOpen(null)}
       onReported={() => { setRelations({ ...rel, ...(open.report === "deck" ? { reported_deck: true } : { reported_profile: true }) }); setOpen(null); toast("Reported. An admin will review it."); }} />}
     {open && "block" in open && <BlockDialog handle={handle} onClose={() => setOpen(null)}
@@ -57,7 +57,18 @@ export function SafetyMenu({ handle, slug, deckName, size }: { handle: string; s
   </>;
 }
 
-function ReportDialog({ kind, handle, slug, deckName, onClose, onReported }: { kind: "deck" | "profile"; handle: string; slug?: string; deckName?: string; onClose: () => void; onReported: () => void }) {
+/** What can be reported (§19.6). A post names its author; a playgroup's name names no one. */
+export type ReportTarget =
+  | { kind: "deck"; slug: string; name?: string; handle: string }
+  | { kind: "profile"; handle: string }
+  | { kind: "post"; id: number; handle: string }
+  | { kind: "playgroup"; id: number; name: string };
+
+const REPORT_TITLE = (t: ReportTarget) => t.kind === "deck" ? `Report ${t.name ?? "this deck"}` : t.kind === "profile" ? `Report @${t.handle}`
+  : t.kind === "post" ? `Report @${t.handle}'s post` : `Report the name ${t.name}`;
+const REPORT_FOR = { deck: "For the deck's name or its words.", profile: "For their handle or display name.", post: "For what the post says.", playgroup: "For the playgroup's name." };
+
+export function ReportDialog({ target, onClose, onReported }: { target: ReportTarget; onClose: () => void; onReported: () => void }) {
   const phone = useIsPhone(), size = phone ? "touch" : "md";
   const formId = useId();
   const [reason, setReason] = useState<ReportReason | "">(""), [note, setNote] = useState("");
@@ -68,16 +79,17 @@ function ReportDialog({ kind, handle, slug, deckName, onClose, onReported }: { k
     if (!reason) return setError("Choose what's wrong.");
     setBusy(true); setError(null);
     try {
-      await api.report(kind === "deck" ? { kind, slug: slug!, reason, note } : { kind, handle, reason, note });
+      const t = target;
+      await api.report(t.kind === "deck" ? { kind: t.kind, slug: t.slug, reason, note } : t.kind === "profile" ? { kind: t.kind, handle: t.handle, reason, note } : { kind: t.kind, id: t.id, reason, note });
       onReported();
     } catch (err) { setError(`Couldn't send the report. ${errorWords(err)}`); setBusy(false); }
   }
   return (
-    <Dialog title={kind === "deck" ? `Report ${deckName ?? "this deck"}` : `Report @${handle}`} width="sm" busy={busy} onClose={onClose} placement={phone ? "sheet" : "center"}
+    <Dialog title={REPORT_TITLE(target)} width="sm" busy={busy} onClose={onClose} placement={phone ? "sheet" : "center"}
       footer={<><Button size={size} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button size={size} variant="primary" type="submit" form={formId} disabled={busy}>{busy ? "Sending…" : "Report"}</Button></>}>
       <form id={formId} method="post" onSubmit={submit}>
         <Stack gap={5}>
-          <Text tone="muted" as="p">{kind === "deck" ? "For the deck's name or its words." : "For their handle or display name."} An admin reads every report. @{handle} isn't told who sent it.</Text>
+          <Text tone="muted" as="p">{REPORT_FOR[target.kind]} An admin reads every report. {"handle" in target ? `@${target.handle} isn't told who sent it.` : "No one is told who sent it."}</Text>
           <Field label="What's wrong">
             <Select options={[{ value: "", label: "Choose a reason…" }, ...REASONS]} value={reason} onChange={v => setReason(v as ReportReason | "")} disabled={busy} data-autofocus="" />
           </Field>

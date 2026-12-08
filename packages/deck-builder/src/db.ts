@@ -10,7 +10,7 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 // Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
 // an HMAC under a salt held only in memory for one UTC day. Rows past the
@@ -75,6 +75,73 @@ CREATE TABLE banned_identities (
   key_hash TEXT PRIMARY KEY,
   banned_at TEXT NOT NULL DEFAULT (datetime('now'))
 ) WITHOUT ROWID;`;
+
+// Playgroups (contract §18.8, §19). The owner is user_id. A link's code is
+// its bearer secret, stored plain so its creator can show it again; uses
+// counts joins through it. group_since is when a deck last became readable
+// by its owner's playgroups (Playgroups or Public), for the feed's shares.
+const PLAYGROUPS = `CREATE TABLE playgroups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  banner_oracle_id TEXT,
+  links_off INTEGER NOT NULL DEFAULT 0 CHECK (links_off IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_playgroups_user ON playgroups(user_id);
+CREATE TABLE playgroup_members (
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (playgroup_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_playgroup_members_user ON playgroup_members(user_id);
+CREATE TABLE playgroup_removed (
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (playgroup_id, user_id)
+) WITHOUT ROWID;
+CREATE TABLE playgroup_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  code TEXT NOT NULL UNIQUE,
+  created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL,
+  max_uses INTEGER NOT NULL CHECK (max_uses > 0),
+  uses INTEGER NOT NULL DEFAULT 0,
+  revoked_at TEXT
+);
+CREATE INDEX idx_playgroup_links_group ON playgroup_links(playgroup_id);
+CREATE TABLE playgroup_invites (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  invited_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (playgroup_id, user_id)
+);
+CREATE INDEX idx_playgroup_invites_user ON playgroup_invites(user_id);
+CREATE TABLE playgroup_posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  playgroup_id INTEGER NOT NULL REFERENCES playgroups(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_playgroup_posts_group ON playgroup_posts(playgroup_id, id);
+CREATE INDEX idx_playgroup_posts_user ON playgroup_posts(user_id);
+CREATE TABLE playgroup_mentions (
+  post_id INTEGER NOT NULL REFERENCES playgroup_posts(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  seen_at TEXT,
+  PRIMARY KEY (post_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_playgroup_mentions_user ON playgroup_mentions(user_id);
+CREATE TABLE group_since (
+  deck_id INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);`;
 
 // The current shape, run once on a new file. SQLite stores each CREATE
 // statement's text, comments inside it included, in sqlite_master, and an
@@ -472,7 +539,7 @@ CREATE TABLE "decks" (
     category TEXT NOT NULL DEFAULT 'theorycrafted' CHECK (category IN ('paper','theorycrafted','archived')),
     parent_id INTEGER REFERENCES decks(id) ON DELETE SET NULL,
     ci_mask INTEGER, color_identity TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')), visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','unlisted','public')), slug TEXT, publish_decisions INTEGER NOT NULL DEFAULT 0 CHECK (publish_decisions IN (0, 1)), accept_suggestions INTEGER NOT NULL DEFAULT 0 CHECK (accept_suggestions IN (0, 1)), parent_owner_handle TEXT, parent_slug TEXT, parent_name TEXT, edit_version INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, name)
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','playgroups','unlisted','public')), slug TEXT, publish_decisions INTEGER NOT NULL DEFAULT 0 CHECK (publish_decisions IN (0, 1)), accept_suggestions INTEGER NOT NULL DEFAULT 0 CHECK (accept_suggestions IN (0, 1)), parent_owner_handle TEXT, parent_slug TEXT, parent_name TEXT, edit_version INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, name)
   );
 
 CREATE TABLE token_catalog (
@@ -741,6 +808,7 @@ CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
       END;
 ${DISCOVERY}
 ${SAFETY}
+${PLAYGROUPS}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -804,6 +872,25 @@ function addSafety(db: Database) {
   }
 }
 
+// Step 25, from 24 (and earlier after their steps): the Playgroups
+// visibility needs the decks CHECK rebuilt. Foreign keys are off during
+// openDb's steps, so they are checked here before COMMIT.
+// https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes
+function addPlaygroups(db: Database) {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='decks'").get() as { sql: string };
+  const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='decks'").get() as { seq: number } | undefined;
+  const dependents = db.prepare("SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND tbl_name='decks' AND sql IS NOT NULL").all() as { sql: string }[];
+  db.exec(table.sql.replace(/CREATE TABLE ["`]?decks["`]?/, "CREATE TABLE decks_v25").replace("('private','unlisted','public')", "('private','playgroups','unlisted','public')"));
+  const columns = (db.prepare("PRAGMA table_info(decks)").all() as { name: string }[]).map(c => `"${c.name}"`).join(",");
+  db.exec(`PRAGMA legacy_alter_table = ON; INSERT INTO decks_v25 (${columns}) SELECT ${columns} FROM decks;
+    DROP TABLE decks; ALTER TABLE decks_v25 RENAME TO decks; PRAGMA legacy_alter_table = OFF;`);
+  if (sequence) db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'decks'").run(sequence.seq);
+  for (const { sql } of dependents) db.exec(sql);
+  db.exec(PLAYGROUPS);
+  db.exec("INSERT INTO group_since(deck_id, at) SELECT deck_id, at FROM public_since");
+  if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Step 25 left a foreign key reference");
+}
+
 export function openDb(path: string = DEFAULT_DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { timeout: 5000 });
@@ -812,6 +899,9 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
     // only: the version is re-read under the write lock.
     assertOurs(db, path);
     db.exec("PRAGMA journal_mode = WAL");
+    // Off while steps rebuild tables (node:sqlite turns it on by default and
+    // SQLite ignores the pragma inside a transaction); on again below.
+    db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
       const version = assertOurs(db, path);
@@ -822,7 +912,8 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       } else {
         if (version === "21") addGameServers(db);
         if (version === "21" || version === "22") addDiscovery(db);
-        if (version !== String(SCHEMA_VERSION)) addSafety(db);
+        if (version !== "24" && version !== String(SCHEMA_VERSION)) addSafety(db);
+        if (version !== String(SCHEMA_VERSION)) addPlaygroups(db);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -834,7 +925,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version, 23, 22 or 21;
+// A file that already holds tables must say it is this version, 24, 23, 22 or 21;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -851,7 +942,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

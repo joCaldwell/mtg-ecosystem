@@ -30,3 +30,6 @@
   .page[data-detail] .back { display: flex; align-items: center; min-height: var(--tap); padding-inline: var(--s-6); color: var(--text-soft); }
   .history { max-height: none; overflow: visible; }
 }
+.playgroupDetail { padding: var(--s-6); max-inline-size: var(--measure); }
+.playgroupActs { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.mentionBody { white-space: pre-wrap; overflow-wrap: anywhere; }

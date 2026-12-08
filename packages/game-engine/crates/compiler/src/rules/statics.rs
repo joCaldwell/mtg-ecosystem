@@ -18,6 +18,10 @@ pub(crate) enum QuotedAbility {
     Triggered(mtg_contracts::TriggeredAbility),
 }
 
+/// Lowers a granted keyword for the recipients of a scope.
+type KeywordHook<'a> =
+    &'a dyn Fn(&ast::GainedAbility, &Scope) -> Result<Option<GrantedAbility>, Failure>;
+
 /// The block-level lowerers a static's leaves need. The shared static
 /// dispatcher calls these hooks for leaves whose source semantics belong
 /// to another lowerer; a new leaf (for example an entry choice) adds a hook
@@ -25,6 +29,10 @@ pub(crate) enum QuotedAbility {
 pub(crate) struct StaticSite<'a> {
     /// Lowers the quoted ability at a grant leaf.
     pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
+    /// Lowers a granted keyword that is a triggered ability for the
+    /// recipients of a scope, as its printed instance lowers (CR 113.10);
+    /// `None` when the keyword is no such ability.
+    pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
 }
@@ -2328,13 +2336,13 @@ fn cast_spells(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, &ast::Objec
         .map(|cast| (filter, cast))
 }
 
-/// CR 702.1: the keyword instances a static grants to spells as they are
-/// cast ([`spell_ability_grant`], [`cast_spell_abilities`]), at any
-/// conditional depth, so a face's
+/// CR 702.1: the keyword instances a static grants to permanents or to
+/// spells as they are cast ([`spell_ability_grant`],
+/// [`cast_spell_abilities`]), at any conditional depth, so a face's
 /// printed triggered keywords account for them.
-pub(crate) fn spell_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::KeywordInstance> {
+pub(crate) fn static_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::KeywordInstance> {
     match effect {
-        ast::StaticEffect::Modify(x) if cast_spells(&x.what).is_some() => x
+        ast::StaticEffect::Modify(x) => x
             .modifiers
             .iter()
             .flat_map(|modifier| match modifier {
@@ -2354,7 +2362,7 @@ pub(crate) fn spell_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::Keyw
                 _ => None,
             })
             .collect(),
-        ast::StaticEffect::Conditional(x) => spell_grant_keywords(&x.effect),
+        ast::StaticEffect::Conditional(x) => static_grant_keywords(&x.effect),
         _ => vec![],
     }
 }
@@ -2710,10 +2718,16 @@ fn modify(
                                 }
                             });
                         }
-                        other => match granted_keywords(other, &x.what)? {
-                            Some(granted) => keywords.extend(granted),
-                            None => own_colors = true,
-                        },
+                        other => {
+                            if let Some(ability) = (site.keyword)(other, &affects)? {
+                                quoted.push(ability);
+                                continue;
+                            }
+                            match granted_keywords(other, &x.what)? {
+                                Some(granted) => keywords.extend(granted),
+                                None => own_colors = true,
+                            }
+                        }
                     }
                 }
                 // One change per quoted ability: each is a grant of its own.
@@ -3810,6 +3824,7 @@ mod tests {
         .unwrap();
         let site = StaticSite {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            keyword: &|_, _| Ok(None),
             block: 0,
         };
         lower_static(&effect, &site).map_err(|error| error.reason)
@@ -3872,6 +3887,7 @@ mod tests {
         .unwrap();
         let site = StaticSite {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            keyword: &|_, _| Ok(None),
             block: 0,
         };
         assert_eq!(
@@ -3898,6 +3914,7 @@ mod tests {
         .unwrap();
         let site = StaticSite {
             quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            keyword: &|_, _| Ok(None),
             block: 0,
         };
         lower_static(&effect, &site).map_err(|error| error.reason)
