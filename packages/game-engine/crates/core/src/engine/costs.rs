@@ -409,14 +409,14 @@ fn construct_spell_cost(
             {
                 return Err("alternative cost announced outside its casting route".into());
             }
-            // CR 118.9: "without paying its mana cost" has no terms.
-            alternative = Some(match cost.terms.as_slice() {
-                [] => mana_permanents::zero_mana_cost(),
-                _ => cost
-                    .mana_only()
-                    .ok_or("alternative cost must be mana")?
-                    .clone(),
-            });
+            // CR 118.9: the alternative's mana term replaces the mana
+            // cost; with none ("without paying its mana cost", or only
+            // life and objects) nothing is paid in its place.
+            alternative = Some(
+                cost.mana_term()
+                    .cloned()
+                    .unwrap_or_else(mana_permanents::zero_mana_cost),
+            );
             continue;
         }
         additional.extend(

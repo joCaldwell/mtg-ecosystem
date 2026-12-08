@@ -108,12 +108,23 @@ impl RulesTxn {
         optional_cost_declarations(self, entry)
     }
 
+    /// CR 601.2b, 601.2h: the declarations the caster may announce now.
     #[inline]
     pub(super) fn offered_optional_costs<'a>(
         &'a self,
         entry: &'a StackInstance,
     ) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
-        offered_optional_costs(self, entry)
+        offered_optional_costs(self, entry, true)
+    }
+
+    /// Whether the announcement opens: the offer read over public facts
+    /// only, so the caster's hand never shows through it.
+    #[inline]
+    pub(super) fn publicly_offered_optional_costs<'a>(
+        &'a self,
+        entry: &'a StackInstance,
+    ) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
+        offered_optional_costs(self, entry, false)
     }
 
     #[inline]
@@ -142,9 +153,13 @@ impl RulesTxn {
 fn offered_optional_costs<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
+    hand: bool,
 ) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
     let mut offered = Vec::new();
     for cost in txn.optional_cost_declarations(entry)? {
+        if !payable_in_full(txn, entry.controller, entry.source_id()?, cost, hand)? {
+            continue;
+        }
         if let Some((filter, ..)) = cost
             .terms
             .iter()
@@ -159,6 +174,41 @@ fn offered_optional_costs<'a>(
         offered.push(cost);
     }
     Ok(offered)
+}
+
+/// CR 119.4, 601.2h: a declaration is offered only if its life and chosen
+/// objects can be paid in full. The spell is on the stack as it pays (CR
+/// 601.2a), so it is never its own chosen object. `hand` admits the
+/// caster's own hand cards, which only the caster's option list and
+/// quote read.
+pub(super) fn payable_in_full(
+    txn: &RulesTxn,
+    player: PlayerId,
+    spell: ObjectId,
+    cost: &OptionalCostDeclaration,
+    hand: bool,
+) -> Result<bool, String> {
+    for term in &cost.terms {
+        match term {
+            CostTerm::PayLife { amount } if !txn.can_pay_life(player, amount)? => {
+                return Ok(false);
+            }
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(chosen),
+            } if hand || chosen.action != ChosenCostAction::Discard => {
+                let eligible = txn
+                    .eligible_cost_objects(player, spell, chosen, false)?
+                    .into_iter()
+                    .filter(|object| object.card != spell.card)
+                    .count();
+                if eligible < chosen.count as usize {
+                    return Ok(false);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(true)
 }
 
 fn alternative_cost_offer<'a>(

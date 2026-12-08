@@ -249,6 +249,14 @@ fn mana_only_cast(
                 .optional_additional_costs
                 .iter()
                 .any(|cost| selected.contains(&cost.identity) && cost.mana_only().is_none())
+                // CR 118.9: an announced alternative's life or objects.
+                || definition.alternative_cost.as_ref().is_some_and(|cost| {
+                    selected.contains(&cost.identity)
+                        && cost
+                            .terms
+                            .iter()
+                            .any(|term| !matches!(term, CostTerm::Mana { .. }))
+                })
             {
                 return Some(false);
             }
