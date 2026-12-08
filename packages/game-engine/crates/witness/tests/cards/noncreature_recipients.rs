@@ -137,7 +137,7 @@ fn targets(g: &mut Game) -> Decision<Rules> {
 }
 
 fn choose_targets(g: &mut Game, d: &Decision<Rules>, cards: &[u32]) {
-    g.respond(d.player, d.id.clone(), d.entity_targets(objects(g, cards)))
+    g.respond(d.player, d.id, d.entity_targets(objects(g, cards)))
         .unwrap();
 }
 
@@ -250,7 +250,7 @@ fn crime_puts_an_opponents_aura_card_onto_the_battlefield_attached() {
         checked(&g);
         g.respond(
             d.player,
-            d.id.clone(),
+            d.id,
             d.pick_one(&Candidate::Object { object: bears }).unwrap(),
         )
         .unwrap();
@@ -335,7 +335,7 @@ fn junji_returns_a_non_dragon_creature_card_and_refuses_itself() {
         assert_eq!(d.reason, Reason::ChooseModes, "{d:?}");
         checked(&g);
         let second = d.candidates[1].clone();
-        g.respond(d.player, d.id.clone(), d.pick_one(&second).unwrap())
+        g.respond(d.player, d.id, d.pick_one(&second).unwrap())
             .unwrap();
         let d = next_choice(&mut g, quanta).expect("the mode's target");
         assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
@@ -416,12 +416,8 @@ fn rats_cannot_target_an_opponents_permanent() {
         assert!(!d.objects_offered().contains(&Driver::object(&g, foreign)));
         let before = g.snapshot().unwrap();
         assert!(
-            g.respond(
-                d.player,
-                d.id.clone(),
-                d.entity_targets(objects(&g, &[foreign]))
-            )
-            .is_err()
+            g.respond(d.player, d.id, d.entity_targets(objects(&g, &[foreign])))
+                .is_err()
         );
         assert_eq!(g.snapshot().unwrap(), before);
         checked(&g);

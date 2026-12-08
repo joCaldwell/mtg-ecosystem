@@ -177,13 +177,9 @@ fn shaman_reads_each_players_casts_in_the_previous_turn() {
 
 #[test]
 fn independent_limits_still_report_the_printed_clause_that_blocks_the_card() {
-    for (raw, expected_path, expected_reason) in
-        [(DESECRATE_REALITY, "operand", "operand:target_filter:parity")]
-    {
-        let result = mtg_witness::compile_pinned(raw);
-        assert!(
-            matches!(&result, CompileResult::Unsupported { path, reason } if path == expected_path && reason == expected_reason),
-            "{result:?}"
-        );
-    }
+    let result = mtg_witness::compile_pinned(DESECRATE_REALITY);
+    assert!(
+        matches!(&result, CompileResult::Unsupported { path, reason } if path == "operand" && reason == "operand:target_filter:parity"),
+        "{result:?}"
+    );
 }
