@@ -1954,6 +1954,37 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 608.2c, 608.2h: a battlefield set reads each history atom per
+    /// member as the instruction is performed, given the member's
+    /// controller or, for a declaration, the member itself (CR 400.7).
+    /// Returns the rest of the filter for the verb's ordinary audit.
+    fn battlefield_set_history(&self, filter: &Pred) -> Result<Pred, KirError> {
+        let mut ordinary = Pred::default();
+        for atom in &filter.0 {
+            let Atom::History { query, value, .. } = atom else {
+                ordinary.0.push(atom.clone());
+                continue;
+            };
+            if value.is_negative() {
+                return unaudited("history requires a nonnegative threshold");
+            }
+            if matches!(
+                query.event,
+                HistoryEvent::CombatDeclaration {
+                    candidate: true,
+                    ..
+                }
+            ) {
+                query.check_at(super::HistoryReader::Candidate)?;
+            } else if query.player == HistoryPlayer::CandidateController {
+                self.history_query(query, true)?;
+            } else {
+                return unaudited("history requires a candidate or its controller");
+            }
+        }
+        Ok(ordinary)
+    }
+
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
         query.check()?;
         if self.scan {
