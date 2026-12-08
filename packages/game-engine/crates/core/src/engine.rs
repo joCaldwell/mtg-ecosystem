@@ -174,6 +174,7 @@ pub mod mana_permanents;
 pub mod mill;
 pub mod object_facts;
 pub mod scry;
+pub use copiable_identity::CopiedValues;
 use copiable_identity::{CopiableValues, CopiableView};
 use mana_permanents::ManaChildren;
 pub use mana_permanents::{ManaActivation, ManaSourceScope, zero_mana_cost};

@@ -627,6 +627,7 @@ fn static_interference(
             StaticRule::UntapStep { .. } => false,
         },
         StaticEffect::ChooseOnEntry { .. }
+        | StaticEffect::EnterAsCopy { .. }
         | StaticEffect::EntersTapped { .. }
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }

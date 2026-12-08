@@ -5,7 +5,10 @@
 //! commander designation, and asks its own entry questions as it is created,
 //! before it exists (CR 614.12a): life it pays is lost first (CR 119.4), a
 //! card it reveals is revealed (CR 701.20a), and an Aura copy chooses what it
-//! enchants, or isn't created without a legal host (CR 303.4f-g).
+//! enchants, or isn't created without a legal host (CR 303.4f-g). Clone and
+//! Sculpting Steel enter as a copy (CR 707.5, 614.1c): the copy's values
+//! come from the chosen permanent's card, and what it started keeps them
+//! after it leaves (CR 113.7a).
 //!
 //! Four seats, each with a library of twenty Forests; seat 0 acts in its
 //! first precombat main phase unless a witness says otherwise, and each
@@ -42,6 +45,25 @@ const LIQUIMETAL_COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af")
 const SETESSAN_TRAINING: &str = record!("3ff3b9c4-80ec-44d9-99ec-6fea3a86468b");
 /// Isamaru, Hound of Konda: a legendary 2/2 for {W}.
 const ISAMARU: &str = record!("cfb756dd-6fe1-430a-8f04-8b10cac62a86");
+/// "You may have this creature enter as a copy of any creature on the
+/// battlefield."
+const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
+/// "You may have this artifact enter as a copy of any artifact on the
+/// battlefield."
+const SCULPTING_STEEL: &str = record!("6c85271c-c711-49b0-a72e-9e576c33714d");
+/// "This creature enters with two +1/+1 counters on it. / … / Remove a +1/+1
+/// counter from this creature: You gain 2 life."
+const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
+/// "When this creature enters, you gain 2 life. / When this creature dies,
+/// draw a card."
+const FILIGREE_FAMILIAR: &str = record!("b544f690-e4bf-4a5b-984d-9256518fd574");
+/// "Once during each of your turns, you may cast a Zombie creature spell
+/// from your graveyard."
+const GISA_AND_GERALF: &str = record!("20e94d0f-6887-45f8-a137-877011d786c6");
+/// A 2/2 Zombie for {B} that enters tapped.
+const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
+/// "Destroy target creature."
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 const P0: PlayerId = PlayerId(0);
 const P2: PlayerId = PlayerId(2);
@@ -66,6 +88,13 @@ fn board(life: i64) -> Board {
         LIQUIMETAL_COATING,
         SETESSAN_TRAINING,
         ISAMARU,
+        CLONE,
+        SCULPTING_STEEL,
+        SPIKE_FEEDER,
+        FILIGREE_FAMILIAR,
+        GISA_AND_GERALF,
+        DIREGRAF_GHOUL,
+        MURDER,
     ] {
         let definition = lowered(raw);
         if !catalog
@@ -202,8 +231,8 @@ fn restore(g: &Game) -> Game {
     restore_snapshot(g, &g.snapshot().unwrap())
 }
 
-/// The printed card (`VisibleToken::copied_oracle_id`) each seat's view
-/// shows for its token rows, sorted.
+/// The printed card (`VisibleObject::copied_oracle_id`) each seat's view
+/// shows for its token and copy rows, sorted.
 pub(crate) fn shown(g: &Game) -> [Vec<Option<String>>; 4] {
     std::array::from_fn(|seat| {
         let QueryResult::Complete(QueryValue::Observation(view)) =
@@ -215,7 +244,8 @@ pub(crate) fn shown(g: &Game) -> [Vec<Option<String>>; 4] {
             .view
             .objects
             .iter()
-            .filter_map(|row| row.token.as_ref().map(|t| t.copied_oracle_id.clone()))
+            .filter(|row| row.token.is_some() || row.copied_oracle_id.is_some())
+            .map(|row| row.copied_oracle_id.clone())
             .collect();
         shown.sort();
         shown
@@ -535,6 +565,172 @@ fn sketching_copies_a_saga_with_its_own_lore() {
     assert_eq!(name(&g, token), "The Birth of Meletis");
     assert_eq!(lore(&g, token), 1.into());
     assert_eq!(lore(&g, saga), before);
+    checked(&g);
+    assert_recoverable((&g).into());
+}
+
+/// Take the first action of the next decision that `pick` accepts.
+fn act(g: &mut Game, pick: impl Fn(&Action<Rules>) -> bool) {
+    let d = Driver::request(g, u64::MAX);
+    let action = d
+        .candidates
+        .iter()
+        .find(|c| matches!(c, Candidate::Action { action } if pick(action)))
+        .unwrap_or_else(|| panic!("no such action in {:?}", d.candidates))
+        .clone();
+    g.respond(d.player, d.id, d.pick_one(&action).unwrap())
+        .unwrap();
+}
+
+/// Cast board card `spell` with `lands`, and have it enter as a copy of
+/// `original` (CR 707.5, 614.1c).
+fn enter_as(g: &mut Game, spell: u32, original: ObjectId, lands: &[u32]) {
+    Driver::cast(g, CardId(spell));
+    Driver::pay(g, lands);
+    resolve(g, |_, d| {
+        assert!(matches!(d.reason, Reason::Replacement { .. }), "{d:?}");
+        let original = Candidate::Object { object: original };
+        assert!(d.candidates.contains(&original), "{d:?}");
+        d.pick_one(&original).unwrap()
+    });
+}
+
+fn plus_one(g: &Game, object: ObjectId) -> Quantity {
+    g.current(object)
+        .unwrap()
+        .counter_count(&mtg_contracts::kir::CounterKind::PlusOnePlusOne)
+}
+
+fn hand_size(g: &Game, seat: PlayerId) -> usize {
+    g.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Hand { owner: seat })
+        .count()
+}
+
+/// Seat 0 casts Spike Feeder (card 0), then Clone (card 2) as a copy of it: the copy
+/// enters with Spike Feeder's two +1/+1 counters (CR 707.5, 614.1c), and
+/// every seat is shown Spike Feeder's card (CR 707.2). Removing both
+/// counters for "You gain 2 life" twice, the 0/0 copy dies (CR 704.5f) with
+/// both abilities still on the stack; each resolves as Spike Feeder's
+/// (CR 113.7a). A second Clone (card 3) copies Filigree Familiar (card 1)
+/// and gains 2 life as it enters; Sculpting Steel (card 4) copies that
+/// Clone and is a Filigree Familiar too, a copy of a copy (CR 707.3).
+/// Murder (card 5) on the second Clone draws a card from its copied dies
+/// trigger (CR 603.10a).
+#[test]
+fn clone_enters_as_a_copy() {
+    let mut g = game(|b| {
+        let b = b
+            .permanent_or_hand("Spike Feeder", 0, 0, true)
+            .permanent_or_hand("Filigree Familiar", 0, 0, false)
+            .permanent_or_hand("Clone", 0, 0, true)
+            .permanent_or_hand("Clone", 0, 0, true)
+            .permanent_or_hand("Sculpting Steel", 0, 0, true)
+            .permanent_or_hand("Murder", 0, 0, true);
+        lands(
+            lands(lands(b, "Island", 0, 12), "Swamp", 0, 3),
+            "Forest",
+            0,
+            3,
+        )
+    });
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[21, 22, 23]);
+    resolve(&mut g, unexpected);
+    let (feeder, familiar) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    enter_as(&mut g, 2, feeder, &[6, 7, 8, 9]);
+    let clone = Driver::object(&g, 2);
+    assert_eq!(plus_one(&g, clone), 2.into());
+    assert_eq!(
+        g.characteristics(clone).unwrap(),
+        g.characteristics(feeder).unwrap()
+    );
+    let feeder_oracle = oracle_of(&g, feeder.card);
+    assert_eq!(shown(&g), shown_to_all(&[Some(&feeder_oracle)]));
+    assert_eq!(shown(&restore(&g)), shown(&g));
+
+    let gain = |action: &Action<Rules>| {
+        matches!(action, Action::ActivateAbility { object, ability }
+            if *object == clone && ability.printed_index() == Some(1))
+    };
+    act(&mut g, gain);
+    act(&mut g, gain);
+    Driver::request(&mut g, u64::MAX);
+    assert_eq!(
+        g.current(Driver::object(&g, 2)).unwrap().zone,
+        Zone::Graveyard { owner: P0 }
+    );
+    assert_eq!(g.state.rules.stack.len(), 2);
+    checked(&g);
+    resolve(&mut g, unexpected);
+    assert_eq!(life(&g, 0), Quantity::from(44));
+
+    enter_as(&mut g, 3, familiar, &[10, 11, 12, 13]);
+    let second = Driver::object(&g, 3);
+    enter_as(&mut g, 4, second, &[14, 15, 16, 17]);
+    let steel = Driver::object(&g, 4);
+    assert_eq!(life(&g, 0), Quantity::from(48));
+    assert_eq!(
+        g.current(steel).unwrap().copy,
+        g.current(second).unwrap().copy
+    );
+    assert_eq!(
+        g.characteristics(steel).unwrap(),
+        g.characteristics(familiar).unwrap()
+    );
+    let familiar_oracle = oracle_of(&g, familiar.card);
+    assert_eq!(
+        shown(&g),
+        shown_to_all(&[Some(&familiar_oracle), Some(&familiar_oracle)])
+    );
+
+    // Murder leaves the hand and the copied dies trigger draws a card.
+    let hand = hand_size(&g, P0);
+    copy(&mut g, 5, second, &[18, 19, 20], unexpected);
+    assert_eq!(hand_size(&g, P0), hand);
+    assert_eq!(
+        g.current(Driver::object(&g, 3)).unwrap().zone,
+        Zone::Graveyard { owner: P0 }
+    );
+    checked(&g);
+    assert_recoverable((&g).into());
+}
+
+/// Seat 0's Clone (card 1) copies seat 2's Gisa and Geralf (card 0), so
+/// seat 0 may cast Diregraf Ghoul (card 2) from its graveyard (CR 601.3).
+/// Holding priority, seat 0 Murders the Clone (card 3); the Ghoul's cast
+/// was legal when it was made, so it stays on the stack and resolves
+/// (CR 601.2a, 113.7a).
+#[test]
+fn clone_casts_with_a_copied_permission_and_dies_in_response() {
+    let mut g = game(|b| {
+        let b = b
+            .permanent_or_hand("Gisa and Geralf", 2, 2, false)
+            .permanent_or_hand("Clone", 0, 0, true)
+            .card("Diregraf Ghoul", 0, 0, Zone::Graveyard { owner: P0 })
+            .permanent_or_hand("Murder", 0, 0, true);
+        lands(lands(b, "Island", 0, 4), "Swamp", 0, 4)
+    });
+    let gisa = Driver::object(&g, 0);
+    enter_as(&mut g, 1, gisa, &[4, 5, 6, 7]);
+    let clone = Driver::object(&g, 1);
+    let ghoul = Driver::object(&g, 2);
+    act(
+        &mut g,
+        |action| matches!(action, Action::CastGranted { card, .. } if *card == ghoul),
+    );
+    Driver::pay(&mut g, &[8]);
+    cast_at(&mut g, 3, clone, &[9, 10, 11]);
+    resolve(&mut g, unexpected);
+    assert_eq!(
+        g.current(Driver::object(&g, 1)).unwrap().zone,
+        Zone::Graveyard { owner: P0 }
+    );
+    let ghoul = g.current(Driver::object(&g, 2)).unwrap();
+    assert_eq!((ghoul.zone, ghoul.tapped), (Zone::Battlefield, true));
     checked(&g);
     assert_recoverable((&g).into());
 }

@@ -216,7 +216,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::EntersTappedV1
         | C::TypedNonbasicIntrinsicManaV1
         | C::FlashV1
-        | C::EnterAsCopyOfPermanentEnteredThisTurnV1
+        | C::EnterAsCopyV1
         | C::TappedPermanentTargetV1
         | C::PowerFilteredRemovalV1
         | C::UntapPermanentV1

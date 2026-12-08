@@ -737,7 +737,7 @@ fn non_token_definition<'a>(
     if object.token.is_some() {
         return None;
     }
-    catalog.definition_by_oracle_id(&object.oracle_id)
+    catalog.definition_by_oracle_id(object.values_oracle_id())
 }
 
 fn printed_mana<'a>(
@@ -800,7 +800,7 @@ fn possible_ability_loss<'a>(
             &[][..]
         } else {
             catalog
-                .definition_by_oracle_id(&holder.oracle_id)
+                .definition_by_oracle_id(holder.values_oracle_id())
                 .map_or(catalog.definitions.as_slice(), std::slice::from_ref)
         };
         // Without an active-face proof, keep every checked possibility.
@@ -877,7 +877,7 @@ fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a D
     if object.face_down {
         return None;
     }
-    let root = catalog.definition_by_oracle_id(&object.oracle_id)?;
+    let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
     match (&object.faces, &root.back_face) {
         (None, None) if root.layout == FaceLayout::Single => Some(root),
         (Some(faces), Some(back))

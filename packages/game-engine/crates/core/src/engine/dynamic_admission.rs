@@ -416,11 +416,7 @@ fn inspect_definition(
 }
 
 fn copy_capacity_unreviewed(capability: Capability) -> bool {
-    matches!(
-        capability,
-        Capability::EnterAsCopyOfPermanentEnteredThisTurnV1
-            | Capability::ControlledCreatureSpellCopyV1
-    )
+    matches!(capability, Capability::ControlledCreatureSpellCopyV1)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
