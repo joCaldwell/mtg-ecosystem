@@ -669,6 +669,7 @@ impl Strategy<'_> {
             (Reason::Targets { specs }, Shape::Pick { slots, rules }) => {
                 let (definition, program) = self.top_program(v).ok_or("missing target program")?;
                 let mut picks = Vec::<Vec<u32>>::new();
+                let mut counted = Vec::new();
                 for (ordinal, (slot, spec)) in slots.iter().zip(specs).enumerate() {
                     let allowed:Vec<_>=slot.allowed.iter().copied().filter(|i|!rules.iter().any(|rule|
                         matches!(rule, JointRule::Distinct{slots} if slots.contains(&(ordinal as u32)) && slots.iter().any(|s|picks.get(*s as usize).is_some_and(|p|p.contains(i)))))).collect();
@@ -793,7 +794,13 @@ impl Strategy<'_> {
                         chosen_slot.push(*allowed.get(n).ok_or("empty target slot")?);
                         allowed.remove(n);
                     }
+                    if slot.min < slot.max {
+                        counted.push((ordinal, slot.min as usize, slot.max as usize, allowed));
+                    }
                     picks.push(chosen_slot);
+                }
+                if let Some(game) = game {
+                    self.payable_target_count(v, game, &mut picks, &counted, rules);
                 }
                 Answer::Pick { picks }
             }

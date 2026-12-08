@@ -1414,6 +1414,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn amount(&mut self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Fixed { .. } => Ok(()),
+            // CR 601.2f: read only as a spell cost change's multiplier.
+            Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
             // CR 701.38b: the tally of one of the vote's two words.
             Amount::Votes { var, word } => {
