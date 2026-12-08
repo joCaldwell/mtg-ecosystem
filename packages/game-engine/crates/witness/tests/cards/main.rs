@@ -93,6 +93,7 @@ mod source_copies;
 mod source_exclusion;
 mod source_host;
 mod source_pronouns;
+mod spell_copy_rows;
 mod split;
 mod step_results;
 mod subtype_pump;

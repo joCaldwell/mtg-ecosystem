@@ -5,7 +5,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface } from '../web/src/decisions/controls.ts';
-import { decisionImage, livePlayModel, ownOriginImages, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
+import { decisionImage, faceOf, livePlayModel, ownOriginImages, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
 import { inspectDecision, openingFixtureTable } from '../web/src/presentation/opening-fixture.ts';
 
 const resume = opening.resume as SeatResume;
@@ -169,6 +169,32 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(printedSources(metadata).get(imaged.oracle_id)?.image, null);
   const twoFace: (typeof metadata.cards)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [imaged.faces[0]!, { ...imaged.faces[0]!, face_index: 1 }] };
   assert.equal(printedSources({ ...metadata, cards: [...metadata.cards, twoFace] }, route).has('synthetic-two-face'), false);
+});
+
+test('a pair-less copy of a several-faced card is drawn as the one face named exactly as it', () => {
+  // A copy of a spell cast as its card's second part has only that face
+  // (CR 707.10, 715.3c): core names the card and the face's name, no pair.
+  const route = ownOriginImages('/api/card-images');
+  const copy = structuredClone(resume);
+  if (copy.state.status !== 'available') assert.fail();
+  const obj = copy.state.observation.view.objects.find(o => o.zone.zone === 'hand' && printedSources(metadata, route).get(o.oracle_id)?.image)!;
+  const printedCard = metadata.cards.find(c => c.oracle_id === obj.oracle_id)!;
+  const front = printedCard.faces[0]!;
+  const adventurer: (typeof metadata.cards)[number] = { ...printedCard, oracle_id: 'synthetic-adventurer',
+    faces: [{ ...front, name: 'Creature Part' }, { ...front, face_index: 1, name: 'Adventure Part', image_url: front.image_url!.replace('/front/', '/back/') }] };
+  const printed = new Map([...metadata.cards, adventurer].map(c => [c.oracle_id, c]));
+  Object.assign(obj, { zone: { zone: 'stack' }, oracle_id: 'synthetic-adventurer', faces: undefined, token: undefined });
+  const drawn = (names: string[] | null) => { obj.names = names; return faceOf(obj, printed, route); };
+
+  const adventure = drawn(['Adventure Part']);
+  assert.equal(adventure.name, 'Adventure Part');
+  assert.ok(adventure.image?.includes('/back/'));
+  // No exact match, or more than one, is no face; never array order or text.
+  for (const names of [['adventure part'], ['Creature Part', 'Adventure Part'], [], null]) {
+    const none = drawn(names);
+    assert.equal(none.name, 'Unidentified card');
+    assert.equal(none.image, null);
+  }
 });
 
 test('a token copy is drawn as the card core names, with the face core names; other tokens are not', () => {
