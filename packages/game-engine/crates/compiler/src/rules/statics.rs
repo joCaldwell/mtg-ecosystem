@@ -43,6 +43,22 @@ fn every_creature_type(change: &ast::TypeChange) -> bool {
         && matches!(&*item.types, ast::TypeChangeSubtypesItemTypes::All(all) if all.basic.is_none())))
 }
 
+/// The subtypes an "in addition to" item names: a printed list, or "every
+/// basic land type" as the five basic land types (CR 305.6). Every other
+/// form (every land type, every nonbasic land type, a chosen type) is `None`
+/// and stays refused.
+fn added_subtypes(item: &ast::TypeChangeSubtypesItem) -> Option<Vec<String>> {
+    match &*item.types {
+        ast::TypeChangeSubtypesItemTypes::Array(names) => Some(names.clone()),
+        ast::TypeChangeSubtypesItemTypes::All(all)
+            if item.family == ast::SubtypeFamily::Land && all.basic == Some(true) =>
+        {
+            Some(kir::basic_land_types().iter().map(|&s| s.into()).collect())
+        }
+        _ => None,
+    }
+}
+
 /// CR 604.3, 702.73a: "This object is every creature type" as a
 /// characteristic-defining ability of the object itself. It functions in
 /// every zone, so it is a printed characteristic rather than a static
@@ -2474,7 +2490,7 @@ fn modify(
                 } = &*m.change
                     && let [item] = items.as_slice()
                     && item.operation == ast::TypeChangeCardTypesOperation::Add
-                    && let ast::TypeChangeSubtypesItemTypes::Array(subtypes) = &*item.types
+                    && let Some(subtypes) = added_subtypes(item)
                 {
                     // CR 205.1b, 305.6: "in addition to its other [land]
                     // types" adds subtypes of one family.
@@ -2485,7 +2501,7 @@ fn modify(
                             ast::SubtypeFamily::Land => kir::SubtypeFamily::Land,
                             _ => return Err(gap("modifier:type-operands")),
                         },
-                        subtypes: subtypes.clone(),
+                        subtypes,
                     });
                     continue;
                 }

@@ -226,9 +226,7 @@ fn unsubstantiate_casts_with_only_a_spell_and_rechecks_a_stale_permanent() {
         let bears = if phased {
             let bears = Driver::object(&g, 7);
             let mut hidden = restore_snapshot(&g, &g.snapshot().unwrap());
-            hidden
-                .phase_out_permanents(phasing::PhaseSelection::Target(bears))
-                .unwrap();
+            hidden.phase_out_permanents(&[bears]).unwrap();
             Driver::cast(&mut hidden, CardId(1));
             assert_eq!(
                 Driver::request(&mut hidden, 1).candidates,
@@ -254,8 +252,7 @@ fn unsubstantiate_casts_with_only_a_spell_and_rechecks_a_stale_permanent() {
         Driver::pay(&mut g, &[5, 6]);
         assert_recoverable((&g).into());
         if let Some(bears) = bears {
-            g.phase_out_permanents(phasing::PhaseSelection::Target(bears))
-                .unwrap();
+            g.phase_out_permanents(&[bears]).unwrap();
             g.validate_state().unwrap();
         }
         assert_eq!(resolve_top(&mut g, 1).reason, Reason::Priority);

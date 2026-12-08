@@ -143,6 +143,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::SplitV1
         | C::AdventurerV1
         | C::TransformSourceV1
+        | C::PhaseOutV1
         | C::FaceDownCastV1
         | C::GrantedManaAbilitiesV1
         | C::GrantedActivatedAbilitiesV1

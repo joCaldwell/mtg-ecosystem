@@ -749,8 +749,7 @@ fn a_phased_out_capture_is_skipped_when_the_delayed_trigger_resolves() {
     assert_eq!(captured(&g), [attacker]);
     assert_recoverable((&g).into());
     // Phasing is available through the engine's private test operation.
-    g.phase_out_permanents(phasing::PhaseSelection::Target(attacker))
-        .unwrap();
+    g.phase_out_permanents(&[attacker]).unwrap();
     drive(&mut g, &[], triggered);
     assert_followup(&g, medusa);
     drive(&mut g, &[], |g| g.state.rules.stack.is_empty());
