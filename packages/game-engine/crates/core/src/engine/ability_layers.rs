@@ -26,9 +26,11 @@
 //! Creature-subtype additions may depend on an earlier resolved animation.
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
-    Change, GrantedAbility, Layer, Scope, StaticRule, SubtypeFamily, SubtypeOp,
+    Change, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, Layer, Scope,
+    SpellAbilityGrant, StaticRule, SubtypeFamily, SubtypeOp,
 };
 
 /// One battlefield static ability of one incarnation.
@@ -581,12 +583,43 @@ fn spell_granted_triggers(
                 txn.is_live(caster),
                 &|_| None,
             )
+            && nth_cast(txn, grant, entry.id, caster, source.controller)?
         {
             grants.push((key.grant(0), &grant.ability));
         }
     }
     Ok(grants)
 }
+/// CR 611.3a: whether the spell is the caster's `nth` cast this turn from
+/// the grant's zone, counting every cast of the turn up to and including
+/// it, whether or not the grantor was there.
+fn nth_cast(
+    txn: &RulesTxn,
+    grant: &SpellAbilityGrant,
+    cast: StackId,
+    caster: PlayerId,
+    controller: PlayerId,
+) -> Result<bool, String> {
+    let Some(nth) = grant.nth else {
+        return Ok(true);
+    };
+    let query = HistoryQuery::casts(
+        HistoryWindow::EventPrefix,
+        HistoryPlayer::EventPlayer,
+        HistoryCast {
+            from: grant.from,
+            ..HistoryCast::default()
+        },
+    );
+    let event = HistoryId::Cast(cast);
+    let context = HistoryContext {
+        event_player: Some(caster),
+        event: Some(&event),
+        ..HistoryContext::for_controller(controller)
+    };
+    Ok(txn.read_history(&query, context)? == i64::from(nth).into())
+}
+
 fn granted_abilities<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,

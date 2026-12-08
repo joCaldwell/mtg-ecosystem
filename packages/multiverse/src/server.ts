@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { createHost } from "@mtg-ecosystem/deck-builder/host";
 import { gameApplication, nativeLifecycleFromEnvironment, nativeAdmissionFromEnvironment } from "@multiverse/game/server";
 import { isApplicationPath } from "./page-paths.ts";
-import { isQualifiedProductSession } from "@multiverse/game/session-qualification";
+import { isQualifiedProductSession, isQualifiedServerBuild } from "@multiverse/game/session-qualification";
 
 // Storage/auth configuration remains in the existing backend service. The product
 // chooses its frontend, page surface and process lifecycle; no second account DB.
@@ -10,8 +10,8 @@ try {
   const native = nativeLifecycleFromEnvironment() ?? nativeAdmissionFromEnvironment();
   const host = await createHost({ webDist: fileURLToPath(new URL("../web/dist/", import.meta.url)), isApplicationPath, application: gameApplication({ native, browser_session_qualified: isQualifiedProductSession(native?.identity),
     // Owners' self-hosted servers connect over the relay; a server's games
-    // launch only when its exact build is a qualified product session.
-    self_hosted: { browser_session_qualified: isQualifiedProductSession } }) });
+    // launch only when its exact build is a qualified server build.
+    self_hosted: { build_qualified: isQualifiedServerBuild } }) });
   let stopping: Promise<void> | undefined;
   const stop = (failed = false) => {
     if (failed) process.exitCode = 1;

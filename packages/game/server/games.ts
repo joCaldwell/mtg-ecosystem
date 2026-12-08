@@ -17,7 +17,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   // servers. Each record resolves its adapter; an away server has none.
   const adapterFor = (game: { server?: string }): NativeGameAdapter | undefined => game.server ? options.servers?.adapter(game.server) : options.native;
   const browserQualified = (game: { server?: string }, adapter: NativeGameAdapter): boolean =>
-    game.server ? options.servers?.browser_session_qualified(adapter.identity) === true : options.browser_session_qualified === true;
+    game.server ? options.servers?.browser_session_qualified(game.server) === true : options.browser_session_qualified === true;
   const timeout = options.operation_timeout_ms ?? 10_000;
   const thinkTime = options.human_think_time_ms ?? 30 * 60_000;
   const lifetime = options.game_lifetime_ms ?? 8 * 60 * 60_000;
@@ -339,7 +339,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       site_host: options.native !== undefined,
       servers: records.map(server => ({
         id: server.id, name: server.name, platform: server.platform, version: server.version, last_seen_at: server.last_seen_at,
-        ...(options.servers?.status(server.id) ?? { status: "offline" as const, engine_build_id: null }),
+        ...(options.servers?.status(server.id) ?? { status: "offline" as const, engine_build_id: null, needed_version: null }),
         games: games.filter(game => game.server === server.id),
       })),
     };

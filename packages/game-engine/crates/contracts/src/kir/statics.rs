@@ -345,14 +345,16 @@ pub struct PlayerRestriction {
 }
 
 /// CR 113.10, 601.2i, 611.3a: each spell `caster` casts that matches
-/// `spells` (and, when stated, was cast from `from`) has `ability`, a
+/// `spells` (and, when stated, was cast from `from` and is the caster's
+/// `nth` such cast this turn) has `ability`, a
 /// trigger on its own cast (CR 702.40a, 702.85a). The rule is read as the
 /// spell becomes cast, so the trigger is the spell's own and an instance
 /// of each grant triggers (CR 702.85c). A copy is never cast (CR 707.10).
 ///
 /// (D) `spells` reads the spell's characteristics as it became cast, and
 /// its mana value with the announced X (CR 202.3e), so it admits only
-/// [`spell_grant_filter_admitted`] atoms.
+/// [`spell_grant_filter_admitted`] atoms. (D) `nth` counts the turn's
+/// casts by zone alone, so it stands only with an empty `spells`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAbilityGrant {
@@ -360,6 +362,11 @@ pub struct SpellAbilityGrant {
     pub spells: Pred,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<HistoryZone>,
+    /// "The first spell [caster] casts [from zone] each turn": the spell is
+    /// the caster's `nth` cast this turn from `from`, counting every cast
+    /// of the turn (CR 611.3a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nth: Option<u32>,
     pub ability: crate::TriggeredAbility,
 }
 
@@ -386,6 +393,9 @@ impl SpellAbilityGrant {
         player_is_bound(&self.caster)
             && spell_grant_filter_admitted(&self.spells)
             && !matches!(self.from, Some(HistoryZone::Any | HistoryZone::Battlefield))
+            && self
+                .nth
+                .is_none_or(|nth| (1..=4).contains(&nth) && self.spells.is_empty())
             && a.functioning_zone == crate::FunctioningZone::Stack
             && a.chapter.is_none()
             && a.modal.is_none()

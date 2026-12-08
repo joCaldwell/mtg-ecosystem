@@ -9,7 +9,8 @@ export interface BotGroup {
 }
 /** Three distinct OS processes and kernel flock leases. Each receives only its
  * own seat file, journal and pipe lifetime; no operator credential or other seat. */
-export async function startBots(root: string, session: string, profile: string, logicalOrigin: string, signal: AbortSignal): Promise<BotGroup> {
+export const BOT_WORKER = fileURLToPath(new URL("./native-bot-worker.ts", import.meta.url));
+export async function startBots(root: string, session: string, profile: string, logicalOrigin: string, signal: AbortSignal, worker = BOT_WORKER): Promise<BotGroup> {
   const children: ChildProcess[] = [];
   const joined: Promise<void>[] = [];
   let stopping = false, stopped: Promise<void> | undefined;
@@ -29,7 +30,7 @@ export async function startBots(root: string, session: string, profile: string, 
       signal.throwIfAborted();
       const directory = join(root, `bot-${seat}`); privateDirectory(directory);
       const lock = join(directory, "lease"); if (!existsSync(lock)) writePrivate(lock, "", true);
-      const child = spawn("flock", ["--exclusive", "--nonblock", "--no-fork", lock, process.execPath, fileURLToPath(new URL("./native-bot-worker.ts", import.meta.url)), directory, join(root, session, `seat-${seat}.json`), profile, logicalOrigin], {
+      const child = spawn("flock", ["--exclusive", "--nonblock", "--no-fork", lock, process.execPath, worker, directory, join(root, session, `seat-${seat}.json`), profile, logicalOrigin], {
         stdio: ["pipe", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin", ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) },
       });
       child.stdin!.on("error", () => {});
