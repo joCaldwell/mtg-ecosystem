@@ -147,7 +147,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
             ? <Button size="sm" variant="ghost" disabled={busy || server.status !== "online"} onClick={() => onResume(game)}>Resume</Button>
             : <ButtonLink size="sm" variant="ghost" href={href({ page: "live-game", gameId: game.id })}>Open</ButtonLink>}
           <Menu label="Game actions" icon="more" ariaLabel={`Actions for ${deck?.name ?? "this game"}`} size="sm" align="end" items={[ended(game)
-            ? { id: "remove", label: "Remove game", tone: "cut", disabled: busy, onSelect: () => onRemoveGame(game) }
+            ? { id: "remove", label: "Remove game", tone: "cut", disabled: busy || !game.consumers_stopped, onSelect: () => onRemoveGame(game) }
             : { id: "end", label: "End game", tone: "cut", disabled: busy, onSelect: () => onEndGame(game) }]} />
         </li>;
       })}

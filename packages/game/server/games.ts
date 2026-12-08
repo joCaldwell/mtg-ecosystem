@@ -367,6 +367,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       await sql(() => transaction(() => {
         const current = read(actor, id);
         if (!ended(current)) throw new ServiceError("End this game before removing it", 409);
+        // Removal never orphans running seats: the delete job may wait for an
+        // approved build, so only a stopped game (or one whose server is gone) goes.
+        if (!current.consumers_stopped && !(current.server && !ports.servers.exists(current.server))) throw new ServiceError("This game is still stopping. Try again in a moment.", 409);
         const target: GameStopTarget = { id: current.id, identity: current.identity, ...(current.server ? { server: current.server } : {}) };
         // The delete trigger already queues this exact target when a stop is unacknowledged.
         db.prepare("DELETE FROM game_launches WHERE id=? AND user_id=?").run(id, actor.user_id);
