@@ -238,9 +238,11 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
           expect(read.viewer === seat && read.engine_build_id === identity.engine_build_id && read.server_build_id === identity.server_build_id).toBe(true);
           if (read.state.status !== 'available' || !read.state.observation.decision) continue;
           const request = read.state.observation.decision;
+          // CR 103.6: the driver declines every optional opening-hand action.
+          const decline=request.reason.reason==='opening_hand_action';
           const i=request.candidates.findIndex(c=>c.candidate==='flag' && c.flag==='keep' || c.candidate==='action' && c.action.action==='pass');
-          if (i<0) throw Error('Test driver reached a choice beyond keep/pass');
-          const answer:Answer={answer:'pick',picks:[[i]]};
+          if (!decline && i<0) throw Error('Test driver reached a choice beyond keep/pass/decline');
+          const answer:Answer={answer:'pick',picks:decline?[[]]:[[i]]};
           const command = prepareCommand({ protocol_version: read.protocol_version, command_id: randomUUID().replaceAll('-', ''), expected_revision: read.next, command: { kind: 'decision', token: request.token, answer } });
           const name = `driver-seat-${seat}-${driverCommands++}`;
           writeFileSync(resolve(parent, `${name}.exact.json`), command.exactBody, { mode: 0o600, flag: 'wx' });
@@ -261,6 +263,10 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
     const openingContext = { revision, token: current().decision!.token };
     await page.getByRole('radio', { name: 'Keep', exact: true }).check();
     await settle(() => page.getByRole('button', { name: 'Confirm choice', exact: true }).click(), { answer:'pick',picks:[[current().decision!.candidates.findIndex(c=>c.candidate==='flag' && c.flag==='keep')]] }, openingContext);
+    // CR 103.6: every live seat is asked for opening-hand actions; seat 0 confirms none.
+    await expect.poll(() => current().decision?.reason.reason).toBe('opening_hand_action');
+    const actionContext = { revision, token: current().decision!.token };
+    await settle(() => page.getByRole('button', { name: 'Confirm choice', exact: true }).click(), { answer:'pick',picks:[[]] }, actionContext);
     for (let attempts = 0; attempts < 12; attempts++) {
       await expect.poll(() => current().decision?.reason.reason === 'priority').toBe(true);
       if (current().view.turn.step === 'precombat_main') break;
