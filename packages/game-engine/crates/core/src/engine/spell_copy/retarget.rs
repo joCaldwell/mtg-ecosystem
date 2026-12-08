@@ -1,4 +1,5 @@
-//! CR 115.7a/d–f, 603.2: in-place target changes and their restore evidence.
+//! CR 115.7a/d–f, 603.2: in-place target changes of a spell or ability on
+//! the stack, and their restore evidence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -19,10 +20,64 @@ pub struct TargetUpdate {
     issuer_modes: Option<u8>,
     issuer_costs: Option<Vec<String>>,
     source_block: u32,
+    /// A spell's own facts; an ability's source's facts.
     affected_fact: Box<ObjectBefore>,
+    /// CR 603.3a, 707.10: the affected entry's controller at the change.
+    affected_controller: PlayerId,
+    /// The changed ability; absent for a spell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    affected_ability: Option<Box<StackAbility>>,
     pub(super) before: SpellAnnouncement,
     pub(super) after: Vec<AnnouncedTarget>,
     stack_limit: StackId,
+}
+
+/// CR 113.7a, 707.10: an ability a target update changed: its kind as it
+/// was on the stack, the face its program is read from, and the original's
+/// controller when it is a copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackAbility {
+    kind: StackKind,
+    face: CardFace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy_of: Option<PlayerId>,
+}
+
+impl StackAbility {
+    fn of(entry: &StackInstance) -> Option<Box<Self>> {
+        (!entry.kind.is_spell()).then(|| {
+            Box::new(Self {
+                kind: entry.kind.clone(),
+                face: entry.program_face(),
+                copy_of: entry.copy_of,
+            })
+        })
+    }
+
+    /// The same ability: what names it, not the facts it refreshes on the
+    /// stack (trigger bindings, a grantor's last-known facts).
+    fn names(&self, entry: &StackInstance) -> bool {
+        let same_kind = match (&self.kind, &entry.kind) {
+            (
+                StackKind::Triggered {
+                    ability,
+                    trigger_id,
+                    ..
+                },
+                StackKind::Triggered {
+                    ability: other,
+                    trigger_id: other_id,
+                    ..
+                },
+            ) => ability == other && trigger_id == other_id,
+            (StackKind::Activated { ability, .. }, StackKind::Activated { ability: other, .. }) => {
+                ability == other && self.kind.grantor_face() == entry.kind.grantor_face()
+            }
+            _ => false,
+        };
+        same_kind && self.face == entry.program_face() && self.copy_of == entry.copy_of
+    }
 }
 
 impl RulesTxn {
@@ -55,7 +110,7 @@ fn retarget_operand<'a>(
     frame: &Resolving,
 ) -> Result<(stack_operand::StackOperand<'a>, RetargetMode), String> {
     let (node, _) = txn.resolving_node(frame)?;
-    let Some(Verb::RetargetSpell { what, mode }) = node.verb() else {
+    let Some(Verb::RetargetStackObject { what, mode }) = node.verb() else {
         return Err("missing retarget instruction".into());
     };
     if frame.procedure.is_some() || !matches!(what, Ref::Target { .. }) {
@@ -89,7 +144,7 @@ fn retarget_request(
     let Some(entry) = txn.live_stack_operand(&operand, chooser) else {
         return Ok(None);
     };
-    if !entry.kind.is_spell() || !txn.is_live(chooser) {
+    if !txn.is_live(chooser) {
         return Ok(None);
     }
     let program = txn.program_for(entry)?;
@@ -224,6 +279,7 @@ fn commit_target_update(
     let issuer = txn.entry(frame.stack_id)?;
     let entry = txn.entry(affected)?;
     let actor = entry.controller;
+    let is_spell = entry.kind.is_spell();
     let previous = entry.target_update;
     let source_block = txn.resolving_node(frame)?.1;
     let id = TargetUpdateId {
@@ -238,6 +294,8 @@ fn commit_target_update(
         issuer_costs: issuer.selected_additional_costs.clone(),
         source_block,
         affected_fact: Box::new(txn.source_facts(entry)?),
+        affected_controller: actor,
+        affected_ability: StackAbility::of(entry),
         before,
         after,
         stack_limit: StackId(txn.state.rules.next_stack_id),
@@ -258,7 +316,7 @@ fn commit_target_update(
         .stack
         .iter_mut()
         .find(|entry| entry.id == affected)
-        .ok_or("retarget needs a live spell")?;
+        .ok_or("retarget needs a live stack object")?;
     *matching = result;
     txn.rules_mut().history.push(record);
     triggers::targeting::publish_updated_targets(
@@ -268,6 +326,7 @@ fn commit_target_update(
             update: Some(id),
         },
         actor,
+        is_spell,
         new_objects,
     )
 }
@@ -327,7 +386,9 @@ pub(in crate::engine) fn valid_target_update(
         || update.before.targets == update.after
         || update.issuer_fact.controller != player
         || update.issuer_fact.zone != Zone::Stack
-        || update.affected_fact.zone != Zone::Stack
+        || update.affected_ability.is_none()
+            && (update.affected_fact.zone != Zone::Stack
+                || update.affected_fact.controller != update.affected_controller)
     {
         return Ok(false);
     }
@@ -343,7 +404,7 @@ pub(in crate::engine) fn valid_target_update(
     else {
         return Ok(false);
     };
-    let Some(Verb::RetargetSpell {
+    let Some(Verb::RetargetStackObject {
         what: Ref::Target { slot },
         mode,
     }) = node.verb()
@@ -353,7 +414,7 @@ pub(in crate::engine) fn valid_target_update(
     if *source_block != update.source_block
         || *mode == RetargetMode::ChangeAll && update.after.len() != 1
         || !invocation_matches(txn, id.issuer, &update.issuer_fact)
-        || !invocation_matches(txn, update.affected, &update.affected_fact)
+        || !affected_matches(txn, update)
     {
         return Ok(false);
     }
@@ -381,7 +442,8 @@ pub(in crate::engine) fn valid_target_update(
             if update.previous != Some(prior_id)
                 || expected != update.before
                 || prior_update.affected_fact.object != update.affected_fact.object
-                || prior_update.affected_fact.controller != update.affected_fact.controller
+                || prior_update.affected_controller != update.affected_controller
+                || prior_update.affected_ability != update.affected_ability
             {
                 return Ok(false);
             }
@@ -404,23 +466,53 @@ pub(in crate::engine) fn valid_target_update(
             update.affected
         }
     };
-    let affected = txn.fact_definition(
-        update.affected_fact.object,
-        update.affected_fact.transforms,
-        update.affected_fact.face_down,
-    )?;
-    let program = state::spell_program(
-        affected,
-        update.before.mode_mask,
-        update.before.costs.as_deref(),
-    )?;
-    if !txn.valid_target_tuple(program, &update.before, upper_before) {
-        return Ok(false);
-    }
-    let mut after = update.before.clone();
-    after.targets.clone_from(&update.after);
-    if !txn.valid_target_tuple(program, &after, update.stack_limit) {
-        return Ok(false);
+    let program = match &update.affected_ability {
+        None => Some(state::spell_program(
+            txn.fact_definition(
+                update.affected_fact.object,
+                update.affected_fact.transforms,
+                update.affected_fact.face_down,
+            )?,
+            update.before.mode_mask,
+            update.before.costs.as_deref(),
+        )?),
+        Some(ability) => match state::ability_program(
+            txn,
+            &ability.kind,
+            update.affected_fact.object.card,
+            ability.face,
+            update.before.mode_mask,
+        ) {
+            Ok(program) => Some(program),
+            // An effect-granted or follow-up trigger reads a row the game
+            // may drop once the ability has left the stack. Then only the
+            // tuple's legality goes unchecked; the chain, identity and
+            // handles still are. Any other failure rejects.
+            Err(_)
+                if txn.entry(update.affected).is_err()
+                    && matches!(
+                        ability.kind,
+                        StackKind::Triggered {
+                            ability: EffectiveTriggerAbility::Effect { .. }
+                                | EffectiveTriggerAbility::Followup { .. },
+                            ..
+                        }
+                    ) =>
+            {
+                None
+            }
+            Err(error) => return Err(error.to_string()),
+        },
+    };
+    if let Some(program) = program {
+        if !txn.valid_target_tuple(program, &update.before, upper_before) {
+            return Ok(false);
+        }
+        let mut after = update.before.clone();
+        after.targets.clone_from(&update.after);
+        if !txn.valid_target_tuple(program, &after, update.stack_limit) {
+            return Ok(false);
+        }
     }
     Ok(update
         .before
@@ -468,6 +560,31 @@ pub(in crate::engine) fn valid_target_update(
         }))
 }
 
+/// The affected spell as `invocation_matches` reads it, or the affected
+/// ability: live, it is the entry the receipt names; departed, an activation
+/// left its record. A departed trigger or ability copy has none, so it is
+/// bounded only by the receipt's stack ids (accepted limit).
+fn affected_matches(txn: &RulesTxn, update: &TargetUpdate) -> bool {
+    let Some(ability) = &update.affected_ability else {
+        return invocation_matches(txn, update.affected, &update.affected_fact);
+    };
+    if let Ok(entry) = txn.entry(update.affected) {
+        return ability.names(entry)
+            && entry.source == Some(update.affected_fact.object)
+            && entry.controller == update.affected_controller
+            && txn.stack_entry_complete(entry);
+    }
+    match ability.kind {
+        StackKind::Activated { .. } if ability.copy_of.is_none() => {
+            txn.state.rules.history.records.iter().any(|record| {
+                record.id == history_query::HistoryId::Activation(update.affected)
+                    && record.player == update.affected_controller
+            })
+        }
+        _ => true,
+    }
+}
+
 fn invocation_matches(txn: &RulesTxn, id: StackId, fact: &ObjectBefore) -> bool {
     if let Ok(entry) = txn.entry(id) {
         return entry.kind.is_spell()
@@ -509,16 +626,16 @@ pub(in crate::engine) fn validate_target_occurrence(
     is_spell: bool,
 ) -> bool {
     if let Some(receipt) = id.update {
-        return is_spell
-            && updates_for(txn, id.targeting).any(|(key, update)| {
-                key == receipt
-                    && update.affected_fact.controller == actor
-                    && updated_permanents(update).contains(&target)
-            });
+        return updates_for(txn, id.targeting).any(|(key, update)| {
+            key == receipt
+                && update.affected_ability.is_none() == is_spell
+                && update.affected_controller == actor
+                && updated_permanents(update).contains(&target)
+        });
     }
     if let Some((_, first)) = updates_for(txn, id.targeting).next() {
-        return is_spell
-            && first.affected_fact.controller == actor
+        return first.affected_ability.is_none() == is_spell
+            && first.affected_controller == actor
             && objects_in_tuple(&first.before.targets).contains(&target);
     }
     id.targeting.0 < txn.state.rules.next_stack_id

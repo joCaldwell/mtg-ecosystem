@@ -10,7 +10,7 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 27;
 
 // Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
 // an HMAC under a salt held only in memory for one UTC day. Rows past the
@@ -141,6 +141,31 @@ CREATE INDEX idx_playgroup_mentions_user ON playgroup_mentions(user_id);
 CREATE TABLE group_since (
   deck_id INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE,
   at TEXT NOT NULL DEFAULT (datetime('now'))
+);`;
+
+// Deck comments (contract §19.3). A comment by a deleted account that others
+// replied to keeps its row as user 0 with an empty body (§19.8). A notice is
+// an Inbox line: the deck's owner (mention 0) or someone it mentions
+// (mention 1). A deck in comments_off takes no comments and shows none.
+const COMMENTS = `CREATE TABLE deck_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_deck_comments_deck ON deck_comments(deck_id, id);
+CREATE INDEX idx_deck_comments_user ON deck_comments(user_id);
+CREATE TABLE comment_notices (
+  comment_id INTEGER NOT NULL REFERENCES deck_comments(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mention INTEGER NOT NULL CHECK (mention IN (0, 1)),
+  seen_at TEXT,
+  PRIMARY KEY (comment_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_comment_notices_user ON comment_notices(user_id);
+CREATE TABLE comments_off (
+  deck_id INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE
 );`;
 
 // The current shape, run once on a new file. SQLite stores each CREATE
@@ -453,7 +478,7 @@ CREATE TABLE users (
     display_name TEXT NOT NULL, auth_id TEXT UNIQUE,
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
-  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT);
+  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT, banner_oracle_id TEXT, banner_printing_id TEXT, banner_art_crop TEXT, banner_artist TEXT, name_chosen INTEGER NOT NULL DEFAULT 0);
 
 -- The player profile (contract §6): one row, the owner's document.
 CREATE TABLE "profile" (
@@ -809,6 +834,7 @@ CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
 ${DISCOVERY}
 ${SAFETY}
 ${PLAYGROUPS}
+${COMMENTS}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -891,6 +917,21 @@ function addPlaygroups(db: Database) {
   if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Step 25 left a foreign key reference");
 }
 
+// Step 26, from 25 (and earlier after their steps).
+function addComments(db: Database) {
+  db.exec(COMMENTS);
+}
+
+// Step 27, from 26: a profile banner is one printing's art, stored with its
+// artist so the credit never depends on the card's current printing, and
+// whether the person chose their display name, since a sign-in provider's
+// name (often a real one) shows publicly only once they do (§18.5).
+const BANNER_COLUMNS = ["banner_oracle_id", "banner_printing_id", "banner_art_crop", "banner_artist"];
+function addProfileBanner(db: Database) {
+  for (const column of BANNER_COLUMNS) db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT`);
+  db.exec("ALTER TABLE users ADD COLUMN name_chosen INTEGER NOT NULL DEFAULT 0");
+}
+
 export function openDb(path: string = DEFAULT_DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { timeout: 5000 });
@@ -910,10 +951,14 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         db.exec(`INSERT INTO users (id, handle, display_name, is_admin) VALUES (1, 'owner', 'Owner', 1);
           INSERT INTO profile (user_id) VALUES (1);`);
       } else {
-        if (version === "21") addGameServers(db);
-        if (version === "21" || version === "22") addDiscovery(db);
-        if (version !== "24" && version !== String(SCHEMA_VERSION)) addSafety(db);
-        if (version !== String(SCHEMA_VERSION)) addPlaygroups(db);
+        // Each step takes a file from the version before it; assertOurs admits 21 and later.
+        const from = Number(version);
+        if (from < 22) addGameServers(db);
+        if (from < 23) addDiscovery(db);
+        if (from < 24) addSafety(db);
+        if (from < 25) addPlaygroups(db);
+        if (from < 26) addComments(db);
+        if (from < 27) addProfileBanner(db);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -925,7 +970,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version, 24, 23, 22 or 21;
+// A file that already holds tables must say it is this version or 21 to 26;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -942,7 +987,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

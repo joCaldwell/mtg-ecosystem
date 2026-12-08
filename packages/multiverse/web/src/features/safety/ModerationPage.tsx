@@ -19,11 +19,12 @@ const HIDE: Record<Target["kind"], (t: Target) => string> = {
   deck: () => "Only its owner and admins can open this deck.",
   profile: t => `@${t.owner.handle}'s profile and public decks are hidden from everyone else.`,
   post: t => `Only @${t.owner.handle} still sees this post.`,
+  comment: t => `Only @${t.owner.handle} still sees this comment.`,
   playgroup: () => "Its members see it named \"Playgroup\", and its invite links stop working.",
 };
-const KIND_WORDS: Record<Target["kind"], string> = { deck: "Deck", profile: "Profile", post: "Playgroup post", playgroup: "Playgroup name" };
+const KIND_WORDS: Record<Target["kind"], string> = { deck: "Deck", profile: "Profile", post: "Playgroup post", comment: "Deck comment", playgroup: "Playgroup name" };
 /** What was reported, in a few words. */
-const named = (t: Target) => t.kind === "deck" ? t.deck?.name ?? "A deleted deck" : t.kind === "post" ? `@${t.owner.handle}'s post`
+const named = (t: Target) => t.kind === "deck" ? t.deck?.name ?? "A deleted deck" : t.kind === "post" || t.kind === "comment" ? `@${t.owner.handle}'s ${t.kind}`
   : t.kind === "playgroup" ? t.playgroup?.name ?? "A deleted playgroup" : `@${t.owner.handle}`;
 const REASON_WORDS: Record<string, string> = { hate: "Hate or slurs", harassment: "Harassment", sexual: "Sexual content", spam: "Spam", other: "Other" };
 
@@ -47,11 +48,13 @@ export function ModerationPage() {
           <Text tone="muted" as="p">
             {t.kind === "deck" ? <>By {t.owner.display_name} @{t.owner.handle}{t.deck?.slug && <> · <a href={href({ page: "shared", slug: t.deck.slug })}>Open deck</a></>}</>
               : t.kind === "post" ? <>In {t.post?.playgroup ?? "a deleted playgroup"}</>
+              : t.kind === "comment" ? <>On {t.comment?.deck ?? "a deleted deck"}</>
               : t.kind === "playgroup" ? <>Owner {t.owner.display_name} @{t.owner.handle}</>
               : <>Display name: {t.owner.display_name}</>}
           </Text>
           {t.deck?.thesis && <blockquote className={styles.quote}>{t.deck.thesis}</blockquote>}
           {t.post && <blockquote className={styles.quote}>{t.post.body}</blockquote>}
+          {t.comment && <blockquote className={styles.quote}>{t.comment.body}</blockquote>}
           <ul className={styles.reports}>
             {t.reports.map((r, i) => <li key={i}><Text>{REASON_WORDS[r.reason] ?? r.reason}</Text> <Text tone="faint" size="sm">· {r.reporter} · {r.created_at}</Text>
               {r.note && <Text as="p" tone="muted" size="sm">{r.note}</Text>}</li>)}

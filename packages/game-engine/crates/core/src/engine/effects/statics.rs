@@ -447,6 +447,18 @@ impl RulesTxn {
         static_cost_changes(self, proposed, caster, targets)
     }
 
+    /// CR 601.2f, 602.2b, 605.1a: the changes battlefield statics make to
+    /// what `activator` pays to activate an ability of `source`.
+    #[inline]
+    pub(in crate::engine) fn static_activation_changes(
+        &self,
+        source: ObjectId,
+        activator: PlayerId,
+        mana_ability: bool,
+    ) -> Result<Vec<SpellCostChange>, String> {
+        static_activation_changes(self, source, activator, mana_ability)
+    }
+
     #[inline]
     pub(in crate::engine) fn has_flash_permission(
         &self,
@@ -1159,7 +1171,7 @@ fn activation_forbidden(
 ) -> Result<bool, String> {
     let ban = object_activation_ban(txn, object, None)?
         .max(player_activation_ban(txn, player, object, None)?);
-    Ok(ban.is_some_and(|ban| ban.forbids(mana_ability)))
+    Ok(ban.is_some_and(|ban| ban.covers(mana_ability)))
 }
 
 fn activation_ban(
@@ -1499,14 +1511,52 @@ fn static_cost_changes(
                         .cost_amount(source, amount)?
                         .ok_or("invalid static cost multiplier")?,
                 };
-                let (SpellCostChange::Increase { mana } | SpellCostChange::Reduce { mana }) =
-                    &mut change;
+                let mana = change.mana_mut();
                 *mana = mana.times(&multiplier)?;
             }
             changes.push(change);
         }
     }
     Ok((changes, reduced_by_targets))
+}
+
+fn static_activation_changes(
+    txn: &RulesTxn,
+    source: ObjectId,
+    activator: PlayerId,
+    mana_ability: bool,
+) -> Result<Vec<SpellCostChange>, String> {
+    let target = txn.current(source)?;
+    let mut rules = txn
+        .live_static_rules(txn.battlefield_statics(None)?)?
+        .into_iter()
+        .filter_map(|(static_source, rule)| match rule {
+            StaticRule::ActivationCost {
+                affects,
+                abilities,
+                activator: who,
+                change,
+            } if abilities.covers(mana_ability)
+                && txn.static_player(who, static_source.controller, activator)
+                && affects.zone().is_none_or(|zone| {
+                    crate::engine::layers::types::zone_reaches(zone, target)
+                }) =>
+            {
+                Some((static_source, affects, change))
+            }
+            _ => None,
+        })
+        .peekable();
+    if rules.peek().is_none() {
+        return Ok(vec![]);
+    }
+    let facts = txn.color_layer(target.id)?;
+    Ok(rules
+        .filter(|(static_source, affects, _)| {
+            txn.static_matches(affects, static_source, target, &facts, target.controller)
+        })
+        .map(|(_, _, change)| change.clone())
+        .collect())
 }
 
 fn has_flash_permission(

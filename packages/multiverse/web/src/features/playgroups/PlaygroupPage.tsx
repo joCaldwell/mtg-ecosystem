@@ -10,7 +10,8 @@ import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, E
 import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
-import { Avatar, DeckTile, PostBody } from "./parts.tsx";
+import { DeckTile } from "./parts.tsx";
+import { Avatar, PostBody } from "./post.tsx";
 import styles from "./Playgroups.module.css";
 
 const POST_LENGTH = 1000;
@@ -99,7 +100,7 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
         <h2>Members</h2>
         <ul className={styles.members}>{group.members.map(m => <li key={m.handle} className={styles.member}>
           <Avatar art={m.avatar} online={m.online} />
-          <span className={styles.memberName}>{m.you ? "you" : m.handle}{m.owner && <span className={styles.small}> · owner</span>}</span>
+          <span className={styles.memberName}><a className={styles.who} href={href({ page: "user", handle: m.handle })}>{m.you ? "you" : m.handle}</a>{m.owner && <span className={styles.small}> · owner</span>}</span>
           {m.online && <span className={styles.small}>online</span>}
           {group.is_owner && !m.you && <Menu icon="more" label={`More for ${m.handle}`} variant="ghost" size="sm" align="end"
             items={[{ id: "remove", label: "Remove from playgroup…", tone: "cut", onSelect: () => setOpen({ remove: m.handle }) }]} />}

@@ -33,3 +33,10 @@ export function visitBackdrop(db: Database): CardArt | null {
   const known = cards.map(creditedArt).filter((c): c is CardArt => c !== null);
   return known.length ? known[randomInt(known.length)]! : null;
 }
+
+/** A stored banner as drawable art: the printing's own crop and artist, named by the card. */
+export function bannerArt(db: Database, row: { banner_oracle_id: string | null; banner_art_crop: string | null; banner_artist: string | null }): CardArt | null {
+  if (!row.banner_oracle_id) return null;
+  const card = db.prepare("SELECT name FROM cards WHERE oracle_id = ?").get(row.banner_oracle_id) as { name: string } | undefined;
+  return card ? creditedArt({ oracle_id: row.banner_oracle_id, name: card.name, image_art_crop: row.banner_art_crop, artist: row.banner_artist }) : null;
+}

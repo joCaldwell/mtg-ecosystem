@@ -1187,7 +1187,7 @@ fn plan_quote(
         if !controlled_permanent(view, o)
             || exclude == Some(&o.handle)
             || reserved.contains(&&o.handle)
-            || o.activation_ban.is_some_and(|ban| ban.forbids(true))
+            || o.activation_ban.is_some_and(|ban| ban.covers(true))
         {
             continue;
         }

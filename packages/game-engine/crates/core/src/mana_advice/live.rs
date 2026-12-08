@@ -601,6 +601,9 @@ fn static_interference(
                         _ => false,
                     }
             }
+            // CR 605.1a: a change to what mana abilities cost reaches the
+            // sources' prices, which this plan reads as printed.
+            StaticRule::ActivationCost { abilities, .. } => abilities.covers(true),
             StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions

@@ -120,6 +120,7 @@ fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
                         generic: 1.into(),
                         colored: vec![],
                     },
+                    floor: false,
                 },
                 multiplier: Some(multiplier),
             },
@@ -744,15 +745,15 @@ fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
 
 /// CR 702.122a: crew uses the stack and adds artifact and creature types
 /// until cleanup. CR 301.7b supplies printed stats independently in layer 7.
+/// "This permanent becomes an artifact creature" holds of any holder; that
+/// a printed crew is a Vehicle's is the printed composer's check.
 pub(super) fn crew(
-    card: &Card<'_>,
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     let amount = amount(keyword)
         .filter(|n| *n > 0 && text == format!("Crew {n}"))
-        .filter(|_| card.kind == CardKind::Artifact && card.subtypes == ["Vehicle"])
         .ok_or_else(|| unsupported("keyword", "keyword:crew:parameters"))?;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(Instruction::Kernel {
@@ -823,12 +824,12 @@ pub(super) fn equip(
 /// CR 702.107a: pay mana and tap this permanent to put a +1/+1
 /// counter on it. The activation has sorcery timing.
 pub(super) fn outlast(
-    card: &Card<'_>,
+    holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    if matches!(card.kind, CardKind::Instant | CardKind::Sorcery) {
+    if !holder.permanent {
         return Err(unsupported("keyword", "keyword:outlast:source"));
     }
     let mana = keyword_mana(keyword, "Outlast", text)?;
@@ -947,6 +948,16 @@ pub(super) fn token_equipment(
 
 // CR 702.6c: the quality constrains the activation's target alone.
 fn equip_filter(keyword: &ast::KeywordInstance, text: &str) -> Result<PermanentFilter, Failure> {
+    let (spelling, filter) = equip_spelling(keyword)?;
+    if text != spelling {
+        return Err(unsupported("keyword", "keyword:equip:qualification"));
+    }
+    Ok(filter)
+}
+
+/// An equip keyword's printed spelling, "Equip [quality] [cost]", and the
+/// filter its quality puts on the target (CR 702.6a, 702.6c).
+fn equip_spelling(keyword: &ast::KeywordInstance) -> Result<(String, PermanentFilter), Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let [ast::Cost::Mana(mana)] = costs else {
         return Err(unsupported("keyword", "keyword:equip:cost"));
@@ -987,13 +998,13 @@ fn equip_filter(keyword: &ast::KeywordInstance, text: &str) -> Result<PermanentF
         }
         Some(_) => return Err(reject()),
     };
-    if text != format!("{phrase} {}", printed_mana(symbols)) {
-        return Err(reject());
-    }
-    Ok(PermanentFilter {
-        predicate: atom.map(|atom| kir::Pred(vec![atom])),
-        ..PermanentFilter::any().with_types([CardKind::Creature])
-    })
+    Ok((
+        format!("{phrase} {}", printed_mana(symbols)),
+        PermanentFilter {
+            predicate: atom.map(|atom| kir::Pred(vec![atom])),
+            ..PermanentFilter::any().with_types([CardKind::Creature])
+        },
+    ))
 }
 
 /// The printed mana symbols of a keyword cost, as written.
@@ -2406,9 +2417,10 @@ pub(super) fn ward_printed(
 
 /// What a keyword's lowering asks of the permanent that has the ability
 /// (CR 113.10): the printed card's own kinds, or what a static's scope
-/// says of every recipient. A recipient is a battlefield permanent, so
-/// "this permanent" always holds of it; "this creature" holds only when
-/// the scope names creatures alone.
+/// says of every recipient. A recipient on the battlefield is a permanent,
+/// so "this permanent" holds of it (CR 110.1); "this creature" holds only
+/// when the scope also names creatures alone. A scope over spells or cards
+/// off the battlefield names no permanent.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Holder {
     pub creature: bool,
@@ -2425,40 +2437,71 @@ impl Holder {
 
     /// The recipients of a static whose source is `card`.
     pub(super) fn recipients(scope: &kir::Scope, card: &Card<'_>) -> Self {
-        Self {
-            creature: match scope {
-                kir::Scope::Source => card.has_type(CardKind::Creature),
-                kir::Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_creatures()),
-            },
-            permanent: true,
+        match scope {
+            kir::Scope::Source => Self::of(card),
+            kir::Scope::Matching { zone, .. } => {
+                let permanent = zone.is_battlefield();
+                Self {
+                    creature: permanent && scope.filter().is_some_and(|f| f.only_creatures()),
+                    permanent,
+                }
+            }
         }
     }
 }
 
-/// CR 113.10, 702.21a, 702.1: the triggered ability a keyword of a
+/// CR 113.10, 702.1: the triggered or activated ability a keyword of a
 /// permanent is, and the keyword's spelling, for a static that grants it:
-/// the same lowering a printed instance uses. `None` when the keyword is
-/// no such triggered ability.
+/// the same lowering a printed instance uses (ward CR 702.21a, equip
+/// 702.6a, outlast 702.107a, crew 702.122a). `None` when the keyword is no
+/// such ability.
 pub(super) fn granted(
     holder: Holder,
     keyword: &ast::KeywordInstance,
     block: u32,
-) -> Result<Option<(TriggeredAbility, String)>, Failure> {
-    if keyword.keyword == "ward" {
-        let (_, spelling) = ward_cost(keyword)?;
-        return Ok(Some((
-            ward(holder, keyword, block)?,
-            format!("ward{spelling}"),
-        )));
-    }
-    if !is_triggered(keyword) {
-        return Ok(None);
-    }
-    let spelling = match amount(keyword) {
-        Some(n) => format!("{} {n}", keyword.keyword),
-        None => keyword.keyword.clone(),
+) -> Result<Option<(kir::GrantedAbility, String)>, Failure> {
+    use kir::GrantedAbility::{Activated, Triggered};
+    let lowered = match keyword.keyword.as_str() {
+        "ward" => {
+            let (_, spelling) = ward_cost(keyword)?;
+            (
+                Triggered(ward(holder, keyword, block)?),
+                format!("Ward{spelling}"),
+            )
+        }
+        "crew" => {
+            let spelling = format!("Crew {}", amount(keyword).unwrap_or_default());
+            (Activated(crew(keyword, block, &spelling)?), spelling)
+        }
+        "equip" => {
+            let (spelling, _) = equip_spelling(keyword)?;
+            (Activated(equip(keyword, block, &spelling)?), spelling)
+        }
+        "outlast" => {
+            let spelling = format!("Outlast {}", single_mana(keyword).unwrap_or_default());
+            (
+                Activated(outlast(holder, keyword, block, &spelling)?),
+                spelling,
+            )
+        }
+        _ if is_triggered(keyword) => {
+            let spelling = match amount(keyword) {
+                Some(n) => format!("{} {n}", keyword.keyword),
+                None => keyword.keyword.clone(),
+            };
+            (Triggered(triggered(holder, keyword, block)?), spelling)
+        }
+        _ => return Ok(None),
     };
-    Ok(Some((triggered(holder, keyword, block)?, spelling)))
+    Ok(Some(lowered))
+}
+
+/// A keyword's single mana cost as printed, when it has exactly one.
+fn single_mana(keyword: &ast::KeywordInstance) -> Option<String> {
+    match keyword.cost.as_deref()? {
+        [ast::Cost::Mana(mana)] if mana.multiplier.is_none() => Some(printed_mana(&mana.symbols)),
+        _ => None,
+    }
 }
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {

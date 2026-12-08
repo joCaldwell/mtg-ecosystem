@@ -1,0 +1,23 @@
+.avatar {
+  position: relative;
+  flex: none;
+  display: inline-block;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--edge);
+}
+.avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; border-radius: 50%; }
+.avatar[data-online]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -1px;
+  inset-block-end: -1px;
+  inline-size: .55rem;
+  block-size: .55rem;
+  border-radius: 50%;
+  background: var(--add);
+  box-shadow: 0 0 0 2px var(--bg, #000);
+}
+.mention { color: var(--text); font-weight: 600; }

@@ -1,0 +1,35 @@
+/* A deck's comments: the playgroup feed's rhythm in the side panel. */
+.panel { display: grid; gap: var(--s-4); min-width: 0; }
+.composer { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+.compose { display: grid; gap: var(--s-2); }
+.composerRow { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); }
+/* Signed out: the field itself asks for sign-in, as the design shows it. */
+.prompt {
+  display: block;
+  inline-size: 100%;
+  padding: var(--s-3);
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--edge);
+  color: var(--faint);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.prompt:hover { color: var(--muted); }
+.list { list-style: none; margin: 0; padding: 0; }
+.comment {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--s-3);
+  padding-block: var(--s-3);
+  border-block-start: 1px solid var(--line);
+}
+.comment:first-child { border-block-start: 0; padding-block-start: 0; }
+.text { min-width: 0; }
+.line { margin: 0; overflow-wrap: anywhere; }
+.when { color: var(--faint); font-size: var(--text-xs); white-space: nowrap; }
+.body { margin: var(--s-1) 0 0; color: var(--text-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.who { color: inherit; text-decoration: none; }
+.who:hover { text-decoration: underline; }
