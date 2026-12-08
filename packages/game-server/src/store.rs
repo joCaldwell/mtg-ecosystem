@@ -79,64 +79,85 @@ pub(crate) struct ReadDescriptor {
     pub bootstrap_sha256: String,
 }
 
-/// Assemble from one caller-owned snapshot; never open a second transaction.
-pub(crate) fn resume_publications(
-    connection: &Connection,
-    seat: u8,
-) -> Result<CommittedPublications, String> {
+/// One seat's stored latest publication of each kind, ordered by cursor and
+/// bounded in SQL before a corrupt body is materialized.
+fn latest_entries(connection: &Connection, seat: u8) -> Result<(u64, Vec<StreamEntry>), String> {
     if seat >= 4 {
         return Err("invalid resume seat".into());
     }
-    let latest: i64 = connection
+    let head: i64 = connection
         .query_row(
             "SELECT cursor FROM viewer_heads WHERE seat=?1",
             [seat],
             |r| r.get(0),
         )
         .map_err(error)?;
-    let next = Counter::new(u64::try_from(latest).map_err(error)?);
+    let head = u64::try_from(head).map_err(error)?;
+    let mut query = connection
+        .prepare("SELECT kind,cursor,CASE WHEN typeof(body)='text' AND length(CAST(body AS BLOB))<=?2 THEN body ELSE NULL END FROM latest WHERE seat=?1 ORDER BY cursor")
+        .map_err(error)?;
+    let rows = query
+        .query_map(params![seat, MAX_VIEW_BYTES as i64], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(error)?;
+    let mut entries = vec![];
+    for row in rows {
+        let (kind, cursor, body) = row.map_err(error)?;
+        let cursor = u64::try_from(cursor).map_err(error)?;
+        let page: StreamPage = strict_read(&body.ok_or("resume publication exceeds bound")?)?;
+        if page.protocol_version != crate::protocol::PROTOCOL_VERSION
+            || page.entries.len() != 1
+            || page.has_more
+            || page.next.get() != cursor
+            || page.entries[0].cursor != page.next
+            || cursor == 0
+            || cursor > head
+        {
+            return Err("invalid resume publication".into());
+        }
+        let entry = page.entries.into_iter().next().expect("checked one entry");
+        if kind != publication_kind(&entry.publication)
+            || matches!(&entry.publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
+        {
+            return Err("invalid resume publication kind or viewer".into());
+        }
+        entries.push(entry);
+    }
+    Ok((head, entries))
+}
+pub(crate) fn publication_kind(publication: &Publication) -> &'static str {
+    match publication {
+        Publication::ViewReplaced { .. } => "view_replaced",
+        Publication::Lifecycle { .. } => "lifecycle",
+        Publication::Outcome { .. } => "outcome",
+    }
+}
+
+/// Assemble from one caller-owned snapshot; never open a second transaction.
+pub(crate) fn resume_publications(
+    connection: &Connection,
+    seat: u8,
+) -> Result<CommittedPublications, String> {
+    let (head, entries) = latest_entries(connection, seat)?;
     let mut state = ResumeState::Pending;
     let mut lifecycle = None;
     let mut outcome = None;
-    for kind in ["view_replaced", "lifecycle", "outcome"] {
-        // SQL bounds before materializing a corrupt record. The expression
-        // matches outbox_publication_kind exactly (SQLite expression index).
-        let row: Option<(i64, Option<String>)> = connection.query_row(
-            "SELECT cursor,CASE WHEN typeof(body)='text' AND length(CAST(body AS BLOB))<=?4 THEN body ELSE NULL END FROM outbox WHERE seat=?1 AND json_extract(body,'$.entries[0].publication.kind')=?2 AND cursor<=?3 ORDER BY cursor DESC LIMIT 1",
-            params![seat, kind, latest, MAX_VIEW_BYTES as i64], |r| Ok((r.get(0)?,r.get(1)?))
-        ).optional().map_err(error)?;
-        if let Some((cursor, body)) = row {
-            let page: StreamPage = strict_read(&body.ok_or("resume publication exceeds bound")?)?;
-            if page.protocol_version != crate::protocol::PROTOCOL_VERSION
-                || page.entries.len() != 1
-                || page.has_more
-                || page.next.get() != u64::try_from(cursor).map_err(error)?
-                || page.entries[0].cursor != page.next
-            {
-                return Err("invalid resume publication".into());
+    for entry in entries {
+        match entry.publication {
+            Publication::ViewReplaced { observation } => {
+                state = ResumeState::Available { observation }
             }
-            match page
-                .entries
-                .into_iter()
-                .next()
-                .expect("checked one entry")
-                .publication
-            {
-                Publication::ViewReplaced { observation }
-                    if kind == "view_replaced" && observation.view.viewer.0 == seat =>
-                {
-                    state = ResumeState::Available { observation }
-                }
-                Publication::Lifecycle { status } if kind == "lifecycle" => {
-                    lifecycle = Some(status)
-                }
-                Publication::Outcome { result } if kind == "outcome" => outcome = Some(result),
-                _ => return Err("invalid resume publication kind or viewer".into()),
-            }
+            Publication::Lifecycle { status } => lifecycle = Some(status),
+            Publication::Outcome { result } => outcome = Some(result),
         }
     }
     Ok(CommittedPublications {
-        next,
+        next: Counter::new(head),
         state,
         lifecycle,
         outcome,
@@ -286,20 +307,22 @@ impl MatchStore {
         connection
             .busy_timeout(Duration::from_millis(100))
             .map_err(error)?;
-        // WAL commits are durable only with FULL for the promised ack contract.
+        // WAL with NORMAL: a commit is atomic and survives a process crash with
+        // no per-commit fsync; an OS crash or power loss may roll back the most
+        // recent commits to an earlier exact head, never corrupt the ledger
+        // (`commit` syncs a game result fully).
         // https://www.sqlite.org/wal.html; https://www.sqlite.org/pragma.html#pragma_synchronous
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA max_page_count=262144; PRAGMA wal_autocheckpoint=1000;
+        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA max_page_count=262144; PRAGMA wal_autocheckpoint=1000;
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sequence INTEGER NOT NULL,boundary TEXT NOT NULL,state_sha TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS records(sequence INTEGER PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commands(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,request TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(seat,command_id));
 CREATE TABLE IF NOT EXISTS execution(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(seat,command_id),FOREIGN KEY(seat,command_id) REFERENCES commands(seat,command_id));
 CREATE TABLE IF NOT EXISTS viewer_heads(seat INTEGER PRIMARY KEY CHECK(seat BETWEEN 0 AND 3),cursor INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS outbox(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),cursor INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(seat,cursor));
-CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(body,'$.entries[0].publication.kind'),cursor);").map_err(error)?;
+CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),kind TEXT NOT NULL CHECK(kind IN ('view_replaced','lifecycle','outcome')),cursor INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(seat,kind));").map_err(error)?;
         // Existing stores may precede CHECK constraints or have been modified
         // externally. Validate the finite seat domain before generation changes.
-        for table in ["commands", "execution", "viewer_heads", "outbox"] {
+        for table in ["commands", "execution", "viewer_heads", "latest"] {
             let invalid: bool = connection.query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE typeof(seat) != 'integer' OR seat NOT BETWEEN 0 AND 3)"),
                 [], |row| row.get(0),
@@ -314,7 +337,7 @@ CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(b
         let sync: u32 = connection
             .pragma_query_value(None, "synchronous", |r| r.get(0))
             .map_err(error)?;
-        if mode != "wal" || sync != 2 {
+        if mode != "wal" || sync != 1 {
             return Err("durability pragmas did not take effect".into());
         }
         let bootstrap = canonical(&(1_u32, bootstrap, initial_sha256))?;
@@ -528,6 +551,16 @@ CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(b
                 ))
             })
             .transpose()?;
+        // The commit that publishes a game result syncs fully, so power loss
+        // can never take back a result players saw; every other commit is NORMAL.
+        let result = transition
+            .publications
+            .iter()
+            .flatten()
+            .any(|publication| matches!(publication, Publication::Outcome { .. }));
+        self.connection
+            .pragma_update(None, "synchronous", if result { "FULL" } else { "NORMAL" })
+            .map_err(error)?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -550,7 +583,7 @@ CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(b
         for (seat, publications) in transition.publications.into_iter().enumerate() {
             let seat = u8::try_from(seat).map_err(error)?;
             if publications.len() > MAX_PUBLICATIONS_PER_SEAT {
-                return Err("outbox transition bound".into());
+                return Err("publication transition bound".into());
             }
             let mut cursor: i64 = tx
                 .query_row(
@@ -562,7 +595,7 @@ CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(b
             for publication in publications {
                 if matches!(&publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
                 {
-                    return Err("projection viewer does not match private outbox seat".into());
+                    return Err("projection viewer does not match private stream seat".into());
                 }
                 cursor = cursor.checked_add(1).ok_or("viewer cursor exhausted")?;
                 let entry = StreamEntry {
@@ -577,11 +610,13 @@ CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(b
                 };
                 let body = checked_publication(&page)?;
                 if body.len() > MAX_VIEW_BYTES {
-                    return Err("outbox entry exceeds bound".into());
+                    return Err("publication entry exceeds bound".into());
                 }
+                // Only the latest publication of each kind stays durable; the
+                // worker pages recent entries from memory.
                 tx.execute(
-                    "INSERT INTO outbox VALUES(?1,?2,?3)",
-                    params![seat, cursor, body],
+                    "INSERT INTO latest VALUES(?1,?2,?3,?4) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
+                    params![seat, publication_kind(&page.entries[0].publication), cursor, body],
                 )
                 .map_err(error)?;
             }
@@ -661,48 +696,14 @@ CREATE INDEX IF NOT EXISTS outbox_publication_kind ON outbox(seat,json_extract(b
         tx.commit().map_err(error)?;
         Ok(CommitResult::Committed(next))
     }
-    pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<StreamPage, String> {
-        if seat >= 4 || !(1..=32).contains(&limit) {
-            return Err("invalid private page bound".into());
-        }
-        let latest: i64 = self
-            .connection
-            .query_row(
-                "SELECT cursor FROM viewer_heads WHERE seat=?1",
-                [seat],
-                |r| r.get(0),
-            )
-            .map_err(error)?;
-        if after > u64::try_from(latest).map_err(error)? {
-            return Err("cursor exceeds viewer history".into());
-        }
-        let mut query = self
-            .connection
-            .prepare("SELECT body FROM outbox WHERE seat=?1 AND cursor>?2 ORDER BY cursor LIMIT ?3")
-            .map_err(error)?;
-        let rows = query
-            .query_map(params![seat, integer(after)?, limit], |r| {
-                r.get::<_, String>(0)
-            })
-            .map_err(error)?;
-        let mut entries = vec![];
-        for row in rows {
-            let page: StreamPage = strict_read(&row.map_err(error)?)?;
-            entries.extend(page.entries);
-        }
-        let next = entries
-            .last()
-            .map(|e| e.cursor.clone())
-            .unwrap_or_else(|| Counter::new(after));
-        Ok(StreamPage {
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            has_more: next.get() < u64::try_from(latest).map_err(error)?,
-            entries,
-            next,
-        })
+    /// This seat's committed cursor and latest publication of each kind.
+    pub fn latest_entries(&self, seat: u8) -> Result<(u64, Vec<StreamEntry>), String> {
+        let tx = self.connection.unchecked_transaction().map_err(error)?;
+        let result = latest_entries(&tx, seat)?;
+        tx.commit().map_err(error)?;
+        Ok(result)
     }
-    /// Indexed seeks in a single SQLite read snapshot; cost does not grow with
-    /// the number of pages a reconnecting browser missed. Returns public data only.
+    /// At most three rows in one SQLite read snapshot. Returns public data only.
     pub fn resume_publications(&self, seat: u8) -> Result<CommittedPublications, String> {
         let tx = self.connection.unchecked_transaction().map_err(error)?;
         let result = resume_publications(&tx, seat)?;

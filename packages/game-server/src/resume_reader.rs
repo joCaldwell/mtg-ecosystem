@@ -494,7 +494,7 @@ pub(crate) mod tests {
                 has_more: false,
             };
             sql.execute(
-                "INSERT INTO outbox VALUES(?1,?2,?3)",
+                "INSERT INTO latest VALUES(?1,'lifecycle',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
                 rusqlite::params![
                     seat,
                     i64::try_from(cursor).unwrap(),
@@ -545,7 +545,7 @@ pub(crate) mod tests {
                 }],
             };
             tx.execute(
-                "INSERT INTO outbox VALUES(?1,?2,?3)",
+                "INSERT INTO latest VALUES(?1,'outcome',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
                 rusqlite::params![
                     seat,
                     cursor + 1,
@@ -584,7 +584,7 @@ pub(crate) mod tests {
                 }],
             };
             tx.execute(
-                "INSERT INTO outbox VALUES(?1,?2,?3)",
+                "INSERT INTO latest VALUES(?1,'view_replaced',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
                 rusqlite::params![
                     seat,
                     cursor + 1,
@@ -638,7 +638,13 @@ pub(crate) mod tests {
             f.settle();
             let reader = f.reader();
             let sql = f.sql();
-            let (cursor, body): (i64, String) = sql.query_row("SELECT cursor,body FROM outbox WHERE seat=0 AND json_extract(body,'$.entries[0].publication.kind')='view_replaced' ORDER BY cursor DESC LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+            let (cursor, body): (i64, String) = sql
+                .query_row(
+                    "SELECT cursor,body FROM latest WHERE seat=0 AND kind='view_replaced'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
             let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
             match mutation {
                 0 => body["entries"][0]["publication"]["observation"]["view"]["viewer"] = 1.into(),
@@ -646,7 +652,7 @@ pub(crate) mod tests {
                 _ => body["oversized"] = "x".repeat(store::MAX_VIEW_BYTES).into(),
             }
             sql.execute(
-                "UPDATE outbox SET body=?1 WHERE seat=0 AND cursor=?2",
+                "UPDATE latest SET body=?1 WHERE seat=0 AND cursor=?2",
                 rusqlite::params![body.to_string(), cursor],
             )
             .unwrap();
