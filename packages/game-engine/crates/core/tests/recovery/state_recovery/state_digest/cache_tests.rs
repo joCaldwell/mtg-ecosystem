@@ -6,8 +6,8 @@ fn fixture() -> Game {
 fn base_view() -> PermittedView {
     let game = fixture();
     let mut view = game.state.knowledge.visibility[0]
-        .history
-        .last()
+        .last_view
+        .as_ref()
         .unwrap()
         .to_public();
     let object = view
@@ -210,23 +210,22 @@ fn memoized_complete_views_preserve_every_field_through_fork_mutation_and_old_re
         "new View fields need an explicit mutation case"
     );
     let mut game = fixture();
-    game.state.knowledge.visibility[0]
-        .history
-        .push_public(rich.clone());
-    let index = game.state.knowledge.visibility[0].history.len() - 1;
+    game.state.knowledge.visibility[0].last_view = Some(rich.clone().into());
     let original_sha = game.state_digest().unwrap();
-    let original_bytes = game.state.knowledge.visibility[0]
-        .history
-        .canonical_entry_bytes(index)
+    let mut original_bytes = vec![];
+    game.state.knowledge.visibility[0]
+        .last_view
+        .as_ref()
         .unwrap()
-        .to_vec();
+        .write_canonical(&mut original_bytes)
+        .unwrap();
     for (field, replacement) in alternatives {
         let mut altered = value.clone();
         altered[field] = replacement;
         let changed: PermittedView = serde_json::from_value(altered).unwrap();
         assert_ne!(rich, changed, "mutation {field} is ineffective");
         let mut branch = game.fork();
-        branch.state.knowledge.visibility[0].history[index] = changed.clone().into();
+        branch.state.knowledge.visibility[0].last_view = Some(changed.clone().into());
         check_views(&[rich.clone(), changed]); // Frozen former typed-object encoder.
         let expected = canonical(&branch.state).unwrap();
         let mut actual = vec![];
@@ -243,15 +242,16 @@ fn memoized_complete_views_preserve_every_field_through_fork_mutation_and_old_re
             "field {field}"
         );
         assert_eq!(game.state_digest().unwrap(), original_sha);
-        assert_eq!(
-            game.state.knowledge.visibility[0]
-                .history
-                .canonical_entry_bytes(index)
-                .unwrap(),
-            original_bytes
-        );
+        let mut parent_bytes = vec![];
+        game.state.knowledge.visibility[0]
+            .last_view
+            .as_ref()
+            .unwrap()
+            .write_canonical(&mut parent_bytes)
+            .unwrap();
+        assert_eq!(parent_bytes, original_bytes);
         // Rewarm then mutate the already-unique entry again.
-        branch.state.knowledge.visibility[0].history[index] = rich.clone().into();
+        branch.state.knowledge.visibility[0].last_view = Some(rich.clone().into());
         assert_eq!(branch.state_digest().unwrap(), original_sha);
     }
 }

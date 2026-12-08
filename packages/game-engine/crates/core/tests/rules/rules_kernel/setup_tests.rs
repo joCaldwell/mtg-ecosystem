@@ -90,7 +90,7 @@ fn setup_is_budget_partition_invariant_and_automatic_queries_reveal_nothing() {
             .knowledge
             .visibility
             .iter()
-            .all(|k| k.history.is_empty())
+            .all(|k| k.history_len == 0 && k.last_view.is_none() && k.history_digest.is_empty())
     );
     let req = Driver::request(&mut a, u64::MAX);
     let mut steps = 0;
@@ -106,13 +106,9 @@ fn setup_is_budget_partition_invariant_and_automatic_queries_reveal_nothing() {
                     b.observe(PlayerId(0), Budget::new(1)),
                     QueryResult::Rejected(QueryRejection::UnavailableDuringSetup)
                 ));
-                assert!(
-                    b.state
-                        .knowledge
-                        .visibility
-                        .iter()
-                        .all(|k| k.history.is_empty())
-                );
+                assert!(b.state.knowledge.visibility.iter().all(|k| {
+                    k.history_len == 0 && k.last_view.is_none() && k.history_digest.is_empty()
+                }));
             }
             x => panic!("{x:?}"),
         }

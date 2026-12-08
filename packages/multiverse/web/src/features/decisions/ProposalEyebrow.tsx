@@ -1,5 +1,6 @@
 import type { Proposal } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
+import { Byline } from "../../ui/index.ts";
 import styles from "./ProposalEyebrow.module.css";
 
 /**
@@ -25,12 +26,12 @@ export function ProposalEyebrow({
   deck?: string;
   className?: string;
 }) {
-  const agent = proposal.author_via !== "ui" ? styles.agent : undefined;
+  const agent = proposal.author_via !== "ui";
   return (
     <div className={className ? `${styles.eyebrow} ${className}` : styles.eyebrow}>
       <span className={styles.parts}>
-        <span className={agent}>{label ?? `Proposal #${proposal.id}`}</span>
-        <span className={agent}>{proposal.author_display ?? proposal.author}</span>
+        <span>{label ?? `Proposal #${proposal.id}`}</span>
+        <Byline agent={agent}>{proposal.author_display ?? proposal.author}</Byline>
         <span>{ago(proposal.created_at)}</span>
         {deck ? <span>{deck}</span> : null}
       </span>

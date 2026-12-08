@@ -3417,6 +3417,12 @@ impl<'a> Walker<'a> {
                 }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
+        } else if printed_ref == Some("affected-object")
+            && self.member_of("/effect/scope/spells", path)
+        {
+            // CR 601.2f: "for each target" of a cost rule counts the
+            // targets of each spell the rule adjusts.
+            self.refer(path.to_owned(), bound_var("/effect/scope/spells"));
         } else if let Some(printed) = printed_ref {
             return Err(Decline(format!("ref:{printed}")));
         } else if let Some(printed) = tree.word(index, "player") {

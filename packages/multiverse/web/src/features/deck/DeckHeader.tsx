@@ -9,7 +9,7 @@ import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCa
 import { bracketLabel } from "../../domain/power.ts";
 import { formatPrice } from "../../domain/price.ts";
 import { ColorIdentity, ManaCost, CardRef, DeckArt } from "../../mtg/index.ts";
-import { Button, ConfirmDialog, Explainer, Icon, Menu, Row, Text, TextField, type MenuItem } from "../../ui/index.ts";
+import { Button, ButtonLink, ConfirmDialog, Explainer, Icon, IconButton, Menu, Row, Text, TextField, Toolbar, ToolbarSeparator, type MenuItem } from "../../ui/index.ts";
 import { DeckStat } from "./DeckStat.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUi } from "./DeckUi.tsx";
@@ -72,12 +72,12 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
   ];
 
   const moreItems: MenuItem[] = [
-    { id: "fork", label: "Fork", onSelect: () => ui.openDialog("fork") },
-    { id: "compare", label: "Compare", onSelect: () => ui.openDialog("compare") },
-    ...(!readOnly ? [{ id: "import", label: "Import", onSelect: () => ui.openDialog("import") }] : []),
-    { id: "export", label: "Export", onSelect: () => ui.openDialog("export") },
-    { id: "slots", label: "Edit slots and tags", disabled: readOnly, onSelect: () => ui.openDialog("slots") },
-    { id: "delete", label: "Delete deck", disabled: readOnly, tone: "cut", onSelect: () => ui.openDialog("delete") },
+    { id: "fork", label: "Fork", icon: "fork", onSelect: () => ui.openDialog("fork") },
+    { id: "compare", label: "Compare", icon: "compare", onSelect: () => ui.openDialog("compare") },
+    ...(!readOnly ? [{ id: "import", label: "Import", icon: "import" as const, onSelect: () => ui.openDialog("import") }] : []),
+    { id: "export", label: "Export", icon: "export", onSelect: () => ui.openDialog("export") },
+    { id: "slots", label: "Edit slots and tags", icon: "tag", disabled: readOnly, onSelect: () => ui.openDialog("slots") },
+    { id: "delete", label: "Delete deck", icon: "trash", separated: true, disabled: readOnly, tone: "cut", onSelect: () => ui.openDialog("delete") },
   ];
 
   const content = (
@@ -91,7 +91,6 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
         ) : (
           <form className={styles.rename} onSubmit={saveName}>
             <TextField
-              fieldSize="lg"
               aria-label="Deck name"
               value={draft}
               autoFocus
@@ -128,7 +127,8 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
                 <ManaCost cost={c.mana_cost} />
               </span>
             ))}
-            <ColorIdentity colors={deck.color_identity} />
+            {/* Set apart from the cost beside it, which uses the same symbols. */}
+            <span className={styles.identity}><span className={styles.identityLabel} aria-hidden="true">Identity</span><ColorIdentity colors={deck.color_identity} /></span>
           </>
         ) : (
           <Text tone="warn">No commander yet</Text>
@@ -146,7 +146,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
       </Row>
       <Row className={styles.metadata} gap={5} wrap>
         {computed.cost.as_of && (
-          <Text mono tone="soft">
+          <Text tone="soft">
             est. {formatPrice(computed.cost.cents, computed.cost.currency)} · {computed.cost.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · {computed.cost.as_of.slice(0, 10)}
           </Text>
         )}
@@ -173,21 +173,19 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
           {/* The count is in the figure; the words say how bad. */}
           {hasError ? (checks.length === 1 ? "problem" : "problems") : checks.length ? "off target" : "Checks clear"}
         </DeckStat>}
-        {/* Peers, so one secondary style, set apart from the status chips. */}
-        <div className={styles.actions}>
-          {readOnly && <Button onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
-          {/* A link, so it opens in a new tab too; drawn as Button's default. */}
-          <a className={styles.action} href={href({ page: "play", deckId: deck.id })}>Play with this deck</a>
-          <a className={styles.action} href={href({ page: "playtest", deckId: deck.id })}>Playtest</a>
-          {/* One word wide in every state, so publishing never wraps the
-              header; the icon shows the state and the name says it. */}
-          <Button onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
-            aria-label={deck.visibility === "private" ? "Share" : `Share · ${deck.visibility === "public" ? "Public" : "Unlisted"}`}>
-            {deck.visibility !== "private" && <Icon name={deck.visibility === "public" ? "globe" : "link"} />}
-            Share
-          </Button>
-          <Menu label="More" align="end" items={moreItems} />
-        </div>
+        {/* One glass bar over the art; links, so Play and Playtest open in a new tab too. */}
+        <Toolbar label="Deck actions" className={styles.actions}>
+          <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
+          <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
+          {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
+          <ToolbarSeparator />
+          {/* The icon shows the sharing state and the name says it. */}
+          <IconButton onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
+            label={deck.visibility === "private" ? "Share" : `Share · ${deck.visibility === "public" ? "Public" : "Unlisted"}`}>
+            <Icon name={deck.visibility === "private" ? "share" : deck.visibility === "public" ? "globe" : "link"} />
+          </IconButton>
+          <Menu icon="more" label="More" align="end" items={moreItems} />
+        </Toolbar>
       </div>
       {confirmArchive && (
         <ConfirmDialog

@@ -498,7 +498,9 @@ pub fn matches_target_domain(
     }
 }
 
-/// CR 202.3e, 601.2c: use the announced spell's types and stack mana value.
+/// CR 202.3e, 601.2c, 608.2b: the spell's characteristics and stack mana
+/// value as it is on the stack, in any alternative, and whether the
+/// chooser controls it (CR 109.5).
 pub fn spell_matches_predicate(
     spell: &Characteristics,
     mana_value: &Quantity,
@@ -509,6 +511,9 @@ pub fn spell_matches_predicate(
     predicate.0.iter().all(|atom| match atom {
         Atom::ManaValue { cmp, value } => compare(Some(mana_value), *cmp, value),
         Atom::ControlledBy { player } => player.is_you() && controller == chooser,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(|alternative| {
+            spell_matches_predicate(spell, mana_value, controller, chooser, alternative)
+        }),
         _ => atom.matches_characteristics(spell).unwrap_or(false),
     })
 }

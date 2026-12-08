@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "./Button.tsx";
+import type { ArtRef } from "./Dialog.tsx";
 import styles from "./Toast.module.css";
 
 export interface ToastAction {
@@ -25,6 +26,8 @@ export interface ToastOptions {
   secondaryAction?: ToastAction;
   /** Milliseconds before it goes away. Default 6000. */
   duration?: number;
+  /** The credited art of the one deck or card the toast is about. */
+  art?: ArtRef;
 }
 
 interface ToastApi {
@@ -74,6 +77,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [id, duration, hovered, focused]);
 
   const actions = [current?.opts.action, current?.opts.secondaryAction].filter((a): a is ToastAction => !!a);
+  const art = current?.opts.art;
   return (
     <ToastContext.Provider value={api}>
       {children}
@@ -84,12 +88,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         >
           {current ? (
             <div key={current.id} className={styles.toast}>
-              <span className={styles.message}>{current.message}</span>
+              {/* JSON quoting keeps the URL one CSS string. */}
+              <span className={styles.mark} aria-hidden="true"
+                style={art && { backgroundImage: `url(${JSON.stringify(art.image_art_crop)})` }} />
+              {/* The credit is text, so a finger and a screen reader get it too. */}
+              <span className={styles.message}>{current.message}{art && <small className={styles.credit}>Art by {art.artist}</small>}</span>
               {actions.length > 0 ? (
                 <span className={styles.actions}>
                   {actions.map((action) => (
                     <Button
                       key={action.label}
+                      variant="ghost"
                       size="sm"
                       kbd={action.kbd}
                       onClick={() => {

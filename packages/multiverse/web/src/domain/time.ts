@@ -57,3 +57,9 @@ export function dayLabel(iso: string, now: number = Date.now()): string {
   if (days === 1) return "Yesterday";
   return shortDate(t, now);
 }
+
+/** A calendar day ("2026-10-10") as "10 Oct 2026", read as written, not shifted by the zone. */
+export function calendarDate(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day);
+  return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : day;
+}

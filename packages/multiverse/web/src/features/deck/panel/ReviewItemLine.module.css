@@ -13,7 +13,8 @@
 .sign {
   width: var(--s-5);
   flex: none;
-  font: 700 var(--text-md) var(--font-mono);
+  font-weight: 700;
+  font-size: var(--text-md);
 }
 
 /* The card name button takes the add or cut colour from the line. */

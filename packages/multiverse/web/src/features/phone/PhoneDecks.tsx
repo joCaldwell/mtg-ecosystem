@@ -51,7 +51,7 @@ export function PhoneDecks() {
         onSearch={setSearch} onCategory={setCategory} />
       {shown.length ? <ul className={styles.list}>
         {shown.map(({ deck, fork }) => <PhoneDeckRow key={deck.id} deck={deck} fork={fork} />)}
-      </ul> : <EmptyState title="No decks match">Try another name or lifecycle.</EmptyState>}
+      </ul> : <EmptyState icon="search" title="No decks match" />}
     </div>
   );
 }

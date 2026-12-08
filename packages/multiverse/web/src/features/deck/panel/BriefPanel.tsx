@@ -123,6 +123,7 @@ export function BriefPanel() {
         <ConfirmDialog
           title={`Remove the engine “${removing.name}”?`}
           confirmLabel={removal.busy ? "Removing…" : "Remove the engine"}
+          cancelLabel="Keep the engine"
           tone="danger"
           busy={removal.busy}
           onClose={() => setRemoving(null)}

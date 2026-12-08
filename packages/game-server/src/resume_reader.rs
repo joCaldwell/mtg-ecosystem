@@ -220,6 +220,14 @@ impl CommittedReader {
         seat: u8,
         after_pins: impl FnOnce(),
     ) -> Result<store::CommittedPublications, String> {
+        self.pinned(after_pins, |tx| store::resume_publications(tx, seat))
+    }
+    /// One pinned read snapshot: Ready pins are checked before and files after.
+    fn pinned<T>(
+        &self,
+        after_pins: impl FnOnce(),
+        read: impl FnOnce(&rusqlite::Transaction) -> Result<T, String>,
+    ) -> Result<T, String> {
         self.source.validate_files()?;
         let tx = self
             .connection
@@ -234,7 +242,7 @@ impl CommittedReader {
             return Err("reader Ready pins changed".into());
         }
         after_pins();
-        let result = store::resume_publications(&tx, seat)?;
+        let result = read(&tx)?;
         tx.commit().map_err(|_| "reader transaction failed")?;
         self.source.validate_files()?;
         Ok(result)
@@ -279,6 +287,21 @@ impl ResumeReader {
             return Err("reader revoked".into());
         }
         self.live.check()
+    }
+    /// Whether the committed head paused on `seat`'s exhausted clock.
+    pub(crate) fn clock_expired(&self, seat: u8) -> Result<bool, String> {
+        self.check()?;
+        let record = {
+            let reader = self.reader.lock().map_err(|_| "reader poisoned")?;
+            self.check()?;
+            reader.pinned(|| {}, |tx| store::head_record(tx))?
+        };
+        let expired = match record {
+            Some(record) => crate::worker::clock_expired(&record, usize::from(seat))?,
+            None => false,
+        };
+        self.check()?;
+        Ok(expired)
     }
     pub(crate) fn read(&self, seat: u8) -> Result<SeatResume, String> {
         self.check()?;
@@ -494,7 +517,7 @@ pub(crate) mod tests {
                 has_more: false,
             };
             sql.execute(
-                "INSERT INTO outbox VALUES(?1,?2,?3)",
+                "INSERT INTO latest VALUES(?1,'lifecycle',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
                 rusqlite::params![
                     seat,
                     i64::try_from(cursor).unwrap(),
@@ -545,7 +568,7 @@ pub(crate) mod tests {
                 }],
             };
             tx.execute(
-                "INSERT INTO outbox VALUES(?1,?2,?3)",
+                "INSERT INTO latest VALUES(?1,'outcome',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
                 rusqlite::params![
                     seat,
                     cursor + 1,
@@ -584,7 +607,7 @@ pub(crate) mod tests {
                 }],
             };
             tx.execute(
-                "INSERT INTO outbox VALUES(?1,?2,?3)",
+                "INSERT INTO latest VALUES(?1,'view_replaced',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
                 rusqlite::params![
                     seat,
                     cursor + 1,
@@ -638,7 +661,13 @@ pub(crate) mod tests {
             f.settle();
             let reader = f.reader();
             let sql = f.sql();
-            let (cursor, body): (i64, String) = sql.query_row("SELECT cursor,body FROM outbox WHERE seat=0 AND json_extract(body,'$.entries[0].publication.kind')='view_replaced' ORDER BY cursor DESC LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+            let (cursor, body): (i64, String) = sql
+                .query_row(
+                    "SELECT cursor,body FROM latest WHERE seat=0 AND kind='view_replaced'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
             let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
             match mutation {
                 0 => body["entries"][0]["publication"]["observation"]["view"]["viewer"] = 1.into(),
@@ -646,7 +675,7 @@ pub(crate) mod tests {
                 _ => body["oversized"] = "x".repeat(store::MAX_VIEW_BYTES).into(),
             }
             sql.execute(
-                "UPDATE outbox SET body=?1 WHERE seat=0 AND cursor=?2",
+                "UPDATE latest SET body=?1 WHERE seat=0 AND cursor=?2",
                 rusqlite::params![body.to_string(), cursor],
             )
             .unwrap();

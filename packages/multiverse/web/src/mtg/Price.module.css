@@ -1,8 +1,7 @@
 .price {
   flex: none;
   color: var(--price-color, var(--text-soft));
-  font: var(--text-sm) var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 

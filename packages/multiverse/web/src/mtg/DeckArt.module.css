@@ -33,7 +33,8 @@
   display: grid;
   aspect-ratio: var(--art-aspect);
   padding-top: 0;
-  border: 1px solid var(--line-strong);
+  border: 1px solid transparent;
+  box-shadow: var(--edge), var(--edge-highlight);
   border-radius: var(--r-lg);
   overflow: hidden;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 18%, transparent), transparent), var(--surface);
@@ -47,7 +48,7 @@
   padding-bottom: var(--s-8);
   background: var(--art-caption-gradient);
 }
-.strip:is(:hover, :focus-within) { border-color: var(--art-gallery-line); }
+.strip:is(:hover, :focus-within) { box-shadow: 0 0 0 1px var(--art-gallery-line), var(--edge-highlight); }
 .strip .visual { height: 100%; z-index: auto; }
 .strip .visual::after { content: none; }
 .strip .crop { overflow: hidden; }
@@ -104,17 +105,11 @@
   top: var(--s-3);
   right: var(--s-4);
   transform: none;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: color-mix(in srgb, var(--text-soft) calc(var(--art-gallery-credit-opacity) * 100%), transparent);
-  font-size: var(--text-xs);
 }
 .editor .identity, .banner .identity { opacity: var(--identity-opacity); }
 
-.showcase { --band: var(--art-showcase-space); border-bottom: 1px solid var(--line); }
-.showcase .visual, .backdrop .visual { height: calc(var(--band) + var(--s-8)); }
-.showcase .visual::after, .backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
+.backdrop .visual { height: calc(var(--band) + var(--s-8)); }
+.backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
 
 /* Sign-in and first run: the land unblurred in a band, the form on the surface below. */
 .backdrop { --band: var(--art-backdrop-space); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -127,16 +122,22 @@
 @media (max-width: 1099px) {
   .editor { min-height: var(--art-editor-tablet-h); }
 }
+/* A phone has no room beside the art: it takes a band of its own above the
+   text, so the title never sits on the commander's face. */
 @media (max-width: 719px) {
-  .banner { min-height: var(--art-editor-phone-h); }
-  .showcase { --band: var(--art-showcase-phone-space); }
+  .editor, .banner { --band: var(--art-editor-phone-band); min-height: 0; }
+  .editor[data-art], .banner[data-art] { padding-top: var(--band); }
+  .editor .visual, .banner .visual { inset: 0 0 auto; width: 100%; height: calc(var(--band) + var(--s-8)); mask-image: linear-gradient(to bottom, black calc(var(--band) - var(--s-5)), transparent); }
+  .editor .visual::after, .banner .visual::after { background: none; }
+  .editor .credit, .banner .credit { top: calc(var(--band) - var(--s-2)); right: var(--s-3); transform: translateY(-100%); }
   .backdrop { --band: var(--art-backdrop-phone-space); }
 }
 
 .feature {
   display: grid;
   min-block-size: var(--art-feature-height, 16rem);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
+  box-shadow: var(--edge), var(--edge-highlight);
   border-radius: var(--r-lg);
   overflow: clip;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 14%, transparent), transparent), var(--surface);
@@ -148,7 +149,7 @@
   align-self: end;
   min-inline-size: 0;
   /* The scrim follows the caption, including wrapped or scaled text. */
-  background: var(--art-control-hover);
+  background: var(--art-caption-scrim);
 }
 .featureCaption::before {
   content: "";
@@ -156,7 +157,7 @@
   inset-inline: 0;
   inset-block-end: 100%;
   block-size: var(--art-caption-fade);
-  background: linear-gradient(transparent, var(--art-control-hover));
+  background: linear-gradient(transparent, var(--art-caption-scrim));
   pointer-events: none;
 }
 .feature .crop img { object-position: var(--art-feature-position, center 36%); }

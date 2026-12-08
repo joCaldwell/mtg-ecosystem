@@ -42,13 +42,10 @@ export function PublicDeckPage({ slug }: { slug: string }) {
   return (
     <PublicShell>
       {!loaded ? <Loading /> : "missing" in loaded ? (
-        <EmptyState heading="h1" title="There is no shared deck here">
-          It may be private, or it may have been deleted. Ask whoever sent the link to share it again.
-        </EmptyState>
+        <EmptyState heading="h1" icon="link" title="This deck is private or no longer shared" />
       ) : "error" in loaded ? (
-        <EmptyState heading="h1" title="This deck could not be loaded">
-          {loaded.error} <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
-        </EmptyState>
+        <EmptyState heading="h1" icon="warning" title="This deck could not be loaded"
+          action={<Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>} />
       ) : <SharedDeck shared={loaded.deck} />}
     </PublicShell>
   );

@@ -6,6 +6,7 @@ import { cx } from "./internal.ts";
 import { Popover } from "./Popover.tsx";
 import { TextField } from "./TextField.tsx";
 import listbox from "./Listbox.module.css";
+import checkbox from "./Checkbox.module.css";
 import styles from "./MultiSelect.module.css";
 
 export interface MultiSelectProps {
@@ -135,7 +136,7 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
           <div className={listbox.options} id={`${id}-choices`} role="group" aria-label={`${label} choices`}>
             {visible.map((option) => (
               <label key={option.value} className={listbox.option}>
-                <input type="checkbox" checked={value.includes(option.value)} disabled={busy} onChange={() => void toggle(option.value)} />
+                <input type="checkbox" className={checkbox.input} checked={value.includes(option.value)} disabled={busy} onChange={() => void toggle(option.value)} />
                 {option.label}
               </label>
             ))}

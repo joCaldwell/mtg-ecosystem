@@ -24,7 +24,7 @@ export function DeckCard({ name, href, art, identity, category, count, commander
         <div className={styles.cardStats}>
           <ColorIdentity colors={identity} />
           <Chip className={styles.lifecycle} data-lifecycle={category}>{DECK_CATEGORY_LABELS[category]}</Chip>
-          <Text mono tone={count === 100 ? "soft" : "warn"}>{count}/100</Text>
+          <Text tone={count === 100 ? "soft" : "warn"}>{count}/100</Text>
           {children}
         </div>
       </div>

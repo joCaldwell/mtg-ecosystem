@@ -2,6 +2,7 @@ import { useId, useState, type FormEvent } from "react";
 import { api } from "../../../api/client.ts";
 import { navigate } from "../../../app/routes.ts";
 import { Button, Dialog, ErrorNote, Field, Stack, Text, TextField } from "../../../ui/index.ts";
+import { creditedArt } from "../../../domain/art.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
 
@@ -9,7 +10,8 @@ import { useAttempt } from "./useAttempt.ts";
 // deck's store: the route changes and the fork's own page loads it.
 export function ForkDialog({ onClose }: { onClose: () => void }) {
   const { deckId } = useDeck();
-  const { deck } = useDeckState();
+  const state = useDeckState();
+  const { deck } = state;
   const [name, setName] = useState(`${deck.name} (fork)`);
   const { error, busy, attempt } = useAttempt();
   const formId = useId();
@@ -26,6 +28,7 @@ export function ForkDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="Fork this deck"
+      art={creditedArt(state.cards.filter((c) => c.role === "commander" && !c.maybe))[0]}
       onClose={() => { if (!busy) onClose(); }}
       footer={
         <>

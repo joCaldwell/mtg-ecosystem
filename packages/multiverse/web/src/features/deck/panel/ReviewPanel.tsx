@@ -36,7 +36,7 @@ export function ReviewPanel({ view, review }: { view: DeckViewModel; review: Rev
     }
   }, [focused]);
 
-  if (view.units.length === 0) return <EmptyState title="No pending proposals" />;
+  if (view.units.length === 0) return <EmptyState icon="check" title="No pending proposals" />;
   if (state.deck.category === "archived") return <Text tone="muted">Pending proposals are kept. To accept or reject them, switch this deck to Paper or Theorycrafted.</Text>;
   const queue = proposalQueue(view.units);
 
@@ -105,7 +105,7 @@ export function ReviewPanel({ view, review }: { view: DeckViewModel; review: Rev
       {ui.reviewing && <div className={styles.tail} aria-hidden="true" />}
       {!ui.reviewing && (
         <div className={styles.start}>
-          <Button variant="agent" onClick={ui.startReview} kbd="↵">
+          <Button tone="agent" onClick={ui.startReview} kbd="↵">
             Review in the list
           </Button>
           <Explainer title="Proposals" label="How proposals work">

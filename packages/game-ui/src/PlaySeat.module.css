@@ -41,7 +41,7 @@
 .acting {
   margin-inline-start: .375rem;
   color: var(--game-seat);
-  font: 650 .625rem/1 var(--game-sans);
+  font: 650 .625rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   letter-spacing: .06em;
   text-transform: uppercase;
   vertical-align: 1px;
@@ -116,8 +116,7 @@
   border: 0;
   background: transparent;
   color: var(--game-text);
-  font: 700 1.0625rem/1 var(--game-sans);
-  font-variant-numeric: tabular-nums;
+  font: 700 1.0625rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   letter-spacing: -.02em;
   text-align: center;
 }
@@ -144,7 +143,7 @@ button.lifeValue:disabled { opacity: 1; cursor: default; }
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--game-muted);
-  font: 500 .8125rem/1.125rem var(--game-sans);
+  font: 500 .8125rem/1.125rem var(--game-sans); font-variant-numeric: tabular-nums;
 }
 .seat[data-self] .name { color: var(--game-soft); }
 .seat[data-shown] .name { color: var(--game-text); font-weight: 600; }
@@ -186,8 +185,7 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
   background: rgb(255 255 255 / .055);
   box-shadow: none;
   color: var(--game-soft);
-  font: 650 .71875rem/1 var(--game-sans);
-  font-variant-numeric: tabular-nums;
+  font: 650 .71875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .seat .counter > span { padding-block: 0; padding-inline: .375rem .4375rem; }
@@ -224,8 +222,7 @@ button.designation:disabled { cursor: default; }
   border-radius: 999px;
   background: rgb(74 222 128 / .12);
   color: var(--game-text);
-  font: 700 .6875rem/1 var(--game-sans);
-  font-variant-numeric: tabular-nums;
+  font: 700 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 /* The tag keeps its word; the seat's name gives way first. */

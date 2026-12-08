@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { href, navigate, useScrollRestore } from "../../app/routes.ts";
 import { useMediaQuery, PANEL_QUERY } from "../../app/breakpoints.ts";
 import { useInbox } from "../../app/Inbox.tsx";
-import { Button, EmptyState, Loading, Page, PageHeader, SplitPane, useHotkeys } from "../../ui/index.ts";
+import { Button, ButtonLink, EmptyState, Loading, Page, PageHeader, SplitPane, useHotkeys } from "../../ui/index.ts";
 import { DocumentEditCard } from "../decisions/index.ts";
 import { inboxEntries } from "./entries.ts";
 import { InboxEntry } from "./InboxEntry.tsx";
@@ -83,14 +83,13 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
     <div className={styles.page} data-detail={detailOpen || undefined}>
       <Page scroll={entries.length === 0} header={header}>
         {history && <div className={styles.history}><ProposalHistory unreviewed={inbox.unreviewed} /></div>}
-        {entries.length === 0 ? <EmptyState heading="h2" title={detailOpen ? "This item is no longer waiting" : "Nothing is waiting on you"}>
-          {detailOpen ? <a href={href({ page: "inbox" })}>Back to inbox</a>
-            : loaded && !hasAgentActivity ? <>Agents send proposals here. <a className={styles.link} href={href({ page: "settings" })}>Connect an agent</a></>
-            : "No proposals or edits need a decision."}
-        </EmptyState> :
+        {entries.length === 0 ? <EmptyState heading="h2" icon="inbox" title={detailOpen ? "This item is no longer waiting" : "Nothing is waiting on you"}
+          action={detailOpen ? <ButtonLink href={href({ page: "inbox" })}>Back to inbox</ButtonLink>
+            : loaded && !hasAgentActivity ? <ButtonLink href={href({ page: "settings" })}>Connect an agent</ButtonLink>
+            : undefined} /> :
         <SplitPane
           className={styles.panes}
-          list={entries.length === 0 && tablet ? <EmptyState title="Nothing is waiting on you">There are no proposed changes to review.</EmptyState> : entries.map((entry) => (
+          list={entries.length === 0 && tablet ? <EmptyState icon="inbox" title="Nothing is waiting on you" /> : entries.map((entry) => (
             <InboxEntry
               key={entry.key}
               entry={entry}
@@ -106,9 +105,7 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
               <DocumentEditCard key={selected.key} edit={selected.edit} showDeck onRuled={(result) => apply(result.inbox)} />
             ) : (
               <div className={styles.empty}>
-                <EmptyState title={detailOpen ? "This item is no longer waiting" : "Nothing is waiting on you"}>
-                  {voice("There are no proposed changes to review. Keep building your decks; your decisions stay in each deck’s History.", "Your decisions and reasons are queued. An agent reads them the next time it starts a session, whether or not it was running when you decided.")}
-                </EmptyState>
+                <EmptyState icon="inbox" title={detailOpen ? "This item is no longer waiting" : voice("Nothing is waiting on you", "Your decisions are queued for your agent's next session")} />
               </div>
             )
           }

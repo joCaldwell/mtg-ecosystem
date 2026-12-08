@@ -39,7 +39,7 @@ export function ConfirmStrip({
       <Button ref={cancel} size="sm" aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel(); }}>
         Cancel
       </Button>
-      <Button size="sm" variant={tone === "accept" ? "accept" : "reject"} aria-disabled={busy || undefined} onClick={() => { if (!busy) onConfirm(); }}>
+      <Button size="sm" variant="primary" tone={tone === "accept" ? "add" : "cut"} aria-disabled={busy || undefined} onClick={() => { if (!busy) onConfirm(); }}>
         {confirmLabel}
       </Button>
     </div>

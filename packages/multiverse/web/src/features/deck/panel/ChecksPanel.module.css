@@ -16,7 +16,6 @@
 .glyph {
   width: var(--s-5);
   flex: none;
-  font-family: var(--font-mono);
   text-align: center;
 }
 
@@ -46,8 +45,6 @@
 }
 
 .num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .none {

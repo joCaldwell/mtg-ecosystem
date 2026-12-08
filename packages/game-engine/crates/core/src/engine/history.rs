@@ -10,8 +10,8 @@ use std::{
 pub const CHUNK: usize = 32;
 
 // The memo is derived from an immutable entry, never part of history's wire
-// format/equality. Complete-entry memo helpers remain only for generic tests;
-// production retained views use row/metadata segments in StoredHistory.
+// format/equality. Complete-entry memo helpers serve append-only audit arrays;
+// retained views use row/metadata segments in StoredPermittedView and PermittedHistory.
 // No cache is consulted by Serialize or ordinary iteration.
 pub struct HistoryEntry<T> {
     value: T,
@@ -102,6 +102,30 @@ impl<T> History<T> {
         } else {
             &self.tail[index % CHUNK]
         }
+    }
+    /// Stream canonical JSON array bytes using each immutable entry's cached
+    /// canonical representation.
+    pub fn write_canonical<W: std::io::Write>(&self, writer: &mut W) -> Result<(), String>
+    where
+        T: Serialize,
+    {
+        writer.write_all(b"[").map_err(|e| e.to_string())?;
+        for index in 0..self.len {
+            if index != 0 {
+                writer.write_all(b",").map_err(|e| e.to_string())?;
+            }
+            let entry = self.entry(index);
+            let bytes = entry
+                .canonical
+                .get_or_init(|| {
+                    mtg_contracts::canonical(&entry.value)
+                        .map(|text| text.into_bytes().into_boxed_slice())
+                })
+                .as_deref()
+                .map_err(Clone::clone)?;
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
+        }
+        writer.write_all(b"]").map_err(|e| e.to_string())
     }
     /// Memoize complete canonical bytes for an immutable typed entry. The
     /// private initializer must emit the generic canonical oracle's exact

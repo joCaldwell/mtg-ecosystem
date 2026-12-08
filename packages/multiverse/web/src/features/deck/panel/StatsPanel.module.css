@@ -2,7 +2,7 @@
 .totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: var(--s-4); margin: 0; }
 .totals > div { display: grid; gap: var(--s-2); align-content: start; }
 .totals dt { color: var(--text-soft); font-size: var(--text-md); }
-.totals dd { margin: 0; font: var(--text-xl) var(--font-mono); font-variant-numeric: tabular-nums; }
+.totals dd { margin: 0; font-size: var(--text-xl); }
 .maximum { color: var(--text-soft); font-size: var(--text-md); }
 .curve {
   display: grid;
@@ -32,7 +32,7 @@
 .count,
 .bucket {
   color: var(--text-soft);
-  font: var(--text-md) var(--font-mono);
+  font-size: var(--text-md);
 }
 
 .types {
@@ -49,7 +49,6 @@
 
 .typeCount {
   color: var(--text);
-  font-family: var(--font-mono);
   font-weight: 600;
 }
 .stats { display: grid; gap: var(--s-6); min-width: 0; }

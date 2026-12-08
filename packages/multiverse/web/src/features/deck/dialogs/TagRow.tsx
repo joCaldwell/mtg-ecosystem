@@ -59,7 +59,7 @@ export function TagRow({ tag, nameId, busy, onRename, onDelete, onRevert }: Prop
           onKeyDown={onKeyDown}
           aria-label={`Name of the tag ${tag.name}`}
         />
-        <IconButton ref={deleteButton} tone="danger" aria-disabled={busy || undefined} onClick={() => { if (!busy) setConfirming(true); }} label={`Delete ${tag.name}`}>
+        <IconButton ref={deleteButton} tone="cut" aria-disabled={busy || undefined} onClick={() => { if (!busy) setConfirming(true); }} label={`Delete ${tag.name}`}>
           <Icon name="trash" />
         </IconButton>
       </div>

@@ -139,7 +139,7 @@ export function SlotRow({ slot, nameId, busy, onSave, onValidation, onRevert, on
           />
         </td>
         <td className={styles.count}>
-          <Text mono>{slot.count}</Text>
+          <Text>{slot.count}</Text>
           <Text tone="muted" size="sm" className={styles.status}>
             primary · {slot.secondary_count} secondary
           </Text>
@@ -154,7 +154,7 @@ export function SlotRow({ slot, nameId, busy, onSave, onValidation, onRevert, on
           ) : null}
         </td>
         <td className={styles.actions}>
-          <IconButton ref={deleteButton} tone="danger" aria-disabled={busy || undefined} onClick={() => { if (!busy) setConfirming(true); }} label={`Delete ${slot.name}`}>
+          <IconButton ref={deleteButton} tone="cut" aria-disabled={busy || undefined} onClick={() => { if (!busy) setConfirming(true); }} label={`Delete ${slot.name}`}>
             <Icon name="trash" />
           </IconButton>
         </td>

@@ -1,4 +1,3 @@
-import { useVoice } from "../../app/Preferences.tsx";
 import { useEffect, useState } from "react";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
@@ -12,7 +11,6 @@ type BasisFilter = "any" | "stated" | "inferred";
 
 /** Every memory (contract §7, §7.5): browse by scope, basis and status, search, correct, retire. */
 export function MemoriesPage() {
-  const voice = useVoice();
   // Keyset paging (§11): each earlier page is remembered by the row it
   // started after, so writes between loads never shift rows.
   const [cursors, setCursors] = useState<{ before_id: number; before_revised_at: string }[]>([]);
@@ -116,11 +114,7 @@ export function MemoriesPage() {
             <Eyebrow as="h2">{shown.length === 1 ? "1 memory" : `${shown.length} memories`}</Eyebrow>
           </div>
           {shown.length === 0 ? (
-            <EmptyState title={filtered ? "No memories match these filters." : "No memories yet."}>
-              {filtered
-                ? "Widen the scope or basis, include retired ones, or clear the search."
-                : voice("Write a preference or a lesson above to keep it for next time.", "Agents write one when they learn something about how you build. You can write one above.")}
-            </EmptyState>
+            <EmptyState icon={filtered ? "search" : "memories"} title={filtered ? "No memories match these filters" : "No memories yet"} />
           ) : (
             <div className={styles.list}>
               {shown.map((m) => (

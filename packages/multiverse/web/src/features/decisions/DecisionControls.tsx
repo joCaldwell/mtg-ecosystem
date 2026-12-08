@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Field, TextField } from "../../ui/index.ts";
+import { Button, Icon, Field, TextField } from "../../ui/index.ts";
 import styles from "./DecisionControls.module.css";
 
 export interface DecisionControlsProps {
@@ -45,10 +45,10 @@ export function DecisionControls({
   }
   const buttons = (
     <div className={styles.controls}>
-      <Button variant="accept" size="md" kbd={showKeys ? "A" : undefined} disabled={busy} onClick={() => onAccept(reason?.value)}>
+      <Button tone="add" icon={<Icon name="check" />} kbd={showKeys ? "A" : undefined} disabled={busy} onClick={() => onAccept(reason?.value)}>
         {acceptLabel}
       </Button>
-      <Button variant="reject" size="md" kbd={showKeys ? "R" : undefined} disabled={busy} onClick={reason ? () => onReject(reason.value) : onStartReject}>
+      <Button tone="cut" icon={<Icon name="close" />} kbd={showKeys ? "R" : undefined} disabled={busy} onClick={reason ? () => onReject(reason.value) : onStartReject}>
         {rejectLabel}
       </Button>
     </div>
@@ -110,10 +110,10 @@ function ReasonField({
         }}
       /></Field>
       <div className={styles.controls}>
-      <Button variant="reject" size="md" kbd="↵" disabled={busy} onClick={() => onReject(reason)}>
+      <Button tone="cut" icon={<Icon name="close" />} kbd="↵" disabled={busy} onClick={() => onReject(reason)}>
         {label}
       </Button>
-      <Button variant="ghost" size="md" disabled={busy} onClick={onCancel}>
+      <Button variant="ghost" disabled={busy} onClick={onCancel}>
         Cancel
       </Button>
       </div>

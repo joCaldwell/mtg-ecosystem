@@ -1,14 +1,25 @@
 /* The closed trigger and the open list shared by Select and MultiSelect. */
 
+/* A trigger looks like a secondary button (ring edge, faint fill) so it sits
+   quietly beside them; the chevron marks it as a choice. */
 .trigger {
-  border-color: var(--control-line);
+  border-radius: var(--r-lg);
+  font-weight: normal;
   justify-content: space-between;
   text-align: left;
 }
 
 .trigger[aria-expanded="true"] {
-  border-color: var(--control-line);
-  background: linear-gradient(var(--hover), var(--hover)), var(--surface);
+  background: var(--button-bg-hover);
+  box-shadow: var(--edge-hover), var(--edge-highlight);
+}
+
+@media (forced-colors: none) {
+  .trigger:focus-visible {
+    outline: none;
+    border-color: var(--sel);
+    box-shadow: 0 0 0 3px var(--focus-halo);
+  }
 }
 
 .panel {
@@ -63,4 +74,11 @@
 .option:has(input:checked) { background: var(--sel-bg); color: var(--sel); }
 .option:has(input:focus-visible) { outline: 2px solid var(--sel); outline-offset: -2px; }
 .option:has(input:focus-visible) input:focus-visible { outline: none; }
-.option input[type="checkbox"] { accent-color: var(--sel); }
+
+/* The selected option's tick; unselected options keep the column empty so
+   labels line up (the same column as ui/Menu's). */
+.tick {
+  display: inline-flex;
+  flex: none;
+  width: 12px;
+}

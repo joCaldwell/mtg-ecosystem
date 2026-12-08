@@ -2,56 +2,7 @@ import { BrandMark } from "../../app/BrandMark.tsx";
 import { ArtExamples } from "./ArtExamples.tsx";
 import { OnboardingPatterns } from "./OnboardingPatterns.tsx";
 import { useId, useState, type ReactNode } from "react";
-import {
-  Badge,
-  Banner,
-  Box,
-  Button,
-  ButtonLink,
-  Checkbox,
-  Chip,
-  ClickableRow,
-  ConfirmDialog,
-  Dialog,
-  DiffView,
-  Dot,
-  EmptyState,
-  ErrorNote,
-  Explainer,
-  Eyebrow,
-  Field,
-  Icon,
-  IconButton,
-  Kbd,
-  KeyValue,
-  Loading,
-  Menu,
-  Meter,
-  MultiSelect,
-  Page,
-  PageHeader,
-  Pill,
-  Popover,
-  ResizeHandle,
-  Row,
-  Section,
-  Segmented,
-  Select,
-  Spacer,
-  SplitPane,
-  Stack,
-  Table,
-  Stepper,
-  Tabs,
-  Text,
-  TextArea,
-  TextField,
-  useHotkeys,
-  useLocalStorage,
-  useToast,
-  type Gap,
-  type IconName,
-} from "../../ui/index.ts";
+import { Badge, Banner, Box, Button, ButtonLink, Byline, Checkbox, Chip, ClickableRow, ConfirmDialog, Dialog, DiffView, Dot, EmptyState, ErrorNote, Explainer, Eyebrow, Field, type Gap, Icon, IconButton, type IconName, Kbd, KeyValue, Loading, Menu, Meter, MultiSelect, Page, PageHeader, Pill, Popover, ResizeHandle, Row, Section, Segmented, Select, Spacer, SplitPane, Stack, Stepper, Table, Tabs, Text, TextArea, TextField, Toolbar, ToolbarSeparator, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { MtgExamples } from "./MtgExamples.tsx";
 import { ContextMenuExample } from "./ContextMenuExample.tsx";
 import styles from "./StyleguidePage.module.css";
@@ -68,11 +19,12 @@ const SURFACES: Token[] = [
   { name: "--surface", note: "Near-black cards, panels and inputs" },
   { name: "--raised", note: "Brighter selected surfaces and neutral chips" },
   { name: "--hover", note: "4% white over the current surface" },
-  { name: "--overlay", note: "Opaque near-black dialogs, menus and toasts" },
+  { name: "--dialog-bg", note: "Dialogs; menus and toasts sit on --overlay and --toast-bg" },
   { name: "--line", note: "8% white hairline dividers" },
   { name: "--line-strong", note: "11% white control borders" },
   { name: "--line-hover", note: "18% white hovered borders" },
-  { name: "--action", note: "Blue primary actions, black ink" },
+  { name: "--action", note: "Ivory primary, pressed toggles and filters that are on; black ink" },
+  { name: "--glass", note: "Frosted fill for controls on card art (--glass-filter, --glass-edge)" },
 ];
 
 const TEXTS: Token[] = [
@@ -87,7 +39,7 @@ const MEANINGS: Array<{ name: string; means: string; use: string }> = [
   { name: "add", means: "Coming in, passing, accepted", use: "proposed add, a passing check, Accept" },
   { name: "cut", means: "Going out, failing, rejected", use: "proposed cut, a rule violation, Reject" },
   { name: "warn", means: "Off target, missing, provisional", use: "slot under target, incomplete deck" },
-  { name: "sel", means: "The owner's selection and focus", use: "selected rows, focus ring, focused field" },
+  { name: "sel", means: "The owner's selection and focus (ivory)", use: "selected rows, focus ring, focused field" },
 ];
 
 const MANA: Token[] = [
@@ -117,8 +69,11 @@ const RADII = ["--r-sm", "--r-md", "--r-lg", "--r-xl", "--r-pill"] as const;
 
 const ICONS: IconName[] = [
   "inbox", "decks", "memories", "activity", "profile", "settings", "back",
-  "close", "check", "plus", "chevronDown", "arrowUp", "arrowDown", "undo", "redo", "search", "more", "globe", "link", "warning",
+  "close", "check", "plus", "chevronDown", "arrowUp", "arrowDown", "undo", "redo", "search", "more", "share", "globe", "link", "trash", "play", "warning",
 ];
+
+// Stored, credited Scryfall art (the same crop ArtExamples credits).
+const AKIRI_ART = "https://cards.scryfall.io/art_crop/front/3/b/3b951e0c-a4dd-4a20-87c6-eaa947e33aa4.jpg?1783937085";
 
 const LONG_OPTIONS = Array.from({ length: 24 }, (_, i) => ({ value: String(i + 1), label: `Option ${i + 1}` }));
 
@@ -150,7 +105,7 @@ function Demo({ children, note }: { children: ReactNode; note?: ReactNode }) {
 
 function Label({ children }: { children: ReactNode }) {
   return (
-    <Text size="xs" tone="faint" mono>
+    <Text size="xs" tone="faint">
       {children}
     </Text>
   );
@@ -213,8 +168,12 @@ function TypeScale() {
             </div>
           ))}
           <div className={styles.typeRow}>
+            <Label>Tabular figures</Label>
+            <Text>1,204  100/100  12:04  $0.53</Text>
+          </div>
+          <div className={styles.typeRow}>
             <Label>--font-mono</Label>
-            <Text mono>1,204  100/100  12:04</Text>
+            <code>Export text and code</code>
           </div>
           <div className={styles.typeRow}>
             <Label>Text weights</Label>
@@ -257,7 +216,7 @@ function TypeScale() {
 
 function Buttons() {
   const [pillOn, setPillOn] = useState(false);
-  const variants = ["default", "ghost", "primary", "accept", "reject", "agent"] as const;
+  const variants = ["default", "ghost", "primary"] as const;
   return (
     <Stack gap={7}>
       <Section title="Button">
@@ -270,12 +229,42 @@ function Buttons() {
             </Row>
           ))}
         </Demo>
+        <Demo note="tone: meaning colours the leading icon (or a bare label) and fills a primary. Never an outline.">
+          <Row gap={4} wrap>
+            <Button tone="add" icon={<Icon name="plus" />}>Add to deck</Button>
+            <Button tone="cut" icon={<Icon name="trash" />}>Cut</Button>
+            <Button tone="agent">Review in the list</Button>
+            <Button variant="primary" tone="add" icon={<Icon name="check" />}>Accept</Button>
+            <Button variant="primary" tone="cut">Delete deck</Button>
+          </Row>
+        </Demo>
+        <Demo note="Accept and reject. A: rows and lists with room for words. B: one decision in a dialog or banner, Reject first. D: tight space, round icons with a tooltip.">
+          <Row gap={7} wrap>
+            <Row gap={3}><Button size="sm" tone="add" icon={<Icon name="check" />}>Accept</Button><Button size="sm" tone="cut" icon={<Icon name="close" />}>Reject</Button></Row>
+            <Row gap={3}><Button size="sm" variant="ghost">Reject</Button><Button size="sm" variant="primary" tone="add" icon={<Icon name="check" />}>Accept</Button></Row>
+            <Row gap={3}><IconButton shape="round" tone="add" label="Accept"><Icon name="check" /></IconButton><IconButton shape="round" tone="cut" label="Reject"><Icon name="close" /></IconButton></Row>
+          </Row>
+        </Demo>
         <Demo note="ButtonLink: a link that goes somewhere, drawn as a button (default, ghost, primary).">
           <Row gap={4} wrap>
             <ButtonLink href="#button-link">Sign in to fork or compare</ButtonLink>
             <ButtonLink href="#button-link" variant="ghost">ghost</ButtonLink>
             <ButtonLink href="#button-link" variant="primary">primary</ButtonLink>
           </Row>
+        </Demo>
+      </Section>
+      <Section title="Toolbar" aside="controls on card art are frosted glass">
+        <Demo note="One glass bar: the primary, text actions, a rule, then labelled icons. A lone control on art uses Button variant glass.">
+          <div className={styles.glassStage} style={{ backgroundImage: `url(${AKIRI_ART})` }}>
+            <Toolbar label="Deck actions">
+              <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href="#toolbar">Play</ButtonLink>
+              <ButtonLink variant="ghost" size="sm" href="#toolbar">Playtest</ButtonLink>
+              <ToolbarSeparator />
+              <IconButton label="Share"><Icon name="share" /></IconButton>
+              <Menu icon="more" label="More" align="end" items={[{ id: "a", label: "Rename", onSelect: () => undefined }]} />
+            </Toolbar>
+            <Button variant="glass" size="sm" icon={<Icon name="link" />}>Copy link</Button>
+          </div>
         </Demo>
       </Section>
       <Section title="Pill filters">
@@ -296,6 +285,8 @@ function Buttons() {
             ))}
             <Label>touch</Label>
             <IconButton label="close" size="touch"><Icon name="close" /></IconButton>
+            <Label>round</Label>
+            <IconButton shape="round" label="more"><Icon name="more" /></IconButton>
           </Row>
         </Demo>
       </Section>
@@ -500,7 +491,6 @@ function Forms() {
         <Demo>
           <Stack gap={4} className={styles.narrow}>
             <TextField placeholder="md (default)" value={text} onChange={(e) => setText(e.target.value)} />
-            <TextField fieldSize="lg" placeholder="lg: for the add bar" />
             <TextField aria-label="Invalid example" invalid defaultValue="invalid" />
             <TextField aria-label="Disabled example" disabled defaultValue="disabled" />
           </Stack>
@@ -604,7 +594,7 @@ function Feedback() {
       </Section>
       <Section title="Banner">
         <div className={styles.bannerFrame}>
-          <Banner tone="agent" actions={<><Button size="sm" variant="reject">Reject all</Button><Button size="sm" variant="accept" kbd="A">Accept all</Button></>}>
+          <Banner tone="agent" actions={<><Button size="sm" variant="ghost">Reject all</Button><Button size="sm" variant="primary" tone="add" icon={<Icon name="check" />} kbd="A">Accept all</Button></>}>
             <Text weight="medium">Claude Code</Text> proposed 6 changes to this deck.
           </Banner>
           <Banner tone="warn" actions={<Button size="sm">Fork</Button>}>This Archived deck is read-only.</Banner>
@@ -615,8 +605,10 @@ function Feedback() {
       <Section title="ErrorNote, EmptyState, Loading">
         <Demo>
           <ErrorNote>Could not save: the deck was changed in another window.</ErrorNote>
-          <EmptyState title="No memories yet">Ask an agent to remember something, or add one here.</EmptyState>
-          <Loading />
+          <ErrorNote action={<Button size="sm">Try again</Button>}>Could not reach the server. Check the connection.</ErrorNote>
+          <EmptyState icon="memories" title="No memories yet" />
+          <EmptyState icon="decks" title="No decks yet" action={<Button variant="primary">Start a deck</Button>} />
+          <Loading example />
         </Demo>
       </Section>
       <Section title="DiffView">
@@ -659,6 +651,7 @@ function ToastDemo() {
           <Button onClick={() => toast("Added Sol Ring to the maybe list.", { action: { label: "Undo", onAction: () => toast("Removed.") }, secondaryAction: { label: "View card", onAction: () => toast("Opened.") } })}>
             With two actions
           </Button>
+          <Button onClick={() => toast("Copied to your decks.", { art: { image_art_crop: AKIRI_ART, artist: "David Gaillet" }, action: { label: "Open", onAction: () => toast("Opened.") } })}>About a deck</Button>
           <Button onClick={() => toast("Stays for 20 seconds.", { duration: 20000 })}>Long</Button>
           <Button variant="ghost" onClick={() => dismiss()}>Dismiss</Button>
         </Row>
@@ -668,7 +661,7 @@ function ToastDemo() {
 }
 
 function Overlays() {
-  const [dialog, setDialog] = useState<null | "md" | "lg" | "wide" | "sheet" | "confirm" | "danger">(null);
+  const [dialog, setDialog] = useState<null | "md" | "lg" | "wide" | "sheet" | "art" | "confirm" | "danger">(null);
   const [pop, setPop] = useState<null | "below" | "right" | "above" | "left">(null);
   const [anchorEl, setAnchorEl] = useState<HTMLButtonElement | null>(null);
   const [note, setNote] = useState("");
@@ -681,14 +674,16 @@ function Overlays() {
             <Button onClick={() => setDialog("lg")}>Dialog lg</Button>
             <Button onClick={() => setDialog("wide")}>Dialog wide</Button>
             <Button onClick={() => setDialog("sheet")}>Dialog sheet (touch)</Button>
+            <Button onClick={() => setDialog("art")}>Dialog with art</Button>
             <Button onClick={() => setDialog("confirm")}>Confirm</Button>
-            <Button variant="reject" onClick={() => setDialog("danger")}>Confirm, danger</Button>
+            <Button tone="cut" icon={<Icon name="trash" />} onClick={() => setDialog("danger")}>Confirm, danger</Button>
           </Row>
         </Demo>
-        {dialog === "md" || dialog === "lg" || dialog === "wide" || dialog === "sheet" ? (
+        {dialog === "md" || dialog === "lg" || dialog === "wide" || dialog === "sheet" || dialog === "art" ? (
           <Dialog
-            title="Rename deck"
-            width={dialog === "sheet" ? "md" : dialog}
+            title={dialog === "art" ? "Fork this deck" : "Rename deck"}
+            art={dialog === "art" ? { image_art_crop: AKIRI_ART, artist: "David Gaillet" } : undefined}
+            width={dialog === "sheet" || dialog === "art" ? "md" : dialog}
             placement={dialog === "sheet" ? "sheet" : "center"}
             onClose={() => setDialog(null)}
             footer={<><Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button><Button variant="primary" onClick={() => setDialog(null)}>Save</Button></>}
@@ -700,13 +695,14 @@ function Overlays() {
         ) : null}
         {dialog === "confirm" || dialog === "danger" ? (
           <ConfirmDialog
-            title={dialog === "danger" ? "Delete this deck?" : "Activate this deck?"}
+            title={dialog === "danger" ? "Delete Krenko Goblins?" : "Activate this deck?"}
             tone={dialog === "danger" ? "danger" : "default"}
+            cancelLabel={dialog === "danger" ? "Keep deck" : undefined}
             confirmLabel={dialog === "danger" ? "Delete deck" : "Activate"}
             onConfirm={() => setDialog(null)}
             onClose={() => setDialog(null)}
           >
-            {dialog === "danger" ? "Its history and memories go with it. This cannot be undone." : "Agents will start treating it as the current list."}
+            {dialog === "danger" ? "The deck and its history are removed for good." : "Agents will start treating it as the current list."}
           </ConfirmDialog>
         ) : null}
       </Section>
@@ -748,12 +744,12 @@ function HooksDemo({ note, setNote }: { note: string; setNote: (v: string) => vo
   return (
     <Demo note="Hotkeys are ignored while typing in a field, except Escape.">
       <Row gap={5}>
-        <Label>last key</Label><Text mono className={styles.hotkeyLog}>{last}</Text>
+        <Label>last key</Label><Text className={styles.hotkeyLog}>{last}</Text>
       </Row>
       <Row gap={5}>
         <Label>stored count</Label>
         <Button size="sm" onClick={() => setCount(count + 1)}>Add one</Button>
-        <Text mono>{count}</Text>
+        <Text>{count}</Text>
         <Button size="sm" variant="ghost" onClick={() => setCount(0)}>Reset</Button>
       </Row>
       <TextField className={styles.narrow} placeholder="Typing here does not trigger j" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -768,7 +764,7 @@ function ResizeDemo() {
   return (
     <Demo note="Drag the right edge, or focus it and use the arrow keys, Home and End. Double-click resets. The caller owns the width and its limits.">
       <div className={styles.resizable} style={{ width }}>
-        <Text mono tone="muted">{width}px, between {RESIZE_DEMO.min} and {RESIZE_DEMO.max}</Text>
+        <Text tone="muted">{width}px, between {RESIZE_DEMO.min} and {RESIZE_DEMO.max}</Text>
         <ResizeHandle
           label="Resize the example"
           edge="right"
@@ -807,7 +803,7 @@ function Layout() {
             <tbody>
               {[["You", "Cut Mind Stone", "2 min ago"], ["Claude Code", "Added Arcane Signet", "12 min ago"], ["You", "Set the brief", "yesterday"]].map(([who, change, when]) => (
                 <ClickableRow key={change} onClick={() => setPicked(change ?? "")}>
-                  <td>{who === "You" ? who : <Text tone="agent">{who}</Text>}</td>
+                  <td><Byline agent={who !== "You"}>{who}</Byline></td>
                   <td>{change}</td>
                   <td><Text tone="faint">{when}</Text></td>
                 </ClickableRow>
@@ -819,7 +815,7 @@ function Layout() {
       </Section>
       <Section title="KeyValue">
         <Demo>
-          <KeyValue items={[["Format", "Commander"], ["Cards", <Text key="c" mono>99 / 100</Text>], ["Lifecycle", <Chip key="s">Theorycrafted</Chip>]]} />
+          <KeyValue items={[["Format", "Commander"], ["Cards", <Text key="c">99 / 100</Text>], ["Lifecycle", <Chip key="s">Theorycrafted</Chip>]]} />
         </Demo>
       </Section>
       <Section title="ResizeHandle">
@@ -849,7 +845,6 @@ export function StyleguidePage() {
       header={<PageHeader title="Design" />}
     >
       <div className={styles.groups}>
-        <OnboardingPatterns />
         <ArtExamples />
         <Colours />
         <TypeScale />
@@ -860,6 +855,7 @@ export function StyleguidePage() {
         <Feedback />
         <Overlays />
         <Layout />
+        <OnboardingPatterns />
         <Section title="Card components">
           <MtgExamples />
         </Section>

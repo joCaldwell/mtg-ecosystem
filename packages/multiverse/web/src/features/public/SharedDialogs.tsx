@@ -6,6 +6,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { api, type DeckComparison, type PublicDeckState } from "../../api/client.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { navigate } from "../../app/routes.ts";
+import { creditedArt } from "../../domain/art.ts";
 import { DeckDifferences } from "../deck/index.ts";
 import { Button, Checkbox, Dialog, ErrorNote, Field, Loading, Select, Stack, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
 
@@ -61,7 +62,7 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
     } catch (err) { setError(message(err)); } finally { setBusy(false); }
   }
   return (
-    <Dialog title="Fork this deck" onClose={() => { if (!busy) onClose(); }} placement={phone ? "sheet" : "center"}
+    <Dialog title="Fork this deck" art={creditedArt(shared.cards.filter((c) => c.role === "commander" && !c.maybe))[0]} onClose={() => { if (!busy) onClose(); }} placement={phone ? "sheet" : "center"}
       footer={<><Button size={phone ? "touch" : "md"} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button size={phone ? "touch" : "md"} variant="primary" type="submit" form={formId} disabled={busy}>{busy ? "Forking…" : "Fork"}</Button></>}>
       <form id={formId} method="post" onSubmit={submit}>
         <Stack gap={5}>

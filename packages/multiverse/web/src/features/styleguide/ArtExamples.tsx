@@ -31,9 +31,8 @@ export function ArtExamples() {
       <DeckArt cards={[{ ...AKIRI, artist: null }]} identity="W"><Example label="Unknown artist">Uncredited art is never drawn.</Example></DeckArt>
       <div className={styles.unavailable}><DeckArt cards={PAIR} identity="WR"><Example label="Image failed">The frame keeps its space; the credit goes with the picture.</Example></DeckArt></div>
     </div>
-    <DeckArt cards={PAIR} variant="editor" identity="WR"><Example label="Editor">The owner's deck editor. Commander art fades into the title's black canvas.</Example></DeckArt>
+    <DeckArt cards={PAIR} variant="editor" identity="WR"><Example label="Editor">The deck editor and the public deck page. Commander art fades into the title's black canvas.</Example></DeckArt>
     <DeckArt cards={PAIR} variant="banner" identity="WR"><Example label="Banner">Phone deck header.</Example></DeckArt>
-    <DeckArt cards={[AKIRI]} variant="showcase" identity="W"><Example label="Showcase">Public deck page, loaded first.</Example></DeckArt>
     <DeckArt cards={session.backdrop ? [session.backdrop] : [ALENA]} variant="backdrop"><Example label="Backdrop">Sign-in and first run. No card is named nearby, so the credit names it.</Example></DeckArt>
     <div className={styles.thumbs}>
       <DeckThumbnail cards={[AKIRI]} className={styles.dim} /><Text size="sm" tone="muted">Rail thumbnail, dimmed</Text>

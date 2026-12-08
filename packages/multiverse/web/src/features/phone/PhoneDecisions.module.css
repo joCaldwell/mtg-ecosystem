@@ -9,9 +9,10 @@
   display: grid;
   gap: var(--s-4);
   padding: var(--s-5);
-  border: 1px solid var(--agent-line);
+  border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--agent-bg);
+  box-shadow: var(--edge), var(--edge-highlight);
 }
 
 .units {
@@ -55,12 +56,11 @@
 }
 
 .buttons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--s-4);
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-5);
 }
 
-.buttons > *,
 .all > button {
   justify-content: center;
 }

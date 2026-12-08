@@ -1,5 +1,5 @@
 import { lazy, type ReactNode } from "react";
-import { EmptyState, Page } from "../ui/index.ts";
+import { ButtonLink, EmptyState, Page } from "../ui/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { useIsPhone } from "./breakpoints.ts";
 import { href, parseRoute, type Route } from "./routes.ts";
@@ -34,6 +34,7 @@ const PlaytestPage = lazy(() => chunks.playtest().then(m => ({ default: m.Playte
 const SettingsPage = lazy(() => chunks.settings().then(m => ({ default: m.SettingsPage })));
 const StyleguidePage = lazy(() => chunks.styleguide().then(m => ({ default: m.StyleguidePage })));
 const HomePage = lazy(() => chunks.home().then(m => ({ default: m.HomePage })));
+const NotFound = lazy(() => chunks.home().then(m => ({ default: m.NotFound })));
 const PlayPage = lazy(() => chunks.play().then(m => ({ default: m.PlayPage })));
 const ConnectServerPage = lazy(() => chunks.servers().then(m => ({ default: m.ConnectServerPage })));
 const ServersPage = lazy(() => chunks.servers().then(m => ({ default: m.ServersPage })));
@@ -83,7 +84,7 @@ function screen(route: Route): ReactNode {
     case "shared":
     case "user":
     case "missing":
-      return <Page><EmptyState heading="h1" title="There is nothing at this address">Check the link, or go <a href={href({ page: "decks" })}>back to all decks</a>.</EmptyState></Page>;
+      return <NotFound />;
   }
 }
 
@@ -97,5 +98,6 @@ export function SignedIn({ route }: { route: Route }) {
 
 function DesktopPlaytest({ deckId }: { deckId: number }) {
   const narrow = useMediaQuery(PANEL_QUERY);
-  return narrow ? <Page><EmptyState heading="h1" title="Open on a larger screen">The playtester needs a desktop window at least 1100 px wide. <a href={href({ page: "deck", deckId })}>Back to the deck</a></EmptyState></Page> : <PlaytestPage deckId={deckId} />;
+  return narrow ? <Page><EmptyState heading="h1" icon="play" title="The playtester needs a window at least 1100 px wide"
+    action={<ButtonLink href={href({ page: "deck", deckId })}>Back to the deck</ButtonLink>} /></Page> : <PlaytestPage deckId={deckId} />;
 }

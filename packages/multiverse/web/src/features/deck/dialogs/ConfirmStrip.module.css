@@ -3,9 +3,10 @@
   align-items: center;
   gap: var(--s-4);
   padding: var(--s-3) var(--s-4);
-  border: 1px solid var(--cut-line);
-  border-radius: var(--r-md);
-  background: var(--cut-bg);
+  border: 1px solid transparent;
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  box-shadow: var(--edge), var(--edge-highlight);
   white-space: normal;
 }
 
@@ -18,7 +19,6 @@
 /* In a banner: a compact question that keeps the banner's height. */
 .accept {
   padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4);
-  border-color: var(--line-strong);
   background: transparent;
   white-space: nowrap;
 }
