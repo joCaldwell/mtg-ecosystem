@@ -303,9 +303,11 @@ fn freeze_spell_announcement(
         x: entry.x.clone(),
         costs: entry.selected_additional_costs.clone(),
         hybrid: entry.hybrid_colors.clone(),
-        sacrificed: program
-            .printed_sacrifice()
-            .and(entry.sacrificed.as_ref())
+        // CR 707.10: a copy refers to the object the original sacrificed.
+        sacrificed: txn
+            .records_sacrificed_cost_object(entry)?
+            .then_some(entry.sacrificed.as_ref())
+            .flatten()
             .map(|fact| Box::new(fact.clone())),
         targets,
     })
@@ -656,14 +658,11 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
                     definition: txn.stack_definition(live)?,
                 }
             }
-            StackKind::Triggered { .. } => Copied::Ability {
+            StackKind::Triggered { .. } | StackKind::Activated { .. } => Copied::Ability {
                 entry: live,
                 program: txn.program_for(live)?,
                 characteristics: txn.targeting_characteristics(live)?,
             },
-            StackKind::Activated { .. } => {
-                return Err("copy of an activated ability is not read".into());
-            }
         };
         (copied, txn.freeze_spell_announcement(live)?)
     } else {
@@ -1275,11 +1274,13 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
     }
 }
 
-/// CR 113.7a, 603.4, 707.10: a triggered ability's copy keeps what the
-/// ability was as it triggered: its source and face, event, intervening
-/// condition and the controller it triggered for (`copy_of`).
+/// CR 113.7a, 603.4, 707.10: an ability's copy keeps what the ability was as
+/// it triggered or was activated: its source and face, event, intervening
+/// condition, the counters removed to pay for it and the controller it
+/// triggered or was activated for (`copy_of`). It pays nothing.
 fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
     StackInstance {
+        counter_removal: original.counter_removal.clone(),
         death_controller: original.death_controller,
         effect_source_handles: original.effect_source_handles.clone(),
         source_facts: original.source_facts.clone(),
