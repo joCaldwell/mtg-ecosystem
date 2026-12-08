@@ -133,6 +133,28 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
+            // creature became from its graveyard, under the trigger's
+            // controller or that card's owner. An Enters event's successor
+            // is already on the battlefield.
+            (
+                SetExpr::One {
+                    object:
+                        object @ Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        },
+                },
+                Destination::Battlefield { controller, .. },
+            ) if self.env.event.is_some_and(|event| {
+                event
+                    .pattern()
+                    .alternatives()
+                    .all(|event| matches!(event, EventPattern::Dies { .. }))
+            }) && (*controller == PlayerExpr::you(self.env.context)
+                || *controller == PlayerExpr::OwnerOf { object: *object }) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
