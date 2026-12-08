@@ -104,14 +104,22 @@ impl RulesTxn {
     }
 }
 
-fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
+/// Every program of the catalog: printed spells and abilities, and the
+/// abilities statics grant in quotes (CR 113.10a).
+fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::SpellProgram> {
     txn.prepared.catalog.definitions.iter().flat_map(|d| {
         d.spell_programs()
             .chain(d.activated.iter().flat_map(|ability| ability.programs()))
             .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
-            .flat_map(|p| &p.instructions)
-            .filter_map(Instruction::verb)
+            .chain(d.granted_activated().flat_map(|ability| ability.programs()))
+            .chain(d.granted_triggered().flat_map(|ability| ability.programs()))
     })
+}
+
+fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
+    catalog_programs(txn)
+        .flat_map(|p| &p.instructions)
+        .filter_map(Instruction::verb)
 }
 
 fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
@@ -143,31 +151,23 @@ fn continuous_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change>
 
 /// CR 105.4, 608.2d: `colors` could have been named by a decided color
 /// choice of the catalog whose effect saves them, including one inside an
-/// ability a static or a resolved effect grants in quotes (CR 113.10a).
+/// ability a resolved effect grants in quotes (CR 113.10a).
 fn historical_chosen_colors(txn: &RulesTxn, colors: &[mtg_contracts::Color]) -> bool {
-    let granted = txn.continuous_change_vocabulary().flat_map(
-        |change| -> Vec<&mtg_contracts::SpellProgram> {
-            match change {
-                Change::GrantAbility {
-                    ability: mtg_contracts::kir::GrantedAbility::Activated(ability),
-                } => ability.programs().collect(),
-                Change::GrantAbility {
-                    ability: mtg_contracts::kir::GrantedAbility::Triggered(ability),
-                } => ability.programs().collect(),
-                _ => Vec::new(),
-            }
-        },
-    );
-    txn.prepared
-        .catalog
-        .definitions
-        .iter()
-        .flat_map(|d| {
-            d.spell_programs()
-                .chain(d.activated.iter().flat_map(|ability| ability.programs()))
-                .chain(d.triggered.iter().flat_map(|ability| ability.programs()))
-        })
-        .chain(granted)
+    let resolved_grants =
+        txn.resolved_change_vocabulary()
+            .flat_map(|change| -> Vec<&mtg_contracts::SpellProgram> {
+                match change {
+                    Change::GrantAbility {
+                        ability: mtg_contracts::kir::GrantedAbility::Activated(ability),
+                    } => ability.programs().collect(),
+                    Change::GrantAbility {
+                        ability: mtg_contracts::kir::GrantedAbility::Triggered(ability),
+                    } => ability.programs().collect(),
+                    _ => Vec::new(),
+                }
+            });
+    catalog_programs(txn)
+        .chain(resolved_grants)
         .flat_map(|p| &p.instructions)
         .any(|Instruction::Kernel { node, .. }| {
             node.any_node(&mut |node| {
