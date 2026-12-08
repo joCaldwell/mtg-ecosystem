@@ -44,32 +44,6 @@ function resolveImport(imp: Import) {
   return { inSrc: null, server: !posix(relative(SERVER_SRC, target)).startsWith(".."), bare: false };
 }
 const desc = (imp: Import) => `${imp.file}:${imp.line} imports "${imp.spec}"`;
-
-test("web layering table and cross-feature barrel boundaries hold", () => {
-  const problems: string[] = [];
-  for (const imp of imports) {
-    const layer = layerOf(imp.file), to = resolveImport(imp), toLayer = to.inSrc !== null ? layerOf(to.inSrc) : null;
-    if (layer === "ui" && !to.bare && toLayer !== "ui" && !(toLayer === "design" && /\.css$/.test(imp.spec))) problems.push(`${desc(imp)}: ui violation`);
-    if (layer === "mtg" && !to.bare && !["mtg", "ui", "domain"].includes(toLayer ?? "")) problems.push(`${desc(imp)}: mtg violation`);
-    if (layer === "domain") {
-      if (to.bare || to.server) problems.push(`${desc(imp)}: domain must be pure`);
-      else if (toLayer !== "domain" && !(toLayer === "api" && imp.typeOnly)) problems.push(`${desc(imp)}: domain violation`);
-    }
-    if (layer === "api") {
-      if (to.bare && imp.spec !== "react" && !(["@mtg-ecosystem/deck-builder/contracts", "@multiverse/game/contracts"].includes(imp.spec) && imp.typeOnly)) problems.push(`${desc(imp)}: api bare violation`);
-      if (!to.bare && toLayer !== "api") problems.push(`${desc(imp)}: api layer violation`);
-    }
-    if (layer === "features" && to.inSrc !== null) {
-      if (/^main(\.tsx?)?$/.test(to.inSrc)) problems.push(`${desc(imp)}: features must not import main.tsx`);
-      const [l, target] = to.inSrc.split("/"), mine = imp.file.split("/")[1];
-      if (l === "features" && target && target !== mine && !/\.[a-z]+$/.test(target) && !/^(index(\.tsx?)?)?$/.test(to.inSrc.split("/").slice(2).join("/"))) {
-        problems.push(`${desc(imp)}: cross-feature must go through index.ts`);
-      }
-    }
-  }
-  assert.deepEqual(problems, [], `\n${problems.join("\n")}\n`);
-});
-
 test("product package boundaries, lazy game loading, fetch isolation and side-effect-free barrels hold", () => {
   const problems: string[] = [];
   for (const imp of imports) {

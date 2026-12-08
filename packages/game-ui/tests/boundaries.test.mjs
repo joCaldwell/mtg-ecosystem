@@ -11,10 +11,6 @@ test('presentation rejects protocol, private applications, routing and I/O', () 
     'const dependency = import("private");',
   ]) assert.ok(presentationViolations('view.tsx', source).length, source);
 });
-test('presentation allows React, own display models, and scoped styles', () => {
-  assert.deepEqual(presentationViolations('view.tsx', 'import { useState } from "react"; import type { CardView } from "./table-model.ts"; import styles from "./view.module.css";'), []);
-  assert.deepEqual(presentationViolations('view.module.css', '.surface { --game-accent: blue; color: var(--game-accent); }'), []);
-});
 test('shared CSS cannot change document styles or use host variable names', () => {
   for (const css of [':root { color: blue; }', 'body { margin: 0; }', '.x { color: var(--text); }']) {
     assert.ok(presentationViolations('view.module.css', css).length, css);

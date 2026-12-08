@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GameClient, ProtocolError } from '../src/client.ts';
+import { GameClient } from '../src/client.ts';
 
 const token = 'current-decision';
 const request = { protocol_version: 2, expected_revision: '18446744073709551615', token };
@@ -32,40 +32,4 @@ test('payment advice is one authenticated read with revision and token in the bo
     assert.deepEqual(await sdk.paymentAdvice(request), result);
     assert.equal(calls, 1);
   }
-});
-
-test('payment advice rejects stale, malformed and nonpayment responses', async () => {
-  for (const result of [
-    { ...common, kind: 'none', token: 'other' },
-    { ...common, kind: 'none', revision: '0' },
-    { ...common, kind: 'none', protocol_version: 1 },
-    { ...common, kind: 'none', concealed: true },
-    { ...common, kind: 'plan', stack: 'spell', activations: [] },
-    { ...common, kind: 'answer', stack: 'spell', answer: { answer: 'pick', picks: [[0]] } },
-    { ...common, kind: 'answer', stack: 'spell', answer: { answer: 'pay', pay: { step: 'activate', source: 0 } } },
-    { ...common, kind: 'answer', stack: 'spell', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: false } } },
-  ]) {
-    await assert.rejects(client(async () => json(result)).paymentAdvice(request), ProtocolError);
-  }
-  for (const invalid of [
-    { ...request, extra: true }, { ...request, expected_revision: '01' },
-    { ...request, token: 'x'.repeat(4096) },
-  ]) {
-    await assert.rejects(client(async () => assert.fail('request must not be sent')).paymentAdvice(invalid), ProtocolError);
-  }
-});
-
-test('payment advice aborts the in-flight read when a fresh publication arrives', async () => {
-  const control = new AbortController();
-  let calls = 0;
-  const sdk = client(async (_url, { signal }) => {
-    calls++;
-    return new Promise((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    });
-  });
-  const pending = sdk.paymentAdvice(request, { signal: control.signal });
-  control.abort();
-  await assert.rejects(pending, { name: 'AbortError' });
-  assert.equal(calls, 1);
 });

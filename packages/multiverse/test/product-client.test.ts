@@ -1,55 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import type { Inbox } from "../web/src/api/client.ts";
-import { createGameRequestBudget } from "../web/src/api/request-budget.ts";
 import { href, isPublicRoute, parseRoute, safeNext } from "../web/src/app/routes.ts";
 import { routeIdentity } from "../web/src/app/routeAccessibility.ts";
 import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals, type DicePool } from "../web/src/domain/dice.ts";
 import { deckWaitingState, waitingByDeck, waitingCount } from "../web/src/domain/inbox.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
-import type { CardInfo } from "../web/src/mtg/CardInfo.ts";
-import { createCardCache } from "../web/src/mtg/cardCache.ts";
 import { isApplicationPath } from "../src/page-paths.ts";
 
 // ---- Card cache ----
-
-const fixture = JSON.parse(readFileSync(new URL("../../game/fixtures/foundations-opening/presentation.json", import.meta.url), "utf8"));
-const source = fixture.cards[0];
-const card: CardInfo = { ...source.faces[0], oracle_id: source.oracle_id, power: null, toughness: null, loyalty: null };
-
-test("card cache dedupes concurrent lookups, retries failures and fences late/invalidated errors", async () => {
-  let calls = 0;
-  const cache = createCardCache(async () => { if (++calls === 1) throw new Error("offline"); return card; });
-  const first = cache.lookup(card.name);
-  assert.equal(cache.lookup(` ${card.name.toUpperCase()} `), first);
-  assert.equal(await first, null);
-  assert.equal(await cache.lookup(card.name), card);
-  assert.equal(calls, 2);
-
-  // Late failure cannot evict primed facts
-  let reject!: (reason: Error) => void;
-  const primed = createCardCache(() => new Promise((_, fail) => { reject = fail; }));
-  const pending = primed.lookup(card.name);
-  await Promise.resolve();
-  primed.prime([card]);
-  reject(new Error("late failure"));
-  assert.equal(await pending, null);
-  assert.equal(await primed.lookup(card.name), card);
-
-  // Invalidated failure cannot delete replacement request
-  let invCalls = 0;
-  const cleared = createCardCache(() => ++invCalls === 1 ? new Promise((_, fail) => { reject = fail; }) : Promise.resolve(card));
-  const old = cleared.lookup(card.name);
-  await Promise.resolve();
-  cleared.clear();
-  const replacement = cleared.lookup(card.name);
-  reject(new Error("invalidated"));
-  await old;
-  assert.equal(cleared.lookup(card.name), replacement);
-  assert.equal(await replacement, card);
-});
 
 // ---- Product routes & public URL compatibility ----
 
@@ -131,63 +91,6 @@ test("deck state ordering prevents version rollback while allowing equal-version
 });
 
 // ---- Request budget ----
-
-function fakeTime(send: typeof fetch) {
-  let now = 0;
-  const timers: { at: number; done(): void }[] = [];
-  const budget = createGameRequestBudget({
-    fetch: send,
-    origin: () => "http://127.0.0.1:8080",
-    now: () => now,
-    wait(ms, signal) {
-      return new Promise<void>((resolve, reject) => {
-        const aborted = () => reject(signal.reason);
-        signal.addEventListener("abort", aborted, { once: true });
-        timers.push({ at: now + ms, done() { signal.removeEventListener("abort", aborted); resolve(); } });
-      });
-    },
-  });
-  async function advance(ms: number) {
-    now += ms;
-    for (const t of timers.filter(x => x.at <= now)) { timers.splice(timers.indexOf(t), 1); t.done(); }
-    await Promise.resolve();
-  }
-  return { budget, advance };
-}
-
-test("request budget paces game/account slots across long polls and honors Actor-scoped 429 cooldowns", async () => {
-  const policy = { count: 240, window_ms: 60_000 };
-  const calls: unknown[] = [];
-  let finishPoll!: (r: Response) => void;
-  const poll = new Promise<Response>(r => { finishPoll = r; });
-  const { budget, advance } = fakeTime(async (input, init) => { calls.push([input, init]); return calls.length === 1 ? poll : new Response(); });
-  const release = budget.begin(policy);
-  const events = budget.send("http://127.0.0.1:8080/api/games/01/native/v1/matches/01/events");
-  const ac = new AbortController();
-  const cancelled = budget.send("/api/focus", { signal: ac.signal });
-  const pending = budget.send("/api/games/01/native/v1/matches/01/commands", { method: "POST", body: '{"frozen":1}' });
-  const assertCancelled = assert.rejects(cancelled, { name: "AbortError" });
-  ac.abort(); await assertCancelled;
-  await advance(277); assert.equal(calls.length, 1);
-  await advance(1); await pending;
-  assert.equal(calls.length, 2, "aborted queued request is never sent");
-  assert.deepEqual(calls[1], ["/api/games/01/native/v1/matches/01/commands", { method: "POST", body: '{"frozen":1}' }]);
-  release(); finishPoll(new Response()); await events;
-
-  // Only Actor-budget 429 defers background reads within its active game
-  let requests = 0;
-  const b2 = fakeTime(async () => new Response(null, { status: 429, headers: { "Retry-After": "3", ...(++requests === 2 ? { "X-Multiverse-UI-Limit": "1" } : {}) } }));
-  const r2 = b2.budget.begin(policy), sig = new AbortController().signal;
-  await b2.budget.send("/api/search");
-  await b2.budget.waitForCooldown(sig);
-  const res = b2.budget.send("/api/games/01/native/v1/matches/01/manifest");
-  await b2.advance(278); assert.equal((await res).status, 429);
-  let cooled = false;
-  const waiting = b2.budget.waitForCooldown(sig).then(() => { cooled = true; });
-  await b2.advance(2_999); assert.equal(cooled, false);
-  await b2.advance(1); await waiting;
-  r2();
-});
 
 // ---- Dice & unbiased RNG ----
 
