@@ -1777,8 +1777,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && !a.x_mana_cost
         && a.hybrid_mana.is_empty()
         && a.modal.is_none()
-        && a
-            .cost
+        && a.cost
             .chosen()
             .is_none_or(|c| c.action == crate::ChosenCostAction::Tap)
         && a.cost.removed_counters().is_none()

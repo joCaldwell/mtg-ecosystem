@@ -469,7 +469,10 @@ fn granted_equip_and_crew_resolve_once_announced() {
     checked(&g);
     settle_on(&mut g, None);
     assert!(g.current(ring).is_err());
-    assert_eq!(g.current(boots).unwrap().attached_to, Some(AttachmentHost::Object(thopter)));
+    assert_eq!(
+        g.current(boots).unwrap().attached_to,
+        Some(AttachmentHost::Object(thopter))
+    );
     assert!(offered(&mut g).is_empty());
 
     let mut g = game(&[
@@ -491,8 +494,14 @@ fn granted_equip_and_crew_resolve_once_announced() {
     Driver::action(&mut g, crew);
     Driver::pick_object(&mut g, bears);
     let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, Answer::Pick { picks: vec![vec![]] })
-        .unwrap();
+    g.respond(
+        r.player,
+        r.id,
+        Answer::Pick {
+            picks: vec![vec![]],
+        },
+    )
+    .unwrap();
     assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
     assert!(g.current(bears).unwrap().tapped);
     Driver::cast(&mut g, CardId(3));

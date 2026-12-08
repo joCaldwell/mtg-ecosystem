@@ -2478,7 +2478,10 @@ pub(super) fn granted(
         }
         "outlast" => {
             let spelling = format!("Outlast {}", single_mana(keyword).unwrap_or_default());
-            (Activated(outlast(holder, keyword, block, &spelling)?), spelling)
+            (
+                Activated(outlast(holder, keyword, block, &spelling)?),
+                spelling,
+            )
         }
         _ if is_triggered(keyword) => {
             let spelling = match amount(keyword) {

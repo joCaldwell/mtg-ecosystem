@@ -1385,9 +1385,7 @@ fn compose_face(
                             if card.kind != CardKind::Artifact || card.subtypes != ["Vehicle"] {
                                 return Err(unsupported("keyword", "keyword:crew:parameters"));
                             }
-                            definition
-                                .activated
-                                .push(keywords::crew(one, label, text)?);
+                            definition.activated.push(keywords::crew(one, label, text)?);
                             labels.activated.push(label);
                         }
                         [one] if one.keyword == "equip" => {
@@ -1412,14 +1410,12 @@ fn compose_face(
                             labels.triggered.push(label);
                         }
                         [one] if one.keyword == "outlast" => {
-                            definition
-                                .activated
-                                .push(keywords::outlast(
-                                    keywords::Holder::of(&card),
-                                    one,
-                                    label,
-                                    text,
-                                )?);
+                            definition.activated.push(keywords::outlast(
+                                keywords::Holder::of(&card),
+                                one,
+                                label,
+                                text,
+                            )?);
                             labels.activated.push(label);
                         }
                         [one] if one.keyword == "cycling" => {
