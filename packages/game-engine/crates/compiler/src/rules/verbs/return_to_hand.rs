@@ -178,7 +178,7 @@ pub(super) fn lower(
             cx.program,
             cx.slots,
             what,
-            TargetRequirement::SpellOrPermanent,
+            TargetRequirement::SpellOrPermanent(cx.context),
         )?
     };
     Ok(Instruction::move_target(
