@@ -696,9 +696,9 @@ fn requirement_maximum(
                 let offered = match edges {
                     RequirementEdges::Permitted => true,
                     RequirementEdges::Free => false,
-                    RequirementEdges::Declared(attacks) => attacks.iter().any(|a| {
-                        a.0 == object && a.1 == defender && a.2.is_some() == planeswalker
-                    }),
+                    RequirementEdges::Declared(attacks) => attacks
+                        .iter()
+                        .any(|a| a.0 == object && a.1 == defender && a.2.is_some() == planeswalker),
                 };
                 if offered || txn.attack_is_free(object, defender, planeswalker)? {
                     nodes.insert((defender, planeswalker));

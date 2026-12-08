@@ -3,7 +3,13 @@
 use crate::{JointRule, Slot};
 
 /// Whether `id` may be added to slot `i` of `picks` without breaking a rule.
-pub fn pick_permits(rules: &[JointRule], slot: &Slot, picks: &[Vec<u32>], i: usize, id: u32) -> bool {
+pub fn pick_permits(
+    rules: &[JointRule],
+    slot: &Slot,
+    picks: &[Vec<u32>],
+    i: usize,
+    id: u32,
+) -> bool {
     (slot.repeat || !picks[i].contains(&id))
         && rules.iter().all(|r| match r {
             JointRule::Distinct { slots } if slots.contains(&(i as u32)) => !slots
@@ -28,7 +34,12 @@ pub fn pick_permits(rules: &[JointRule], slot: &Slot, picks: &[Vec<u32>], i: usi
 /// Whether `picks`, completed from slot `i`, can satisfy every rule.
 // Stop-first completion search. Prune impossible cardinality/menace prefixes
 // before branching; ordinary one-slot picks require no combinatorial enumeration.
-pub fn pick_feasible(slots: &[Slot], rules: &[JointRule], picks: &mut [Vec<u32>], i: usize) -> bool {
+pub fn pick_feasible(
+    slots: &[Slot],
+    rules: &[JointRule],
+    picks: &mut [Vec<u32>],
+    i: usize,
+) -> bool {
     let total: usize = picks.iter().map(Vec::len).sum();
     for r in rules {
         match r {

@@ -73,51 +73,152 @@ pub fn choose(
     let d = request;
     let beneficial =
         selected_program(catalog, observation).is_some_and(search_candidates::beneficial);
-    Ok(match (&d.reason,&d.shape) {
-        (Reason::Priority,_)=>{
-            let mut action=Action::Pass;
-            if view.active==Some(view.viewer) && view.stack.is_empty() && matches!(view.turn.step,TurnStep::PrecombatMain|TurnStep::PostcombatMain){
-                let plans=search_candidates::generate(catalog,observation,check)?;
-                if let Some(c)=plans.candidates.iter().find(|c|!matches!(c.plan,ActionPlan::Pass)){action=initial_action(&c.plan);}
+    Ok(match (&d.reason, &d.shape) {
+        (Reason::Priority, _) => {
+            let mut action = Action::Pass;
+            if view.active == Some(view.viewer)
+                && view.stack.is_empty()
+                && matches!(
+                    view.turn.step,
+                    TurnStep::PrecombatMain | TurnStep::PostcombatMain
+                )
+            {
+                let plans = search_candidates::generate(catalog, observation, check)?;
+                if let Some(c) = plans
+                    .candidates
+                    .iter()
+                    .find(|c| !matches!(c.plan, ActionPlan::Pass))
+                {
+                    action = initial_action(&c.plan);
+                }
             }
-            d.pick_one(&Candidate::Action{action})?
+            d.pick_one(&Candidate::Action { action })?
         }
-        (Reason::CommanderReturn{..},_)=>crate::policy::flag(d,Flag::CommandZone)?,
-        (Reason::OpeningHand{..},_)=>crate::policy::flag(d,Flag::Keep)?,
+        (Reason::CommanderReturn { .. }, _) => crate::policy::flag(d, Flag::CommandZone)?,
+        (Reason::OpeningHand { .. }, _) => crate::policy::flag(d, Flag::Keep)?,
         // CR 103.6: take every opening-hand action, first offered card first.
-        (Reason::OpeningHandAction,Shape::Pick{slots,..})=>Answer::Pick{picks:slots.iter().map(|s|s.allowed.iter().take(1).copied().collect()).collect()},
-        (_,Shape::Pay{cost,pool,step:PayStep::Spend})=>crate::mana_spend::pool_spend_answer(cost,pool).ok_or("cannot spend rollout cost")?,
-        (_,Shape::Pay{cost,pool,step:PayStep::Produce{..}})=>{
-            if search_candidates::spend(cost,&pool.available()).is_none() && let Some((sources,_))=search_candidates::funding(catalog,observation,cost) && let Some(object)=sources.first() {
-                crate::policy::payment_source(d,object.clone())?
-            }else{Answer::Pay{pay:PayAnswer::Finish{undo_on_failure:true}}}
+        (Reason::OpeningHandAction, Shape::Pick { slots, .. }) => Answer::Pick {
+            picks: slots
+                .iter()
+                .map(|s| s.allowed.iter().take(1).copied().collect())
+                .collect(),
+        },
+        (
+            _,
+            Shape::Pay {
+                cost,
+                pool,
+                step: PayStep::Spend,
+            },
+        ) => crate::mana_spend::pool_spend_answer(cost, pool).ok_or("cannot spend rollout cost")?,
+        (
+            _,
+            Shape::Pay {
+                cost,
+                pool,
+                step: PayStep::Produce { .. },
+            },
+        ) => {
+            if search_candidates::spend(cost, &pool.available()).is_none()
+                && let Some((sources, _)) = search_candidates::funding(catalog, observation, cost)
+                && let Some(object) = sources.first()
+            {
+                crate::policy::payment_source(d, object.clone())?
+            } else {
+                Answer::Pay {
+                    pay: PayAnswer::Finish {
+                        undo_on_failure: true,
+                    },
+                }
+            }
         }
-        (_,Shape::Order{items,min,..})=>Answer::Order{order:items.iter().take(*min as usize).copied().collect()},
-        (_,Shape::CombatDistribute{groups,..})=>mtg_core::combat_allocation_to_blockers(groups),
-        (_,Shape::Distribute{total,buckets,gates})=>crate::policy::damage_assignment(total,buckets,gates),
-        (Reason::Targets{..},Shape::Pick{slots,rules})=>{
-            let mut picks=Vec::<Vec<u32>>::new();
-            for (slot_index,slot) in slots.iter().enumerate(){
+        (_, Shape::Order { items, min, .. }) => Answer::Order {
+            order: items.iter().take(*min as usize).copied().collect(),
+        },
+        (_, Shape::CombatDistribute { groups, .. }) => {
+            mtg_core::combat_allocation_to_blockers(groups)
+        }
+        (
+            _,
+            Shape::Distribute {
+                total,
+                buckets,
+                gates,
+            },
+        ) => crate::policy::damage_assignment(total, buckets, gates),
+        (Reason::Targets { .. }, Shape::Pick { slots, rules }) => {
+            let mut picks = Vec::<Vec<u32>>::new();
+            for (slot_index, slot) in slots.iter().enumerate() {
                 let legal=slot.allowed.iter().copied().filter(|i| !rules.iter().any(|r|matches!(r,mtg_core::JointRule::Distinct{slots} if slots.contains(&(slot_index as u32)) && slots.iter().any(|s|picks.get(*s as usize).is_some_and(|p|p.contains(i))))));
-                let i=legal.clone().find(|i| match &d.candidates[*i as usize]{
-                    Candidate::Player{player}=>(*player==view.viewer)==beneficial,
-                    Candidate::Object{object}=>view.objects.iter().any(|o|o.handle==*object && (o.controller==view.viewer)==beneficial),
-                    _=>false
-                }).or_else(||legal.clone().next()).ok_or("empty rollout target domain")?;
+                let i = legal
+                    .clone()
+                    .find(|i| match &d.candidates[*i as usize] {
+                        Candidate::Player { player } => (*player == view.viewer) == beneficial,
+                        Candidate::Object { object } => view.objects.iter().any(|o| {
+                            o.handle == *object && (o.controller == view.viewer) == beneficial
+                        }),
+                        _ => false,
+                    })
+                    .or_else(|| legal.clone().next())
+                    .ok_or("empty rollout target domain")?;
                 // CR 115.3: a counted group slot names `min` distinct objects.
-                let mut pick=vec![i];
-                pick.extend(legal.filter(|j|*j!=i).take((slot.min as usize).saturating_sub(1)));
+                let mut pick = vec![i];
+                pick.extend(
+                    legal
+                        .filter(|j| *j != i)
+                        .take((slot.min as usize).saturating_sub(1)),
+                );
                 picks.push(pick);
             }
-            Answer::Pick{picks}
+            Answer::Pick { picks }
         }
-        (Reason::Attackers,Shape::Pick{slots,rules})=>Answer::Pick{picks:crate::policy::plan_attacks(slots,rules,
-            |n|slots[n].subject.is_some_and(|i|matches!(&d.candidates[i as usize],Candidate::Object{object} if view.objects.iter().any(|o|o.handle==*object && o.characteristics.as_ref().and_then(|c|c.power.as_ref()).is_some_and(|p|p>&Quantity::zero())))),
-            |n|{let mut defenders=slots[n].allowed.clone();defenders.sort_by_key(|i|match d.candidates[*i as usize]{Candidate::Player{player}=>(player.0+4-view.viewer.0)%4,_=>u8::MAX});defenders},
-            |_|true)},
-        (Reason::Discard|Reason::ResolveDiscard|Reason::LegendRule{..}|Reason::UntapStep{..},Shape::Pick{slots,..})=>Answer::Pick{picks:slots.iter().map(|s|s.allowed.iter().rev().take(s.min as usize).copied().collect()).collect()},
-        (Reason::Replacement{..}|Reason::OrderCosts|Reason::Sacrifice|Reason::Blockers,Shape::Pick{slots,..})=>Answer::Pick{picks:slots.iter().map(|s|s.allowed.iter().take(s.min as usize).copied().collect()).collect()},
-        _=>return Err("outside foundations rollout policy".into())
+        (Reason::Attackers, Shape::Pick { slots, rules }) => Answer::Pick {
+            picks: crate::policy::plan_attacks(
+                slots,
+                rules,
+                |n| {
+                    slots[n].subject.is_some_and(|i|matches!(&d.candidates[i as usize],Candidate::Object{object} if view.objects.iter().any(|o|o.handle==*object && o.characteristics.as_ref().and_then(|c|c.power.as_ref()).is_some_and(|p|p>&Quantity::zero()))))
+                },
+                |n| {
+                    let mut defenders = slots[n].allowed.clone();
+                    defenders.sort_by_key(|i| match d.candidates[*i as usize] {
+                        Candidate::Player { player } => (player.0 + 4 - view.viewer.0) % 4,
+                        _ => u8::MAX,
+                    });
+                    defenders
+                },
+                |_| true,
+            ),
+        },
+        (
+            Reason::Discard
+            | Reason::ResolveDiscard
+            | Reason::LegendRule { .. }
+            | Reason::UntapStep { .. },
+            Shape::Pick { slots, .. },
+        ) => Answer::Pick {
+            picks: slots
+                .iter()
+                .map(|s| {
+                    s.allowed
+                        .iter()
+                        .rev()
+                        .take(s.min as usize)
+                        .copied()
+                        .collect()
+                })
+                .collect(),
+        },
+        (
+            Reason::Replacement { .. } | Reason::OrderCosts | Reason::Sacrifice | Reason::Blockers,
+            Shape::Pick { slots, .. },
+        ) => Answer::Pick {
+            picks: slots
+                .iter()
+                .map(|s| s.allowed.iter().take(s.min as usize).copied().collect())
+                .collect(),
+        },
+        _ => return Err("outside foundations rollout policy".into()),
     })
 }
 pub fn target_answer(targets: &TargetPlan, d: &Decision<Viewer>) -> Result<Answer, String> {

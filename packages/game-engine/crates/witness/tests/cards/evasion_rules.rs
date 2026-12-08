@@ -557,7 +557,10 @@ fn a_declaration_limit_counts_the_whole_declaration() {
         // Rule 3: a second blocker is refused.
         (
             arbiter_blocks,
-            vec![Blocks(&[1], &[(2, 1), (3, 1)], false), Blocks(&[1], &[(2, 1)], true)],
+            vec![
+                Blocks(&[1], &[(2, 1), (3, 1)], false),
+                Blocks(&[1], &[(2, 1)], true),
+            ],
         ),
         // CR 508.1d with no limit: a paid attack never excuses a free one.
         (&PAID[..11], vec![Attacks(&[(1, 3)], true)]),

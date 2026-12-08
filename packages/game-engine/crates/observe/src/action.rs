@@ -129,7 +129,8 @@ impl Composer {
                             let idx = pointer(d, id)?;
                             if pick_permits(rules, slot, &picks, i, id) {
                                 picks[i].push(id);
-                                choices.pointer[idx] = pick_feasible(slots, rules, &mut picks, i) as u8;
+                                choices.pointer[idx] =
+                                    pick_feasible(slots, rules, &mut picks, i) as u8;
                                 picks[i].pop();
                             }
                         }
