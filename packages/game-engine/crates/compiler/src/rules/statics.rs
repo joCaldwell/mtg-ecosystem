@@ -1038,9 +1038,9 @@ fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
             .map(|child| {
                 let mut part = what.clone();
                 if let ast::ObjectRef::Each(x) = &mut part {
-                    x.filter = Box::new(child.clone());
+                    *x.filter = child.clone();
                 } else if let ast::ObjectRef::All(x) = &mut part {
-                    x.filter = Box::new(child.clone());
+                    *x.filter = child.clone();
                 }
                 part
             })
