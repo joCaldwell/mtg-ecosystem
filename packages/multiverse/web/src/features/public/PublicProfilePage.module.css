@@ -1,9 +1,32 @@
-/* A centred column with the app's page header and the My decks roster grid. */
+/* A profile (contract §18.5): the person's banner, then Decks and Comments tabs. */
 .page {
   --page-width: var(--public-profile-w);
   --page-gutter: var(--s-6);
   padding-bottom: var(--s-8);
 }
+
+.hero { --art-feature-height: 14rem; margin-block-end: var(--s-5); }
+.heroContent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s-4);
+  width: 100%;
+  max-width: var(--page-width);
+  margin-inline: auto;
+  padding: var(--s-7) var(--page-gutter);
+}
+.face > span { inline-size: 4.5rem; block-size: 4.5rem; }
+.name { min-width: 0; }
+.name h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.25rem);
+  letter-spacing: -.03em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.meta { margin: var(--s-1) 0 0; color: var(--text-soft); font-size: var(--text-sm); }
+.acts { margin-inline-start: auto; }
 
 .content {
   width: 100%;
@@ -11,8 +34,24 @@
   margin-inline: auto;
   padding-inline: var(--page-gutter);
 }
-
+.tabs { margin-block-end: var(--s-5); }
 
 .roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--deck-card-min)), 1fr)); gap: var(--s-5); padding: 0; margin: 0; list-style: none; }
 
-@media (max-width: 719px) { .page { --page-gutter: var(--s-4); } }
+/* Comments: a plain list with rules between items, no boxes (like a playgroup feed). */
+.comments { max-width: 46rem; padding: 0; margin: 0; list-style: none; }
+.comment { padding-block: var(--s-4); border-block-end: 1px solid var(--line); }
+.comment:first-child { padding-block-start: 0; }
+.deck { display: grid; grid-template-columns: auto 1fr; column-gap: var(--s-3); align-items: center; color: inherit; text-decoration: none; }
+.thumb { grid-row: span 2; inline-size: 3rem; }
+.deckName { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck:hover .deckName { text-decoration: underline; }
+.when { color: var(--faint); font-size: var(--text-xs); }
+.body { margin: var(--s-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 719px) {
+  .page { --page-gutter: var(--s-4); }
+  .hero { --art-feature-height: 12rem; }
+  .heroContent { padding-block: var(--s-5); }
+  .face > span { inline-size: 3.25rem; block-size: 3.25rem; }
+}

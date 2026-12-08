@@ -17,7 +17,9 @@ const REASONS: Array<{ value: ReportReason; label: string }> = [
 
 type Open = { report: "deck" | "profile" } | { block: true } | null;
 
-export function SafetyMenu({ handle, slug, deckName, size }: { handle: string; slug?: string; deckName?: string; size?: ButtonProps["size"] }) {
+/** `extra` items (a profile's Copy link) lead the menu, and stand alone while
+ *  the viewer's relations load or when there is no one to report. */
+export function SafetyMenu({ handle, slug, deckName, size, extra = [], variant = "ghost" }: { handle: string; slug?: string; deckName?: string; size?: ButtonProps["size"]; extra?: MenuItem[]; variant?: "ghost" | "glass" }) {
   const { toast } = useToast(), phone = useIsPhone();
   const [relations, setRelations] = useState<Relations | null>(null);
   const [open, setOpen] = useState<Open>(null);
@@ -30,29 +32,31 @@ export function SafetyMenu({ handle, slug, deckName, size }: { handle: string; s
     api.relations(slug ? { slug } : { handle }).then(r => current && setRelations(r), () => {});
     return () => { current = false; };
   }, [slug, handle, hosted]);
-  if (!relations || relations.self) return null;
-  const rel = relations;
-
+  // One Menu in one place, so a menu opened while relations load stays open when they arrive.
+  const rel = relations && !relations.self ? relations : null;
   async function unblock() {
+    if (!rel) return;
     try { setRelations({ ...rel, blocked: (await api.unblock(handle)).blocked.some(b => b.handle === handle) }); toast(`Unblocked @${handle}.`); }
     catch (e) { toast(`Couldn't unblock @${handle}. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => void unblock() } }); }
   }
-  const items: MenuItem[] = [
+  const items: MenuItem[] = !rel ? extra : [
+    ...extra,
     ...(slug ? [{ id: "deck", label: rel.reported_deck ? "Deck reported" : "Report deck…", disabled: rel.reported_deck, onSelect: () => setOpen({ report: "deck" as const }) }] : []),
-    { id: "profile", label: rel.reported_profile ? `@${handle} reported` : `Report @${handle}…`, disabled: rel.reported_profile, onSelect: () => setOpen({ report: "profile" }) },
+    { id: "profile", label: rel.reported_profile ? `@${handle} reported` : `Report @${handle}…`, disabled: rel.reported_profile, separated: extra.length > 0, onSelect: () => setOpen({ report: "profile" }) },
     rel.blocked
       ? { id: "unblock", label: `Unblock @${handle}`, separated: true, onSelect: () => void unblock() }
       : { id: "block", label: `Block @${handle}…`, tone: "cut", separated: true, onSelect: () => setOpen({ block: true }) },
   ];
-  const reported = slug ? rel.reported_deck : rel.reported_profile;
+  if (!items.length) return null;
+  const reported = rel && (slug ? rel.reported_deck : rel.reported_profile);
   return <>
     {reported && <Chip>Reported</Chip>}
-    {rel.blocked && <Chip>Blocked</Chip>}
-    <Menu icon="more" label="More" variant="ghost" size={size ?? (phone ? "touch" : "sm")} align="end" items={items} />
-    {open && "report" in open && <ReportDialog target={open.report === "deck" ? { kind: "deck", slug: slug!, name: deckName, handle } : { kind: "profile", handle }}
+    {rel?.blocked && <Chip>Blocked</Chip>}
+    <Menu icon="more" label="More" variant={variant} size={size ?? (phone ? "touch" : "sm")} align="end" items={items} />
+    {rel && open && "report" in open && <ReportDialog target={open.report === "deck" ? { kind: "deck", slug: slug!, name: deckName, handle } : { kind: "profile", handle }}
       onClose={() => setOpen(null)}
       onReported={() => { setRelations({ ...rel, ...(open.report === "deck" ? { reported_deck: true } : { reported_profile: true }) }); setOpen(null); toast("Reported. An admin will review it."); }} />}
-    {open && "block" in open && <BlockDialog handle={handle} onClose={() => setOpen(null)}
+    {rel && open && "block" in open && <BlockDialog handle={handle} onClose={() => setOpen(null)}
       onBlocked={() => { setRelations({ ...rel, blocked: true }); setOpen(null); toast(`Blocked @${handle}.`); }} />}
   </>;
 }
