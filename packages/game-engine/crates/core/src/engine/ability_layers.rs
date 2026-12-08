@@ -595,7 +595,9 @@ fn effect_granted_triggers(
                 gives,
                 spent_by,
             } => {
-                let SpellRuleGift::Trigger { ability } = &**gives;
+                let SpellRuleGift::Trigger { ability } = &**gives else {
+                    return None;
+                };
                 let applies = if *next {
                     *spent_by == Some(entry.id)
                 } else {
@@ -754,6 +756,7 @@ pub(in crate::engine) fn effect_granted_triggered(
         .and_then(|e| match &e.kind {
             ResolvedEffectKind::SpellRule { gives, .. } => match &**gives {
                 SpellRuleGift::Trigger { ability } => Some(ability),
+                SpellRuleGift::CantBeCountered => None,
             },
             _ => None,
         })

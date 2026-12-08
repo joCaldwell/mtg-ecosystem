@@ -150,13 +150,13 @@ pub(super) fn grant_cast_keyword(
     }))
 }
 
-/// CR 611.2f, 113.10, 601.2a: "the next [spells] [caster] casts this turn
-/// has [cast keyword]". The rule waits for the first matching spell put on
-/// the stack, read from the characteristics it has as it moves there (CR
-/// 601.2a), so its filter is characteristics only. One gained cast keyword
-/// per instruction; storm only where no permanent spell matches (CR
-/// 702.40a). "Can't be countered", a zone and any other occurrence reject
-/// by name.
+/// CR 611.2f, 113.10, 601.2a, 101.2: "the next [spells] [caster] casts
+/// this turn has [cast keyword]" or "can't be countered". The rule waits
+/// for the first matching spell put on the stack, read from the
+/// characteristics it has as it moves there (CR 601.2a), so its filter is
+/// characteristics only. One gained cast keyword per instruction; storm
+/// only where no permanent spell matches (CR 702.40a). A zone and any
+/// other occurrence reject by name.
 pub(super) fn modify_spells_cast(
     cx: &mut StepCx<'_>,
     e: &ast::EffectModifySpellsCast,
@@ -189,31 +189,50 @@ pub(super) fn modify_spells_cast(
     let [modifier] = e.modifiers.as_slice() else {
         return Err(step(S, "modifiers"));
     };
-    let ast::EffectModifySpellsCastModifiersItem::Abilities(m) = modifier else {
-        return Err(step(S, "cant"));
+    use ast::EffectModifySpellsCastModifiersItem as M;
+    let qualified = match modifier {
+        M::Cant(m) => {
+            m.for_each.is_some()
+                || m.multiplier.is_some()
+                || m.value_scope.is_some()
+                || m.condition.is_some()
+                || m.condition_scope.is_some()
+        }
+        M::Abilities(m) => {
+            m.for_each.is_some()
+                || m.multiplier.is_some()
+                || m.value_scope.is_some()
+                || m.condition.is_some()
+                || m.condition_scope.is_some()
+        }
     };
-    if m.for_each.is_some()
-        || m.multiplier.is_some()
-        || m.value_scope.is_some()
-        || m.condition.is_some()
-        || m.condition_scope.is_some()
-    {
+    if qualified {
         return Err(step(S, "modifier:qualified"));
     }
-    let permanent = !crate::rules::statics::instant_or_sorcery(&spells);
-    let [ability] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
-        &m.abilities,
-        permanent,
-        cx.source_block,
-    )?)
-    .map_err(|_| step(S, "abilities"))?;
+    let gives = match modifier {
+        // CR 101.2: "can't be countered".
+        M::Cant(m) => match *m.action {
+            ast::CantAction::BeCountered => SpellRuleGift::CantBeCountered,
+            _ => return Err(step(S, "cant")),
+        },
+        M::Abilities(m) => {
+            let permanent = !crate::rules::statics::instant_or_sorcery(&spells);
+            let [ability] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
+                &m.abilities,
+                permanent,
+                cx.source_block,
+            )?)
+            .map_err(|_| step(S, "abilities"))?;
+            SpellRuleGift::Trigger { ability }
+        }
+    };
     Ok(cx.act(Verb::InstallRule {
         rule: InstallableRule::SpellRule(SpellRule {
             caster,
             spells,
             from: None,
             next: true,
-            gives: SpellRuleGift::Trigger { ability },
+            gives,
         }),
         until,
     }))
