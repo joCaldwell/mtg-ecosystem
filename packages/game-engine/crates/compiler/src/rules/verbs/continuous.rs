@@ -288,6 +288,25 @@ pub(super) fn lower_become(
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
+    // CR 707.2, 611.2c: "becomes a copy of [permanent]", with no other
+    // change, for its printed duration. Exceptions (CR 707.9) reject.
+    if let ast::BecomeSpec {
+        copy_of: Some(original),
+        copy_exceptions,
+        types: None,
+        subtypes: None,
+        colors: None,
+        power: None,
+        toughness: None,
+        in_addition: None,
+    } = spec
+    {
+        if copy_exceptions.is_some() {
+            return Err(step("become", "copy_exception"));
+        }
+        let of = super::tokens::copied_permanent(cx, original, "become")?;
+        return setter(cx, what, vec![Change::Copy { of }], duration);
+    }
     let ast::BecomeSpec {
         copy_of: None,
         copy_exceptions: None,

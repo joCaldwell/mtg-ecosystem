@@ -18,6 +18,7 @@ mod colour_counts;
 mod committed_event_roles;
 mod continuous;
 mod control;
+mod copy_effects;
 mod costs;
 mod counted_amounts;
 mod counted_results;

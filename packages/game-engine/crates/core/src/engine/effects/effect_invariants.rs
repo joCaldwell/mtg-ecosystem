@@ -506,6 +506,28 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && e.target_handles.len() == 4
                             && txn.state.rules.cards.contains_key(&target.card)
                     }
+                    // CR 707.2, 613.2a, 400.7: a copy effect on the one
+                    // incarnation it captured, dropped as that one leaves;
+                    // its saved values name a printed face (CR 707.2b).
+                    (
+                        Node::Do(
+                            verb @ Verb::Continuous {
+                                what,
+                                changes,
+                                until,
+                            },
+                        ),
+                        ResolvedEffectKind::Copy { target, values },
+                    ) => {
+                        once && *until == e.duration.until
+                            && verb.continuous_admits_until() == Some(true)
+                            && matches!(changes.as_slice(), [Change::Copy { .. }])
+                            && txn.valid_continuous_capture(e, what, std::slice::from_ref(target))
+                            && txn
+                                .current(*target)
+                                .is_ok_and(|o| o.zone == Zone::Battlefield)
+                            && !matches!(values, CopiedValues::Card { key } if txn.face_definition(*key).is_err())
+                    }
                     // CR 502.3, 400.7: a skip of the incarnation bound as it
                     // was installed; it is dropped as that one leaves. Phasing
                     // out is not leaving (CR 702.26d), so the skip stays.

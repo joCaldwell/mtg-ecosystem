@@ -464,6 +464,7 @@ fn facts(
                     ResolvedEffectKind::RegenerationShield { target }
                     | ResolvedEffectKind::ActivationProhibition { target, .. }
                     | ResolvedEffectKind::UntapSkip { target, .. }
+                    | ResolvedEffectKind::Copy { target, .. }
                     | ResolvedEffectKind::CombatProhibition {
                         affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
                         ..

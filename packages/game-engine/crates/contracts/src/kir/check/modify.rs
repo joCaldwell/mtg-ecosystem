@@ -178,6 +178,10 @@ impl Walk<'_, '_> {
         if let Until::AsLongAs { cond } = until {
             self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
         }
+        // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
+        if let [Change::Copy { .. }] = changes {
+            return self.audit_continuous_objects(what);
+        }
         let mut animation = None;
         let mut subtypes = None;
         let mut base = None;

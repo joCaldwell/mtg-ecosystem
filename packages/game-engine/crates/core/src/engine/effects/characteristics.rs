@@ -858,6 +858,7 @@ fn create_resolved_effect(
         | ResolvedEffectKind::MoveReplacement { target, .. }
         | ResolvedEffectKind::ActivationProhibition { target, .. }
         | ResolvedEffectKind::UntapSkip { target, .. }
+        | ResolvedEffectKind::Copy { target, .. }
         | ResolvedEffectKind::CombatProhibition {
             affects: CombatProhibitionScope::Target { target },
             ..

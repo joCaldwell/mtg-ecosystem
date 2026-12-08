@@ -119,13 +119,14 @@ fn rest_in_peace_exiles_graveyards_and_replaces_the_actual_noncreature_departure
             let movement = departure.zone_change().unwrap();
             assert_eq!(movement.previous, ring);
             assert_eq!(movement.destination, Zone::Exile);
-            assert_eq!(
-                movement.redirect.as_ref().unwrap().applied,
+            assert!(matches!(
+                movement.redirect.as_ref().unwrap().applied.as_slice(),
                 [MoveReplacementKey::Static {
-                    source: rip,
-                    ability: 0
-                }]
-            );
+                    source,
+                    ability: 0,
+                    ..
+                }] if *source == rip
+            ));
             assert_eq!(
                 departure.lineage.as_ref().unwrap().applied_moves,
                 movement.redirect.as_ref().unwrap().applied

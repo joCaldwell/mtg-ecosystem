@@ -613,6 +613,7 @@ pub(super) fn perform_card_copies(
     else {
         return Err("card copy outside an instruction".into());
     };
+    let program_key = txn.entry(stack_id)?.program_key()?;
     for original in originals {
         let card_oracle_id = txn
             .state
@@ -632,6 +633,7 @@ pub(super) fn perform_card_copies(
                     source,
                     origin: Some(tokens::TokenOrigin {
                         stack_id,
+                        key: program_key,
                         instruction: cursor,
                         path: task.path.clone(),
                     }),

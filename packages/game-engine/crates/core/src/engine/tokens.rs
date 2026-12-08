@@ -83,11 +83,13 @@ pub struct TokenIdentity {
 
 /// CR 111.1: the instruction and node address
 /// ([`mtg_contracts::kir::Node::performed_once_at`]) whose recipe created a
-/// token. A top-level creation has an empty path.
+/// token. A top-level creation has an empty path. `key`: the values whose
+/// program ran it (CR 113.7a), a copied ability's included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenOrigin {
     pub stack_id: StackId,
+    pub key: copiable_identity::ValuesKey,
     pub instruction: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
@@ -248,7 +250,11 @@ fn token_copy_view(
 ) -> Result<(CopiableView<'static>, bool, Option<CopiedValues>), String> {
     if txn.is_battlefield_object(original) {
         let live = txn.current(original)?;
-        return Ok((CopiableView::Live(original), live.face_down, live.copy));
+        return Ok((
+            CopiableView::Live(original),
+            live.face_down,
+            txn.effective_copy(live),
+        ));
     }
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     if entry.source_id()? != original {
@@ -270,27 +276,23 @@ fn token_copy_view(
     ))
 }
 
-/// CR 111.1, 707.2: whether a program printed on the creator card, on either
-/// face, satisfies `holds`. The read is card-level and fixed: the creator's
-/// current face, zone and face-down status never change the answer
-/// (CR 708.2a, 712.18), and a creator that has left is not read by its id.
-/// A token creator's card is its kept identity definition.
+/// CR 111.1, 113.7a: whether a program of the values that created a token
+/// (its origin's key) satisfies `holds`. A copied ability runs the copied
+/// card's program, so the creator's own card, face, zone and face-down
+/// status never change the answer (CR 707.2, 708.2a, 712.18).
 fn creator_program_holds(
     txn: &RulesTxn,
-    creator: ObjectId,
+    origin: Option<&TokenOrigin>,
     holds: &mut dyn FnMut(&SpellProgram) -> bool,
 ) -> Result<bool, String> {
-    // CAP-73 1b: keeps the creator's values key, as a resolution trigger's
-    // creator program does, so a token a copied ability made restores.
-    let definition = txn.physical_definition(creator.card)?;
-    Ok([CardFace::Front, CardFace::Back]
-        .into_iter()
-        .filter_map(|face| definition.face(face))
-        .flat_map(|face| {
-            face.spell_programs()
-                .chain(face.triggered.iter().flat_map(|a| a.programs()))
-                .chain(face.activated.iter().flat_map(|a| a.programs()))
-        })
+    let Some(origin) = origin else {
+        return Ok(false);
+    };
+    let face = txn.face_definition(origin.key)?;
+    Ok(face
+        .spell_programs()
+        .chain(face.triggered.iter().flat_map(|a| a.programs()))
+        .chain(face.activated.iter().flat_map(|a| a.programs()))
         .any(holds))
 }
 impl RulesTxn {
@@ -806,6 +808,7 @@ fn create_evaluated_tokens(
     // that created it, including members a replacement added.
     let origin = TokenOrigin {
         stack_id,
+        key: txn.entry(stack_id)?.program_key()?,
         instruction: cursor,
         path: path.to_vec(),
     };
@@ -1101,7 +1104,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                 };
                 // CR 111.1: the source may be a spell, an activation, or a
                 // triggered ability (including a quoted or resolving trigger).
-                if !creator_program_holds(txn, t.source, &mut |program| creates(program))?
+                if !creator_program_holds(txn, origin, &mut |program| creates(program))?
                     && !txn.resolution_trigger_created_token(t.source, origin, recipe)?
                     && !granted_creates(&creates)?
                 {
@@ -1155,7 +1158,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     if !provenance
                         || txn.state.rules.tokens.contains_key(&t.source.card)
                             && t.source.card.0 >= id.0
-                        || !creator_program_holds(txn, t.source, &mut |program| {
+                        || !creator_program_holds(txn, t.origin.as_ref(), &mut |program| {
                             program.instructions.iter().any(
                                 |Instruction::Kernel { node, .. }| node.any_verb(&mut copies_token),
                             )
@@ -1278,7 +1281,9 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                             .objects
                             .get(&original.card)
                             .is_none_or(|object| original.incarnation > object.id.incarnation)
-                        || !creator_program_holds(txn, t.source, &mut |program| copies(program))?
+                        || !creator_program_holds(txn, t.origin.as_ref(), &mut |program| {
+                            copies(program)
+                        })?
                     {
                         return Err("snapshot card copy provenance invariant".into());
                     }

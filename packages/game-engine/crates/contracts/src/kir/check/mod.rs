@@ -2490,6 +2490,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if changes.is_empty() {
                     return kind("empty continuous effect");
                 }
+                // CR 707.2, 613.2a: a copy effect makes one object a copy of
+                // one permanent, and no other change shares its effect.
+                if changes.iter().any(|c| matches!(c, Change::Copy { .. })) {
+                    let (SetExpr::One { object }, [_]) = (what, changes.as_slice()) else {
+                        return kind("copy effect shape");
+                    };
+                    self.expect(object, &[RefKind::Object], "copy recipient")?;
+                }
                 for change in changes {
                     self.resolving_change(change)?;
                 }
@@ -2561,6 +2569,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => Ok(()),
             Change::Controller { player } => self.player(player),
+            Change::Copy { of } => self
+                .expect(of, &[RefKind::Object], "copied permanent")
+                .map(drop),
             Change::RemoveAllAbilities { .. } => Ok(()),
             // CR 205.1a, 305.7: resolving type replacement is not admitted.
             Change::SetCardTypes { .. }

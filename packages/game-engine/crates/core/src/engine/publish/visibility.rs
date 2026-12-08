@@ -1598,14 +1598,17 @@ fn object_core(
     } else {
         None
     };
-    // CR 707.2, 707.3: the printed card a copy's values came from: a token
-    // or spell copy's saved card, or what an entry copy reads.
-    let copied_oracle_id = match txn.state.rules.tokens.get(&object.id.card) {
-        Some(copy) => copy.spec.copied_oracle_id().map(str::to_owned),
-        None if object.copy.is_some() => {
-            txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id))?)?
-        }
-        None => None,
+    // CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
+    // what a copy effect it has now reads, or a token or spell copy's saved
+    // card.
+    let copied_oracle_id = if txn.effective_copy(object).is_some() {
+        txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id))?)?
+    } else {
+        txn.state
+            .rules
+            .tokens
+            .get(&object.id.card)
+            .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
     };
     Ok(ObjectCore {
         names: txn
@@ -2045,9 +2048,25 @@ fn publish_full(
 ) -> Result<ProjectionCache, String> {
     let previous = _txn.published.clone();
     let rules = &_txn.state.rules;
-    let dirty = previous
-        .as_ref()
-        .map(|old| rules.objects.changed_cards(&old.rules.objects));
+    let dirty = previous.as_ref().map(|old| {
+        let mut dirty = rules.objects.changed_cards(&old.rules.objects);
+        // CR 613.2a: a copy effect that begins or ends changes its target's
+        // copiable values, its static abilities included, while the object
+        // itself is unchanged.
+        if !Shared::same(&rules.effects, &old.rules.effects) {
+            let (now, was) = (rules.copy_effects(), old.rules.copy_effects());
+            let changed = |a: &BTreeMap<ObjectId, CopiedValues>,
+                           b: &BTreeMap<ObjectId, CopiedValues>| {
+                a.iter()
+                    .filter(|(id, values)| b.get(id) != Some(values))
+                    .map(|(id, _)| id.card)
+                    .collect::<Vec<_>>()
+            };
+            dirty.extend(changed(now, was));
+            dirty.extend(changed(was, now));
+        }
+        dirty
+    });
     let same_definitions = previous.as_ref().is_some_and(|old| {
         Arc::ptr_eq(&rules.cards, &old.rules.cards) && Arc::ptr_eq(&rules.tokens, &old.rules.tokens)
     });
