@@ -620,7 +620,15 @@ fn priority_spell_with_grant(
         return Err(RuleError::illegal("invalid or unsupported cast"));
     }
     let program = definition.spell.as_ref().ok_or("missing cast program")?;
-    if txn.cast_prohibited(player, &definition.characteristics)? {
+    let values = proposal_values(
+        txn,
+        object,
+        face,
+        false,
+        player,
+        &definition.characteristics,
+    )?;
+    if txn.cast_prohibited(player, &values)? {
         return Err(RuleError::illegal(
             "a rule says this player can't cast this spell",
         ));
@@ -636,16 +644,14 @@ fn priority_spell_with_grant(
             "main-phase spell casting requires active-player main-phase priority and empty stack",
         ));
     }
-    if let Some(reason) =
-        txn.spell_proposal_obstacle(program, player, &definition.characteristics)?
-    {
+    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values)? {
         match &definition.alternative_spell {
             Some(alternate)
                 if txn
                     .alternative_cost_offer(definition, object.zone, player, ordinary_graveyard)?
                     .is_some()
                     && txn
-                        .spell_proposal_obstacle(alternate, player, &definition.characteristics)?
+                        .spell_proposal_obstacle(alternate, player, &values)?
                         .is_none() => {}
             _ => return Err(RuleError::illegal(reason)),
         }
@@ -730,6 +736,27 @@ fn priority_spell_with_grant(
         play_permission,
     })
 }
+/// CR 601.2f, 601.3e: `object` cast by `player` as `face`, read with the
+/// values it would have on the stack, which a cast prohibition and the
+/// proposal checks see.
+fn proposal_values<'a>(
+    txn: &RulesTxn,
+    object: &Object,
+    face: CardFace,
+    face_down: bool,
+    player: PlayerId,
+    printed: &'a Characteristics,
+) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+    let spell = Object {
+        entry_selection: None,
+        id: ObjectId { face, ..object.id },
+        controller: player,
+        face_down,
+        ..object.clone()
+    };
+    txn.proposal_characteristics(&spell, printed)
+}
+
 fn face_down_announcement(
     txn: &RulesTxn,
     player: PlayerId,
@@ -763,7 +790,15 @@ fn face_down_announcement(
         .as_ref()
         .ok_or("missing face-down program")?;
     // CR 708.4: a face-down spell has only its face-down characteristics.
-    if txn.cast_prohibited(player, &face_down.characteristics)? {
+    let values = proposal_values(
+        txn,
+        object,
+        CardFace::Front,
+        true,
+        player,
+        &face_down.characteristics,
+    )?;
+    if txn.cast_prohibited(player, &values)? {
         return Err(RuleError::illegal(
             "a rule says this player can't cast this spell",
         ));
@@ -776,9 +811,7 @@ fn face_down_announcement(
             "main-phase spell casting requires active-player main-phase priority and empty stack",
         ));
     }
-    if let Some(reason) =
-        txn.spell_proposal_obstacle(program, player, &face_down.characteristics)?
-    {
+    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values)? {
         return Err(RuleError::illegal(reason));
     }
     Ok(SpellAnnouncement {
@@ -1089,9 +1122,17 @@ fn resolution_spell_announcement(
     };
     // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
     // one a rule can prohibit; the card stays where it is.
-    if txn.cast_prohibited(player, &definition.characteristics)?
+    let values = proposal_values(
+        txn,
+        current,
+        face,
+        false,
+        player,
+        &definition.characteristics,
+    )?;
+    if txn.cast_prohibited(player, &values)?
         || txn
-            .spell_proposal_obstacle(program, player, &definition.characteristics)?
+            .spell_proposal_obstacle(program, player, &values)?
             .is_some()
     {
         return Ok(None);

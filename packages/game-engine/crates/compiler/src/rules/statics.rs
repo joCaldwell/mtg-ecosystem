@@ -1012,10 +1012,6 @@ fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
     Ok(Scope::matching(static_filter(&filter)?))
 }
 
-/// CR 109.2, 109.2a-b, 611.3a: a characteristic change on "spells" reaches
-/// the stack, and one on "cards that aren't on the battlefield" every other
-/// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
-/// other subject, which [`scope`] lowers.
 /// CR 611.3a: a set named as alternatives of different classes ("cards
 /// that aren't on the battlefield, spells, and permanents"), one per
 /// part, since each class reads its own zones.
@@ -1048,6 +1044,10 @@ fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
     )
 }
 
+/// CR 109.2, 109.2a-b, 611.3a: a characteristic change on "spells" reaches
+/// the stack, and one on "cards that aren't on the battlefield" every other
+/// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
+/// other subject, which [`scope`] lowers.
 fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
     let mut filter = match what {
         ast::ObjectRef::Each(x) => x.filter.clone(),

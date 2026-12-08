@@ -45,6 +45,9 @@ const SHIFTING_SKY: &str = record!("4634fd4e-5b38-4cfb-ab73-bf3b14b3bdee");
 /// battlefield, spells, and permanents are the chosen color in addition to
 /// their other colors."
 const PAINTERS_SERVANT: &str = record!("baf93873-35e6-4bf2-bdcc-78a5206422fb");
+/// "When Llawan enters, return all blue creatures your opponents control to
+/// their owners' hands. Your opponents can't cast blue creature spells."
+const LLAWAN: &str = record!("55f9a9a2-2842-4555-8b54-03aebc8d6fb8");
 /// "Destroy target artifact or enchantment."
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 /// "{T}: Target creature becomes the color or colors of your choice until
@@ -724,8 +727,9 @@ fn the_color_or_colors_of_your_choice() {
 
 /// CR 105.3, 611.3a, 613.1e: Painter's Servant names blue and adds it to
 /// permanents (a land too), cards in hand and graveyard, and a spell as it
-/// is cast. Seat 1 still sees nothing of seat 0's hand. A later "becomes
-/// the color of your choice" replaces the added blue (CR 613.7).
+/// is cast. Seat 1 still sees nothing of seat 0's hand. Seat 1's Llawan
+/// now stops seat 0 casting the green creature (CR 601.3). A later
+/// "becomes the color of your choice" replaces the added blue (CR 613.7).
 #[test]
 fn painters_servant_adds_its_colour_everywhere() {
     const PAINTER: u32 = 0;
@@ -735,8 +739,11 @@ fn painters_servant_adds_its_colour_everywhere() {
     const DEAD_BEARS: u32 = 4;
     const ISLANDS: [u32; 2] = [5, 6];
     const FORESTS: [u32; 2] = [7, 8];
+    const BOLT: u32 = 10;
+    const MOUNTAIN: u32 = 11;
     let catalog = catalog_of(&[
         (PAINTERS_SERVANT, Tiers::EXECUTES),
+        (LLAWAN, Tiers::EXECUTES),
         (TIDAL_VISIONARY, Tiers::EXECUTES),
         (YARGLE_AND_MULTANI, Tiers::ALL),
     ]);
@@ -750,7 +757,10 @@ fn painters_servant_adds_its_colour_everywhere() {
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false);
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Llawan, Cephalid Empress", 1, 1, false)
+        .permanent_or_hand("Lightning Bolt", 0, 0, true)
+        .permanent_or_hand("Mountain", 0, 0, false);
     let mut g = Game::with_trace(
         board.libraries("Island", 8).seed([61; 32]).prepare(),
         TraceMode::Detailed,
@@ -776,9 +786,21 @@ fn painters_servant_adds_its_colour_everywhere() {
         o.zone != (Zone::Hand { owner: P0 }) || (o.characteristics.is_none() && o.names.is_none())
     }));
 
-    Driver::cast(&mut g, CardId(HAND_BEARS));
-    Driver::pay(&mut g, &FORESTS);
-    assert_eq!(colors(&g, HAND_BEARS), [Color::U, Color::G]);
+    let d = Driver::request(&mut g, u64::MAX);
+    let cast = |card| Candidate::Action {
+        action: Action::Cast {
+            card: object(&g, card),
+        },
+    };
+    assert!(d.candidates.contains(&cast(BOLT)));
+    assert!(!d.candidates.contains(&cast(HAND_BEARS)));
+
+    Driver::cast(&mut g, CardId(BOLT));
+    let d = Driver::request(&mut g, u64::MAX);
+    let target = object(&g, YARGLE);
+    g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+    Driver::pay(&mut g, &[MOUNTAIN]);
+    assert_eq!(colors(&g, BOLT), [Color::U, Color::R]);
     settle(&mut g);
 
     activate(&mut g, VISIONARY, YARGLE);
