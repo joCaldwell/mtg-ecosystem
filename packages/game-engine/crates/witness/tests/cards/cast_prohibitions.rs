@@ -11,8 +11,16 @@
 //! Silent) is the same rule installed by a resolving instruction: its
 //! players are fixed as it resolves (CR 608.2h, 611.2c) and it lasts until
 //! the turn ends (CR 514.2), whoever's turn that is.
+//!
+//! A rule may forbid only some spells (Steel Golem's "creature spells",
+//! Llawan's "blue creature spells", Permission Denied's "noncreature
+//! spells"). It reads the characteristics of the face being cast: an
+//! Adventure (CR 715.3b), a modal double-faced card's chosen face (CR
+//! 712.11c) or a face-down spell's (CR 708.4); a land face is played, not
+//! cast (CR 305.1).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{PlayerAction, Pred, Tiers, definition_tiers};
+use mtg_contracts::kir::{Atom, PlayerAction, Pred, Tiers, definition_tiers};
+use mtg_contracts::{CardKind, Color};
 use mtg_core::testkit::*;
 use mtg_witness::equipped::pay_to_priority;
 
@@ -23,20 +31,26 @@ macro_rules! record {
 }
 
 /// The rule sources, each executable.
-const RULES: [&str; 5] = [
+const RULES: [&str; 8] = [
     record!("82cdd612-3322-4372-810f-1ff106ea8e6a"), // Dragonlord Dromoka
     record!("edfc0a46-414e-467d-9f27-e42d08ec127a"), // Tidal Barracuda
     record!("8aed54cb-d1bb-45ad-adbe-38e55d84ff31"), // Silence
     record!("13ba9ef8-2010-4d3f-8c62-85b7c5620031"), // Xantid Swarm
     record!("3966bd03-a98e-43b6-a0c0-10d4d81c173c"), // Render Silent
+    record!("b5cd9c55-34ad-4e1f-92b2-527c9babc4d4"), // Steel Golem
+    record!("55f9a9a2-2842-4555-8b54-03aebc8d6fb8"), // Llawan, Cephalid Empress
+    record!("95aae5ba-7634-4cad-a0be-496c3398fa3c"), // Permission Denied
 ];
 
 /// Neighbours outside the witness catalog.
-const OTHERS: [&str; 4] = [
+const OTHERS: [&str; 7] = [
     record!("b1544f21-7e98-461b-aed5-e748b0168c52"), // Swords to Plowshares
     record!("8d877ee9-1751-48a1-9f2f-02897dae153b"), // Sagu Mauler
     record!("d291d8f7-bb67-470c-8794-cd553c91e5cc"), // Bituminous Blast
     record!("721c3255-953c-49cd-a5dd-852c3d09eae4"), // Invoke the Winds
+    record!("105aea98-8eb9-4fb2-a0cb-7c7513317c5b"), // Twining Twins
+    record!("53542c79-a62a-4d6a-97db-5296e9c68302"), // Tangled Florahedron
+    record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b"), // Brazen Borrower
 ];
 
 const P0: PlayerId = PlayerId(0);
@@ -142,8 +156,14 @@ fn offered(g: &mut Game, seat: PlayerId, id: u32) -> bool {
     offered
 }
 
-/// The cast rules each seat's view shows, read by seat 0.
+/// Whether each seat's view, read by seat 0, shows "can't cast spells".
 fn restricted(g: &Game) -> Vec<bool> {
+    restricted_to(g, Pred(vec![]))
+}
+
+/// Whether each seat's view, read by seat 0, shows one rule: "can't cast
+/// `spells`".
+fn restricted_to(g: &Game, spells: Pred) -> Vec<bool> {
     let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(P0, Budget::unlimited())
     else {
         panic!("observation unavailable");
@@ -154,7 +174,7 @@ fn restricted(g: &Game) -> Vec<bool> {
         .map(|p| {
             p.restrictions
                 == [PlayerAction::Cast {
-                    spells: Pred(vec![]),
+                    spells: spells.clone(),
                 }]
         })
         .collect()
@@ -623,29 +643,306 @@ fn render_silent_silences_the_countered_spells_controller() {
     assert!(offered(&mut g, P2, SEAT_2_BOLT));
 }
 
-/// Neighbours of the installed rule that stay located: Permission Denied's
-/// "noncreature spells" is a filtered rule (cell 3), and Orim's Chant's
+/// A neighbour of the installed rule that stays located: Orim's Chant's
 /// kicked "creatures can't attack this turn" is a combat rule this item
 /// does not lower.
 #[test]
-fn other_installed_cast_prohibitions_stay_located() {
-    for (raw, path, reason) in [
+fn orims_chant_stays_located() {
+    let raw = record!("26d3a818-7faf-443a-a6bd-9773edaedf17"); // Orim's Chant
+    match mtg_witness::compile_pinned(raw) {
+        mtg_compiler::CompileResult::Unsupported { path, reason } => assert_eq!(
+            (path.as_str(), reason.as_str()),
+            (
+                "compose.control",
+                "kir unsupported kernel operation: combat prohibition recipient or action at source block 1",
+            )
+        ),
+        other => panic!("expected a located rejection: {other:?}"),
+    }
+}
+
+fn creature_spells() -> Pred {
+    Pred(vec![Atom::Type {
+        kind: CardKind::Creature,
+    }])
+}
+
+fn candidate(action: Action<Rules>) -> Candidate<Rules> {
+    Candidate::Action { action }
+}
+
+/// Steel Golem: seat 0 can't cast a creature spell, by any face. Grizzly
+/// Bears, Twining Twins' creature face, Tangled Florahedron's creature
+/// face and Sagu Mauler face down (CR 708.4: a 2/2 creature) are refused;
+/// Lightning Bolt and the Adventure Swift Spiral (CR 715.3b: an instant)
+/// are offered, and Tangled Vale is played (CR 305.1). Only seat 0's view
+/// shows the rule. Swift Spiral exiles Steel Golem, and Grizzly Bears is
+/// offered again.
+#[test]
+fn steel_golem_stops_its_controller_casting_creature_spells() {
+    const GOLEM: u32 = 0;
+    const BEARS: u32 = 1;
+    const TWINS: u32 = 2;
+    const FLORAHEDRON: u32 = 3;
+    const MAULER: u32 = 4;
+    const BOLT: u32 = 5;
+    let mut g = game(
+        &[
+            ("Steel Golem", 0, true),
+            ("Grizzly Bears", 0, false),
+            ("Twining Twins", 0, false),
+            ("Tangled Florahedron", 0, false),
+            ("Sagu Mauler", 0, false),
+            ("Lightning Bolt", 0, false),
+            ("Plains", 0, true),
+            ("Island", 0, true),
+            ("Island", 0, true),
+            ("Forest", 0, true),
+            ("Forest", 0, true),
+            ("Mountain", 0, true),
+        ],
+        None,
+    );
+    assert_eq!(
+        restricted_to(&g, creature_spells()),
+        [true, false, false, false]
+    );
+    let d = priority(&mut g, P0);
+    let twins = Driver::object(&g, TWINS);
+    let florahedron = Driver::object(&g, FLORAHEDRON);
+    for (action, expected) in [
         (
-            record!("95aae5ba-7634-4cad-a0be-496c3398fa3c"), // Permission Denied
-            "effects.steps",
-            "verb:prohibit:cast:filtered",
+            Action::Cast {
+                card: Driver::object(&g, BEARS),
+            },
+            false,
+        ),
+        (Action::Cast { card: twins }, false),
+        (Action::Cast { card: florahedron }, false),
+        (
+            Action::CastFaceDown {
+                card: Driver::object(&g, MAULER),
+            },
+            false,
         ),
         (
-            record!("26d3a818-7faf-443a-a6bd-9773edaedf17"), // Orim's Chant
-            "compose.control",
-            "kir unsupported kernel operation: combat prohibition recipient or action at source block 1",
+            Action::Cast {
+                card: Driver::object(&g, BOLT),
+            },
+            true,
+        ),
+        (Action::CastBackFace { card: twins }, true),
+        (
+            Action::PlayLandBackFace {
+                object: florahedron,
+            },
+            true,
         ),
     ] {
-        match mtg_witness::compile_pinned(raw) {
-            mtg_compiler::CompileResult::Unsupported { path: p, reason: r } => {
-                assert_eq!((p.as_str(), r.as_str()), (path, reason));
-            }
-            other => panic!("expected a located rejection: {other:?}"),
-        }
+        let action = candidate(action);
+        assert_eq!(d.candidates.contains(&action), expected, "{action:?}");
+        assert_eq!(d.pick_one(&action).is_ok(), expected, "{action:?}");
+    }
+    Driver::action(
+        &mut g,
+        Action::PlayLandBackFace {
+            object: florahedron,
+        },
+    );
+    priority(&mut g, P0);
+    checked(&g);
+    assert_eq!(zone(&g, FLORAHEDRON), Zone::Battlefield);
+
+    let target = object(&g, GOLEM);
+    Driver::action(&mut g, Action::CastBackFace { card: twins });
+    pay_to_priority(&mut g, u64::MAX, vec![target]);
+    checked(&g);
+    settle(&mut g);
+    assert_eq!(zone(&g, GOLEM), Zone::Exile);
+    assert_eq!(zone(&g, TWINS), Zone::Exile);
+    assert_eq!(restricted(&g), [false; 4]);
+    assert!(offered(&mut g, P0, BEARS));
+}
+
+/// CR 608.2g, 702.85a: seat 1 controls Steel Golem and casts Bituminous
+/// Blast. Its cascade exiles Grizzly Bears, which seat 1 can't cast, and
+/// puts it on the bottom of seat 1's library.
+#[test]
+fn steel_golem_stops_its_controllers_cascade_casting_a_creature() {
+    const BLAST: u32 = 2;
+    let mut g = game(
+        &[
+            ("Grizzly Bears", 0, true),
+            ("Steel Golem", 1, true),
+            ("Bituminous Blast", 1, false),
+            ("Swamp", 1, true),
+            ("Mountain", 1, true),
+            ("Swamp", 1, true),
+            ("Swamp", 1, true),
+            ("Swamp", 1, true),
+        ],
+        Some("Grizzly Bears"),
+    );
+    let bears = CardId(8);
+    assert_eq!(g.state.rules.libraries[&P1].first(), Some(&bears));
+    Driver::pass(&mut g);
+    priority(&mut g, P1);
+    let target = object(&g, 0);
+    Driver::cast(&mut g, CardId(BLAST));
+    pay_to_priority(&mut g, u64::MAX, vec![target]);
+    assert_eq!(g.state.rules.stack.len(), 2, "the Blast and its cascade");
+    settle(&mut g);
+    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+    assert_eq!(
+        g.state.rules.libraries[&P1].last(),
+        Some(&bears),
+        "the uncast card is on the bottom"
+    );
+    assert_eq!(zone(&g, 8), Zone::Library { owner: P1 });
+}
+
+/// Llawan: seat 0's opponents can't cast blue creature spells. In seat
+/// 1's turn seat 1 is not offered Storm Crow or Brazen Borrower, but is
+/// offered Grizzly Bears and the blue instant Petty Theft, which returns
+/// Llawan to seat 0's hand; Storm Crow is offered after it. Seat 0 casts
+/// its own Storm Crow.
+#[test]
+fn llawan_stops_opponents_casting_blue_creature_spells() {
+    const LLAWAN: u32 = 0;
+    const CROW: u32 = 1;
+    const THEIR_CROW: u32 = 4;
+    const BORROWER: u32 = 5;
+    const THEIR_BEARS: u32 = 6;
+    let mut g = game(
+        &[
+            ("Llawan, Cephalid Empress", 0, true),
+            ("Storm Crow", 0, false),
+            ("Island", 0, true),
+            ("Island", 0, true),
+            ("Storm Crow", 1, false),
+            ("Brazen Borrower", 1, false),
+            ("Grizzly Bears", 1, false),
+            ("Island", 1, true),
+            ("Island", 1, true),
+            ("Island", 1, true),
+            ("Forest", 1, true),
+            ("Forest", 1, true),
+        ],
+        None,
+    );
+    let blue_creature_spells = Pred(vec![
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        Atom::Color { color: Color::U },
+    ]);
+    assert_eq!(
+        restricted_to(&g, blue_creature_spells),
+        [false, true, true, true]
+    );
+    assert!(offered(&mut g, P0, CROW));
+
+    at(&mut g, P1, P1, TurnStep::PrecombatMain);
+    let d = priority(&mut g, P1);
+    let borrower = Driver::object(&g, BORROWER);
+    for (action, expected) in [
+        (
+            Action::Cast {
+                card: Driver::object(&g, THEIR_CROW),
+            },
+            false,
+        ),
+        (Action::Cast { card: borrower }, false),
+        (
+            Action::Cast {
+                card: Driver::object(&g, THEIR_BEARS),
+            },
+            true,
+        ),
+        (Action::CastBackFace { card: borrower }, true),
+    ] {
+        let action = candidate(action);
+        assert_eq!(d.candidates.contains(&action), expected, "{action:?}");
+        assert_eq!(d.pick_one(&action).is_ok(), expected, "{action:?}");
+    }
+    let target = object(&g, LLAWAN);
+    Driver::action(&mut g, Action::CastBackFace { card: borrower });
+    pay_to_priority(&mut g, u64::MAX, vec![target]);
+    checked(&g);
+    settle(&mut g);
+    assert_eq!(zone(&g, LLAWAN), Zone::Hand { owner: P0 });
+    assert_eq!(restricted(&g), [false; 4]);
+    assert!(offered(&mut g, P1, THEIR_CROW));
+}
+
+/// Permission Denied counters seat 1's Lightning Bolt, and seat 0's
+/// opponents can't cast noncreature spells this turn: seat 1 is not
+/// offered its second Bolt or Petty Theft (seat 0's Grizzly Bears is a
+/// legal target), but is offered Brazen Borrower, a creature spell with
+/// flash.
+#[test]
+fn permission_denied_stops_opponents_noncreature_spells_this_turn() {
+    const DENIED: u32 = 0;
+    const THEIR_BOLT: u32 = 3;
+    const THEIR_SECOND_BOLT: u32 = 4;
+    const BORROWER: u32 = 5;
+    let mut g = game(
+        &[
+            ("Permission Denied", 0, false),
+            ("Plains", 0, true),
+            ("Island", 0, true),
+            ("Lightning Bolt", 1, false),
+            ("Lightning Bolt", 1, false),
+            ("Brazen Borrower", 1, false),
+            ("Mountain", 1, true),
+            ("Mountain", 1, true),
+            ("Island", 1, true),
+            ("Island", 1, true),
+            ("Island", 1, true),
+            ("Grizzly Bears", 0, true),
+        ],
+        None,
+    );
+    Driver::pass(&mut g);
+    priority(&mut g, P1);
+    Driver::cast(&mut g, CardId(THEIR_BOLT));
+    pay_to_priority(&mut g, u64::MAX, vec![player(P0)]);
+    for seat in [P1, P2, P3] {
+        priority(&mut g, seat);
+        Driver::pass(&mut g);
+    }
+    priority(&mut g, P0);
+    let stack = g.state.rules.stack[0].id;
+    Driver::cast(&mut g, CardId(DENIED));
+    let d = Driver::request(&mut g, u64::MAX);
+    let pick = d.pick_one(&Candidate::Stack { stack }).unwrap();
+    g.respond(d.player, d.id, pick).unwrap();
+    pay_to_priority(&mut g, u64::MAX, vec![]);
+    settle(&mut g);
+    assert_eq!(zone(&g, THEIR_BOLT), Zone::Graveyard { owner: P1 });
+    assert_eq!(g.state.rules.players[0].life, Quantity::from(40));
+    let noncreature_spells = Pred(vec![Atom::NotType {
+        kind: CardKind::Creature,
+    }]);
+    assert_eq!(
+        restricted_to(&g, noncreature_spells),
+        [false, true, true, true]
+    );
+    Driver::pass(&mut g);
+    let d = priority(&mut g, P1);
+    let borrower = Driver::object(&g, BORROWER);
+    for (action, expected) in [
+        (
+            Action::Cast {
+                card: Driver::object(&g, THEIR_SECOND_BOLT),
+            },
+            false,
+        ),
+        (Action::CastBackFace { card: borrower }, false),
+        (Action::Cast { card: borrower }, true),
+    ] {
+        let action = candidate(action);
+        assert_eq!(d.candidates.contains(&action), expected, "{action:?}");
+        assert_eq!(d.pick_one(&action).is_ok(), expected, "{action:?}");
     }
 }
