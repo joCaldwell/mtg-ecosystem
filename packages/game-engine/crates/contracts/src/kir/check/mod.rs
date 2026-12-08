@@ -2171,6 +2171,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(player)?;
                 self.amount(amount)
             }
+            // CR 104.2a: a game has one winner, so "wins the game" names one player.
+            Verb::GameResult {
+                player,
+                result: PlayerResult::Wins,
+            } => self.single_player(player),
             Verb::GameResult { player, .. } => self.player(player),
             Verb::Fight { first, second } => {
                 self.expect(first, &[RefKind::Object], "first fighter")?;

@@ -325,6 +325,18 @@ fn control_rejects_unsupported_operands_and_children() {
         ),
         Err(KirError::Type(_))
     ));
+    // CR 104.2a: one player wins; a group may lose.
+    let result = |result| {
+        Node::Do(Verb::GameResult {
+            player: PlayerExpr::opponents(Context::Spell),
+            result,
+        })
+    };
+    assert!(check(&result(PlayerResult::Loses), &spell(&[])).is_ok());
+    assert!(matches!(
+        check(&result(PlayerResult::Wins), &spell(&[])),
+        Err(KirError::Type(_))
+    ));
     for node in [
         Node::Delayed {
             event: DelayedEvent::step(BeginningStep::End, PlayerExpr::EachPlayer, false),
