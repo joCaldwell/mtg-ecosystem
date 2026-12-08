@@ -536,7 +536,71 @@ fn object_triggered_abilities(
         let face = txn.current(grant.grantor)?.face();
         abilities.push((EffectiveTriggerAbility::Granted { grant, face }, ability));
     }
+    for (effect, ability) in effect_granted_triggers(txn, object)? {
+        abilities.push((EffectiveTriggerAbility::Effect { effect }, ability));
+    }
     Ok(abilities)
+}
+
+/// The spell entry that put `object` on the stack by casting it, and its
+/// cast record. A copy was never cast (CR 707.10), so it has none.
+fn cast_spell_entry(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Option<(&StackInstance, &history_query::HistoryCastFacts)>, String> {
+    if txn.current(object)?.zone != Zone::Stack {
+        return Ok(None);
+    }
+    let Some(entry) = txn
+        .state
+        .rules
+        .stack
+        .iter()
+        .find(|entry| entry.kind.is_spell() && entry.source == Some(object))
+    else {
+        return Ok(None);
+    };
+    Ok(txn
+        .state
+        .rules
+        .history
+        .cast(entry.id)
+        .map(|cast| (entry, cast)))
+}
+
+/// CR 113.10a, 611.2a, 601.2i: the cast triggers live resolved effects give
+/// a spell on the stack: each whose caster cast it, from its zone, after
+/// the effect began (its stack id is at least the effect's `since`).
+fn effect_granted_triggers(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> Result<Vec<(EffectId, &mtg_contracts::TriggeredAbility)>, String> {
+    let Some((entry, cast)) = cast_spell_entry(txn, object)? else {
+        return Ok(vec![]);
+    };
+    let caster = entry.controller;
+    Ok(txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ResolvedEffectKind::SpellAbility {
+                caster: granted,
+                from,
+                ability,
+                since,
+            } if *granted == caster
+                && entry.id >= *since
+                && from.is_none_or(|zone| {
+                    history_query::zone_matches(zone, Some(cast.from), caster)
+                }) =>
+            {
+                Some((e.id, &**ability))
+            }
+            _ => None,
+        })
+        .collect())
 }
 
 /// CR 113.10, 601.2i, 611.3a: the cast triggers battlefield statics give
@@ -548,19 +612,7 @@ fn spell_granted_triggers(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> Result<Vec<(GrantKey, &mtg_contracts::TriggeredAbility)>, String> {
-    if txn.current(object)?.zone != Zone::Stack {
-        return Ok(vec![]);
-    }
-    let Some(entry) = txn
-        .state
-        .rules
-        .stack
-        .iter()
-        .find(|entry| entry.kind.is_spell() && entry.source == Some(object))
-    else {
-        return Ok(vec![]);
-    };
-    let Some(cast) = txn.state.rules.history.cast(entry.id) else {
+    let Some((entry, cast)) = cast_spell_entry(txn, object)? else {
         return Ok(vec![]);
     };
     let caster = entry.controller;
@@ -677,6 +729,24 @@ pub(in crate::engine) fn granted_programs(
         return Ok(ability.programs().collect());
     }
     Ok(granted_triggered(definition, grant)?.programs().collect())
+}
+
+/// CR 113.10a, 611.2a: the cast trigger the live resolved effect `effect`
+/// grants (`ResolvedEffectKind::SpellAbility`).
+pub(in crate::engine) fn effect_granted_triggered(
+    txn: &RulesTxn,
+    effect: EffectId,
+) -> Result<&mtg_contracts::TriggeredAbility, String> {
+    txn.state
+        .rules
+        .effects
+        .iter()
+        .find(|e| e.id == effect)
+        .and_then(|e| match &e.kind {
+            ResolvedEffectKind::SpellAbility { ability, .. } => Some(&**ability),
+            _ => None,
+        })
+        .ok_or_else(|| "missing spell grant effect".into())
 }
 
 /// CR 113.7a, 113.10a: the triggered ability `grant` names in the

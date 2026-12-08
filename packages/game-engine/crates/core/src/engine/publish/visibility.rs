@@ -317,11 +317,12 @@ impl RulesTxn {
 
     #[inline]
     fn visible_trigger_ability<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+        &self,
         ability: EffectiveTriggerAbility,
         grantor: Option<&actions::GrantorFacts>,
         viewer: PlayerId,
     ) -> Result<VisibleTriggerAbility<O>, String> {
-        visible_trigger_ability(ability, grantor, viewer)
+        visible_trigger_ability(self, ability, grantor, viewer)
     }
 
     #[inline]
@@ -926,7 +927,7 @@ fn visible_pending_trigger(
             .source
             .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
             .transpose()?,
-        ability: RulesTxn::visible_trigger_ability(
+        ability: txn.visible_trigger_ability(
             trigger.ability,
             trigger.grantor.as_deref(),
             viewer,
@@ -934,6 +935,7 @@ fn visible_pending_trigger(
     })
 }
 fn visible_trigger_ability<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+    txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
     grantor: Option<&actions::GrantorFacts>,
     viewer: PlayerId,
@@ -948,6 +950,21 @@ fn visible_trigger_ability<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                 .ok_or("missing announced trigger grantor")?;
             VisibleTriggerAbility::Granted {
                 grant: grant.map_handles(|_| O::from(handle)),
+            }
+        }
+        // CR 611.2a: the source of the effect's installing instruction, as
+        // the effect kept it when it began; it may have left since.
+        EffectiveTriggerAbility::Effect { effect } => {
+            let handle = txn
+                .state
+                .rules
+                .effects
+                .iter()
+                .find(|e| e.id == effect)
+                .and_then(|e| e.origin.source_handles.get(viewer.0 as usize))
+                .ok_or("missing spell grant installer")?;
+            VisibleTriggerAbility::Effect {
+                installer: O::from(handle),
             }
         }
         EffectiveTriggerAbility::Followup { .. } => VisibleTriggerAbility::Followup {},
@@ -1625,7 +1642,7 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
                     .source
                     .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
                     .transpose()?,
-                ability: RulesTxn::visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
+                ability: txn.visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
             }),
         ),
         StackKind::Activated {

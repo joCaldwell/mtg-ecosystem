@@ -114,6 +114,12 @@ pub enum VisibleTriggerAbility<O = ObjectHandle> {
     Granted {
         grant: GrantedAbilityId<O>,
     },
+    /// CR 113.10a, 611.2a: a cast trigger a resolved effect grants; the
+    /// installer is the source of the instruction that installed the effect,
+    /// as the effect kept it.
+    Effect {
+        installer: O,
+    },
     Followup {},
     Rule {
         label: String,
@@ -125,6 +131,9 @@ impl<O> VisibleTriggerAbility<O> {
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
             Self::Granted { grant } => VisibleTriggerAbility::Granted {
                 grant: grant.map_handles(convert),
+            },
+            Self::Effect { installer } => VisibleTriggerAbility::Effect {
+                installer: convert(installer),
             },
             Self::Followup {} => VisibleTriggerAbility::Followup {},
             Self::Rule { label } => VisibleTriggerAbility::Rule { label },

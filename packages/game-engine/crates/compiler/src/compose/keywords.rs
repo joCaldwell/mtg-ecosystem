@@ -2174,6 +2174,18 @@ pub(super) fn triggered_instances_printed(
             ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
             // CR 113.10: a keyword a static grants to spells as they are cast.
             ast::Ability::Static(ability) => crate::rules::spell_grant_keywords(&ability.effect),
+            // CR 113.10a, 611.2a: a keyword a resolving instruction grants to
+            // spells as they are cast; its one form prints a bare keyword.
+            ast::Ability::Triggered(ability) => {
+                for body in &ability.effects {
+                    for step in &body.steps {
+                        if let ast::Effect::GrantCastKeyword(grant) = step {
+                            parsed.push((block, crate::rules::cast_keyword_name(grant).to_owned()));
+                        }
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         for keyword in keywords {

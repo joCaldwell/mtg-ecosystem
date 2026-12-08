@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination, PlayAction,
-    PlayZone, PlayerAction, Pred, SubtypeFamily, SubtypeOp, ZoneExpr,
+    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination, HistoryZone,
+    PlayAction, PlayZone, PlayerAction, Pred, SubtypeFamily, SubtypeOp, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
@@ -259,6 +259,17 @@ visible_effects! {
     DamageCantBePrevented(handle) {
         origin: VisibleEffectSource<O> => nested,
         kind: DamageKindFilter,
+        duration: VisibleDuration,
+    },
+    // CR 113.10a, 611.2a: spells `caster` casts from `from` after the rule
+    // was installed gain a trigger on their own cast. The granted ability is
+    // not published: each instance shows as a trigger whose origin is this
+    // effect's source.
+    SpellAbility(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        caster: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
         duration: VisibleDuration,
     },
     // CR 611.2a-b, 400.7: the origin's controller may play or cast these

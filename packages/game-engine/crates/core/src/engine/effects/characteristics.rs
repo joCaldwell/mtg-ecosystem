@@ -645,6 +645,7 @@ fn create_resolved_effect(
         }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::PlayerRestriction { .. }
+        | ResolvedEffectKind::SpellAbility { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. } => vec![],
     };
     let effect = ResolvedEffect {

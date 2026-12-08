@@ -836,6 +836,11 @@ pub enum InstallableRule {
     /// activated. The ban binds the incarnation the reference names as the
     /// rule is installed (CR 400.7), whoever controls it later.
     Activation(ActivationProhibition<Ref>),
+    /// CR 113.10a, 611.2a: spells `caster` casts while the rule lasts gain
+    /// `ability`, a trigger on their own cast ("as you cast spells from your
+    /// hand this turn, they gain cascade"). Only spells cast after the rule
+    /// is installed qualify; the grant has no filter or ordinal.
+    SpellAbility(SpellAbilityGrant),
 }
 
 impl InstallableRule {
@@ -846,7 +851,9 @@ impl InstallableRule {
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Player(_) | Self::DamageCantBePrevented { .. } => *until == Until::EndOfTurn,
+            Self::Player(_) | Self::DamageCantBePrevented { .. } | Self::SpellAbility(_) => {
+                *until == Until::EndOfTurn
+            }
             Self::Activation(_) => *until == Until::ControllerNextTurn,
         }
     }

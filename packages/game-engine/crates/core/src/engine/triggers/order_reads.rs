@@ -99,7 +99,9 @@ impl OrderReads {
             Ok(())
         };
         match ability {
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+            EffectiveTriggerAbility::Intrinsic { .. }
+            | EffectiveTriggerAbility::Granted { .. }
+            | EffectiveTriggerAbility::Effect { .. } => {
                 let definition =
                     txn.effective_trigger(source.ok_or("missing trigger bearer")?, face, ability)?;
                 for program in definition.programs() {

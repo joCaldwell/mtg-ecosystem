@@ -40,6 +40,11 @@ const WILD_MAGIC_SORCERER: &str = r7!("a450ef56-8511-43e0-bdca-0c25f54ba338");
 const ASHNODS_ALTAR: &str = r7!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 /// "Cascade."
 const BLOODBRAID_ELF: &str = r7!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e");
+/// "Trample. Whenever Yidris deals combat damage to a player, as you cast
+/// spells from your hand this turn, they gain cascade."
+const YIDRIS: &str = r7!("9efe8aff-9a7d-4397-b5fd-c1a0fad7c15f");
+/// "Creatures you control have double strike and lifelink."
+const TRUE_CONVICTION: &str = r7!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -74,6 +79,8 @@ fn board() -> Board {
             WILD_MAGIC_SORCERER,
             ASHNODS_ALTAR,
             BLOODBRAID_ELF,
+            YIDRIS,
+            TRUE_CONVICTION,
         ]
         .map(lowered),
     );
@@ -105,7 +112,8 @@ fn checked(g: &Game) {
 }
 
 /// The triggered abilities on the stack, bottom first: the grantor's card
-/// for a granted one, `None` for a printed one.
+/// for a granted one, the installing effect's source card for one a
+/// resolved effect grants, `None` for a printed one.
 fn triggers(g: &Game) -> Vec<Option<CardId>> {
     g.state
         .rules
@@ -114,6 +122,17 @@ fn triggers(g: &Game) -> Vec<Option<CardId>> {
         .filter_map(|e| match &e.kind {
             StackKind::Triggered { ability, .. } => Some(match ability {
                 EffectiveTriggerAbility::Granted { grant, .. } => Some(grant.grantor.card),
+                EffectiveTriggerAbility::Effect { effect } => Some(
+                    g.state
+                        .rules
+                        .effects
+                        .iter()
+                        .find(|e| e.id == *effect)
+                        .expect("a live installing effect")
+                        .origin
+                        .source
+                        .card,
+                ),
                 EffectiveTriggerAbility::Intrinsic { .. } => None,
                 other => panic!("unexpected trigger {other:?}"),
             }),
@@ -199,6 +218,7 @@ fn grantors_earn_the_executes_tier() {
         QUANDRIX,
         MAELSTROM_NEXUS,
         WILD_MAGIC_SORCERER,
+        YIDRIS,
     ] {
         let definition = lowered(raw);
         assert_eq!(
@@ -725,6 +745,196 @@ fn a_grantor_sacrificed_as_a_cost_grants_nothing() {
                 assert_eq!(zone(&g, victim), Zone::Graveyard { owner: P0 });
                 settle(&mut g, quantum);
             }
+        }
+    }
+}
+
+/// Yidris's installed cascade is a granted triggered ability of its
+/// definition, so a walk over every granted program reads it (CR 113.10a).
+#[test]
+fn yidris_installs_a_granted_cascade_ability() {
+    let definition = lowered(YIDRIS);
+    let granted: Vec<_> = definition.granted_triggered().collect();
+    assert_eq!(granted.len(), 1, "{granted:?}");
+    assert_eq!(granted[0].programs().count(), 1);
+}
+
+fn observe(g: &Game, seat: PlayerId) -> Observation {
+    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
+    else {
+        panic!("observation unavailable");
+    };
+    o
+}
+
+/// Attack seat 1 with Yidris (card 0) unblocked and stop at priority with
+/// its combat-damage trigger on the stack.
+fn yidris_hits(g: &mut Game, quantum: u64) {
+    let yidris = Driver::object(g, 0);
+    for _ in 0..64 {
+        let d = Driver::request(g, quantum);
+        let answer = match d.reason {
+            Reason::Attackers => d.attack(vec![(yidris, P1)]),
+            Reason::Blockers => d.block(vec![]),
+            Reason::Priority if !g.state.rules.stack.is_empty() => {
+                assert_eq!(triggers(g), [None], "Yidris's printed trigger");
+                checked(g);
+                return;
+            }
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            ref reason => panic!("unexpected decision {reason:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("Yidris never dealt combat damage");
+}
+
+/// 0 Yidris, 1 Grizzly Bears and 2 Lightning Bolt in hand, 3-4 Forests, 5
+/// Mountain; Lightning Bolt (6) tops the library. After Yidris's trigger
+/// resolves, the Bears cast from hand cascades into the library Bolt, which
+/// is cast from exile and has none (CR 702.85a). With `respond`, the hand
+/// Bolt is cast while the trigger is on the stack, before the effect began,
+/// and has no cascade (CR 611.2a). Otherwise it is cast in seat 1's upkeep,
+/// after the effect ended (CR 514.2), and has none either.
+#[test]
+fn yidris_gives_spells_from_hand_cascade_after_its_trigger_this_turn() {
+    for respond in [true, false] {
+        for mode in MODES {
+            for quantum in [1, u64::MAX] {
+                let mut g = game(
+                    &[
+                        ("Yidris, Maelstrom Wielder", 0, false),
+                        ("Grizzly Bears", 0, true),
+                        ("Lightning Bolt", 0, true),
+                        ("Forest", 0, false),
+                        ("Forest", 0, false),
+                        ("Mountain", 0, false),
+                    ],
+                    &["Lightning Bolt"],
+                    mode,
+                );
+                yidris_hits(&mut g, quantum);
+                if respond {
+                    bolt(&mut g, 2, 5);
+                    at_priority(&mut g, quantum);
+                    assert_eq!(triggers(&g), [None], "only Yidris's trigger");
+                }
+                settle(&mut g, quantum);
+                at(&mut g, P0, P0, TurnStep::PostcombatMain);
+                Driver::cast(&mut g, CardId(1));
+                Driver::pay(&mut g, &[3, 4]);
+                at_priority(&mut g, quantum);
+                assert_eq!(triggers(&g), [Some(CardId(0))]);
+                cascade_into(&mut g, quantum, 6);
+                at_priority(&mut g, quantum);
+                assert_eq!(triggers(&g), [], "cast from exile");
+                settle(&mut g, quantum);
+                assert_eq!(zone(&g, 1), Zone::Battlefield);
+                if !respond {
+                    at(&mut g, P0, P1, TurnStep::Upkeep);
+                    assert!(g.state.rules.effects.is_empty(), "the effect ended");
+                    bolt(&mut g, 2, 5);
+                    at_priority(&mut g, quantum);
+                    assert_eq!(triggers(&g), []);
+                    settle(&mut g, quantum);
+                }
+            }
+        }
+    }
+}
+
+/// True Conviction gives Yidris double strike, so it deals combat damage
+/// in both damage steps and its trigger resolves twice: Grizzly Bears cast
+/// from hand then has two cascade triggers (CR 702.85c).
+#[test]
+fn two_yidris_resolutions_give_two_cascades() {
+    for mode in MODES {
+        for quantum in [1, u64::MAX] {
+            let mut g = game(
+                &[
+                    ("Yidris, Maelstrom Wielder", 0, false),
+                    ("True Conviction", 0, false),
+                    ("Grizzly Bears", 0, true),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                ],
+                &[],
+                mode,
+            );
+            yidris_hits(&mut g, quantum);
+            settle(&mut g, quantum);
+            yidris_hits(&mut g, quantum);
+            settle(&mut g, quantum);
+            at(&mut g, P0, P0, TurnStep::PostcombatMain);
+            Driver::cast(&mut g, CardId(2));
+            Driver::pay(&mut g, &[3, 4]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0)), Some(CardId(0))]);
+            settle(&mut g, quantum);
+        }
+    }
+}
+
+/// 0 Yidris, 1 Grizzly Bears and 2 Unsummon in hand, 3-4 Forests, 5
+/// Island; Lightning Bolt (6) tops the library. Unsummon returns Yidris
+/// after its trigger resolved; the effect lasts (CR 611.2a), so the Bears
+/// still cascade. The trigger names as its installer the handle Yidris had
+/// when its own trigger was announced, which the effect kept, and the
+/// Effects tab shows the grant.
+#[test]
+fn yidris_leaving_keeps_the_grant_and_its_installer() {
+    for mode in MODES {
+        for quantum in [1, u64::MAX] {
+            let mut g = game(
+                &[
+                    ("Yidris, Maelstrom Wielder", 0, false),
+                    ("Grizzly Bears", 0, true),
+                    ("Unsummon", 0, true),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                    ("Island", 0, false),
+                ],
+                &["Lightning Bolt"],
+                mode,
+            );
+            yidris_hits(&mut g, quantum);
+            let announced = [P0, P1].map(|seat| {
+                let o = observe(&g, seat);
+                let triggered = o.view.stack[0].triggered.clone().unwrap();
+                triggered.source.unwrap().announced
+            });
+            settle(&mut g, quantum);
+            let yidris = Driver::object(&g, 0);
+            Driver::cast(&mut g, CardId(2));
+            let d = Driver::request(&mut g, 1);
+            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+            g.respond(d.player, d.id, d.targets(vec![yidris])).unwrap();
+            Driver::pay(&mut g, &[5]);
+            settle(&mut g, quantum);
+            assert_eq!(zone(&g, 0), Zone::Hand { owner: P0 });
+            at(&mut g, P0, P0, TurnStep::PostcombatMain);
+            Driver::cast(&mut g, CardId(1));
+            Driver::pay(&mut g, &[3, 4]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0))]);
+            for (seat, handle) in [P0, P1].into_iter().zip(announced) {
+                let o = observe(&g, seat);
+                let triggered = o.view.stack[1].triggered.clone().unwrap();
+                assert_eq!(
+                    triggered.ability,
+                    VisibleTriggerAbility::Effect { installer: handle }
+                );
+                assert!(
+                    o.view
+                        .effects
+                        .iter()
+                        .any(|e| matches!(e, VisibleEffect::SpellAbility { caster: P0, .. })),
+                    "{:?}",
+                    o.view.effects
+                );
+            }
+            cascade_into(&mut g, quantum, 6);
+            settle(&mut g, quantum);
         }
     }
 }

@@ -216,6 +216,17 @@ pub enum ResolvedEffectKind {
         target: ObjectId,
         abilities: mtg_contracts::kir::ActivationBan,
     },
+    /// CR 113.10a, 611.2a, 601.2i: spells `caster` casts from `from` while
+    /// the effect lasts gain `ability`, a trigger on their own cast
+    /// (`Verb::InstallRule`). Only a cast whose stack id is at least `since`,
+    /// the next stack id as the rule was installed, qualifies.
+    SpellAbility {
+        caster: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<mtg_contracts::kir::HistoryZone>,
+        ability: Box<mtg_contracts::TriggeredAbility>,
+        since: StackId,
+    },
     /// CR 611.2c, 400.7: a named card is incarnation-bound. A
     /// characteristic-defined permission reads the current matching cards.
     PlayPermission {
