@@ -370,7 +370,7 @@
      supplies colour outside this frame; only the wash is enlarged. */
   --art-editor-h: clamp(200px, 26.667vh, 240px);
   --art-editor-tablet-h: 180px;
-  --art-editor-phone-h: 224px;
+  --art-editor-phone-band: 168px;
   --art-editor-compact-h: 56px;
   --art-editor-width: 626px;
   --art-editor-pair-width: 760px;

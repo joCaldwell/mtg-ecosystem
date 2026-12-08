@@ -607,7 +607,7 @@ function Feedback() {
           <ErrorNote>Could not save: the deck was changed in another window.</ErrorNote>
           <EmptyState icon="memories" title="No memories yet" />
           <EmptyState icon="decks" title="No decks yet" action={<Button variant="primary">Start a deck</Button>} />
-          <Loading />
+          <Loading example />
         </Demo>
       </Section>
       <Section title="DiffView">

@@ -127,8 +127,14 @@
 @media (max-width: 1099px) {
   .editor { min-height: var(--art-editor-tablet-h); }
 }
+/* A phone has no room beside the art: it takes a band of its own above the
+   text, so the title never sits on the commander's face. */
 @media (max-width: 719px) {
-  .banner { min-height: var(--art-editor-phone-h); }
+  .editor, .banner { --band: var(--art-editor-phone-band); min-height: 0; }
+  .editor[data-art], .banner[data-art] { padding-top: var(--band); }
+  .editor .visual, .banner .visual { inset: 0 0 auto; width: 100%; height: calc(var(--band) + var(--s-8)); mask-image: linear-gradient(to bottom, black calc(var(--band) - var(--s-5)), transparent); }
+  .editor .visual::after, .banner .visual::after { background: none; }
+  .editor .credit, .banner .credit { top: calc(var(--band) - var(--s-2)); right: var(--s-3); transform: translateY(-100%); padding: var(--s-1) var(--s-3); border-radius: var(--r-sm); background: var(--art-overlay-text); color: var(--muted); }
   .backdrop { --band: var(--art-backdrop-phone-space); }
 }
 
