@@ -603,9 +603,7 @@ fn static_interference(
             }
             // CR 605.1a: a change to what mana abilities cost reaches the
             // sources' prices, which this plan reads as printed.
-            StaticRule::ActivationCost {
-                abilities, keyword, ..
-            } => abilities.covers(true) && keyword.is_none(),
+            StaticRule::ActivationCost { abilities, .. } => abilities.covers(true),
             StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
@@ -678,6 +676,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::AttacksAlone { .. }
         | EventPattern::AttacksWithGreaterPower { .. }
         | EventPattern::AttacksUnblocked { .. }
+        | EventPattern::Copy { .. }
         | EventPattern::Cast { .. }
         | EventPattern::ManaSpent { .. }
         | EventPattern::BecomesTarget { .. }
