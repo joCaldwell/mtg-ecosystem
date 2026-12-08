@@ -16,6 +16,15 @@ pub enum Scope {
         /// `Continuous` effect's `affects` binds one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         member: Option<u32>,
+        /// CR 109.2, 109.2a-b, 611.3a: the zone whose objects a static
+        /// continuous effect reaches. Only a `Continuous` effect names a zone
+        /// other than the battlefield (`Stack` for "spells", `NotBattlefield`
+        /// for "cards that aren't on the battlefield").
+        #[serde(
+            default = "ZoneExpr::battlefield",
+            skip_serializing_if = "ZoneExpr::is_battlefield"
+        )]
+        zone: ZoneExpr,
     },
 }
 
@@ -692,6 +701,15 @@ impl Scope {
         Self::Matching {
             filter,
             member: None,
+            zone: ZoneExpr::Battlefield,
+        }
+    }
+
+    /// The zone a matching scope reaches; the source's own zone otherwise.
+    pub fn zone(&self) -> Option<&ZoneExpr> {
+        match self {
+            Self::Matching { zone, .. } => Some(zone),
+            Self::Source => None,
         }
     }
 
@@ -714,6 +732,7 @@ impl Scope {
             Self::Matching {
                 filter,
                 member: None,
+                zone: ZoneExpr::Battlefield,
             } => match filter.0.split_first() {
                 Some((
                     Atom::Is {
@@ -863,6 +882,7 @@ impl StaticEffect {
                     Scope::Matching {
                         filter,
                         member: None,
+                        zone: ZoneExpr::Battlefield,
                     },
                 changes,
                 condition: None,
@@ -1122,7 +1142,11 @@ fn cda_set(set: &SetExpr) -> bool {
         ZoneExpr::Graveyards => cda_pred(filter, false),
         ZoneExpr::Graveyard { of } => player_is_bound(of) && cda_pred(filter, false),
         ZoneExpr::Hand { of } => player_is_bound(of) && filter.0.is_empty(),
-        ZoneExpr::Anywhere | ZoneExpr::Library { .. } | ZoneExpr::Exile | ZoneExpr::Stack => false,
+        ZoneExpr::Anywhere
+        | ZoneExpr::Library { .. }
+        | ZoneExpr::Exile
+        | ZoneExpr::Stack
+        | ZoneExpr::NotBattlefield => false,
     }
 }
 
@@ -1368,8 +1392,10 @@ fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
 /// is the one its later layers use.
 fn layer4_scope(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| {
-        matches!(atom, Atom::Type { .. } | Atom::NotType { .. })
-            || predicate_in_layer(&Pred(vec![atom.clone()]), Layer::Type)
+        matches!(
+            atom,
+            Atom::Type { .. } | Atom::NotType { .. } | Atom::AnyType { .. }
+        ) || predicate_in_layer(&Pred(vec![atom.clone()]), Layer::Type)
     })
 }
 
@@ -1688,7 +1714,7 @@ pub fn granted_activated_supported(
         && a.cost.removed_counters().is_none()
         && !a
             .cost
-            .has_source_object_cost(crate::ChosenCostAction::ExileFromGraveyard)
+            .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD)
 }
 
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
@@ -1794,6 +1820,7 @@ impl crate::StaticAbility {
                 Scope::Matching {
                     filter,
                     member: None,
+                    zone: ZoneExpr::Battlefield,
                 } if on_battlefield && condition.is_none() && entry_tap_filter(filter) => Ok(()),
                 _ => invalid("enters-tapped"),
             },
@@ -1943,6 +1970,34 @@ impl crate::StaticAbility {
                     || condition.as_ref().is_some_and(|c| !condition_ok(c))
                 {
                     return invalid("continuous-scope");
+                }
+                // CR 109.2a-b, 611.3a: a scope reaching spells or cards off the
+                // battlefield is admitted for layer-4 changes the off-battlefield
+                // readers apply (no Land: land play reads printed types). They
+                // are idempotent, so an object matched by two members of one
+                // printed group is changed once (CR 613.1d).
+                if affects.zone().is_some_and(|zone| !zone.is_battlefield())
+                    && !(matches!(
+                        affects.zone(),
+                        Some(ZoneExpr::Stack | ZoneExpr::NotBattlefield)
+                    ) && condition.is_none()
+                        && affects.member().is_none()
+                        && affects.attachment().is_none()
+                        && changes.iter().all(|change| {
+                            matches!(
+                                change,
+                                Change::AddTypes { kinds } if !kinds.contains(&CardKind::Land)
+                            ) || matches!(
+                                change,
+                                Change::AllCreatureTypes
+                                    | Change::Subtypes {
+                                        op: SubtypeOp::Add,
+                                        ..
+                                    }
+                            )
+                        }))
+                {
+                    return invalid("continuous-zone");
                 }
                 // CR 208.3, 613.6: an effect that makes its recipients
                 // creatures in layer 4 sets both base P/T in 7b, for the
@@ -2146,15 +2201,16 @@ impl crate::StaticAbility {
                         // CR 205.3d, 205.3m: every creature type counts only
                         // while the recipient is a creature, so the change
                         // needs no type filter and its scope reads nothing a
-                        // layer-4 effect changes (CR 613.8a). Scopes reaching
-                        // other zones are not admitted.
+                        // layer-4 effect changes beyond the card types the
+                        // layer-4 resolver re-tests (CR 613.8a), as for
+                        // `AddTypes`.
                         Change::AllCreatureTypes => {
                             !replaces
                                 && changes.len() == 1
                                 && match affects {
                                     Scope::Source => kind == CardKind::Creature,
                                     Scope::Matching { .. } => {
-                                        affects.attachment().is_some_and(<[Atom]>::is_empty)
+                                        affects.attachment().is_none_or(<[Atom]>::is_empty)
                                     }
                                 }
                         }
@@ -2262,6 +2318,7 @@ impl crate::StaticAbility {
                                         Scope::Matching {
                                             filter,
                                             member: None,
+                                            zone: ZoneExpr::Battlefield,
                                         },
                                     from: None | Some(ZoneExpr::Battlefield),
                                     to: ZoneExpr::Graveyards,

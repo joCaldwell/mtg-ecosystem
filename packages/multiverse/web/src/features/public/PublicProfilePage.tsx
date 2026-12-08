@@ -2,11 +2,11 @@
 // nothing else. Unlisted decks are reachable only by their own links.
 
 import { useEffect, useState } from "react";
-import { api, ApiError } from "../../api/reader.ts";
+import { api, ApiError, errorWords } from "../../api/reader.ts";
 import type { PublicProfile } from "../../api/client.ts";
 import { APP_TITLE, href, useScrollRestore } from "../../app/routes.ts";
 import { DeckCard } from "../../mtg/index.ts";
-import { Button, EmptyState, Loading, PageHeader, Text } from "../../ui/index.ts";
+import { Button, EmptyState, ErrorPanel, Loading, PageHeader, Text } from "../../ui/index.ts";
 import { PublicShell } from "./PublicShell.tsx";
 import styles from "./PublicProfilePage.module.css";
 
@@ -21,13 +21,13 @@ export function PublicProfilePage({ handle }: { handle: string }) {
     let current = true;
     api.publicProfile(handle).then(
       r => current && setResponse({ key, profile: r.profile, error: null }),
-      (e: unknown) => current && setResponse({ key, profile: e instanceof ApiError && e.status === 404 ? "missing" : null, error: e instanceof ApiError && e.status === 404 ? null : e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => current && setResponse({ key, profile: e instanceof ApiError && e.status === 404 ? "missing" : null, error: e instanceof ApiError && e.status === 404 ? null : errorWords(e) }),
     );
     return () => { current = false; };
   }, [handle, attempt]);
   useEffect(() => {
     if (!profile && !error) return;
-    document.title = error ? `This profile could not be loaded · ${APP_TITLE}`
+    document.title = error ? `Couldn't load this profile · ${APP_TITLE}`
       : profile === "missing" ? `There is no one with that handle · ${APP_TITLE}`
       : `${profile!.display_name} (${profile!.handle})`;
     // A cold load's head already carries this page's title, so restore the app's own.
@@ -37,7 +37,7 @@ export function PublicProfilePage({ handle }: { handle: string }) {
 
   return (
     <PublicShell>
-      {error ? <EmptyState heading="h1" icon="warning" title="This profile could not be loaded" action={<Button variant="primary" onClick={() => setAttempt(n => n + 1)}>Try again</Button>} />
+      {error ? <ErrorPanel heading="h1" title="Couldn't load this profile" onRetry={() => setAttempt(n => n + 1)}>{error}</ErrorPanel>
         : profile === null ? <Loading />
         : profile === "missing" ? <EmptyState heading="h1" icon="profile" title="There is no one with that handle" />
         : (

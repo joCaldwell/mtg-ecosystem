@@ -1,7 +1,7 @@
 import { useVoice } from "../../app/Preferences.tsx";
 import { useState } from "react";
-import { api } from "../../api/client.ts";
-import { Button, ErrorNote, Field, TextArea } from "../../ui/index.ts";
+import { api, errorWords } from "../../api/client.ts";
+import { Button, ErrorLine, Field, TextArea } from "../../ui/index.ts";
 import styles from "./AddMemory.module.css";
 
 /** Write a memory yourself: it is yours from the start, and stated. */
@@ -29,7 +29,7 @@ export function AddMemory({
       setText("");
       onAdded();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't save this memory. ${errorWords(e)}`);
     } finally {
       setBusy(false);
     }
@@ -56,7 +56,7 @@ export function AddMemory({
         }}
         placeholder="Write a memory. Name cards as [[Card Name]]."
       /></Field>
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
       <div className={styles.row}>
         <span className={styles.hint}>{scopeLabel ?? voice("Keep one preference or lesson and its reason. You can change it later.", "A memory you write is yours. Agents can read it and never change it.")}</span>
         <Button type="submit" size="sm" variant="primary" disabled={busy}>

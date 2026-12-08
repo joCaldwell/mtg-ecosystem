@@ -3,7 +3,7 @@
 
 import type { ReactNode } from "react";
 import { BrandMark } from "../../app/BrandMark.tsx";
-import { href, signInHref } from "../../app/routes.ts";
+import { href, requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { useWindowScroll } from "../../app/windowScroll.ts";
 import styles from "./PublicShell.module.css";
@@ -21,7 +21,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <nav className={styles.nav} aria-label="Account">
           {signedIn
             ? <a href={href({ page: "decks" })}>My decks</a>
-            : <a href={signInHref(location.pathname)}>Sign in</a>}
+            : <button type="button" onClick={() => requestSignIn()} aria-haspopup="dialog">Sign in</button>}
         </nav>
       </header>
       <main id="main-content" tabIndex={-1} aria-label="Shared content" className={styles.main}>{children}</main>

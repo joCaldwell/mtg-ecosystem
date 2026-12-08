@@ -90,7 +90,7 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
   let cleanupAfter=0;
   const nodeHandler = toNodeHandler({ handler: async (request:Request) => {
     const response=await auth.handler(request);
-    // A registration race/expired intent is recoverable on our sign-in page;
+    // A registration race/expired intent is recoverable in the sign-in pop-up;
     // do not strand the browser on a JSON callback error from a DB hook.
     if(new URL(request.url).pathname.startsWith("/api/auth/callback/") && response.status>=400 && response.status<500) {
       let registration=false;
@@ -98,7 +98,7 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
         const error=await response.clone().json() as {message?:string};
         registration=["Sign in again with a valid invite or owner claim code","The owner claim code is no longer valid","The invite has already been used","An invite is required"].includes(error.message ?? "");
       } catch { /* Provider/state failures need a fresh sign-in, not a new invite. */ }
-      return Response.redirect(`${origin}/signin?error=${registration?"registration_failed":"provider_failed"}`,302);
+      return Response.redirect(`${origin}/?error=${registration?"registration_failed":"provider_failed"}`,302);
     }
     return response;
   } });

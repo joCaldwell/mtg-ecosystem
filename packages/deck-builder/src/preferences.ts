@@ -2,6 +2,7 @@
 import type { Database } from "./sqlite.ts";
 import { requireActor, requireUi, SAMPLE_AGENT_LABEL, type Actor } from "./actor.ts";
 
+import { agentConnections } from "./agent-status.ts";
 import { getSetting, setSetting } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 
@@ -20,7 +21,11 @@ const PROBES = [
 export function uiPreferences(db: Database, actor: Actor) {
   requireActor(actor);
   const written = PROBES.some(sql => db.prepare(sql).get(actor.user_id, SAMPLE_AGENT_LABEL));
-  return { has_agent_activity: written, sidebar_collapsed: getSetting(db, actor, "sidebar_collapsed") === "true" };
+  // Memories the owner or a real agent wrote (not the sample's) show the Memories page.
+  const memories = !!db.prepare("SELECT 1 FROM memories WHERE user_id=? AND status='active' AND author_label<>? LIMIT 1").get(actor.user_id, SAMPLE_AGENT_LABEL);
+  // A live token or OAuth consent: the agent pages and tabs are relevant from then on.
+  const connected = actor.via === "ui" && agentConnections(db, actor).length > 0;
+  return { has_agent: connected, has_agent_activity: written, has_memories: memories, sidebar_collapsed: getSetting(db, actor, "sidebar_collapsed") === "true" };
 }
 
 /** Desktop navigation only (§11); absent keys default to expanded. */

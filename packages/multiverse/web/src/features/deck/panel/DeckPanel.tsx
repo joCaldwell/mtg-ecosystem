@@ -1,5 +1,6 @@
 // One explicit destination drives the header, content region and shared sheet.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePreferences } from "../../../app/Preferences.tsx";
 import { Badge } from "../../../ui/index.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
@@ -21,6 +22,15 @@ export function DeckPanel({ view, review }: { view: DeckViewModel; review: Revie
   const ui = useDeckUi();
   const state = useDeckState();
   const pending = view.units.length;
+  // Tabs appear once they have something to say (DESIGN.md, Deck panel): checks,
+  // power and history once the deck holds more than its commander, review and
+  // memories once an agent is connected or they hold something. The open tab stays.
+  const { hasAgent, hasMemories } = usePreferences();
+  const filled = state.cards.some(card => card.role !== "commander");
+  const shown = PANEL_VIEWS.filter(item => item.id === ui.tab || (
+    item.id === "checks" || item.id === "power" || item.id === "history" ? filled
+      : item.id === "review" ? hasAgent || pending > 0
+      : item.id === "memories" ? hasAgent || hasMemories : true));
   const [briefVisited, setBriefVisited] = useState(ui.tab === "brief");
   const panel = useRef<HTMLElement>(null);
   const navigation = useRef<HTMLElement>(null);
@@ -77,7 +87,7 @@ export function DeckPanel({ view, review }: { view: DeckViewModel; review: Revie
   }}>
     {!ui.openCard && <div className={styles.navigation}>
       <nav ref={navigation} className={styles.links} aria-label="Deck panel views">
-        {PANEL_VIEWS.map(item => <button key={item.id} type="button" ref={node => { if (node) links.current.set(item.id, node); else links.current.delete(item.id); }} aria-current={ui.tab === item.id ? "true" : undefined} onClick={() => ui.setTab(item.id)}>
+        {shown.map(item => <button key={item.id} type="button" ref={node => { if (node) links.current.set(item.id, node); else links.current.delete(item.id); }} aria-current={ui.tab === item.id ? "true" : undefined} onClick={() => ui.setTab(item.id)}>
           {item.label}{item.id === "review" && pending > 0 && <Badge className={styles.count} tone="agent">{pending}</Badge>}
         </button>)}
       </nav>

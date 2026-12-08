@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { CardData } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
 import { CardResult, ColorIdentity } from "../../mtg/index.ts";
-import { ErrorNote, Text } from "../../ui/index.ts";
+import { ErrorLine, Text } from "../../ui/index.ts";
 import styles from "./TokenSearch.module.css";
 
 /** Finds a card, token or emblem by name or Scryfall syntax (the deck
@@ -79,7 +79,7 @@ export function TokenSearch({ label, onCreate, onClose }: {
         // A press on a result must not pull focus out of the field.
         onMouseDown={(e) => e.preventDefault()}>
         {loading && !open ? <Text role="status" tone="muted" as="div" className={styles.none}>Searching…</Text>
-          : error ? <ErrorNote>{error}</ErrorNote>
+          : error ? <ErrorLine className={styles.none}>Couldn't search cards. {error}</ErrorLine>
           : !open ? <Text role="status" tone="muted" as="div" className={styles.none}>No cards or tokens match.</Text>
           : rows.map((card, i) => <CardResult key={card.oracle_id} id={`${listId}-${i}`} card={card} compact
             highlighted={i === highlighted} onHighlight={() => setIndex(i)} onPick={() => onCreate(card.oracle_id)}

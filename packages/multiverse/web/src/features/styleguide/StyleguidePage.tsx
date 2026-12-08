@@ -2,7 +2,7 @@ import { BrandMark } from "../../app/BrandMark.tsx";
 import { ArtExamples } from "./ArtExamples.tsx";
 import { OnboardingPatterns } from "./OnboardingPatterns.tsx";
 import { useId, useState, type ReactNode } from "react";
-import { Badge, Banner, Box, Button, ButtonLink, Byline, Checkbox, Chip, ClickableRow, ConfirmDialog, Dialog, DiffView, Dot, EmptyState, ErrorNote, Explainer, Eyebrow, Field, type Gap, Icon, IconButton, type IconName, Kbd, KeyValue, Loading, Menu, Meter, MultiSelect, Page, PageHeader, Pill, Popover, ResizeHandle, Row, Section, Segmented, Select, Spacer, SplitPane, Stack, Stepper, Table, Tabs, Text, TextArea, TextField, Toolbar, ToolbarSeparator, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { Badge, Banner, Box, Button, ButtonLink, Byline, Checkbox, Chip, ClickableRow, ConfirmDialog, Dialog, DiffView, Dot, EmptyState, ErrorLine, ErrorPanel, Explainer, Eyebrow, Field, type Gap, Icon, IconButton, type IconName, Kbd, KeyValue, Loading, Menu, Meter, MultiSelect, Page, PageHeader, Pill, Popover, ResizeHandle, Row, Section, Segmented, Select, Spacer, SplitPane, Stack, Stepper, Table, Tabs, Text, TextArea, TextField, Toolbar, ToolbarSeparator, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { MtgExamples } from "./MtgExamples.tsx";
 import { ContextMenuExample } from "./ContextMenuExample.tsx";
 import styles from "./StyleguidePage.module.css";
@@ -375,7 +375,7 @@ function Navigation() {
   return (
     <Stack gap={7}>
       <Section title="Sidebar">
-        <Text tone="muted">My decks comes first. Profile holds Profile and Activity tabs. At 1100 px and wider, the sidebar’s collapse control saves your account’s choice; icons, inbox counts and named deck thumbnails stay visible in the rail. Tablet navigation keeps its labels.</Text>
+        <Text tone="muted">Inbox appears while it holds something; Memories and Activity once an agent is connected or they hold something. At 1100 px and wider, the sidebar’s collapse control saves your account’s choice; icons, inbox counts and named deck thumbnails stay visible in the rail. Tablet navigation keeps its labels.</Text>
       </Section>
       <Section title="Tabs" aside="arrow keys move between tabs">
         <Demo>
@@ -598,14 +598,21 @@ function Feedback() {
             <Text weight="medium">Claude Code</Text> proposed 6 changes to this deck.
           </Banner>
           <Banner tone="warn" actions={<Button size="sm">Fork</Button>}>This Archived deck is read-only.</Banner>
-          <Banner tone="error">Could not reach the server.</Banner>
           <Banner tone="neutral">Nothing is waiting on you.</Banner>
         </div>
       </Section>
-      <Section title="ErrorNote, EmptyState, Loading">
+      <Section title="ErrorLine" aside="a field, a button row or a dialog">
         <Demo>
-          <ErrorNote>Could not save: the deck was changed in another window.</ErrorNote>
-          <ErrorNote action={<Button size="sm">Try again</Button>}>Could not reach the server. Check the connection.</ErrorNote>
+          <ErrorLine action={{ label: "Try again", onAction: () => undefined }}>Couldn't save these settings. Something went wrong on our side.</ErrorLine>
+        </Demo>
+      </Section>
+      <Section title="ErrorPanel" aside="a page or section that failed to load">
+        <Demo>
+          <ErrorPanel title="Couldn't load this deck" onRetry={() => undefined}>Couldn't reach Multiverse. Check your connection and try again.</ErrorPanel>
+        </Demo>
+      </Section>
+      <Section title="EmptyState, Loading">
+        <Demo>
           <EmptyState icon="memories" title="No memories yet" />
           <EmptyState icon="decks" title="No decks yet" action={<Button variant="primary">Start a deck</Button>} />
           <Loading example />
@@ -641,7 +648,7 @@ function Feedback() {
 function ToastDemo() {
   const { toast, dismiss } = useToast();
   return (
-    <Section title="Toast" aside="one at a time, bottom centre, replaced by the next">
+    <Section title="Toast" aside="one at a time, centred under the page, replaced by the next">
       <Demo>
         <Row gap={4} wrap>
           <Button onClick={() => toast("Deck saved.")}>Plain toast</Button>
@@ -653,6 +660,7 @@ function ToastDemo() {
           </Button>
           <Button onClick={() => toast("Copied to your decks.", { art: { image_art_crop: AKIRI_ART, artist: "David Gaillet" }, action: { label: "Open", onAction: () => toast("Opened.") } })}>About a deck</Button>
           <Button onClick={() => toast("Stays for 20 seconds.", { duration: 20000 })}>Long</Button>
+          <Button onClick={() => toast("Couldn't delete this deck. Something went wrong on our side.", { tone: "error", action: { label: "Try again", onAction: () => toast("Deleted.") } })}>Error toast</Button>
           <Button variant="ghost" onClick={() => dismiss()}>Dismiss</Button>
         </Row>
       </Demo>

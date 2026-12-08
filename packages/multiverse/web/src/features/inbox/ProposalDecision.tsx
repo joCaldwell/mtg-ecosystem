@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import { api, type DeckState, type Proposal } from "../../api/client.ts";
+import { api, errorWords, type DeckState, type Proposal } from "../../api/client.ts";
 import { useInbox } from "../../app/Inbox.tsx";
-import { ConfirmDialog, ErrorNote, Stack, Text, useToast } from "../../ui/index.ts";
+import { ConfirmDialog, ErrorLine, Stack, Text, useToast } from "../../ui/index.ts";
 import { DecisionControls } from "../decisions/index.ts";
 import { changesSince, staleNote } from "../../domain/staleChanges.ts";
 import styles from "./ProposalDecision.module.css";
@@ -38,7 +38,7 @@ export function ProposalDecision({ proposal, state, onDecided }: { proposal: Pro
         onDecided();
         toast(outcome === "accept" ? "Accepted the proposal." : "Rejected the proposal.");
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(`Couldn't ${outcome} the proposal. ${errorWords(e)}`);
       } finally {
         submitting.current = false;
         setBusy(false);
@@ -53,7 +53,7 @@ export function ProposalDecision({ proposal, state, onDecided }: { proposal: Pro
       reason={{ value: reason, onChange: setReason, label: "Reason for this proposal, optional" }}
       onAccept={text => decide("accept", text)} onReject={text => decide("reject", text)}
       onStartReject={() => {}} onCancelReject={() => {}} />
-    {error && <ErrorNote>{error}</ErrorNote>}
+    {error && <ErrorLine>{error}</ErrorLine>}
     {confirm && <ConfirmDialog title="Accept older proposal?" confirmLabel="Accept reviewed changes"
       onClose={() => setConfirm(null)} onConfirm={() => { setConfirm(null); void confirm(); }}>
       {staleNote(changesSince(state.log, current.base_revision))} Review the changed list before accepting.

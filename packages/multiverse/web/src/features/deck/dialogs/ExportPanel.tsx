@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../../api/client.ts";
 import { useQuery } from "../../../api/useQuery.ts";
-import { Button, Checkbox, ErrorNote, Row, Spacer, Stack, Text, TextArea } from "../../../ui/index.ts";
+import { Button, Checkbox, ErrorLine, Row, Spacer, Stack, Text, TextArea } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useSharedDeckView } from "../DeckViewContext.ts";
 import styles from "./ExportPanel.module.css";
@@ -51,7 +51,7 @@ export function ExportPanel() {
       setCopied(`Copied ${result.line_count} ${result.line_count === 1 ? "line" : "lines"}`);
       copiedTimer.current = window.setTimeout(() => setCopied(null), 2000);
     } catch {
-      setCopyError("The browser blocked the clipboard. Select the text and copy it by hand.");
+      setCopyError("Your browser blocked copying. Select the text and copy it yourself.");
     }
   }
 
@@ -62,8 +62,8 @@ export function ExportPanel() {
         <Checkbox checked={includeMaybe} onChange={setIncludeMaybe} label="Include maybe list" />
         <Checkbox checked={categories} onChange={setCategories} label="Include categories" />
       </Row>
-      {exported.error ? <ErrorNote>{exported.error}</ErrorNote> : null}
-      {copyError ? <ErrorNote>{copyError}</ErrorNote> : null}
+      {exported.error ? <ErrorLine action={{ label: "Try again", onAction: exported.reload }}>Couldn't prepare the export. {exported.error}</ErrorLine> : null}
+      {copyError ? <ErrorLine>{copyError}</ErrorLine> : null}
 
       {result && result.text ? (
         <TextArea

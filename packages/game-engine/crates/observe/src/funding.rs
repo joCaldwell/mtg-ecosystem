@@ -151,7 +151,7 @@ pub(super) fn funding(
                         return 2;
                     }
                     let Some(cost) = terms.mana().filter(|_| {
-                        !terms.has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+                        !terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
                     }) else {
                         return 1;
                     };

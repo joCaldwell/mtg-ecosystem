@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from "react";
-import { Button, EmptyState, Page } from "../ui/index.ts";
+import { Button, ErrorPanel, Icon, Page } from "../ui/index.ts";
 
 /** A failed render must leave an understandable recovery action. */
 export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -7,7 +7,6 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
   static getDerivedStateFromError() { return { failed: true }; }
   componentDidCatch(error: Error) { console.error(error); }
   render() {
-    return this.state.failed ? <main id="main-content" tabIndex={-1}><Page><EmptyState heading="h1" icon="warning" title="Something went wrong. Your decks are safe."
-      action={<Button variant="primary" onClick={() => window.location.reload()}>Reload</Button>} /></Page></main> : this.props.children;
+    return this.state.failed ? <main id="main-content" tabIndex={-1}><Page><ErrorPanel heading="h1" title="Something went wrong on this page" action={<Button size="sm" icon={<Icon name="retry" />} onClick={() => window.location.reload()}>Reload</Button>}>Your decks are safe.</ErrorPanel></Page></main> : this.props.children;
   }
 }

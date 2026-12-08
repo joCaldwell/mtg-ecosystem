@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, type GameServerRecord, type PairingDetails } from "../../api/client.ts";
+import { api, errorWords, type GameServerRecord, type PairingDetails } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { useWindowScroll } from "../../app/windowScroll.ts";
-import { Button, ButtonLink, ErrorNote, Field, Icon, Loading, Text, TextField } from "../../ui/index.ts";
+import { Button, ButtonLink, ErrorLine, Field, Icon, Loading, Text, TextField } from "../../ui/index.ts";
 import styles from "./ConnectServerPage.module.css";
 
 /** A running server opens /servers/connect#CODE; the fragment never reaches
@@ -30,7 +30,7 @@ export function ConnectServerPage() {
     let current = true;
     setBusy(true); setError(null);
     api.serverPairing(code).then(({ pairing }) => { if (current) { setPairing(pairing); setName(pairing.name); } },
-      e => { if (current) { setError(e instanceof Error ? e.message : String(e)); setCode(""); } })
+      e => { if (current) { setError(`Couldn't use that code. ${errorWords(e)}`); setCode(""); } })
       .finally(() => { if (current) setBusy(false); });
     return () => { current = false; };
   }, [code]);
@@ -42,7 +42,7 @@ export function ConnectServerPage() {
       // The code is spent; keep it out of history and the address bar.
       history.replaceState(history.state, "", href({ page: "server-connect" }));
       setConnected(server);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setError(`Couldn't connect this server. ${errorWords(e)}`); }
     finally { setBusy(false); }
   }
   async function switchAccount() {
@@ -75,7 +75,7 @@ export function ConnectServerPage() {
         <Field label="Code">
           <TextField className={styles.code} value={typed} onChange={e => setTyped(e.target.value.toUpperCase())} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} maxLength={16} placeholder="KXRT-4QPM" autoFocus />
         </Field>
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine>{error}</ErrorLine>}
         <div className={styles.actions}>
           <Button type="button" variant="ghost" onClick={() => navigate({ page: "home" })}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={!typed.trim()}>Continue</Button>
@@ -93,7 +93,7 @@ export function ConnectServerPage() {
           <span>{pairing.version}</span>
           <span>Code <span className={styles.mono}>{pairing.code}</span></span>
         </div>
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine>{error}</ErrorLine>}
         <div className={styles.actions}>
           <Button type="button" variant="ghost" onClick={() => navigate({ page: "home" })}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Connect</Button>

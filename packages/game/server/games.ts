@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { GameAdmission, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import { openGame } from "../shared/open-game.ts";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sameIdentity = (a: GameIdentity, b: GameIdentity) => a.catalog_sha256 === b.catalog_sha256 && a.profile === b.profile && a.engine_build_id === b.engine_build_id && a.server_build_id === b.server_build_id;
@@ -36,7 +37,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const read = (actor: Actor, id: string): GameRecord => {
     authorize(actor);
     const row = db.prepare("SELECT record_json FROM game_launches WHERE id=? AND user_id=?").get(id, actor.user_id) as { record_json: string } | undefined;
-    if (!row) throw new ServiceError("Game not found", 404);
+    if (!row) throw new ServiceError("This game is no longer available.", 404);
     return JSON.parse(row.record_json);
   };
   const diagnostic = (event: GameDiagnosticEvent) => {
@@ -227,7 +228,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         })();
         if (row && restartActor && !closed && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded") {
           endAbsence(row); row.state = "provisioning"; row.pause = null; row.consumers_stopped = false;
-          if (!writeRecord(row)) throw new ServiceError("Game not found", 404);
+          if (!writeRecord(row)) throw new ServiceError("This game is no longer available.", 404);
         }
         return row;
       }));
@@ -238,12 +239,12 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   async function launch(actor: Actor, deckId: number, revision: number, requestId: string, server?: string): Promise<GameLaunchResult> {
     if (closed) return { admission: unavailable("native_unavailable") };
     if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
-    if (server !== undefined && (typeof server !== "string" || !/^[a-f0-9]{32}$/.test(server))) throw new ServiceError("Server not found", 404);
+    if (server !== undefined && (typeof server !== "string" || !/^[a-f0-9]{32}$/.test(server))) throw new ServiceError("That server is no longer connected to your account.", 404);
     const inputHash = server ? hash([deckId, revision, server]) : hash([deckId, revision]);
     const previous = await sql(() => {
       authorize(actor);
       const row = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
-      if (row && row.input_hash !== inputHash) throw new ServiceError("Launch request ID already used with different input", 409);
+      if (row && row.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
       return row ? JSON.parse(row.record_json) as GameRecord : null;
     });
     if (previous) return resume(actor, previous.id);
@@ -258,13 +259,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (admitted.state !== "supported" || !admitted.launch_ready) return null;
       const existing = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
       if (existing) {
-        if (existing.input_hash !== inputHash) throw new ServiceError("Launch request ID already used with different input", 409);
+        if (existing.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
         return JSON.parse(existing.record_json) as GameRecord;
       }
       // No more than one live or uncertain match per owner. A failed create
       // must be reconciled with its exact key, never replaced by a new match.
-      const busy = (db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).some(r => { const game = JSON.parse(r.record_json) as GameRecord; return !["completed", "interrupted"].includes(game.state) || !game.consumers_stopped; });
-      if (busy) throw new ServiceError("Another game is still open. End it before starting another.", 409);
+      const busy = openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as GameRecord));
+      if (busy) throw new ServiceError("You already have a game in progress. Resume or end it first.", 409);
       const record: GameRecord = { id: randomBytes(16).toString("hex"), deck: latest, identity: admitted.identity, state: "provisioning", pause: null, outcome: null, created_at: now(), updated_at: now(), human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) };
       db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record));
       return record;
@@ -350,7 +351,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return exclusive(id, await sql(() => read(actor, id)), async () => {
       const record = await sql(() => transaction(() => {
         const current = read(actor, id);
-        if (ended(current)) throw new ServiceError("This game has already ended", 409);
+        if (ended(current)) throw new ServiceError("This game has already ended.", 409);
         current.state = "interrupted"; current.pause = "owner_ended"; current.outcome = null; current.absent_since = null;
         writeRecord(current);
         return current;
@@ -370,7 +371,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return exclusive(id, await sql(() => read(actor, id)), async () => {
       await sql(() => transaction(() => {
         const current = read(actor, id);
-        if (!ended(current)) throw new ServiceError("End this game before removing it", 409);
+        if (!ended(current)) throw new ServiceError("End this game before removing it.", 409);
         // Removal never orphans running seats: the delete job may wait for an
         // approved build, so only a stopped game (or one whose server is gone) goes.
         if (!current.consumers_stopped && !(current.server && !ports.servers.exists(current.server))) throw new ServiceError("This game is still stopping. Try again in a moment.", 409);
@@ -454,8 +455,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
-      if (closed || !native?.lifecycle_qualified || !native.proxy || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Game session is unavailable", 503);
-      if (!["GET", "POST"].includes(request.method) || typeof request.path !== "string" || request.path.length > 2048 || typeof request.body !== "string" || Buffer.byteLength(request.body) > 65_536 || typeof request.authorization !== "string" || request.authorization.length > 4096) throw new ServiceError("Invalid game request", 400);
+      if (closed || !native?.lifecycle_qualified || !native.proxy || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      if (!["GET", "POST"].includes(request.method) || typeof request.path !== "string" || request.path.length > 2048 || typeof request.body !== "string" || Buffer.byteLength(request.body) > 65_536 || typeof request.authorization !== "string" || request.authorization.length > 4096) throw new ServiceError("This game request was not valid. Reload the page and try again.", 400);
       let response: NativeGameProxyResponse;
       try {
         // The bridge independently validates exact routes and human authority.
@@ -463,24 +464,24 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         const captured = { method: request.method, path: request.path, body: request.body, authorization: request.authorization };
         response = await call(signal => native.proxy!(structuredClone(game), captured, signal), 25_000);
         if (!Number.isInteger(response.status) || response.status < 200 || response.status > 599 || typeof response.body !== "string" || Buffer.byteLength(response.body) > 8 * 1024 * 1024) throw Error("Invalid native reply");
-      } catch { throw new ServiceError("Game session is unavailable", 503); }
+      } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
       const current = await sql(() => read(actor, id));
-      if (closed || current.state !== "active" || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Game session is unavailable", 503);
+      if (closed || current.state !== "active" || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { status: response.status, body: response.body };
     },
     async humanSeat(actor: Actor, id: string): Promise<{ bootstrap_file: string }> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
-      if (closed || !native?.lifecycle_qualified || !browserQualified(game, native) || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Game session is unavailable", 503);
+      if (closed || !native?.lifecycle_qualified || !browserQualified(game, native) || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       let bytes: string;
       try {
         bytes = await call(signal => native.humanBootstrap(structuredClone(game), signal));
         if (typeof bytes !== "string" || Buffer.byteLength(bytes) > 4096 || bytes.length === 0 || native.validateHumanBootstrap(bytes, structuredClone(game)) !== true) throw new Error("Invalid seat delivery");
-      } catch { throw new ServiceError("Game session is unavailable", 503); }
+      } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
       // Native adapter must validate generated SeatBootstrap and exact human
       // binding. Recheck ownership after I/O before releasing any capability.
       const current = await sql(() => read(actor, id));
-      if (current.state !== "active" || adapterFor(current) !== native) throw new ServiceError("Game session is unavailable", 503);
+      if (current.state !== "active" || adapterFor(current) !== native) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { bootstrap_file: bytes };
     },
     get: (actor: Actor, id: string) => sql(() => read(actor, id)),

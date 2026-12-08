@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 
-export type PageName = "home" | "decks" | "browse" | "inbox" | "memories" | "profile" | "activity" | "settings" | "design";
+export type PageName = "home" | "decks" | "browse" | "inbox" | "memories" | "activity" | "settings" | "design";
 /** `review` opens the deck with its pending proposals already drawn into the
  *  list — the link the inbox hands a proposal off with. `proposal` names the
  *  one the inbox had selected, so the review starts at its first decision; the
@@ -23,7 +23,7 @@ export type Route =
   | { page: "server-connect" }
   | { page: "shared"; slug: string }
   | { page: "user"; handle: string }
-  | { page: "signin" | "privacy" | "terms" }
+  | { page: "privacy" | "terms" }
   | { page: "missing" };
 
 /** A path segment, or null when its escapes are malformed ("%E0%A4%A"). */
@@ -58,8 +58,8 @@ export function parseRoute(pathname: string, search = ""): Route {
     const value = segment(shared[2]);
     if (value != null) return shared[1] === "d" ? { page: "shared", slug: value } : { page: "user", handle: value };
   }
-  const page = path.match(/^\/(decks|browse|inbox|memories|profile|activity|settings|design|signin|privacy|terms)$/)?.[1];
-  return { page: (page ?? "missing") as PageName | "signin" | "privacy" | "terms" | "missing" };
+  const page = path.match(/^\/(decks|browse|inbox|memories|activity|settings|design|privacy|terms)$/)?.[1];
+  return { page: (page ?? "missing") as PageName | "privacy" | "terms" | "missing" };
 }
 
 export function href(route: Route): string {
@@ -80,7 +80,6 @@ export function href(route: Route): string {
     case "shared": return `/d/${encodeURIComponent(route.slug)}`;
     case "user": return `/u/${encodeURIComponent(route.handle)}`;
     case "missing": return "/";
-    // Activity and Profile are independent pages (review decision, 2026-10-27).
     default: return `/${route.page}`;
   }
 }
@@ -104,10 +103,14 @@ export function safeNext(next: string | null | undefined): string {
   } catch { return "/"; }
 }
 
-/** The sign-in page, returning to `here` (a path) afterwards. */
-export function signInHref(here?: string): string {
-  const next = here && safeNext(here) !== "/" ? safeNext(here) : null;
-  return next ? `/signin?${new URLSearchParams({ next })}` : "/signin";
+/** The sign-in pop-up is asked for by event, so any page can open it without
+ *  loading it; SignedOut.tsx's host shows the open request's title. */
+export const SIGN_IN = "app:sign-in";
+export const signInRequest: { title: string | null } = { title: null };
+/** Opens the sign-in pop-up over the current page; `title` says why. */
+export function requestSignIn(title = "Sign in"): void {
+  signInRequest.title = title;
+  window.dispatchEvent(new Event(SIGN_IN));
 }
 
 const CHANGE = "app:navigate";
@@ -141,8 +144,9 @@ function go(to: string, replace = false): void {
   window.scrollTo?.(0, 0);
 }
 
-export function navigate(route: Route, opts: { replace?: boolean } = {}): void {
-  go(href(route), opts.replace);
+/** `hash` names a section of the page, such as Settings' "connections". */
+export function navigate(route: Route, opts: { replace?: boolean; hash?: string } = {}): void {
+  go(`${href(route)}${opts.hash ? `#${opts.hash}` : ""}`, opts.replace);
 }
 
 /** Call with true once the screen's data is on the page (review S13). */

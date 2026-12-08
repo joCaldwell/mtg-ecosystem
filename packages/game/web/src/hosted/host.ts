@@ -28,12 +28,19 @@ export interface GameBrowserHost {
   backHref: string;
   /** Go to `backHref` in place; without it the page loads it. */
   navigateBack?(): void;
-  useSavedGames(): { data: { games: GameRecord[] } | null; error: string | null; loading: boolean; reload(): void };
+  useSavedGames(): SavedGamesQuery;
   ui: {
-    Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary"; "aria-describedby"?: string }>;
+    Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary" | "ghost"; size?: "sm"; "aria-describedby"?: string }>;
     ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
-    ErrorNote: ComponentType<{ children?: ReactNode; action?: ReactNode }>;
+    /** Error form A: one quiet line, for a field, a button row or a dialog. */
+    ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void } }>;
+    /** Error form B: a neutral panel, for a page or section that cannot work. */
+    ErrorPanel: ComponentType<{ title: ReactNode; children?: ReactNode; action?: ReactNode; onRetry?(): void }>;
+    /** Error form C: a failed button press, as an error toast with its fix. */
+    useErrorToast(): (message: ReactNode, action?: { label: string; onAction(): void }) => void;
     Loading: ComponentType;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };
 }
+
+export interface SavedGamesQuery { data: { games: GameRecord[] } | null; error: string | null; loading: boolean; reload(): void }

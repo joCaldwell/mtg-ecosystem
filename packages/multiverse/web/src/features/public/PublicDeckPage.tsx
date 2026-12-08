@@ -3,13 +3,13 @@
 // owner looking at their own link sees the same page with a note saying so.
 
 import { useEffect, useMemo, useState } from "react";
-import { api, ApiError } from "../../api/reader.ts";
+import { api, ApiError, errorWords } from "../../api/reader.ts";
 import type { PublicDeckState } from "../../api/client.ts";
 import { APP_TITLE, href, useScrollRestore } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { fromPublic } from "../../domain/readOnlyDeck.ts";
 import { ReadOnlyDeck } from "../deck/index.ts";
-import { Banner, Button, EmptyState, Icon, Loading } from "../../ui/index.ts";
+import { Banner, Button, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import { PublicShell } from "./PublicShell.tsx";
 import { SharedDeckHeader } from "./SharedDeckHeader.tsx";
 import styles from "./PublicDeckPage.module.css";
@@ -25,7 +25,7 @@ export function PublicDeckPage({ slug }: { slug: string }) {
     let current = true;
     api.publicDeck(slug).then(
       (r) => current && setResponse({ key, value: { deck: r.deck } }),
-      (e: unknown) => current && setResponse({ key, value: e instanceof ApiError && e.status === 404 ? { missing: true } : { error: e instanceof Error ? e.message : String(e) } }),
+      (e: unknown) => current && setResponse({ key, value: e instanceof ApiError && e.status === 404 ? { missing: true } : { error: errorWords(e) } }),
     );
     return () => { current = false; };
   }, [slug, attempt]);
@@ -33,7 +33,7 @@ export function PublicDeckPage({ slug }: { slug: string }) {
   useEffect(() => {
     if (!loaded) return;
     document.title = "deck" in loaded ? `${loaded.deck.deck.name} · ${loaded.deck.deck.owner.handle}`
-      : `${"missing" in loaded ? "There is no shared deck here" : "This deck could not be loaded"} · ${APP_TITLE}`;
+      : `${"missing" in loaded ? "There is no shared deck here" : "Couldn't load this deck"} · ${APP_TITLE}`;
     // A cold load's head already carries this page's title, so restore the app's own.
     return () => { document.title = APP_TITLE; };
   }, [loaded]);
@@ -44,8 +44,7 @@ export function PublicDeckPage({ slug }: { slug: string }) {
       {!loaded ? <Loading /> : "missing" in loaded ? (
         <EmptyState heading="h1" icon="link" title="This deck is private or no longer shared" />
       ) : "error" in loaded ? (
-        <EmptyState heading="h1" icon="warning" title="This deck could not be loaded"
-          action={<Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>} />
+        <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={() => setAttempt((n) => n + 1)}>{loaded.error}</ErrorPanel>
       ) : <SharedDeck shared={loaded.deck} />}
     </PublicShell>
   );

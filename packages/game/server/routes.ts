@@ -9,7 +9,7 @@ function num(value: unknown, name = "number", min = 0): number {
 /** Optional self-hosted server; omitted or null means the site's own host. */
 function server(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new ServiceError("Server not found", 404);
+  if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new ServiceError("That server is no longer connected to your account.", 404);
   return value;
 }
 export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {

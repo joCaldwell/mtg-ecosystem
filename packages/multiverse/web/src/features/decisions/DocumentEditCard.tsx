@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, type DocumentEdit, type Envelope, type Inbox } from "../../api/client.ts";
+import { api, errorWords, type DocumentEdit, type Envelope, type Inbox } from "../../api/client.ts";
 import { editDiff, editTitle, isTextEdit } from "../../domain/documents.ts";
 import { RichText } from "../../mtg/index.ts";
-import { Box, Checkbox, Chip, DiffView, ErrorNote, Eyebrow, Row, Stack, Text } from "../../ui/index.ts";
+import { Box, Checkbox, Chip, DiffView, ErrorLine, Eyebrow, Row, Stack, Text } from "../../ui/index.ts";
 import { DecisionControls } from "./DecisionControls.tsx";
 import { ProposalEyebrow } from "./ProposalEyebrow.tsx";
 import styles from "./DocumentEditCard.module.css";
@@ -71,7 +71,7 @@ export function DocumentEditCard({
       onRuled(await api.ruleDocumentEdit(edit.id, outcome, reason, { expected_revision: edit.current_revision ?? undefined, acknowledge_stale: acknowledged, expected_documents: Object.fromEntries(group.map(e => [e.id, e.current])) }));
       setRejecting(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't ${outcome} the edit. ${errorWords(e)}`);
     } finally {
       setBusy(false);
     }
@@ -82,8 +82,8 @@ export function DocumentEditCard({
       <Stack gap={2}>
         <ProposalEyebrow
           proposal={edit}
-          label={edit.kind === "profile" ? "Profile edit" : edit.kind === "power_target" ? "Power target edit" : "Brief edit"}
-          deck={showDeck ? edit.deck_name ?? "Your profile" : undefined}
+          label={edit.kind === "profile" ? "About you edit" : edit.kind === "power_target" ? "Power target edit" : "Brief edit"}
+          deck={showDeck ? edit.deck_name ?? "About you" : undefined}
         />
         <div className={styles.title}>{editTitle(edit)}</div>
       </Stack>
@@ -123,12 +123,12 @@ export function DocumentEditCard({
         busy={busy}
         acceptLabel={group.length > 1 ? "Accept all related edits" : "Accept the edit"}
         rejectLabel="Reject"
-        onAccept={() => { if (stale && !acknowledged) { setError("Review the current document and acknowledge the changes first."); return; } void rule("accept"); }}
+        onAccept={() => { if (stale && !acknowledged) { setError("Tick the box above once you've reviewed the current document."); return; } void rule("accept"); }}
         onStartReject={() => setRejecting(true)}
         onReject={(reason) => rule("reject", reason)}
         onCancelReject={() => setRejecting(false)}
       />}
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {error && <ErrorLine>{error}</ErrorLine>}
     </Box>
   );
 }

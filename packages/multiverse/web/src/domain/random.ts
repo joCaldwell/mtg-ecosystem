@@ -15,10 +15,10 @@ export function parseRange(
     max = parseBound(upper);
   if (min === null || max === null)
     return {
-      error: `Whole numbers within ±${RANDOM_BOUND_LIMIT.toLocaleString()}`,
+      error: `Use whole numbers within ±${RANDOM_BOUND_LIMIT.toLocaleString()}.`,
     };
   if (min > max)
-    return { error: "The low number is above the high one" };
+    return { error: "The low number is above the high one." };
   return { min, max };
 }
 

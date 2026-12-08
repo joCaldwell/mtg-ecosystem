@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, type RefObject } from "react";
-import { Text, TextField, type TextFieldProps } from "../../../ui/index.ts";
+import { ErrorLine, TextField, type TextFieldProps } from "../../../ui/index.ts";
 import styles from "./SlotsTable.module.css";
 
 interface SlotTargetFieldProps extends TextFieldProps {
@@ -23,6 +23,6 @@ export function SlotTargetField({ inputRef, error, ...props }: SlotTargetFieldPr
       invalid={!!error}
       aria-describedby={error ? errorId : undefined}
     />
-    {error && <Text as="span" id={errorId} tone="cut" size="xs" className={styles.targetError}>{error}</Text>}
+    {error && <ErrorLine id={errorId} className={styles.targetError}>{error}</ErrorLine>}
   </>;
 }

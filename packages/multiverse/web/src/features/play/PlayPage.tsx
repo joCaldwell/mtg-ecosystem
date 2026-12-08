@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, type GameServersView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { href, navigate } from "../../app/routes.ts";
+import { gameBrowserHost } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
-import { DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, Dot, EmptyState, ErrorNote, Loading, Page, PageHeader, Select, type SelectOption } from "../../ui/index.ts";
+import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
+import { ButtonLink, Dot, EmptyState, ErrorLine, Loading, Page, PageHeader, Select, type SelectOption } from "../../ui/index.ts";
+import { OpenGame, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
 import { SelectedDeck } from "./SelectedDeck.tsx";
 import styles from "./PlayPage.module.css";
@@ -27,7 +29,14 @@ function hostOptions(view: GameServersView | null): SelectOption[] {
 export function PlayPage({ deckId, server }: { deckId?: number; server?: string }) {
   const decks = useQuery(() => api.listDecks(), [], "decks");
   const servers = useGameServers();
+  const games = gameBrowserHost.useSavedGames();
   const { session } = useSession();
+  const display = useMemo(() => decks.data && new Map(decks.data.map(deck => [deck.id, {
+    name: deck.name, thumbnail: <DeckThumbnail cards={deck.commander_art} className={styles.savedArt} />,
+  }] as const)), [decks.data]);
+  // A new game cannot start while one is open: show that game instead of Start.
+  const open = games.data ? openGame(games.data.games) : undefined;
+  const openCard = open && <OpenGame game={open} deck={display ? display.get(open.deck.deck_id) ?? null : undefined} onChanged={games.reload} />;
   const [launching, setLaunching] = useState<string | null>(null);
   const [fallback, setFallback] = useState<string>();
   const listed = hostOptions(servers.data);
@@ -47,7 +56,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   return <Page width="lg" header={<PageHeader title="New game" />}>
     <div className={styles.setup}>
       <div className={styles.controls}>
-        {decks.error ? <ErrorNote>{decks.error}</ErrorNote> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
+        {decks.error ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
           ? <EmptyState icon="decks" title="You have no decks to play yet" action={<ButtonLink variant="primary" href={href({ page: "decks" })}>Start a deck</ButtonLink>} />
           : <div className={styles.selector}>
             <label id="your-deck-label">Your deck</label>
@@ -57,7 +66,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
           </div>)}
         <div className={styles.selector}>
           <label id="game-server-label">Server</label>
-          {servers.error && !servers.data ? <ErrorNote action={<Button size="sm" onClick={servers.reload}>Try again</Button>}>Servers could not be loaded. {servers.error}</ErrorNote> : !servers.data ? <Loading /> : <span className={styles.host}>
+          {servers.error && !servers.data ? <ErrorLine action={{ label: "Try again", onAction: servers.reload }}>Couldn't load your servers.</ErrorLine> : !servers.data ? <Loading /> : <span className={styles.host}>
             <Select aria-labelledby="game-server-label" value={host?.value ?? ""} placeholder="No servers" disabled={!hosts.length || launching !== null}
               options={hosts} onChange={value => navigate({ page: "play", ...(deckId === undefined ? {} : { deckId }), server: value })} />
             {blocked && <span className={styles.blocked} role="status">{blocked}</span>}
@@ -67,10 +76,10 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
         <p className={styles.format}><strong>Commander</strong><span>3 automated opponents</span></p>
       </div>
       <section className={styles.deck} aria-label="Selected deck">
-        {deckId !== undefined ? <SelectedDeck deckId={deckId} host={runOn} onLaunching={on => setLaunching(on && host ? host.value : null)} key={deckId} /> :
-          <DeckArt cards={session.backdrop ? [session.backdrop] : null} variant="feature" priority="high" />}
+        {deckId !== undefined ? <SelectedDeck deckId={deckId} host={runOn} open={openCard} onConflict={games.reload} onLaunching={on => setLaunching(on && host ? host.value : null)} key={deckId} /> :
+          <><DeckArt cards={session.backdrop ? [session.backdrop] : null} variant="feature" priority="high" />{openCard}</>}
       </section>
-      <SavedGames decks={decks.data} loading={decks.loading} />
+      <SavedGames query={games} decks={display} loading={decks.loading} />
     </div>
   </Page>;
 }

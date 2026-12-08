@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { ImportDiff } from "../../api/client.ts";
 import { useCardHover } from "../../mtg/index.ts";
-import { Box, ErrorNote, Row, Stack, Text } from "../../ui/index.ts";
+import { Box, Row, Stack, Text } from "../../ui/index.ts";
 import { CardLine } from "./CardLine.tsx";
 import styles from "./ImportPreview.module.css";
 
@@ -79,9 +79,9 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
         </Text>
 
         {diff.cut_count > 0 ? (
-          <ErrorNote>
+          <Text as="p" tone="warn">
             Removes {diff.cut_count} {diff.cut_count === 1 ? "card" : "cards"}, including quantity decreases. You can undo the import.
-          </ErrorNote>
+          </Text>
         ) : null}
 
       </Stack>

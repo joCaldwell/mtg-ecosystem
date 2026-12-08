@@ -4,7 +4,8 @@
 //! when its printed condition holds as the caster announces it and its
 //! life and chosen objects can be paid in full (CR 119.4, 601.2h). The
 //! condition is read once (CR 601.2b); taxes still apply (CR 118.9d) and
-//! the mana value is unchanged (CR 118.9c).
+//! the mana value is unchanged (CR 118.9c). A returned permanent goes to
+//! its owner's hand (CR 400.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -27,6 +28,9 @@ const PHYREXIAN_TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
 const SNUFF_OUT: &str = record!("324824cb-f938-401c-b9b5-d8908b431ef0");
 const FLARE_OF_CULTIVATION: &str = record!("1766f1f4-0924-4436-8379-94030adcccc5");
 const ABOLISH: &str = record!("d6d7faa8-ecc9-408b-9c46-a0f62c74f567");
+const FORCE_OF_WILL: &str = record!("956381ba-6d37-4a8a-846c-bad79222dbee");
+const GUSH: &str = record!("16d8ee99-8ec8-429f-9ba7-818a74b6f910");
+const DAZE: &str = record!("70486bee-6ee7-41ea-b834-8caf4699302b");
 
 /// Where the board's one Isamaru is, and whether it is a commander.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +58,12 @@ enum Payer {
     GreenCreature,
     /// The caster's hand holds a Plains card, or else an Island card.
     PlainsCard(bool),
+    /// The caster's hand holds a blue card (Unsummon), or else a red one.
+    BlueCard(bool),
+    /// The caster controls only this many Islands.
+    Islands(u8),
+    /// The caster controls one Island seat 1 owns.
+    BorrowedIsland,
 }
 
 /// What happens after the offer.
@@ -298,6 +308,51 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Then::Take,
             false,
         ),
+        (
+            "Force of Will",
+            Commander::Absent,
+            (true, false),
+            false,
+            Payer::BlueCard(true),
+            Then::Take,
+            true,
+        ),
+        (
+            "Force of Will",
+            Commander::Absent,
+            (true, false),
+            false,
+            Payer::BlueCard(false),
+            Then::Take,
+            false,
+        ),
+        (
+            "Gush",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::Islands(1),
+            Then::Take,
+            false,
+        ),
+        (
+            "Gush",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::Islands(2),
+            Then::Take,
+            true,
+        ),
+        (
+            "Daze",
+            Commander::Absent,
+            (true, false),
+            false,
+            Payer::BorrowedIsland,
+            Then::Take,
+            true,
+        ),
     ] {
         let row = format!("{spell} {commander:?} {mountain} {island} {thorn} {payer:?} {then:?}");
         let mut seats = Seats {
@@ -310,6 +365,9 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 (SNUFF_OUT, Some(Tiers::EXECUTES)),
                 (FLARE_OF_CULTIVATION, Some(Tiers::EXECUTES)),
                 (ABOLISH, Some(Tiers::EXECUTES)),
+                (FORCE_OF_WILL, Some(Tiers::EXECUTES)),
+                (GUSH, Some(Tiers::EXECUTES)),
+                (DAZE, Some(Tiers::EXECUTES)),
                 (THORN_OF_AMETHYST, None),
                 (PHYREXIAN_TOWER, None),
             ])),
@@ -331,8 +389,9 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 Some(seats.add("Isamaru, Hound of Konda", 2, 0, Zone::Battlefield))
             }
         };
-        let bolt =
-            (spell == "Fierce Guardianship").then(|| seats.add("Lightning Bolt", 0, 0, hand));
+        // A noncreature spell to counter or target.
+        let bolt = matches!(spell, "Fierce Guardianship" | "Force of Will" | "Daze")
+            .then(|| seats.add("Lightning Bolt", 0, 0, hand));
         let bounce =
             matches!(then, Then::DeclineThenBounce).then(|| seats.add("Unsummon", 0, 0, hand));
         let mountain = mountain.then(|| seats.land("Mountain", 0));
@@ -347,15 +406,25 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             .then(|| seats.land("Phyrexian Tower", 0));
         let confluence =
             matches!(then, Then::TaxPaidWithLife).then(|| seats.land("Mana Confluence", 0));
-        let paid_with = match payer {
-            Payer::Nothing => None,
-            Payer::Swamp(_) => Some(seats.land("Swamp", 0)),
-            Payer::GreenCreature => Some(seats.land("Grizzly Bears", 0)),
+        let paid_with: Vec<u32> = match payer {
+            Payer::Nothing => vec![],
+            Payer::Swamp(_) => vec![seats.land("Swamp", 0)],
+            Payer::GreenCreature => vec![seats.land("Grizzly Bears", 0)],
             Payer::PlainsCard(plains) => {
-                Some(seats.add(if plains { "Plains" } else { "Island" }, 0, 0, hand))
+                vec![seats.add(if plains { "Plains" } else { "Island" }, 0, 0, hand)]
             }
+            Payer::BlueCard(blue) => {
+                vec![seats.add(if blue { "Unsummon" } else { "Lightning Bolt" }, 0, 0, hand)]
+            }
+            Payer::Islands(n) => (0..n).map(|_| seats.land("Island", 0)).collect(),
+            Payer::BorrowedIsland => vec![seats.add("Island", 1, 0, Zone::Battlefield)],
         };
-        let islands: Vec<u32> = (0..4).map(|_| seats.land("Island", 0)).collect();
+        // A return cost's rows control only the Islands they pay with.
+        let islands: Vec<u32> = if matches!(payer, Payer::Islands(_) | Payer::BorrowedIsland) {
+            vec![]
+        } else {
+            (0..4).map(|_| seats.land("Island", 0)).collect()
+        };
         let bears = seats.land("Grizzly Bears", 1);
         let ring = seats.land("Sol Ring", 1);
         let mut fixture = seats.board.take().unwrap();
@@ -414,7 +483,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             // the cost would need is hidden, so the announcement still
             // opens, offering the caster nothing (CR 601.2h).
             let d = Driver::request(&mut g, u64::MAX);
-            if matches!(payer, Payer::PlainsCard(false)) {
+            if matches!(payer, Payer::PlainsCard(false) | Payer::BlueCard(false)) {
                 assert_eq!(d.reason, Reason::AdditionalCosts, "{row}");
                 assert!(d.candidates.is_empty(), "{row}");
                 assert!(observation(&g, 1).decision.is_none(), "{row}");
@@ -425,7 +494,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             continue;
         }
         let target = match spell {
-            "Fierce Guardianship" => Some(Candidate::Stack {
+            "Fierce Guardianship" | "Force of Will" | "Daze" => Some(Candidate::Stack {
                 stack: bolt_id.unwrap(),
             }),
             "Deadly Rollick" => Some(Candidate::Object {
@@ -469,14 +538,18 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             // Thorn of Amethyst's tax is the free cast's whole cost.
             Then::Take | Then::TakeThenOwnerConcedes => {
                 Driver::pay(&mut g, &islands[..usize::from(thorn)]);
-                // CR 601.2h: the chosen object, chosen as the cost is paid.
-                let d = Driver::request(&mut g, u64::MAX);
-                if matches!(
-                    d.reason,
-                    Reason::SacrificeCost | Reason::ChosenObjectCost { .. }
-                ) {
+                // CR 601.2h: the chosen objects, chosen as the cost is paid.
+                let mut unpaid = paid_with.iter();
+                loop {
+                    let d = Driver::request(&mut g, u64::MAX);
+                    if !matches!(
+                        d.reason,
+                        Reason::SacrificeCost | Reason::ChosenObjectCost { .. }
+                    ) {
+                        break;
+                    }
                     checked(&g);
-                    let object = Driver::object(&g, paid_with.unwrap());
+                    let object = Driver::object(&g, *unpaid.next().unwrap());
                     answer_candidate(&mut g, &d, Candidate::Object { object });
                 }
             }
@@ -555,6 +628,15 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         // CR 601.2b: the spell, paid or free, is on the stack and restores.
         checked(&g);
         assert_recoverable_pending(&g);
+        if let Payer::BorrowedIsland = payer {
+            // CR 400.3: the returned Island is in its owner's hand.
+            assert_eq!(
+                zone_of(&g, paid_with[0]),
+                Zone::Hand { owner: PlayerId(1) },
+                "{row}"
+            );
+            continue;
+        }
         if let Some(bounce) = bounce {
             Driver::cast(&mut g, CardId(bounce));
             Driver::pick_object(&mut g, isamaru.unwrap());
@@ -591,6 +673,16 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         settle(&mut g);
         match spell {
             "Fierce Guardianship" => assert_eq!(life(&g, 1), 40.into(), "{row}"),
+            "Force of Will" => {
+                assert_eq!(life(&g, 1), 40.into(), "{row}");
+                assert_eq!(life(&g, 0), 39.into(), "{row}");
+                assert_eq!(zone_of(&g, paid_with[0]), Zone::Exile, "{row}");
+            }
+            "Gush" => {
+                for &island in &paid_with {
+                    assert_eq!(zone_of(&g, island), hand, "{row}");
+                }
+            }
             "Deadly Rollick" => assert_eq!(zone_of(&g, bears), Zone::Exile, "{row}"),
             "Mogg Salvage" | "Abolish" => assert_eq!(
                 zone_of(&g, ring),
@@ -608,9 +700,9 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             _ => {}
         }
         // The sacrificed creature or discarded card.
-        if let (Payer::GreenCreature | Payer::PlainsCard(true), Some(paid)) = (payer, paid_with) {
+        if let (Payer::GreenCreature | Payer::PlainsCard(true), [paid]) = (payer, &paid_with[..]) {
             assert_eq!(
-                zone_of(&g, paid),
+                zone_of(&g, *paid),
                 Zone::Graveyard { owner: PlayerId(0) },
                 "{row}"
             );

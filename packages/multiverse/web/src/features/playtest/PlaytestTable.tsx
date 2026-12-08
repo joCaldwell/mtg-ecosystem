@@ -171,7 +171,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const newGame = () => { if (!busy) act({ type: "new-game" }); };
   // A change the table showed and the server refused: the table is back to
   // the saved one, and says why.
-  useEffect(() => { if (c.rollback) toast(c.rollback.error); }, [c.rollback, toast]);
+  useEffect(() => { if (c.rollback) toast(`That move didn't save, so the table stepped back. ${c.rollback.error}`, { tone: "error" }); }, [c.rollback, toast]);
   // Any other change to the table retires the draw's Undo offer.
   useEffect(() => { offer.seen(v); }, [v, offer]);
   useEffect(() => {

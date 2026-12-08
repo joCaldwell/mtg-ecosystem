@@ -1,0 +1,15 @@
+.game {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-5);
+  margin-block-start: var(--s-5);
+  padding: var(--s-4);
+  border: 1px solid transparent;
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: var(--edge);
+}
+.text { flex: 1 1 12rem; min-width: 0; }
+.text h3 { margin: 0; font-size: inherit; font-weight: 600; }
+.text p { margin: 0; color: var(--muted); font-size: var(--text-md); }

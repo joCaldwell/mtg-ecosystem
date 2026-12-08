@@ -32,6 +32,8 @@ export function useRouteAccessibility(route: Route): void {
         if (title) document.title = `${title} · ${APP_TITLE}`;
       }
       if (!focusPending || document.querySelector("dialog:modal, [aria-modal=true]")) return;
+      // A page that arrives ready to type (a new deck's card search) keeps its field.
+      if (main?.contains(document.activeElement) && document.activeElement?.matches("input, textarea")) { focusPending = false; return; }
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
       if (document.activeElement === heading) focusPending = false;
