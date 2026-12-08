@@ -192,6 +192,11 @@ pub enum Ref {
     /// or its last known information once it has left.
     #[serde(deserialize_with = "no_operands")]
     Grantor,
+    /// CR 611.2c, 613.4c: inside a continuous P/T change, the one member
+    /// of its captured set the delta is being read for, as the effect
+    /// begins ("double its power").
+    #[serde(deserialize_with = "no_operands")]
+    Recipient,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
