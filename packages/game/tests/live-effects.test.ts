@@ -225,7 +225,6 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
 test('combat requirements read singular and plural', () => {
   assert.equal(requirement('cant_attack_or_block', false), 'can’t attack or block');
   assert.equal(requirement('cant_be_blocked', false), 'can’t be blocked');
-  assert.equal(requirement('can_block_only_flying', true), 'can block only creatures with flying');
   assert.equal(requirement('assign_combat_damage_with_toughness', false), 'assigns combat damage equal to its toughness rather than its power');
   assert.equal(requirement('assign_combat_damage_with_toughness', true), 'assign combat damage equal to their toughness rather than their power');
   assert.equal(requirement('unlimited_blocks', false), 'can block any number of creatures');
@@ -397,7 +396,7 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   assert.equal(restricted({ cast: { spells: [] } }), 'ban/bad');
   assert.equal(restricted({ activate: { abilities: 'non_mana', sources: null } }), 'ban/bad');
   const combat = (restriction: Arm<'combat_prohibition'>['restriction']) => mark(effect('combat_prohibition', { affects: { scope: 'target', target: target('a') }, restriction }));
-  assert.deepEqual((['cant_attack', 'cant_block', 'cant_attack_or_block', 'can_block_only_flying'] as const).map(combat), ['ban/bad', 'ban/bad', 'ban/bad', 'ban/bad']);
+  assert.deepEqual((['cant_attack', 'cant_block', 'cant_attack_or_block'] as const).map(combat), ['ban/bad', 'ban/bad', 'ban/bad']);
   assert.deepEqual((['cant_be_blocked', 'unlimited_blocks', 'attack_as_though_no_defender'] as const).map(combat), ['attack/good', 'attack/good', 'attack/good']);
   assert.equal(combat({ additional_blocks: 1 }), 'attack/good');
   assert.equal(combat('attack_each_combat'), 'attack/bad');
