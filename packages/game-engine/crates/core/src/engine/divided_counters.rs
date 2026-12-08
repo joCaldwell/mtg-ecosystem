@@ -20,21 +20,20 @@ fn announced_target_count_valid(
     entry: &StackInstance,
 ) -> Result<bool, String> {
     let count = txn.bound_target_count(entry);
-    if let Some(variable) = program.variable_target_count() {
-        use mtg_contracts::kir::VariableTargetCount::*;
-        // A trigger's X is its entering object's history read (CR 107.3m);
-        // a missing record is an invariant breach, not "no X".
-        let x = txn.announced_x(entry)?;
-        let announced = x.as_ref().and_then(Quantity::to_u32);
-        return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count
-            && match variable {
-                Any => true,
-                ExactlyX => announced.is_some_and(|x| count == x as usize),
-                UpToX => x.is_some() && announced.is_none_or(|x| count <= x as usize),
-            });
-    }
-    if !(program.minimum_target_count()..=program.targets.len()).contains(&count) {
+    // A trigger's X is its entering object's history read (CR 107.3m); a
+    // missing record is an invariant breach, not "no X".
+    let announced = match program.variable_target_count() {
+        Some(_) => txn.announced_x(entry)?.as_ref().and_then(Quantity::to_u32),
+        None => None,
+    };
+    if !program
+        .target_count_bounds(u32::MAX, announced)
+        .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count))
+    {
         return Ok(false);
+    }
+    if program.variable_target_count().is_some() {
+        return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count);
     }
     // CR 115.3: one counted occurrence names each object once. Independent
     // slots require distinct objects only where their announcement says so.

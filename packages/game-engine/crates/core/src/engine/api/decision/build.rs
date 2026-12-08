@@ -657,32 +657,19 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 return Err("target domain outside the admitted decision algebra".into());
             }
         };
-        let (min, max) = if let Some(variable) = program.variable_target_count() {
-            use mtg_contracts::kir::VariableTargetCount::*;
+        // CR 601.2c, 115.6: one occurrence's bounds; an independent slot
+        // announces one object, or none when optional.
+        let (min, max) = if grouped || program.variable_target_count().is_some() {
             let eligible = u32::try_from(candidates.len()).map_err(|_| "target choice limit")?;
-            let announced = txn.announced_x(entry)?.as_ref().and_then(Quantity::to_u32);
-            match variable {
-                Any => (0, eligible),
-                ExactlyX => {
-                    let x = announced.ok_or("invalid X target count")?;
-                    (x, x)
-                }
-                UpToX => (0, eligible.min(announced.unwrap_or(u32::MAX))),
-            }
-        } else {
-            let min = match (grouped, spec.announcement.optional) {
-                (_, true) => 0,
-                (true, false) => program.targets.len() as u32,
-                (false, false) => 1,
+            let announced = match program.variable_target_count() {
+                Some(_) => txn.announced_x(entry)?.as_ref().and_then(Quantity::to_u32),
+                None => None,
             };
-            (
-                min,
-                if grouped {
-                    program.targets.len() as u32
-                } else {
-                    1
-                },
-            )
+            program
+                .target_count_bounds(eligible, announced)
+                .ok_or("invalid X target count")?
+        } else {
+            (u32::from(!spec.announcement.optional), 1)
         };
         slots.push(Slot {
             role: SlotRole::Target { spec: spec.slot },

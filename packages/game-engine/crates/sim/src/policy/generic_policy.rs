@@ -1423,7 +1423,7 @@ impl Strategy<'_> {
         // card needs X of at least its printed mana value.
         let counted = matches!(
             p.variable_target_count(),
-            Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
+            Some(kir::VariableTargetCount::X)
         );
         let wanted = p
             .targets

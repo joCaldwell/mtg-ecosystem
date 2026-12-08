@@ -72,7 +72,10 @@ fn x_target_selection_minimum(txn: &RulesTxn) -> Result<Quantity, String> {
 }
 fn x_target_selection_limit(txn: &RulesTxn) -> Result<Option<Quantity>, String> {
     let program = txn.program()?;
-    if program.variable_target_count() != Some(mtg_contracts::kir::VariableTargetCount::ExactlyX) {
+    // Exactly X objects: a required X slot.
+    if program.variable_target_count() != Some(mtg_contracts::kir::VariableTargetCount::X)
+        || program.has_optional_targets()
+    {
         return Ok(None);
     }
     let entry = txn.top()?;

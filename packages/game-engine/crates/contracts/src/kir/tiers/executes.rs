@@ -342,7 +342,7 @@ fn validate_program(
     // consumer yet.
     if matches!(
         p.variable_target_count(),
-        Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
+        Some(kir::VariableTargetCount::X)
     ) && !announced_x
     {
         return cell("target", "variable_group_requires_announced_x");
@@ -577,7 +577,7 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
     if matches!(
         p.variable_target_count(),
-        Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
+        Some(kir::VariableTargetCount::X)
     ) || p.targets.iter().any(|t| {
         t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
@@ -701,8 +701,7 @@ fn validate_target_bindings(
             spec.domain,
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
-        )) || p.has_optional_targets()
-            || !targeted.next().is_some_and(|node| node.batches_targets(1))
+        )) || !targeted.next().is_some_and(|node| node.batches_targets(1))
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
@@ -2969,7 +2968,7 @@ mod tests {
             vec![Instruction::act(destroy(0), 0)],
             vec![creatures[0].clone()],
         );
-        variable.variable_target_count = Some(kir::VariableTargetCount::ExactlyX);
+        variable.variable_target_count = Some(kir::VariableTargetCount::X);
         assert!(
             admit_spell(&variable, false)
                 .unwrap_err()

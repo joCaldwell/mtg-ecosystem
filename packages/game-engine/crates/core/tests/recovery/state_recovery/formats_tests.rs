@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "e9096748ef3ba0f5bbe32fe33337f7dbe26ea644dfc5ae411f5de38b398fdf83",
+    "2adf952d83dc10705106c2e53a8ea0ee8863f68e0dea5c4c118588bbb4da6983",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
