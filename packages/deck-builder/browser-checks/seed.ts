@@ -141,7 +141,7 @@ function pendingIds(deckId: number): number[] {
 
 at(40, "18:00");
 // User 1 exists from the first migration; claiming gives it a real identity.
-provisionIdentity(db as any, { id: "fixture-rowan", name: "Rowan Ellis", signupHandle: "rowan" }, beginSignup(db as any, env.DECKBUILDER_CLAIM_CODE, env), env);
+provisionIdentity(db as any, { id: "fixture-rowan", name: "Rowan Ellis", signupHandle: "rowan" }, beginSignup(db as any, env.DECKBUILDER_CLAIM_CODE, true, env), env);
 // Give user 1 the fictional timeline's clock, not the card build's.
 db.prepare("UPDATE users SET created_at = datetime('now') WHERE id = 1").run();
 
@@ -302,7 +302,7 @@ tool(CLAUDE, "propose_changes", {
 
 // ---------- 4. Sam: a new, empty account for the first-run views ----------
 at(2, "20:10");
-const sam = provisionIdentity(db as any, { id: "fixture-sam", name: "Sam Okafor", signupHandle: "sam" }, beginSignup(db as any, "", env), env).user_id;
+const sam = provisionIdentity(db as any, { id: "fixture-sam", name: "Sam Okafor", signupHandle: "sam" }, beginSignup(db as any, "", true, env), env).user_id;
 
 at(2, "22:15");
 tool(CLAUDE, "propose_changes", {
@@ -336,7 +336,7 @@ tool(CODEX, "propose_brief_edit", {
 
 // ---------- 5. Jordan: the sample deck, as first run creates it ----------
 at(1, "21:30");
-const jordan = provisionIdentity(db as any, { id: "fixture-jordan", name: "Jordan Lee", signupHandle: "jordan" }, beginSignup(db as any, "", env), env).user_id;
+const jordan = provisionIdentity(db as any, { id: "fixture-jordan", name: "Jordan Lee", signupHandle: "jordan" }, beginSignup(db as any, "", true, env), env).user_id;
 if (sam !== 2 || jordan !== 3) throw new Error(`Unexpected user ids ${sam}, ${jordan}`);
 at(1, "21:35");
 const demo = createDemo(db as any, { user_id: jordan, via: "ui", label: "ui" });

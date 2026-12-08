@@ -1,0 +1,110 @@
+// Report and block, wherever another person's handle shows (contract §19.2,
+// §19.6). Never on your own deck or profile; once reported, it says so.
+
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { api, errorWords, type Relations, type ReportReason } from "../../api/client.ts";
+import { useIsPhone } from "../../app/breakpoints.ts";
+import { useSession } from "../../app/Session.tsx";
+import { Button, type ButtonProps, Chip, ConfirmDialog, Dialog, ErrorLine, Field, Menu, type MenuItem, Select, Stack, Text, TextArea, useToast } from "../../ui/index.ts";
+
+const REASONS: Array<{ value: ReportReason; label: string }> = [
+  { value: "hate", label: "Hate or slurs" },
+  { value: "harassment", label: "Harassment or threats" },
+  { value: "sexual", label: "Sexual content" },
+  { value: "spam", label: "Spam or scams" },
+  { value: "other", label: "Something else" },
+];
+
+type Open = { report: "deck" | "profile" } | { block: true } | null;
+
+export function SafetyMenu({ handle, slug, deckName, size }: { handle: string; slug?: string; deckName?: string; size?: ButtonProps["size"] }) {
+  const { toast } = useToast(), phone = useIsPhone();
+  const [relations, setRelations] = useState<Relations | null>(null);
+  const [open, setOpen] = useState<Open>(null);
+  const hosted = useSession().session.mode === "hosted"; // one local user has no one to report
+  useEffect(() => {
+    let current = true;
+    setRelations(null);
+    if (!hosted) return;
+    // Silent on failure: the page reads fine without these actions.
+    api.relations(slug ? { slug } : { handle }).then(r => current && setRelations(r), () => {});
+    return () => { current = false; };
+  }, [slug, handle, hosted]);
+  if (!relations || relations.self) return null;
+  const rel = relations;
+
+  async function unblock() {
+    try { setRelations({ ...rel, blocked: (await api.unblock(handle)).blocked.some(b => b.handle === handle) }); toast(`Unblocked @${handle}.`); }
+    catch (e) { toast(`Couldn't unblock @${handle}. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => void unblock() } }); }
+  }
+  const items: MenuItem[] = [
+    ...(slug ? [{ id: "deck", label: rel.reported_deck ? "Deck reported" : "Report deck…", disabled: rel.reported_deck, onSelect: () => setOpen({ report: "deck" as const }) }] : []),
+    { id: "profile", label: rel.reported_profile ? `@${handle} reported` : `Report @${handle}…`, disabled: rel.reported_profile, onSelect: () => setOpen({ report: "profile" }) },
+    rel.blocked
+      ? { id: "unblock", label: `Unblock @${handle}`, separated: true, onSelect: () => void unblock() }
+      : { id: "block", label: `Block @${handle}…`, tone: "cut", separated: true, onSelect: () => setOpen({ block: true }) },
+  ];
+  const reported = slug ? rel.reported_deck : rel.reported_profile;
+  return <>
+    {reported && <Chip>Reported</Chip>}
+    {rel.blocked && <Chip>Blocked</Chip>}
+    <Menu icon="more" label="More" variant="ghost" size={size ?? (phone ? "touch" : "sm")} align="end" items={items} />
+    {open && "report" in open && <ReportDialog kind={open.report} handle={handle} slug={slug} deckName={deckName}
+      onClose={() => setOpen(null)}
+      onReported={() => { setRelations({ ...rel, ...(open.report === "deck" ? { reported_deck: true } : { reported_profile: true }) }); setOpen(null); toast("Reported. An admin will review it."); }} />}
+    {open && "block" in open && <BlockDialog handle={handle} onClose={() => setOpen(null)}
+      onBlocked={() => { setRelations({ ...rel, blocked: true }); setOpen(null); toast(`Blocked @${handle}.`); }} />}
+  </>;
+}
+
+function ReportDialog({ kind, handle, slug, deckName, onClose, onReported }: { kind: "deck" | "profile"; handle: string; slug?: string; deckName?: string; onClose: () => void; onReported: () => void }) {
+  const phone = useIsPhone(), size = phone ? "touch" : "md";
+  const formId = useId();
+  const [reason, setReason] = useState<ReportReason | "">(""), [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (!reason) return setError("Choose what's wrong.");
+    setBusy(true); setError(null);
+    try {
+      await api.report(kind === "deck" ? { kind, slug: slug!, reason, note } : { kind, handle, reason, note });
+      onReported();
+    } catch (err) { setError(`Couldn't send the report. ${errorWords(err)}`); setBusy(false); }
+  }
+  return (
+    <Dialog title={kind === "deck" ? `Report ${deckName ?? "this deck"}` : `Report @${handle}`} width="sm" busy={busy} onClose={onClose} placement={phone ? "sheet" : "center"}
+      footer={<><Button size={size} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button size={size} variant="primary" type="submit" form={formId} disabled={busy}>{busy ? "Sending…" : "Report"}</Button></>}>
+      <form id={formId} method="post" onSubmit={submit}>
+        <Stack gap={5}>
+          <Text tone="muted" as="p">{kind === "deck" ? "For the deck's name or its words." : "For their handle or display name."} An admin reads every report. @{handle} isn't told who sent it.</Text>
+          <Field label="What's wrong">
+            <Select options={[{ value: "", label: "Choose a reason…" }, ...REASONS]} value={reason} onChange={v => setReason(v as ReportReason | "")} disabled={busy} data-autofocus="" />
+          </Field>
+          <Field label="Anything the admin should know (optional)">
+            <TextArea rows={3} maxLength={500} value={note} disabled={busy} onChange={e => setNote(e.target.value)} />
+          </Field>
+          {error && <ErrorLine>{error}</ErrorLine>}
+        </Stack>
+      </form>
+    </Dialog>
+  );
+}
+
+function BlockDialog({ handle, onClose, onBlocked }: { handle: string; onClose: () => void; onBlocked: () => void }) {
+  const phone = useIsPhone();
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  async function block() {
+    setBusy(true); setError(null);
+    try { await api.block(handle); onBlocked(); } catch (e) { setError(`Couldn't block @${handle}. ${errorWords(e)}`); setBusy(false); }
+  }
+  return (
+    <ConfirmDialog title={`Block @${handle}?`} tone="danger" confirmLabel="Block" cancelLabel="Keep unblocked" busy={busy} sheet={phone} onConfirm={() => void block()} onClose={onClose}>
+      <Stack gap={4}>
+        <Text as="p">They aren't told. They can't comment on your decks, invite you or sit at your table.</Text>
+        <Text as="p" tone="muted">Blocking doesn't hide their public decks: anyone can read those, signed in or not.</Text>
+        {error && <ErrorLine>{error}</ErrorLine>}
+      </Stack>
+    </ConfirmDialog>
+  );
+}

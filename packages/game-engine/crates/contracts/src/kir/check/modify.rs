@@ -57,7 +57,7 @@ impl Walk<'_, '_> {
             return match changes {
                 [
                     Change::Subtypes {
-                        op: SubtypeOp::Add,
+                        op: ChangeOp::Add,
                         family: SubtypeFamily::Creature,
                         subtypes,
                     },
@@ -208,7 +208,7 @@ impl Walk<'_, '_> {
                 Change::AllCreatureTypes => true,
                 // CR 105.4: distinct colors, never colorless; a chosen set
                 // is checked as it is named (`ChosenValue::within`).
-                Change::SetColors { colors } => match colors {
+                Change::Colors { colors, .. } => match colors {
                     ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
                     ColorsValue::Chosen { .. } => true,
                     // A source's entry choice is read only by a static.
@@ -281,7 +281,7 @@ impl Walk<'_, '_> {
             if matches!(until, Until::AsLongAs { .. })
                 || !changes
                     .iter()
-                    .all(|change| matches!(change, Change::SetColors { .. }))
+                    .all(|change| matches!(change, Change::Colors { .. }))
             {
                 return unaudited("characteristic setter on a spell");
             }
@@ -582,15 +582,12 @@ impl Walk<'_, '_> {
             InstallableRule::DamageCantBePrevented { .. } => {
                 unaudited("qualified unpreventable damage")
             }
-            InstallableRule::SpellAbility(grant)
-                if matches!(grant.caster, PlayerExpr::Is { .. })
-                    && grant.grant_admitted()
-                    && grant.spells.is_empty()
-                    && grant.nth.is_none() =>
+            InstallableRule::SpellRule(rule)
+                if matches!(rule.caster, PlayerExpr::Is { .. }) && rule.admitted() =>
             {
                 Ok(())
             }
-            InstallableRule::SpellAbility(_) => unaudited("installed spell grant scope"),
+            InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
         }
     }
 

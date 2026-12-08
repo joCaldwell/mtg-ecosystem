@@ -980,6 +980,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GainAbilities(_)
                 | E::GainControl(_)
                 | E::GrantCastKeyword(_)
+                | E::ModifySpellsCast(_)
                 | E::GrantPlayPermission(_)
                 | E::GetCounters(_)
                 | E::LookAt(_)

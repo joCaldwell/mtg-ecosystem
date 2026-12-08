@@ -2375,7 +2375,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
-                InstallableRule::SpellAbility(grant) => self.player(&grant.caster),
+                InstallableRule::SpellRule(rule) => self.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target { target } => self
@@ -2440,13 +2440,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::Listed { .. },
+                ..
             }
             | Change::AllCreatureTypes => Ok(()),
             // CR 608.2d: colors an enclosing decided choice named.
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::Chosen { var },
+                ..
             } => {
                 self.bound_reads.insert(*var);
                 if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
@@ -2456,8 +2458,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             // CR 607.2d: a source's entry choice is read only by its
             // static (`kir::statics`).
-            Change::SetColors {
+            Change::Colors {
                 colors: ColorsValue::SourceChosen {},
+                ..
             } => scope("source-chosen colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
@@ -3916,15 +3919,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
         match verb {
             Verb::CopyStackObject { what, count, .. } => {
-                // CR 707.10: a spell or a triggered ability; copying an
-                // activated ability is not read yet.
-                let copiable = matches!(self.stack_operand_domain(what)?,
-                    Some(TargetDomain::Stack { classes, .. })
-                        if !classes.contains(&crate::StackTargetClass::ActivatedAbility));
-                if !copiable {
-                    return unaudited(
-                        "stack object copy requires a bound spell or triggered ability",
-                    );
+                // CR 707.10: a spell or an ability on the stack.
+                if !matches!(
+                    self.stack_operand_domain(what)?,
+                    Some(TargetDomain::Stack { .. })
+                ) {
+                    return unaudited("stack object copy requires a bound stack object");
                 }
                 self.audit_copy_count(count)
             }
@@ -4474,7 +4474,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
                 InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                InstallableRule::SpellAbility(_) => Capability::RuleStaticsV1,
+                InstallableRule::SpellRule(_) => Capability::RuleStaticsV1,
             });
         }
         Verb::InstallReplacement {
@@ -4673,7 +4673,7 @@ fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
 fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
     matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
         change,
-        Change::SetColors { colors: ColorsValue::Chosen { var: read } } if *read == var
+        Change::Colors { colors: ColorsValue::Chosen { var: read }, .. } if *read == var
     )))
 }
 

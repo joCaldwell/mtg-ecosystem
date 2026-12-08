@@ -354,9 +354,9 @@ pub enum Change {
     /// recipients have. It belongs to the object that has it: that object
     /// pays its costs and "you" is whoever activates it (CR 109.5).
     GrantAbility { ability: GrantedAbility },
-    /// Layer 5 (CR 105.3, 613.1e): the recipient's colors become exactly
-    /// `colors`, replacing every color it had.
-    SetColors { colors: ColorsValue },
+    /// Layer 5 (CR 105.3, 613.1e): `Set` makes the recipient's colors
+    /// exactly `colors`; `Add` adds them to its other colors.
+    Colors { op: ChangeOp, colors: ColorsValue },
     /// Layer 4.
     AddTypes { kinds: Vec<CardKind> },
     /// Layer 4 (CR 205.1a-b, 205.3d): add subtypes of one family, keeping
@@ -367,7 +367,7 @@ pub enum Change {
     /// intrinsic mana ability (CR 305.6); granted abilities, other card
     /// types and supertypes stay.
     Subtypes {
-        op: SubtypeOp,
+        op: ChangeOp,
         family: SubtypeFamily,
         subtypes: Vec<String>,
     },
@@ -383,7 +383,7 @@ pub enum Change {
     Controller { player: PlayerExpr },
 }
 
-/// CR 105.3, 105.4: the colors a [`Change::SetColors`] sets.
+/// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorsValue {
@@ -434,7 +434,7 @@ impl Change {
             | Self::RemoveAllAbilities { .. }
             | Self::ForbidKeywords { .. }
             | Self::GrantAbility { .. } => Layer::Ability,
-            Self::SetColors { .. } => Layer::Color,
+            Self::Colors { .. } => Layer::Color,
             Self::AddTypes { .. }
             | Self::Subtypes { .. }
             | Self::AllCreatureTypes
@@ -540,10 +540,11 @@ impl Verb {
     }
 }
 
-/// Whether a subtype change adds to or replaces a family's subtypes.
+/// Whether a change adds to or replaces a recipient's subtypes of one family
+/// or its colors (CR 105.3, 205.1b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum SubtypeOp {
+pub enum ChangeOp {
     Add,
     Set,
 }
@@ -884,11 +885,11 @@ pub enum InstallableRule {
     /// activated. The ban binds the incarnation the reference names as the
     /// rule is installed (CR 400.7), whoever controls it later.
     Activation(ActivationProhibition<Ref>),
-    /// CR 113.10, 611.2a: spells `caster` casts while the rule lasts gain
-    /// `ability`, a trigger on their own cast ("as you cast spells from your
-    /// hand this turn, they gain cascade"). Only spells cast after the rule
-    /// is installed qualify; the grant has no filter or ordinal.
-    SpellAbility(SpellAbilityGrant),
+    /// CR 113.10, 611.2a, 611.2f: a rule over the spells a player casts
+    /// after it is installed ("as you cast spells from your hand this turn,
+    /// they gain cascade"; "the next noncreature spell you cast this turn
+    /// has cascade").
+    SpellRule(SpellRule),
 }
 
 impl InstallableRule {
@@ -899,7 +900,7 @@ impl InstallableRule {
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Player(_) | Self::DamageCantBePrevented { .. } | Self::SpellAbility(_) => {
+            Self::Player(_) | Self::DamageCantBePrevented { .. } | Self::SpellRule(_) => {
                 *until == Until::EndOfTurn
             }
             Self::Activation(_) => *until == Until::ControllerNextTurn,

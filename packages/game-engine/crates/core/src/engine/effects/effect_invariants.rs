@@ -454,37 +454,36 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *kind == event.kind
                             && e.target_handles.is_empty()
                     }
-                    // CR 113.10, 611.2a: one caster named as the grant was
-                    // installed (who may since have left), the node's own
-                    // ability, and a first qualifying stack id past the
-                    // installing object's and not past the next one.
+                    // CR 113.10, 611.2a, 611.2f: one caster named as the
+                    // rule was installed (who may since have left), the
+                    // node's own scope and gift, and a spending spell only
+                    // for a `next` rule: an id already issued whose cast,
+                    // or announcement still on the stack, is the caster's.
                     (
                         Node::Do(Verb::InstallRule {
-                            rule:
-                                rule @ mtg_contracts::kir::InstallableRule::SpellAbility(
-                                    mtg_contracts::kir::SpellAbilityGrant {
-                                        spells,
-                                        from,
-                                        nth: None,
-                                        ability,
-                                        ..
-                                    },
-                                ),
+                            rule: rule @ mtg_contracts::kir::InstallableRule::SpellRule(node_rule),
                             until,
                         }),
-                        ResolvedEffectKind::SpellAbility {
+                        ResolvedEffectKind::SpellRule {
                             caster,
-                            from: saved_from,
-                            ability: saved,
+                            spells,
+                            from,
+                            next,
+                            gives,
+                            spent_by,
                         },
                     ) => {
                         once && *until == e.duration.until
                             && rule.admits_until(until)
-                            && spells.is_empty()
-                            && from == saved_from
-                            && **saved == *ability
+                            && node_rule.admitted()
+                            && node_rule.spells == *spells
+                            && node_rule.from == *from
+                            && node_rule.next == *next
+                            && node_rule.gives == **gives
                             && txn.state.rules.original_seating.contains(caster)
                             && e.target_handles.is_empty()
+                            && spent_by
+                                .is_none_or(|id| *next && spent_by_caster(txn, id) == Some(*caster))
                     }
                     // CR 602.5, 701.35a, 400.7: a ban on the announced
                     // incarnation, read at resolution.
@@ -572,6 +571,31 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
 /// the provenance match below; the checker admits no other shape
 /// (`kir::check::modify`, `audit_resolved_prevention`).
 ///
+/// CR 601.2a, 601.2i: the player who cast, or is still announcing, the
+/// spell `id` names. `None` for an id not yet issued or never a spell.
+fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
+    if id.0 >= txn.state.rules.next_stack_id {
+        return None;
+    }
+    let cast = history_query::HistoryId::Cast(id);
+    txn.state
+        .rules
+        .history
+        .records
+        .iter()
+        .rev()
+        .find(|record| record.id == cast)
+        .map(|record| record.player)
+        .or_else(|| {
+            txn.state
+                .rules
+                .stack
+                .iter()
+                .find(|entry| entry.id == id && entry.kind.is_spell())
+                .map(|entry| entry.controller)
+        })
+}
+
 /// A PR that admits a multi-object, mixed or recipient-plus-named-source
 /// shield replaces this check and owes, together: saved handles for each
 /// object (4 per object, in announced order), the view's object list, and
@@ -772,11 +796,12 @@ fn valid_resolved_changes(
                         }
                 }
                 (
-                    Change::SetColors {
+                    Change::Colors {
+                        op,
                         colors: ColorsValue::Chosen { var },
                     },
-                    ResolvedChange::SetColors { colors },
-                ) => color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                    ResolvedChange::Colors { op: saved, colors },
+                ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
                 (change, saved) => {

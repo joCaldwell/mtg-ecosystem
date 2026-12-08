@@ -52,7 +52,7 @@ export async function request<T>(method: string, path: string, body?: unknown, s
     if (!res.ok) {
       const data = json ? await res.json().catch(() => null) : null;
       const message = typeof data?.error === "string" ? browserError(res.status, data.error) : undefined;
-      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("api-error", { detail: { status: res.status, retryAfter: Number(res.headers.get("Retry-After") ?? 60), message } }));
+      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("api-error", { detail: { status: res.status, message } }));
       throw new ApiError(res.status, message ?? statusWords(res.status));
     }
     if (!json) throw new ApiError(res.status, statusWords(500));

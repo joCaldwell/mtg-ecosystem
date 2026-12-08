@@ -29,8 +29,8 @@
 use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
-    Change, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, Layer, Scope,
-    SpellAbilityGrant, StaticRule, SubtypeFamily, SubtypeOp,
+    Change, ChangeOp, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
+    Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
 };
 
 /// One battlefield static ability of one incarnation.
@@ -321,7 +321,7 @@ fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
         matches!(
             c,
             Change::Subtypes {
-                op: SubtypeOp::Set,
+                op: ChangeOp::Set,
                 family: SubtypeFamily::Land,
                 ..
             }
@@ -569,9 +569,10 @@ fn cast_spell_entry(
 }
 
 /// CR 113.10, 611.2a, 601.2i: the cast triggers live resolved effects give
-/// a spell on the stack: each whose caster cast it from its zone. CR
-/// 702.85a: the ability triggers only on its own spell's cast, so a spell
-/// cast before the effect began never fires it.
+/// a spell on the stack: each standing rule whose caster cast it from its
+/// zone, and each `next` rule this spell spent (CR 611.2f). CR 702.85a: the
+/// ability triggers only on its own spell's cast, so a spell cast before
+/// the effect began never fires it.
 fn effect_granted_triggers(
     txn: &RulesTxn,
     object: ObjectId,
@@ -586,16 +587,25 @@ fn effect_granted_triggers(
         .effects
         .iter()
         .filter_map(|e| match &e.kind {
-            ResolvedEffectKind::SpellAbility {
+            ResolvedEffectKind::SpellRule {
                 caster: granted,
+                spells,
                 from,
-                ability,
-            } if *granted == caster
-                && from.is_none_or(|zone| {
-                    history_query::zone_matches(zone, Some(cast.from), caster)
-                }) =>
-            {
-                Some((e.id, &**ability))
+                next,
+                gives,
+                spent_by,
+            } => {
+                let SpellRuleGift::Trigger { ability } = &**gives;
+                let applies = if *next {
+                    *spent_by == Some(entry.id)
+                } else {
+                    *granted == caster
+                        && spells.is_empty()
+                        && from.is_none_or(|zone| {
+                            history_query::zone_matches(zone, Some(cast.from), caster)
+                        })
+                };
+                applies.then_some((e.id, ability))
             }
             _ => None,
         })
@@ -731,7 +741,7 @@ pub(in crate::engine) fn granted_programs(
 }
 
 /// CR 113.10, 611.2a: the cast trigger the live resolved effect `effect`
-/// grants (`ResolvedEffectKind::SpellAbility`).
+/// grants (`ResolvedEffectKind::SpellRule`), spent or not.
 pub(in crate::engine) fn effect_granted_triggered(
     txn: &RulesTxn,
     effect: EffectId,
@@ -742,7 +752,9 @@ pub(in crate::engine) fn effect_granted_triggered(
         .iter()
         .find(|e| e.id == effect)
         .and_then(|e| match &e.kind {
-            ResolvedEffectKind::SpellAbility { ability, .. } => Some(&**ability),
+            ResolvedEffectKind::SpellRule { gives, .. } => match &**gives {
+                SpellRuleGift::Trigger { ability } => Some(ability),
+            },
             _ => None,
         })
         .ok_or_else(|| "missing spell grant effect".into())

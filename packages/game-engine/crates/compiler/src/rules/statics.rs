@@ -1012,6 +1012,38 @@ fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
     Ok(Scope::matching(static_filter(&filter)?))
 }
 
+/// CR 611.3a: a set named as alternatives of different classes ("cards
+/// that aren't on the battlefield, spells, and permanents"), one per
+/// part, since each class reads its own zones.
+fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
+    let filter = match what {
+        ast::ObjectRef::Each(x) => &x.filter,
+        ast::ObjectRef::All(x) => &x.filter,
+        _ => return None,
+    };
+    let children = filter.any_of.as_ref()?;
+    if present_fields(filter) != ["any_of"]
+        || children.len() < 2
+        || children.iter().any(|child| child.cls.is_none())
+    {
+        return None;
+    }
+    Some(
+        children
+            .iter()
+            .map(|child| {
+                let mut part = what.clone();
+                if let ast::ObjectRef::Each(x) = &mut part {
+                    *x.filter = child.clone();
+                } else if let ast::ObjectRef::All(x) = &mut part {
+                    *x.filter = child.clone();
+                }
+                part
+            })
+            .collect(),
+    )
+}
+
 /// CR 109.2, 109.2a-b, 611.3a: a characteristic change on "spells" reaches
 /// the stack, and one on "cards that aren't on the battlefield" every other
 /// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
@@ -2456,7 +2488,7 @@ fn cast_spell_abilities(
 /// CR 702.40a, 702.85a: each gained ability as its keyword's own cast
 /// trigger. Storm needs a filter no permanent spell matches, as a printed
 /// storm does; any other gained ability rejects by name.
-fn granted_cast_triggers(
+pub(crate) fn granted_cast_triggers(
     abilities: &[ast::GainedAbility],
     permanent: bool,
     block: u32,
@@ -2502,7 +2534,7 @@ fn cast_zone(zone: &ast::ZoneRef, caster: &PlayerExpr) -> Result<HistoryZone, Fa
 }
 
 /// CR 702.40a: whether `spells` admits only instant and sorcery spells.
-fn instant_or_sorcery(spells: &Pred) -> bool {
+pub(crate) fn instant_or_sorcery(spells: &Pred) -> bool {
     let spell = |kind: &CardKind| matches!(kind, CardKind::Instant | CardKind::Sorcery);
     spells.0.iter().any(|atom| match atom {
         kir::Atom::Type { kind } => spell(kind),
@@ -2527,6 +2559,40 @@ fn modify(
     }
     if let Some((filter, cast)) = cast_spells(&x.what) {
         return spell_ability_grant(x, filter, cast, site);
+    }
+    if let Some(parts) = class_alternatives(&x.what) {
+        let mut out = Vec::new();
+        for what in parts {
+            let part = ast::StaticEffectModify {
+                what: Box::new(what),
+                ..x.clone()
+            };
+            out.extend(modify(&part, site)?);
+        }
+        // An object of two classes (a card spell) gets each part's changes;
+        // only additions leave it as one static would (CR 613.1d-e).
+        let additive = |change: &Change| {
+            matches!(
+                change,
+                Change::AddTypes { .. }
+                    | Change::AllCreatureTypes
+                    | Change::Colors {
+                        op: kir::ChangeOp::Add,
+                        ..
+                    }
+                    | Change::Subtypes {
+                        op: kir::ChangeOp::Add,
+                        ..
+                    }
+            )
+        };
+        if !out.iter().all(|s| match &s.effect {
+            StaticEffect::Continuous { changes, .. } => changes.iter().all(additive),
+            _ => false,
+        }) {
+            return Err(gap("scope:class-alternatives"));
+        }
+        return Ok(out);
     }
     let condition = x.condition.as_deref().map(condition).transpose()?;
     let mut affects = match zoned_scope(&x.what)? {
@@ -2663,9 +2729,6 @@ fn modify(
             }
             M::Colors(m) => {
                 plain!(m);
-                if m.operation != ast::TypeChangeChosenSubtypeOperation::Set {
-                    return Err(gap("modifier:color-operation"));
-                }
                 let colors = match &*m.colors {
                     ast::StaticModifierColorsColors::Array(colors) => kir::ColorsValue::Listed {
                         colors: colors.iter().map(color).collect(),
@@ -2681,7 +2744,10 @@ fn modify(
                         return Err(gap("modifier:chosen-color:which"));
                     }
                 };
-                Change::SetColors { colors }
+                Change::Colors {
+                    op: super::verbs::change_op(m.operation),
+                    colors,
+                }
             }
             M::Types(m) if every_creature_type(&m.change) => {
                 plain!(m);
@@ -2728,7 +2794,7 @@ fn modify(
                     // CR 205.1b, 305.6: "in addition to its other [land]
                     // types" adds subtypes of one family.
                     changes.push(Change::Subtypes {
-                        op: kir::SubtypeOp::Add,
+                        op: kir::ChangeOp::Add,
                         family: match item.family {
                             ast::SubtypeFamily::Creature => kir::SubtypeFamily::Creature,
                             ast::SubtypeFamily::Land => kir::SubtypeFamily::Land,
@@ -2907,12 +2973,12 @@ fn type_replacement(change: &ast::TypeChange) -> Result<Option<Vec<Change>>, Fai
         };
         out.push(match (item.family, item.operation) {
             (ast::SubtypeFamily::Creature, Op::Set) => Change::Subtypes {
-                op: kir::SubtypeOp::Set,
+                op: kir::ChangeOp::Set,
                 family: kir::SubtypeFamily::Creature,
                 subtypes: names.clone(),
             },
             (ast::SubtypeFamily::Land, Op::Set) => Change::Subtypes {
-                op: kir::SubtypeOp::Set,
+                op: kir::ChangeOp::Set,
                 family: kir::SubtypeFamily::Land,
                 subtypes: names.clone(),
             },

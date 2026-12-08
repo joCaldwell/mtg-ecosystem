@@ -476,7 +476,7 @@ fn stable_production(
             // incarnation and published on it (`activation_ban`). A spell
             // grant reads each spell as it is cast, not a tapped object.
             VisibleEffect::RegenerationShield { .. }
-            | VisibleEffect::SpellAbility { .. }
+            | VisibleEffect::SpellRule { .. }
             | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
             | VisibleEffect::CombatProhibition { .. }
@@ -534,7 +534,7 @@ fn static_interference(
                     },
                     Change::RemoveAllAbilities { .. }
                     | Change::Subtypes { .. }
-                    | Change::SetColors { .. }
+                    | Change::Colors { .. }
                     | Change::AddTypes { .. }
                     | Change::SetCardTypes { .. }
                     | Change::RemoveCardTypes { .. }
@@ -636,7 +636,7 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::Subtypes { .. }
         | ResolvedChange::AddTypes { .. }
         | ResolvedChange::AllCreatureTypes
-        | ResolvedChange::SetColors { .. }
+        | ResolvedChange::Colors { .. }
         | ResolvedChange::Controller { .. } => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
         ResolvedChange::AddKeywords { .. } => true,

@@ -800,8 +800,13 @@ fn validate_activated_entry(
         return Err("snapshot granted activation grantor invariant".into());
     }
     let activated = txn.entry_activated(entry)?;
+    // CR 707.10: a copy was not activated; it pays nothing and uses nothing,
+    // and its activating player is the original's.
+    let copy = entry.copy_of.is_some();
+    let activator = entry.copy_of.unwrap_or(entry.controller);
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.paid.is_some()
+        && !copy
         && activated.cost.loyalty().is_some()
         && txn.current(entry.source_id()?).is_ok_and(|source| {
             source.zone == Zone::Battlefield
@@ -810,16 +815,21 @@ fn validate_activated_entry(
     {
         return Err("snapshot paid loyalty activation lacks its turn marker".into());
     }
-    let expected = costs::locked_activation_total(
-        activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
-        entry.cost_lock.as_ref(),
-    )?;
+    let expected = if copy {
+        zero_mana_cost()
+    } else {
+        costs::locked_activation_total(
+            activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
+            entry.cost_lock.as_ref(),
+        )?
+    };
     let program = txn.program_for(entry)?;
     // CR 602.5b: a paid activation recorded its use; an unpaid one may
     // still begin, and a once-each-turn ability has no other use.
     if let Some(limit) = activated
         .restriction
         .as_ref()
+        .filter(|_| !copy)
         .and_then(ActivationRestriction::each_turn_limit)
         && txn.current(entry.source_id()?).is_ok()
     {
@@ -914,12 +924,8 @@ fn validate_activated_entry(
         || entry.total_cost != expected
         || entry.cast_from
             != match activated.functioning_zone {
-                FunctioningZone::Hand => Zone::Hand {
-                    owner: entry.controller,
-                },
-                FunctioningZone::Graveyard => Zone::Graveyard {
-                    owner: entry.controller,
-                },
+                FunctioningZone::Hand => Zone::Hand { owner: activator },
+                FunctioningZone::Graveyard => Zone::Graveyard { owner: activator },
                 FunctioningZone::Battlefield => Zone::Battlefield,
                 FunctioningZone::Stack | FunctioningZone::Any => {
                     return Err("invalid activation functioning zone".into());
@@ -958,7 +964,7 @@ fn validate_activated_entry(
         };
         if !shape
             || fact.object != entry.source_id()?
-            || fact.owner != entry.controller
+            || fact.owner != activator
             || fact.zone != entry.cast_from
             || (entry.paid.is_none()
                 && !txn.zone_source_payable(
@@ -1004,7 +1010,7 @@ fn validate_counter_removal_binding(
                 (Some(_), Some(fact))
                     if removal.count > Quantity::zero()
                         && fact.object == entry.source_id()?
-                        && fact.controller == entry.controller
+                        && fact.controller == entry.copy_of.unwrap_or(entry.controller)
                         && fact.zone == Zone::Battlefield
                         && fact.counter_balance(Some(&cost.kind)) >= removal.count =>
                 {

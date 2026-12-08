@@ -12,6 +12,7 @@ const HomePage = lazy(() => import("../home/index.ts").then(module => ({ default
 const NotFound = lazy(() => import("../home/index.ts").then(module => ({ default: module.NotFound })));
 const PlayPage = lazy(() => import("../play/index.ts").then(module => ({ default: module.PlayPage })));
 const BrowsePage = lazy(() => import("../browse/index.ts").then(module => ({ default: module.BrowsePage })));
+const ModerationPage = lazy(() => import("../safety/index.ts").then(module => ({ default: module.ModerationPage })));
 const ServersPage = lazy(() => import("../servers/index.ts").then(module => ({ default: module.ServersPage })));
 
 /** The signed-in app below 720 px (contract §11): read and rule. Only the
@@ -27,6 +28,7 @@ export function PhoneApp({ route }: { route: Route }) {
         : route.page === "deck" ? <PhoneDeck deckId={route.deckId} proposalId={route.proposal ?? (route.review && typeof location !== "undefined" ? proposalParam(location.search) : undefined)} />
         : route.page === "inbox" ? <PhoneInbox />
         : route.page === "browse" ? <BrowsePage />
+        : route.page === "moderation" ? <ModerationPage />
         : route.page === "missing" || route.page === "shared" || route.page === "user"
           ? <NotFound />
           : <LargerScreen route={route} />}</Suspense>

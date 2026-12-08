@@ -1,7 +1,7 @@
 //! CR 611.2a,c, 613.1b,e-f, 613.4b: resolved battlefield effects.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use kir::{Change, SubtypeFamily, SubtypeOp, Until};
+use kir::{Change, ChangeOp, SubtypeFamily, Until};
 
 /// CR 611.2c, 613.1: one resolving continuous effect of `changes` on the
 /// objects `what` captures, lasting `until`.
@@ -319,7 +319,7 @@ pub(super) fn lower_become(
                 .as_deref()
                 .is_some_and(|s| s.iter().all(|t| kir::is_creature_subtype(t))) =>
         {
-            vec![creature_subtypes(SubtypeOp::Set)]
+            vec![creature_subtypes(ChangeOp::Set)]
         }
         // CR 205.1b: "artifact creature" retains existing card types; a
         // "[creature type] artifact creature" replaces its creature types.
@@ -328,7 +328,7 @@ pub(super) fn lower_become(
                 kinds: vec![CardKind::Artifact, CardKind::Creature],
             }];
             if subtypes.is_some() {
-                changes.push(creature_subtypes(SubtypeOp::Set));
+                changes.push(creature_subtypes(ChangeOp::Set));
             }
             changes
         }
@@ -337,7 +337,7 @@ pub(super) fn lower_become(
                 kinds: vec![CardKind::Creature],
             }];
             if subtypes.as_deref().is_some_and(|s| !s.is_empty()) {
-                changes.push(creature_subtypes(SubtypeOp::Add));
+                changes.push(creature_subtypes(ChangeOp::Add));
             }
             changes
         }
@@ -351,7 +351,8 @@ pub(super) fn lower_become(
         _ => return Err(step("become", "type_operation")),
     };
     if let Some(colors) = colors {
-        changes.push(Change::SetColors {
+        changes.push(Change::Colors {
+            op: ChangeOp::Set,
             colors: kir::ColorsValue::Listed {
                 colors: colors.iter().map(color).collect(),
             },
@@ -416,12 +417,9 @@ pub(super) fn modify(
             }
             M::Colors(m) if colors.is_none() => {
                 let ast::ResolvingCharacteristicModifierColors {
-                    operation: ast::TypeChangeChosenSubtypeOperation::Set,
+                    operation,
                     colors: listed,
-                } = &**m
-                else {
-                    return Err(step("modify-characteristics", "color_operation"));
-                };
+                } = &**m;
                 use ast::ResolvingCharacteristicModifierColorsColors as Colors;
                 use ast::ResolvingCharacteristicModifierColorsColorsFreshChoiceQuantity as Quantity;
                 let value = match &**listed {
@@ -446,7 +444,10 @@ pub(super) fn modify(
                     }
                     _ => return Err(step("modify-characteristics", "color_choice")),
                 };
-                colors = Some(Change::SetColors { colors: value });
+                colors = Some(Change::Colors {
+                    op: change_op(*operation),
+                    colors: value,
+                });
             }
             M::Variant(m) if base.is_none() => {
                 let ast::ResolvingCharacteristicModifierVariant::Modifier(m) = &**m;
@@ -632,9 +633,9 @@ fn animation(change: &ast::TypeChange) -> Result<Vec<Change>, Failure> {
     if replace_creature_subtypes || !creature_subtypes.is_empty() {
         changes.push(Change::Subtypes {
             op: if replace_creature_subtypes {
-                SubtypeOp::Set
+                ChangeOp::Set
             } else {
-                SubtypeOp::Add
+                ChangeOp::Add
             },
             family: SubtypeFamily::Creature,
             subtypes: creature_subtypes,
@@ -714,4 +715,13 @@ pub(super) fn land_plays(
         player: PlayerExpr::you(cx.context),
         amount: Amount::fixed(count.value),
     }))
+}
+
+/// CR 105.3, 205.1b: whether a printed change adds to or replaces the
+/// recipient's colors or subtypes ("in addition to its other colors").
+pub(crate) fn change_op(op: ast::TypeChangeChosenSubtypeOperation) -> ChangeOp {
+    match op {
+        ast::TypeChangeChosenSubtypeOperation::Set => ChangeOp::Set,
+        ast::TypeChangeChosenSubtypeOperation::Add => ChangeOp::Add,
+    }
 }

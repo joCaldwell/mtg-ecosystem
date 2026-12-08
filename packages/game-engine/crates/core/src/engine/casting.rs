@@ -620,7 +620,15 @@ fn priority_spell_with_grant(
         return Err(RuleError::illegal("invalid or unsupported cast"));
     }
     let program = definition.spell.as_ref().ok_or("missing cast program")?;
-    if txn.cast_prohibited(player, &definition.characteristics)? {
+    let values = proposal_values(
+        txn,
+        object,
+        face,
+        false,
+        player,
+        &definition.characteristics,
+    )?;
+    if txn.cast_prohibited(player, &values)? {
         return Err(RuleError::illegal(
             "a rule says this player can't cast this spell",
         ));
@@ -636,16 +644,14 @@ fn priority_spell_with_grant(
             "main-phase spell casting requires active-player main-phase priority and empty stack",
         ));
     }
-    if let Some(reason) =
-        txn.spell_proposal_obstacle(program, player, &definition.characteristics)?
-    {
+    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values)? {
         match &definition.alternative_spell {
             Some(alternate)
                 if txn
                     .alternative_cost_offer(definition, object.zone, player, ordinary_graveyard)?
                     .is_some()
                     && txn
-                        .spell_proposal_obstacle(alternate, player, &definition.characteristics)?
+                        .spell_proposal_obstacle(alternate, player, &values)?
                         .is_none() => {}
             _ => return Err(RuleError::illegal(reason)),
         }
@@ -730,6 +736,27 @@ fn priority_spell_with_grant(
         play_permission,
     })
 }
+/// CR 601.2f, 601.3e: `object` cast by `player` as `face`, read with the
+/// values it would have on the stack, which a cast prohibition and the
+/// proposal checks see.
+fn proposal_values<'a>(
+    txn: &RulesTxn,
+    object: &Object,
+    face: CardFace,
+    face_down: bool,
+    player: PlayerId,
+    printed: &'a Characteristics,
+) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+    let spell = Object {
+        entry_selection: None,
+        id: ObjectId { face, ..object.id },
+        controller: player,
+        face_down,
+        ..object.clone()
+    };
+    txn.proposal_characteristics(&spell, printed)
+}
+
 fn face_down_announcement(
     txn: &RulesTxn,
     player: PlayerId,
@@ -763,7 +790,15 @@ fn face_down_announcement(
         .as_ref()
         .ok_or("missing face-down program")?;
     // CR 708.4: a face-down spell has only its face-down characteristics.
-    if txn.cast_prohibited(player, &face_down.characteristics)? {
+    let values = proposal_values(
+        txn,
+        object,
+        CardFace::Front,
+        true,
+        player,
+        &face_down.characteristics,
+    )?;
+    if txn.cast_prohibited(player, &values)? {
         return Err(RuleError::illegal(
             "a rule says this player can't cast this spell",
         ));
@@ -776,9 +811,7 @@ fn face_down_announcement(
             "main-phase spell casting requires active-player main-phase priority and empty stack",
         ));
     }
-    if let Some(reason) =
-        txn.spell_proposal_obstacle(program, player, &face_down.characteristics)?
-    {
+    if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values)? {
         return Err(RuleError::illegal(reason));
     }
     Ok(SpellAnnouncement {
@@ -1089,9 +1122,17 @@ fn resolution_spell_announcement(
     };
     // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
     // one a rule can prohibit; the card stays where it is.
-    if txn.cast_prohibited(player, &definition.characteristics)?
+    let values = proposal_values(
+        txn,
+        current,
+        face,
+        false,
+        player,
+        &definition.characteristics,
+    )?;
+    if txn.cast_prohibited(player, &values)?
         || txn
-            .spell_proposal_obstacle(program, player, &definition.characteristics)?
+            .spell_proposal_obstacle(program, player, &values)?
             .is_some()
     {
         return Ok(None);
@@ -1211,6 +1252,7 @@ fn begin_spell_announcement(
         !face_down && txn.known_hand_count(original_object.card) < known_before;
     let effect_source_handles = txn.capture_trigger_source_handles(source)?;
     let source_facts = txn.object_before(source)?;
+    spend_next_spell_rules(txn, id, player, cast_from, &source_facts);
     let mut entry = StackInstance {
         target_update: None,
         target_triggers: vec![],
@@ -1879,6 +1921,57 @@ fn activate_selected_intrinsic_mana(
     )
 }
 
+/// CR 601.2a, 611.2f: a spell put on the stack spends every unspent `next`
+/// rule its caster has whose zone and filter it matches; rules with other
+/// filters wait for their own spells. A copy is never put on the stack
+/// this way (CR 707.10), so it spends none.
+fn spend_next_spell_rules(
+    txn: &mut RulesTxn,
+    id: StackId,
+    player: PlayerId,
+    cast_from: Zone,
+    facts: &ObjectBefore,
+) {
+    let spent: Vec<EffectId> = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter(|e| match &e.kind {
+            ResolvedEffectKind::SpellRule {
+                caster,
+                spells,
+                from,
+                next: true,
+                spent_by: None,
+                ..
+            } => {
+                *caster == player
+                    && from.is_none_or(|zone| {
+                        history_query::zone_matches(zone, Some(cast_from), player)
+                    })
+                    && triggers::cast_facts_hold(txn, spells, id, facts, player, true, &|_| None)
+            }
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect();
+    set_spell_rules_spent_by(txn, &spent, Some(id));
+}
+
+fn set_spell_rules_spent_by(txn: &mut RulesTxn, rules: &[EffectId], value: Option<StackId>) {
+    for effect in txn
+        .rules_mut()
+        .effects
+        .iter_mut()
+        .filter(|e| rules.contains(&e.id))
+    {
+        if let ResolvedEffectKind::SpellRule { spent_by, .. } = &mut effect.kind {
+            *spent_by = value;
+        }
+    }
+}
+
 fn reverse_cast(
     txn: &mut RulesTxn,
     cast: Casting,
@@ -1911,6 +2004,18 @@ fn reverse_cast(
         )?;
     }
     txn.rules_mut().stack.pop();
+    // CR 733.1: the reversed spell spent no rule.
+    let spent: Vec<EffectId> = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter(|e| {
+            matches!(e.kind, ResolvedEffectKind::SpellRule { spent_by: Some(by), .. } if by == cast.stack_id)
+        })
+        .map(|e| e.id)
+        .collect();
+    set_spell_rules_spent_by(txn, &spent, None);
     if cast.origin.is_spell() {
         let owner = txn.state.rules.cards[&cast.original_object.card].owner;
         let o = txn

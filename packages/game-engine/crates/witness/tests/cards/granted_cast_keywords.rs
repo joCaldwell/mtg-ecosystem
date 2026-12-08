@@ -45,6 +45,18 @@ const BLOODBRAID_ELF: &str = r7!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e");
 const YIDRIS: &str = r7!("9efe8aff-9a7d-4397-b5fd-c1a0fad7c15f");
 /// "Creatures you control have double strike and lifelink."
 const TRUE_CONVICTION: &str = r7!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
+/// "Gift of Chaos — {3}, {T}: The next noncreature spell you cast this
+/// turn has cascade."
+const DARK_APOSTLE: &str = r7!("8a446307-d9ff-4854-90e6-9cdff5b77aa6");
+/// "Flash. When this creature enters, if you cast it, the next instant or
+/// sorcery spell you cast this turn has storm."
+const CRACKLING_SPELLSLINGER: &str = r7!("ed7ba558-5341-4c7b-a9c5-b382dee88a13");
+/// "Flying, vigilance. Ceaseless Tempest — Whenever Storm deals combat
+/// damage to a player, the next instant or sorcery spell you cast this turn
+/// has storm."
+const STORM_FORCE_OF_NATURE: &str = r7!("7c47876d-143f-4e4c-b151-90c099e452a1");
+/// "Counter target spell."
+const COUNTERSPELL: &str = r7!("cc187110-1148-4090-bbb8-e205694a39f5");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -81,6 +93,9 @@ fn board() -> Board {
             BLOODBRAID_ELF,
             YIDRIS,
             TRUE_CONVICTION,
+            DARK_APOSTLE,
+            CRACKLING_SPELLSLINGER,
+            COUNTERSPELL,
         ]
         .map(lowered),
     );
@@ -219,6 +234,9 @@ fn grantors_earn_the_executes_tier() {
         MAELSTROM_NEXUS,
         WILD_MAGIC_SORCERER,
         YIDRIS,
+        DARK_APOSTLE,
+        CRACKLING_SPELLSLINGER,
+        STORM_FORCE_OF_NATURE,
     ] {
         let definition = lowered(raw);
         assert_eq!(
@@ -925,16 +943,133 @@ fn yidris_leaving_keeps_the_grant_and_its_installer() {
                     VisibleTriggerAbility::Effect { installer: handle }
                 );
                 assert!(
-                    o.view
-                        .effects
-                        .iter()
-                        .any(|e| matches!(e, VisibleEffect::SpellAbility { caster: P0, .. })),
+                    o.view.effects.iter().any(|e| matches!(
+                        e,
+                        VisibleEffect::SpellRule {
+                            caster: P0,
+                            next: false,
+                            ..
+                        }
+                    )),
                     "{:?}",
                     o.view.effects
                 );
             }
             cascade_into(&mut g, quantum, 6);
             settle(&mut g, quantum);
+        }
+    }
+}
+
+/// The unspent "next spell" rules seat `seat` sees, by installing card.
+fn waiting_rules(g: &Game, seat: PlayerId) -> usize {
+    observe(g, seat)
+        .view
+        .effects
+        .iter()
+        .filter(|e| matches!(e, VisibleEffect::SpellRule { next: true, .. }))
+        .count()
+}
+
+fn apostle(g: &mut Game, card: u32, lands: &[u32]) {
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object: Driver::object(g, card),
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    Driver::pay(g, lands);
+}
+
+/// CR 611.2f, 601.2a: a "next spell" rule waits for the first matching
+/// spell its caster puts on the stack and gives only that spell its cast
+/// trigger. Rows:
+/// - Dark Apostle (0, 1; Grizzly Bears 2, Bolts 3-4 in hand, Mountains
+///   5-12, Forest 13). A Bolt whose cast is reversed for want of mana
+///   leaves the rule waiting (CR 733.1); Grizzly Bears doesn't match
+///   "noncreature" and leaves both rules; the next Bolt spends both and
+///   has two cascades (CR 702.85c); the Bolt after it has none.
+/// - Crackling Spellslinger (0; Bolts 1-2 in hand, Mountains 3-9; seat 1's
+///   Counterspell 10 and Islands 11-12). Its rule begins while a Bolt is
+///   already on the stack, so that Bolt has no storm; the next Bolt does.
+///   Countered, it leaves its storm trigger, which still resolves (CR
+///   113.7a) and copies it twice; the copies have none (CR 707.10).
+#[test]
+fn the_next_spell_rule_waits_for_its_own_spell() {
+    for mode in [TraceMode::Off, TraceMode::Detailed] {
+        for quantum in [1, u64::MAX] {
+            let mut cards = vec![
+                ("Dark Apostle", 0, false),
+                ("Dark Apostle", 0, false),
+                ("Grizzly Bears", 0, true),
+                ("Lightning Bolt", 0, true),
+                ("Lightning Bolt", 0, true),
+            ];
+            cards.extend([("Mountain", 0, false); 8]);
+            cards.push(("Forest", 0, false));
+            let mut g = game(&cards, &["Lightning Bolt"], mode);
+            apostle(&mut g, 0, &[5, 6, 7]);
+            settle(&mut g, quantum);
+            assert_eq!(waiting_rules(&g, P1), 1);
+            Driver::cast(&mut g, CardId(3));
+            let d = Driver::request(&mut g, 1);
+            g.respond(
+                d.player,
+                d.id,
+                d.entity_targets(vec![TargetEntity::Player { player: P1 }]),
+            )
+            .unwrap();
+            Driver::pay(&mut g, &[]);
+            assert!(g.state.rules.stack.is_empty(), "the cast was reversed");
+            assert_eq!(waiting_rules(&g, P1), 1);
+            apostle(&mut g, 1, &[8, 9, 10]);
+            settle(&mut g, quantum);
+            Driver::cast(&mut g, CardId(2));
+            Driver::pay(&mut g, &[11, 13]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), []);
+            settle(&mut g, quantum);
+            assert_eq!(waiting_rules(&g, P0), 2);
+            bolt(&mut g, 3, 12);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0)), Some(CardId(1))]);
+            assert_eq!(waiting_rules(&g, P1), 0);
+            settle(&mut g, quantum);
+            assert_eq!(waiting_rules(&g, P0), 0);
+
+            let mut cards = vec![
+                ("Crackling Spellslinger", 0, true),
+                ("Lightning Bolt", 0, true),
+                ("Lightning Bolt", 0, true),
+            ];
+            cards.extend([("Mountain", 0, false); 7]);
+            cards.extend([
+                ("Counterspell", 1, true),
+                ("Island", 1, false),
+                ("Island", 1, false),
+            ]);
+            let mut g = game(&cards, &[], mode);
+            bolt(&mut g, 1, 3);
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
+            settle(&mut g, quantum);
+            assert_eq!(life(&g, 1), Quantity::from(37));
+            assert_eq!(waiting_rules(&g, P1), 1, "the first Bolt was already cast");
+            bolt(&mut g, 2, 9);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0))]);
+            assert_eq!(waiting_rules(&g, P1), 0);
+            Driver::pass(&mut g);
+            let bolt = g.state.rules.stack[0].id;
+            Driver::cast(&mut g, CardId(10));
+            let d = Driver::request(&mut g, 1);
+            let a = d.pick_one(&Candidate::Stack { stack: bolt }).unwrap();
+            g.respond(d.player, d.id, a).unwrap();
+            Driver::pay(&mut g, &[11, 12]);
+            settle(&mut g, quantum);
+            assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 }, "countered");
+            assert_eq!(life(&g, 2), Quantity::from(34), "two storm copies");
         }
     }
 }

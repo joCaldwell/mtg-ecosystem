@@ -449,11 +449,21 @@ fn project_effect<
                 duration,
             }
         }
-        ResolvedEffectKind::SpellAbility { caster, from, .. } => VisibleEffect::SpellAbility {
+        ResolvedEffectKind::SpellRule {
+            caster,
+            spells,
+            from,
+            next,
+            gives,
+            ..
+        } => VisibleEffect::SpellRule {
             handle,
             origin,
             caster: *caster,
+            spells: (!spells.is_empty()).then(|| spells.clone()),
             from: *from,
+            next: *next,
+            gives: (**gives).clone(),
             duration,
         },
         ResolvedEffectKind::DamageCantBePrevented { kind } => {

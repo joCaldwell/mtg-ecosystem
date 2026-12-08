@@ -19,7 +19,7 @@ type Change = Arm<'continuous'>['changes'][number];
 type CardKind = Extract<Atom, { atom: 'type' }>['kind'];
 type Keyword = Extract<Atom, { atom: 'keyword' }>['keyword'];
 type Color = Extract<Atom, { atom: 'color' }>['color'];
-type HistoryZone = NonNullable<Arm<'spell_ability'>['from']>;
+type HistoryZone = NonNullable<Arm<'spell_rule'>['from']>;
 
 /** What the renderer may name: the table's players and the objects this
  * viewer is permitted to see. */
@@ -84,7 +84,7 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'additional_land_plays': return mark('plus', 'good');
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
     case 'play_permission': return mark('play', 'accent');
-    case 'spell_ability': return mark('plus', 'good');
+    case 'spell_rule': return mark('plus', 'good');
     case 'player_restriction':
       if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
@@ -186,12 +186,17 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     }
     case 'damage_cant_be_prevented':
       return { text: capital(`${damageKind(effect.kind)}damage can’t be prevented`), affects: 'everyone', table: true };
-    // The wire names no keyword: the ability shows on each spell's trigger.
-    case 'spell_ability': {
+    // The gift is a whole trigger, not a keyword name: it shows on the
+    // spell's trigger. A spent "next" rule is no longer published.
+    case 'spell_rule': {
       const who = effect.caster;
-      const spells = who === names.viewer ? 'Spells you cast' : `Spells ${names.player(who)} casts`;
-      return { text: `${spells}${castZone(effect.from, who, names)} gain an ability from ${source}`, players: [who],
-        affects: names.player(who) };
+      const casts = who === names.viewer ? 'you cast' : `${names.player(who)} casts`;
+      const zone = castZone(effect.from, who, names);
+      const said = { players: [who], affects: names.player(who) };
+      if (!effect.next) return { text: `Spells ${casts}${zone} gain an ability from ${source}`, ...said };
+      const noun = nounPhrase(effect.spells ?? [], 'spell', names, effect.origin.controller);
+      if (noun === null) return { text: fallback('Rule', source), ...said };
+      return { text: `The next ${noun} ${casts}${zone} gains an ability from ${source}`, ...said };
     }
     case 'play_permission': {
       const text = playPermission(effect, names);
@@ -378,7 +383,10 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     case 'remove_all_abilities':
       // Abilities this same effect grants stay (CR 613.1f).
       return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'other ' : ''}abilities`;
-    case 'set_colors':
+    case 'colors':
+      if (change.op === 'add') {
+        return change.colors.length && !change.colors.includes('C') ? `${verb('is', 'are')} also ${list(change.colors.map(color))}` : null;
+      }
       return change.colors.length === 0 || (change.colors.length === 1 && change.colors[0] === 'C') ? `${verb('becomes', 'become')} colorless`
         : change.colors.includes('C') ? null : `${verb('becomes', 'become')} ${list(change.colors.map(color))}`;
     case 'add_types':
@@ -428,7 +436,7 @@ const PLURAL: Record<CardKind, string> = {
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
  * or sorcery spells"), or null for any atom it cannot say exactly. `base`
  * is the noun when no card type is named. */
-export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'cards', names: EffectNames, controller: number): string | null {
+export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
   let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {

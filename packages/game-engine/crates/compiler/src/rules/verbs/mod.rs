@@ -21,6 +21,7 @@ mod draw;
 mod exile;
 mod referent;
 mod retarget;
+pub(crate) use continuous::change_op;
 pub(crate) use exile::exile_until_cast;
 pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
 mod for_each;
@@ -1062,7 +1063,7 @@ pub(crate) fn append_spell_effects(
                                 kir::Node::Do(continuous::effect(
                                     chosen,
                                     vec![kir::Change::Subtypes {
-                                        op: kir::SubtypeOp::Add,
+                                        op: kir::ChangeOp::Add,
                                         family: kir::SubtypeFamily::Creature,
                                         subtypes: vec![subtype.name().into()],
                                     }],
@@ -1459,6 +1460,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             )?;
             install::grant_cast_keyword(cx, e)
         }
+        E::ModifySpellsCast(e) => {
+            reads_only(s, &["duration", "scope", "modifiers"])?;
+            install::modify_spells_cast(cx, e)
+        }
         E::Choice(e) => {
             reads_only(s, &["who", "options"])?;
             instruction_choice(cx, e)
@@ -1793,7 +1798,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::ControlPlayer(_)
         | E::LegendRuleExemption(_)
         | E::CostModification(_)
-        | E::ModifySpellsCast(_)
         | E::BecomeBlocked(_)
         | E::PlayerCombatRule(_)
         | E::ChooseOption(_) => Err(unlowered(s)),
