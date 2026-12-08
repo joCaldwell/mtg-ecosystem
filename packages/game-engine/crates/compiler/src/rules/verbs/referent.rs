@@ -470,7 +470,10 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
     let reference = referent(&resolved)?;
     Ok(match reference {
         // CR 201.5a: the card's name inside a quoted ability.
-        ResolvedRef::Source(_) if references::grantor(object) => super::grantor_ref()?,
+        ResolvedRef::Source(_) if references::grantor(object) => {
+            super::grantor_allowed()?;
+            Ref::Grantor
+        }
         ResolvedRef::Source(_) => Ref::Source,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
