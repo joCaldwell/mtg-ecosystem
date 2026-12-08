@@ -474,6 +474,9 @@
     linear-gradient(0deg, color-mix(in srgb, var(--bg) 88%, transparent) 0,
       color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 45%);
   --dialog-art-fade-band: linear-gradient(0deg, var(--dialog-bg) 0, color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 70%);
+  /* An empty state's round icon mark, or the width of its art tile. */
+  --empty-mark: 44px;
+  --empty-art-w: 280px;
   /* A toast's round art thumb or neutral mark. */
   --toast-mark: 28px;
   --toast-mark-ring: 0 0 0 2px var(--bg), 0 0 0 3px rgba(255, 255, 255, 0.22);

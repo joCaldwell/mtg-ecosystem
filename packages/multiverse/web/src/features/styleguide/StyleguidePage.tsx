@@ -656,7 +656,8 @@ function Feedback() {
       <Section title="ErrorNote, EmptyState, Loading">
         <Demo>
           <ErrorNote>Could not save: the deck was changed in another window.</ErrorNote>
-          <EmptyState title="No memories yet">Ask an agent to remember something, or add one here.</EmptyState>
+          <EmptyState icon="memories" title="No memories yet" />
+          <EmptyState icon="decks" title="No decks yet" action={<Button variant="primary">Start a deck</Button>} />
           <Loading />
         </Demo>
       </Section>

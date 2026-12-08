@@ -37,16 +37,16 @@ export function PublicProfilePage({ handle }: { handle: string }) {
 
   return (
     <PublicShell>
-      {error ? <EmptyState heading="h1" title="This profile could not be loaded">{error} <Button size="sm" onClick={() => setAttempt(n => n + 1)}>Retry</Button></EmptyState>
+      {error ? <EmptyState heading="h1" icon="warning" title="This profile could not be loaded" action={<Button variant="primary" onClick={() => setAttempt(n => n + 1)}>Try again</Button>} />
         : profile === null ? <Loading />
-        : profile === "missing" ? <EmptyState heading="h1" title="There is no one with that handle">Check the link, or the person may have deleted their account.</EmptyState>
+        : profile === "missing" ? <EmptyState heading="h1" icon="profile" title="There is no one with that handle" />
         : (
           <div className={styles.page}>
             <PageHeader title={profile.display_name}
               meta={<>@{profile.handle} · {profile.decks.length} public deck{profile.decks.length === 1 ? "" : "s"}</>} />
             <div className={styles.content}>
             {profile.decks.length === 0 ? (
-              <EmptyState title="No public decks yet">Decks appear here when their owner makes them public.</EmptyState>
+              <EmptyState icon="decks" title="No public decks yet" />
             ) : (
               <ul className={styles.roster}>
                 {profile.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}

@@ -45,7 +45,7 @@ export function PlayerStatsPanel() {
   if (!stats) return null;
   if (stats.deck_count === 0) return <section className={styles.stats} aria-labelledby="paper-stats-heading">
     <h2 id="paper-stats-heading" className={styles.heading}>Across your paper decks</h2>
-    <EmptyState title="No paper decks yet">Set a deck’s lifecycle to Paper to include its statistics.</EmptyState>
+    <EmptyState icon="decks" title="Mark a deck Paper to see its statistics here" />
   </section>;
 
   // stats.ts classifies types by the front face, while computed.land_count

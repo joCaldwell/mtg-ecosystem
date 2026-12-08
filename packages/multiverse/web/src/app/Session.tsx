@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, lazy, type ReactNode } from "react";
 import { api } from "../api/reader.ts";
 import type { Session } from "../api/client.ts";
-import { useToast, Button, EmptyState, ErrorNote, Loading, Page } from "../ui/index.ts";
+import { useToast, Button, EmptyState, Loading, Page } from "../ui/index.ts";
 const SignInPage = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.SignInPage })));
 const HandlePicker = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.HandlePicker })));
 const LegalPage = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.LegalPage })));
@@ -34,9 +34,8 @@ export function SessionProvider({ children, open = false }: { children: ReactNod
     };
     window.addEventListener("api-error",failed); return () => window.removeEventListener("api-error",failed);
   },[session?.mode,toast,open]);
-  if (!session) return error ? <main id="main-content" tabIndex={-1}><Page><EmptyState heading="h1" title="Unable to open Multiverse">
-    <ErrorNote>{error}</ErrorNote><Button onClick={reload}>Retry</Button>
-  </EmptyState></Page></main> : <Loading />;
+  if (!session) return error ? <main id="main-content" tabIndex={-1}><Page><EmptyState heading="h1" icon="warning" title="Multiverse could not be reached"
+    action={<Button variant="primary" onClick={reload}>Try again</Button>} /></Page></main> : <Loading />;
   const path = location.pathname;
   return <Context.Provider value={{session,reload}}>
     {session.mode === "hosted" && (path === "/privacy" || path === "/terms") ? <LegalPage page={path.slice(1) as "privacy" | "terms"} /> :

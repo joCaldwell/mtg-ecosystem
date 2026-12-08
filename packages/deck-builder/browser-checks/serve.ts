@@ -145,6 +145,7 @@ const app = createApp(db, {
   mode: "hosted",
   auth,
   webDist: dist,
+  isApplicationPath: (await import(resolve(PRODUCT, "src", "page-paths.ts"))).isApplicationPath,
   port: PORT,
   resolveUiActor: req => {
     const id = userFrom(req.headers.cookie);

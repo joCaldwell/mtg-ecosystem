@@ -1,15 +1,15 @@
 import { lazy, Suspense } from "react";
 import { proposalParam } from "../../domain/reviewStart.ts";
-import { href, type Route } from "../../app/routes.ts";
-import { EmptyState, Loading } from "../../ui/index.ts";
+import type { Route } from "../../app/routes.ts";
+import { Loading } from "../../ui/index.ts";
 import { LargerScreen } from "./LargerScreen.tsx";
 import { PhoneDeck } from "./PhoneDeck.tsx";
 import { PhoneDecks } from "./PhoneDecks.tsx";
 import { PhoneInbox } from "./PhoneInbox.tsx";
 import { PhoneShell } from "./PhoneShell.tsx";
-import styles from "./LargerScreen.module.css";
 
 const HomePage = lazy(() => import("../home/index.ts").then(module => ({ default: module.HomePage })));
+const NotFound = lazy(() => import("../home/index.ts").then(module => ({ default: module.NotFound })));
 const PlayPage = lazy(() => import("../play/index.ts").then(module => ({ default: module.PlayPage })));
 const ServersPage = lazy(() => import("../servers/index.ts").then(module => ({ default: module.ServersPage })));
 
@@ -26,7 +26,7 @@ export function PhoneApp({ route }: { route: Route }) {
         : route.page === "deck" ? <PhoneDeck deckId={route.deckId} proposalId={route.proposal ?? (route.review && typeof location !== "undefined" ? proposalParam(location.search) : undefined)} />
         : route.page === "inbox" ? <PhoneInbox />
         : route.page === "missing" || route.page === "shared" || route.page === "user"
-          ? <div className={styles.page}><EmptyState heading="h1" title="There is nothing at this address">Check the link, or go <a href={href({ page: "decks" })}>back to your decks</a>.</EmptyState></div>
+          ? <NotFound />
           : <LargerScreen route={route} />}</Suspense>
     </PhoneShell>
   );

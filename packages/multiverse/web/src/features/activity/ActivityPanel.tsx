@@ -6,7 +6,7 @@ import { href } from "../../app/routes.ts";
 import { groupByDay } from "../../domain/activity.ts";
 import { clockTime } from "../../domain/time.ts";
 import { InlineText } from "../../mtg/index.ts";
-import { Button, Pill, Chip, EmptyState, ErrorNote, Loading, Text } from "../../ui/index.ts";
+import { Button, ButtonLink, Chip, EmptyState, ErrorNote, Loading, Pill, Text } from "../../ui/index.ts";
 import styles from "./ActivityPage.module.css";
 
 // The action strings recordActivity is called with (src/mcp/tools.ts), as words.
@@ -64,9 +64,8 @@ export function ActivityPanel() {
       {feed.loading ? (
         <Loading />
       ) : entries.length === 0 && actors.length === 0 ? (
-        <EmptyState title={voice("No connected activity yet", "No agent has written anything on this page yet")}>
-          {voice("You can build decks without an agent. To connect one, open", "Connect or manage an agent in")} <a className={styles.link} href={href({ page: "settings" })}>Settings</a>.
-        </EmptyState>
+        <EmptyState icon="activity" title={voice("No agent activity yet", "No agent has written anything yet")}
+          action={<ButtonLink href={href({ page: "settings" })}>{voice("Connect an agent", "Manage agents")}</ButtonLink>} />
       ) : (
         <>
           <div className={styles.filters} role="group" aria-label="Agents">

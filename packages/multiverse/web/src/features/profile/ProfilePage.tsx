@@ -114,9 +114,7 @@ export function ProfilePage() {
                 )}
               </>
             ) : empty ? (
-              <EmptyState title="Your profile is empty">
-                {voice("Write about your tastes, your playgroup, your budget, and what you will never play.", "Write what an agent should know before it suggests anything: your tastes, your playgroup and its power level, your budget stance, and what you will never play.")}
-              </EmptyState>
+              <EmptyState icon="profile" title={voice("Write about your tastes, playgroup and budget", "Tell agents your tastes, playgroup, power level and budget")} />
             ) : (
               <div className={styles.doc}>
                 <RichText text={saved.body_md} />

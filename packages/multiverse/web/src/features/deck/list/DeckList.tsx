@@ -79,9 +79,7 @@ export function DeckList({ view, emptyAction, EditorEffects }: {
     >
       <div data-deck-list-content className={styles.content}>
         {nothingToShow ? (
-          <EmptyState title="No cards yet">
-            {emptyAction ?? "This deck has no cards in it yet."}
-          </EmptyState>
+          <EmptyState icon="decks" title="No cards yet" action={emptyAction} />
         ) : nothingMatches ? (
           <p className={styles.noMatches}>{noMatchesLine(ui.searchTerm, ui.tagIds.length > 0)}</p>
         ) : (

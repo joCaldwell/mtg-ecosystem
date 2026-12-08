@@ -48,7 +48,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
     <div className={styles.setup}>
       <div className={styles.controls}>
         {decks.error ? <ErrorNote>{decks.error}</ErrorNote> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
-          ? <EmptyState title="Your library is empty"><ButtonLink href={href({ page: "decks" })}>Go to My decks</ButtonLink></EmptyState>
+          ? <EmptyState icon="decks" title="You have no decks to play yet" action={<ButtonLink variant="primary" href={href({ page: "decks" })}>Start a deck</ButtonLink>} />
           : <div className={styles.selector}>
             <label id="your-deck-label">Your deck</label>
             <Select aria-labelledby="your-deck-label" value={deckId === undefined ? "" : String(deckId)} placeholder="Choose a deck" disabled={launching !== null}

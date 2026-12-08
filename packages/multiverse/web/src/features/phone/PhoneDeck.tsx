@@ -11,7 +11,7 @@ import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { pendingItems } from "../../domain/inbox.ts";
 import { fromOwner } from "../../domain/readOnlyDeck.ts";
 import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero } from "../deck/index.ts";
-import { Banner, Button, Chip, EmptyState, Icon, Loading } from "../../ui/index.ts";
+import { Banner, Button, ButtonLink, Chip, EmptyState, Icon, Loading } from "../../ui/index.ts";
 import { PhoneDecisions } from "./PhoneDecisions.tsx";
 import styles from "./PhoneDeck.module.css";
 
@@ -26,9 +26,9 @@ export function PhoneDeck({ deckId, proposalId }: { deckId: number; proposalId?:
 function Gate({ proposalId }: { proposalId?: number }) {
   const { state, missing, loadError, retry } = useDeck();
   if (missing)
-    return <EmptyState heading="h1" title="This deck does not exist">It may have been deleted. <a href={href({ page: "decks" })}>Back to your decks</a></EmptyState>;
+    return <EmptyState heading="h1" icon="decks" title="This deck does not exist" action={<ButtonLink href={href({ page: "decks" })}>Back to your decks</ButtonLink>} />;
   if (!state && loadError)
-    return <EmptyState heading="h1" title="Could not load this deck">The server could not be reached. <Button size="touch" onClick={retry}>Retry</Button></EmptyState>;
+    return <EmptyState heading="h1" icon="warning" title="This deck could not be loaded" action={<Button variant="primary" size="touch" onClick={retry}>Try again</Button>} />;
   if (!state) return <Loading />;
   return <Deck proposalId={proposalId} />;
 }
