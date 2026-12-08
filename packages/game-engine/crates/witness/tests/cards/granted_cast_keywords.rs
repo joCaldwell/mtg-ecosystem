@@ -1,5 +1,8 @@
 //! Cast-trigger keywords a permanent's static gives to spells: The First
-//! Sliver, Imoti, Prismari and Quandrix from exact current-cut source. A
+//! Sliver, Imoti, Prismari, Quandrix, Maelstrom Nexus and Wild-Magic
+//! Sorcerer from exact current-cut source. An ordinal grant counts every
+//! spell its caster cast this turn up to and including this one, including
+//! spells cast before the grantor was on the battlefield. A
 //! matching spell you cast has the keyword on the stack (CR 113.10, 611.3a),
 //! so its own cast trigger fires (CR 601.2i, 702.40a, 702.85a); each grant
 //! and the printed instance trigger separately (CR 702.85c). A trigger that
@@ -29,6 +32,14 @@ const QUANDRIX: &str = r7!("2cbccc46-bdef-4dfb-90a4-0278c5c8488a");
 const MIND_SPRING: &str = r7!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68");
 /// Sliver: "All Sliver creatures get +1/+1."
 const MUSCLE_SLIVER: &str = r7!("06e0459f-d691-4470-884a-27c09b6612d2");
+/// "The first spell you cast each turn has cascade."
+const MAELSTROM_NEXUS: &str = r7!("b1c346a4-fc9b-474a-9d51-cac168e363fa");
+/// "The first spell you cast from exile each turn has cascade."
+const WILD_MAGIC_SORCERER: &str = r7!("a450ef56-8511-43e0-bdca-0c25f54ba338");
+/// "Sacrifice a creature: Add {C}{C}."
+const ASHNODS_ALTAR: &str = r7!("4d18bcba-a346-445e-a182-6cc30b7e066d");
+/// "Cascade."
+const BLOODBRAID_ELF: &str = r7!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -59,6 +70,10 @@ fn board() -> Board {
             QUANDRIX,
             MIND_SPRING,
             MUSCLE_SLIVER,
+            MAELSTROM_NEXUS,
+            WILD_MAGIC_SORCERER,
+            ASHNODS_ALTAR,
+            BLOODBRAID_ELF,
         ]
         .map(lowered),
     );
@@ -177,7 +192,14 @@ fn zone(g: &Game, card: u32) -> Zone {
 
 #[test]
 fn grantors_earn_the_executes_tier() {
-    for raw in [FIRST_SLIVER, IMOTI, PRISMARI, QUANDRIX] {
+    for raw in [
+        FIRST_SLIVER,
+        IMOTI,
+        PRISMARI,
+        QUANDRIX,
+        MAELSTROM_NEXUS,
+        WILD_MAGIC_SORCERER,
+    ] {
         let definition = lowered(raw);
         assert_eq!(
             definition_tiers(&definition).unwrap(),
@@ -407,4 +429,301 @@ fn a_granted_trigger_outlives_its_grantor() {
     );
     assert_eq!(zone(&g, 6), Zone::Exile);
     checked(&g);
+}
+
+/// Pass priority until `holder` has it on an empty stack in `owner`'s
+/// `step`, declaring no attackers or blockers.
+fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
+    for _ in 0..512 {
+        let d = Driver::request(g, u64::MAX);
+        if d.reason == Reason::Priority
+            && d.player == holder
+            && g.state.rules.turn_owner == owner
+            && g.state.rules.turn.step == step
+            && g.state.rules.stack.is_empty()
+        {
+            checked(g);
+            return;
+        }
+        let answer = match d.reason {
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers => d.attack(vec![]),
+            Reason::Blockers => d.block(vec![]),
+            ref reason => panic!("unexpected decision {reason:?}"),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("never reached {owner:?} {step:?}");
+}
+
+/// Pass priority until a cascade offers exactly `card`, then cast it; a
+/// Bolt is aimed at seat 1, and the free payment finishes.
+fn cascade_into(g: &mut Game, quantum: u64, card: u32) {
+    let d = loop {
+        let d = Driver::request(g, quantum);
+        if d.reason != Reason::Priority {
+            break d;
+        }
+        Driver::pass(g);
+    };
+    assert_eq!(
+        (d.player, &d.reason),
+        (P0, &Reason::OptionalEffect),
+        "{d:?}"
+    );
+    checked(g);
+    let a = d
+        .pick_one(&Candidate::Action {
+            action: Action::Cast {
+                card: Driver::object(g, card),
+            },
+        })
+        .unwrap();
+    g.respond(d.player, d.id, a).unwrap();
+    let d = Driver::request(g, quantum);
+    if matches!(d.reason, Reason::Targets { .. }) {
+        let a = d.entity_targets(vec![TargetEntity::Player { player: P1 }]);
+        g.respond(d.player, d.id, a).unwrap();
+    }
+    Driver::pay(g, &[]);
+}
+
+/// 0 Maelstrom Nexus, 1-2 Grizzly Bears in hand, 3-6 Forests; Lightning
+/// Bolt (7) tops the library. The first Bears cascades; the second, the
+/// second spell this turn, does not.
+#[test]
+fn maelstrom_nexus_gives_only_the_first_spell_each_turn_cascade() {
+    for mode in MODES {
+        for quantum in [1, u64::MAX] {
+            let mut g = game(
+                &[
+                    ("Maelstrom Nexus", 0, false),
+                    ("Grizzly Bears", 0, true),
+                    ("Grizzly Bears", 0, true),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                ],
+                &["Lightning Bolt"],
+                mode,
+            );
+            Driver::cast(&mut g, CardId(1));
+            Driver::pay(&mut g, &[3, 4]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0))]);
+            settle(&mut g, quantum);
+            Driver::cast(&mut g, CardId(2));
+            Driver::pay(&mut g, &[5, 6]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), []);
+            settle(&mut g, quantum);
+        }
+    }
+}
+
+/// Lightning Bolt, then Maelstrom Nexus itself, are cast before the Nexus
+/// is on the battlefield; both count, so Grizzly Bears, the third spell
+/// this turn, has no cascade. Without the Bolt, the Bears is still the
+/// second spell.
+#[test]
+fn spells_cast_before_the_nexus_count_toward_its_ordinal() {
+    for (bolt_first, mode) in [true, false]
+        .into_iter()
+        .flat_map(|b| MODES.map(|m| (b, m)))
+    {
+        for quantum in [1, u64::MAX] {
+            let mut g = game(
+                &[
+                    ("Maelstrom Nexus", 0, true),
+                    ("Lightning Bolt", 0, true),
+                    ("Grizzly Bears", 0, true),
+                    ("Plains", 0, false),
+                    ("Island", 0, false),
+                    ("Swamp", 0, false),
+                    ("Mountain", 0, false),
+                    ("Forest", 0, false),
+                    ("Mountain", 0, false),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                ],
+                &[],
+                mode,
+            );
+            if bolt_first {
+                bolt(&mut g, 1, 8);
+                at_priority(&mut g, quantum);
+                assert_eq!(triggers(&g), []);
+                settle(&mut g, quantum);
+            }
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [], "the Nexus is not yet a grantor");
+            settle(&mut g, quantum);
+            assert_eq!(zone(&g, 0), Zone::Battlefield);
+            Driver::cast(&mut g, CardId(2));
+            Driver::pay(&mut g, &[9, 10]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), []);
+            settle(&mut g, quantum);
+        }
+    }
+}
+
+/// "Each turn": after the first spell of seat 0's own turn cascades, seat
+/// 0's Lightning Bolt in seat 1's upkeep is again its first spell that
+/// turn and cascades.
+#[test]
+fn the_nexus_ordinal_restarts_in_an_opponents_turn() {
+    for mode in MODES {
+        for quantum in [1, u64::MAX] {
+            let mut g = game(
+                &[
+                    ("Maelstrom Nexus", 0, false),
+                    ("Grizzly Bears", 0, true),
+                    ("Lightning Bolt", 0, true),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                    ("Mountain", 0, false),
+                ],
+                &[],
+                mode,
+            );
+            Driver::cast(&mut g, CardId(1));
+            Driver::pay(&mut g, &[3, 4]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0))]);
+            settle(&mut g, quantum);
+            at(&mut g, P0, P1, TurnStep::Upkeep);
+            bolt(&mut g, 2, 5);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0))]);
+            settle(&mut g, quantum);
+        }
+    }
+}
+
+/// Two Maelstrom Nexuses and Bloodbraid Elf's printed cascade: the Elf, the
+/// first spell this turn, has three cascade triggers (CR 702.85c).
+#[test]
+fn two_nexuses_and_a_printed_cascade_each_trigger() {
+    let mut g = game(
+        &[
+            ("Maelstrom Nexus", 0, false),
+            ("Maelstrom Nexus", 0, false),
+            ("Bloodbraid Elf", 0, true),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+        ],
+        &[],
+        TraceMode::Detailed,
+    );
+    Driver::cast(&mut g, CardId(2));
+    Driver::pay(&mut g, &[3, 4, 5, 6]);
+    at_priority(&mut g, u64::MAX);
+    let mut stacked = triggers(&g);
+    stacked.sort();
+    assert_eq!(stacked, [None, Some(CardId(0)), Some(CardId(1))]);
+    settle(&mut g, u64::MAX);
+}
+
+/// 0 Wild-Magic Sorcerer, 1 Bloodbraid Elf in hand, 2-5 lands; Grizzly
+/// Bears (6) then Lightning Bolt (7) top the library. The Elf, cast from
+/// hand, has only its printed cascade, which casts the Bears from exile:
+/// the first spell cast from exile this turn, so it has cascade and casts
+/// the Bolt from exile, the second, which has none. The Bolt hits seat 1.
+#[test]
+fn wild_magic_sorcerer_gives_only_the_first_exile_cast_cascade() {
+    for mode in MODES {
+        for quantum in [1, u64::MAX] {
+            let mut g = game(
+                &[
+                    ("Wild-Magic Sorcerer", 0, false),
+                    ("Bloodbraid Elf", 0, true),
+                    ("Mountain", 0, false),
+                    ("Mountain", 0, false),
+                    ("Forest", 0, false),
+                    ("Forest", 0, false),
+                ],
+                &["Grizzly Bears", "Lightning Bolt"],
+                mode,
+            );
+            let mut expected = life(&g, 1);
+            expected.subtract(&3.into());
+            Driver::cast(&mut g, CardId(1));
+            Driver::pay(&mut g, &[2, 3, 4, 5]);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [None]);
+            cascade_into(&mut g, quantum, 6);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0))]);
+            cascade_into(&mut g, quantum, 7);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), []);
+            settle(&mut g, quantum);
+            assert_eq!(life(&g, 1), expected);
+            assert_eq!(zone(&g, 6), Zone::Battlefield);
+        }
+    }
+}
+
+/// 0 Imoti, 1 Ashnod's Altar, 2 Grizzly Bears, 3 Mind Spring in hand, 4-7
+/// Islands. Mind Spring with X = 4 (mana value 6) is paid partly by
+/// sacrificing a creature to the Altar. Sacrificing Imoti during payment
+/// leaves no grantor when the spell becomes cast (CR 601.2i), so it has no
+/// cascade; sacrificing the Bears instead keeps Imoti's grant.
+#[test]
+fn a_grantor_sacrificed_as_a_cost_grants_nothing() {
+    for (victim, expected) in [(0, vec![]), (2, vec![Some(CardId(0))])] {
+        for mode in MODES {
+            for quantum in [1, u64::MAX] {
+                let mut g = game(
+                    &[
+                        ("Imoti, Celebrant of Bounty", 0, false),
+                        ("Ashnod's Altar", 0, false),
+                        ("Grizzly Bears", 0, false),
+                        ("Mind Spring", 0, true),
+                        ("Island", 0, false),
+                        ("Island", 0, false),
+                        ("Island", 0, false),
+                        ("Island", 0, false),
+                    ],
+                    &[],
+                    mode,
+                );
+                Driver::cast(&mut g, CardId(3));
+                assert_eq!(Driver::request(&mut g, 1).reason, Reason::AnnounceX);
+                Driver::answer(&mut g, 1, Answer::Number { value: 4.into() });
+                let d = Driver::request(&mut g, u64::MAX);
+                let altar = Driver::object(&g, 1);
+                let source = d
+                    .index(&Candidate::Action {
+                        action: Action::ActivateMana { object: altar },
+                    })
+                    .unwrap();
+                Driver::answer(
+                    &mut g,
+                    u64::MAX,
+                    Answer::Pay {
+                        pay: PayAnswer::Activate { source },
+                    },
+                );
+                assert_eq!(
+                    Driver::request(&mut g, quantum).reason,
+                    Reason::SacrificeCost
+                );
+                checked(&g);
+                let sacrificed = Driver::object(&g, victim);
+                Driver::pick_object(&mut g, sacrificed);
+                Driver::pay(&mut g, &[4, 5, 6, 7]);
+                at_priority(&mut g, quantum);
+                assert_eq!(triggers(&g), expected);
+                assert_eq!(zone(&g, victim), Zone::Graveyard { owner: P0 });
+                settle(&mut g, quantum);
+            }
+        }
+    }
 }
