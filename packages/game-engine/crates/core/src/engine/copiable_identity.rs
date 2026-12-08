@@ -29,26 +29,26 @@ pub(crate) enum CopiableView<'a> {
 
 /// CR 707.2, 113.7a: whose printed values a read takes, a card (or token)
 /// and one of its faces. Only the values reader ([`CopiableValues::key`])
-/// and the saved ability records ([`ValuesKey::kept`]) make one, so no
-/// reader reaches a printed face through a physical card id it holds; a
-/// card that is no object, or the physical card behind one, is read through
-/// [`RulesTxn::card_definition`] or [`RulesTxn::physical_definition`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ValuesKey {
+/// makes one, so no reader reaches a printed face through a physical card
+/// id it holds; a card that is no object, or the physical card behind one,
+/// is read through [`RulesTxn::card_definition`] or
+/// [`RulesTxn::physical_definition`]. A saved record of an activated or
+/// triggered ability, of what one made as it resolved, or of a cast under
+/// a static permission keeps the key it was made with (CR 113.7a,
+/// 603.2-3, 601.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValuesKey {
     card: CardId,
+    #[serde(default, skip_serializing_if = "CardFace::is_front")]
     face: CardFace,
 }
 
 impl ValuesKey {
-    /// CR 113.7a, 603.2-3: the key a saved record of an activated or
-    /// triggered ability, or of what one made as it resolved, holds: its
-    /// source card and the face the ability came from. Called only from
-    /// those records' accessors and from the readers a record hands its
-    /// source and face to (`effective_trigger`, decision labels). CAP-73 1b
-    /// saves the key itself on those records and deletes this.
+    /// The face these values are printed on (CR 712.18).
     #[inline]
-    pub(crate) fn kept(card: CardId, face: CardFace) -> Self {
-        Self { card, face }
+    pub(crate) fn face(self) -> CardFace {
+        self.face
     }
 }
 
@@ -91,7 +91,49 @@ impl<'d> CopiableValues<'d> {
     }
 }
 
+impl ValuesKey {
+    /// CR 601.2a: a spell's own card and the face it was cast as; a spell
+    /// is no copy of a permanent.
+    pub(crate) fn of_spell(spell: ObjectId) -> Self {
+        Self {
+            card: spell.card,
+            face: spell.face,
+        }
+    }
+}
+
+impl StackInstance {
+    /// CR 113.7a: the values whose program this spell or ability runs: an
+    /// ability's saved key, or the spell's own (CR 601.2a).
+    pub(crate) fn program_key(&self) -> Result<ValuesKey, String> {
+        if !self.kind.is_spell() {
+            return self
+                .source_key
+                .ok_or_else(|| "this ability has no values key".into());
+        }
+        Ok(ValuesKey::of_spell(self.source_id()?))
+    }
+}
+
 impl RulesTxn {
+    /// CR 113.7a, 603.2-3: the key of `object`'s values now, which a record
+    /// of an ability it activates or triggers keeps from then on.
+    pub(crate) fn values_key(&self, object: ObjectId) -> Result<ValuesKey, String> {
+        self.copiable_values(CopiableView::Live(object))?.key()
+    }
+
+    /// CR 603.10, 608.2h: the key of the values `fact` last had; face-down
+    /// characteristics have none (CR 708.2).
+    pub(crate) fn fact_key(&self, fact: &ObjectBefore) -> Result<Option<ValuesKey>, String> {
+        Ok(self
+            .copiable_values(CopiableView::Fact {
+                source: fact.object,
+                transforms: fact.transforms,
+                face_down: fact.face_down,
+            })?
+            .key)
+    }
+
     /// CR 707.2: the one reader of copiable values. The projections below
     /// (`copiable_definition`, `stack_definition`, `fact_definition`) and
     /// token and spell copies all read through it.

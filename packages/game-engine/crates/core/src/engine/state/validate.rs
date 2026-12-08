@@ -237,7 +237,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
         let definition = txn.physical_definition(entry.source_id()?.card)?;
         let invalid = if entry.kind.is_spell() {
-            entry.source_face != CardFace::Front || entry.source_transforms != 0
+            entry.source_key.is_some() || entry.source_transforms != 0
         } else if definition.transforms() {
             // CR 113.7a, 400.7: the source is the incarnation that existed
             // when the ability was created, with the face it entered with.
@@ -246,9 +246,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)
         } else {
-            entry.source_face != entry.source_id()?.face || entry.source_transforms != 0
+            entry.source_transforms != 0
         };
-        if invalid || definition.face(entry.source_face).is_none() {
+        // CR 113.7a: an ability's saved key names a printed face.
+        if invalid
+            || entry
+                .source_key
+                .is_some_and(|key| txn.face_definition(key).is_err())
+        {
             return Err("snapshot has an impossible ability face".into());
         }
     }

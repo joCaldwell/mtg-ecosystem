@@ -780,6 +780,7 @@ impl GameTestkit for Game {
         let timestamp = self.state.rules.timestamps.test_allocate();
         let turn = self.state.rules.turn.number;
         let source_handles = RulesTxn::capture_trigger_source_handles(self, object).unwrap();
+        let source_key = self.values_key(object).unwrap();
         self.state.rules.effects.push(ResolvedEffect {
             target_handles: source_handles.clone(),
             id,
@@ -787,7 +788,7 @@ impl GameTestkit for Game {
             origin: EffectOrigin {
                 activated_ability: None,
                 granted: None,
-                source_face: CardFace::Front,
+                source_key,
                 stack_id: StackId(0),
                 source: object,
                 controller: player,
@@ -1243,7 +1244,7 @@ impl GameTestkit for Game {
         source: ObjectId,
         ability: EffectiveTriggerAbility,
     ) -> Option<std::borrow::Cow<'_, str>> {
-        RulesTxn::trigger_source_label(self, source, source.face, ability)
+        RulesTxn::trigger_source_label(self, self.values_key(source).ok(), ability)
     }
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts) {
         RulesTxn::update_library_position_memory(self, event, actual)

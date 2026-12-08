@@ -139,10 +139,9 @@ pub struct Object {
 impl StackInstance {
     /// CR 113.7a: the face whose program this spell or ability runs.
     pub fn program_face(&self) -> CardFace {
-        if self.kind.is_spell() {
-            self.source.map_or(CardFace::Front, |source| source.face)
-        } else {
-            self.source_face
+        match self.source_key {
+            Some(key) if !self.kind.is_spell() => key.face(),
+            _ => self.source.map_or(CardFace::Front, |source| source.face),
         }
     }
 }
@@ -377,10 +376,11 @@ pub struct StackInstance {
     pub announced_stack_targets: Vec<Vec<publish::HandleId<b's'>>>,
     #[serde(default, skip_serializing_if = "StackKind::is_spell")]
     pub kind: StackKind,
-    /// CR 113.7a, 712.18: the face whose activated or triggered ability
-    /// this is, fixed when it was activated or triggered.
-    #[serde(default, skip_serializing_if = "CardFace::is_front")]
-    pub source_face: CardFace,
+    /// CR 113.7a, 712.18: the values whose activated or triggered ability
+    /// this is, fixed when it was activated or triggered; `None` for a
+    /// spell, which runs its own card's program, and a sourceless ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_key: Option<copiable_identity::ValuesKey>,
     /// CR 701.27f: the source's transform count when this ability was put
     /// onto the stack.
     #[serde(default, skip_serializing_if = "is_zero_count")]
@@ -445,15 +445,6 @@ impl StackInstance {
             .ok_or_else(|| "this invocation has no object source".into())
     }
 
-    /// CR 113.7a: the kept values key of the source face whose program
-    /// this spell or ability runs.
-    pub(crate) fn program_key(&self) -> Result<copiable_identity::ValuesKey, String> {
-        Ok(copiable_identity::ValuesKey::kept(
-            self.source_id()?.card,
-            self.program_face(),
-        ))
-    }
-
     /// A triggered ability's intervening-condition bindings (CR 603.4).
     pub(in crate::engine) fn trigger_instance(&self) -> Option<TriggerInstance<'_>> {
         let StackKind::Triggered {
@@ -468,7 +459,7 @@ impl StackInstance {
         Some(TriggerInstance {
             ability: *ability,
             source: self.source,
-            face: self.program_face(),
+            key: self.source_key,
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness,

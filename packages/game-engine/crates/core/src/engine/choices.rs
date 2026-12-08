@@ -46,7 +46,7 @@ pub(super) fn match_condition(definition: &TriggeredAbility) -> Result<Option<Co
 pub(super) struct TriggerInstance<'a> {
     pub ability: EffectiveTriggerAbility,
     pub source: Option<ObjectId>,
-    pub face: CardFace,
+    pub key: Option<copiable_identity::ValuesKey>,
     pub controller: PlayerId,
     pub source_facts: Option<&'a ObjectBefore>,
     pub witness: &'a TriggerEventWitness,
@@ -109,10 +109,9 @@ impl RulesTxn {
     pub(super) fn trigger_condition(
         &self,
         ability: EffectiveTriggerAbility,
-        source: Option<ObjectId>,
-        face: CardFace,
+        key: Option<copiable_identity::ValuesKey>,
     ) -> Result<Option<Cond>, String> {
-        trigger_condition(self, ability, source, face)
+        trigger_condition(self, ability, key)
     }
 
     // CR603.4 checks twice; CR608.2h/113.7a use current expected-zone
@@ -127,10 +126,9 @@ impl RulesTxn {
     pub(super) fn trigger_match_condition(
         &self,
         ability: EffectiveTriggerAbility,
-        source: Option<ObjectId>,
-        face: CardFace,
+        key: Option<copiable_identity::ValuesKey>,
     ) -> Result<Option<Cond>, String> {
-        trigger_match_condition(self, ability, source, face)
+        trigger_match_condition(self, ability, key)
     }
 
     #[inline]
@@ -226,34 +224,28 @@ fn bound_stack_target<'a>(
 fn trigger_condition(
     txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
-    source: Option<ObjectId>,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => intervening(&*txn.effective_trigger(
-            source.ok_or("missing trigger source")?,
-            face,
-            ability,
-        )?),
+        | EffectiveTriggerAbility::Effect { .. } => {
+            intervening(&*txn.effective_trigger(key, ability)?)
+        }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
     }
 }
 fn trigger_match_condition(
     txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
-    source: Option<ObjectId>,
-    face: CardFace,
+    key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => match_condition(&*txn.effective_trigger(
-            source.ok_or("missing trigger source")?,
-            face,
-            ability,
-        )?),
+        | EffectiveTriggerAbility::Effect { .. } => {
+            match_condition(&*txn.effective_trigger(key, ability)?)
+        }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
     }
 }
@@ -276,7 +268,7 @@ fn trigger_ctx<'a>(
     Ok(CondCtx::Trigger(TriggerRead {
         controller: instance.controller,
         source: instance.source.ok_or("missing trigger source")?,
-        face: instance.face,
+        key: instance.key,
         last_known: instance
             .source_facts
             .ok_or("missing trigger source facts")?,
@@ -292,9 +284,7 @@ fn check_resolution_condition(
     let Some(instance) = stack.trigger_instance() else {
         return Ok(None);
     };
-    let Some(condition) =
-        txn.trigger_condition(instance.ability, instance.source, instance.face)?
-    else {
+    let Some(condition) = txn.trigger_condition(instance.ability, instance.key)? else {
         return Ok(None);
     };
     let check = txn.check_trigger_condition(&condition, &instance, TriggerStage::Resolution)?;
@@ -319,9 +309,7 @@ fn validate_condition_cache(txn: &RulesTxn, frame: &Resolving) -> Result<(), Str
     let invalid = || "invalid resolution condition cache".to_string();
     let instance = entry.trigger_instance();
     let expected = match &instance {
-        Some(instance) => {
-            txn.trigger_condition(instance.ability, instance.source, instance.face)?
-        }
+        Some(instance) => txn.trigger_condition(instance.ability, instance.key)?,
         None => None,
     };
     match (expected, &frame.condition_check, instance) {
@@ -358,7 +346,7 @@ fn validate_match_condition(
     check: Option<&ConditionEvidence>,
 ) -> Result<(), String> {
     let invalid = || "invalid trigger match condition proof".to_string();
-    let expected = txn.trigger_match_condition(instance.ability, instance.source, instance.face)?;
+    let expected = txn.trigger_match_condition(instance.ability, instance.key)?;
     let (condition, check) = match (expected, check) {
         (None, None) => return Ok(()),
         (Some(condition), Some(check)) if check.passed => (condition, check),
@@ -386,10 +374,10 @@ fn origin_programs<'a>(
     // CR 113.7a: the program of the face that created the effect.
     // CR 113.7a, 113.10a: a granted program is on its grantor's face.
     if let Some(granted) = origin.granted {
-        let d = txn.face_definition(granted.key())?;
+        let d = txn.face_definition(granted.key)?;
         return ability_layers::granted_programs(d, granted.grant);
     }
-    let d = txn.face_definition(origin.source_key())?;
+    let d = txn.face_definition(origin.source_key)?;
     if let Some(ActivatedAbilityIdentity::Printed { index }) = origin.activated_ability {
         return Ok(d
             .activated

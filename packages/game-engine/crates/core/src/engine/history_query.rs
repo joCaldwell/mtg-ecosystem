@@ -232,14 +232,9 @@ pub struct HistoryCastFacts {
 pub struct SpendTriggerUnits {
     pub end: u32,
     pub source: ObjectId,
+    /// CR 113.7a: the values whose ability triggered.
+    pub key: copiable_identity::ValuesKey,
     pub ability: u32,
-}
-
-impl SpendTriggerUnits {
-    /// CR 113.7a: the kept values key of the face whose ability triggered.
-    pub(super) fn source_key(&self) -> copiable_identity::ValuesKey {
-        copiable_identity::ValuesKey::kept(self.source.card, self.source.face)
-    }
 }
 
 impl HistoryCastFacts {
@@ -642,7 +637,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         cast.spend_triggers.iter().all(|units| {
                             let valid = units.end > start
                                 && txn
-                                    .face_definition(units.source_key())
+                                    .face_definition(units.key)
                                     .ok()
                                     .and_then(|face| face.triggered.get(units.ability as usize))
                                     .is_some_and(|trigger| {
@@ -943,13 +938,18 @@ fn record_cast_history(
             end = end
                 .checked_add(entry.amount.to_u32().ok_or("mana-spent unit count limit")?)
                 .ok_or("mana-spent unit count limit")?;
+            let source = ObjectId {
+                card: CardId(origin.card),
+                incarnation: origin.incarnation,
+                face: origin.face,
+            };
+            let facts = txn.mana_producer_facts(source)?;
             spend_triggers.push(SpendTriggerUnits {
                 end,
-                source: ObjectId {
-                    card: CardId(origin.card),
-                    incarnation: origin.incarnation,
-                    face: origin.face,
-                },
+                source,
+                key: txn
+                    .fact_key(&facts)?
+                    .ok_or("mana-spent trigger from face-down values")?,
                 ability,
             });
         }
