@@ -31,6 +31,9 @@
 .slot[data-size='hand']:last-of-type { margin-inline-end: 0; }
 .slot[data-size='hand']:hover, .slot[data-size='hand']:focus-within { z-index: 5; }
 .slot[data-size='hand']:hover > .card, .slot[data-size='hand']:focus-within > .card { outline: 2px solid var(--game-text); outline-offset: -2px; }
+/* A hand card's outline always sits inside it, so letting go of one fades
+   the white ring in place instead of flashing it outside the card. */
+.slot[data-size='hand'] > .card, .slot[data-size='hand'] > .card:focus-visible { outline-offset: -2px; }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 
 .card {
