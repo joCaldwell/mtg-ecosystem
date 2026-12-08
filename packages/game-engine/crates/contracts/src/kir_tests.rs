@@ -5599,3 +5599,89 @@ fn a_gate_admits_what_an_intervening_if_first_reads() {
     };
     assert!(check_trigger_gate(&cast, &monarch).is_err());
 }
+
+/// The cast prohibition reader and its compile-time admission agree: an
+/// admitted filter always reads, and an unadmitted one is the reader's
+/// error, never a silent match (CR 601.3).
+#[test]
+fn cast_spell_filter_admission_is_what_the_reader_reads() {
+    let spell = crate::Characteristics {
+        kind: CardKind::Creature,
+        additional_types: vec![],
+        subtypes: vec!["Golem".into()],
+        all_creature_types: false,
+        basic: false,
+        legendary: false,
+        snow: false,
+        hybrid_mana: vec![],
+        mana_cost: crate::ManaCost {
+            generic: Quantity::from(3),
+            colored: vec![],
+        },
+        colors: vec![],
+        color_identity: vec![],
+        power: Some(Quantity::from(3)),
+        toughness: Some(Quantity::from(4)),
+        loyalty: None,
+        front_face_mana_value: None,
+    };
+    let read = [
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        Atom::NotType {
+            kind: CardKind::Creature,
+        },
+        Atom::AnyType {
+            kinds: vec![CardKind::Instant, CardKind::Sorcery],
+        },
+        Atom::Subtype {
+            subtype: "Golem".into(),
+        },
+        Atom::NotSubtype {
+            subtype: "Golem".into(),
+        },
+        Atom::Color {
+            color: crate::Color::U,
+        },
+        Atom::NotColor {
+            color: crate::Color::U,
+        },
+        Atom::Legendary,
+        Atom::NotLegendary,
+        Atom::Basic,
+        Atom::NotBasic,
+    ];
+    let unread = [
+        Atom::Tapped,
+        Atom::Token,
+        Atom::AnyOf {
+            alternatives: vec![],
+        },
+        Atom::ManaValue {
+            cmp: Cmp::AtMost,
+            value: Amount::fixed(3),
+        },
+    ];
+    let mut filters: Vec<Pred> = read
+        .iter()
+        .chain(&unread)
+        .map(|atom| Pred(vec![atom.clone()]))
+        .collect();
+    filters.push(Pred(vec![]));
+    filters.push(Pred(vec![read[0].clone(), read[5].clone()]));
+    filters.push(Pred(vec![read[0].clone(), unread[0].clone()]));
+    filters.push(Pred(vec![Atom::AnyOf {
+        alternatives: vec![Pred(vec![read[5].clone()]), Pred(vec![read[2].clone()])],
+    }]));
+    filters.push(Pred(vec![Atom::AnyOf {
+        alternatives: vec![Pred(vec![read[5].clone()]), Pred(vec![unread[1].clone()])],
+    }]));
+    for filter in &filters {
+        assert_eq!(
+            cast_spell_filter_admitted(filter),
+            cast_spell_matches(filter, &spell).is_some(),
+            "{filter:?}"
+        );
+    }
+}
