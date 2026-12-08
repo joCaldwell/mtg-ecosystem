@@ -484,6 +484,9 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle> {
     /// flashback cost and is exiled as it leaves the stack.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flashback: bool,
+    /// CR 101.2: a counter effect would leave this spell on the stack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cant_be_countered: bool,
     pub targets: Vec<VisibleTarget<O>>,
 }
 impl<H, O> VisibleStackEntry<H, O> {
@@ -517,6 +520,7 @@ impl<H, O> VisibleStackEntry<H, O> {
             cast_complete: self.cast_complete,
             spell_copy: self.spell_copy,
             flashback: self.flashback,
+            cant_be_countered: self.cant_be_countered,
             targets: self.targets.into_iter().map(|t| t.convert()).collect(),
         }
     }
