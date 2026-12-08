@@ -10,7 +10,7 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 26;
+export const SCHEMA_VERSION = 27;
 
 // Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
 // an HMAC under a salt held only in memory for one UTC day. Rows past the
@@ -478,7 +478,7 @@ CREATE TABLE users (
     display_name TEXT NOT NULL, auth_id TEXT UNIQUE,
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
-  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT);
+  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT, banner_oracle_id TEXT, banner_printing_id TEXT, banner_art_crop TEXT, banner_artist TEXT);
 
 -- The player profile (contract §6): one row, the owner's document.
 CREATE TABLE "profile" (
@@ -922,6 +922,13 @@ function addComments(db: Database) {
   db.exec(COMMENTS);
 }
 
+// Step 27, from 26: a profile banner is one printing's art, stored with its
+// artist so the credit never depends on the card's current printing (§18.5).
+const BANNER_COLUMNS = ["banner_oracle_id", "banner_printing_id", "banner_art_crop", "banner_artist"];
+function addProfileBanner(db: Database) {
+  for (const column of BANNER_COLUMNS) db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT`);
+}
+
 export function openDb(path: string = DEFAULT_DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { timeout: 5000 });
@@ -948,6 +955,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         if (from < 24) addSafety(db);
         if (from < 25) addPlaygroups(db);
         if (from < 26) addComments(db);
+        if (from < 27) addProfileBanner(db);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -959,7 +967,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version or 21 to 25;
+// A file that already holds tables must say it is this version or 21 to 26;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -976,7 +984,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "26" || found === "25" || found === "24" || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

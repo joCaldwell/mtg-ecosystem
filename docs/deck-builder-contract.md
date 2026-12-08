@@ -165,7 +165,8 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 ### 18.5 Pages
 
-`/u/<handle>` returns `404` for unknown/deleted users or users without public decks.
+- `/u/<handle>` (any active account): name, handle, join month, banner, avatar, Public decks and the newest 100 comments on visible Public decks with comments on; never playgroups or presence. Agents and the user's blockers get no comments. No Public decks means `noindex`.
+- Banners are credited Scryfall printing art the server offered.
 
 ### 18.6 Without an account
 
@@ -201,7 +202,7 @@ Every social feature ships with these rules. Josh is the only moderator, so prev
 
 - Blocks are one-way and silent. A blocked user cannot comment on the blocker's decks, invite them or be seated with them, and their comments are hidden from the blocker everywhere.
 - In playgroups a block either way hides each one's posts, feed events and presence from the other and silently drops a handle invite. A link reads as expired to someone a member blocked; someone who blocked a member must unblock to join. A later block or ban voids pending invites; a banned member's links read as expired. Signed-out previews ignore blocks.
-- Blocking cannot hide public decks, which anyone can read signed out; the block dialog says so.
+- Blocks cannot hide Public decks or profiles; the block dialog says so.
 
 ### 19.3 Comments
 
@@ -214,29 +215,29 @@ Every social feature ships with these rules. Josh is the only moderator, so prev
 ### 19.4 Names and text
 
 - Reserved handles also cover staff and brand names (admin, mod, official, support, multiverse, wotc and similar).
-- Handles and display names reject a slur blocklist. Comments get no automatic word filter.
+- Handles and display names reject a slur blocklist; display names (≤40 characters) also reject reserved words. Comments get no automatic word filter.
 - The blocklist is `packages/deck-builder/src/slurs.txt`, which cites its source; matching folds case, separators and digit-for-letter swaps. A sign-in whose handle is reserved or blocked starts as `player` and must choose another. Existing accounts that match are queued as profile reports, never renamed.
 
 ### 19.5 Limits
 
-- Hourly caps (established / under 24 hours): comments 60 / 10, suggestions 20 / 3, reports 10 / 3, blocks 30 / 10, new decks and forks 100 / 20, publishing 60 / 10, posts 60 / 10, invites 30 / 5, invite links 20 / 3, new playgroups 10 / 2. Counters live in server memory. Over a cap answers 429 with `Retry-After` and a sentence saying when to try again.
+- Hourly caps (established / under 24 hours): comments 60 / 10, suggestions 20 / 3, reports 10 / 3, blocks 30 / 10, new decks and forks 100 / 20, publishing 60 / 10, posts 60 / 10, invites 30 / 5, invite links 20 / 3, new playgroups 10 / 2. Counters live in server memory. Over a cap answers 429 with `Retry-After`.
 - Users must be 13 or older: creating an account needs a ticked "I'm 13 or older" box, stored as `age_confirmed_at`. Accounts created before the box stay unconfirmed.
 
 ### 19.6 Reports and moderation
 
 - Reports reach an admin-only queue. Admin actions are hide, suspend (read-only account) and ban; each is logged with actor, target, reason and time.
-- Reports cover decks, profiles, deck comments, playgroup posts and playgroup names (players after a game later), one per user per target; only members report inside a playgroup. A hidden post or comment shows only to its author; a hidden playgroup name reads "Playgroup" and its links stop; three distinct reporters hide the target until an admin dismisses it. A hidden deck, or any deck of a hidden or banned owner, answers 404 to everyone but its owner and admins and leaves every list and fork link.
+- Reports cover decks, profiles, deck comments, playgroup posts and playgroup names, one per user per target; only members report inside a playgroup. A hidden post or comment shows only to its author; a hidden playgroup name reads "Playgroup" and its links stop; three distinct reporters hide the target until an admin dismisses it. A hidden deck or profile, or a hidden or banned owner's decks and profile, answer 404 to all but the owner and admins and leave every list and link.
 - A suspended account can read, export, delete itself, sign out, block, unblock, leave playgroups, mark mentions and comments read, delete comments, turn comments off and make decks private; every other write refuses, over MCP and in games too.
 - A ban ends sessions, tokens, grants and paired servers and records digests of the email and every linked provider account; a later suspend leaves it in place. Admins cannot be suspended or banned.
-- Sign-in providers may grow beyond Discord; one account may link several identities, and a ban blocks every linked identity from signing in or creating a new account.
+- One account may link several sign-in identities; a ban blocks them all from signing in or creating an account.
 - Appeals go to the operator contact address.
 
 ### 19.7 Views
 
-Deck views count unique non-owner viewers per deck per day. A signed-out viewer is identified by a hash with a salt that rotates daily; raw IP addresses are never stored. Known crawlers and link-preview bots are not counted.
+Deck views count unique non-owner viewers per deck per day, never known crawlers or link-preview bots; raw IP addresses are never stored.
 
 - A view is a `GET` of `/api/public/decks/:slug` (Public or Unlisted); exports and agent reads are not views.
-- Every viewer is stored only as an HMAC, under the UTC day's salt, of their user id or, signed out, their IP bucket alone (a new user agent is not a new viewer). The salt lives in server memory and is never written, so a restart mid-day can count a viewer twice.
+- Every viewer is stored only as an HMAC, under the UTC day's salt, of their user id or, signed out, their IP bucket alone. The salt lives in server memory and is never written, so a restart mid-day can count a viewer twice.
 - Shown counts and Most viewed cover the last 30 UTC days; older rows are deleted when the salt rotates.
 
 ### 19.8 Deletion
