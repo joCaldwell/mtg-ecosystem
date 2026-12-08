@@ -1218,9 +1218,35 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     {
         return Err(gap("entry-copy:zone"));
     }
+    let choices = static_filter(&filter)?;
+    if !admits_no_aura(&choices) {
+        return Err(gap("entry-copy:aura"));
+    }
     Ok(StaticEffect::EnterAsCopy {
-        choices: static_filter(&filter)?,
+        choices,
         optional: optional.is_some(),
+    })
+}
+
+/// CR 303.4f: a permanent that enters as a copy of an Aura chooses what
+/// it enchants as it enters. That question isn't asked after an entry copy
+/// yet, so the choices must require a card type or subtype no Aura has. No
+/// printed Aura has a second card type, and a type-changing effect is not a
+/// copiable value (CR 707.2).
+fn admits_no_aura(choices: &Pred) -> bool {
+    let not_enchantment = |kind: &CardKind| *kind != CardKind::Enchantment;
+    choices.0.iter().any(|atom| match atom {
+        kir::Atom::Type { kind } => not_enchantment(kind),
+        kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(not_enchantment),
+        kir::Atom::NotType { kind } => !not_enchantment(kind),
+        kir::Atom::Subtype { subtype } => {
+            kir::subtype_card_type(subtype).is_some_and(|kind| not_enchantment(&kind))
+        }
+        kir::Atom::NotSubtype { subtype } => subtype == "Aura",
+        kir::Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(admits_no_aura)
+        }
+        _ => false,
     })
 }
 
