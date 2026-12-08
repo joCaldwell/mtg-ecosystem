@@ -1087,6 +1087,14 @@ impl Strategy<'_> {
                     picks: vec![vec![*n]],
                 }
             }
+            // CR 103.6: take every opening-hand action, first offered card
+            // first.
+            (Reason::OpeningHandAction, Shape::Pick { slots, .. }) => Answer::Pick {
+                picks: slots
+                    .iter()
+                    .map(|s| s.allowed.iter().take(1).copied().collect())
+                    .collect(),
+            },
             (Reason::LegendRule { .. }, Shape::Pick { slots, .. }) => Answer::Pick {
                 picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
             },

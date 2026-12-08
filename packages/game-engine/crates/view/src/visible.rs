@@ -692,6 +692,9 @@ pub struct TurnState {
 pub enum VisibleSetupPhase {
     Declare,
     Bottom,
+    /// CR 103.6: players take opening-hand actions. Names no player, so no
+    /// seat learns who is asked or who holds such a card.
+    OpeningActions,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

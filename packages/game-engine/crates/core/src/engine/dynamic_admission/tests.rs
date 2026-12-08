@@ -187,6 +187,12 @@ fn dynamic_pair_runtime_preserves_split_ledger_union_and_mixed_opening_replay() 
         }
         let response = match &request {
             Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
+            Decision {
                 player,
                 reason:
                     Reason::OpeningHand {
@@ -481,6 +487,12 @@ fn deck_row_order_never_changes_admission_or_the_opening() {
                 );
             }
             let response = match &request {
+                Decision {
+                    reason: Reason::OpeningHandAction,
+                    ..
+                } => Answer::Pick {
+                    picks: vec![vec![]],
+                },
                 Decision {
                     reason: Reason::OpeningHand { .. },
                     ..

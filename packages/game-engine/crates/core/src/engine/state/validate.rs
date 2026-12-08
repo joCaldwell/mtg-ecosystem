@@ -125,9 +125,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         return Err("snapshot frame names an invocation without an owner".into());
     }
     if s.rules.objects.values().any(|object| {
-        object.battlefield_entry_turn.is_some_and(|turn| {
-            object.zone != Zone::Battlefield || turn == 0 || turn > s.rules.turn.number
-        })
+        // Turn 0 is before the first turn: a permanent begun on the
+        // battlefield (CR 103.6a, 103.8).
+        object
+            .battlefield_entry_turn
+            .is_some_and(|turn| object.zone != Zone::Battlefield || turn > s.rules.turn.number)
     }) {
         return Err("invalid battlefield entry turn".into());
     }

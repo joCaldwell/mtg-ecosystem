@@ -176,13 +176,24 @@ for (const [browserName, launcher] of Object.entries({ chromium, firefox })) {
           assert(reads[index].state.observation.decision.count === 0, 'Unscripted opening count');
           await expect(confirm(pages[index])).toBeEnabled(); await confirm(pages[index]).click(); await countRecords(pages[index], 0);
         }
+        // CR 103.6: every live seat is asked for opening-hand actions; each confirms an empty selection.
+        for (let n = 0; n < 20; n++) {
+          const reads = await Promise.all(clients.map(client => client.resume()));
+          const index = reads.findIndex(r => r.state.status === 'available' && r.state.observation.decision?.reason.reason === 'opening_hand_action');
+          if (index < 0) { if (reads.some(r => r.state.observation?.view.setup != null)) { await delay(100); continue; } break; }
+          const posted = pages[index].waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/commands'));
+          await expect(confirm(pages[index])).toBeEnabled(); await confirm(pages[index]).click();
+          const body = JSON.parse((await posted).postData());
+          assert(JSON.stringify(body.command.answer) === JSON.stringify({ answer: 'pick', picks: [[]] }), 'Opening-hand action was not an empty pick');
+          await countRecords(pages[index], 0);
+        }
         await waitFor(async () => (await clients[0].resume()).state.observation.view.setup == null, 'Opening prefix did not complete');
         let active = -1;
         await waitFor(async () => { const reads = await Promise.all(clients.map(client => client.resume())); active = reads.findIndex(r => r.state.status === 'available' && r.state.observation.decision?.reason.reason === 'priority'); return active >= 0; }, 'Expected unsupported post-opening priority');
         await expect(pages[active].getByText('Opening actions complete or unavailable', { exact: true })).toBeVisible();
         await expect(confirm(pages[active])).toHaveCount(0);
         const before = audits.reduce((n, a) => n + a.posts(), 0); await delay(400); assert(before === audits.reduce((n, a) => n + a.posts(), 0), 'Unsupported decision sent automatically');
-        assert(audits[3].posts() === 1, 'Duplicate click sent more than one command');
+        assert(audits[3].posts() === 2, 'Duplicate click sent more than one command'); // keep, then the empty opening-hand action
         for (let seat = 0; seat < 4; seat++) { assert(audits[seat].errors() === 0, 'Production page error'); const saved = await records(pages[seat]); assert(!JSON.stringify(saved).includes(seats[seat].capability), 'Capability in IDB'); }
         assert(await security(origin) === 10);
         results.push({ proof: `${browserName}-opening`, browserContexts: 4, mulligans: 3, orderedBottom: 2, duplicateTabBlocked: true, keyboard: true, postOpeningBlocked: true, nativeSecurityChecks: 10 });

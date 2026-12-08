@@ -418,7 +418,9 @@ pub(crate) mod tests {
                     return;
                 }
                 let candidate = match decision.reason {
-                    Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
+                    Reason::OpeningHand { .. } => Some(Candidate::Flag { flag: Flag::Keep }),
+                    // CR 103.6: take no opening-hand action.
+                    Reason::OpeningHandAction => None,
                     Reason::Priority => decision
                         .candidates
                         .iter()
@@ -431,9 +433,15 @@ pub(crate) mod tests {
                             )
                         ))
                         .cloned()
-                        .unwrap_or(Candidate::Action { action: Action::Pass }),
+                        .or(Some(Candidate::Action { action: Action::Pass })),
                     _ => panic!("unexpected opening decision"),
                 };
+                let answer = candidate.map_or(
+                    mtg_core::Answer::Pick {
+                        picks: vec![vec![]],
+                    },
+                    |candidate| decision.pick_one(&candidate).unwrap(),
+                );
                 self.worker
                     .submit(
                         seat,
@@ -443,7 +451,7 @@ pub(crate) mod tests {
                             expected_revision: commitment,
                             command: crate::protocol::CommandBody::Decision {
                                 token: decision.id.clone(),
-                                answer: decision.pick_one(&candidate).unwrap(),
+                                answer,
                             },
                         },
                         self.worker.test_clock(),

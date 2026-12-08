@@ -29,6 +29,12 @@ fn root(takes: u8) -> Game {
         }
         let response = match &request {
             Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
+            Decision {
                 player,
                 reason:
                     Reason::OpeningHand {
@@ -557,6 +563,12 @@ fn search_admission_uses_flags_and_retains_the_catalog_pin() {
                 break;
             }
             let response = match &r {
+                Decision {
+                    reason: Reason::OpeningHandAction,
+                    ..
+                } => Answer::Pick {
+                    picks: vec![vec![]],
+                },
                 Decision {
                     reason: Reason::OpeningHand { .. },
                     ..

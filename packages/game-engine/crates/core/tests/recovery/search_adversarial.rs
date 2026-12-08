@@ -95,6 +95,12 @@ fn root(
         let (player, r) = request(&g);
         let response = match r.clone() {
             Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
+            Decision {
                 reason:
                     Reason::OpeningHand {
                         mulligans_taken, ..
@@ -640,6 +646,12 @@ fn paid_bottom() -> (Game, ObjectHandle, ObjectHandle) {
             let (player, r) = request(&g);
             let response = match r.clone() {
                 Decision {
+                    reason: Reason::OpeningHandAction,
+                    ..
+                } => Answer::Pick {
+                    picks: vec![vec![]],
+                },
+                Decision {
                     reason:
                         Reason::OpeningHand {
                             mulligans_taken, ..
@@ -696,6 +708,12 @@ fn opening_to_main(g: &mut Game, final_takes: u8) {
     for _ in 0..1000 {
         let (player, r) = request(g);
         let response = match r.clone() {
+            Decision {
+                reason: Reason::OpeningHandAction,
+                ..
+            } => Answer::Pick {
+                picks: vec![vec![]],
+            },
             Decision {
                 reason:
                     Reason::OpeningHand {
