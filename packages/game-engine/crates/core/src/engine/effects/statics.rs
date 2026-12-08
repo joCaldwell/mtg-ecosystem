@@ -1,5 +1,7 @@
 use super::*;
-use mtg_contracts::kir::{ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction};
+use mtg_contracts::kir::{
+    ActivationBan, ActivationProhibition, PlayerAction, PlayerRestriction, UntapStepRule,
+};
 
 impl RulesTxn {
     /// CR 613.7m: the APNAP rank a static source's timestamp was given.
@@ -87,6 +89,13 @@ impl RulesTxn {
         target: ObjectId,
     ) -> Result<bool, String> {
         declaration_scope(self, scope, source, target)
+    }
+
+    /// CR 502.3: the permanents the active player untaps in this untap
+    /// step, read once from current control and characteristics.
+    #[inline]
+    pub(in crate::engine) fn untap_step_set(&self) -> Result<Vec<ObjectId>, String> {
+        untap_step_set(self)
     }
 
     /// CR 509.1b, 508.1c: the live block and attack restrictions.
@@ -705,6 +714,54 @@ fn declaration_scope(
         Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
         Scope::Matching { filter, .. } => txn.declaration_matches(filter, source, target),
     }
+}
+
+fn untap_step_set(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
+    let Some(active) = txn.state.rules.active else {
+        return Ok(vec![]);
+    };
+    let tapped = txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.present_on_battlefield() && o.tapped && o.controller == active)
+        .map(|o| o.id)
+        .collect::<Vec<_>>();
+    if tapped.is_empty() {
+        return Ok(tapped);
+    }
+    let skips = txn
+        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+            matches!(r, StaticRule::UntapStep { .. })
+        })?
+        .into_iter()
+        .filter_map(|(source, rule)| match rule {
+            StaticRule::UntapStep {
+                step: UntapStepRule::Skip { affects },
+            } => Some((source, affects)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if skips.is_empty() {
+        return Ok(tapped);
+    }
+    // CR 502.3: a Skip names the controller's own untap step, and every
+    // permanent here is the active player's.
+    let mut set = Vec::with_capacity(tapped.len());
+    for object in tapped {
+        let mut kept = false;
+        for (source, affects) in &skips {
+            if txn.declaration_scope(affects, source, object)? {
+                kept = true;
+                break;
+            }
+        }
+        if !kept {
+            set.push(object);
+        }
+    }
+    Ok(set)
 }
 
 fn static_matches(

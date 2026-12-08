@@ -621,6 +621,9 @@ fn static_interference(
             | StaticRule::ModifyDamage { .. }
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::SpellAbility(_) => false,
+            // CR 502.3: read only as the untap step builds its set, never
+            // while a mana sequence is open.
+            StaticRule::UntapStep { .. } => false,
         },
         StaticEffect::ChooseOnEntry { .. }
         | StaticEffect::EntersTapped { .. }
