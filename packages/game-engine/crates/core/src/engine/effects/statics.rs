@@ -1345,8 +1345,9 @@ fn combat_statics(
     if rules.peek().is_none() {
         return Ok(vec![]);
     }
-    // CR 506.4, 508.1c, 509.1b: read at the declaration, on the creature's
-    // values then. No layer application reads a combat rule.
+    // CR 508.1c, 509.1b, 510.1: read when attackers or blockers are
+    // declared or combat damage is assigned, on the creature's values then.
+    // No layer application reads a combat rule.
     let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
     let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     Ok(rules

@@ -390,8 +390,8 @@ enum Declared {
 /// when attackers or blockers are declared: its keywords (Moat), power or
 /// toughness (Tetsuko Umezawa), and counters of any kind (Kulrath Knight,
 /// whose controller's creatures it leaves alone). Kulrath's rows give card
-/// 1 a +1/+1 counter and card 2 a -1/-1 counter directly; no fixture card
-/// places them, so those boards are not replayed.
+/// 1 a +1/+1 counter and card 2 a -1/-1 counter directly rather than by
+/// combat, so those boards are not replayed.
 #[test]
 fn a_combat_rule_reads_each_creature_as_it_is_declared() {
     use mtg_contracts::kir::CounterKind;
