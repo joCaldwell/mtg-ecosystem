@@ -1262,6 +1262,14 @@ impl OptionalCostDeclaration {
             _ => None,
         }
     }
+
+    /// CR 118.9: the mana this declaration pays, beside any other terms.
+    pub fn mana_term(&self) -> Option<&ManaCost> {
+        self.terms.iter().find_map(|term| match term {
+            CostTerm::Mana { cost } => Some(cost),
+            _ => None,
+        })
+    }
 }
 
 /// CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.

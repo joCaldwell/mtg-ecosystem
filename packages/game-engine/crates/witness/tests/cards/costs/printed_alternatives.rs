@@ -1,8 +1,10 @@
 //! CR 118.9, 601.2b and 903.3d: a spell's own printed alternative cost,
-//! "If [condition], you may cast this spell without paying its mana cost",
-//! is offered when its printed condition holds as the caster announces it.
-//! The condition is read once (CR 601.2b); taxes still apply (CR 118.9d)
-//! and the mana value is unchanged (CR 118.9c).
+//! "If [condition], you may cast this spell without paying its mana cost"
+//! or "you may [cost] rather than pay this spell's mana cost", is offered
+//! when its printed condition holds as the caster announces it and its
+//! life and chosen objects can be paid in full (CR 119.4, 601.2h). The
+//! condition is read once (CR 601.2b); taxes still apply (CR 118.9d) and
+//! the mana value is unchanged (CR 118.9c).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -22,6 +24,9 @@ const OBSCURING_HAZE: &str = record!("d0a31db0-69db-405c-99a3-945617900c54");
 const MOGG_SALVAGE: &str = record!("0923ad85-2ea4-4463-8f71-b7d0a162b486");
 const THORN_OF_AMETHYST: &str = record!("0c6c5336-9233-4ab1-9d55-79f20be7ea57");
 const PHYREXIAN_TOWER: &str = record!("1861e642-21d5-4232-89f3-b5557f2946c1");
+const SNUFF_OUT: &str = record!("324824cb-f938-401c-b9b5-d8908b431ef0");
+const FLARE_OF_CULTIVATION: &str = record!("1766f1f4-0924-4436-8379-94030adcccc5");
+const ABOLISH: &str = record!("d6d7faa8-ecc9-408b-9c46-a0f62c74f567");
 
 /// Where the board's one Isamaru is, and whether it is a commander.
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +44,18 @@ enum Commander {
     Ordinary,
 }
 
+/// What a printed cost's life or chosen objects pay with.
+#[derive(Clone, Copy, Debug)]
+enum Payer {
+    Nothing,
+    /// The caster controls a Swamp and has this much life.
+    Swamp(i64),
+    /// The caster controls a Grizzly Bears.
+    GreenCreature,
+    /// The caster's hand holds a Plains card, or else an Island card.
+    PlainsCard(bool),
+}
+
 /// What happens after the offer.
 #[derive(Clone, Copy, Debug)]
 enum Then {
@@ -51,6 +68,9 @@ enum Then {
     DeclineSacrificingToTower,
     /// Take, then the commander's owner concedes before mana (CR 800.4a).
     TakeThenOwnerConcedes,
+    /// Take, then pay the tax with Mana Confluence's 1 life, leaving too
+    /// little life for the alternative: the cast reverses (CR 119.4).
+    TaxPaidWithLife,
 }
 
 struct Seats {
@@ -97,12 +117,13 @@ fn quote(g: &mut Game, card: u32) -> Option<(String, ManaCost)> {
 #[test]
 fn printed_alternative_costs_offer_under_their_printed_condition() {
     let hand = Zone::Hand { owner: PlayerId(0) };
-    for (spell, commander, (mountain, island), thorn, then, offered) in [
+    for (spell, commander, (mountain, island), thorn, payer, then, offered) in [
         (
             "Fierce Guardianship",
             Commander::Own,
             (true, false),
             false,
+            Payer::Nothing,
             Then::Take,
             true,
         ),
@@ -111,6 +132,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Own,
             (true, false),
             true,
+            Payer::Nothing,
             Then::Take,
             true,
         ),
@@ -119,6 +141,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::CommandZone,
             (true, false),
             false,
+            Payer::Nothing,
             Then::Take,
             false,
         ),
@@ -127,6 +150,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Lent,
             (true, false),
             false,
+            Payer::Nothing,
             Then::Take,
             false,
         ),
@@ -135,6 +159,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Ordinary,
             (true, false),
             false,
+            Payer::Nothing,
             Then::Take,
             false,
         ),
@@ -143,6 +168,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Own,
             (true, false),
             false,
+            Payer::Nothing,
             Then::DeclineThenBounce,
             true,
         ),
@@ -151,6 +177,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Own,
             (true, false),
             false,
+            Payer::Nothing,
             Then::DeclineSacrificingToTower,
             true,
         ),
@@ -159,6 +186,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Borrowed,
             (false, false),
             false,
+            Payer::Nothing,
             Then::TakeThenOwnerConcedes,
             true,
         ),
@@ -167,6 +195,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Own,
             (false, false),
             false,
+            Payer::Nothing,
             Then::Take,
             true,
         ),
@@ -175,6 +204,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Absent,
             (true, true),
             false,
+            Payer::Nothing,
             Then::Take,
             true,
         ),
@@ -183,6 +213,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Absent,
             (false, true),
             false,
+            Payer::Nothing,
             Then::Take,
             false,
         ),
@@ -191,11 +222,84 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             Commander::Absent,
             (true, false),
             false,
+            Payer::Nothing,
+            Then::Take,
+            false,
+        ),
+        (
+            "Snuff Out",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::Swamp(40),
+            Then::Take,
+            true,
+        ),
+        (
+            "Snuff Out",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::Nothing,
+            Then::Take,
+            false,
+        ),
+        (
+            "Snuff Out",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::Swamp(3),
+            Then::Take,
+            false,
+        ),
+        (
+            "Snuff Out",
+            Commander::Absent,
+            (false, false),
+            true,
+            Payer::Swamp(4),
+            Then::TaxPaidWithLife,
+            true,
+        ),
+        (
+            "Flare of Cultivation",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::GreenCreature,
+            Then::Take,
+            true,
+        ),
+        (
+            "Flare of Cultivation",
+            Commander::Ordinary,
+            (false, false),
+            false,
+            Payer::Nothing,
+            Then::Take,
+            false,
+        ),
+        (
+            "Abolish",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::PlainsCard(true),
+            Then::Take,
+            true,
+        ),
+        (
+            "Abolish",
+            Commander::Absent,
+            (false, false),
+            false,
+            Payer::PlainsCard(false),
             Then::Take,
             false,
         ),
     ] {
-        let row = format!("{spell} {commander:?} {mountain} {island} {thorn} {then:?}");
+        let row = format!("{spell} {commander:?} {mountain} {island} {thorn} {payer:?} {then:?}");
         let mut seats = Seats {
             cards: vec![],
             board: Some(board(&[
@@ -203,6 +307,9 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 (DEADLY_ROLLICK, Some(Tiers::EXECUTES)),
                 (OBSCURING_HAZE, Some(Tiers::EXECUTES)),
                 (MOGG_SALVAGE, Some(Tiers::EXECUTES)),
+                (SNUFF_OUT, Some(Tiers::EXECUTES)),
+                (FLARE_OF_CULTIVATION, Some(Tiers::EXECUTES)),
+                (ABOLISH, Some(Tiers::EXECUTES)),
                 (THORN_OF_AMETHYST, None),
                 (PHYREXIAN_TOWER, None),
             ])),
@@ -238,6 +345,16 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         }
         let tower = matches!(then, Then::DeclineSacrificingToTower)
             .then(|| seats.land("Phyrexian Tower", 0));
+        let confluence =
+            matches!(then, Then::TaxPaidWithLife).then(|| seats.land("Mana Confluence", 0));
+        let paid_with = match payer {
+            Payer::Nothing => None,
+            Payer::Swamp(_) => Some(seats.land("Swamp", 0)),
+            Payer::GreenCreature => Some(seats.land("Grizzly Bears", 0)),
+            Payer::PlainsCard(plains) => {
+                Some(seats.add(if plains { "Plains" } else { "Island" }, 0, 0, hand))
+            }
+        };
         let islands: Vec<u32> = (0..4).map(|_| seats.land("Island", 0)).collect();
         let bears = seats.land("Grizzly Bears", 1);
         let ring = seats.land("Sol Ring", 1);
@@ -245,8 +362,11 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         if !matches!(commander, Commander::Absent | Commander::Ordinary) {
             fixture = fixture.commander(CardId(isamaru.unwrap()));
         }
+        if let Payer::Swamp(life) = payer {
+            fixture = fixture.life(PlayerId(0), life.into());
+        }
         let mut g = Game::with_trace(
-            fixture.libraries("Island", 3).prepare(),
+            fixture.libraries("Island", 3).seed([59; 32]).prepare(),
             TraceMode::Detailed,
         );
         let isamaru = isamaru.map(|card| Driver::object(&g, card));
@@ -290,9 +410,17 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         }
         if !offered {
             // Not offered: the paid cast announces no optional cost. Only
-            // the offer is the claim; reverse the pending cast.
+            // the offer is the claim; reverse the pending cast. A hand card
+            // the cost would need is hidden, so the announcement still
+            // opens, offering the caster nothing (CR 601.2h).
             let d = Driver::request(&mut g, u64::MAX);
-            assert_ne!(d.reason, Reason::AdditionalCosts, "{row}");
+            if matches!(payer, Payer::PlainsCard(false)) {
+                assert_eq!(d.reason, Reason::AdditionalCosts, "{row}");
+                assert!(d.candidates.is_empty(), "{row}");
+                assert!(observation(&g, 1).decision.is_none(), "{row}");
+            } else {
+                assert_ne!(d.reason, Reason::AdditionalCosts, "{row}");
+            }
             checked(&g);
             continue;
         }
@@ -303,8 +431,11 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             "Deadly Rollick" => Some(Candidate::Object {
                 object: Driver::object(&g, bears),
             }),
-            "Mogg Salvage" => Some(Candidate::Object {
+            "Mogg Salvage" | "Abolish" => Some(Candidate::Object {
                 object: Driver::object(&g, ring),
+            }),
+            "Snuff Out" => Some(Candidate::Object {
+                object: Driver::object(&g, bears),
             }),
             _ => None,
         };
@@ -338,6 +469,49 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             // Thorn of Amethyst's tax is the free cast's whole cost.
             Then::Take | Then::TakeThenOwnerConcedes => {
                 Driver::pay(&mut g, &islands[..usize::from(thorn)]);
+                // CR 601.2h: the chosen object, chosen as the cost is paid.
+                let d = Driver::request(&mut g, u64::MAX);
+                if matches!(
+                    d.reason,
+                    Reason::SacrificeCost | Reason::ChosenObjectCost { .. }
+                ) {
+                    checked(&g);
+                    let object = Driver::object(&g, paid_with.unwrap());
+                    answer_candidate(&mut g, &d, Candidate::Object { object });
+                }
+            }
+            Then::TaxPaidWithLife => {
+                let confluence = Driver::object(&g, confluence.unwrap());
+                let payment = Driver::request(&mut g, 1);
+                let source = payment
+                    .index(&Candidate::Action {
+                        action: Action::ActivateMana { object: confluence },
+                    })
+                    .unwrap();
+                g.respond(
+                    payment.player,
+                    payment.id,
+                    Answer::Pay {
+                        pay: PayAnswer::Activate { source },
+                    },
+                )
+                .unwrap();
+                let color = Driver::request(&mut g, 1);
+                assert!(matches!(color.reason, Reason::ManaColor { .. }), "{row}");
+                g.respond(
+                    color.player,
+                    color.id,
+                    Answer::Pick {
+                        picks: vec![vec![0]],
+                    },
+                )
+                .unwrap();
+                Driver::pay(&mut g, &[]);
+                // CR 119.4, 733.1: 3 life can't pay 4; the cast reverses.
+                assert_eq!(life(&g, 0), 3.into(), "{row}");
+                assert_eq!(zone_of(&g, card), hand, "{row}");
+                checked(&g);
+                continue;
             }
             Then::DeclineThenBounce => Driver::pay(&mut g, &islands[..3]),
             Then::DeclineSacrificingToTower => {
@@ -396,19 +570,56 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
             }
             checked(&g);
         }
+        if spell == "Flare of Cultivation" {
+            // Find no basic land: "up to two" (CR 701.23d).
+            let search = loop {
+                let d = Driver::request(&mut g, 1);
+                if d.reason != Reason::Priority {
+                    break d;
+                }
+                Driver::pass(&mut g);
+            };
+            g.respond(
+                search.player,
+                search.id,
+                Answer::Pick {
+                    picks: vec![vec![]],
+                },
+            )
+            .unwrap();
+        }
         settle(&mut g);
-        let zone_of = |g: &Game, card: u32| g.state.rules.objects[&CardId(card)].zone;
         match spell {
             "Fierce Guardianship" => assert_eq!(life(&g, 1), 40.into(), "{row}"),
             "Deadly Rollick" => assert_eq!(zone_of(&g, bears), Zone::Exile, "{row}"),
-            "Mogg Salvage" => assert_eq!(
+            "Mogg Salvage" | "Abolish" => assert_eq!(
                 zone_of(&g, ring),
                 Zone::Graveyard { owner: PlayerId(1) },
                 "{row}"
             ),
+            "Snuff Out" => {
+                assert_eq!(
+                    zone_of(&g, bears),
+                    Zone::Graveyard { owner: PlayerId(1) },
+                    "{row}"
+                );
+                assert_eq!(life(&g, 0), 36.into(), "{row}");
+            }
             _ => {}
         }
+        // The sacrificed creature or discarded card.
+        if let (Payer::GreenCreature | Payer::PlainsCard(true), Some(paid)) = (payer, paid_with) {
+            assert_eq!(
+                zone_of(&g, paid),
+                Zone::Graveyard { owner: PlayerId(0) },
+                "{row}"
+            );
+        }
     }
+}
+
+fn zone_of(g: &Game, card: u32) -> Zone {
+    g.state.rules.objects[&CardId(card)].zone
 }
 
 /// CR 903.9a: a commander leaving the battlefield may go to the command zone.

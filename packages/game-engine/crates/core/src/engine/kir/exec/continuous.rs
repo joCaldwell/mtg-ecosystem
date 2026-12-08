@@ -148,6 +148,7 @@ fn continuous_kind(
         return Err("unexpected continuous effect".into());
     };
     let entry = txn.entry(frame.stack_id)?;
+    let spell = txn.stack_spell_target(frame, what)?;
     let mut targets = match what {
         SetExpr::One {
             object: Ref::Source,
@@ -158,10 +159,16 @@ fn continuous_kind(
             if frame.legal_targets.get(*slot as usize) != Some(&true) {
                 return Ok(None);
             }
-            vec![
-                *txn.bound_object_target(entry, *slot as usize)
-                    .ok_or("missing continuous effect target")?,
-            ]
+            // CR 109.2b: the spell arm of a checked target is a live stack
+            // object.
+            if let Some(spell) = spell {
+                vec![spell.source.ok_or("missing continuous effect target")?]
+            } else {
+                vec![
+                    *txn.bound_object_target(entry, *slot as usize)
+                        .ok_or("missing continuous effect target")?,
+                ]
+            }
         }
         SetExpr::One {
             object: Ref::EventObject { role },
@@ -185,12 +192,13 @@ fn continuous_kind(
     };
     // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
     // Whether a P/T change applies is determined in layer 7. Every set
-    // the checker admits names battlefield incarnations, so this drops
-    // only one that has left since it was named: a new object
+    // the checker admits names battlefield incarnations or a spell, so
+    // this drops only one that has left since it was named: a new object
     // (CR 400.7) that the effect never affects (CR 611.2c).
     targets.retain(|&object| {
         txn.current(object)
             .is_ok_and(|o| o.present_on_battlefield())
+            || spell.is_some_and(|spell| spell.source == Some(object))
     });
     if targets.is_empty() {
         return Ok(None);
