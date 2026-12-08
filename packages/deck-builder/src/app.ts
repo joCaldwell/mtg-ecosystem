@@ -103,7 +103,7 @@ export interface AppOptions {
   jobs?: Jobs;
   /** Testable static root; production uses the Vite output. */
   webDist?: string;
-  /** Product composition may supply its explicit page surface. */
+  /** The product's page surface; other extensionless paths get the app with a 404 status. */
   isApplicationPath?: (pathname: string) => boolean;
   /** Testable upstream fetch and cache bound for own-origin card images. */
   cardImages?: CardImageOptions;
@@ -649,9 +649,11 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     if (pathname.startsWith("/mcp") || /^\/(api|\.well-known)(\/|$)/.test(pathname)) return false;
     const file = resolve(root, pathname === "/" ? "index.html" : pathname.slice(1));
     if (!file.startsWith(root + sep)) return false;
-    const appRoute = opts.isApplicationPath?.(pathname) ?? /^\/(?:decks|play|inbox|memories|profile|activity|settings|design|signin|consent|privacy|terms|deck\/[^/]+(?:\/(?:review|playtest))?|[du]\/[^/]+)?$/.test(pathname);
-    const target = existsSync(file) && statSync(file).isFile() ? file :
-      appRoute && !extname(pathname) ? join(root, "index.html") : null;
+    // Every other extensionless path gets the app, which draws its own 404
+    // page; the status still says whether the product owns the address.
+    const asset = existsSync(file) && statSync(file).isFile();
+    const target = asset ? file : !extname(pathname) ? join(root, "index.html") : null;
+    const status = asset || opts.isApplicationPath?.(pathname) ? 200 : 404;
     if (!target || !existsSync(target)) return false;
     try {
       // Shared pages carry their own link-preview tags (§18.5), and say 404
@@ -665,7 +667,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         return true;
       }
       const content = readFileSync(target);
-      res.writeHead(200, {
+      res.writeHead(status, {
         "Content-Type": MIME[extname(target)] ?? "application/octet-stream",
         "Cache-Control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : mode === "hosted" ? "no-store" : "no-cache",
       });

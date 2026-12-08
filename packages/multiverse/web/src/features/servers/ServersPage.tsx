@@ -56,8 +56,8 @@ export function ServersPage() {
   return <Page width="md" header={<PageHeader title="Servers" actions={
     <ButtonLink href={href({ page: "server-connect" })}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
     <div className={styles.list}>
-      {servers.error && !list ? <ErrorNote>{servers.error}</ErrorNote> : servers.loading && !list ? <Loading /> : !list?.length
-        ? <EmptyState title="No servers"><ButtonLink href={href({ page: "server-connect" })}>Add server</ButtonLink></EmptyState>
+      {servers.error && !list ? <ErrorNote action={<Button size="sm" onClick={servers.reload}>Try again</Button>}>Servers could not be loaded. {servers.error}</ErrorNote> : servers.loading && !list ? <Loading /> : !list?.length
+        ? <EmptyState icon="globe" title="No servers yet" action={<ButtonLink variant="primary" href={href({ page: "server-connect" })}>Add server</ButtonLink>} />
         : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
           onStart={() => navigate({ page: "play", server: server.id })}
           onRename={() => { setName(server.name); setRenaming(server); }}
@@ -115,8 +115,8 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
         {update ? <span className={styles.warn}>Update required</span> : <span>{offline ? "Offline" : "Online"}</span>}
         {offline && server.last_seen_at && <span>Last seen {ago(server.last_seen_at)}</span>}
         <span>{server.platform}</span>
-        <span className={styles.num}>{server.version}{server.needed_version && ` → ${server.needed_version}`}</span>
-        {update && server.engine_build_id && <span className={styles.num}>engine {server.engine_build_id.slice(0, 7)}</span>}
+        <span>{server.version}{server.needed_version && ` → ${server.needed_version}`}</span>
+        {update && server.engine_build_id && <span>engine {server.engine_build_id.slice(0, 7)}</span>}
         {update && <span>Online</span>}
         {!offline && !update && <span>{running === 1 ? "1 game" : `${running} games`}</span>}
       </div>

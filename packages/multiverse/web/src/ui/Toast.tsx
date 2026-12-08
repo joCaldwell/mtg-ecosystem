@@ -89,9 +89,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           {current ? (
             <div key={current.id} className={styles.toast}>
               {/* JSON quoting keeps the URL one CSS string. */}
-              <span className={styles.mark} aria-hidden="true" title={art && `Art by ${art.artist}`}
+              <span className={styles.mark} aria-hidden="true"
                 style={art && { backgroundImage: `url(${JSON.stringify(art.image_art_crop)})` }} />
-              <span className={styles.message}>{current.message}</span>
+              {/* The credit is text, so a finger and a screen reader get it too. */}
+              <span className={styles.message}>{current.message}{art && <small className={styles.credit}>Art by {art.artist}</small>}</span>
               {actions.length > 0 ? (
                 <span className={styles.actions}>
                   {actions.map((action) => (

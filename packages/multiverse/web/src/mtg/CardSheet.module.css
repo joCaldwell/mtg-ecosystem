@@ -38,7 +38,6 @@
 
 .pt {
   color: var(--text-soft);
-  font-family: var(--font-mono);
 }
 
 .price {

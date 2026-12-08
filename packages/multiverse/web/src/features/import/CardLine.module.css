@@ -33,8 +33,6 @@
 .qty {
   margin-right: var(--s-3);
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .detail {

@@ -139,7 +139,7 @@ export function SlotRow({ slot, nameId, busy, onSave, onValidation, onRevert, on
           />
         </td>
         <td className={styles.count}>
-          <Text mono>{slot.count}</Text>
+          <Text>{slot.count}</Text>
           <Text tone="muted" size="sm" className={styles.status}>
             primary · {slot.secondary_count} secondary
           </Text>

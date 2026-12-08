@@ -69,7 +69,6 @@
 .pt {
   margin-left: var(--s-3);
   color: var(--text-soft);
-  font-family: var(--font-mono);
 }
 
 .oracle {

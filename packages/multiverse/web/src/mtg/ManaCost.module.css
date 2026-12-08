@@ -12,6 +12,5 @@
 
 .slash {
   color: var(--faint);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }

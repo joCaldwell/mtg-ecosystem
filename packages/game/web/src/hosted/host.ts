@@ -31,7 +31,7 @@ export interface GameBrowserHost {
   ui: {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary"; "aria-describedby"?: string }>;
     ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
-    ErrorNote: ComponentType<{ children?: ReactNode }>;
+    ErrorNote: ComponentType<{ children?: ReactNode; action?: ReactNode }>;
     Loading: ComponentType;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };

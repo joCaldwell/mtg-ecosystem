@@ -9,7 +9,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { href, navigate } from "../../app/routes.ts";
 import { CardOpenProvider, useCardLookup } from "../../mtg/index.ts";
-import { Banner, Button, EmptyState, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
+import { Banner, Button, ButtonLink, EmptyState, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
 import { DeckBody } from "./DeckBody.tsx";
 import { DeckDialogs } from "./dialogs/DeckDialogs.tsx";
 import { DeckHeader } from "./DeckHeader.tsx";
@@ -48,15 +48,12 @@ function DeckGate({ startInReview }: { startInReview: boolean }) {
   if (missing)
     return (
       <Page>
-        <EmptyState heading="h1" title="This deck does not exist">
-          It may have been deleted. <a href={href({ page: "decks" })}>Back to all decks</a>
-        </EmptyState>
+        <EmptyState heading="h1" icon="decks" title="This deck does not exist"
+          action={<ButtonLink href={href({ page: "decks" })}>Back to all decks</ButtonLink>} />
       </Page>
     );
-  if (!state && loadError) return <Page><EmptyState heading="h1" title={loadError.status === 403 ? "You do not have access to this deck" : "Could not load this deck"}>
-    {loadError.status === 403 ? "Return to all decks or retry if your access has changed." : "The server could not be reached or returned an error. Please retry."}
-    <Button onClick={retry}>Retry</Button>
-  </EmptyState></Page>;
+  if (!state && loadError) return <Page><EmptyState heading="h1" icon="warning" title={loadError.status === 403 ? "You do not have access to this deck" : "This deck could not be loaded"}
+    action={<><Button variant="primary" onClick={retry}>Try again</Button>{loadError.status === 403 && <ButtonLink variant="ghost" href={href({ page: "decks" })}>All decks</ButtonLink>}</>} /></Page>;
   if (!state) return <Loading />;
   return <DeckScreen startInReview={startInReview} />;
 }
@@ -187,7 +184,7 @@ function DeckScreen({ startInReview }: { startInReview: boolean }) {
               list={
                 <>
                   <DeckFilterSummary />
-                  <DeckList view={view} EditorEffects={DeckListEditorEffects} emptyAction={state.deck.category === "archived" ? undefined : <><p>Search above to add cards, or bring a list.</p><Button onClick={() => ui.openDialog("import")} aria-haspopup="dialog">Import a list</Button></>} />
+                  <DeckList view={view} EditorEffects={DeckListEditorEffects} emptyAction={state.deck.category === "archived" ? undefined : <Button onClick={() => ui.openDialog("import")} aria-haspopup="dialog">Import a list</Button>} />
                   {state.deck.category !== "archived" && <SelectionBar />}
                 </>
               }

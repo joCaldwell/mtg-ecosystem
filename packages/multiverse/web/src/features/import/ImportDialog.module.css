@@ -7,7 +7,7 @@
 .source { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .paste { flex: 1; min-height: var(--h-lg); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre; }
 .formats { color: var(--muted); font-size: var(--text-sm); }
-.formats summary { cursor: pointer; width: fit-content; text-decoration: underline; }
+.formats summary { width: fit-content; }
 .formats p { padding-top: var(--s-3); }
 .footer { display: flex; align-items: flex-end; justify-content: flex-end; gap: var(--s-5); width: 100%; flex-wrap: wrap; }
 .note { flex: 1; }

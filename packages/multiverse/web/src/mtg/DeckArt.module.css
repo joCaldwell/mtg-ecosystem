@@ -105,17 +105,11 @@
   top: var(--s-3);
   right: var(--s-4);
   transform: none;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: color-mix(in srgb, var(--text-soft) calc(var(--art-gallery-credit-opacity) * 100%), transparent);
-  font-size: var(--text-xs);
 }
 .editor .identity, .banner .identity { opacity: var(--identity-opacity); }
 
-.showcase { --band: var(--art-showcase-space); border-bottom: 1px solid var(--line); }
-.showcase .visual, .backdrop .visual { height: calc(var(--band) + var(--s-8)); }
-.showcase .visual::after, .backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
+.backdrop .visual { height: calc(var(--band) + var(--s-8)); }
+.backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
 
 /* Sign-in and first run: the land unblurred in a band, the form on the surface below. */
 .backdrop { --band: var(--art-backdrop-space); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -128,9 +122,14 @@
 @media (max-width: 1099px) {
   .editor { min-height: var(--art-editor-tablet-h); }
 }
+/* A phone has no room beside the art: it takes a band of its own above the
+   text, so the title never sits on the commander's face. */
 @media (max-width: 719px) {
-  .banner { min-height: var(--art-editor-phone-h); }
-  .showcase { --band: var(--art-showcase-phone-space); }
+  .editor, .banner { --band: var(--art-editor-phone-band); min-height: 0; }
+  .editor[data-art], .banner[data-art] { padding-top: var(--band); }
+  .editor .visual, .banner .visual { inset: 0 0 auto; width: 100%; height: calc(var(--band) + var(--s-8)); mask-image: linear-gradient(to bottom, black calc(var(--band) - var(--s-5)), transparent); }
+  .editor .visual::after, .banner .visual::after { background: none; }
+  .editor .credit, .banner .credit { top: calc(var(--band) - var(--s-2)); right: var(--s-3); transform: translateY(-100%); }
   .backdrop { --band: var(--art-backdrop-phone-space); }
 }
 

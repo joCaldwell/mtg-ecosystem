@@ -14,7 +14,7 @@ export function DeckActions({ deck, onAction }: { deck: DeckSummary; onAction: (
       items={[
         { id: "rename", label: "Rename", disabled: deck.category === "archived", onSelect: () => onAction("rename") },
         { id: "category", label: "Change lifecycle", onSelect: () => onAction("category") },
-        { id: "delete", label: "Delete", disabled: deck.category === "archived", tone: "cut", onSelect: () => onAction("delete") },
+        { id: "delete", label: "Delete", disabled: deck.category === "archived", tone: "cut", separated: true, onSelect: () => onAction("delete") },
       ]}
     />
   );

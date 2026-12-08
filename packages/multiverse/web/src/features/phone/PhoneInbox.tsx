@@ -1,4 +1,3 @@
-import { useVoice } from "../../app/Preferences.tsx";
 // The inbox on a phone: card proposals open their deck, where each change is
 // drawn in place; brief and profile edits are ruled right here as diffs.
 
@@ -11,7 +10,6 @@ import { DocumentEditCard } from "../decisions/index.ts";
 import styles from "./PhoneInbox.module.css";
 
 export function PhoneInbox() {
-  const voice = useVoice();
   const { inbox, apply } = useInbox();
   const [openKey, setOpenKey] = useState<string | null>(null);
   if (!inbox) return <Loading />;
@@ -20,7 +18,7 @@ export function PhoneInbox() {
     <div className={styles.page}>
       <h1 className={styles.title}>Inbox</h1>
       {entries.length === 0 ? (
-        <EmptyState title="Nothing is waiting on you">{voice("There are no proposed changes to review. Open a deck to read its list and decisions.", "Ask your agent for changes; what it proposes appears here without a reload.")}</EmptyState>
+        <EmptyState icon="inbox" title="Nothing is waiting on you" />
       ) : (
         <ul className={styles.list}>
           {entries.map((entry) => (

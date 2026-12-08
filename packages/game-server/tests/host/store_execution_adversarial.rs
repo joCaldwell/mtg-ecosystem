@@ -119,7 +119,7 @@ fn published_transition(store: &MatchStore) -> Transition {
 }
 
 #[test]
-fn four_pending_dispositions_commit_with_record_and_outbox_then_reopen_exactly() {
+fn four_pending_dispositions_commit_with_record_and_publication_then_reopen_exactly() {
     let d = Directory::new();
     let mut s = d.open();
     for seat in 0..4 {
@@ -153,9 +153,9 @@ fn four_pending_dispositions_commit_with_record_and_outbox_then_reopen_exactly()
         );
     }
     let records = s.records_after(0, 128).unwrap();
-    let pages = std::array::from_fn::<_, 4, _>(|seat| s.stream_page(seat as u8, 0, 32).unwrap());
-    assert_eq!(pages[0].entries.len(), 1);
-    assert!(pages[1..].iter().all(|p| p.entries.is_empty()));
+    let pages = std::array::from_fn::<_, 4, _>(|seat| s.latest_entries(seat as u8).unwrap());
+    assert_eq!(pages[0].1.len(), 1);
+    assert!(pages[1..].iter().all(|p| p.1.is_empty()));
     drop(s);
     let s = d.open();
     assert_eq!(s.head().unwrap(), head);
@@ -165,10 +165,7 @@ fn four_pending_dispositions_commit_with_record_and_outbox_then_reopen_exactly()
             status(&s, seat, 7),
             Some(expected[usize::from(seat)].clone())
         );
-        assert_eq!(
-            s.stream_page(seat, 0, 32).unwrap(),
-            pages[usize::from(seat)]
-        );
+        assert_eq!(s.latest_entries(seat).unwrap(), pages[usize::from(seat)]);
     }
 }
 
@@ -195,7 +192,7 @@ fn duplicate_submission_cannot_execute_again_or_rewrite_a_final_disposition() {
 
 #[test]
 fn forged_out_of_domain_rows_in_all_four_tables_fail_load_before_generation_changes() {
-    for table in ["commands", "execution", "viewer_heads", "outbox"] {
+    for table in ["commands", "execution", "viewer_heads", "latest"] {
         for seat in ["4", "-1", "1.5", "'not-a-seat'"] {
             // INTEGER PRIMARY KEY rejects noninteger keys before the load check.
             if table == "viewer_heads" && !matches!(seat, "4" | "-1") {
@@ -220,7 +217,7 @@ fn forged_out_of_domain_rows_in_all_four_tables_fail_load_before_generation_chan
                     "INSERT INTO execution VALUES({seat},'forged','{{\"status\":\"pending\"}}')"
                 ),
                 "viewer_heads" => format!("INSERT INTO viewer_heads VALUES({seat},0)"),
-                "outbox" => format!("INSERT INTO outbox VALUES({seat},1,'{{}}')"),
+                "latest" => format!("INSERT INTO latest VALUES({seat},'lifecycle',1,'{{}}')"),
                 _ => unreachable!(),
             };
             sql.execute_batch(&statement).unwrap();

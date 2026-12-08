@@ -54,7 +54,7 @@
 .hasBlack { box-shadow: inset 0 0 0 1px var(--mana-b-ring); }
 
 /* The fallback numeral, drawn in a 100-unit square (ManaSymbol.tsx explains
-   its baseline). Mono bold with tabular digits, three quarters of the disc. */
+   its baseline). Bold sans with tabular figures, three quarters of the disc. */
 .numeral {
   position: absolute;
   inset: 0;
@@ -65,10 +65,8 @@
 
 .numeral text {
   fill: var(--numeral-ink, var(--mana-ink));
-  font-family: var(--font-mono);
   font-size: 75px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 

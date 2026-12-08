@@ -34,10 +34,10 @@ export function DecisionImpact({ unit }: { unit: ReviewUnit }) {
   return (
     <p className={styles.impact}>
       <span className={styles.label}>This decision</span>
-      <span><Text mono>{signed(delta)}</Text> {Math.abs(delta) === 1 ? "card" : "cards"}</span>
+      <span><Text>{signed(delta)}</Text> {Math.abs(delta) === 1 ? "card" : "cards"}</span>
       {parts.map((p) => (
         <span key={p.id}>
-          {p.name} <Text mono tone={p.outside ? "warn" : "default"}>{signed(p.n)}</Text>
+          {p.name} <Text tone={p.outside ? "warn" : "default"}>{signed(p.n)}</Text>
         </span>
       ))}
     </p>

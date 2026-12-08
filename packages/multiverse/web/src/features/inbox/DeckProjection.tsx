@@ -53,10 +53,10 @@ export function DeckProjection({ state, heading = true }: { state: DeckState; he
         {rows.map((row) => (
           <div key={row.key} className={styles.line}>
             <span>{row.label}</span>
-            <Text mono tone="muted" className={styles.from}>
+            <Text tone="muted" className={styles.from}>
               {row.from} →
             </Text>
-            <Text mono tone={row.outside ? "warn" : "default"}>
+            <Text tone={row.outside ? "warn" : "default"}>
               {row.to}
               {row.target && <span className={styles.target}> / {row.target}</span>}
               {row.outside && <span className={styles.target}> · outside target</span>}

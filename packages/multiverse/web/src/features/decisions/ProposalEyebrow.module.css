@@ -21,17 +21,11 @@
   color: var(--faint);
 }
 
-.agent {
-  color: var(--agent);
-}
-
 /* Review's "2 of 3": where this proposal sits in the queue, kept apart. */
 .counter {
   flex: none;
   margin-left: auto;
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   font-weight: 400;
   white-space: nowrap;
 }

@@ -98,10 +98,10 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
             {info && (type || info.cents != null) && <div className={styles.head}>
               {type && <Text as="p">{type}</Text>}
               {info.cents != null && <div className={styles.price}>
-                <Text tone="soft" as="p"><Text mono>{formatPrice(info.cents, info.currency)}</Text> <span className={styles.date}>cheapest printing</span></Text>
+                <Text tone="soft" as="p"><Text>{formatPrice(info.cents, info.currency)}</Text> <span className={styles.date}>cheapest printing</span></Text>
                 <Text tone="muted" size="sm" as="p">
                   {info.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · Scryfall{" "}
-                  {info.as_of ? <Text mono className={styles.date}>{info.as_of.slice(0, 10)}</Text> : "date unknown"}
+                  {info.as_of ? <Text className={styles.date}>{info.as_of.slice(0, 10)}</Text> : "date unknown"}
                 </Text>
               </div>}
             </div>}

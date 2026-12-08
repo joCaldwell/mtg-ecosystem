@@ -5,25 +5,22 @@ import { Popover } from "./Popover.tsx";
 import styles from "./Explainer.module.css";
 
 type ExplainerProps = { title: string; heading?: "h2" | "h3"; children: ReactNode } & (
-  | { label: string; summary?: string; defaultOpen?: boolean; control?: undefined }
+  | { label: string; summary?: string; control?: undefined }
   /** Opened by another control, such as a menu item: the explanation sits
    *  beside `anchor`, which takes focus back when it closes. No trigger of its own. */
-  | { control: { anchor: HTMLElement | null; open: boolean; onClose: () => void }; label?: undefined; summary?: undefined; defaultOpen?: undefined }
+  | { control: { anchor: HTMLElement | null; open: boolean; onClose: () => void }; label?: undefined; summary?: undefined }
 );
 
-/** Optional concept help, named for the question it answers.
- *  `defaultOpen` is for the style guide: it starts open without taking focus. */
-export function Explainer({ title, label, summary, heading: Heading = "h3", defaultOpen = false, control, children }: ExplainerProps) {
-  const [ownOpen, setOwnOpen] = useState(defaultOpen);
+/** Optional concept help, named for the question it answers. */
+export function Explainer({ title, label, summary, heading: Heading = "h3", control, children }: ExplainerProps) {
+  const [ownOpen, setOwnOpen] = useState(false);
   const [ownAnchor, setOwnAnchor] = useState<HTMLButtonElement | null>(null);
   const open = control ? control.open : ownOpen;
   const anchor = control ? control.anchor : ownAnchor;
   const id = useId();
   const content = useRef<HTMLElement>(null);
-  // A controlled explanation only opens when asked for.
-  const asked = useRef(!!control);
-  // Only an explicit open moves focus into the explanation.
-  useEffect(() => { if (open && asked.current) content.current?.focus(); asked.current = true; }, [open]);
+  // Opening moves focus into the explanation.
+  useEffect(() => { if (open) content.current?.focus(); }, [open]);
   const hide = () => (control ? control.onClose() : setOwnOpen(false));
   const close = (reason?: "outside" | "escape") => { hide(); if (reason !== "outside") anchor?.focus(); };
   // The panel is portalled to the end of the body (or its dialog), so native

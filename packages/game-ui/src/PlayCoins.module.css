@@ -31,11 +31,11 @@
 .reeds { stroke: color-mix(in srgb, var(--game-coin-light) 52%, var(--game-coin-dark)); }
 .letter {
   fill: var(--game-coin-dark);
-  font: 800 38px var(--game-coin-sans, var(--game-sans));
+  font: 800 38px var(--game-coin-sans, var(--game-sans)); font-variant-numeric: tabular-nums;
 }
 .spin { position: relative; }
 .reverse { display: none; }
-.labels { text-align: center; font: 700 clamp(1.05rem, 6cqi, 2rem) var(--game-coin-mono, var(--game-mono)); }
+.labels { text-align: center; font: 700 clamp(1.05rem, 6cqi, 2rem) var(--game-sans); font-variant-numeric: tabular-nums; }
 .labels[data-idle] { color: var(--game-coin-idle, var(--game-muted)); }
 .result[data-compact] .labels { font-size: 1.25rem; }
 .result[data-compact][data-single] .labels { text-align: start; }
@@ -45,7 +45,7 @@
   justify-content: center;
   align-items: center;
   gap: .35rem;
-  font: 500 .75rem var(--game-coin-mono, var(--game-mono));
+  font: 500 .75rem var(--game-sans); font-variant-numeric: tabular-nums;
 }
 .result[data-single] .details { justify-content: inherit; }
 .labels .details { margin-block-start: .35rem; }

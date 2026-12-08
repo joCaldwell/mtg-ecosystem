@@ -36,7 +36,7 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
     measureRemaining();
   }
   function countLink(section: string, count: number, label: string, tone?: "add" | "cut") {
-    const content = <><Text mono tone={count ? tone : "muted"}>{count}</Text> {label}</>;
+    const content = <><Text tone={count ? tone : "muted"}>{count}</Text> {label}</>;
     return count ? <a className={styles.sectionLink} href={`#${sectionId}-${section}`} onClick={event => jump(event, section)}>{content}</a> : content;
   }
   function measureRemaining() {
@@ -63,12 +63,12 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
   const segments: Array<[string, ReactNode]> = [];
   if (!emptyTarget || diff.cut_count) segments.push(["cuts", countLink("cuts", diff.cut_count, "to cut", "cut")]);
   if (!emptyTarget || diff.add_count) segments.push(["adds", countLink("adds", diff.add_count, "to add", "add")]);
-  if (!emptyTarget) segments.push(["unchanged", <><Text mono>{diff.unchanged}</Text> unchanged</>]);
+  if (!emptyTarget) segments.push(["unchanged", <><Text>{diff.unchanged}</Text> unchanged</>]);
   if (diff.role_changes.length)
     segments.push(["roles", countLink("roles", diff.role_changes.length, diff.role_changes.length === 1 ? "role change" : "role changes")]);
   if (diff.set_aside.length) segments.push(["aside", countLink("aside", diff.set_aside.length, "set aside")]);
   if (problems)
-    segments.push(["problems", <a className={styles.problemLink} href={`#${warningsId}`}><Text mono>{problems}</Text> {problems === 1 ? "problem line" : "problem lines"}</a>]);
+    segments.push(["problems", <a className={styles.problemLink} href={`#${warningsId}`}><Text>{problems}</Text> {problems === 1 ? "problem line" : "problem lines"}</a>]);
   const headings = [problems ? `${warningsId}-skipped` : null, diff.notes.length ? `${warningsId}-check` : null].filter(Boolean).join(" ");
 
   return (
@@ -93,14 +93,14 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
               <>
                 <Row gap={4} align="baseline" wrap>
                   <Text as="h3" id={`${warningsId}-skipped`} size="md" weight="medium" tone="warn">
-                    Not imported · <Text mono>{problems}</Text>
+                    Not imported · <Text>{problems}</Text>
                   </Text>
                   <Text tone="muted" size="sm">Skipped. Fix the line and preview again.</Text>
                 </Row>
                 <ul className={styles.problems}>
                 {diff.unresolved.map((u) => (
                   <li key={`u${u.line_no}`}>
-                    <Text mono tone="muted">
+                    <Text tone="muted">
                       line {u.line_no}
                     </Text>{" "}
                     “{u.name}” did not match a card.
@@ -131,7 +131,7 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
                 ))}
                 {diff.ambiguous.map((a) => (
                   <li key={`a${a.line_no}`}>
-                    <Text mono tone="muted">
+                    <Text tone="muted">
                       line {a.line_no}
                     </Text>{" "}
                     “{a.name}” matched more than one card. Add the one you mean through search.
@@ -144,10 +144,10 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
                 ))}
                 {diff.unparsed.map((u) => (
                   <li key={`p${u.line_no}`}>
-                    <Text mono tone="muted">
+                    <Text tone="muted">
                       line {u.line_no}
                     </Text>{" "}
-                    could not be read as a card entry: <Text mono>{u.raw}</Text>
+                    could not be read as a card entry: <code>{u.raw}</code>
                   </li>
                 ))}
                 </ul>
@@ -280,7 +280,7 @@ function Group({
   return (
     <details id={id} open={open} className={styles.group} onToggle={onToggle}>
       <summary>
-        <Text weight="medium" size="sm" tone={tone}>{title} · <Text mono>{count}</Text></Text>
+        <Text weight="medium" size="sm" tone={tone}>{title} · <Text>{count}</Text></Text>
       </summary>
       <ul className={styles.list}>{children}</ul>
     </details>

@@ -1,6 +1,6 @@
-/* The name sits right at the art's lower edge, the largest thing on the page;
-   lifecycle, visibility and colours follow it. */
-.text { display: grid; gap: var(--s-4); padding: var(--s-4) var(--s-6) var(--s-6); }
+/* Over the editor band (the art at its own size on the right, never
+   stretched): the name is the largest thing on the page, at the band's foot. */
+.text { display: grid; align-content: end; gap: var(--s-4); min-height: var(--art-editor-h); max-width: var(--art-editor-text-width); padding: var(--s-7) var(--s-6) var(--s-6); }
 .meta {
   display: flex;
   flex-wrap: wrap;
@@ -34,15 +34,9 @@
   color: var(--faint);
 }
 
-.bracket {
-  font-family: var(--font-mono);
-}
-
 .actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-4);
+  justify-self: start;
+  max-width: 100%;
 }
 
 /* Desktop uses the normal button height; a finger still gets a full target. */
@@ -57,11 +51,14 @@
     min-height: var(--tap);
   }
   .text {
+    min-height: 0;
+    max-width: none;
     padding: var(--s-4) var(--s-4) var(--s-5);
   }
   .title {
     font-size: var(--text-xl);
   }
+  .actions { display: flex; width: 100%; }
   .actions > * {
     flex: 1 1 auto;
     justify-content: center;

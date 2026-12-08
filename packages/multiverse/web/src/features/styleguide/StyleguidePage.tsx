@@ -2,58 +2,7 @@ import { BrandMark } from "../../app/BrandMark.tsx";
 import { ArtExamples } from "./ArtExamples.tsx";
 import { OnboardingPatterns } from "./OnboardingPatterns.tsx";
 import { useId, useState, type ReactNode } from "react";
-import {
-  Badge,
-  Banner,
-  Box,
-  Button,
-  ButtonLink,
-  Checkbox,
-  Chip,
-  ClickableRow,
-  ConfirmDialog,
-  Dialog,
-  DiffView,
-  Dot,
-  EmptyState,
-  ErrorNote,
-  Explainer,
-  Eyebrow,
-  Field,
-  Icon,
-  IconButton,
-  Kbd,
-  KeyValue,
-  Loading,
-  Menu,
-  Meter,
-  MultiSelect,
-  Page,
-  PageHeader,
-  Pill,
-  Popover,
-  ResizeHandle,
-  Row,
-  Section,
-  Segmented,
-  Select,
-  Spacer,
-  SplitPane,
-  Stack,
-  Table,
-  Stepper,
-  Tabs,
-  Text,
-  TextArea,
-  TextField,
-  Toolbar,
-  ToolbarSeparator,
-  useHotkeys,
-  useLocalStorage,
-  useToast,
-  type Gap,
-  type IconName,
-} from "../../ui/index.ts";
+import { Badge, Banner, Box, Button, ButtonLink, Byline, Checkbox, Chip, ClickableRow, ConfirmDialog, Dialog, DiffView, Dot, EmptyState, ErrorNote, Explainer, Eyebrow, Field, type Gap, Icon, IconButton, type IconName, Kbd, KeyValue, Loading, Menu, Meter, MultiSelect, Page, PageHeader, Pill, Popover, ResizeHandle, Row, Section, Segmented, Select, Spacer, SplitPane, Stack, Stepper, Table, Tabs, Text, TextArea, TextField, Toolbar, ToolbarSeparator, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { MtgExamples } from "./MtgExamples.tsx";
 import { ContextMenuExample } from "./ContextMenuExample.tsx";
 import styles from "./StyleguidePage.module.css";
@@ -156,7 +105,7 @@ function Demo({ children, note }: { children: ReactNode; note?: ReactNode }) {
 
 function Label({ children }: { children: ReactNode }) {
   return (
-    <Text size="xs" tone="faint" mono>
+    <Text size="xs" tone="faint">
       {children}
     </Text>
   );
@@ -219,8 +168,12 @@ function TypeScale() {
             </div>
           ))}
           <div className={styles.typeRow}>
+            <Label>Tabular figures</Label>
+            <Text>1,204  100/100  12:04  $0.53</Text>
+          </div>
+          <div className={styles.typeRow}>
             <Label>--font-mono</Label>
-            <Text mono>1,204  100/100  12:04</Text>
+            <code>Export text and code</code>
           </div>
           <div className={styles.typeRow}>
             <Label>Text weights</Label>
@@ -652,8 +605,10 @@ function Feedback() {
       <Section title="ErrorNote, EmptyState, Loading">
         <Demo>
           <ErrorNote>Could not save: the deck was changed in another window.</ErrorNote>
-          <EmptyState title="No memories yet">Ask an agent to remember something, or add one here.</EmptyState>
-          <Loading />
+          <ErrorNote action={<Button size="sm">Try again</Button>}>Could not reach the server. Check the connection.</ErrorNote>
+          <EmptyState icon="memories" title="No memories yet" />
+          <EmptyState icon="decks" title="No decks yet" action={<Button variant="primary">Start a deck</Button>} />
+          <Loading example />
         </Demo>
       </Section>
       <Section title="DiffView">
@@ -789,12 +744,12 @@ function HooksDemo({ note, setNote }: { note: string; setNote: (v: string) => vo
   return (
     <Demo note="Hotkeys are ignored while typing in a field, except Escape.">
       <Row gap={5}>
-        <Label>last key</Label><Text mono className={styles.hotkeyLog}>{last}</Text>
+        <Label>last key</Label><Text className={styles.hotkeyLog}>{last}</Text>
       </Row>
       <Row gap={5}>
         <Label>stored count</Label>
         <Button size="sm" onClick={() => setCount(count + 1)}>Add one</Button>
-        <Text mono>{count}</Text>
+        <Text>{count}</Text>
         <Button size="sm" variant="ghost" onClick={() => setCount(0)}>Reset</Button>
       </Row>
       <TextField className={styles.narrow} placeholder="Typing here does not trigger j" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -809,7 +764,7 @@ function ResizeDemo() {
   return (
     <Demo note="Drag the right edge, or focus it and use the arrow keys, Home and End. Double-click resets. The caller owns the width and its limits.">
       <div className={styles.resizable} style={{ width }}>
-        <Text mono tone="muted">{width}px, between {RESIZE_DEMO.min} and {RESIZE_DEMO.max}</Text>
+        <Text tone="muted">{width}px, between {RESIZE_DEMO.min} and {RESIZE_DEMO.max}</Text>
         <ResizeHandle
           label="Resize the example"
           edge="right"
@@ -848,7 +803,7 @@ function Layout() {
             <tbody>
               {[["You", "Cut Mind Stone", "2 min ago"], ["Claude Code", "Added Arcane Signet", "12 min ago"], ["You", "Set the brief", "yesterday"]].map(([who, change, when]) => (
                 <ClickableRow key={change} onClick={() => setPicked(change ?? "")}>
-                  <td>{who === "You" ? who : <Text tone="agent">{who}</Text>}</td>
+                  <td><Byline agent={who !== "You"}>{who}</Byline></td>
                   <td>{change}</td>
                   <td><Text tone="faint">{when}</Text></td>
                 </ClickableRow>
@@ -860,7 +815,7 @@ function Layout() {
       </Section>
       <Section title="KeyValue">
         <Demo>
-          <KeyValue items={[["Format", "Commander"], ["Cards", <Text key="c" mono>99 / 100</Text>], ["Lifecycle", <Chip key="s">Theorycrafted</Chip>]]} />
+          <KeyValue items={[["Format", "Commander"], ["Cards", <Text key="c">99 / 100</Text>], ["Lifecycle", <Chip key="s">Theorycrafted</Chip>]]} />
         </Demo>
       </Section>
       <Section title="ResizeHandle">
@@ -890,7 +845,6 @@ export function StyleguidePage() {
       header={<PageHeader title="Design" />}
     >
       <div className={styles.groups}>
-        <OnboardingPatterns />
         <ArtExamples />
         <Colours />
         <TypeScale />
@@ -901,6 +855,7 @@ export function StyleguidePage() {
         <Feedback />
         <Overlays />
         <Layout />
+        <OnboardingPatterns />
         <Section title="Card components">
           <MtgExamples />
         </Section>
