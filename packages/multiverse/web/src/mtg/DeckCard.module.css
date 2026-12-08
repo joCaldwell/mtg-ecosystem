@@ -48,6 +48,7 @@
   background: var(--glass-hover);
   color: var(--text);
 }
+.actions button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 @media (hover: hover) and (pointer: fine) {
   .actions { opacity: 0; pointer-events: none; }
   .card:is(:hover, :focus-within) .actions,

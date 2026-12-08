@@ -69,6 +69,11 @@
   box-shadow: var(--glass-edge);
 }
 
+/* Inset, so the ring lands on the glass rather than on bright art. */
+.glass:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
 /* Meaning never outlines a button. A tone colours the leading icon of a
    secondary or ghost button (the label, when there is no icon), and fills a
    primary. */
@@ -94,6 +99,7 @@
 .button[aria-pressed="true"]:hover:not(:disabled) {
   background: var(--action-hover);
   box-shadow: none;
+  color: var(--action-ink);
 }
 
 .primary[data-tone],
@@ -139,5 +145,14 @@
 @media (max-width: 1099px) {
   .button {
     min-height: var(--tap);
+  }
+}
+
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
   }
 }

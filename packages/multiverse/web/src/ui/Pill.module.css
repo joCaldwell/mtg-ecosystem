@@ -22,3 +22,11 @@
   color: var(--on-ink);
 }
 
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .pillOn {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+}

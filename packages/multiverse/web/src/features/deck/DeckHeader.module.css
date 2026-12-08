@@ -35,7 +35,7 @@ button.name:hover { color: var(--text-soft); text-decoration: underline dotted v
   .top, .sub, .metadata { max-width: 100%; }
   .sub, .metadata, .stats { margin-top: 0; }
   .actions { flex-wrap: nowrap; }
-  .stats > button, .actions > a, .actions > button, .stats [aria-haspopup="menu"], .lifecycle [aria-haspopup="menu"] { display: inline-flex; align-items: center; min-height: var(--tap); }
+  .stats > button, .actions > a, .actions > button, .stats [aria-haspopup="menu"], .lifecycle [aria-haspopup="menu"] { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); }
   button.name, .powerLink { min-height: var(--tap); }
 }
 

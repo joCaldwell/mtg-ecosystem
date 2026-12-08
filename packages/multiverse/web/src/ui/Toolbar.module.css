@@ -19,6 +19,7 @@
 
 /* Items are one step shorter than the bar, like the mock's 28 in 34. */
 .toolbar > :is(button, a) {
+  min-width: var(--h-button-sm);
   min-height: var(--h-button-sm);
 }
 

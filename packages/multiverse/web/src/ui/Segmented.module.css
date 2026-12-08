@@ -46,3 +46,12 @@
   opacity: 0.6;
   cursor: progress;
 }
+
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .on {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+}

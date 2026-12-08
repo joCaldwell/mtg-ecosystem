@@ -33,6 +33,12 @@
   color: var(--on-ink);
 }
 
+/* Its border is already ivory, so focus keeps the outline. */
+.trigger.active:focus-visible {
+  outline: var(--focus-width) solid var(--sel);
+  outline-offset: var(--focus-width);
+}
+
 .selected {
   display: flex;
   flex-wrap: wrap;
@@ -68,4 +74,13 @@
 
 .popover {
   width: min(var(--panel-w), calc(100vw - var(--s-8)));
+}
+
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .trigger.active {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
 }

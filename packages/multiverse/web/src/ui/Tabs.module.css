@@ -45,3 +45,12 @@
 @media (pointer: coarse) and (max-width: 1099px) {
   .tab { min-height: var(--tap); }
 }
+
+/* Forced colours replace fills with Canvas; keep "on" visible. */
+@media (forced-colors: active) {
+  .on {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+}
