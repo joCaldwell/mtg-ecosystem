@@ -10,6 +10,8 @@ import { creditedArt } from "../../domain/art.ts";
 import { DeckDifferences } from "../deck/index.ts";
 import { Button, Checkbox, Dialog, ErrorLine, Field, Loading, Select, Stack, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
 
+// Report and block ride in this chunk: one fetch for a reader's deck actions.
+export { SafetyMenu } from "../safety/SafetyMenu.tsx";
 
 export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
   const phone = useIsPhone();

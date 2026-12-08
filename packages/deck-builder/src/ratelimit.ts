@@ -24,7 +24,7 @@ export class RateLimitError extends AppError {
   readonly kind: keyof typeof LIMITS;
 
   constructor(retryAfter: number, kind: keyof typeof LIMITS) {
-    super(`Slow down; retry in ${retryAfter} seconds`, 429);
+    super(`Too many requests at once. Try again in ${retryAfter} seconds.`, 429);
     this.retryAfter = retryAfter;
     this.kind = kind;
   }

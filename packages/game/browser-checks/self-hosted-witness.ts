@@ -121,7 +121,7 @@ Object.assign(process.env, {
 });
 for (const name of ["DECKBUILDER_CLAIM_CODE", "DECKBUILDER_TRUST_PROXY"]) delete process.env[name];
 const { openDb } = await import("../../deck-builder/src/db.ts");
-const { createHostedAuth, provisionIdentity } = await import("../../deck-builder/src/auth.ts");
+const { beginSignup, createHostedAuth, provisionIdentity } = await import("../../deck-builder/src/auth.ts");
 const { createHost } = await import("../../deck-builder/src/host.ts");
 const { ingestCards } = await import("../../deck-builder/src/ingest.ts");
 const { createDeck } = await import("../../deck-builder/src/deck/service.ts");
@@ -131,7 +131,7 @@ const sdk = await import("@multiverse/game-server-sdk");
 const db = openDb(process.env.DECKBUILDER_DB!);
 const auth = await createHostedAuth(db).ready;
 const id = randomUUID();
-const owner = provisionIdentity(db, { id, name: `Witness ${id}` }, "");
+const owner = provisionIdentity(db, { id, name: `Witness ${id}` }, beginSignup(db, "", true));
 db.prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES(?,?,?,1,?,?)").run(id, "Disposable witness", `${id}@example.invalid`, Date.now(), Date.now());
 const session = await auth.internalAdapter.createSession(id);
 if (!session) throw new Error("session");
