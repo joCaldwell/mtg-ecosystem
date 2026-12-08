@@ -1,4 +1,5 @@
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
+import { emptyTableDraft, tableDraftError } from './table-choice.ts';
 
 type PermittedView = Observation['view'];
 type StackEntry = PermittedView['stack'][number];
@@ -8,9 +9,9 @@ export type TurnStep = PermittedView['turn']['step'];
  * an offered priority decision with the offered pass, judged against that
  * decision's view. They are the viewer's own preference, kept in this
  * browser only: never journaled or sent to the host, which sees an ordinary
- * pass. Nothing here answers any other decision; combat declarations,
- * trigger ordering, targets and the cleanup discard always wait for the
- * player. `autoPass` is the one evaluation order. */
+ * pass. Besides passes, only `declareNothing` answers: an empty combat
+ * declaration. Trigger ordering, targets and the cleanup discard always wait
+ * for the player. `autoPass` is the one evaluation order. */
 
 /** Steps a stop can be set for. The untap step has no priority (CR 502.4);
  * cleanup gives priority only when something happened there (CR 514.3a),
@@ -45,7 +46,8 @@ export interface PriorityStops {
 
 export type StopPreset = 'minimal' | 'standard' | 'full';
 export const STOP_PRESETS: Readonly<Record<StopPreset, PriorityStops>> = {
-  minimal: { own: ['precombat_main', 'postcombat_main'], others: [], stack: 'others', attacked: true, idle: false },
+  // Declare blockers (If I attacked) keeps a combat stop, so Minimal still asks for attackers.
+  minimal: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: [], stack: 'others', attacked: true, idle: false },
   standard: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: ['declare_attackers', 'declare_blockers', 'end'], stack: 'others', attacked: true, idle: false },
   full: { own: STOP_STEPS, others: STOP_STEPS, stack: 'always', attacked: false, idle: false },
 };
@@ -344,6 +346,26 @@ export function autoPassStep(token: string, sent: ReadonlySet<string>, command: 
   if (sent.has(token)) return command.settled !== null && command.settled !== 'consumed' ? 'player' : 'wait';
   return command.ready ? 'send' : 'wait';
 }
+
+/** Why the client declares no attackers or blockers for the viewer, or
+ * null when the declaration is theirs. Only when declaring none is legal (a
+ * creature that must attack, CR 508.1d, keeps it the player's):
+ * - `none`: no creature can attack or block, so there is nothing to choose;
+ * - `stops`: attackers on the viewer's turn with no combat stop kept for it;
+ * - `yield`: attackers while an End of turn or My next turn yield holds.
+ * Full control (Ctrl, or this turn) always shows a declaration with a choice.
+ * Blocks are never skipped while a creature could block. */
+export type DeclareWhy = 'none' | 'stops' | 'yield';
+export function declareNothing(request: Decision, stops: Pick<PriorityStops, 'own'>, yields: readonly PriorityYield[], full: boolean): DeclareWhy | null {
+  const reason = request.reason.reason;
+  if ((reason !== 'attackers' && reason !== 'blockers') || request.shape.shape !== 'pick') return null;
+  if (tableDraftError(request, emptyTableDraft(request)) !== null) return null;
+  if (request.shape.slots.every((slot) => slot.allowed.length === 0)) return 'none';
+  if (reason === 'blockers' || full) return null;
+  if (yields.some((y) => y.kind === 'turn' || y.kind === 'next')) return 'yield';
+  return stops.own.some((step) => (COMBAT_STEPS as readonly StopStep[]).includes(step)) ? null : 'stops';
+}
+export const DECLARE_LABELS: Readonly<Record<DeclareWhy, string>> = { none: 'Nothing can attack', stops: 'No combat stops', yield: 'Passing this turn' };
 
 /** Adds a yield, replacing one of the same kind and object. The caller
  * passes the decision it was chosen at. */

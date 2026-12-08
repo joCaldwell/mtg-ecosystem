@@ -193,6 +193,9 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, stops, onS
         return { kind: 'switch', id: s, label: stepName(s), checked: on, onToggle: () => onStopsChange(toggleStop(stops, side, s)),
           sub: condition === 'me' || condition === 'attacked' ? CONDITION_LABELS[condition] : undefined };
       }),
+      // Attackers are asked for only while the viewer keeps a combat stop on their turn.
+      ...(side === 'own' && !COMBAT_STEPS.some((s) => stops.own.includes(s))
+        ? [{ kind: 'text', id: 'no-attacks', label: 'No attacks', sub: 'Turn on a stop to declare attackers' } as const] : []),
       { kind: 'separator', id: 'rule' },
       { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
     ]} />

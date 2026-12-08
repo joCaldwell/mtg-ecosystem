@@ -513,10 +513,6 @@
   --playtest-go-ink: #0b0b0b;
   /* A save that failed. */
   --playtest-fail: #ffc2c2;
-  /* A mulligan sets aside a card back like the library's. */
-  --playtest-back: #2a2016;
-  --playtest-back-stripe: #241b12;
-  --playtest-back-edge: #120d08;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

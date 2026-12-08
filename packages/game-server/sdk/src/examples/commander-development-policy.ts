@@ -1,6 +1,7 @@
 /** Finite all-White Commander development policy. Only permitted DTOs enter it. */
 import type { Candidate, Observation, Answer, PublicManifest } from '../client.ts';
 import type { ManaCost, VisibleObject } from '../../generated/stream.js';
+import { minimumPick } from './foundations-consumer.ts';
 
 function fail(): never { throw new Error('commander_policy_unsupported'); }
 function quantity(value: string): bigint {
@@ -96,10 +97,6 @@ export function commanderDevelopmentPolicy(
         return players[0]?[players[0].i]:[];
       })};
     }
-    // CR 103.6: an opening-hand action is optional; this policy declines it.
-    case 'opening_hand_action':
-    case 'discard':
-    case 'blockers': return shape.shape==='pick' ? {answer:'pick',picks:shape.slots.map(s=>s.allowed.slice(0,s.min))} : fail();
-    default: return fail();
+    default: return minimumPick(shape) ?? fail();
   }
 }

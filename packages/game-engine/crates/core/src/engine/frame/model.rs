@@ -192,6 +192,10 @@ pub enum Frame {
         player: PlayerId,
         remaining: Quantity,
     },
+    /// CR 502.3: the active player is choosing what untaps under a limit.
+    UntapStep {
+        choice: UntapChoice,
+    },
     Priority,
     Transition,
     EnterStep,

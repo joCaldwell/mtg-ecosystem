@@ -304,6 +304,11 @@ pub enum Reason<S: Space> {
     LegendRule {
         previous: Vec<S::Object>,
     },
+    /// CR 502.3, 101.2: pick one more permanent to untap under the untap
+    /// limits; `previous` are those already picked.
+    UntapStep {
+        previous: Vec<S::Object>,
+    },
     AdditionalCosts,
     ChooseModes,
     ManaCostChoices,
@@ -409,6 +414,7 @@ impl<S: Space> Reason<S> {
             Self::OrderCosts => 45,
             Self::CounterRemovalCost { .. } => 46,
             Self::OpeningHandAction => 47,
+            Self::UntapStep { .. } => 48,
         }
     }
 }
