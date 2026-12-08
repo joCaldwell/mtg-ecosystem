@@ -1,0 +1,5 @@
+.doc { max-width: var(--measure); line-height: var(--leading-prose); }
+.editor { max-width: var(--measure); min-height: calc(var(--s-8) * 6); font-size: var(--text-md); line-height: var(--leading-prose); }
+/* The row aligns text baselines; the bar centres. */
+.meter { flex: 1; align-self: center; }
+.count { flex: none; }

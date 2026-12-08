@@ -1714,7 +1714,7 @@ pub fn granted_activated_supported(
         && a.cost.removed_counters().is_none()
         && !a
             .cost
-            .has_source_object_cost(crate::ChosenCostAction::ExileFromGraveyard)
+            .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD)
 }
 
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield

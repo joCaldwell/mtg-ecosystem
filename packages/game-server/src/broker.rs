@@ -1,7 +1,7 @@
 //! Bounded match-local serialization. A queued cancellation removes the exact
 //! unsent submission before sending a durable tombstone to the one worker.
 use crate::{
-    ipc::{WorkerCommand, WorkerReply},
+    ipc::{Heads, WorkerCommand, WorkerReply},
     process::{SpawnConfig, WorkerProcess},
     protocol::{ExecutionStatus, SeatResume},
     worker::ClockControl,
@@ -11,9 +11,11 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::{Notify, Semaphore, oneshot};
+use tokio::sync::{Notify, Semaphore, oneshot, watch};
 
-pub(crate) const READER_LIMIT: usize = 4;
+// Two per seat: one commit wakes every seat's resume long-poll at once, and a
+// status or page-load read may overlap it.
+pub(crate) const READER_LIMIT: usize = 8;
 const ADVICE_LIMIT: usize = 2;
 type Reader = Arc<crate::resume_reader::ResumeReader>;
 
@@ -78,6 +80,9 @@ pub struct Broker {
     reader: Arc<Mutex<Option<Reader>>>,
     reader_admission: Arc<Semaphore>,
     advice_admission: Arc<Semaphore>,
+    /// Committed per-seat stream heads from the worker's replies; None once the
+    /// broker is finished. Long-polls wait here instead of re-querying.
+    heads: Arc<watch::Sender<Option<Heads>>>,
 }
 impl Broker {
     pub fn start(process: WorkerProcess) -> (Self, tokio::task::JoinHandle<()>) {
@@ -99,6 +104,7 @@ impl Broker {
             reader: Arc::new(Mutex::new(Some(process.resume_reader()))),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
+            heads: Arc::new(watch::Sender::new(Some(process.ready().heads))),
         };
         let actor = broker.clone();
         let task = tokio::spawn(async move { actor.run(process, config).await });
@@ -126,6 +132,32 @@ impl Broker {
         self.enqueue(command)?
             .await
             .unwrap_or(Err(BrokerError::Unavailable))
+    }
+    /// Wait until `seat`'s committed stream passes `after`, or `deadline`.
+    /// Returns false at the deadline; a finished broker wakes every waiter.
+    pub(crate) async fn wait_beyond(
+        &self,
+        seat: u8,
+        after: u64,
+        deadline: tokio::time::Instant,
+    ) -> Result<bool, BrokerError> {
+        let mut heads = self.heads.subscribe();
+        let passed =
+            |value: &Option<Heads>| value.is_none_or(|heads| heads[usize::from(seat)] > after);
+        match tokio::time::timeout_at(deadline, heads.wait_for(passed)).await {
+            Ok(Ok(value)) if value.is_some() => Ok(true),
+            Ok(_) => Err(BrokerError::Unavailable),
+            Err(_) => Ok(false),
+        }
+    }
+    fn publish_heads(&self, reply: &WorkerReply) {
+        if let Some(next) = reply.heads() {
+            self.heads.send_if_modified(|current| {
+                let changed = *current != Some(next);
+                *current = Some(next);
+                changed
+            });
+        }
     }
     pub(crate) async fn resume(&self, seat: u8) -> Result<SeatResume, BrokerError> {
         self.read_committed(&self.reader_admission, move |reader| reader.read(seat))
@@ -195,6 +227,7 @@ impl Broker {
             return None;
         }
         *self.reader.lock().ok()? = Some(process.resume_reader());
+        self.heads.send_replace(Some(process.ready().heads));
         Some(())
     }
     /// None means the submission has already left this queue (or never existed).
@@ -238,6 +271,7 @@ impl Broker {
         self.notify.notify_one();
     }
     fn finish(&self) {
+        self.heads.send_replace(None);
         if let Ok(mut queue) = self.queue.lock() {
             queue.dead = true;
             self.revoke_reader();
@@ -313,10 +347,11 @@ impl Broker {
                 let result = await_worker_reply(process.call(item.command, CALL_TIMEOUT))
                     .await
                     .map_err(|_| BrokerError::Unavailable);
-                if let Ok(reply) = &result
-                    && let Some(next) = reply.status()
-                {
-                    status = next.clone();
+                if let Ok(reply) = &result {
+                    if let Some(next) = reply.status() {
+                        status = next.clone();
+                    }
+                    self.publish_heads(reply);
                 }
                 served = served.saturating_add(1);
                 let failed = self.expose_reply(result, item.replies);
@@ -369,6 +404,7 @@ impl Broker {
                     if let Some(next) = reply.status() {
                         status = next.clone();
                     }
+                    self.publish_heads(&reply);
                 }
                 _ => match self.recover(process, &config, &mut recoveries).await {
                     Some(recovered) => {
@@ -413,6 +449,7 @@ mod tests {
             reader: Arc::new(Mutex::new(None)),
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
+            heads: Arc::new(watch::Sender::new(Some([0; 4]))),
         }
     }
     #[tokio::test]
@@ -472,12 +509,42 @@ mod tests {
                 reason: crate::protocol::RejectionReason::Cancelled,
             },
             status: ExecutionStatus::Waiting,
+            heads: [0; 4],
         };
         for sender in item.replies {
             sender.send(Ok(result.clone())).unwrap();
         }
         assert_eq!(original.await.unwrap().unwrap(), result);
         assert_eq!(cancel.await.unwrap().unwrap(), Some(result));
+    }
+    #[tokio::test]
+    async fn long_polls_wake_on_their_seats_commit_not_a_timer() {
+        let broker = idle();
+        let commit = |heads| {
+            broker.publish_heads(&WorkerReply::Advanced {
+                status: ExecutionStatus::Waiting,
+                heads,
+            })
+        };
+        let soon = || tokio::time::Instant::now() + Duration::from_millis(50);
+        let far = tokio::time::Instant::now() + Duration::from_secs(60);
+        let waiter = tokio::spawn({
+            let broker = broker.clone();
+            async move { broker.wait_beyond(1, 4, far).await }
+        });
+        // Another seat's commit, or this seat reaching (not passing) `after`.
+        commit([9, 4, 0, 0]);
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        commit([9, 5, 0, 0]);
+        assert_eq!(waiter.await.unwrap(), Ok(true));
+        assert_eq!(broker.wait_beyond(1, 4, soon()).await, Ok(true));
+        assert_eq!(broker.wait_beyond(1, 5, soon()).await, Ok(false));
+        broker.finish();
+        assert_eq!(
+            broker.wait_beyond(1, 5, far).await,
+            Err(BrokerError::Unavailable)
+        );
     }
     #[tokio::test]
     async fn reader_admission_and_revocation_fail_closed_without_rules_queue_fallback() {

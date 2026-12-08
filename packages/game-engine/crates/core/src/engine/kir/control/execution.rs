@@ -535,7 +535,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     let batch = txn.settle_resolution_cost(
                         &frame,
                         block,
-                        activation_payment::object_cost_event(payer, *object, cost.action),
+                        activation_payment::object_cost_event(txn, payer, *object, cost.action)?,
                     )?;
                     return paid(txn, task, &node, Some(&batch));
                 }

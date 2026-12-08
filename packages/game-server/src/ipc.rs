@@ -71,8 +71,13 @@ pub struct WorkerReady {
     pub pid: u32,
     pub limits: KernelLimits,
     pub status: ExecutionStatus,
+    /// Each seat's committed stream head, as in every committing reply.
+    pub heads: Heads,
     pub(crate) read: crate::store::ReadDescriptor,
 }
+/// Each seat's last committed own-stream cursor. Every reply to a command that
+/// can commit carries it; the broker wakes long-polls from it (no re-query).
+pub type Heads = [u64; 4];
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerReply {
@@ -82,12 +87,15 @@ pub enum WorkerReply {
     Submission {
         result: SubmissionResult,
         status: ExecutionStatus,
+        heads: Heads,
     },
     Advanced {
         status: ExecutionStatus,
+        heads: Heads,
     },
     Clocked {
         status: ExecutionStatus,
+        heads: Heads,
     },
     Page {
         page: Box<StreamPage>,
@@ -105,8 +113,17 @@ impl WorkerReply {
         match self {
             Self::Ready { ready } => Some(&ready.status),
             Self::Submission { status, .. }
-            | Self::Advanced { status }
-            | Self::Clocked { status } => Some(status),
+            | Self::Advanced { status, .. }
+            | Self::Clocked { status, .. } => Some(status),
+            _ => None,
+        }
+    }
+    pub fn heads(&self) -> Option<Heads> {
+        match self {
+            Self::Ready { ready } => Some(ready.heads),
+            Self::Submission { heads, .. }
+            | Self::Advanced { heads, .. }
+            | Self::Clocked { heads, .. } => Some(*heads),
             _ => None,
         }
     }
@@ -298,6 +315,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 Ok(result) => WorkerReply::Submission {
                     result,
                     status: worker.host_state().phase.execution_status(),
+                    heads: worker.host_state().viewer_cursors,
                 },
                 Err(reason) => failure(&reason),
             }
@@ -307,12 +325,16 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 Ok(result) => WorkerReply::Submission {
                     result,
                     status: worker.host_state().phase.execution_status(),
+                    heads: worker.host_state().viewer_cursors,
                 },
                 Err(reason) => failure(&reason),
             }
         }
         WorkerCommand::Advance => match worker.advance(Instant::now()) {
-            Ok(status) => WorkerReply::Advanced { status },
+            Ok(status) => WorkerReply::Advanced {
+                status,
+                heads: worker.host_state().viewer_cursors,
+            },
             Err(reason) => failure(&reason),
         },
         WorkerCommand::Page { seat, after, limit } => {
@@ -342,7 +364,10 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
             }
         }
         WorkerCommand::Clock { control } => match worker.clock(control, Instant::now()) {
-            Ok(status) => WorkerReply::Clocked { status },
+            Ok(status) => WorkerReply::Clocked {
+                status,
+                heads: worker.host_state().viewer_cursors,
+            },
             Err(reason)
                 if [
                     "worker is not paused",
@@ -408,6 +433,7 @@ pub fn run_child(
                     pid: std::process::id(),
                     limits,
                     status: worker.host_state().phase.execution_status(),
+                    heads: worker.host_state().viewer_cursors,
                     read: worker.read_descriptor()?,
                 },
             },

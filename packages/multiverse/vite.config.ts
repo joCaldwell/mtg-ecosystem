@@ -1,20 +1,29 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // DECKBUILDER_PORT moves the API server (scripts/dev.mjs passes it on), so the
 // proxy follows it rather than assuming 8787.
 const apiPort = Number(process.env.DECKBUILDER_PORT ?? 8787);
+const here = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: "web",
   // Moving product source must not move or silently replace operator dotenv
   // configuration. Preserve the original Vite environment-file location.
-  envDir: resolve(dirname(fileURLToPath(import.meta.url)), "../deck-builder/web"),
+  envDir: resolve(here, "../deck-builder/web"),
   // Shared source packages use the host React runtime, never their local harness installs.
   resolve: { dedupe: ["react", "react-dom"] },
   plugins: [react(), {
+    name: "protocol-meta",
+    transformIndexHtml() {
+      const id = readFileSync(resolve(here, "../game/generated/sdk-identity.ts"), "utf8");
+      const hash = /protocolSchemaHash = '([0-9a-f]{64})'/.exec(id)?.[1];
+      return hash ? [{ tag: "meta", attrs: { name: "multiverse-protocol", content: hash }, injectTo: "head" }] : [];
+    },
+  }, {
     name: "no-game-server-runtime",
     generateBundle() {
       for (const id of this.getModuleIds()) {

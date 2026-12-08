@@ -7,6 +7,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { api } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
 import { creditedArt } from "../../domain/art.ts";
+import { canLeadDeck } from "../../domain/commander.ts";
 import { annotateResults, type AnnotatedResult } from "../../domain/search.ts";
 import { ColorIdentity } from "../../mtg/index.ts";
 import { Button, Checkbox, ErrorNote, Icon, Kbd, placeNear, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
@@ -83,6 +84,11 @@ export function AddBar() {
     };
   }, [open]);
 
+  // A deck that so far holds only its commander opens ready to fill the rest.
+  const onlyCommanders = hasCommander && state.cards.every((c) => c.role === "commander");
+  const [startEmpty] = useState(onlyCommanders);
+  useEffect(() => { if (startEmpty) input.current?.focus({ preventScroll: true }); }, [startEmpty]);
+
   useHotkeys({
     "/": (e) => {
       e.preventDefault();
@@ -98,6 +104,8 @@ export function AddBar() {
   const highlighted = Math.min(index, Math.max(rows.length - 1, 0));
   // The highlighted card is already here: Enter views it instead of adding.
   const viewing = !!rows[highlighted] && (rows[highlighted].inDeck || rows[highlighted].onMaybe);
+  // With no commander yet, a card that can legally lead the deck is added as its commander.
+  const leads = !viewing && !hasCommander && !!rows[highlighted] && canLeadDeck(rows[highlighted].card);
   // No match inside the commander's colours: the empty state offers the
   // wider search as a button, in place of the footer's checkbox.
   const offerEveryColour = limited && !loading && !error && results !== null && rows.length === 0;
@@ -214,7 +222,7 @@ export function AddBar() {
       setIndex((highlighted + step + rows.length) % rows.length);
     } else if (e.key === "Enter" && shown) {
       e.preventDefault();
-      void add(rows[highlighted], e.shiftKey ? { maybe: true } : {});
+      void add(rows[highlighted], e.shiftKey ? { maybe: true } : leads ? { role: "commander" } : {});
     }
   }
 
@@ -313,11 +321,9 @@ export function AddBar() {
                 <Button size="sm" onClick={() => void add(rows[highlighted])}>View card</Button>
               ) : (
                 <>
-                  <Button size="sm" aria-disabled={pending} onClick={() => void add(rows[highlighted])}>Add</Button>
+                  {leads && <Button size="sm" variant="primary" aria-disabled={pending} kbd="↵" onClick={() => void add(rows[highlighted], { role: "commander" })}>Add as commander</Button>}
+                  <Button size="sm" aria-disabled={pending} onClick={() => void add(rows[highlighted])}>{leads ? "Add to the deck" : "Add"}</Button>
                   <Button size="sm" aria-disabled={pending} kbd="⇧↵" onClick={() => void add(rows[highlighted], { maybe: true })}>Add to maybe</Button>
-                  {!hasCommander && !!rows[highlighted].card.is_commander && (
-                    <Button size="sm" aria-disabled={pending} onClick={() => void add(rows[highlighted], { role: "commander" })}>Add as commander</Button>
-                  )}
                 </>
               )}
             </div>
@@ -328,7 +334,7 @@ export function AddBar() {
                 <span><Kbd>↵</Kbd> view</span>
               ) : (
                 <>
-                  <span><Kbd>↵</Kbd> add</span>
+                  <span><Kbd>↵</Kbd> {leads ? "add as commander" : "add"}</span>
                   <span><Kbd>⇧↵</Kbd> maybe list</span>
                 </>
               ))}

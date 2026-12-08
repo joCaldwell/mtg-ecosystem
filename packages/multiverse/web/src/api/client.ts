@@ -11,6 +11,7 @@ import type {
   PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping,
   DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer,
   PublicProfile, Sharing,
+  PublicDeckTile, PublicDeckQuery, PublicDeckSort,
   ActivityEntry, activityPage,
   CardRow,
   EngineView,
@@ -55,6 +56,9 @@ export type {
   PublicDeckState,
   PublicDecision,
   PublicProfile,
+  PublicDeckTile,
+  PublicDeckQuery,
+  PublicDeckSort,
   Sharing,
   ExportResult,
   Finding,
@@ -97,6 +101,8 @@ export interface Session {
   providers: string[];
   legal: {operator_name:string;contact_email:string}|null;
   invites_required: boolean;
+  /** The owner claim (contract §17.1) is still open to a signed-out visitor. */
+  claim_open: boolean;
   user: ReturnType<typeof accountInfo> | null;
   ui_request_budget?: { count: number; window_ms: number };
 }
@@ -157,7 +163,7 @@ export const api = {
   session: () => request<Session>("GET","/api/session"),
   signup: (code:string) => request("POST","/api/signup",{code}),
   /** `next` must already be a same-origin path (routes.ts safeNext). */
-  signIn: (provider:string, oauth_query:string, next = "/") => request<{url:string}>("POST","/api/auth/sign-in/social",{provider,callbackURL:location.origin + next,errorCallbackURL:location.origin + (next === "/" ? "/signin" : `/signin?${new URLSearchParams({ next })}`),...(oauth_query && new URLSearchParams(oauth_query).has("sig") ? {oauth_query} : {})}),
+  signIn: (provider:string, oauth_query:string, next = "/") => request<{url:string}>("POST","/api/auth/sign-in/social",{provider,callbackURL:location.origin + next,errorCallbackURL:location.origin + next,...(oauth_query && new URLSearchParams(oauth_query).has("sig") ? {oauth_query} : {})}),
   signOut: () => request("POST","/api/auth/sign-out",{}),
   chooseHandle: (handle:string) => request("PATCH","/api/account/handle",{handle}),
   exportAccount: () => request<unknown>("GET","/api/account/export"),
@@ -179,8 +185,9 @@ export const api = {
 
   // ---------- decks ----------
   listDecks: () => request<DeckSummary[]>("GET", "/api/decks"),
-  createDeck: (name: string, category: DeckCategory = "theorycrafted") =>
-    request<StateResponse>("POST", "/api/decks", { name, category }),
+  /** With `commander`, the deck starts with that card as its commander. */
+  createDeck: (name: string, category: DeckCategory = "theorycrafted", commander?: string) =>
+    request<StateResponse>("POST", "/api/decks", { name, category, ...(commander ? { commander } : {}) }),
   getDeck: (id: number) => request<StateResponse>("GET", `/api/decks/${id}`),
   renameDeck: (id: number, name: string) => request<StateResponse>("PATCH", `/api/decks/${id}`, { name }),
   setDeckCategory: (id: number, category: DeckCategory) =>

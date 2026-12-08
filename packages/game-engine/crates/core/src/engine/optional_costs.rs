@@ -195,7 +195,7 @@ pub(super) fn payable_in_full(
             }
             CostTerm::Object {
                 cost: ObjectCost::Chosen(chosen),
-            } if hand || chosen.action != ChosenCostAction::Discard => {
+            } if hand || !chosen.action.takes_hand_cards() => {
                 let eligible = txn
                     .eligible_cost_objects(player, spell, chosen, false)?
                     .into_iter()

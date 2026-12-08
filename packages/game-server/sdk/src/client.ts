@@ -120,9 +120,16 @@ export class GameClient {
     if (result.match_id !== this.#matchId) throw new ProtocolError('Public manifest has a different match identifier');
     return result;
   }
-  /** One committed boundary; caller binds viewer/build/catalog and polls after next. */
-  async resume(options: { signal?: AbortSignal } = {}): Promise<SeatResume> {
-    const result = resume(await this.#request('get_resume', undefined, options.signal, { maximumBytes: 131_072 }));
+  /** One committed boundary; caller binds viewer/build/catalog and polls after next.
+   * With `after`, the host answers once this seat's stream passes it, or after `waitMs`. */
+  async resume(options: { after?: string; waitMs?: number; signal?: AbortSignal } = {}): Promise<SeatResume> {
+    let query: URLSearchParams | undefined;
+    if (options.after !== undefined) {
+      const waitMs = options.waitMs ?? 20_000;
+      if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
+      query = new URLSearchParams({ after: counter(options.after), wait_ms: String(waitMs) });
+    } else if (options.waitMs !== undefined) throw new Error('Invalid long-poll bounds');
+    const result = resume(await this.#request('get_resume', undefined, options.signal, { maximumBytes: 131_072, ...(query ? { query } : {}) }));
     if (result.match_id !== this.#matchId) throw new ProtocolError('Seat resume has a different match identifier');
     return result;
   }

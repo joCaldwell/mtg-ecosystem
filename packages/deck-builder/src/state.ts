@@ -13,6 +13,7 @@ import { getDeck, requireViewableDeck } from "./deck/service.ts";
 import { deckTokens } from "./deck/tokens.ts";
 export type { DeckToken, TokenProducer } from "./deck/tokens.ts";
 import { publicParent } from "./sharing.ts";
+import { viewsAndCopies } from "./discover.ts";
 import { listDocumentEdits } from "./documents.ts";
 import { loadScope } from "./memory.ts";
 
@@ -102,6 +103,7 @@ export function publicDeckState(db: Database, viewer: Actor | null, slug: string
       category: view.deck.category,
       visibility: row.visibility,
       parent: publicParent(db, view.deck.upstream),
+      ...viewsAndCopies(db, row.id),
     },
     // Tags record sourcing and status ("Have" is ownership evidence): the
     // owner's, not the deck's (§18.3). The key stays, always empty.

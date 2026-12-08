@@ -172,7 +172,7 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
         if clock.is_finished() { return Err("Clock unexpectedly resolved before restore".into()); }
         if !signal(&unit, "CONT") { return Err("worker restore failed".into()); }
         let result = tokio::time::timeout(Duration::from_secs(5), clock).await.map_err(|_| "Clock join deadline")?.map_err(|_| "Clock task")?.map_err(|_| "Clock unavailable")?;
-        if !matches!(result, WorkerReply::Clocked { status: ExecutionStatus::ResourcePaused }) { return Err("unexpected Clock reply".into()); }
+        if !matches!(result, WorkerReply::Clocked { status: ExecutionStatus::ResourcePaused, .. }) { return Err("unexpected Clock reply".into()); }
         Ok((elapsed, body.to_owned()))
     }.await;
     drop(restore); // independent finally, also on every witness error
