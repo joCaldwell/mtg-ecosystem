@@ -153,7 +153,35 @@ fn modal_has_selection(
     .map(|first| first.is_some())
 }
 
-fn announcement_context(player: PlayerId) -> CondCtx<'static> {
+/// Whether the board still equals the one `entry`'s announcement read.
+/// Mana activations and player departures (CR 800.4a) can change the
+/// board after a condition was read. A child mana procedure can also
+/// have paid before it supplies its parent's receipt. In those cases the
+/// stored receipt, not a replay, authenticates the historical read.
+pub(super) fn announcement_unchanged(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    let before_mana = match &txn.state.rules.frame {
+        Frame::AnnounceX { cast }
+        | Frame::AnnounceCounterRemoval { cast }
+        | Frame::HybridCost { cast }
+        | Frame::EntityTargets { cast }
+        | Frame::Targets { cast }
+        | Frame::StackTargets { cast }
+        | Frame::PlayerTargets { cast }
+        | Frame::Mana { cast }
+        | Frame::SpendMana { cast } => {
+            cast.stack_id == entry.id && cast.mana_activations.is_empty()
+        }
+        _ => false,
+    };
+    before_mana
+        && !txn
+            .state
+            .rules
+            .players
+            .iter()
+            .any(|p| p.status == PlayerStatus::Left)
+}
+pub(super) fn announcement_context(player: PlayerId) -> CondCtx<'static> {
     CondCtx::Activation {
         player,
         source: None,
@@ -602,32 +630,7 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
             };
             let context = announcement_context(entry.controller);
             txn.validate_condition_evidence(&context, condition, evidence)?;
-            // Mana activations and player departures (CR 800.4a) can change
-            // the board after the mode was chosen. A child mana procedure
-            // can also have paid before it supplies its parent's receipt.
-            // In those cases replay authenticates the historical read.
-            let before_mana = match &txn.state.rules.frame {
-                Frame::AnnounceX { cast }
-                | Frame::AnnounceCounterRemoval { cast }
-                | Frame::HybridCost { cast }
-                | Frame::EntityTargets { cast }
-                | Frame::Targets { cast }
-                | Frame::StackTargets { cast }
-                | Frame::PlayerTargets { cast }
-                | Frame::Mana { cast }
-                | Frame::SpendMana { cast } => {
-                    cast.stack_id == entry.id && cast.mana_activations.is_empty()
-                }
-                _ => false,
-            };
-            let has_departure = txn
-                .state
-                .rules
-                .players
-                .iter()
-                .any(|p| p.status == PlayerStatus::Left);
-            if before_mana
-                && !has_departure
+            if announcement_unchanged(txn, entry)
                 && txn.condition_evidence(&context, condition)? != *evidence
             {
                 return Err("mode condition differs from the announcement board".into());

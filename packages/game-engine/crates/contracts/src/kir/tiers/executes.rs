@@ -94,6 +94,9 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                     !c.identity.is_empty()
                         && !matches!(c.identity.as_str(), crate::EVOKE_COST | crate::DASH_COST)
                         && c.permanent_completion.is_none()
+                        // CR 601.2b: only an alternative cost carries an
+                        // offer condition; the core reads none here.
+                        && c.condition.is_none()
                         && match c.terms.as_slice() {
                             [CostTerm::Mana { cost }] => {
                                 mana_ok(cost)
@@ -2046,11 +2049,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     }
     let valid_alternative_mana =
         |mana: &ManaCost| !mana.generic.is_negative() && !mana.colored.contains(&Color::C);
+    let announced = |condition: &kir::Cond| {
+        kir::check_cond(kir::CondSite::SpellAnnouncement, condition).is_ok()
+    };
     match &d.alternative_cost {
         None if evoke_triggers.is_empty() => {}
         Some(cost)
             if cost.identity == crate::EVOKE_COST
                 && !cost.repeatable
+                && cost.condition.is_none()
                 && cost.permanent_completion.is_none()
                 && matches!(
                     c.kind,
@@ -2067,6 +2074,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         Some(cost)
             if cost.identity == crate::DASH_COST
                 && !cost.repeatable
+                && cost.condition.is_none()
                 && evoke_triggers.is_empty()
                 && c.kind == CardKind::Creature
                 && !d.x_mana_cost
@@ -2091,6 +2099,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         Some(cost)
             if cost.identity == crate::OVERLOAD_COST
                 && !cost.repeatable
+                && cost.condition.is_none()
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
@@ -2116,6 +2125,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         Some(cost)
             if cost.identity == crate::DISTURB_COST
                 && !cost.repeatable
+                && cost.condition.is_none()
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && c.kind == CardKind::Creature
@@ -2137,7 +2147,22 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && d.spell.is_some()
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
-                && cost.mana_only().is_some_and(valid_alternative_mana) => {}
+                && cost.mana_only().is_some_and(valid_alternative_mana)
+                && cost.condition.as_ref().is_some_and(announced) => {}
+        // CR 118.9, 601.2b: a spell's own printed alternative cost, offered
+        // under its printed condition. "Without paying its mana cost" pays
+        // nothing in place of the mana cost; X would then be 0 (CR 107.3b)
+        // and a hybrid symbol has nothing to choose, so neither is admitted.
+        Some(cost)
+            if cost.identity == crate::PRINTED_ALTERNATIVE_COST
+                && !cost.repeatable
+                && cost.permanent_completion.is_none()
+                && evoke_triggers.is_empty()
+                && d.spell.is_some()
+                && !d.x_mana_cost
+                && c.hybrid_mana.is_empty()
+                && cost.terms.is_empty()
+                && cost.condition.as_ref().is_none_or(announced) => {}
         _ => return cell("keyword", "alternative-cost"),
     }
     // CR 702.30a: an echo trigger is exactly the keyword's own ability on a

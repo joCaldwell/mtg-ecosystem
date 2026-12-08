@@ -628,6 +628,7 @@ fn announce_ability(
         target_triggers: vec![],
         mode_mask: None,
         mode_condition: None,
+        alternative_condition: None,
         hybrid_colors: vec![],
         cost_lock,
         selected_additional_costs: None,
@@ -1099,6 +1100,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     txn.validate_cost_lock(entry)?;
     txn.validate_damage_bindings(entry)?;
     txn.validate_target_triggers(entry)?;
+    txn.validate_alternative_condition(entry)?;
     txn.validate_additional_cost_entry(entry)?;
 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
