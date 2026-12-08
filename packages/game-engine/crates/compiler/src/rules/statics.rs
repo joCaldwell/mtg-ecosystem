@@ -358,6 +358,7 @@ pub(crate) fn lower_static(
                     Ok(Scope::Matching {
                         filter,
                         member: None,
+                        zone: kir::ZoneExpr::Battlefield,
                     }) if kir::entry_tap_filter(&filter) => Scope::matching(filter),
                     _ => return Err(gap("enters-tapped:source")),
                 }
@@ -1009,6 +1010,40 @@ fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
         return Err(gap("scope:spell-class"));
     }
     Ok(Scope::matching(static_filter(&filter)?))
+}
+
+/// CR 109.2, 109.2a-b, 611.3a: a characteristic change on "spells" reaches
+/// the stack, and one on "cards that aren't on the battlefield" every other
+/// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
+/// other subject, which [`scope`] lowers.
+fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
+    let mut filter = match what {
+        ast::ObjectRef::Each(x) => x.filter.clone(),
+        ast::ObjectRef::All(x) => x.filter.clone(),
+        _ => return Ok(None),
+    };
+    let zone = match (filter.cls.as_ref(), filter.outside_zone.as_deref()) {
+        (Some(ast::ObjectFilterCls::Spell), None) => kir::ZoneExpr::Stack,
+        (Some(ast::ObjectFilterCls::Card), Some(outside))
+            if outside.zone == ast::Zone::Battlefield
+                && outside.position.is_none()
+                && outside.depth.is_none()
+                && outside.owner.is_none() =>
+        {
+            filter.outside_zone = None;
+            kir::ZoneExpr::NotBattlefield
+        }
+        _ => return Ok(None),
+    };
+    filter.cls = None;
+    let permanent = filter.permanent.take().map(|_| kir::Atom::permanent_card());
+    let mut pred = static_filter(&filter)?;
+    pred.0.extend(permanent);
+    Ok(Some(Scope::Matching {
+        filter: pred,
+        member: None,
+        zone,
+    }))
 }
 
 fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
@@ -2213,6 +2248,7 @@ fn own_color_protection(
     let Scope::Matching {
         filter,
         member: None,
+        zone: kir::ZoneExpr::Battlefield,
     } = affects
     else {
         return Err(gap("modifier:protection:colors-of:scope"));
@@ -2234,6 +2270,7 @@ fn own_color_protection(
                     affects: Scope::Matching {
                         filter,
                         member: None,
+                        zone: kir::ZoneExpr::Battlefield,
                     },
                     changes: vec![Change::AddKeywords {
                         keywords: vec![keyword],
@@ -2492,7 +2529,10 @@ fn modify(
         return spell_ability_grant(x, filter, cast, site);
     }
     let condition = x.condition.as_deref().map(condition).transpose()?;
-    let mut affects = scope(&x.what, false)?;
+    let mut affects = match zoned_scope(&x.what)? {
+        Some(zoned) => zoned,
+        None => scope(&x.what, false)?,
+    };
     // CR 611.3a, 613.1: the variable bound to each object the effect applies
     // to while its changes are read; it is the static's only binder.
     let vars = crate::compose::vars::VarIds::default();
@@ -2657,6 +2697,7 @@ fn modify(
                     {
                         Scope::attached(Pred(vec![]))
                     }
+                    _ if affects.is_set() => affects.clone(),
                     _ => return Err(gap("modifier:all-creature-types:scope")),
                 };
                 if condition.is_some() {
@@ -3586,6 +3627,7 @@ mod tests {
         let others = Scope::Matching {
             filter: Pred::default(),
             member: None,
+            zone: kir::ZoneExpr::Battlefield,
         };
         assert!(spell_targets(&count(serde_json::json!({})), &others).is_err());
         // Hinata: "for each target" of each spell the rule adjusts.

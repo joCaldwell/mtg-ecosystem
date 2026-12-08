@@ -824,6 +824,7 @@ impl ReplacementRule {
                 Scope::Matching {
                     filter,
                     member: None,
+                    zone: ZoneExpr::Battlefield,
                 },
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,
