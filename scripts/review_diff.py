@@ -11,7 +11,8 @@ builds first and runs it alone, for the PR body before review.
   accepted it. An entry fails when its variant is declared at head but is not
   single-producer there, or was declared at base and is gone; an entry declared in
   neither tree is pending and is printed.
-- KIR variants added and removed, from the counter's `all_variants` per KIR enum.
+- KIR variants added and removed, from the counter's `kir_variants`: every contracts-crate
+  enum whose variants the compiler constructs, read from each tree.
 - SDK names added and removed (report only), from the Rust schema export: head from
   the built `mtg-server`, base from a cache keyed by the Rust source trees. A run on
   a clean tree writes its own export; `rework-baseline.py ensure` writes the base's.
@@ -70,7 +71,7 @@ def rows(counts):
     """Each count row: top-level rows and one row per mechanic-named group."""
     out = {}
     for name, value in counts.items():
-        if name == 'source_sha256':
+        if name in ('source_sha256', 'kir_variants'):
             continue
         if name == GROUPED:
             out.update({f'{GROUPED}.{group}': data for group, data in value.items()})
@@ -162,9 +163,9 @@ def compare_guardrails(base, head, accepted):
 
 def kir_variant_changes(base, head):
     added, removed = [], []
-    for enum in SINGLE_PRODUCER_ENUMS:
-        old = set(enum_variants(base, enum))
-        new = set(enum_variants(head, enum))
+    for enum in sorted(base['kir_variants'].keys() | head['kir_variants'].keys()):
+        old = set(base['kir_variants'].get(enum, ()))
+        new = set(head['kir_variants'].get(enum, ()))
         added += [f'{enum}::{name}' for name in sorted(new - old)]
         removed += [f'{enum}::{name}' for name in sorted(old - new)]
     return added, removed
