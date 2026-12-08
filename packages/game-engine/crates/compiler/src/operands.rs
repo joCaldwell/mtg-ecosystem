@@ -747,7 +747,13 @@ pub(crate) fn board_filter(
         Some(true) => return Err(operand("filter", "other")),
         Some(false) => return Err(operand("filter", "other:false")),
     };
+    // The history clause is lowered first, so its own refusals name it.
+    let history = match plain.combat_history.take() {
+        Some(history) => Some(combat_history(&history, "filter")?),
+        None => None,
+    };
     let mut pred = lower_filter_for(&plain, PlayerExpr::you(context), announced_bound)?;
+    pred.0.extend(history);
     if other {
         pred.0.push(Atom::IsNot {
             object: Ref::Source,
@@ -2344,7 +2350,7 @@ pub(crate) fn lower_target_filter(
     lower_color_cardinality(filter, &mut atoms)?;
     lower_counter_constraints(filter, "target_filter", &mut atoms)?;
     if let Some(history) = &filter.combat_history {
-        atoms.push(target_combat_history(history)?);
+        atoms.push(combat_history(history, "target_filter")?);
     }
     if token {
         atoms.push(Atom::Token);
@@ -2480,7 +2486,7 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     }
     target_characteristic_atoms(filter, &mut atoms)?;
     if let Some(history) = &filter.combat_history {
-        atoms.push(target_combat_history(history)?);
+        atoms.push(combat_history(history, "target_filter")?);
     }
     if atoms.is_empty() {
         return Err(operand("target_filter", "any_of:alternative"));
@@ -2488,8 +2494,11 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     Ok(Pred(atoms))
 }
 
-/// CR 509.1g–h, 601.2c, 608.2b: read the committed pair in either role.
-fn target_combat_history(history: &ast::ObjectFilterCombatHistory) -> Result<Atom, Failure> {
+/// CR 509.1g–h, 601.2c, 608.2b: read the committed pair in either role;
+/// with no counterpart, CR 400.7, 508.1, 509.1: whether the candidate itself
+/// attacked or blocked this turn. One lowering for a target and a set;
+/// `name` is the operand that reports a refusal.
+fn combat_history(history: &ast::ObjectFilterCombatHistory, name: &str) -> Result<Atom, Failure> {
     use ast::{
         ObjectFilterCombatHistory as History, PlayerFilterDamageHistoryWindowDuringDuring as During,
     };
@@ -2498,22 +2507,55 @@ fn target_combat_history(history: &ast::ObjectFilterCombatHistory) -> Result<Ato
         HistoryWindow,
     };
 
-    let unsupported = || operand("target_filter", "combat_history:unproved_block_relation");
+    let unsupported = |why: &str| operand(name, format!("combat_history:{why}"));
     let (role, during, counterpart) = match history {
-        History::Blocked(clause) => (
-            HistoryCombatRole::Blocker,
-            clause.during,
-            clause.attacker.as_deref(),
-        ),
-        History::WasBlocked(clause) => (
-            HistoryCombatRole::Attacker,
-            clause.during,
-            clause.blocker.as_deref(),
-        ),
-        History::Attacked(_) => return Err(unsupported()),
+        History::Blocked(clause) => {
+            let ast::ObjectFilterCombatHistoryBlocked { during, attacker } = clause.as_ref();
+            (HistoryCombatRole::Blocker, *during, attacker.as_deref())
+        }
+        History::WasBlocked(clause) => {
+            let ast::ObjectFilterCombatHistoryWasBlocked { during, blocker } = clause.as_ref();
+            // A "was blocked" with no blocker reads the block, not a
+            // declaration of the candidate.
+            let Some(blocker) = blocker.as_deref() else {
+                return Err(unsupported("unproved_block_relation"));
+            };
+            (HistoryCombatRole::Attacker, *during, Some(blocker))
+        }
+        History::Attacked(clause) => {
+            let ast::ObjectFilterCombatHistoryAttacked { during, negated } = clause.as_ref();
+            if negated.is_some() {
+                return Err(unsupported("negated"));
+            }
+            (HistoryCombatRole::Attacker, *during, None)
+        }
     };
-    let Some(ast::ObjectRef::Filter(counterpart)) = counterpart else {
-        return Err(unsupported());
+    let window = match during {
+        During::ThisTurn => HistoryWindow::Turn,
+        During::ThisCombat if counterpart.is_some() => HistoryWindow::Combat,
+        During::ThisCombat => return Err(unsupported("this_combat")),
+    };
+    let declared = |counterpart| Atom::History {
+        query: Box::new(HistoryQuery {
+            window,
+            event: HistoryEvent::CombatDeclaration {
+                role,
+                participant: Pred::default(),
+                counterpart,
+                defender: None,
+                candidate: true,
+            },
+            player: HistoryPlayer::Any,
+            aggregate: HistoryAggregate::Exists {},
+        }),
+        cmp: kir::Cmp::AtLeast,
+        value: Quantity::from(1),
+    };
+    let Some(counterpart) = counterpart else {
+        return Ok(declared(None));
+    };
+    let ast::ObjectRef::Filter(counterpart) = counterpart else {
+        return Err(unsupported("unproved_block_relation"));
     };
     let ast::ObjectRefFilter {
         filter,
@@ -2527,27 +2569,9 @@ fn target_combat_history(history: &ast::ObjectFilterCombatHistory) -> Result<Ato
         || group_constraints.is_some()
         || random.is_some()
     {
-        return Err(unsupported());
+        return Err(unsupported("unproved_block_relation"));
     }
-    Ok(Atom::History {
-        query: Box::new(HistoryQuery {
-            window: match during {
-                During::ThisTurn => HistoryWindow::Turn,
-                During::ThisCombat => HistoryWindow::Combat,
-            },
-            event: HistoryEvent::CombatDeclaration {
-                role,
-                participant: Pred::default(),
-                counterpart: Some(lower_card_filter(filter)?),
-                defender: None,
-                candidate: true,
-            },
-            player: HistoryPlayer::Any,
-            aggregate: HistoryAggregate::Exists {},
-        }),
-        cmp: kir::Cmp::AtLeast,
-        value: Quantity::from(1),
-    })
+    Ok(declared(Some(lower_card_filter(filter)?)))
 }
 
 /// CR 110.5, 506.4, 509.1g: a permanent's current status term.

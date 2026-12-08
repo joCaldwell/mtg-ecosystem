@@ -365,6 +365,7 @@ fn kernel_set(
                 query,
                 HistoryContext {
                     source: entry.source,
+                    candidate: Some(object.id),
                     candidate_controller: Some(object.controller),
                     ..HistoryContext::for_controller(you)
                 },
