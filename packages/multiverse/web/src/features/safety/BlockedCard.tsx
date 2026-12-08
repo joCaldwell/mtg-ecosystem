@@ -18,9 +18,9 @@ export function BlockedCard() {
   return <section id="blocked"><Stack gap={4}>
     <Text as="h2" size="lg" weight="bold">Blocked people</Text>
     {query.error && !blocked && <ErrorPanel title="Couldn't load who you blocked" onRetry={query.reload}>{query.error}</ErrorPanel>}
-    {blocked && blocked.length === 0 && <Text tone="muted">You haven't blocked anyone. Block someone from the More menu on their deck or profile.</Text>}
+    {blocked && blocked.length === 0 && <Text tone="muted">You haven't blocked anyone. Block someone from the More menu on one of their decks.</Text>}
     {blocked?.map(b => <Row key={b.handle} gap={3} justify="between">
-      <Text>{b.display_name} <Text as="span" tone="faint">@{b.handle}</Text></Text>
+      <Text>@{b.handle}</Text>
       <Button size="sm" disabled={busy !== null} onClick={() => void unblock(b.handle)}>{busy === b.handle ? "Unblocking…" : "Unblock"}</Button>
     </Row>)}
   </Stack></section>;

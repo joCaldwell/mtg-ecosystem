@@ -99,6 +99,10 @@ test("a ban ends the session and refuses every linked sign-in and the email", as
     report(f.db, person(f.db, "witness"), { kind: "profile", handle: "spammer", reason: "spam" });
     moderate(f.db, OWNER, moderationQueue(f.db, OWNER).targets[0].id, "ban", "Spam");
     assert.equal((await f.call("/api/decks", { headers: { Cookie: cookie } })).status, 401);
+    // A later suspend from another report never lifts the ban.
+    report(f.db, person(f.db, "witness2"), { kind: "profile", handle: "spammer", reason: "spam" });
+    moderate(f.db, OWNER, moderationQueue(f.db, OWNER).targets[0].id, "suspend", "Again");
+    assert.equal(f.db.prepare("SELECT standing FROM users WHERE handle = 'spammer'").get()!.standing, "banned");
     const refused = { message: "This account can't sign in here" };
     await assert.rejects(ctx.internalAdapter.createSession("banned-auth"), refused);
     // A new user with the same email (after the old row is gone), or the same Discord account linked to someone new.

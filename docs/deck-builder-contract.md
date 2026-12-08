@@ -221,7 +221,7 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 - Content reported by several distinct users is hidden until reviewed.
 - Reports cover decks and profiles so far, one per user per target; three distinct reporters hide the target until an admin dismisses it. A hidden deck, or any deck of a hidden or banned owner, answers 404 to everyone but its owner and admins and leaves every list and fork link.
 - A suspended account can read, export, delete itself, sign out, block, unblock and make decks private; every other write refuses, over MCP and in games too.
-- A ban ends sessions, tokens and grants and records digests of the email and every linked provider account. Admins cannot be suspended or banned.
+- A ban ends sessions, tokens, grants and paired servers and records digests of the email and every linked provider account; a later suspend leaves it in place. Admins cannot be suspended or banned.
 - Sign-in providers may grow beyond Discord; one account may link several identities, and a ban blocks every linked identity from signing in or creating a new account.
 - Appeals go to the operator contact address.
 

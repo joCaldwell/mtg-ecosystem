@@ -1,5 +1,5 @@
 import { withReadContext } from "../read-context.ts";
-import { requireWritable } from "../safety.ts";
+import { requireWritable, spendAction } from "../safety.ts";
 import { executeCommand, type CommandMeta } from "../commands.ts";
 import { priceResolver, formatPrice } from "../prices.ts";
 import { priceSourceLine } from "./render.ts";
@@ -652,6 +652,7 @@ export const TOOLS: ToolDef[] = [
       const commanders = resolveCards(db, a.commanders ?? []);
       let thesisProposal: number | null = null;
       const id = withTransaction(db, () => {
+        if (process.env.DECKBUILDER_MODE === "hosted") spendAction(db, actor, "deck"); // §19.5, as over HTTP
         const deck = createDeck(db, actor, a.name);
         if (a.list?.trim()) fillFromList(db, actor, deck, a.list);
         const changes: Change[] = commanders.map((c) => {
@@ -683,6 +684,7 @@ export const TOOLS: ToolDef[] = [
     input: { deck: sharedRef, name: z.string().describe("The new deck's name.") },
     run: ({ db, actor }, a) => {
       const source = deckOrShared(db, actor, a.deck);
+      if (process.env.DECKBUILDER_MODE === "hosted") spendAction(db, actor, "deck"); // §19.5, as over HTTP
       const id = forkDeck(db, actor, typeof source === "number" ? requireDeckOwner(db, actor, source).id : source, a.name);
       const from = requireDeck(db, actor, id);
       if (typeof source !== "number" && from.parent_owner_handle) {

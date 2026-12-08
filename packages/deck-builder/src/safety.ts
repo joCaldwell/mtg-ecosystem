@@ -89,10 +89,12 @@ export function unblockUser(db: Database, actor: Actor, handle: string) {
   return { blocked: listBlocked(db, actor) };
 }
 
-export function listBlocked(db: Database, actor: Actor): Array<{ handle: string; display_name: string; since: string }> {
+// Handles only: a display name is often a provider's real name, which a
+// profile shows only once its owner shares a deck (§18.3).
+export function listBlocked(db: Database, actor: Actor): Array<{ handle: string; since: string }> {
   requireUi(actor, "see who you blocked");
-  return db.prepare(`SELECT u.handle, u.display_name, b.created_at AS since FROM blocks b JOIN users u ON u.id = b.blocked_id
-    WHERE b.user_id = ? ORDER BY b.created_at DESC, u.handle`).all(actor.user_id) as Array<{ handle: string; display_name: string; since: string }>;
+  return db.prepare(`SELECT u.handle, b.created_at AS since FROM blocks b JOIN users u ON u.id = b.blocked_id
+    WHERE b.user_id = ? ORDER BY b.created_at DESC, u.handle`).all(actor.user_id) as Array<{ handle: string; since: string }>;
 }
 
 // ---------- reports (§19.6) ----------
@@ -128,7 +130,7 @@ type Target = { kind: ReportKind; ref: number; user_id: number };
 function resolveTarget(db: Database, actor: Actor, input: { kind?: unknown; slug?: unknown; handle?: unknown }): Target {
   if (input.kind === "deck") {
     const deck = db.prepare(`SELECT d.id, d.user_id FROM decks d JOIN users u ON u.id = d.user_id
-      WHERE d.slug = ? AND d.visibility != 'private' AND u.deleted_at IS NULL`).get(String(input.slug ?? "")) as { id: number; user_id: number } | undefined;
+      WHERE d.slug = ? AND d.visibility != 'private' AND u.deleted_at IS NULL AND NOT ${withheldSql("d", "u")}`).get(String(input.slug ?? "")) as { id: number; user_id: number } | undefined;
     if (!deck) throw new ServiceError("There is no shared deck at that link", 404);
     return { kind: "deck", ref: deck.id, user_id: deck.user_id };
   }
@@ -164,7 +166,9 @@ export function report(db: Database, actor: Actor, input: { kind?: unknown; slug
  * so the page offers Unblock and shows Reported instead of asking again. */
 export function relations(db: Database, actor: Actor, input: { slug?: string | null; handle?: string | null }) {
   requireUi(actor, "see who you blocked or reported");
-  const deck = input.slug ? db.prepare("SELECT id, user_id FROM decks WHERE slug = ? AND (visibility != 'private' OR user_id = ?)").get(input.slug, actor.user_id) as { id: number; user_id: number } | undefined : undefined;
+  // A deck reads here as it does everywhere: private or withheld ones only for their owner.
+  const deck = input.slug ? db.prepare(`SELECT d.id, d.user_id FROM decks d JOIN users u ON u.id = d.user_id
+    WHERE d.slug = ? AND (d.user_id = ? OR (d.visibility != 'private' AND NOT ${withheldSql("d", "u")}))`).get(input.slug, actor.user_id) as { id: number; user_id: number } | undefined : undefined;
   const person = deck ? deck.user_id : input.handle ? (db.prepare("SELECT id FROM users WHERE handle = ? AND deleted_at IS NULL").get(input.handle) as { id: number } | undefined)?.id : undefined;
   if (person === undefined) throw new ServiceError("There is no one there", 404);
   const reported = (kind: ReportKind, ref: number) => !!db.prepare(`SELECT 1 FROM reports r JOIN moderation_targets m ON m.id = r.target_id
@@ -208,7 +212,8 @@ export function moderationQueue(db: Database, actor: Actor) {
 }
 
 /** Each action closes the target's open reports and is logged with actor,
- * target, reason and time. Dismiss also lifts an automatic hide. */
+ * target, reason and time. Dismiss also lifts an automatic hide. A ban is
+ * final here: a later suspend leaves it in place. */
 export function moderate(db: Database, actor: Actor, targetId: number, action: ModerationAction, reason: string) {
   requireUi(actor, "act on reports"); requireAdmin(db, actor, "act on reports");
   if (!MODERATION_ACTIONS.includes(action)) throw new ServiceError(`An action is ${MODERATION_ACTIONS.join(", ")}`);
@@ -218,7 +223,9 @@ export function moderate(db: Database, actor: Actor, targetId: number, action: M
   if (!target) throw new ServiceError("That report is no longer open", 404);
   if (target.user_id === actor.user_id && action !== "dismiss") throw new ServiceError("You can't act against your own account");
   withTransaction(db, () => {
-    if (action === "dismiss") db.prepare("UPDATE moderation_targets SET hidden_at = NULL WHERE id = ?").run(target.id);
+    // Dismiss lifts an automatic hide, never one an admin chose earlier.
+    if (action === "dismiss") db.prepare(`UPDATE moderation_targets SET hidden_at = NULL WHERE id = ? AND NOT EXISTS (SELECT 1 FROM moderation_log l
+      WHERE l.action = 'hide' AND l.target_kind = ? AND l.target_ref = ?)`).run(target.id, target.kind, target.ref);
     if (action === "hide") db.prepare("UPDATE moderation_targets SET hidden_at = COALESCE(hidden_at, datetime('now')) WHERE id = ?").run(target.id);
     if (action === "suspend") setStanding(db, target.user_id, "suspended");
     if (action === "ban") banAccount(db, target.user_id);
@@ -233,7 +240,7 @@ function setStanding(db: Database, userId: number, standing: Standing) {
   const row = db.prepare("SELECT is_admin FROM users WHERE id = ?").get(userId) as { is_admin: number } | undefined;
   if (!row) throw new ServiceError("That account no longer exists", 404);
   if (row.is_admin) throw new PermissionError("An administrator can't be suspended or banned here");
-  db.prepare("UPDATE users SET standing = ? WHERE id = ?").run(standing, userId);
+  db.prepare("UPDATE users SET standing = ? WHERE id = ? AND standing != 'banned'").run(standing, userId);
 }
 
 // A banned account's every linked sign-in and its email are remembered as

@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppError } from "./errors.ts";
-import { containsSlur } from "./handles.ts";
+import { containsSlur, reservedHandle } from "./handles.ts";
 
 export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
@@ -791,16 +791,16 @@ function addDiscovery(db: Database) {
 }
 
 // Step 24, from 23 (and from 21 and 22 after their steps). Names already
-// taken are not renamed: one that matches the slur list is flagged into the
+// taken are not renamed: one that is reserved or matches the slur list is flagged into the
 // admin queue (§19.4), which hides nothing until an admin acts.
 function addSafety(db: Database) {
   db.exec(`ALTER TABLE users ADD COLUMN standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned'));
     ALTER TABLE users ADD COLUMN age_confirmed_at TEXT;
     ${SAFETY}`);
   const users = db.prepare("SELECT id, handle, display_name FROM users WHERE id > 0 AND deleted_at IS NULL").all() as { id: number; handle: string; display_name: string }[];
-  for (const user of users.filter(u => containsSlur(u.handle) || containsSlur(u.display_name))) {
+  for (const user of users.filter(u => reservedHandle(u.handle) || containsSlur(u.handle) || containsSlur(u.display_name))) {
     const target = Number(db.prepare("INSERT INTO moderation_targets(kind, ref, user_id) VALUES ('profile', ?, ?)").run(user.id, user.id).lastInsertRowid);
-    db.prepare("INSERT INTO reports(target_id, reason, note) VALUES (?, 'hate', 'The handle or display name matches the slur list')").run(target);
+    db.prepare("INSERT INTO reports(target_id, reason, note) VALUES (?, 'hate', 'The handle is reserved or the handle or display name matches the slur list')").run(target);
   }
 }
 

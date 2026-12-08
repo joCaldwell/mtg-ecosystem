@@ -92,8 +92,8 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
           {signedIn && <Button size={size} variant="ghost" onClick={() => setOpen("compare")}>Compare</Button>}
           <Button size={size} variant="ghost" onClick={() => setOpen("export")}>Export</Button>
           <Button size={size} variant="ghost" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>
-          {/* Report and block (§19): a signed-in reader on someone else's deck. */}
-          {signedIn && session.mode === "hosted" && <Suspense fallback={null}><SafetyMenu handle={deck.owner.handle} slug={deck.slug} deckName={deck.name} size={size} /></Suspense>}
+          {/* Report and block (§19): a signed-in reader on someone else's hosted deck. */}
+          {signedIn && <Suspense fallback={null}><SafetyMenu handle={deck.owner.handle} slug={deck.slug} deckName={deck.name} size={size} /></Suspense>}
         </Toolbar>
       </div>
       <Suspense fallback={null}>

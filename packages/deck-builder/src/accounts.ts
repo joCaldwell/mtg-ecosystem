@@ -43,7 +43,7 @@ const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
 // through a real FK or known principal column; otherwise lifecycle fails closed.
 const globals = new Set(["cards", "card_names", "token_catalog", "card_token_links", "card_prices", "card_prices_staging", "meta", "jwks", "oauthResource", "oauthClientAssertion", "signup_intents", "sqlite_sequence", "game_stop_jobs", "game_server_pairings",
   // Moderation records (§19.6) outlive the accounts they name; banned sign-ins are digests only.
-  "moderation_log", "banned_identities"]);
+  "moderation_log", "banned_identities", "moderation_targets"]);
 const isIndex = (name: string) => /^(cards_fts|memories_fts)(_|$)/.test(name);
 const secretColumns = new Set(["token", "token_hash", "clientSecret", "password", "accessToken", "refreshToken", "idToken", "privateKey", "rotationReplayResponse", "key_hash", "code_hash",
   // A reader's salted hash in deck_views: the same all day across decks, so an export would link one reader's visits.

@@ -4,6 +4,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { api, errorWords, type Relations, type ReportReason } from "../../api/client.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
+import { useSession } from "../../app/Session.tsx";
 import { Button, type ButtonProps, Chip, ConfirmDialog, Dialog, ErrorLine, Field, Menu, type MenuItem, Select, Stack, Text, TextArea, useToast } from "../../ui/index.ts";
 
 const REASONS: Array<{ value: ReportReason; label: string }> = [
@@ -20,13 +21,15 @@ export function SafetyMenu({ handle, slug, deckName, size }: { handle: string; s
   const { toast } = useToast(), phone = useIsPhone();
   const [relations, setRelations] = useState<Relations | null>(null);
   const [open, setOpen] = useState<Open>(null);
+  const hosted = useSession().session.mode === "hosted"; // one local user has no one to report
   useEffect(() => {
     let current = true;
     setRelations(null);
+    if (!hosted) return;
     // Silent on failure: the page reads fine without these actions.
     api.relations(slug ? { slug } : { handle }).then(r => current && setRelations(r), () => {});
     return () => { current = false; };
-  }, [slug, handle]);
+  }, [slug, handle, hosted]);
   if (!relations || relations.self) return null;
   const rel = relations;
 
