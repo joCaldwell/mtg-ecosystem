@@ -18,5 +18,7 @@
   .public { --page-gutter: var(--s-4); }
   .search { flex-basis: 100%; max-width: none; }
   .filter { flex: 1 1 0; }
-  .sort { margin-inline-start: 0; }
+  .filter, .filter > * { min-width: 0; }
+  .sort { flex-basis: 100%; margin-inline-start: 0; }
+  .sort > * { flex: 1; }
 }
