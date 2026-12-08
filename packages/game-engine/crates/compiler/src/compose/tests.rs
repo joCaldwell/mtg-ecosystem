@@ -4466,6 +4466,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         context: Context::Spell,
         optional_placement: None,
         vars: &crate::compose::vars::VarIds::default(),
+        trigger: None,
     };
     let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
         Ok(lower(prefix)?.instructions)
