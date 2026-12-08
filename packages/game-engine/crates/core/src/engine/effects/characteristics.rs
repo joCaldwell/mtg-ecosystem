@@ -56,6 +56,19 @@ impl RulesTxn {
         characteristic_power_toughness(self, object, c)
     }
 
+    /// The power and toughness `definition`'s characteristic-defining
+    /// ability sets for `source` (CR 208.2a, 604.3), which need not be in a
+    /// zone yet: a spell as it is proposed reads its proposed face.
+    #[inline]
+    pub(in crate::engine) fn defined_power_toughness(
+        &self,
+        source: &Object,
+        definition: &Definition,
+        c: &mut Characteristics,
+    ) -> Result<(), String> {
+        defined_power_toughness(self, source, definition, c)
+    }
+
     /// `recipient` is the object a static's member is bound to while its
     /// change applies (CR 611.3a), with that member's variable.
     #[inline]
@@ -389,15 +402,27 @@ fn characteristic_power_toughness(
     let Ok(source) = txn.current(object) else {
         return Ok(());
     };
+    txn.defined_power_toughness(source, txn.copiable_definition(object)?, c)
+}
+
+fn defined_power_toughness(
+    txn: &RulesTxn,
+    source: &Object,
+    definition: &Definition,
+    c: &mut Characteristics,
+) -> Result<(), String> {
     let mut lost = None;
-    for effect in txn.static_abilities_in(source, FunctioningZone::Any)? {
-        let StaticEffect::DefinePowerToughness { power, toughness } = effect else {
+    for ability in &definition.static_abilities {
+        let StaticEffect::DefinePowerToughness { power, toughness } = &ability.effect else {
             continue;
         };
+        if ability.functioning_zone != FunctioningZone::Any {
+            continue;
+        }
         // CR 613.1f, 613.4a: a CDA removed in layer 6 no longer defines
         // the stat, which keeps its printed value (`*` is 0, CR 208.2a).
         if lost.is_none() {
-            lost = Some(txn.printed_abilities_lost(object)?);
+            lost = Some(txn.printed_abilities_lost(source.id)?);
         }
         if lost == Some(true) {
             return Ok(());

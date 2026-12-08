@@ -80,6 +80,36 @@ impl RulesTxn {
         declaration_predicate(self, filter, source, target, characteristics, keywords)
     }
 
+    /// CR 601.2a, 601.2f, 208.2a: `object` as the spell `caster` casts or
+    /// has cast: on the stack under its caster, with `base`'s types and
+    /// colours and the power and toughness `definition`'s
+    /// characteristic-defining ability sets. A face-down spell's definition
+    /// has none (CR 708.2). Every spell rule reads these values.
+    #[inline]
+    pub(in crate::engine) fn spell_values(
+        &self,
+        object: &Object,
+        caster: PlayerId,
+        definition: &Definition,
+        base: Characteristics,
+    ) -> Result<(Object, Characteristics), String> {
+        spell_values(self, object, caster, definition, base)
+    }
+
+    /// CR 601.2f: whether a spell rule's scope takes the spell with these
+    /// values, its filter read as at any action. A spell's keywords are not
+    /// read; the checker admits none in a spell scope.
+    #[inline]
+    pub(in crate::engine) fn spell_scope_matches(
+        &self,
+        scope: &Scope,
+        source: &Object,
+        spell: &Object,
+        characteristics: &Characteristics,
+    ) -> bool {
+        spell_scope_matches(self, scope, source, spell, characteristics)
+    }
+
     /// The objects a combat restriction affects, read like its filters.
     #[inline]
     pub(in crate::engine) fn declaration_scope(
@@ -707,6 +737,39 @@ fn declaration_predicate(
             .any(|p| txn.declaration_predicate(p, source, target, characteristics, keywords)),
         other => txn.static_atom(other, source, target, characteristics, target.controller),
     })
+}
+
+fn spell_values(
+    txn: &RulesTxn,
+    object: &Object,
+    caster: PlayerId,
+    definition: &Definition,
+    base: Characteristics,
+) -> Result<(Object, Characteristics), String> {
+    let spell = Object {
+        entry_selection: None,
+        controller: caster,
+        zone: Zone::Stack,
+        ..object.clone()
+    };
+    let mut characteristics = base;
+    txn.defined_power_toughness(&spell, definition, &mut characteristics)?;
+    Ok((spell, characteristics))
+}
+
+fn spell_scope_matches(
+    txn: &RulesTxn,
+    scope: &Scope,
+    source: &Object,
+    spell: &Object,
+    characteristics: &Characteristics,
+) -> bool {
+    match scope {
+        Scope::Source => source.id == spell.id,
+        Scope::Matching { filter, .. } => {
+            txn.declaration_predicate(filter, source, spell, characteristics, &[])
+        }
+    }
 }
 
 fn declaration_scope(
@@ -1586,17 +1649,21 @@ fn has_uncounterable_static(
     target: ObjectId,
     caster: PlayerId,
 ) -> Result<bool, String> {
-    let object = txn.current(target)?;
     let definition = txn.copiable_definition(target)?;
     // CR 611.3a: the spell's values on the stack.
-    let characteristics = txn.color_layer(target)?;
+    let (object, characteristics) = txn.spell_values(
+        txn.current(target)?,
+        caster,
+        definition,
+        txn.color_layer(target)?.into_owned(),
+    )?;
     Ok(txn
-        .spell_static_rules(object, definition, |r| {
+        .spell_static_rules(&object, definition, |r| {
             matches!(r, StaticRule::CantBeCountered { .. })
         })?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.static_matches(affects, source, object, &characteristics, caster))
+                if txn.spell_scope_matches(affects, source, &object, &characteristics))
         }))
 }
 
@@ -1614,7 +1681,6 @@ fn static_cost_changes(
         .ok_or("missing spell object")?;
     let face_down = txn.is_face_down(proposed);
     let object = Object {
-        entry_selection: None,
         id: proposed,
         controller: caster,
         face_down,
@@ -1622,7 +1688,13 @@ fn static_cost_changes(
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
     // CR 601.2f, 601.3e: the spell's values as it is cast.
-    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
+    let (object, characteristics) = txn.spell_values(
+        &object,
+        caster,
+        definition,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
+    )?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
@@ -1638,7 +1710,7 @@ fn static_cost_changes(
             continue;
         };
         if txn.static_player(who, source.controller, caster)
-            && txn.static_matches(affects, source, &object, characteristics, caster)
+            && txn.spell_scope_matches(affects, source, &object, &characteristics)
         {
             let mut change = change.clone();
             if let Some(amount) = multiplier {
@@ -1739,15 +1811,21 @@ fn has_flash_permission(
     caster: PlayerId,
 ) -> Result<bool, String> {
     let object = Object {
-        entry_selection: None,
         id: ObjectId { face, ..object.id },
+        controller: caster,
         face_down,
         ..object.clone()
     };
     // CR 708.4: a face-down cast reads the face-down spell's values, its
     // statics included.
     let definition = txn.proposal_definition(object.id, face_down)?;
-    let characteristics = &*txn.proposal_characteristics(&object, &definition.characteristics)?;
+    let (object, characteristics) = txn.spell_values(
+        &object,
+        caster,
+        definition,
+        txn.proposal_characteristics(&object, &definition.characteristics)?
+            .into_owned(),
+    )?;
     Ok(txn
         .spell_static_rules(&object, definition, |r| {
             matches!(r, StaticRule::CastAsThoughFlash { .. })
@@ -1755,6 +1833,6 @@ fn has_flash_permission(
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
                 if txn.static_player(who, source.controller, caster)
-                    && txn.static_matches(affects, source, &object, characteristics, caster))
+                    && txn.spell_scope_matches(affects, source, &object, &characteristics))
         }))
 }
