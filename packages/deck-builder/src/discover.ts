@@ -1,0 +1,149 @@
+// Discovering Public decks (contract §18.6) and counting views (§19.7).
+// A Browse tile is a subset of PublicDeckState's allowlist (§18.3); only
+// Public decks are listed, never Unlisted or Private ones.
+
+import { createHmac, randomBytes } from "node:crypto";
+import type { Actor } from "./actor.ts";
+import { creditedArt, type CardArt } from "./art.ts";
+import { mapBracket, parseTarget } from "./deck/power.ts";
+import type { DeckCategory } from "./deck/service.ts";
+import { ServiceError } from "./errors.ts";
+import { priceResolver } from "./prices.ts";
+import type { Database } from "./sqlite.ts";
+
+/** Most viewed, and every view count shown, covers this many UTC days. */
+export const VIEW_WINDOW_DAYS = 30;
+export const SORTS = ["views", "copies", "new"] as const;
+export type PublicDeckSort = (typeof SORTS)[number];
+
+export interface PublicDeckTile {
+  slug: string;
+  name: string;
+  category: DeckCategory;
+  owner_handle: string;
+  color_identity: string;
+  commanders: string[];
+  commander_art: CardArt[];
+  card_count: number;
+  price: { cents: number; currency: string; unpriced: number };
+  /** The owner's power target as a bracket, if they set one. */
+  bracket: { number: number; name: string } | null;
+  views: number;
+  copies: number;
+  public_since: string;
+}
+
+export interface PublicDeckQuery {
+  /** Deck name, a card in the deck (commanders included) or the owner's handle. */
+  q?: string;
+  /** Exact colour identity as WUBRG letters; "C" alone is colourless. */
+  colors?: string;
+  /** Price at most this, in the viewer's currency's minor unit. */
+  max_cents?: number;
+  bracket?: number;
+  /** A commander's oracle id: decks led by that card. */
+  commander?: string;
+  sort?: PublicDeckSort;
+  page?: number;
+  limit?: number;
+}
+
+const utcDay = (at: Date) => at.toISOString().slice(0, 10);
+const windowStart = (at: Date) => utcDay(new Date(at.getTime() - (VIEW_WINDOW_DAYS - 1) * 86_400_000));
+
+/** Copies are cross-owner forks (§18.4); a fork keeps its parent's slug. */
+const COPIES = "(SELECT COUNT(*) FROM decks f WHERE f.parent_slug = d.slug AND f.user_id != d.user_id)";
+const VIEWS = "(SELECT COUNT(*) FROM deck_views v WHERE v.deck_id = d.id AND v.day >= :since)";
+
+export function viewsAndCopies(db: Database, deckId: number, now = new Date()): { views: number; copies: number } {
+  return db.prepare(`SELECT ${VIEWS} AS views, ${COPIES} AS copies FROM decks d WHERE d.id = :id`)
+    .get({ id: deckId, since: windowStart(now) }) as { views: number; copies: number };
+}
+
+export function listPublicDecks(db: Database, viewer: Actor | null, query: PublicDeckQuery, now = new Date()) {
+  const sort = query.sort ?? "views";
+  if (!SORTS.includes(sort)) throw new ServiceError("sort must be views, copies or new");
+  const limit = Math.min(Math.max(query.limit ?? 24, 1), 48), page = Math.max(query.page ?? 1, 1);
+  const text = (query.q ?? "").trim().toLocaleLowerCase().slice(0, 100);
+  const colors = query.colors?.toUpperCase() ?? null;
+  if (colors !== null && !/^(C|W?U?B?R?G?)$/.test(colors)) throw new ServiceError("colors must be WUBRG letters in that order, or C");
+  const prices = priceResolver(db, viewer);
+  const where = ["d.visibility = 'public'", "d.slug IS NOT NULL", "u.deleted_at IS NULL", "u.id > 0"];
+  const params: Record<string, string | number> = { since: windowStart(now) };
+  if (text) {
+    where.push(`(instr(lower(d.name), :text) OR instr(lower(u.handle), :text) OR EXISTS (SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
+      WHERE dc.deck_id = d.id AND dc.maybe = 0 AND instr(lower(c.name), :text)))`);
+    params.text = text;
+  }
+  if (colors !== null) { where.push("d.color_identity = :colors"); params.colors = colors === "C" ? "" : colors; }
+  if (query.commander) {
+    where.push("EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 AND dc.oracle_id = :commander)");
+    params.commander = query.commander;
+  }
+  const rows = db.prepare(
+    `SELECT d.id, d.slug, d.name, d.category, d.color_identity, u.handle AS owner_handle,
+       COALESCE(s.at, d.created_at) AS public_since, ${VIEWS} AS views, ${COPIES} AS copies,
+       (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json,
+       COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count,
+       COALESCE((SELECT SUM(dc.quantity * ${prices.sql("dc.oracle_id")}) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.maybe = 0), 0) AS cents,
+       (SELECT COUNT(*) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.maybe = 0 AND ${prices.sql("dc.oracle_id")} IS NULL) AS unpriced
+     FROM decks d JOIN users u ON u.id = d.user_id LEFT JOIN public_since s ON s.deck_id = d.id
+     WHERE ${where.join(" AND ")}`,
+  ).all(params) as unknown as Array<Omit<PublicDeckTile, "commanders" | "commander_art" | "price" | "bracket"> & { id: number; target_json: string | null; cents: number; unpriced: number }>;
+  const tiles = rows.map(r => {
+    const target = r.target_json ? parseTarget(JSON.parse(r.target_json)) : null;
+    const mapping = target ? mapBracket(target.profile, target.game_changers_max, { target: true }) : null;
+    return { ...r, bracket: mapping?.bracket != null ? { number: mapping.bracket, name: mapping.name! } : null };
+  }).filter(r => (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
+  const order: Record<PublicDeckSort, (keyof typeof tiles[number])[]> = {
+    views: ["views", "copies", "public_since"], copies: ["copies", "views", "public_since"], new: ["public_since", "views", "copies"],
+  };
+  tiles.sort((a, b) => {
+    for (const key of order[sort]) if (a[key] !== b[key]) return a[key]! < b[key]! ? 1 : -1;
+    return a.slug < b.slug ? -1 : 1;
+  });
+  const commanders = db.prepare(
+    `SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
+     WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY c.name`,
+  );
+  const shown = tiles.slice((page - 1) * limit, page * limit);
+  return {
+    decks: shown.map(({ id, target_json: _t, cents, unpriced, ...tile }): PublicDeckTile => {
+      const cards = commanders.all(id) as unknown as CardArt[];
+      return { ...tile, commanders: cards.map(c => c.name), commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
+        price: { cents, currency: prices.currency, unpriced } };
+    }),
+    total: tiles.length,
+    next_page: page * limit < tiles.length ? page + 1 : null,
+  };
+}
+
+// Crawlers and link unfurlers name themselves; a request naming nothing is not a reader either.
+const BOT = /bot\b|bot\/|crawl|spider|slurp|preview|facebookexternalhit|embedly|whatsapp|telegram|discord|slack|skype|vkshare|pinterest|bitly|quora link|outbrain|nuzzel|w3c_validator|lighthouse|headless|curl|wget|python|go-http|okhttp|java\/|axios|node-fetch|undici|httpclient|feed|monitor|uptime|scan/i;
+export function isBot(userAgent: string | undefined): boolean {
+  return !userAgent?.trim() || BOT.test(userAgent);
+}
+
+// One salt per database for the current UTC day, kept only in memory: once the
+// day ends no stored hash can be tied to an address or account again.
+const salts = new WeakMap<Database, { day: string; key: Buffer }>();
+function daySalt(db: Database, day: string): Buffer {
+  const held = salts.get(db);
+  if (held?.day === day) return held.key;
+  const key = randomBytes(32);
+  salts.set(db, { day, key });
+  db.prepare("DELETE FROM deck_views WHERE day < ?").run(windowStart(new Date(`${day}T00:00:00Z`)));
+  return key;
+}
+
+/** Counts one read of a shared deck's page (§19.7): once per viewer per UTC
+ * day, never the owner's own or a bot's. `address` is the client's IP bucket
+ * (mode.ts clientIp); only its salted hash, with the user agent, is stored. */
+export function recordView(db: Database, deck: { id: number; user_id: number }, viewer: Actor | null,
+  client: { address: string; userAgent: string | undefined }, now = new Date()): void {
+  if (viewer?.user_id === deck.user_id || isBot(client.userAgent)) return;
+  const day = utcDay(now);
+  const who = viewer ? `user:${viewer.user_id}` : `anon:${client.address}\n${client.userAgent}`;
+  const hash = createHmac("sha256", daySalt(db, day)).update(who).digest("base64url");
+  db.prepare("INSERT OR IGNORE INTO deck_views(deck_id, day, viewer) VALUES (?, ?, ?)").run(deck.id, day, hash);
+}

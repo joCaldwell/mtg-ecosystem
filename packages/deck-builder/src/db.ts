@@ -9,7 +9,24 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
+
+// Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
+// an HMAC under a salt held only in memory for one UTC day. Rows past the
+// most-viewed window are pruned when the salt rotates. public_since is when
+// the deck last became Public, for Newest.
+const DISCOVERY = `CREATE TABLE deck_views (
+  deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  viewer TEXT NOT NULL,
+  PRIMARY KEY (deck_id, day, viewer)
+) WITHOUT ROWID;
+CREATE INDEX idx_deck_views_day ON deck_views(day);
+CREATE TABLE public_since (
+  deck_id INTEGER PRIMARY KEY REFERENCES decks(id) ON DELETE CASCADE,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_decks_parent_slug ON decks(parent_slug) WHERE parent_slug IS NOT NULL;`;
 
 // The current shape, run once on a new file. SQLite stores each CREATE
 // statement's text, comments inside it included, in sqlite_master, and an
@@ -674,14 +691,14 @@ CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
             THEN json_object('server',json_extract(OLD.record_json,'$.server')) ELSE '{}' END))
         ON CONFLICT(id) DO NOTHING;
       END;
+${DISCOVERY}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
 export class SchemaError extends AppError {}
 
-// The only step an existing file can still take: from 21, the version
-// Josh's local file stored on 2026-12-07 (STR-17). Delete it, with
-// test/schema/v21.sql, once no database stores 21.
+// Step 22, from 21: the version Josh's local file stored on 2026-12-07
+// (STR-17). Delete it, with test/schema/v21.sql, once no database stores 21.
 function addGameServers(db: Database) {
     // Self-hosted game servers (docs/self-hosted-server.md). Only SHA-256
     // digests of host keys and pairing codes are stored. A game's server is
@@ -717,6 +734,13 @@ function addGameServers(db: Database) {
       END;`);
 }
 
+// Step 23, from 22 (and from 21 after step 22). Decks already Public count
+// as public since they were made.
+function addDiscovery(db: Database) {
+  db.exec(DISCOVERY);
+  db.exec("INSERT INTO public_since(deck_id, at) SELECT id, created_at FROM decks WHERE visibility = 'public'");
+}
+
 export function openDb(path: string = DEFAULT_DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { timeout: 5000 });
@@ -732,7 +756,10 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
         db.exec(SCHEMA);
         db.exec(`INSERT INTO users (id, handle, display_name, is_admin) VALUES (1, 'owner', 'Owner', 1);
           INSERT INTO profile (user_id) VALUES (1);`);
-      } else if (version === "21") addGameServers(db);
+      } else {
+        if (version === "21") addGameServers(db);
+        if (version === "21" || version === "22") addDiscovery(db);
+      }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));
@@ -743,7 +770,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version, or 21;
+// A file that already holds tables must say it is this version, 22 or 21;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -760,7 +787,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +
