@@ -266,7 +266,9 @@ fn ability_loss_and_type_replacement_lower_exactly() {
                 subtypes: vec!["Elk".into()]
             },
             Change::SetColors {
-                colors: vec![Color::G]
+                colors: mtg_contracts::kir::ColorsValue::Listed {
+                    colors: vec![Color::G]
+                }
             },
             Change::SetPowerToughness {
                 power: Some(mtg_contracts::kir::Amount::fixed(3)),

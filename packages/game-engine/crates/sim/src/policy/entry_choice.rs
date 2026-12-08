@@ -68,7 +68,7 @@ pub(super) fn pick<'a>(
         } => Some(object),
         Reason::Replacement { .. }
         | Reason::ChooseValue {
-            kind: ValueKind::CreatureType,
+            kind: ValueKind::CreatureType | ValueKind::Colors,
         } => None,
         _ => return None,
     };

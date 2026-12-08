@@ -73,6 +73,9 @@ pub enum RefKind {
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
+    /// CR 105.4, 608.2d: the colors a resolution choice named, read only
+    /// through [`ColorsValue::Chosen`].
+    ChosenColors,
     /// CR 701.20a, 701.20e: the cards an inspection shows.
     Inspected,
     Pool,
@@ -561,6 +564,11 @@ struct Walk<'a, 'e> {
     /// is performed once (`Node::performed_once_at`) but may read the bound
     /// number; a token recipe there is fixed, an effect may not be.
     random_value: bool,
+    /// The variable of the innermost decided value choice whose body is
+    /// being checked. That body is performed once (CR 608.2d,
+    /// `Node::performed_once_at`); a durable result there is admitted only
+    /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
+    value_choice: Option<u32>,
     out: DerivedRequirements,
 }
 
@@ -718,6 +726,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             direct_sequence_member: false,
             iterated: false,
             random_value: false,
+            value_choice: None,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -746,6 +755,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             direct_sequence_member: false,
             iterated: false,
             random_value: false,
+            value_choice: None,
             step_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
         }
@@ -2401,7 +2411,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
-            Change::SetColors { .. } | Change::AllCreatureTypes => Ok(()),
+            Change::SetColors {
+                colors: ColorsValue::Listed { .. },
+            }
+            | Change::AllCreatureTypes => Ok(()),
+            // CR 608.2d: colors an enclosing decided choice named.
+            Change::SetColors {
+                colors: ColorsValue::Chosen { var },
+            } => {
+                self.bound_reads.insert(*var);
+                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
+                    return scope("chosen colors outside their choice");
+                }
+                Ok(())
+            }
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
                     return kind("empty type change");
@@ -2637,7 +2660,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
-                        Self::audit_control_verb(verb, self.iterated, self.random_value)?;
+                        Self::audit_control_verb(
+                            verb,
+                            self.iterated,
+                            self.random_value,
+                            self.value_choice,
+                        )?;
                     }
                     verb_capabilities(verb, &mut self.out.capabilities);
                 }
@@ -3006,8 +3034,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     return kind("card type choice needs distinct types");
                 }
-                self.bind(*var, RefKind::ChosenValue)?;
-                let result = self.nested(body, true);
+                // CR 105.4: one to five distinct colors.
+                if let &ValueDomain::Colors { minimum, maximum } = value
+                    && !(1 <= minimum && minimum <= maximum && maximum <= 5)
+                {
+                    return kind("color choice needs one to five colors");
+                }
+                let bound = match value {
+                    ValueDomain::Colors { .. } => RefKind::ChosenColors,
+                    _ => RefKind::ChosenValue,
+                };
+                self.bind(*var, bound)?;
+                // CR 608.2d: one decision performs its body once.
+                let outer = self.value_choice.replace(*var);
+                let result = self.nested_with(body, true, false);
+                self.value_choice = outer;
                 self.bound.pop();
                 result
             }
@@ -3633,7 +3674,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         unaudited("choice can suspend with stale candidates")
     }
 
-    fn audit_control_verb(verb: &Verb, iterated: bool, random_value: bool) -> Result<(), KirError> {
+    fn audit_control_verb(
+        verb: &Verb,
+        iterated: bool,
+        random_value: bool,
+        value_choice: Option<u32>,
+    ) -> Result<(), KirError> {
         match verb {
             Verb::Move {
                 to: Destination::OwnerLibraryShuffled,
@@ -3680,6 +3726,19 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if iterated || random_value =>
             {
                 unaudited("durable result inside an iteration or choice body")
+            }
+            // CR 608.2d, 608.2h: a decided value's body is performed once;
+            // a durable result there is admitted only when it saves the
+            // chosen colors as it begins, so its origin needs no binding.
+            Verb::CreateTokens { .. }
+            | Verb::Continuous { .. }
+            | Verb::RestrictCombat { .. }
+            | Verb::InstallReplacement { .. }
+            | Verb::InstallRule { .. }
+            | Verb::AdditionalLandPlays { .. }
+                if value_choice.is_some_and(|var| !saves_chosen_colors(verb, var)) =>
+            {
+                unaudited("durable result inside a value choice that does not read it")
             }
             // CR 115.1d: the direct executor retains announced slot order
             // in the effect capture. The nested executor normalizes a set.
@@ -4557,6 +4616,15 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
 
 fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
     event.pattern().supplies_player(role)
+}
+
+/// Whether `verb` is a continuous effect one of whose changes sets the
+/// colors bound to `var`.
+fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
+    matches!(verb, Verb::Continuous { changes, .. } if changes.iter().any(|change| matches!(
+        change,
+        Change::SetColors { colors: ColorsValue::Chosen { var: read } } if *read == var
+    )))
 }
 
 /// Whether `id` is a player variable in `bound`, innermost binding first.

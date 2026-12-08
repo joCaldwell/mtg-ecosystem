@@ -1338,7 +1338,9 @@ fn continuous_effects_require_battlefield_sources_only_for_source_recipients() {
                 Verb::Continuous {
                     what: what.clone(),
                     changes: vec![Change::SetColors {
-                        colors: vec![crate::Color::R],
+                        colors: ColorsValue::Listed {
+                            colors: vec![crate::Color::R],
+                        },
                     }],
                     until: Until::EndOfTurn,
                 },
@@ -1565,7 +1567,12 @@ fn a_continuous_effect_is_complete_changes_of_distinct_kinds() {
             },
             Layer::Ability,
         ),
-        (Change::SetColors { colors: vec![] }, Layer::Color),
+        (
+            Change::SetColors {
+                colors: ColorsValue::Listed { colors: vec![] },
+            },
+            Layer::Color,
+        ),
         (
             Change::AddTypes {
                 kinds: vec![CardKind::Artifact],
@@ -5827,4 +5834,77 @@ fn cast_spell_filter_admission_is_what_the_reader_reads() {
             "{filter:?}"
         );
     }
+}
+
+/// CR 105.4, 608.2d, 608.2h: a decided colour choice whose one lasting
+/// effect saves the named colours. A lasting effect inside the choice that
+/// never reads it, a read outside the choice or of another kind of value,
+/// a type atom reading colours, and bounds outside one to five all reject.
+#[test]
+fn a_colour_choice_admits_only_the_setter_that_reads_it() {
+    let targets = creature_target();
+    let env = spell(&targets);
+    let you = PlayerExpr::you(Context::Spell);
+    let set = |colors| {
+        Node::Do(Verb::Continuous {
+            what: SetExpr::target(0),
+            changes: vec![Change::SetColors { colors }],
+            until: Until::EndOfTurn,
+        })
+    };
+    let choose = |kind, body| Node::Choose {
+        var: 1,
+        chooser: ChoiceBy::decision(you.clone()),
+        domain: ChoiceDomain::Value { kind },
+        body: Box::new(body),
+    };
+    let colors = |minimum, maximum| ValueDomain::Colors { minimum, maximum };
+    let chosen = ColorsValue::Chosen { var: 1 };
+    assert_eq!(
+        check(&choose(colors(1, 1), set(chosen.clone())), &env).map(|_| ()),
+        Ok(())
+    );
+    assert!(
+        choose(colors(1, 1), set(chosen.clone()))
+            .performed_once_at(&[0])
+            .is_some()
+    );
+    let listed = ColorsValue::Listed {
+        colors: vec![crate::Color::R],
+    };
+    assert_eq!(
+        check(&choose(colors(1, 1), set(listed)), &env).map(|_| ()),
+        Err(KirError::Unaudited(
+            "durable result inside a value choice that does not read it".into()
+        ))
+    );
+    assert_eq!(
+        check(&set(chosen.clone()), &env).map(|_| ()),
+        Err(KirError::Scope("chosen colors outside their choice".into()))
+    );
+    assert_eq!(
+        check(
+            &choose(ValueDomain::CreatureType, set(chosen.clone())),
+            &env
+        )
+        .map(|_| ()),
+        Err(KirError::Scope("chosen colors outside their choice".into()))
+    );
+    for (minimum, maximum) in [(0, 1), (2, 1), (1, 6)] {
+        assert_eq!(
+            check(&choose(colors(minimum, maximum), set(chosen.clone())), &env).map(|_| ()),
+            Err(KirError::Type(
+                "color choice needs one to five colors".into()
+            ))
+        );
+    }
+    // A type atom cannot read a colour choice.
+    let destroy = Node::Do(Verb::Destroy {
+        what: SetExpr::battlefield(Pred(vec![Atom::ChosenValue { var: 1 }])),
+        regeneration_forbidden: false,
+    });
+    assert_eq!(
+        check(&choose(colors(1, 1), destroy), &env).map(|_| ()),
+        Err(KirError::Scope("chosen value outside its choice".into()))
+    );
 }
