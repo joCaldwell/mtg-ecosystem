@@ -102,6 +102,30 @@ impl CostLock {
     }
 }
 
+fn mana_ability_lock(
+    txn: &RulesTxn,
+    activator: PlayerId,
+    source: ObjectId,
+    ability: &ManaAbility,
+) -> Result<Option<CostLock>, String> {
+    if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
+        return Ok(None);
+    }
+    activation_cost_lock(txn, source, activator, true, &[])
+}
+
+fn mana_ability_quote(
+    txn: &RulesTxn,
+    activator: PlayerId,
+    source: ObjectId,
+    ability: &ManaAbility,
+) -> Result<Option<ManaCost>, String> {
+    let Some(lock) = mana_ability_lock(txn, activator, source, ability)? else {
+        return Ok(ability.costs.mana().cloned());
+    };
+    locked_activation_total(ability.costs.fixed_mana(), Some(&lock)).map(Some)
+}
+
 /// CR 601.2f, 602.2b: the announced activation total after its locked
 /// changes (no lock: the announced total itself).
 pub(super) fn locked_activation_total(
@@ -184,30 +208,26 @@ impl RulesTxn {
 
     /// CR 601.2f, 602.2b, 605.1a: a priced mana ability's lock, taken as
     /// its activation begins; none for an ability without mana.
+    #[inline]
     pub(super) fn mana_ability_lock(
         &self,
         activator: PlayerId,
         source: ObjectId,
         ability: &ManaAbility,
     ) -> Result<Option<CostLock>, String> {
-        if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
-            return Ok(None);
-        }
-        activation_cost_lock(self, source, activator, true, &[])
+        mana_ability_lock(self, activator, source, ability)
     }
 
     /// The fixed mana a priced mana ability of `source` would cost
     /// `activator` now; none for an ability without mana.
+    #[inline]
     pub(super) fn mana_ability_quote(
         &self,
         activator: PlayerId,
         source: ObjectId,
         ability: &ManaAbility,
     ) -> Result<Option<ManaCost>, String> {
-        let Some(lock) = self.mana_ability_lock(activator, source, ability)? else {
-            return Ok(ability.costs.mana().cloned());
-        };
-        locked_activation_total(ability.costs.fixed_mana(), Some(&lock)).map(Some)
+        mana_ability_quote(self, activator, source, ability)
     }
 
     /// CR 601.2f, 602.2b: the activated ability's own cost changes that
