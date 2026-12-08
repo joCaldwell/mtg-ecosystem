@@ -378,6 +378,11 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/step"), PrintedClause::Condition));
             }
+            // CR 502.3: "can't untap more than N ... during their untap
+            // steps" prints the step it limits as its "during".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepLimit(_)) = node {
+                clauses.push((format!("{path}/who"), PrintedClause::Condition));
+            }
             // CR 118.9, 601.2b: "you may [cost] rather than pay this spell's
             // mana cost" prints the caster's choice of the alternative cost.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AlternativeCost(_)) = node {

@@ -78,6 +78,7 @@ mod simultaneous_sets;
 mod source_copies;
 mod source_exclusion;
 mod source_host;
+mod spell_rule_scopes;
 mod split;
 mod stack_spell_filters;
 mod step_results;

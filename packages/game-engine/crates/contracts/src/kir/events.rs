@@ -1275,7 +1275,7 @@ fn check_event_branches(
 }
 
 /// True when some atom, at any depth of alternatives, satisfies `test`.
-fn any_atom(pred: &Pred, test: &impl Fn(&Atom) -> bool) -> bool {
+pub(super) fn any_atom(pred: &Pred, test: &impl Fn(&Atom) -> bool) -> bool {
     pred.0.iter().any(|atom| {
         test(atom)
             || matches!(atom, Atom::AnyOf { alternatives }

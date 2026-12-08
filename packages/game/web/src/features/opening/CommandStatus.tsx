@@ -2,12 +2,22 @@ import type { CommandSnapshot } from '../../session/command.ts';
 import styles from './CommandStatus.module.css';
 
 /** What the choice status says now, or null when it has nothing to say.
- * `table` drops the plain "choices are ready" line, which the table's own
- * controls already show. */
+ * `table` says only what the table's own controls do not: a refused or
+ * uncertain choice, or storage that blocks sending, in a few words. */
 export function commandMessage(command: CommandSnapshot, connected: boolean, table = false): string | null {
-  const message = commandLine(command);
-  if (message && !(table && command.phase === 'ready' && !command.disposition)) return message;
+  const message = table ? tableLine(command) : commandLine(command);
+  if (message) return message;
   return !connected && command.commandId ? '' : null;
+}
+function tableLine(command: CommandSnapshot): string | null {
+  switch (command.phase) {
+    case 'ready': return command.disposition === 'rejected' ? 'Choice refused · choose again' : null;
+    // Accepted and pending is the normal path: the table's own busy state says it.
+    case 'unresolved': return command.failure === 'transport' ? 'Choice not confirmed' : null;
+    case 'awaiting-refresh': return command.disposition === 'rejected' ? 'Choice refused · refreshing' : null;
+    case 'blocked': return command.failure === 'binding' ? 'Sending blocked: saved choice is for another table' : 'Sending blocked: browser storage unavailable';
+    default: return null;
+  }
 }
 function commandLine(command: CommandSnapshot): string | null {
   switch (command.phase) {
@@ -34,8 +44,8 @@ export function CommandStatus({ command, connected, onRetry, table = false }: {
   const message = commandMessage(command, connected, table);
   if (message === null) return null;
   return <section className={table ? styles.inline : styles.status} aria-label="Choice status">
-    {message && <p role="status" aria-live="polite">{message}</p>}
-    {command.phase === 'unresolved' && <button type="button" disabled={!connected} onClick={onRetry}>Check or retry saved choice</button>}
-    {!connected && command.commandId && <p>Reconnect by reimporting the same seat file. Releasing or refreshing this page does not undo the saved choice.</p>}
+    {message && <p role="status" aria-live="polite" title={table ? commandLine(command) ?? undefined : undefined}>{message}</p>}
+    {command.phase === 'unresolved' && <button type="button" disabled={!connected} onClick={onRetry}>{table ? 'Retry' : 'Check or retry saved choice'}</button>}
+    {!connected && command.commandId && !table && <p>Reconnect by reimporting the same seat file. Releasing or refreshing this page does not undo the saved choice.</p>}
   </section>;
 }
