@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { GameSurface, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions } from "@multiverse/game-ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GameSurface, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
 import { pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
@@ -358,24 +358,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
       {/* The rule is the table's, changeable until your own hand is kept. */}
       {!started && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></TableActionGroup>}
-      {opening.mulligans > 0 && <TableActionGroup className={styles.setAside} divided>
-        <span className={styles.backs} aria-hidden="true">
-          {Array.from({ length: Math.min(opening.mulligans, 3) }, (_, i) => <span key={i} style={{ "--i": i } as CSSProperties} />)}
-        </span>
-        <TableActionNote><b>{opening.mulligans}</b> {mode === "practice" ? "redraw" : "mulligan"}{opening.mulligans === 1 ? "" : "s"}</TableActionNote>
-      </TableActionGroup>}
+      <TableSetAside count={opening.mulligans} word={mode === "practice" ? "redraw" : "mulligan"} />
       {required > 0 && <TableActionNote id={bottomNote} divided alert={opening.bottom.length < required}>
         Bottom <b>{opening.bottom.length} of {required}</b></TableActionNote>}
-      <TableAction disabled={busy || !openingState?.can_mulligan} onClick={() => act({ type: "mulligan", ...mine })}>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" /></svg>
-        {mode === "practice" ? "Redraw seven" : "Mulligan"}
-        {/* CR 103.5c: the first mulligan in multiplayer is free. */}
-        {mode === "commander" && opening.mulligans === 0 && <small>free</small>}
-      </TableAction>
-      <TableAction tone="go" disabled={busy || !openingState?.can_keep}
-        aria-describedby={required > 0 ? bottomNote : undefined} onClick={() => act({ type: "keep", ...mine })}>
-        Keep <span>{ownedIds(v, "hand", side).length - required}</span>
-      </TableAction>
+      {/* CR 103.5c: the first mulligan in multiplayer is free. */}
+      <TableMulligan disabled={busy || !openingState?.can_mulligan} onClick={() => act({ type: "mulligan", ...mine })}
+        label={mode === "practice" ? "Redraw seven" : "Mulligan"} free={mode === "commander" && opening.mulligans === 0} />
+      <TableKeep disabled={busy || !openingState?.can_keep} count={ownedIds(v, "hand", side).length - required}
+        aria-describedby={required > 0 ? bottomNote : undefined} onClick={() => act({ type: "keep", ...mine })} />
     </TableActions>
   ) : waiting.length > 0 && (
     <TableActions label="Opening hands">
