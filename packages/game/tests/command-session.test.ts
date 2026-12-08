@@ -145,4 +145,3 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
 });
 
 // ---- ReadSession + CommandLifecycle integration ----
-
