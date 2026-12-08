@@ -224,7 +224,11 @@ fn a_dead_creature_returns_to_the_battlefield() {
         if let Return::StolenToOwner = row {
             cast_at(&mut g, 0, before, &[5, 6, 7]);
             settle(&mut g);
-            assert_eq!(g.current(before).unwrap().controller, PlayerId(0), "{row:?}");
+            assert_eq!(
+                g.current(before).unwrap().controller,
+                PlayerId(0),
+                "{row:?}"
+            );
         }
         match row {
             Return::StolenToOwner | Return::Commander => cast_at(&mut g, 1, before, &[8, 9]),

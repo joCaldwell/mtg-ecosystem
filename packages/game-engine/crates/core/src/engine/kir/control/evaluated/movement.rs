@@ -1110,7 +1110,9 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                 successor @ Ref::EventObject {
                     role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
                 },
-        } => matches!(txn.evaluated_object(task, successor), Ok(Resolved::Present(id)) if id == *object),
+        } => {
+            matches!(txn.evaluated_object(task, successor), Ok(Resolved::Present(id)) if id == *object)
+        }
         _ => true,
     };
     if objects.is_empty()
