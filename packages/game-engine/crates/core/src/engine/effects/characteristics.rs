@@ -208,7 +208,20 @@ fn carry_spell_changes(
     let handles = txn.capture_trigger_source_handles(permanent)?;
     for index in carried {
         let effect = &mut txn.rules_mut().effects[index];
-        if let ResolvedEffectKind::Continuous { targets, .. } = &mut effect.kind {
+        if let ResolvedEffectKind::Continuous {
+            targets, changes, ..
+        } = &mut effect.kind
+        {
+            // CR 613.4c: the permanent keeps the spell's own delta.
+            let member = targets.iter().position(|t| *t == spell);
+            for change in changes.iter_mut() {
+                if let ResolvedChange::PowerToughness { deltas } = change {
+                    let delta = member
+                        .and_then(|m| deltas.get(m))
+                        .ok_or("missing member delta")?;
+                    deltas.push(delta.clone());
+                }
+            }
             targets.push(permanent);
             effect.target_handles.extend(handles.iter().cloned());
         }
@@ -679,16 +692,20 @@ fn derived_characteristics_with_sources(
         else {
             continue;
         };
-        if !targets.contains(&object) || !c.has_type(CardKind::Creature) {
+        let Some(member) = targets.iter().position(|t| *t == object) else {
+            continue;
+        };
+        if !c.has_type(CardKind::Creature) {
             continue;
         }
         for change in changes {
-            if let ResolvedChange::PowerToughness { power, toughness } = change {
-                c.power.as_mut().ok_or("modified power")?.add(power);
+            if let ResolvedChange::PowerToughness { deltas } = change {
+                let delta = deltas.get(member).ok_or("missing member delta")?;
+                c.power.as_mut().ok_or("modified power")?.add(&delta.power);
                 c.toughness
                     .as_mut()
                     .ok_or("modified toughness")?
-                    .add(toughness);
+                    .add(&delta.toughness);
             }
         }
     }

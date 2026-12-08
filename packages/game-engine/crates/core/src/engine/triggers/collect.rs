@@ -690,11 +690,12 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
     let mut start = 0;
     for group in groups {
         let source = group.source;
+        let key = group.source_key();
         let ability = group.ability;
         let units = start..group.end;
         start = group.end;
         let definition = txn
-            .face_definition(source.card, source.face)?
+            .face_definition(key)?
             .triggered
             .get(ability as usize)
             .cloned()

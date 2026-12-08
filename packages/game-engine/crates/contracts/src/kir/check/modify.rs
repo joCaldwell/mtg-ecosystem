@@ -675,6 +675,21 @@ impl Walk<'_, '_> {
                 _ => unaudited("pump set"),
             };
         }
+        // CR 107.1b, 611.2c, 701.10b-c: "double its power": each delta is
+        // fixed or the member's own stat on that axis, sign kept, read for
+        // every member as the effect begins.
+        let own = [(power, Stat::Power), (toughness, Stat::Toughness)];
+        if own
+            .iter()
+            .any(|(delta, axis)| delta.is_recipient_signed_stat(*axis))
+        {
+            if !own.iter().all(|(delta, axis)| {
+                delta.as_fixed().is_some() || delta.is_recipient_signed_stat(*axis)
+            }) {
+                return unaudited("mixed recipient stat pump");
+            }
+            return self.counted_pump_recipient(what);
+        }
         // Each delta is fixed, or the magnitude of a value read as the
         // effect begins: the announced X or one resolution count.
         let read = [power, toughness]
@@ -721,6 +736,13 @@ impl Walk<'_, '_> {
             } if self.target_has_facts(*slot) => {}
             _ => self.audit_verb_amount(x)?,
         }
+        self.counted_pump_recipient(what)
+    }
+
+    /// CR 608.2h, 611.2c: the recipients of a P/T change that reads a
+    /// value as it begins: the exact source of an ability, its host, an
+    /// event's creature, one announced permanent or a board-wide set.
+    fn counted_pump_recipient(&self, what: &SetExpr) -> Result<Tiers, KirError> {
         match what {
             SetExpr::One {
                 object: Ref::Source,
@@ -735,7 +757,13 @@ impl Walk<'_, '_> {
             } => Ok(Tiers::EXECUTES),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } if permanent_target(*slot)? => Ok(Tiers::EXECUTES),
+            } if matches!(
+                self.domain(*slot)?,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            ) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,

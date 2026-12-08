@@ -995,6 +995,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PlayerRule(_)
                 | E::PreventDamage(_)
                 | E::Prohibit(_)
+                | E::MultiplyPt(_)
                 | E::Pump(_)
                 | E::PutCounters(_)
                 | E::Regenerate(_)
@@ -1088,6 +1089,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Replacement(_)
             | S::UntapStepSuppression(_)
             | S::UntapDuringStep(_)
+            | S::UntapStepLimit(_)
     )
 }
 

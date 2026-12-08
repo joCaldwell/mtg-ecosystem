@@ -233,7 +233,9 @@ fn creator_program_holds(
     creator: ObjectId,
     holds: &mut dyn FnMut(&SpellProgram) -> bool,
 ) -> Result<bool, String> {
-    let definition = txn.definition(creator.card)?;
+    // CAP-73 1b: keeps the creator's values key, as a resolution trigger's
+    // creator program does, so a token a copied ability made restores.
+    let definition = txn.physical_definition(creator.card)?;
     Ok([CardFace::Front, CardFace::Back]
         .into_iter()
         .filter_map(|face| definition.face(face))
@@ -1014,7 +1016,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         // card of this game whose face grants the recipe may be its origin.
         let granted_creates = |creates: &dyn Fn(&SpellProgram) -> bool| -> Result<bool, String> {
             for card in &txn.prepared.config.cards {
-                let definition = txn.definition(card.id)?;
+                let definition = txn.card_definition(card.id)?;
                 let mut granted = [CardFace::Front, CardFace::Back]
                     .into_iter()
                     .filter_map(|face| definition.face(face))
@@ -1089,7 +1091,10 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                     )
                                     && (!*original_face_down
                                         || original.face == CardFace::Front
-                                            && txn.definition(original.card)?.face_down.is_some()
+                                            && txn
+                                                .physical_definition(original.card)?
+                                                .face_down
+                                                .is_some()
                                             && txn.state.rules.objects.get(id).is_none_or(
                                                 |token| token.id.face == CardFace::Front,
                                             ))
@@ -1142,7 +1147,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         || (*original_face_down
                             && (original.face != CardFace::Front
                                 || txn.state.rules.tokens.contains_key(&original.card)
-                                || txn.definition(original.card)?.face_down.is_none()))
+                                || txn.physical_definition(original.card)?.face_down.is_none()))
                         || txn.current(*original).is_ok_and(|object| {
                             object.zone == Zone::Stack && object.face_down != *original_face_down
                         })

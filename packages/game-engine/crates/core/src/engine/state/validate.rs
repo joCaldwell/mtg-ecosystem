@@ -40,7 +40,7 @@ fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     if id.face == CardFace::Front {
         return Ok(true);
     }
-    let root = txn.definition(id.card)?;
+    let root = txn.physical_definition(id.card)?;
     Ok(matches!(
         root.layout,
         FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
@@ -157,7 +157,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // CR 701.27a, 712.9-712.10, 712.18: only a transforming card's
     // permanent has transformed, and the face it shows is a permanent.
     for object in s.rules.objects.values().filter(|o| o.transforms > 0) {
-        let definition = txn.definition(object.id.card)?;
+        let definition = txn.physical_definition(object.id.card)?;
         if object.zone != Zone::Battlefield
             || object.hideaway.is_some()
             || !txn.entered_face_admitted(object.id)?
@@ -187,7 +187,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             || object.transforms != 0
             || object.id.face != CardFace::Front
             || s.rules.tokens.contains_key(&object.id.card)
-            || txn.definition(object.id.card)?.face_down.is_none()
+            || txn.physical_definition(object.id.card)?.face_down.is_none()
         {
             return Err("snapshot has an impossible face-down object".into());
         }
@@ -210,7 +210,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 || object.hideaway.is_some()
                 || object.id.face != CardFace::Front
                 || player.0 as usize >= s.rules.players.len()
-                || txn.definition(object.id.card)?.layout != FaceLayout::Adventurer)
+                || txn.physical_definition(object.id.card)?.layout != FaceLayout::Adventurer)
         {
             return Err("snapshot has an impossible adventure permission".into());
         }
@@ -235,7 +235,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         ) {
             continue; // Source-independent entries are checked by validate_trigger_state.
         }
-        let definition = txn.definition(entry.source_id()?.card)?;
+        let definition = txn.physical_definition(entry.source_id()?.card)?;
         let invalid = if entry.kind.is_spell() {
             entry.source_face != CardFace::Front || entry.source_transforms != 0
         } else if definition.transforms() {
@@ -715,5 +715,6 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     txn.validate_legend_state()?;
+    txn.validate_untap_step_state()?;
     Ok(txn.validate_combat_state()?)
 }

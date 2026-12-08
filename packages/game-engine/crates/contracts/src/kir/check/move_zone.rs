@@ -39,13 +39,13 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerHand | Destination::OwnerLibraryTop | Destination::Exile,
             ) => Ok(Tiers::EXECUTES),
-            // CR 608.2n, 701.24c: the resolving spell shuffles itself into
-            // its owner's library as it leaves the stack.
+            // CR 608.2n, 701.24c: the resolving spell exiles itself or
+            // shuffles itself into its owner's library as it leaves the stack.
             (
                 SetExpr::One {
                     object: Ref::Source,
                 },
-                Destination::OwnerLibraryShuffled,
+                Destination::OwnerLibraryShuffled | Destination::Exile,
             ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
             // CR 401.1, 404.1, 701.24c: the announced player shuffles their
             // entire graveyard into their library, even if no card moves.

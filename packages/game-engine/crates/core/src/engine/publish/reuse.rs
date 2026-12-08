@@ -58,6 +58,7 @@ impl Frame {
                     groups: _,
                     kept: _,
                 }
+                | Frame::UntapStep { choice: _ }
                 | Frame::ChooseModes { cast: _ }
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ }

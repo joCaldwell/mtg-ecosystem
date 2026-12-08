@@ -353,25 +353,22 @@ fn validate_program(
         single_cost_object,
         chosen_counter_removal,
     };
-    // CR 608.2c, n: the resolving spell's own shuffle completes the
-    // invocation when its source leaves the stack.
+    // CR 608.2c, n: the resolving spell's own shuffle or exile completes
+    // the invocation when its source leaves the stack.
     if p.instructions
         .iter()
         .enumerate()
         .any(|(index, instruction)| {
-            matches!(
-                instruction.verb(),
-                Some(kir::Verb::Move {
-                    what: kir::SetExpr::One {
-                        object: kir::Ref::Source
-                    },
-                    to: kir::Destination::OwnerLibraryShuffled,
-                })
-            ) && (index + 1 != p.instructions.len()
-                || p.resolution != SpellResolution::Instructions)
+            context == Context::Spell
+                && instruction
+                    .verb()
+                    .and_then(kir::Verb::spell_departure)
+                    .is_some()
+                && (index + 1 != p.instructions.len()
+                    || p.resolution != SpellResolution::Instructions)
         })
     {
-        return cell("program", "resolving_spell_shuffle_must_be_final");
+        return cell("program", "resolving_spell_departure_must_be_final");
     }
     let followups: Vec<_> = p
         .instructions
@@ -467,7 +464,8 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::Total { .. }
         | Amount::Distinct { .. }
         | Amount::UpkeepsInControl { .. }
-        | Amount::Votes { .. } => return false,
+        | Amount::Votes { .. }
+        | Amount::SignedStatOf { .. } => return false,
         Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
         Amount::Difference {

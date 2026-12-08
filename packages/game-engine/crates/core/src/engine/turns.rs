@@ -172,7 +172,10 @@ fn playable_land_face(
         .objects
         .get(&card)
         .ok_or("invalid land source")?;
-    let definition = txn.face_definition(card, face)?;
+    let definition = txn
+        .card_definition(card)?
+        .face(face)
+        .ok_or("card has no selected face")?;
     Ok(definition.characteristics.kind == CardKind::Land
         && definition.capabilities.contains(&Capability::LandPlayV1)
         && txn.state.rules.cards[&card].owner == player
@@ -291,20 +294,7 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     }
     match txn.state.rules.turn.step {
         TurnStep::Untap => {
-            // CR 502.3-4: simultaneous untap, with no priority in this step.
-            let occurrences = txn
-                .untap_step_set()?
-                .into_iter()
-                .map(|object| ProposedEvent::Untap { object })
-                .collect::<Vec<_>>();
-            if !occurrences.is_empty() {
-                txn.commit_batch(
-                    BatchCause::UntapStep,
-                    EventGroup::Simultaneous { occurrences },
-                )?;
-            }
-            txn.rules_mut().frame = Frame::Transition;
-            return Ok(());
+            return txn.begin_untap_step();
         }
         TurnStep::Draw => {
             if let Some(player) = txn.state.rules.active {

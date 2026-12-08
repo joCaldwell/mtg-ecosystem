@@ -1546,6 +1546,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 e.for_each.as_deref(),
             )
         }
+        E::MultiplyPt(e) => {
+            reads_only(s, &["what", "stat", "factor", "times", "duration"])?;
+            pump::multiply(cx, e)
+        }
         E::Draw(draw) => draw::lower(cx, draw),
         E::Mill(action) => mill::lower(cx, action),
         E::Discard(action) => discard::lower(cx, action),
@@ -1763,7 +1767,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::ShufflePile(_)
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
-        | E::MultiplyPt(_)
         | E::SwitchPt(_)
         | E::CantHaveAbilities(_)
         | E::PlayerGainAbilities(_)

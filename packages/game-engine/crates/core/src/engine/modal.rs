@@ -354,10 +354,14 @@ fn modal_declaration<'txn>(
             .as_ref(),
         // CR 113.7a: read from the grantor face the identity names.
         StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Granted { grant, face },
+            ability: ability @ EffectiveTriggerAbility::Granted { grant, .. },
             ..
         } => ability_layers::granted_triggered(
-            txn.face_definition(grant.grantor.card, *face)?,
+            txn.face_definition(
+                ability
+                    .grantor_key()
+                    .ok_or("granted trigger without its grantor")?,
+            )?,
             *grant,
         )?
         .modal

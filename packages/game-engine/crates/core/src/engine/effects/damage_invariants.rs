@@ -220,7 +220,7 @@ fn validate_characteristic_identity(
     zone: Zone,
     c: &Characteristics,
 ) -> Result<(), String> {
-    let definition = txn.definition(source.card)?;
+    let definition = txn.physical_definition(source.card)?;
     if transforms > 0 && !definition.transforms() {
         return Err("captured facts transformed a card that does not transform".into());
     }
