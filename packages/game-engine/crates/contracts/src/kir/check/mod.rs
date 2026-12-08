@@ -1641,7 +1641,16 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
         match to {
-            Destination::Battlefield { controller, .. } => self.player(controller),
+            Destination::Battlefield {
+                controller,
+                counters,
+                ..
+            } => {
+                self.player(controller)?;
+                counters
+                    .iter()
+                    .try_for_each(|entry| self.amount(&entry.amount))
+            }
             Destination::Exile
             | Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource

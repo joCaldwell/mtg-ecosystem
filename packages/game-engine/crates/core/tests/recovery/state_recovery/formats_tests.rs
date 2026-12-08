@@ -2500,6 +2500,7 @@ fn registered_exile_capture() -> Game {
                 to: Destination::Battlefield {
                     controller: PlayerExpr::OwnerOf { object },
                     tapped: false,
+                    counters: vec![],
                 },
             })),
         },
