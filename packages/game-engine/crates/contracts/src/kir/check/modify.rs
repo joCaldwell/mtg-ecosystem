@@ -582,15 +582,12 @@ impl Walk<'_, '_> {
             InstallableRule::DamageCantBePrevented { .. } => {
                 unaudited("qualified unpreventable damage")
             }
-            InstallableRule::SpellAbility(grant)
-                if matches!(grant.caster, PlayerExpr::Is { .. })
-                    && grant.grant_admitted()
-                    && grant.spells.is_empty()
-                    && grant.nth.is_none() =>
+            InstallableRule::SpellRule(rule)
+                if matches!(rule.caster, PlayerExpr::Is { .. }) && rule.admitted() =>
             {
                 Ok(())
             }
-            InstallableRule::SpellAbility(_) => unaudited("installed spell grant scope"),
+            InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
         }
     }
 
