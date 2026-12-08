@@ -1,3 +1,5 @@
+import { protocolSchemaHash } from '../../../generated/sdk-identity.ts';
+
 export interface ProductSessionIdentity {
   readonly profile: string;
   readonly catalog_sha256: string;
@@ -17,6 +19,8 @@ export function isQualifiedProductSession(identity: ProductSessionIdentity | und
 export interface ServerBuildIdentity extends ProductSessionIdentity {
   /** Digest of everything else the download runs (server/self-hosted-update.ts payloadDigest). */
   readonly payload_sha256: string;
+  /** Native protocol schema the build speaks (the witness receipt's protocol_schema_sha256). */
+  readonly protocol_schema_sha256: string;
 }
 // Self-hosted builds qualify through the audited packaged run alone: add a
 // download's exact build only with the receipt of
@@ -34,9 +38,11 @@ const approvedServerBuilds: readonly ServerBuildIdentity[] = [
   },
 ];
 
-/** A self-hosted server's exact build; a checkout (no payload) never qualifies. */
+/** A self-hosted server's exact build; a checkout (no payload) never qualifies.
+ * A build whose protocol differs from this site's table client never qualifies,
+ * so the server is told to update instead of opening a table that cannot read it. */
 export function isQualifiedServerBuild(identity: ProductSessionIdentity | undefined, payload_sha256: string | null): boolean {
-  return !!identity && payload_sha256 !== null && approvedServerBuilds.some(value => same(value, identity) && value.payload_sha256 === payload_sha256);
+  return !!identity && payload_sha256 !== null && approvedServerBuilds.some(value => same(value, identity) && value.payload_sha256 === payload_sha256 && value.protocol_schema_sha256 === protocolSchemaHash);
 }
 
 function same(a: ProductSessionIdentity, b: ProductSessionIdentity): boolean {
