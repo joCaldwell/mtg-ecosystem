@@ -1297,12 +1297,13 @@ impl HistoryRecord {
             (HistoryField::ManaSpent { color: Some(color) }, HistoryFact::Cast { cast }) => {
                 Ok(cast.spent.get(&color).cloned().unwrap_or_default())
             }
-            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => {
-                Ok(cast.spent.values().fold(Quantity::zero(), |mut total, paid| {
+            (HistoryField::ManaSpent { color: None }, HistoryFact::Cast { cast }) => Ok(cast
+                .spent
+                .values()
+                .fold(Quantity::zero(), |mut total, paid| {
                     total.add(paid);
                     total
-                }))
-            }
+                })),
             _ => Err("history occurrence has no selected numeric field".into()),
         }
     }
