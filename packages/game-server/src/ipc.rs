@@ -358,7 +358,10 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
             }
             Err(reason) => failure(&reason),
         },
-        WorkerCommand::Shutdown => WorkerReply::Stopped,
+        WorkerCommand::Shutdown => match worker.flush_clock(Instant::now()) {
+            Ok(()) => WorkerReply::Stopped,
+            Err(reason) => failure(&reason),
+        },
     }
 }
 /// stdout is EXCLUSIVELY framed IPC. Files and cgroup facts are host-private.

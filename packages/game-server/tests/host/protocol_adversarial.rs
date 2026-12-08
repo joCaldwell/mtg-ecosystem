@@ -212,7 +212,13 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
         store.commit(store.generation(), transition).unwrap(),
         CommitResult::Committed(_)
     ));
-    let stored = store.stream_page(0, 0, 32).unwrap();
+    let (next, entries) = store.latest_entries(0).unwrap();
+    let stored = StreamPage {
+        protocol_version: 2,
+        entries,
+        next: Counter::new(next),
+        has_more: false,
+    };
     let expected = StreamPage {
         protocol_version: 2,
         entries: vec![StreamEntry {
