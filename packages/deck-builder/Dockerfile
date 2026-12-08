@@ -3,20 +3,20 @@
 # docker build -f packages/deck-builder/Dockerfile -t multiverse .
 FROM node:26-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec AS dependencies
 WORKDIR /app
-COPY package.json package-lock.json tsconfig.base.json ./
+COPY package.json package-lock.json ./
 COPY packages/deck-builder/package.json packages/deck-builder/package.json
 COPY packages/multiverse/package.json packages/multiverse/package.json
 COPY packages/game-ui/package.json packages/game-ui/package.json
 COPY packages/game/package.json packages/game/package.json
 COPY packages/game-server/sdk/package.json packages/game-server/sdk/package.json
-RUN npm ci --workspace=packages/multiverse --include-workspace-root
+RUN --mount=type=cache,target=/root/.npm npm ci --workspace=packages/multiverse --include-workspace-root --no-audit --no-fund
 
 # The game SDK is built from its tracked Rust export with its own lock: no native
 # build. Its node_modules stay in this stage; only dist/ and generated/ leave it.
 FROM node:26-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec AS sdk
 WORKDIR /app/packages/game-server/sdk
 COPY packages/game-server/sdk/package.json packages/game-server/sdk/package-lock.json ./
-RUN npm ci --ignore-scripts --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
 COPY packages/game-server/sdk/tsconfig.json ./
 COPY packages/game-server/sdk/schema schema
 COPY packages/game-server/sdk/src src
@@ -24,14 +24,14 @@ COPY packages/game-server/sdk/scripts/build.mjs packages/game-server/sdk/scripts
 COPY packages/game-server/tools/client-artifacts.ts packages/game-server/tools/presentation.schema.json ../tools/
 RUN npm run build
 
+# Browser bundle stage: copy only frontend inputs before `vite build` so
+# backend-only edits keep the web build layer cached.
 FROM dependencies AS build
-COPY packages/deck-builder/src packages/deck-builder/src
-COPY packages/multiverse/src packages/multiverse/src
+COPY tsconfig.base.json ./
 COPY packages/multiverse/web packages/multiverse/web
 COPY packages/multiverse/tsconfig.json packages/multiverse/vite.config.ts packages/multiverse/
 COPY packages/game-ui/src packages/game-ui/src
 COPY packages/game/web/src packages/game/web/src
-COPY packages/game/server packages/game/server
 COPY packages/game/shared packages/game/shared
 COPY packages/game/generated/sdk-identity.ts packages/game/generated/sdk-identity.ts
 COPY packages/game/sdk-qualification.json packages/game/sdk-qualification.json
@@ -43,10 +43,13 @@ COPY packages/game-server/sdk/src packages/game-server/sdk/src
 COPY --from=sdk /app/packages/game-server/sdk/dist packages/game-server/sdk/dist
 COPY --from=sdk /app/packages/game-server/sdk/generated packages/game-server/sdk/generated
 COPY packages/game/scripts/check-sdk-runtime.mjs packages/game/scripts/check-sdk-runtime.mjs
-RUN node packages/game/scripts/check-sdk-runtime.mjs --tracked-schema
+RUN node packages/game/scripts/check-sdk-runtime.mjs --tracked-schema \
+    && npm exec --workspace=packages/multiverse -- vite build
+COPY packages/deck-builder/src packages/deck-builder/src
+COPY packages/multiverse/src packages/multiverse/src
+COPY packages/game/server packages/game/server
 COPY packages/deck-builder/scripts/check-runtime.mjs packages/deck-builder/scripts/check-runtime.mjs
-RUN npm exec --workspace=packages/multiverse -- vite build \
-    && node packages/deck-builder/scripts/check-runtime.mjs --manifest \
+RUN node packages/deck-builder/scripts/check-runtime.mjs --manifest \
     && node packages/deck-builder/scripts/check-runtime.mjs --manifest --package packages/multiverse \
     && node packages/deck-builder/scripts/check-runtime.mjs --manifest --package packages/game
 

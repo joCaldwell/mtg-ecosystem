@@ -72,36 +72,46 @@ logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`.
 
 **Download and updates.** The download is `multiverse-server-linux-x64.tar.gz`
-(ustar), a bundled runtime: the release `mtg-server` (catalog embedded), the
-pinned official Node (`inputs.lock.json`), the server and seat consumers bundled
-by esbuild, and `build.json`. That names the commit, its release number (the
-commit's committer time), the exact identity, every file's SHA-256 and the payload
-digest over every file but `mtg-server`. Releases come from merged main. The
-build exports the commit into the fixed root `/var/tmp/multiverse-server-build`
-with empty `RUSTFLAGS`, so two builds of one commit give the same bytes.
+(ustar, `gzip -n -1`), carrying release `mtg-server` (catalog embedded), pinned
+Node (`inputs.lock.json`), esbuild-bundled server/seat workers and `build.json`
+(commit, committer-time release number, exact identity, file SHA-256s and
+payload digest over non-engine files). Releases come from merged main. `build`
+uses a persistent clean worktree at `/var/tmp/multiverse-server-build/source`
+with empty `RUSTFLAGS`, incremental release Cargo (`CARGO_INCREMENTAL=1`,
+`CARGO_PROFILE_RELEASE_OPT_LEVEL=1`, `CARGO_PROFILE_RELEASE_LTO=off`), an engine
+binary cache, hard-linked lockfile-keyed `node_modules` and cached SDK/Node
+runtimes.
 
-Every release ships with the site deploy that approves it, so the site's table client
-and the offered server speak one protocol (`protocolSchemaHash`). One
-command does it for a main commit (default `origin/main`):
+Every release ships with the site deploy that approves it, so the site's table
+client and the offered server speak one protocol (`protocolSchemaHash`). One
+command does it for a main commit (default `origin/main`; `--dry-run` stops
+before publish/approve/snapshot/deploy and prints per-step timings):
 
 ```sh
-sh scripts/engine-env.sh node scripts/server-release.mjs ship [--commit <main sha>]
+sh scripts/engine-env.sh node scripts/server-release.mjs ship [--commit <main sha>] [--dry-run]
 ```
 
-Under `agent-state/self-hosted-server/<commit12>/` it keeps a detached worktree
-pinned to the commit (never the shared checkout), the build, the witness receipt,
-logs and `ship.json`. It builds and unpacks the archive, runs
-`browser-checks/self-hosted-witness.ts` (under a minute), approves that exact
-build in `qualification.ts`, publishes the GitHub release `server-<commit12>`
-(refusing an unapproved build or a release number not above the tracked one),
-opens a PR with only `qualification.ts` and `server/release.json`, takes the
-pre-promotion snapshot (deck-builder `OPERATIONS.md`), pushes the approval to
-`release`, follows Railway to a healthy deployment serving the new protocol,
-then squash-merges the PR. It stops at the first failure.
+Under `agent-state/self-hosted-server/<commit12>/` `ship` keeps its worktree,
+build, witness receipt, logs, `snapshot.json` and `ship.json`, and stopping at
+the first failure:
 
-A rerun resumes: a build or witness receipt for the same archive is kept, and
-an existing release, branch, PR, release merge or upload is reused when it
-holds the same bytes. A shipped commit (`ship.json`) is refused.
+1. prepares the witness worktree (hard-linked cached deps/SDK) in parallel with
+   building the archive and unpacked tree (`build`);
+2. runs `browser-checks/self-hosted-witness.ts` (under a minute) in parallel
+   with the pre-promotion DB snapshot (deck-builder `OPERATIONS.md`) and a draft
+   GitHub release `server-<commit12>` with `SHA256SUMS` (deleted on failure);
+3. publishes the draft release, verifies `origin/main` shares
+   `protocolSchemaHash`, commits only `qualification.ts` and
+   `server/release.json` directly onto `origin/main`, merges that exact tree
+   onto `origin/release`, and pushes both atomically (never force-push);
+4. polls Railway every 3 s until `SUCCESS`, falling back after 45 s or
+   `SKIPPED` to `railway up --no-gitignore` on Docker-relevant files (`FAILED`,
+   `CRASHED`, `REMOVED` fail);
+5. verifies `/api/health` and `<meta name="multiverse-protocol">` (SSH fallback
+   for older commits), writes `ship.json`, and cleans up the worktree/archive.
+
+Reruns reuse matching builds, receipts, releases, approvals and merges; a
+shipped commit (`ship.json`) is refused.
 
 After every hello the site says whether it needs another build and offers that
 release. The server keeps the offer only while it is required and newer than
