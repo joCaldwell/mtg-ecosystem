@@ -8,6 +8,6 @@
   "profile": "commander-foundations-v1",
   "catalog_sha256": "cc6ebd32b78a0ee457e0df532e957d8dffe1fcd1fc3e49811a32db02cf3bae0a",
   "observation_version": 119,
-  "sdk_build_manifest_sha256": "d15a6c85f256b1d4560a022d862c1a0b01d8e0c34924f5ed68aa7a24af1b2305",
+  "sdk_build_manifest_sha256": "81bbc3518aae4fd8b097c21ea6b63afccf739d22e0af6dce51a3052d81808513",
   "scope": "Native protocol 2 schema, generated SDK browser build and offline Foundations Worker captures."
 }
