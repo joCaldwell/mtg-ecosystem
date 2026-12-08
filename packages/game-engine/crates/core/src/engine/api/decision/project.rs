@@ -126,6 +126,9 @@ fn viewer_reason(
         Reason::LegendRule { previous } => Reason::LegendRule {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
         },
+        Reason::UntapStep { previous } => Reason::UntapStep {
+            previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
+        },
         Reason::AdditionalCosts => Reason::AdditionalCosts,
         Reason::ChooseModes => Reason::ChooseModes,
         Reason::ManaCostChoices => Reason::ManaCostChoices,
