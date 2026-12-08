@@ -344,9 +344,11 @@ fn filtered_counters_resolve_on_their_targets() {
 }
 
 /// Strionic Resonator and Kirol copy their controller's Piranha Marsh
-/// trigger (CR 707.10): the copy is controlled by its copier, keeps its
-/// target player or takes a new one (CR 707.10c), and resolves after Stifle
-/// counters the original, since a copy is independent of it.
+/// trigger, and Peter Parker's Camera copies Goblin Bombardment's activated
+/// ability (CR 707.10): the copy is controlled by its copier, keeps the
+/// original's sacrificed object, keeps its target player or takes a new one
+/// (CR 707.10c), and resolves after Stifle counters the original, since a
+/// copy is independent of it.
 #[test]
 fn abilities_copy_on_the_stack() {
     let open = game(&[
@@ -383,10 +385,8 @@ fn abilities_copy_on_the_stack() {
         } else {
             activate(&mut game, original, 0);
             select(&mut game, Candidate::Player { player: P1 });
-            if original == 9 {
-                let bears = Driver::object(&game, 2);
-                Driver::pick_object(&mut game, bears);
-            }
+            let bears = Driver::object(&game, 2);
+            Driver::pick_object(&mut game, bears);
         }
         let original = game.state.rules.stack[0].id;
         activate(&mut game, card, 0);
