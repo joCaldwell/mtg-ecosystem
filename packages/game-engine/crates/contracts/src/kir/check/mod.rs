@@ -2382,7 +2382,24 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
             },
             Verb::Continuous { what, changes, .. } => {
-                self.set(what)?;
+                // CR 611.3a: a change can name a spell or permanent; the
+                // audit admits which changes may reach the stack.
+                if let SetExpr::One {
+                    object: object @ Ref::Target { .. },
+                } = what
+                {
+                    self.expect(
+                        object,
+                        &[
+                            RefKind::Object,
+                            RefKind::StackObject,
+                            RefKind::StackOrBattlefield,
+                        ],
+                        "object",
+                    )?;
+                } else {
+                    self.set(what)?;
+                }
                 if changes.is_empty() {
                     return kind("empty continuous effect");
                 }

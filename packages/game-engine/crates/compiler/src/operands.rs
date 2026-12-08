@@ -2601,7 +2601,9 @@ fn requires_creature(atoms: &[Atom]) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetRequirement {
     Permanent,
-    OwnerHand,
+    /// A permanent, a spell, or "spell or permanent" (CR 109.2-b): a verb
+    /// that reaches the stack as well as the battlefield.
+    SpellOrPermanent,
     /// A rule needs a creature. The caller cites that rule.
     Creature,
     /// The compiler currently admits only a creature in this operand.
@@ -2613,7 +2615,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::OwnerHand => None,
+            Self::Permanent | Self::SpellOrPermanent => None,
             Self::Creature => Some("requires_creature"),
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
@@ -2631,8 +2633,8 @@ pub(crate) fn bind_printed_target(
     requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
-    if requirement == TargetRequirement::OwnerHand
-        && let Some((domain, filter)) = owner_hand_target(printed)?
+    if requirement == TargetRequirement::SpellOrPermanent
+        && let Some((domain, filter)) = spell_or_permanent_target(printed)?
     {
         if optional {
             return Err(operand("target", "cross_zone:optional"));
@@ -2709,7 +2711,7 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
 
 /// CR 109.2–b: the spell arm is bare. A permanent predicate must belong to
 /// the permanent arm; a shared qualifier cannot silently narrow only that arm.
-fn owner_hand_target(
+fn spell_or_permanent_target(
     printed: &ast::ObjectFilter,
 ) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
     use ast::ObjectFilterCls::Spell;

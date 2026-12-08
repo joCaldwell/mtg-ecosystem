@@ -765,12 +765,20 @@ impl Strategy<'_> {
                     classes.contains(&StackTargetClass::Spell)
                         && predicate.is_none_or(|predicate| {
                             self.entry_program(v, s).is_some_and(|(d, _)| {
+                                // CR 611.3a: the published spell carries
+                                // changes to its characteristics.
+                                let characteristics = v
+                                    .objects
+                                    .iter()
+                                    .find(|o| Some(&o.handle) == s.spell.as_ref())
+                                    .and_then(|o| o.characteristics.as_ref())
+                                    .unwrap_or(&d.characteristics);
                                 let mana_value = s
                                     .mana_value
                                     .clone()
                                     .unwrap_or_else(|| d.characteristics.printed_mana_value());
                                 query::spell_matches_predicate(
-                                    &d.characteristics,
+                                    characteristics,
                                     &mana_value,
                                     s.controller,
                                     v.viewer,
