@@ -5,7 +5,7 @@
 import { useRef, useState } from "react";
 import { api } from "../../../api/client.ts";
 import { href } from "../../../app/routes.ts";
-import { Button, ButtonLink, Checkbox, Dialog, ErrorNote, Eyebrow, Icon, Segmented, Stack, Text, TextField } from "../../../ui/index.ts";
+import { Button, ButtonLink, Checkbox, Dialog, ErrorLine, Eyebrow, Icon, Segmented, Stack, Text, TextField } from "../../../ui/index.ts";
 import { creditedArt } from "../../../domain/art.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useAttempt } from "./useAttempt.ts";
@@ -78,7 +78,7 @@ export function ShareDialog({ onClose }: { onClose: () => void }) {
           />
         </Stack>
         <Text role="status" tone="muted" as="p" className={styles.status}>{busy ? "Saving sharing settings…" : ""}</Text>
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && <ErrorLine>{error}</ErrorLine>}
       </Stack>
     </Dialog>
   );

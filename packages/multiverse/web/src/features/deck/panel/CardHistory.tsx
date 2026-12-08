@@ -6,7 +6,7 @@ import { api } from "../../../api/client.ts";
 import { useQuery } from "../../../api/useQuery.ts";
 import { ago } from "../../../domain/time.ts";
 import { InlineText } from "../../../mtg/index.ts";
-import { Byline, ErrorNote, Eyebrow, Loading, Text } from "../../../ui/index.ts";
+import { Byline, ErrorPanel, Eyebrow, Loading, Text } from "../../../ui/index.ts";
 import { MemoryCard } from "../../memories/index.ts";
 import { CardDecisionRow } from "../../decisions/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
@@ -22,7 +22,7 @@ export function CardHistory({ oracleId }: { oracleId: string }) {
 
   return (
     <>
-      {history.error && <ErrorNote>{history.error}</ErrorNote>}
+      {history.error && <ErrorPanel title="Couldn't load this card's history" onRetry={history.reload}>{history.error}</ErrorPanel>}
       {history.loading && <Loading />}
       {ownership.length > 0 && <section className={styles.section} aria-label="Ownership evidence">
         <Eyebrow as="h3">Ownership evidence</Eyebrow>

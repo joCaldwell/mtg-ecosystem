@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
-import { Button, Text, Pill, EmptyState, ErrorNote, Eyebrow, Field, Loading, Page, PageHeader, Select, Stack, TextField } from "../../ui/index.ts";
+import { Button, Text, Pill, EmptyState, ErrorPanel, Eyebrow, Field, Loading, Page, PageHeader, Select, Stack, TextField } from "../../ui/index.ts";
 import { AddMemory } from "./AddMemory.tsx";
 import { MemoryCard } from "./MemoryCard.tsx";
 import styles from "./MemoriesPage.module.css";
@@ -58,7 +58,7 @@ export function MemoriesPage() {
         />
       }
     >
-      {list.error && <ErrorNote>{list.error}</ErrorNote>}
+      {list.error && <ErrorPanel title="Couldn't load your memories" onRetry={list.reload}>{list.error}</ErrorPanel>}
 
       <Stack gap={4}>
         {!(addToDeck != null && archived.has(addToDeck)) && <AddMemory

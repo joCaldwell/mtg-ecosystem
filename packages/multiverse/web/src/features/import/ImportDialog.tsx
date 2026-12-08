@@ -1,8 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { api, type DeckCategory, type Envelope, type ImportDiff } from "../../api/client.ts";
+import { api, errorWords, type DeckCategory, type Envelope, type ImportDiff } from "../../api/client.ts";
 import { navigate } from "../../app/routes.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
-import { Button, Dialog, ErrorNote, Field, Row, Select, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Row, Select, Text, TextArea, TextField, useToast } from "../../ui/index.ts";
 import { ImportPreview } from "./ImportPreview.tsx";
 import { applyImportDraft } from "./workflow.ts";
 import { importName, hasImportChanges } from "../../domain/import.ts";
@@ -42,7 +42,7 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
     if (busy || !paste.trim()) return;
     setBusy(true); setError(null); setConfirming(false);
     try { setDiff(await api.previewImport(deckId ?? created.current, paste)); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    catch (e) { setError(`Couldn't read this list. ${errorWords(e)}`); }
     finally { setBusy(false); }
   }
   async function commit() {
@@ -60,21 +60,24 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
         duration: 12000,
         ...(log_id === null ? {} : { action: {
           label: "Undo",
-          onAction: () => void api.undo(id, log_id).then(undone => {
-            onApplied?.(undone);
-            toast(undone.skipped.length ? `Undid the import. ${undone.skipped.length} could not be undone: ${undone.skipped.join("; ")}` : "Undid the import.");
-          }).catch(e => toast(e instanceof Error ? e.message : String(e))),
+          onAction: function undo() {
+            void api.undo(id, log_id).then(undone => {
+              onApplied?.(undone);
+              toast(undone.skipped.length ? `Undid the import. ${undone.skipped.length} could not be undone: ${undone.skipped.join("; ")}` : "Undid the import.");
+            }).catch(e => toast(`Couldn't undo the import. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: undo } }));
+          },
         } }),
       });
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      setError(created.current === null ? message : `Deck created; import failed. ${message} Retry or close to open the empty deck.`);
+      const message = errorWords(e);
+      setError(created.current === null ? `Couldn't apply the import. ${message}` : `The deck was created, but its cards weren't added. ${message}`);
     } finally { setBusy(false); }
   }
 
   return <Dialog title={deckId === null ? "Import deck" : "Import"} width={diff ? "wide" : "lg"} onClose={close} bodyClassName={styles.body}
     footer={<div className={styles.footer}>
       {diff && <Field label="Note for History (optional)" className={styles.note}><TextField value={note} disabled={busy} onChange={e => setNote(e.target.value)} /></Field>}
+      {error && <ErrorLine className={styles.error}>{error}</ErrorLine>}
       <Row gap={4} wrap>
         {confirming && <Text tone="cut">Cut {diff?.cut_count} cards?</Text>}
         <Button ref={back} variant="ghost" disabled={busy} onClick={confirming ? () => setConfirming(false) : close}>{confirming ? "Go back" : "Cancel"}</Button>
@@ -86,7 +89,6 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
       </Row>
     </div>}>
     <div ref={body} className={styles.content}>
-      {error && <ErrorNote>{error}</ErrorNote>}
       {diff ? <>
         <Row justify="between" wrap>
           <Text as="h3" size="lg" weight="medium">{deckId === null ? importName(name, diff) : "Review changes"}{deckId === null && <Text tone="muted" weight="normal"> · {category === "paper" ? "Paper" : "Theorycrafted"}</Text>}</Text>

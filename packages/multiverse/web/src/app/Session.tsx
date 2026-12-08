@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from "react";
-import { api } from "../api/reader.ts";
+import { api, errorWords } from "../api/reader.ts";
 import type { Session } from "../api/client.ts";
-import { useToast, Button, EmptyState, Loading, Page } from "../ui/index.ts";
+import { useToast, ErrorPanel, Loading, Page } from "../ui/index.ts";
 const signedOut = () => import("./SignedOut.tsx");
 const SignInHost = lazy(() => signedOut().then(m => ({ default: m.SignInHost })));
 const SignedOut = lazy(() => signedOut().then(m => ({ default: m.SignedOut })));
@@ -22,7 +22,7 @@ export function SessionProvider({ children, open = false }: { children: ReactNod
     void api.session(controller.signal).then(value => {
       if (!controller.signal.aborted) setSession(value);
     }, error => {
-      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : String(error));
+      if (!controller.signal.aborted) setError(errorWords(error));
     });
   }, []);
   useEffect(() => { reload(); return () => pending.current?.abort(); }, [reload]);
@@ -31,13 +31,13 @@ export function SessionProvider({ children, open = false }: { children: ReactNod
       const { status, retryAfter, message } = (e as CustomEvent).detail;
       // A shared page never needs a session; elsewhere an expired one asks again.
       if (status === 401 && session?.mode === "hosted" && session.user && !open) reload();
-      if (status === 403) toast(message || "This action is read-only for your account.");
-      if (status === 429) toast(`Slow down. Try again in ${retryAfter} seconds.`);
+      if (status === 403) toast(message || "Your account can't do that here.", { tone: "error" });
+      if (status === 429) toast(`Too many requests at once. Try again in ${retryAfter} seconds.`, { tone: "error" });
     };
     window.addEventListener("api-error",failed); return () => window.removeEventListener("api-error",failed);
   },[session?.mode,session?.user,toast,open,reload]);
-  if (!session) return error ? <main id="main-content" tabIndex={-1}><Page><EmptyState heading="h1" icon="warning" title="Multiverse could not be reached"
-    action={<Button variant="primary" onClick={reload}>Try again</Button>} /></Page></main> : <Loading />;
+  if (!session) return error ? <main id="main-content" tabIndex={-1}><Page>
+    <ErrorPanel heading="h1" title="Couldn't reach Multiverse" onRetry={reload}>{error}</ErrorPanel></Page></main> : <Loading />;
   const path = location.pathname;
   return <Context.Provider value={{session,reload}}>
     {session.mode === "hosted" && !session.user && <Suspense fallback={null}><SignInHost /></Suspense>}

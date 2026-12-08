@@ -2,13 +2,13 @@ import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { editTitle } from "../../domain/documents.ts";
 import { RichText } from "../../mtg/index.ts";
-import { Chip, EmptyState, ErrorNote, Loading, Row, Stack, Text } from "../../ui/index.ts";
+import { Chip, EmptyState, ErrorPanel, Loading, Row, Stack, Text } from "../../ui/index.ts";
 import { HistoryEntry } from "./HistoryEntry.tsx";
 
 /** Read-only audit view. Earlier drafts never expose approval controls. */
 export function ProposalHistory({ unreviewed }: { unreviewed: number }) {
   const history = useQuery(api.proposalHistory, [], "inbox");
-  if (history.error) return <ErrorNote>{history.error}</ErrorNote>;
+  if (history.error) return <ErrorPanel title="Couldn't load earlier proposals" onRetry={history.reload}>{history.error}</ErrorPanel>;
   if (!history.data) return <Loading />;
   const { document_edits, proposals } = history.data;
   return <Stack gap={5}>

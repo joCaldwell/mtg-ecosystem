@@ -4,7 +4,7 @@
 // selection in place for a retry.
 
 import { useRef, useState } from "react";
-import { api } from "../../../api/client.ts";
+import { api, type Envelope } from "../../../api/client.ts";
 import { Button, Icon, ConfirmDialog, Menu, Text, useToast, type MenuItem } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
@@ -37,8 +37,9 @@ export function SelectionBar() {
     ui.clearSelection();
   }
 
-  /** Apply `step` to each selected card in turn; resolves to how many succeeded. */
-  async function each(step: (oracleId: string) => ReturnType<typeof run>, skip?: (oracleId: string) => boolean) {
+  /** Send `request` for each selected card in turn; resolves to how many
+   * succeeded. A failure stops the batch and keeps the selection for another go. */
+  async function each(request: (oracleId: string) => () => Promise<Envelope>, skip?: (oracleId: string) => boolean) {
     if (writing.current) return null;
     writing.current = true;
     setBusy(true);
@@ -46,10 +47,7 @@ export function SelectionBar() {
     try {
       for (const c of cards) {
         if (skip?.(c.oracle_id)) continue;
-        if (!(await step(c.oracle_id))) {
-          toast(`Stopped after ${done} of ${cards.length}. The error is above the list.`);
-          return null;
-        }
+        if (!(await run(request(c.oracle_id), words => `Stopped after ${done} of ${cards.length} cards. ${words}`))) return null;
         done++;
       }
       if (selected.current === ui.selected) clearSelection();
@@ -61,7 +59,7 @@ export function SelectionBar() {
   }
 
   async function patchAll(patch: (oracleId: string) => Patch, summary: (n: number) => string) {
-    const n = await each((id) => run(() => api.updateCard(deckId, id, patch(id))));
+    const n = await each((id) => () => api.updateCard(deckId, id, patch(id)));
     if (n != null) toast(summary(n));
   }
 
@@ -70,7 +68,7 @@ export function SelectionBar() {
     const n = await each(
       (id) => {
         const tags = cards.find((c) => c.oracle_id === id)?.tag_ids ?? [];
-        return run(() => api.updateCard(deckId, id, { tag_ids: remove ? tags.filter((tag) => tag !== tagId) : [...tags, tagId] }));
+        return () => api.updateCard(deckId, id, { tag_ids: remove ? tags.filter((tag) => tag !== tagId) : [...tags, tagId] });
       },
       (id) => remove ? !has(id) : has(id),
     );
@@ -79,7 +77,7 @@ export function SelectionBar() {
 
   async function cutAll() {
     setConfirmCut(false);
-    const n = await each((id) => run(() => api.removeCard(deckId, id)));
+    const n = await each((id) => () => api.removeCard(deckId, id));
     if (n != null) toast(`Cut ${plural(n)}. Each one is in History and can be undone.`);
   }
 

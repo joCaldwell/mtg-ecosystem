@@ -8,17 +8,15 @@ import styles from "./SlotsDialog.module.css";
 
 // Slots say what a card does in the deck, tags are free labels (contract §5).
 // The server rejects names that collide with a card type or a search prefix;
-// its message is shown as it comes. Edits save on their own, so once one has
+// the section that failed says why. Edits save on their own, so once one has
 // landed the footer keeps saying so until the dialog closes.
 export function SlotsDialog({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<SaveStatus>("idle");
-  const [failure, setFailure] = useState("");
   const [savedOnce, setSavedOnce] = useState(false);
   const [pending, setPending] = useState(0);
-  const report = useCallback((next: SaveStatus, message?: string) => {
+  const report = useCallback((next: SaveStatus) => {
     setPending(count => count + (next === "saving" ? 1 : -1));
     setStatus(next);
-    setFailure(next === "failed" ? message ?? "" : "");
     if (next === "saved") setSavedOnce(true);
   }, []);
 
@@ -30,8 +28,8 @@ export function SlotsDialog({ onClose }: { onClose: () => void }) {
         onClose={onClose}
         busy={pending > 0}
         footer={<>
-          <Text role="status" tone={status === "failed" ? "cut" : "muted"} size="sm" className={styles.status}>
-            {pending > 0 ? "Saving…" : status === "failed" ? failure : savedOnce ? "All changes saved" : ""}
+          <Text role="status" tone="muted" size="sm" className={styles.status}>
+            {pending > 0 ? "Saving…" : status === "failed" ? "Not saved" : savedOnce ? "All changes saved" : ""}
           </Text>
           <Button onClick={onClose} disabled={pending > 0}>Close</Button>
         </>}

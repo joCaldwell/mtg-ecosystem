@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type CardData } from "./client.ts";
+import { api, errorWords, type CardData } from "./client.ts";
 
 export interface CardSearchOptions {
   deckId?: number;
@@ -39,7 +39,7 @@ export function useCardSearch(query: string, {
       api.search(q, deckId, filterIdentity, controller.signal, tokens).then(
         (results) => { if (!controller.signal.aborted) setResponse({ key, results, error: null }); },
         (e: unknown) => {
-          if (!controller.signal.aborted) setResponse({ key, results: null, error: e instanceof Error ? e.message : String(e) });
+          if (!controller.signal.aborted) setResponse({ key, results: null, error: errorWords(e) });
         },
       );
     }, debounceMs);

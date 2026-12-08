@@ -11,7 +11,7 @@ import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { pendingItems } from "../../domain/inbox.ts";
 import { fromOwner } from "../../domain/readOnlyDeck.ts";
 import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero } from "../deck/index.ts";
-import { Banner, Button, ButtonLink, Chip, EmptyState, Icon, Loading } from "../../ui/index.ts";
+import { Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import { PhoneDecisions } from "./PhoneDecisions.tsx";
 import styles from "./PhoneDeck.module.css";
 
@@ -28,13 +28,13 @@ function Gate({ proposalId }: { proposalId?: number }) {
   if (missing)
     return <EmptyState heading="h1" icon="decks" title="This deck does not exist" action={<ButtonLink href={href({ page: "decks" })}>Back to your decks</ButtonLink>} />;
   if (!state && loadError)
-    return <EmptyState heading="h1" icon="warning" title="This deck could not be loaded" action={<Button variant="primary" size="touch" onClick={retry}>Try again</Button>} />;
+    return <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={retry}>{loadError.message}</ErrorPanel>;
   if (!state) return <Loading />;
   return <Deck proposalId={proposalId} />;
 }
 
 function Deck({ proposalId }: { proposalId?: number }) {
-  const { state, error, clearError } = useDeck();
+  const { state } = useDeck();
   const { hero, passed } = useScrolledDeckHero();
   useScrollRestore(true);
   const model = useMemo(() => fromOwner(state!), [state]);
@@ -66,7 +66,6 @@ function Deck({ proposalId }: { proposalId?: number }) {
           </div>}
         </header></DeckArt>
         </div>
-        {error && <Banner tone="error" actions={<Button size="touch" variant="ghost" onClick={clearError}>Dismiss</Button>}>{error}</Banner>}
         {edits > 0 && !proposalId && (
           <Banner tone="agent" actions={<a className={styles.reviewInbox} href={href({ page: "inbox" })}>Review in inbox</a>}>
             {edits} proposed brief {edits === 1 ? "edit waits" : "edits wait"} for you.

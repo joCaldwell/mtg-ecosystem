@@ -1,8 +1,8 @@
-import { useId, useState, type FormEvent } from "react";
-import type { CardData } from "../../api/client.ts";
-import { Button, Dialog, ErrorNote, Eyebrow, Field, Text, TextField } from "../../ui/index.ts";
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { errorWords, type CardData } from "../../api/client.ts";
+import { Button, Dialog, ErrorLine, Eyebrow, Field, Text, TextField } from "../../ui/index.ts";
 import { CommanderSearch } from "./CommanderSearch.tsx";
-import { freeDeckName, startDeck } from "./startDeck.ts";
+import { nextFreeName, startDeck, takenDeckNames } from "./startDeck.ts";
 import styles from "./NewDeckDialog.module.css";
 
 /** Creates a deck and opens it. The commander comes first and names the deck;
@@ -14,25 +14,28 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The owner's deck names, so a taken one is caught before Create.
+  const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => { void takenDeckNames().then(setTaken, () => {}); }, []);
+  // A commander's name gets a suffix, unless the owner has already typed their own.
+  useEffect(() => { if (commander) setName(current => current === commander.name ? nextFreeName(current, taken) : current); }, [commander, taken]);
+  const clash = taken.has(name.trim().toLocaleLowerCase());
 
-  async function pick(card: CardData) {
+  function pick(card: CardData) {
     setCommander(card);
     setError(null);
     setName(card.name);
-    // A taken name gets a suffix, unless the owner has already typed their own.
-    const free = await freeDeckName(card.name).catch(() => card.name);
-    setName(current => current === card.name ? free : current);
   }
   async function create(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim() || busy) return;
+    if (!name.trim() || clash || busy) return;
     setBusy(true);
     setError(null);
     try {
       await startDeck(name.trim(), commander?.oracle_id);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(`Couldn't create this deck. ${errorWords(err)}`);
       setBusy(false);
     }
   }
@@ -46,14 +49,14 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
       footer={
         <>
           {!naming && <Button variant="ghost" onClick={() => setWithoutCommander(true)}>Start without a commander</Button>}
-          {naming && <Button type="submit" form={formId} variant="primary" disabled={busy}>
+          {naming && <Button type="submit" form={formId} variant="primary" disabled={busy || clash}>
             {busy ? "Creating…" : "Create deck"}
           </Button>}
         </>
       }
     >
       <form id={formId} method="post" onSubmit={create} className={styles.form}>
-        {!naming && <CommanderSearch autoFocus onPick={card => void pick(card)} />}
+        {!naming && <CommanderSearch autoFocus onPick={pick} />}
         {commander && <div className={styles.picked}>
           <div className={styles.pickedCard}>
             <Eyebrow>Commander</Eyebrow>
@@ -65,7 +68,9 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
         {naming && <Field label="Deck name">
           <TextField name="name" required pattern={".*\\S.*"} autoFocus disabled={busy} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>}
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {clash ? <ErrorLine action={{ label: `Use “${nextFreeName(name.trim(), taken)}”`, onAction: () => setName(nextFreeName(name.trim(), taken)) }}>
+          You already have a deck with this name.</ErrorLine>
+          : error && <ErrorLine>{error}</ErrorLine>}
       </form>
     </Dialog>
   );

@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { api, type DeckSummary } from "../../api/client.ts";
+import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useSession } from "../../app/Session.tsx";
 import { href } from "../../app/routes.ts";
 import { parseServerTime } from "../../domain/time.ts";
 import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
-import { Button, ButtonLink, ErrorNote, Icon, Loading, Page, PageHeader, useToast } from "../../ui/index.ts";
+import { Button, ButtonLink, ErrorPanel, Icon, Loading, Page, PageHeader, useToast } from "../../ui/index.ts";
 import { CommanderSearch, freeDeckName, NewDeckDialog, startDeck } from "../decks/index.ts";
 import { ImportDialog } from "../import/index.ts";
 import { HomeBanner } from "./HomeBanner.tsx";
@@ -23,7 +23,7 @@ export function HomePage() {
   const actions = <Button variant="primary" icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New deck</Button>;
   const recent = decks.data ? lastEdited(decks.data) : null;
   return <Page header={<PageHeader title="Home" actions={actions} />}>
-    {decks.error ? <ErrorNote>{decks.error}</ErrorNote> : decks.loading || !decks.data ? <Loading />
+    {decks.error ? <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel> : decks.loading || !decks.data ? <Loading />
       : !recent ? <FirstDeck first={decks.data.length === 0} onImport={() => setDialog("import")} />
       : <>
         <HomeBanner art={recent.commander_art} identity={recent.color_identity} eyebrow="Continue" title={recent.name}
@@ -47,10 +47,11 @@ function FirstDeck({ first, onImport }: { first: boolean; onImport: () => void }
   const [busy, setBusy] = useState(false);
   return <HomeBanner art={session.backdrop ? [session.backdrop] : null} title={first ? "Start your first deck" : "Start a deck"}>
     <div className={styles.start}>
-      <CommanderSearch disabled={busy} onPick={card => {
+      <CommanderSearch disabled={busy} onPick={function start(card) {
         setBusy(true);
         void freeDeckName(card.name).then(name => startDeck(name, card.oracle_id)).catch(e => {
-          toast(e instanceof Error ? e.message : String(e)); setBusy(false);
+          toast(`Couldn't start this deck. ${errorWords(e)}`, { tone: "error", action: { label: "Try again", onAction: () => start(card) } });
+          setBusy(false);
         });
       }} />
       <div className={styles.actions}><Button variant="glass" icon={<Icon name="import" />} onClick={onImport}>Import a list</Button></div>

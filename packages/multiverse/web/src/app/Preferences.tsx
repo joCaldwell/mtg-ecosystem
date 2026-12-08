@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
-import { api } from "../api/client.ts";
+import { api, errorWords } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { useToast } from "../ui/index.ts";
 
@@ -22,7 +22,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       const result = await api.updateSettings({ sidebar_collapsed: collapsed });
       setSidebarSaved(result.sidebar_collapsed);
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e));
+      toast(`Couldn't save the sidebar setting. ${errorWords(e)}`, { tone: "error" });
     } finally { setSidebarBusy(false); }
   }
   return <Context.Provider value={{ sidebarCollapsed: sidebarSaved ?? settings.data?.sidebar_collapsed ?? false, sidebarBusy, setSidebarCollapsed, hasAgent: settings.data?.has_agent ?? false, hasAgentActivity: settings.data?.has_agent_activity ?? false, hasMemories: settings.data?.has_memories ?? false, loaded: sidebarSaved !== null || settings.data !== null || settings.error !== null }}>{children}</Context.Provider>;

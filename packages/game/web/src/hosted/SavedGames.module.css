@@ -17,4 +17,3 @@
 .meta time { font-size: var(--text-sm); }
 .empty { color: var(--muted); }
 .actions { display: flex; gap: var(--s-3); }
-.message:empty { margin: 0; }
