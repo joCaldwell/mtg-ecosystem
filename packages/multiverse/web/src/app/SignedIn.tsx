@@ -23,6 +23,7 @@ const chunks = {
   live_game: () => import("../features/live-game/index.ts"),
   servers: () => import("../features/servers/index.ts"),
   safety: () => import("../features/safety/index.ts"),
+  playgroups: () => import("../features/playgroups/index.ts"),
 };
 const DeckPage = lazy(() => chunks.deck().then(m => ({ default: m.DeckPage })));
 const BrowsePage = lazy(() => chunks.browse().then(m => ({ default: m.BrowsePage })));
@@ -40,6 +41,8 @@ const NotFound = lazy(() => chunks.home().then(m => ({ default: m.NotFound })));
 const PlayPage = lazy(() => chunks.play().then(m => ({ default: m.PlayPage })));
 const ConnectServerPage = lazy(() => chunks.servers().then(m => ({ default: m.ConnectServerPage })));
 const ServersPage = lazy(() => chunks.servers().then(m => ({ default: m.ServersPage })));
+const PlaygroupsPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupsPage })));
+const PlaygroupPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupPage })));
 const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveGamePage })));
 
 // App.tsx loads this module while the session is checked; start the first
@@ -47,6 +50,7 @@ const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveG
 const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
   home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks", browse: "browse",
   inbox: "inbox", memories: "memories", activity: "activity", settings: "settings", moderation: "safety", design: "styleguide",
+  playgroups: "playgroups", playgroup: "playgroups",
 };
 if (typeof location !== "undefined") {
   const first = matchMedia(PHONE_QUERY).matches ? "phone" : FIRST_SCREEN[parseRoute(location.pathname, location.search).page];
@@ -82,10 +86,15 @@ function screen(route: Route): ReactNode {
       return <SettingsPage />;
     case "moderation":
       return <ModerationPage />;
+    case "playgroups":
+      return <PlaygroupsPage />;
+    case "playgroup":
+      return <PlaygroupPage id={route.id} key={route.id} />;
     case "design":
       return <StyleguidePage />;
     case "shared":
     case "user":
+    case "join":
     case "missing":
       return <NotFound />;
   }

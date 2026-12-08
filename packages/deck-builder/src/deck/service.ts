@@ -10,7 +10,7 @@ import { creditedArt, type CardArt } from "../art.ts";
 import type { Database } from "../sqlite.ts";
 import { isUniqueViolation, ServiceError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
-import { deckWithheld, isAdmin } from "../safety.ts";
+import { deckWithheld, isAdmin, linkReadableSql } from "../safety.ts";
 import { type Actor, type DeckRole, isDeckOwner, requireDeckOwner, authorOf, PermissionError, requireUi } from "../actor.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { lintProse, requireCardById } from "../cards.ts";
@@ -18,7 +18,7 @@ import { estimateCost, priceResolver, type PriceMetadata, type ResolvedPrice } f
 
 export type Role = "card" | "commander" | "companion";
 export type DeckCategory = "paper" | "theorycrafted" | "archived";
-export type Visibility = "private" | "unlisted" | "public";
+export type Visibility = "private" | "playgroups" | "unlisted" | "public";
 
 // Card types and supertypes. Slots and tags say what a card *does* — "ramp",
 // "interaction" — and card type says what it *is*; the decklist groups by
@@ -262,15 +262,16 @@ export function requireDeck(db: Database, actor: Actor, deckId: number): DeckRow
 }
 
 /** A deck by its shared link (§18.3). The owner always reads it; anyone else,
- * signed in or not (`viewer` null), only while it is unlisted or public.
- * Everything else is the same 404, so a private slug says nothing. */
+ * signed in or not (`viewer` null), only while it is unlisted or public, and
+ * a Playgroups deck only a fellow member the owner has not blocked. Everything else is the same 404, so a private slug says nothing. */
 export function requireViewableDeck(db: Database, viewer: Actor | null, slug: string): DeckRow {
   const deck = db.prepare("SELECT * FROM decks WHERE slug = ?").get(String(slug)) as DeckRow | undefined;
   const owner = !!deck && !!viewer && deck.user_id === viewer.user_id;
   const owned = !!deck && !!db.prepare("SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL").get(deck.user_id);
   // Hidden by moderation or a banned owner: everyone else but admins sees the same 404 (§19.6).
   const withheld = !!deck && !owner && deckWithheld(db, deck.id) && !isAdmin(db, viewer);
-  if (!deck || !owned || withheld || (!owner && deck.visibility === "private"))
+  const readable = !!deck && (owner || !!db.prepare(`SELECT 1 FROM decks d WHERE d.id = :id AND ${linkReadableSql("d", ":viewer")}`).get({ id: deck.id, viewer: viewer?.user_id ?? null }));
+  if (!deck || !owned || withheld || !readable)
     throw new ServiceError("There is no shared deck at that link. It may be private, or it may have been deleted.", 404);
   return { ...deck, role: owner ? "owner" : "viewer" };
 }

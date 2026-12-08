@@ -11,10 +11,20 @@ import styles from "./ModerationPage.module.css";
 type Target = ModerationQueue["targets"][number];
 const ACTIONS: Record<ModerationAction, { label: string; detail: (t: Target) => string; danger?: true }> = {
   dismiss: { label: "Dismiss", detail: t => `Closes these reports${t.hidden ? " and shows it again" : ""}.` },
-  hide: { label: "Hide", detail: t => t.kind === "deck" ? "Only its owner and admins can open this deck." : `@${t.owner.handle}'s profile and public decks are hidden from everyone else.` },
+  hide: { label: "Hide", detail: t => HIDE[t.kind](t) },
   suspend: { label: "Suspend", detail: t => `@${t.owner.handle} can read, export and delete their account, and change nothing else.`, danger: true },
   ban: { label: "Ban", detail: t => `@${t.owner.handle} is signed out, their shared decks are hidden, and none of their sign-ins can make an account again.`, danger: true },
 };
+const HIDE: Record<Target["kind"], (t: Target) => string> = {
+  deck: () => "Only its owner and admins can open this deck.",
+  profile: t => `@${t.owner.handle}'s profile and public decks are hidden from everyone else.`,
+  post: t => `Only @${t.owner.handle} still sees this post.`,
+  playgroup: () => "Its members see it named \"Playgroup\", and its invite links stop working.",
+};
+const KIND_WORDS: Record<Target["kind"], string> = { deck: "Deck", profile: "Profile", post: "Playgroup post", playgroup: "Playgroup name" };
+/** What was reported, in a few words. */
+const named = (t: Target) => t.kind === "deck" ? t.deck?.name ?? "A deleted deck" : t.kind === "post" ? `@${t.owner.handle}'s post`
+  : t.kind === "playgroup" ? t.playgroup?.name ?? "A deleted playgroup" : `@${t.owner.handle}`;
 const REASON_WORDS: Record<string, string> = { hate: "Hate or slurs", harassment: "Harassment", sexual: "Sexual content", spam: "Spam", other: "Other" };
 
 export function ModerationPage() {
@@ -29,16 +39,19 @@ export function ModerationPage() {
       {queue && queue.targets.length > 0 && <ul className={styles.list}>
         {queue.targets.map(t => <li key={t.id}><Box><Stack gap={4}>
           <Row gap={3} wrap>
-            <Text weight="bold">{t.kind === "deck" ? (t.deck ? t.deck.name : "A deleted deck") : `@${t.owner.handle}`}</Text>
-            <Chip>{t.kind === "deck" ? "Deck" : "Profile"}</Chip>
+            <Text weight="bold">{named(t)}</Text>
+            <Chip>{KIND_WORDS[t.kind]}</Chip>
             {t.hidden && <Chip tone="warn">Hidden</Chip>}
             {t.owner.standing !== "active" && <Chip tone="cut">{t.owner.standing === "banned" ? "Banned" : "Suspended"}</Chip>}
           </Row>
           <Text tone="muted" as="p">
             {t.kind === "deck" ? <>By {t.owner.display_name} @{t.owner.handle}{t.deck?.slug && <> · <a href={href({ page: "shared", slug: t.deck.slug })}>Open deck</a></>}</>
+              : t.kind === "post" ? <>In {t.post?.playgroup ?? "a deleted playgroup"}</>
+              : t.kind === "playgroup" ? <>Owner {t.owner.display_name} @{t.owner.handle}</>
               : <>Display name: {t.owner.display_name}</>}
           </Text>
           {t.deck?.thesis && <blockquote className={styles.quote}>{t.deck.thesis}</blockquote>}
+          {t.post && <blockquote className={styles.quote}>{t.post.body}</blockquote>}
           <ul className={styles.reports}>
             {t.reports.map((r, i) => <li key={i}><Text>{REASON_WORDS[r.reason] ?? r.reason}</Text> <Text tone="faint" size="sm">· {r.reporter} · {r.created_at}</Text>
               {r.note && <Text as="p" tone="muted" size="sm">{r.note}</Text>}</li>)}
@@ -57,7 +70,7 @@ export function ModerationPage() {
 function ActionDialog({ target, action, onClose, onDone }: { target: Target; action: ModerationAction; onClose: () => void; onDone: () => void }) {
   const formId = useId();
   const [reason, setReason] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  const spec = ACTIONS[action], name = target.kind === "deck" ? target.deck?.name ?? "this deck" : `@${target.owner.handle}`;
+  const spec = ACTIONS[action], name = named(target);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
