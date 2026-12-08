@@ -526,9 +526,16 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && affects.admits_until(until)
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
+                                // CR 608.2b: one announced member, or one
+                                // legal member of a variable occurrence's
+                                // sole slot (CR 601.2c).
                                 (
                                     S::Target {
-                                        target: Ref::Target { .. } | Ref::AttachedTo,
+                                        target:
+                                            SetExpr::One {
+                                                object: Ref::Target { .. } | Ref::AttachedTo,
+                                            }
+                                            | SetExpr::Targets { .. },
                                     },
                                     S::Target { target },
                                 ) => {
@@ -538,7 +545,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 // CR 611.2c: the ability's own source.
                                 (
                                     S::Target {
-                                        target: Ref::Source,
+                                        target:
+                                            SetExpr::One {
+                                                object: Ref::Source,
+                                            },
                                     },
                                     S::Target { target },
                                 ) => {

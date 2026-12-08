@@ -720,9 +720,8 @@ fn apply_effect_event(
                 ) => {
                     *source_block == effect.origin.source_block
                         && txn
-                            .combat_prohibition_kind(frame, affects, *restriction)?
-                            .as_ref()
-                            == Some(kind)
+                            .combat_prohibition_kinds(frame, affects, *restriction)?
+                            .contains(kind)
                 }
                 (
                     kernel!(InstallRule { rule, until } @ source_block),

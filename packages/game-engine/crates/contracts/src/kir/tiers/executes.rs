@@ -516,7 +516,10 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
             who
         }
         Verb::RestrictCombat {
-            affects: CombatProhibitionScope::Target { target },
+            affects:
+                CombatProhibitionScope::Target {
+                    target: SetExpr::One { object: target },
+                },
             ..
         }
         | Verb::InstallRule {
