@@ -23,7 +23,11 @@ interface Running {
   stopping: boolean;
   binding: string;
 }
-export interface NativeLifecycleOptions { executable: string; identity: GameIdentity; directory: string; humanOrigin: string; diagnostic?: GameDiagnosticSink }
+export interface NativeLifecycleOptions {
+  executable: string; identity: GameIdentity; directory: string; humanOrigin: string; diagnostic?: GameDiagnosticSink;
+  /** The automated seat program; the downloaded server ships it bundled. */
+  botWorker?: string;
+}
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
 /** Actual offline registry/native process bridge. Default browser qualification
@@ -138,7 +142,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
             if (signal.aborted || state.stopping || generation(directory) !== epoch || !same(game.identity, options.identity)) throw unavailable();
             state.presentation = { descriptor: produced.descriptor, body: new TextDecoder("utf-8", { fatal: true }).decode(produced.bytes) };
             cause = "bots_failure";
-            state.bots = await startBots(directory, ready.session, game.identity.profile, options.humanOrigin, signal);
+            state.bots = await startBots(directory, ready.session, game.identity.profile, options.humanOrigin, signal, options.botWorker);
             if (signal.aborted || state.stopping || generation(directory) !== epoch) throw unavailable();
           } catch (error) {
             reported = true;
