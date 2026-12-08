@@ -534,6 +534,7 @@ function castZone(from: HistoryZone | null | undefined, caster: number, names: E
     case 'own_hand': return ` from ${own(caster, names)} hand`;
     case 'hand': return ' from a hand';
     case 'graveyard': return ' from a graveyard';
+    case 'own_graveyard': return ` from ${own(caster, names)} graveyard`;
     case 'exile': return ' from exile';
     case 'battlefield': return ' from the battlefield';
     case 'command': return ' from the command zone';

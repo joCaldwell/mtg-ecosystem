@@ -428,6 +428,8 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
                 spell: Pred::source(),
                 targets_source: false,
                 target: Pred::default(),
+                from: None,
+                not_from: None,
             }
         && !granted_program_creates_trigger(&a.program)
 }
