@@ -349,28 +349,93 @@ impl SpellAbilityGrant {
     /// gate by a printed index the grant does not have). The static and the
     /// installed arm share it; each checks its own caster.
     pub fn grant_admitted(&self) -> bool {
-        let a = &self.ability;
         cast_spell_filter_admitted(&self.spells)
-            && !matches!(self.from, Some(HistoryZone::Any | HistoryZone::Battlefield))
+            && cast_zone_admitted(self.from)
             && self
                 .nth
                 .is_none_or(|nth| (1..=4).contains(&nth) && self.spells.is_empty())
-            && a.functioning_zone == crate::FunctioningZone::Stack
-            && a.chapter.is_none()
-            && a.modal.is_none()
-            && a.condition.intervening_if().is_none()
-            && a.condition.match_if().is_none()
-            && !a.condition.once_each_turn()
-            && !a.condition.your_turn()
-            && *a.condition.pattern()
-                == EventPattern::Cast {
-                    caster: PlayerExpr::you(Context::Triggered),
-                    spell: Pred::source(),
-                    targets_source: false,
-                    target: Pred::default(),
-                }
-            && !granted_program_creates_trigger(&a.program)
+            && cast_trigger_admitted(&self.ability)
     }
+}
+
+/// CR 601.2a: a zone a spell is cast from.
+fn cast_zone_admitted(from: Option<HistoryZone>) -> bool {
+    !matches!(from, Some(HistoryZone::Any | HistoryZone::Battlefield))
+}
+
+/// CR 601.2i, 113.10: a granted ability is exactly a trigger on its
+/// holder's own cast with no condition, limit or window (each would key a
+/// use row or gate by a printed index the grant does not have). Static
+/// grants and installed spell rules share it.
+pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
+    a.functioning_zone == crate::FunctioningZone::Stack
+        && a.chapter.is_none()
+        && a.modal.is_none()
+        && a.condition.intervening_if().is_none()
+        && a.condition.match_if().is_none()
+        && !a.condition.once_each_turn()
+        && !a.condition.your_turn()
+        && *a.condition.pattern()
+            == EventPattern::Cast {
+                caster: PlayerExpr::you(Context::Triggered),
+                spell: Pred::source(),
+                targets_source: false,
+                target: Pred::default(),
+            }
+        && !granted_program_creates_trigger(&a.program)
+}
+
+/// CR 113.10, 611.2a, 611.2f: a rule a resolving instruction installs over
+/// the spells `caster` casts from `from` that match `spells`. With `next`
+/// only the first such spell `caster` puts on the stack after the rule
+/// begins takes it (CR 601.2a), and the rule then applies to that spell
+/// alone; otherwise every such spell cast while the rule lasts does.
+/// "Next" counts from the install, not the turn's casts (`nth`).
+///
+/// (D) A `next` rule picks its spell by the characteristics it has as it
+/// moves to the stack, before X is announced, so its filter reads no mana
+/// value. (D) A rule for every spell has no filter until a card needs one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpellRule {
+    pub caster: PlayerExpr,
+    pub spells: Pred,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<HistoryZone>,
+    pub next: bool,
+    pub gives: SpellRuleGift,
+}
+
+/// What a spell rule gives each spell it applies to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpellRuleGift {
+    /// CR 601.2i, 113.7a, 702.85c: a trigger on the spell's own cast; each
+    /// rule's instance triggers, and once triggered it needs neither.
+    Trigger { ability: crate::TriggeredAbility },
+}
+
+impl SpellRule {
+    pub fn admitted(&self) -> bool {
+        cast_spell_filter_admitted(&self.spells)
+            && cast_zone_admitted(self.from)
+            && if self.next {
+                !reads_mana_value(&self.spells)
+            } else {
+                self.spells.is_empty()
+            }
+            && match &self.gives {
+                SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
+            }
+    }
+}
+
+fn reads_mana_value(spells: &Pred) -> bool {
+    spells.0.iter().any(|atom| match atom {
+        Atom::ManaValue { .. } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_mana_value),
+        _ => false,
+    })
 }
 
 /// CR 602.5, 605.1a: the activated abilities a prohibition forbids. The

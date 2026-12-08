@@ -1459,6 +1459,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             )?;
             install::grant_cast_keyword(cx, e)
         }
+        E::ModifySpellsCast(e) => {
+            reads_only(s, &["duration", "scope", "modifiers"])?;
+            install::modify_spells_cast(cx, e)
+        }
         E::Choice(e) => {
             reads_only(s, &["who", "options"])?;
             instruction_choice(cx, e)
@@ -1793,7 +1797,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::ControlPlayer(_)
         | E::LegendRuleExemption(_)
         | E::CostModification(_)
-        | E::ModifySpellsCast(_)
         | E::BecomeBlocked(_)
         | E::PlayerCombatRule(_)
         | E::ChooseOption(_) => Err(unlowered(s)),

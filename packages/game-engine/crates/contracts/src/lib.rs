@@ -2475,7 +2475,7 @@ impl Definition {
     /// CR 113.10, 611.2a: the triggered abilities this face grants: in
     /// quotes or as a spell's cast keyword from its statics, in static and
     /// change order, then the spells' cast triggers its resolving
-    /// instructions install (`InstallableRule::SpellAbility`).
+    /// instructions install (`InstallableRule::SpellRule`).
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
         let mut granted: Vec<&TriggeredAbility> = self
             .static_abilities
@@ -2511,12 +2511,16 @@ impl Definition {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 node.each_node(&mut |node| {
                     if let kir::Node::Do(kir::Verb::InstallRule {
-                        rule: kir::InstallableRule::SpellAbility(grant),
+                        rule:
+                            kir::InstallableRule::SpellRule(kir::SpellRule {
+                                gives: kir::SpellRuleGift::Trigger { ability },
+                                ..
+                            }),
                         ..
                     }) = node
                     {
-                        granted.push(&grant.ability);
-                        programs.extend(grant.ability.programs());
+                        granted.push(ability);
+                        programs.extend(ability.programs());
                     }
                 });
             }

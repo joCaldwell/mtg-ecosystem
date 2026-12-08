@@ -2198,16 +2198,14 @@ pub(super) fn triggered_instances_printed(
             ast::Ability::Keywords(ability) => ability.keywords.iter().collect(),
             // CR 113.10: a keyword a static grants to spells as they are cast.
             ast::Ability::Static(ability) => crate::rules::spell_grant_keywords(&ability.effect),
-            // CR 113.10, 611.2a: a keyword a resolving instruction grants to
-            // spells as they are cast; its one form prints a bare keyword.
+            // CR 113.10, 611.2a, 611.2f: a keyword a resolving instruction
+            // grants to spells as they are cast, or to the next spell cast.
             ast::Ability::Triggered(ability) => {
-                for body in &ability.effects {
-                    for step in &body.steps {
-                        if let ast::Effect::GrantCastKeyword(grant) = step {
-                            parsed.push((block, crate::rules::cast_keyword_name(grant).to_owned()));
-                        }
-                    }
-                }
+                instruction_grant_keywords(block, &ability.effects, &mut parsed);
+                continue;
+            }
+            ast::Ability::Activated(ability) => {
+                instruction_grant_keywords(block, &ability.effects, &mut parsed);
                 continue;
             }
             _ => continue,
@@ -2230,6 +2228,35 @@ pub(super) fn triggered_instances_printed(
         return Err(mismatch());
     }
     Ok(())
+}
+
+/// The cast keywords a resolving instruction of block `block` grants to
+/// spells as they are cast, or to the next spell cast.
+fn instruction_grant_keywords(
+    block: usize,
+    effects: &[ast::Sentence],
+    parsed: &mut Vec<(usize, String)>,
+) {
+    for step in effects.iter().flat_map(|body| &body.steps) {
+        match step {
+            ast::Effect::GrantCastKeyword(grant) => {
+                parsed.push((block, crate::rules::cast_keyword_name(grant).to_owned()));
+            }
+            ast::Effect::ModifySpellsCast(e) => {
+                for modifier in &e.modifiers {
+                    let ast::EffectModifySpellsCastModifiersItem::Abilities(m) = modifier else {
+                        continue;
+                    };
+                    for grant in &m.abilities {
+                        if let ast::GainedAbility::Keyword(g) = grant {
+                            parsed.push((block, g.keyword.keyword.as_str().to_owned()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// CR 702.21a: "Ward [cost]" means "Whenever this permanent becomes the
