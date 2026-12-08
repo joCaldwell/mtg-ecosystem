@@ -2667,6 +2667,7 @@ fn mana_replacements_reject_qualified_and_noncommuting_shapes_by_name() {
     };
     let site = StaticSite {
         quoted: &|_| panic!("the replacement has no quoted ability"),
+        block: 0,
     };
     let error = lower_static(&ability.effect, &site).unwrap_err();
     assert_eq!(
