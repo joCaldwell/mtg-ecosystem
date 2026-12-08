@@ -56,7 +56,9 @@ the `mvh_` key only in the `Authorization` header; the site stores hashes of bot
 and each key is bound to the one site it paired with. Relay limits live in
 `packages/game/server/relay-protocol.ts`. Losing the server pauses its games
 without a result; absence counts toward neither lifetime nor think time, and a
-reconnect resumes the same match. Think time runs on the site's clock only.
+reconnect resumes the same match. Think time is 30 minutes per decision, timed
+by the site and by the server's native decision clock; whichever runs out first
+interrupts the game as a decision timeout.
 Removing a server interrupts its games without a result. Pausing a server's
 games stops their seats with `owner_paused`, which counts like absence, and only
 Resume restarts them. Ending a game interrupts it with `owner_ended` and no

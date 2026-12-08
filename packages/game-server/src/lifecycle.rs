@@ -47,6 +47,8 @@ struct Status<'a> {
     version: u32,
     human_waiting_since: Option<u64>,
     human_decision_token: Option<&'a str>,
+    /// The human seat's native clock ran out; the game cannot resume.
+    human_clock_expired: bool,
     outcome: &'a Option<RulesResult>,
 }
 fn err(e: impl std::fmt::Display) -> String {
@@ -540,7 +542,8 @@ pub async fn run(root: &Path) -> Result<(), String> {
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; save(&root.join("wait.json"), &waiting)?; }
-            save(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), outcome: &resume.outcome })?;
+            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.clock_expired(0).await.map_err(|_| "native clock unavailable")?;
+            save(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, outcome: &resume.outcome })?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?}));
                 std::io::stdout().flush().map_err(err)?;
