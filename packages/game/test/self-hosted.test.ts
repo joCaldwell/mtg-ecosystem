@@ -233,6 +233,52 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.deepEqual((await view()).servers.map(s => s.id), [other.server.id]);
   } finally { await f.close(); }
 });
+test("the owner ends a game with no result and removes it, an away server catching up when it reconnects", async () => {
+  const f = await fixture();
+  try {
+    const launch = async (request: string) => {
+      const id = (await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: request, server_id: f.server.id }) }).then(r => r.json())).game.id as string;
+      await until(() => f.record(id).state === "active", "active"); return id;
+    };
+    const end = (id: string) => f.api(`/api/games/${id}/end`, { method: "POST", body: "{}" });
+    const remove = (id: string) => f.api(`/api/games/${id}`, { method: "DELETE" });
+    const count = (reason: string) => f.stops.filter(r => r === reason).length;
+    const jobs = () => (f.db.prepare("SELECT COUNT(*) AS n FROM game_stop_jobs").get() as { n: number }).n;
+    let bridge = f.connect();
+    await f.online(f.server.id);
+    // Online: the seats stop now; a live game cannot be removed, an ended one cannot end again.
+    const first = await launch("self_hosted_end_01");
+    assert.equal((await remove(first)).status, 409);
+    assert.equal((await end(first)).status, 200);
+    let game = f.record(first);
+    assert.deepEqual([game.state, game.pause, game.outcome, game.consumers_stopped], ["interrupted", "owner_ended", null, true]);
+    assert.equal(count("owner_ended"), 1); assert.equal((await end(first)).status, 409);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(f.record(first).state, "interrupted");
+    assert.deepEqual((await f.api("/api/games/servers").then(r => r.json()) as GameServersView).servers[0]!.games.map(g => g.id), [first]);
+    assert.equal((await remove(first)).status, 200);
+    await until(() => count("owner_deleted") === 1 && jobs() === 0, "server deletes the game");
+    assert.deepEqual((await f.api("/api/games").then(r => r.json())).games, []);
+
+    // Away: the site ends it at once; the server stops it on reconnect, and a
+    // removal made while it is away reaches it on the next connect.
+    const second = await launch("self_hosted_end_02");
+    await bridge.stop();
+    await until(() => f.record(second).state === "paused", "absence");
+    assert.equal((await end(second)).status, 200);
+    assert.deepEqual([f.record(second).state, f.record(second).consumers_stopped], ["interrupted", false]);
+    // It reconnects on a new build: the seats stop and the game stays ended by the owner.
+    bridge = f.connect(f.key, { ...f.local, identity: { ...identity, engine_build_id: "fixture-engine-2" } });
+    await until(() => f.record(second).consumers_stopped, "stop on reconnect");
+    assert.deepEqual([f.record(second).state, f.record(second).pause], ["interrupted", "owner_ended"]);
+    await bridge.stop();
+    assert.equal((await remove(second)).status, 200);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(jobs(), 1);
+    f.connect();
+    await until(() => count("owner_deleted") === 2 && jobs() === 0, "deletion on reconnect");
+  } finally { await f.close(); }
+});
 const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 /** A download like scripts/server-release.mjs builds: ustar, with build.json
  * listing every file. `tamper` edits the tree after build.json is written. */

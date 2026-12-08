@@ -79,7 +79,9 @@ const download = packaged ? JSON.parse(readFileSync(join(packaged, "../build.jso
 
 // Hosted mode, as production: accounts sign in with session cookies. db.ts
 // reads these once, so every deck-builder module loads after they are set.
-const port = await freePort(), site = `http://127.0.0.1:${port}`;
+// A named origin, as production's: the browser session must not depend on the
+// site being a numeric-loopback host (the SDK's direct-session gate).
+const port = await freePort(), site = `http://localhost:${port}`;
 const secret = randomBytes(32).toString("hex");
 Object.assign(process.env, {
   DECKBUILDER_MODE: "hosted", DECKBUILDER_PUBLIC_ORIGIN: site, DECKBUILDER_DB: join(work, "site.sqlite"), DECKBUILDER_DATA: work,

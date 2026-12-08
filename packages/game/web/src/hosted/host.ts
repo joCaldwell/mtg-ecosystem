@@ -16,6 +16,10 @@ export interface GameBrowserHost {
     resumeGame(id: string): Promise<GameLaunchResult>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<{ bootstrap_file: string }>;
+    /** The owner ends the game with no result. */
+    endGame(id: string): Promise<{ game: GameRecord }>;
+    /** The owner removes an ended game, its host's copy included. */
+    removeGame(id: string): Promise<{ removed: true }>;
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
   gameHref(id: string): string;
@@ -29,5 +33,6 @@ export interface GameBrowserHost {
     ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
     ErrorNote: ComponentType<{ children?: ReactNode }>;
     Loading: ComponentType;
+    ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };
 }

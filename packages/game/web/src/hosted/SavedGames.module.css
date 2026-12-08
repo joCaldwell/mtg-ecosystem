@@ -16,4 +16,5 @@
 .meta { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin-block-start: var(--s-2); color: var(--muted); }
 .meta time { font-size: var(--text-sm); }
 .empty { color: var(--muted); }
+.actions { display: flex; gap: var(--s-3); }
 .message:empty { margin: 0; }
