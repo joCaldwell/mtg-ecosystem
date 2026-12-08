@@ -1088,6 +1088,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Replacement(_)
             | S::UntapStepSuppression(_)
             | S::UntapDuringStep(_)
+            | S::UntapStepLimit(_)
     )
 }
 

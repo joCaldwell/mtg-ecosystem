@@ -622,7 +622,7 @@ pub(crate) fn lower_static(
         S::DeckCopyLimit(_) => return Err(gap("deck-copy-limit")),
         S::OptionalUntap(_) => return Err(gap("optional-untap")),
         S::UntapDuringStep(x) => untap_step_join(x)?,
-        S::UntapStepLimit(_) => return Err(gap("untap-step-limit")),
+        S::UntapStepLimit(x) => untap_step_limit(x)?,
         S::CastSpellAbilities(x) => return cast_spell_abilities(x, site),
         S::AlternativeCost(_) => return Err(gap("alternative-cost")),
         S::DamageAsThough(_) => return Err(gap("damage-as-though")),
@@ -1915,6 +1915,28 @@ fn untap_step_join(x: &ast::StaticEffectUntapDuringStep) -> Result<StaticAbility
             step: UntapStepRule::Join {
                 affects: scope(&x.what, false)?,
                 players: PlayerExpr::each_other_than(PlayerExpr::static_controller()),
+            },
+        },
+        None,
+    ))
+}
+
+/// CR 502.3, 101.2: "players can't untap more than N [permanents] during
+/// their untap steps" binds each player's own step; "you can't" binds the
+/// source's controller's.
+fn untap_step_limit(x: &ast::StaticEffectUntapStepLimit) -> Result<StaticAbility, Failure> {
+    let players = match &*x.who {
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
+        _ => return Err(gap("untap-step-limit:who")),
+    };
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::UntapStep {
+            step: UntapStepRule::Limit {
+                players,
+                filter: static_filter(&x.what)?,
+                maximum: fixed_nonnegative(&x.maximum)?,
             },
         },
         None,

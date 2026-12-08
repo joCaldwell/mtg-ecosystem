@@ -271,6 +271,14 @@ pub enum UntapStepRule {
     /// The affected permanents also untap during the untap step of each of
     /// `players`, whoever controls them.
     Join { affects: Scope, players: PlayerExpr },
+    /// During the untap step of each of `players`, at most `maximum` of
+    /// that player's permanents matching `filter` untap; the player picks
+    /// which (CR 101.2: the "can't" wins over the normal untap).
+    Limit {
+        players: PlayerExpr,
+        filter: Pred,
+        maximum: Quantity,
+    },
 }
 
 /// CR 101.2: an action a player rule says a player can't take. Each is
@@ -963,6 +971,9 @@ impl StaticRule {
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
+            Self::UntapStep {
+                step: UntapStepRule::Limit { .. },
+            } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
@@ -2695,12 +2706,27 @@ impl crate::StaticAbility {
                     // CR 502.3: read at the step, outside the layers, so a
                     // power or keyword term reads the current value; any
                     // permanent can be kept tapped.
-                    StaticRule::UntapStep { step } => {
-                        let (UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. }) =
-                            step;
+                    StaticRule::UntapStep {
+                        step:
+                            UntapStepRule::Limit {
+                                players,
+                                filter,
+                                ..
+                            },
+                    } => {
+                        on_battlefield
+                            && (*players == PlayerExpr::EachPlayer
+                                || *players == PlayerExpr::static_controller())
+                            && declaration_pred_valid(filter)
+                    }
+                    StaticRule::UntapStep {
+                        step:
+                            step @ (UntapStepRule::Skip { affects }
+                            | UntapStepRule::Join { affects, .. }),
+                    } => {
                         let players_bound = match step {
-                            UntapStepRule::Skip { .. } => true,
                             UntapStepRule::Join { players, .. } => players.is_each_other_than_you(),
+                            _ => true,
                         };
                         on_battlefield
                             && players_bound
