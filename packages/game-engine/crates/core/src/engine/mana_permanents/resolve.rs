@@ -1066,6 +1066,8 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || !txn.mana_resume_player(txn.saved_frame(a.resume)?, a.player)
             || (a.stage == ManaStage::Color) != a.paid.is_some()
             || !a.hybrid_bound()
+            // A lock belongs only to a priced ability and carries no tax.
+            || (a.cost_lock.is_some() && a.payment_cost()?.is_none())
             || (a.stage == ManaStage::Order) != a.order.is_some()
             || (a.ability.costs.chosen_counter_removal().is_some()
                 && (!matches!(a.stage, ManaStage::CounterCount | ManaStage::Order)
