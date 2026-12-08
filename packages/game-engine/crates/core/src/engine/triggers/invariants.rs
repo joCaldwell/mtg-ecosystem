@@ -1399,13 +1399,28 @@ fn validate_trigger_occurrence<'a>(
     source: Option<ObjectId>,
     face: CardFace,
     ability: EffectiveTriggerAbility,
-    (event, witness, checked): (
+    (event, witness, checked, repeat): (
         &'a TriggerOccurrenceId,
         &TriggerEventWitness,
         CheckedOccurrence,
+        u32,
     ),
     seen: &mut TriggerOccurrences<'a>,
 ) -> Result<(), String> {
+    // CR 603.2d, 106.6a: only a printed or granted ability of a permanent
+    // triggers an additional time, and never on a target or mana-spent
+    // occurrence. `repeat` is otherwise bounded only by the statics.
+    if repeat > 0
+        && (!matches!(
+            ability,
+            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+        ) || matches!(
+            event,
+            TriggerOccurrenceId::Target(_) | TriggerOccurrenceId::ManaSpent(_)
+        ))
+    {
+        return Err("snapshot additional trigger outside a permanent's event".into());
+    }
     if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
         return Ok(());
     }
@@ -1472,6 +1487,7 @@ fn validate_trigger_occurrence<'a>(
         group_player,
         group_source,
         attack_defender: witness.attack_defender_key(),
+        repeat,
     }) {
         return Err("snapshot duplicate trigger occurrence".into());
     }
@@ -1489,7 +1505,7 @@ fn validate_trigger_occurrence<'a>(
                 .iter()
                 .map(|member| WitnessMember::Actual(member.id.clone())),
         )
-        .any(|member| !seen.insert_committed(event, source, ability, member))
+        .any(|member| !seen.insert_committed(event, source, ability, member, repeat))
     {
         return Err("snapshot duplicate committed trigger member".into());
     }
@@ -1507,7 +1523,7 @@ fn validate_trigger_occurrence<'a>(
         && let Some(source) = source
         && !seen
             .movements
-            .insert((source, face, ability, subject, movement))
+            .insert((source, face, ability, subject, movement, repeat))
     {
         return Err("snapshot duplicate trigger movement".into());
     }
@@ -1574,6 +1590,7 @@ fn check_trigger_entry(
         witness,
         match_condition,
         binding,
+        repeat: _,
     } = &entry.kind
     else {
         return Ok(None);
@@ -1810,7 +1827,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             trigger.source,
             trigger.source_face,
             trigger.ability,
-            (&trigger.event, &trigger.witness, checked),
+            (&trigger.event, &trigger.witness, checked, trigger.repeat),
             &mut occurrences,
         )?;
     }
@@ -1843,6 +1860,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             ability,
             event,
             witness,
+            repeat,
             ..
         } = &entry.kind
         {
@@ -1851,7 +1869,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                 entry.source,
                 entry.program_face(),
                 *ability,
-                (event, witness, checked),
+                (event, witness, checked, *repeat),
                 &mut occurrences,
             )?;
         }
