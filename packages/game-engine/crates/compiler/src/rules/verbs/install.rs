@@ -6,7 +6,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::rules::statics::{activate_prohibition, cast_prohibition, restricted_action};
-use kir::{DamageEvent, HistoryZone, InstallableRule, PlayerRestriction, SpellAbilityGrant, Until};
+use kir::{
+    DamageEvent, HistoryZone, InstallableRule, PlayerRestriction, SpellRule, SpellRuleGift, Until,
+};
 
 /// CR 611.2a, 514.2: "this turn". Other durations reject by name.
 fn until(effect: &str, duration: &Option<Box<ast::Duration>>) -> Result<Until, Failure> {
@@ -137,14 +139,83 @@ pub(super) fn grant_cast_keyword(
     let ability = crate::compose::keywords::cast_keyword_trigger(name, true, cx.source_block)
         .ok_or_else(|| step("grant-cast-keyword", &format!("keyword:{name}")))?;
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::SpellAbility(SpellAbilityGrant {
+        rule: InstallableRule::SpellRule(SpellRule {
             caster: PlayerExpr::you(cx.context),
             spells: kir::Pred::default(),
             from: Some(HistoryZone::OwnHand),
-            nth: None,
-            ability,
+            next: false,
+            gives: SpellRuleGift::Trigger { ability },
         }),
         until: Until::EndOfTurn,
+    }))
+}
+
+/// CR 611.2f, 113.10, 601.2a: "the next [spells] [caster] casts this turn
+/// has [cast keyword]". The rule waits for the first matching spell put on
+/// the stack, read from the characteristics it has as it moves there (CR
+/// 601.2a), so its filter is characteristics only. One gained cast keyword
+/// per instruction; storm only where no permanent spell matches (CR
+/// 702.40a). "Can't be countered", a zone and any other occurrence reject
+/// by name.
+pub(super) fn modify_spells_cast(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectModifySpellsCast,
+) -> Result<Instruction, Failure> {
+    const S: &str = "modify-spells-cast";
+    uncounted(cx)?;
+    let until = until(S, &e.duration)?;
+    let scope = &*e.scope;
+    if !matches!(
+        scope.occurrence.as_deref(),
+        Some(ast::CostModificationOccurrence::Next(_))
+    ) {
+        return Err(step(S, "occurrence"));
+    }
+    if scope.from.is_some() || scope.not_from.is_some() {
+        return Err(step(S, "from"));
+    }
+    let ast::ObjectRef::Each(each) = &*scope.spells else {
+        return Err(step(S, "spells"));
+    };
+    let mut filter = (*each.filter).clone();
+    if filter.cls.take() != Some(ast::ObjectFilterCls::Spell) {
+        return Err(step(S, "spells"));
+    }
+    let spells = crate::operands::lower_static_filter(&filter)?;
+    let caster = pilot_player(
+        cx,
+        scope.caster.as_deref().ok_or_else(|| step(S, "caster"))?,
+    )?;
+    let [modifier] = e.modifiers.as_slice() else {
+        return Err(step(S, "modifiers"));
+    };
+    let ast::EffectModifySpellsCastModifiersItem::Abilities(m) = modifier else {
+        return Err(step(S, "cant"));
+    };
+    if m.for_each.is_some()
+        || m.multiplier.is_some()
+        || m.value_scope.is_some()
+        || m.condition.is_some()
+        || m.condition_scope.is_some()
+    {
+        return Err(step(S, "modifier:qualified"));
+    }
+    let permanent = !crate::rules::statics::instant_or_sorcery(&spells);
+    let [ability] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
+        &m.abilities,
+        permanent,
+        cx.source_block,
+    )?)
+    .map_err(|_| step(S, "abilities"))?;
+    Ok(cx.act(Verb::InstallRule {
+        rule: InstallableRule::SpellRule(SpellRule {
+            caster,
+            spells,
+            from: None,
+            next: true,
+            gives: SpellRuleGift::Trigger { ability },
+        }),
+        until,
     }))
 }
 

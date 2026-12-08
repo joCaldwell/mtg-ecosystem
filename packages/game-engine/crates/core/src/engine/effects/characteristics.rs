@@ -565,6 +565,17 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .effects
         .iter()
         .chain(&rules.pending_effects)
+        // CR 611.2f: a spent `next` spell rule no longer waits for a spell;
+        // only the spell it named reads it.
+        .filter(|e| {
+            !matches!(
+                e.kind,
+                ResolvedEffectKind::SpellRule {
+                    spent_by: Some(_),
+                    ..
+                }
+            )
+        })
         .map(|e| e.id)
         .collect();
     ids.sort();
@@ -701,7 +712,7 @@ fn create_resolved_effect(
         }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::PlayerRestriction { .. }
-        | ResolvedEffectKind::SpellAbility { .. }
+        | ResolvedEffectKind::SpellRule { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. } => vec![],
     };
     let effect = ResolvedEffect {

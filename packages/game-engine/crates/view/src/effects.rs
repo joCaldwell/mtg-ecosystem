@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
     CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination, HistoryZone,
-    PlayAction, PlayZone, PlayerAction, Pred, SubtypeFamily, SubtypeOp, ZoneExpr,
+    PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift, SubtypeFamily, SubtypeOp, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
@@ -261,15 +261,18 @@ visible_effects! {
         kind: DamageKindFilter,
         duration: VisibleDuration,
     },
-    // CR 113.10, 611.2a: spells `caster` casts from `from` after the rule
-    // was installed gain a trigger on their own cast. The granted ability is
-    // not published: each instance shows as a trigger whose origin is this
-    // effect's source.
-    SpellAbility(handle) {
+    // CR 113.10, 611.2a, 611.2f: spells `caster` casts from `from` and
+    // matching `spells` after the rule was installed get `gives`; a `next`
+    // rule only the first such spell, and it leaves this list once spent.
+    SpellRule(handle) {
         origin: VisibleEffectSource<O> => nested,
         caster: PlayerId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        spells: Option<Pred>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<HistoryZone>,
+        next: bool,
+        gives: SpellRuleGift,
         duration: VisibleDuration,
     },
     // CR 611.2a-b, 400.7: the origin's controller may play or cast these
