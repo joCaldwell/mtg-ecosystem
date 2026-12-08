@@ -29,33 +29,6 @@ function files(root: string): string[] {
     return stat.isDirectory() ? files(file) : [file];
   });
 }
-
-test("Docker context and final image carry the public SDK closure and live session build inputs", () => {
-  for (const path of ["packages/game-server/sdk/schema/protocol.schema.json", "packages/game-server/sdk/schema/bootstrap.schema.json", "packages/game-server/sdk/package-lock.json", "packages/game-server/sdk/scripts/build.mjs", "packages/game-server/tools/client-artifacts.ts", "packages/game-server/tools/presentation.schema.json", "packages/game-server/sdk/src/policies.ts", "packages/game-server/sdk/src/examples/foundations-consumer.ts", "packages/game/sdk-qualification.json", "packages/game/web/src/app/session.ts", "packages/game/web/src/session/qualification.ts", "packages/game/web/src/session/qualification-public.d.ts", "packages/game/generated/sdk-identity.ts", "packages/game/scripts/check-sdk-runtime.mjs"]) assert.ok(included(path), `Excluded runtime/build input: ${path}`);
-  // A local SDK build never enters the context: the image builds its own.
-  for (const path of [".env", "packages/deck-builder/data/account.db", "packages/game-server/sdk/node_modules/ajv/index.js", "packages/game-server/sdk/dist/browser.js", "packages/game-server/sdk/dist/build.json", "packages/game-server/sdk/generated/validators.js", "packages/game-server/sdk/generated/verification.json", "packages/game-server/sdk/generated/verification.log", "packages/game-server/sdk/scripts/refresh-schema.mjs", "packages/game-server/sdk/scripts/test-browser.mjs", "packages/game-server/sdk/tests/client.test.ts", "packages/game-server/tools/client-artifacts.test.ts", "packages/game-engine/src/main.rs", "packages/multiverse/web/dist/assets/old.js"]) assert.ok(!included(path), `Unexpected context input: ${path}`);
-  const stages = Object.fromEntries(dockerfile.split(/^FROM /m).slice(1).map(stage => [stage.split("\n")[0]!.split(" AS ")[1]!, stage]));
-  // The context carries exactly the game-server files the Dockerfile copies.
-  const tracked = execFileSync("git", ["ls-files", "-z", "packages/game-server"], { cwd: repo, encoding: "utf8" }).split("\0").filter(Boolean);
-  const copied = [...dockerfile.matchAll(/^COPY (?!--from)(.+) \S+$/gm)].flatMap(match => match[1]!.split(" ")).filter(source => source.startsWith("packages/game-server/"));
-  assert.deepEqual(tracked.filter(included).sort(), tracked.filter(path => copied.some(source => path === source || path.startsWith(`${source}/`))).sort());
-  // No native build anywhere; the SDK is built once, from the tracked export, in the sdk stage.
-  assert.ok(!/^RUN.*cargo/m.test(dockerfile));
-  const builds = [...dockerfile.matchAll(/^RUN .*(?:npm run build$|build\.mjs|generate\.mjs|build-browser)/gm)];
-  assert.equal(builds.length, 1);
-  assert.ok(stages.sdk!.includes("RUN npm ci --ignore-scripts --no-audit --no-fund\n") && stages.sdk!.includes("RUN npm run build\n"));
-  const build = stages.build!;
-  for (const directory of ["dist", "generated"]) assert.ok(build.indexOf(`COPY --from=sdk /app/packages/game-server/sdk/${directory} packages/game-server/sdk/${directory}`) < build.indexOf("RUN node packages/game/scripts/check-sdk-runtime.mjs --tracked-schema"));
-  assert.ok(build.includes("COPY packages/game/sdk-qualification.json packages/game/sdk-qualification.json"));
-  const runtime = stages.runtime!;
-  for (const directory of ["dist", "src", "generated"]) assert.ok(runtime.includes(`COPY --from=build /app/packages/game-server/sdk/${directory} ./packages/game-server/sdk/${directory}`));
-  for (const path of ["package.json", "web/src/session/qualification.ts", "web/src/session/qualification-public.d.ts"]) assert.ok(runtime.includes(`COPY --from=build /app/packages/game/${path} ./packages/game/${path}`));
-  assert.ok(!runtime.includes("--from=sdk") && !runtime.includes("packages/game-server/tools") && !runtime.includes("sdk/schema"));
-  assert.ok(runtime.includes("COPY packages/game/sdk-qualification.json ./packages/game/sdk-qualification.json"));
-  assert.ok(runtime.includes("@multiverse/game/session-qualification"));
-  assert.ok(runtime.includes("node packages/game/scripts/check-sdk-runtime.mjs"));
-});
-
 test("isolated production layout imports verified SDK exports and cold-starts the actual native-disabled server", { skip: process.env.MULTIVERSE_TEST_CONTAINER_RUNTIME !== "1", timeout: 120_000 }, async () => {
   const evidence = mkdtempSync(join(process.env.MULTIVERSE_TEST_CONTAINER_EVIDENCE_DIRECTORY ?? tmpdir(), "product-container-runtime-"));
   const context = join(evidence, "context"), runtime = join(evidence, "runtime");

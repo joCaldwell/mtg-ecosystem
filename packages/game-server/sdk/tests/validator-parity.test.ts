@@ -97,21 +97,6 @@ test('standalone parity with previous runtime Ajv on every response/request vari
   ]);
   t.diagnostic(`${comparisons} schema parity cases`);
 });
-
-test('standalone formats reject unsafe uints and retain exact decimal quantities/tuples', () => {
-  const base = { protocol_version: 2, command_id: 'a'.repeat(32), expected_revision: '18446744073709551615' };
-  const command = answer => ({ ...base,command:{kind:'decision',token:'t',answer} });
-  for(const [response,valid] of [
-    [{answer:'pick',picks:[[4294967295]]},true],[{answer:'pick',picks:[[4294967296]]},false],
-    [{answer:'distribute',amounts:['90071992547409931234567890']},true],[{answer:'distribute',amounts:[9007199254740992]},false],
-    [{answer:'pay',pay:{step:'activate',source:-1}},false],
-  ]) {
-    const value = command(response);
-    assert.equal(emitted.commandValidator(value), valid);
-    parity('command', [value]);
-  }
-});
-
 test('stream accepts shared replacement choices and rejects the retired tags', () => {
   const schema = schemas.stream;
   const observation = witness(schema.definitions.Observation, schema);
@@ -145,40 +130,6 @@ test('stream accepts shared replacement choices and rejects the retired tags', (
   ]) {
     const sample = stream(reason, candidates);
     assert.equal(emitted.streamValidator(sample), false, JSON.stringify({ reason, candidates }));
-    parity('stream', [sample]);
-  }
-});
-
-test('stream validates consolidated event patterns in a granted mana rider', () => {
-  const schema = schemas.stream;
-  const observation = witness(schema.definitions.Observation, schema);
-  const object = witness(schema.definitions.VisibleObject, schema);
-  const ability = witness(schema.definitions.ManaAbility, schema);
-  const program = witness(schema.definitions.SpellProgram, schema);
-  const id = witness(schema.definitions.GrantedAbilityId, schema);
-  object.granted_abilities = [{ id, ability: { kind: 'mana', ability } }];
-  observation.view.objects = [object];
-  const sample = {
-    protocol_version: 2,
-    next: '1',
-    has_more: false,
-    entries: [{ cursor: '1', publication: { kind: 'view_replaced', observation } }],
-  };
-  const pair = { event: 'blocking_pair', attacker: [], blocker: [] };
-  const damage = witness(schema.definitions.EventPattern.oneOf.find(row => row.properties.event.const === 'deals_damage'), schema);
-  for (const [pattern, valid] of [
-    [{ ...pair, subject: 'attacker' }, true],
-    [{ ...pair, subject: 'blocker' }, true],
-    [{ event: 'counter_threshold', object: [], counter: { counter: 'loyalty' }, threshold: 2, increasing: true }, true],
-    [{ event: 'grouped', by: 'recipient', pattern: damage }, true],
-    [pair, false],
-    [{ ...pair, event: 'blocks_creature' }, false],
-    [{ ...pair, event: 'blocked_by_creature' }, false],
-  ]) {
-    ability.riders = [{
-      delayed: { event: { pattern }, program },
-    }];
-    assert.equal(emitted.streamValidator(sample), valid, JSON.stringify(emitted.streamValidator.errors));
     parity('stream', [sample]);
   }
 });

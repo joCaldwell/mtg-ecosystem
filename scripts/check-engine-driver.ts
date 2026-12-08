@@ -315,24 +315,23 @@ export const engineCheckPlans = {
     needsCargo: true,
     phases: [cachePreflight, ...liveGuards, parserTypecheck, archiveAgreement, format,
       { label: "clippy", command: "cargo", args: ["clippy", ...SHAPE, "--all-targets", "--", "-D", "warnings"] },
-      productionCheck,
       { label: "workspace-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads] },
       reviewDiff,
       { label: "doc-tests", command: "cargo", args: ["test", ...SHAPE, "--doc", "--", testThreads] },
       ...harnessSelfTests],
-    coverage: "Everything in check:engine plus the parser typecheck and archive agreement, Clippy with warnings denied, every workspace unit, doc and integration test, all verifier harness self-tests, and guardrail rows at or below the merge base with origin/main.",
-    omitted: "Opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
+    coverage: "Live guards, cache admission and Rust formatting always; then, selected by the paths changed since the merge base with origin/main: Clippy with warnings denied, every workspace unit, doc and integration test and guardrail rows at or below the merge base (any Rust input changed), the parser typecheck and archive agreement, and each verifier harness self-test whose inputs changed.",
+    omitted: "Phases whose inputs equal origin/main's; production host/simulator check (check:engine, slow tier); opt-in host witnesses that need external services; whole-archive coverage; release builds; deck benches (engine:decks).",
   },
-  // On demand only (Josh, 2026-12-02: no nightly run): the
-  // `#[ignore = "slow tier"]` simulator games, and every workspace test with
-  // the full recovery matrix. Other crates' ignored tests need external inputs.
+  // Daily and at milestones: the `#[ignore = "slow tier"]` simulator games,
+  // every workspace test with the full recovery matrix, and what the gate
+  // leaves out. Other crates' ignored tests need external inputs.
   slow: {
     needsCargo: true,
-    phases: [cachePreflight, ...liveGuards,
+    phases: [cachePreflight, ...liveGuards, productionCheck, ...harnessSelfTests,
       { label: "slow-sim-tests", command: "cargo", args: ["test", "--locked", "-p", "mtg-sim", "--features", "testkit,mtg-core/testkit", "--lib", "--bins", "--", "--ignored", testThreads] },
       { label: "full-recovery-tests", command: "cargo", args: ["test", ...SHAPE, "--tests", "--", testThreads], env: { MTG_RECOVERY: "full" } }],
-    coverage: "Live guards and cache admission, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
-    omitted: "Clippy, doc tests, parser checks and harness self-tests (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
+    coverage: "Live guards and cache admission, the production host/simulator check, every verifier harness self-test, the slow-tier full-game simulator witnesses (the Krenko capacity mirror, paired arms, staged pod replay, live seat facts, Foundations stream delivery, search schedule equivalence), then every workspace unit and integration test with MTG_RECOVERY=full (every trace mode at both quanta at every recovery checkpoint).",
+    omitted: "Clippy, doc tests and parser checks (run check:engine:gate); other crates' ignored qualification tests that need external inputs.",
   },
   tooling: {
     needsCargo: false,

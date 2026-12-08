@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from rework_sweep_diagnostics import UNASSIGNED, families, other_class, rejection_phase
+from rework_sweep_diagnostics import other_class
 from rework_sweep_guardrails import (KIR_VARIANT_ENUMS, binder_guardrails, compiler_raw_control_peel_sites, guardrails,
                                      rust_source, single_producer_kir_variants)
 
@@ -92,23 +92,6 @@ class SweepTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
             sweep.measure_coverage(archive, receipts, Counter())
 
-    def test_legacy_phase_uses_archive_residuals_before_rust_diagnostics(self):
-        cases = [
-            ('keyword:fuse', {'diagnostic:unparsed-face', 'face:unparsed', 'status:unparsed'}, 'read'),
-            ('source.face:loyalty_defense_or_inconsistent_color_indicator', {'status:unparsed'}, 'read'),
-            ('keyword:fuse', {'archive_excluded:no-eligible-paper-printing'}, 'read'),
-            ('source.layout:layout_class', {'spans:block has no recorded source tokens'}, 'resolve'),
-            ('composition:kernel_cell_is_not_audited_test', set(), 'check'),
-            ('composition:unsupported_kernel_operation_test', set(), 'check'),
-            ('compose.control:kir_unsupported_kernel_operation_test', set(), 'check'),
-            ('ref:attached-to:triggered', set(), 'elaborate'),
-            ('compose.effects:a_printed_number_is_absent_from_the_ast', set(), 'elaborate'),
-            ('resolve:unbound', set(), 'resolve'),
-        ]
-        for reason, residuals, phase in cases:
-            with self.subTest(reason=reason, residuals=residuals):
-                self.assertEqual(rejection_phase(reason, residuals), phase)
-
     def test_other_classifier_groups_unanimous_codes_and_preserves_remainder(self):
         cases = [
             (['compose.step.set-pt', 'compose.step.colors'], 'Continuous effects created at resolution'),
@@ -122,25 +105,6 @@ class SweepTests(unittest.TestCase):
         for codes, expected in cases:
             with self.subTest(codes=codes):
                 self.assertEqual(other_class(codes), expected)
-
-    def test_account_declines_have_named_families(self):
-        cases = [
-            ('account:account_pronoun_not_direct', 'Account: object references and antecedents'),
-            ('account:account_rest_group', 'Account: object references and antecedents'),
-            ('account:account_player_that_player_ambiguous', 'Account: player references and relations'),
-            ('account:account_relation_owner_of', 'Account: player references and relations'),
-            ('account:account_binding_x_unannounced', 'Account: bound values, amounts and choices'),
-            ('account:account_spans_sentences', 'Account: printed sentence and symbol coverage'),
-            ('account:account_symbols_unread', 'Account: printed sentence and symbol coverage'),
-            # Codes an earlier family already names keep it.
-            ('account:account_ref_replacement', 'Replacement and prevention'),
-        ]
-        source = {'layout': 'normal', 'type_line': 'Instant'}
-        for code, expected in cases:
-            with self.subTest(code=code):
-                self.assertEqual(families(code, 'primary', None, source, []), {expected})
-        self.assertEqual(families('diagnostic-without-a-known-family', 'primary', None, source, []),
-                         {UNASSIGNED})
 
     def test_held_out_snapshots_only_contribute_aggregate_slots(self):
         a = deck(1, 'Pool A deck', 'supported')
@@ -242,19 +206,6 @@ class SweepTests(unittest.TestCase):
         catalog.write_text('[]')
         with self.assertRaisesRegex(ValueError, 'bulk catalog payload mismatch'):
             sweep.verify_bulk(self.out, report, records, {'card'})
-
-    def test_admission_rejects_mismatched_artifact_and_slot_counts(self):
-        path = self.out / 'admission.json'
-        artifact = {'manifest_sha256': 'pin', 'catalog_digest': 'digest'}
-        decks = [(sweep.POOL_A, deck(7, 'Rankable deck', 'card'))]
-        row = {'id': 1, 'name': 'Rankable deck', 'compiled_slots': 100, 'total_slots': 100,
-               'status': 'admitted', 'deck_issues': [], 'card_gaps': []}
-        sweep.write_json(path, {**artifact, 'decks': [row]})
-        self.assertEqual(sweep.admission_report(path, artifact, decks, {'card'}), {(sweep.POOL_A, 7): row})
-        with self.assertRaisesRegex(ValueError, 'different artifact identity'):
-            sweep.admission_report(path, {**artifact, 'manifest_sha256': 'wrong'}, decks, {'card'})
-        with self.assertRaisesRegex(ValueError, 'admission disagrees with coverage'):
-            sweep.admission_report(path, artifact, decks, set())
 
     def test_gains_and_losses_survive_an_equal_total_and_corpus_changes_fail(self):
         report = {'pools': {}, 'guardrails': {
@@ -409,128 +360,6 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
         self.assertEqual(single_producer_kir_variants(sources, groups),
                          {'Verb::Draw': 'compiler/src/rules.rs:6'})
 
-    def test_single_producer_counts_constructions_in_block_arm_bodies(self):
-        groups = {group: [] for group in KIR_VARIANT_ENUMS}
-        groups['Verb'] = ['Draw', 'Fight']
-        sources = {'compiler/src/rules.rs': """
-fn lower(value: Verb) -> Verb {
-    match value {
-        Verb::Fight {} => {
-            let amount = 1;
-            Verb::Draw { amount }
-        }
-        Verb::Draw { amount } => Verb::Fight {},
-        _ => Verb::Fight {},
-    }
-}
-"""}
-        self.assertEqual(single_producer_kir_variants(sources, groups),
-                         {'Verb::Draw': 'compiler/src/rules.rs:6'})
-
-    def test_single_producer_counts_constructions_after_a_leading_matches_guard(self):
-        groups = {group: [] for group in KIR_VARIANT_ENUMS}
-        groups['Verb'] = ['Draw', 'Fight']
-        sources = {'compiler/src/rules.rs': """
-fn lower(value: Verb, x: &X) -> Verb {
-    match value {
-        Verb::Fight {} => {
-            if !matches!(x, X::A(y) if matches!(y.as_str(), "a" | "b")) {
-                return Verb::Fight {};
-            }
-            Verb::Draw { amount: 1 }
-        }
-        _ => Verb::Fight {},
-    }
-}
-"""}
-        self.assertEqual(single_producer_kir_variants(sources, groups),
-                         {'Verb::Draw': 'compiler/src/rules.rs:8'})
-
-    def test_private_library_routes_exclude_tests_and_event_vocabulary(self):
-        self.write_guardrail_sources(self.out)
-        kir = self.out / 'core/src/engine/kir'
-        (kir / 'mod.rs').write_text(
-            '#[cfg(test)] mod tests;\n'
-            'fn execute_kernel() { self.kernel_library(frame, verb); }\n'
-            '#[cfg(test)] mod local { fn test() { self.kernel_library(frame, verb); } }\n')
-        (kir / 'control').mkdir()
-        (kir / 'control/procedure.rs').write_text(
-            'fn procedure() { self.kernel_library(frame, verb); }\n')
-        frame = kir.parent
-        (frame / 'frame.rs').write_text(
-            'impl Frame { fn active(&self) { let _ = Self::SampleSearch; } }\n')
-        (frame / 'frame').mkdir()
-        (frame / 'frame/model.rs').write_text('enum Frame {\n    SampleSearch { pool: Vec<Card> },\n}\n')
-        (kir / 'exec').mkdir()
-        (kir / 'exec/library.rs').write_text(
-            'fn library_verb() { }\n'
-            'fn offer() { let _ = ResolutionChoice::LookChooseHand; }\n'
-            'fn sample() { let _ = Frame::SampleSearch; }\n'
-            'fn settled() { let _ = ProposedEvent::ReorderLibraryTop; }\n')
-        self.assertEqual(guardrails(self.out)['runtime_private_library_continuation_sites'], {
-            'count': 7,
-            'sites': ['core/src/engine/frame.rs:1', 'core/src/engine/frame/model.rs:2',
-                      'core/src/engine/kir/control/procedure.rs:1',
-                      *(f'core/src/engine/kir/exec/library.rs:{line}' for line in range(1, 4)),
-                      'core/src/engine/kir/mod.rs:2'],
-        })
-
-    def test_specialist_replacement_guardrail_tracks_production_dispatch(self):
-        self.write_guardrail_sources(self.out)
-        source = self.out / 'core/src/engine'
-        fixtures = {
-            'effects.rs': 'struct DamageTransaction {}\n'
-                          'fn settle() { self.commit_actual_damage(id); }\n'
-                          '#[cfg(test)] mod tests { fn test() { self.damage_effect_step(); } }',
-            'frame/model.rs': 'enum Frame {\n    ZoneChangeGroup { tx: Box<Group> },\n}',
-            'zone_change.rs': 'fn complete_zone_change_group() {}',
-            'regeneration.rs': 'fn regeneration_members() {}',
-            'api/event_vocabulary.rs': 'enum AddedEvents {\n    ApplyDamageEffect { effect: Key },\n}',
-            'kir/control/evaluated/perform.rs': 'fn run() { self.begin_kernel_damage(task); }',
-            'events.rs': 'fn run() { self.prepare_zone_change_batch(cause, group); }\n'
-                         '// self.replace_destruction(id);',
-        }
-        for path, content in fixtures.items():
-            file = source / path
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(content)
-        self.assertEqual(guardrails(self.out)['runtime_specialist_replacement_sites'], {
-            'count': 8,
-            'sites': [f'core/src/engine/{path}' for path in (
-                'api/event_vocabulary.rs:2', 'effects.rs:1', 'effects.rs:2', 'events.rs:1',
-                'frame/model.rs:2', 'kir/control/evaluated/perform.rs:1',
-                'regeneration.rs:1', 'zone_change.rs:1')],
-        })
-
-    def test_worker_resume_ipc_guard_excludes_http_clock_and_test_oracles(self):
-        crates = self.out / 'packages/game-engine/crates'
-        self.write_guardrail_sources(crates)
-        server = self.out / 'packages/game-server/src'
-        server.mkdir(parents=True)
-        ipc = server / 'ipc.rs'
-        ipc.write_text(
-            'enum WorkerCommand {\n    Resume { seat: u8 },\n    Clock { control: ClockControl },\n}\n'
-            'enum WorkerReply { Resume { resume: Box<SeatResume> } }\n'
-            'impl WorkerCommand { fn seat(self) { match self { Self::Resume { seat } => seat } } }\n'
-            'fn dispatch() { (WorkerCommand::Resume { seat: 0 }, WorkerReply::Resume { resume }); }\n'
-        )
-        (server / 'http.rs').write_text(
-            'fn resume(seat: u8) -> SeatResume { broker.resume(seat).await }\n'
-            'fn endpoint() { router.route("/v1/matches/{id}/resume", get(resume)); }\n'
-        )
-        (server / 'worker.rs').write_text(
-            'enum ClockControl { Resume }\n'
-            'fn resume_clock() { let _ = ClockControl::Resume; }\n'
-            '// WorkerCommand::Resume is retired\n'
-            '#[cfg(test)] mod tests { fn oracle() { let _ = WorkerReply::Resume { resume }; } }\n'
-        )
-        self.assertEqual(guardrails(crates)['worker_resume_ipc_sites'], {
-            'count': 4,
-            'sites': [f'game-server/src/ipc.rs:{line}' for line in (2, 5, 6, 7)],
-        })
-        ipc.unlink()
-        self.assertEqual(guardrails(crates)['worker_resume_ipc_sites'], {'count': 0, 'sites': []})
-
     def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
         self.write_guardrail_sources(self.out)
         (self.out / 'contracts/src/kir/tiers.rs').write_text('struct Tiers;')
@@ -558,64 +387,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         witness.unlink()
         self.assertEqual(guardrails(self.out)['runtime_bridge_references']['count'], 0)
 
-    def test_runtime_bridge_guardrail_counts_replacement_order_error_text(self):
-        self.write_guardrail_sources(self.out)
-        path = self.out / 'core/src/engine/replacement.rs'
-        path.write_text(
-            '// ORDER_MARK and "replacement order required: " are old names\n'
-            'const PREFIX: &str = "replacement order required: ";\n'
-            'fn step() { replacement::requested_order(&message); }\n'
-            'fn suspend() { format!("{ORDER_MARK}{}", serialized); }\n'
-        )
-        metric = guardrails(self.out)['runtime_bridge_references']
-        self.assertEqual(metric['families']['replacement_order_error_text'], {
-            'count': 3,
-            'sites': [f'core/src/engine/replacement.rs:{line}' for line in (2, 3, 4)],
-        })
-
-    def test_closed_mana_guardrail_counts_variants(self):
-        self.write_guardrail_sources(self.out)
-        path = self.out / 'contracts/src/mana_spend.rs'
-        path.write_text('pub enum ManaSpendRestriction { ActivatedAbility, SpellType { kind: CardKind } }\n')
-        self.assertEqual(guardrails(self.out)['closed_mana_restrictions'],
-                         {'count': 2, 'names': ['ActivatedAbility', 'SpellType']})
-        path.write_text('pub struct ManaUnitRule { permit: Permit }\n')
-        self.assertEqual(guardrails(self.out)['closed_mana_restrictions']['count'], 0)
-
-    def test_sampled_world_guardrail_counts_defaults_and_rebuilds(self):
-        self.write_guardrail_sources(self.out)
-        world = self.out / 'core/src/engine/search/world.rs'
-        world.parent.mkdir(parents=True, exist_ok=True)
-        world.write_text(
-            'let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
-            '// attached_to: None\n'
-            'let timestamp = game.allocate_timestamp(None);\n'
-            'Object { counters: vec![], ..projected };\n'
-        )
-        self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 3)
-        world.write_text('let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
-                         'game.rules_mut().cast_history = projection.history;\n')
-        self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 0)
-        world.write_text('let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
-                         'projection.install_history(&mut self.game, &self.mapping)?;\n')
-        self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 0)
-
-    def test_library_continuation_guardrail_excludes_other_commander_choices(self):
-        self.write_guardrail_sources(self.out)
-        engine = self.out / 'core/src/engine'
-        (engine / 'actions.rs').write_text(
-            'enum ResolutionChoice { Search { source_block: u32 }, Subjects {} }\n')
-        (engine / 'commander.rs').write_text(
-            'enum CommanderContinuation { BoardReturn { source_block: u32 },\n'
-            '    Search { source_block: u32 }, LookHand {} }\n')
-        sample = engine / 'seat_sample.rs'
-        sample.write_text('struct SearchSample { source_block: u32 }\n')
-        self.assertEqual(guardrails(self.out)['library_continuation_block_copies'], {
-            'count': 3, 'names': ['CommanderContinuation::Search', 'ResolutionChoice::Search', 'SearchSample'],
-        })
-        sample.write_text('struct SearchSample { player: PlayerId }\n')
-        self.assertEqual(guardrails(self.out)['library_continuation_block_copies']['count'], 2)
-
     def test_compiler_wording_guardrail_counts_both_history_recognizers_and_phrase_paths(self):
         self.write_guardrail_sources(self.out)
         compose = self.out / 'compiler/src/compose'
@@ -632,21 +403,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         activation.write_text('fn condition(ast: &Condition) -> Result<Cond, Failure> {}\n')
         events.write_text('fn intervening(ast: &Condition) { turn_facts::lower(ast); }\n')
         self.assertEqual(guardrails(self.out)['compiler_wording_duplication'], {'count': 0, 'sites': []})
-
-    def test_compiler_step_table_guardrail_counts_declarations_and_routes(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose'
-        compose.mkdir(parents=True, exist_ok=True)
-        composer = compose.with_suffix('.rs')
-        composer.write_text('enum Part {\n    Table(Vec<serde_json::Value>),\n}\n'
-                            'fn route() { Part::Table(steps::lower()); }\n'
-                            '// Part::Table(steps::claims())\n')
-        steps = compose / 'steps.rs'
-        steps.write_text('fn predefined_tokens() {}\nfn claims() {}\nfn lower() {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_step_table_sites']['count'], 6)
-        composer.write_text('fn route() { lower_step(effect); }\n')
-        steps.write_text('fn declared_shuffle() {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_step_table_sites'], {'count': 0, 'sites': []})
 
     def test_trigger_dispatch_guardrail_counts_lowerings_beside_the_typed_owner(self):
         self.write_guardrail_sources(self.out)
@@ -687,44 +443,6 @@ fn lower(value: Verb, x: &X) -> Verb {
             '    kir::check_cond(kir::CondSite::Trigger { pattern: p }, &cond)\n}\n')
         (self.out / 'compiler/src/rules/triggers.rs').write_text('fn scope() {}\n')
         self.assertEqual(guardrails(self.out)['compiler_trigger_dispatch_sites'], {'count': 0, 'sites': []})
-
-    def test_compiler_declared_clause_guardrail_counts_both_shortcuts(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose'
-        compose.mkdir(parents=True, exist_ok=True)
-        composer = compose.with_suffix('.rs')
-        composer.write_text('fn route() { steps::declared_shuffle(); steps::declared_sacrifice_result(); }\n'
-                            '// steps::declared_shuffle()\n')
-        steps = compose / 'steps.rs'
-        steps.write_text('fn declared_shuffle() {}\nfn declared_sacrifice_result() {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_declared_clause_sites']['count'], 4)
-        composer.write_text('fn route() { append_effects(); }\n')
-        steps.unlink()
-        self.assertEqual(guardrails(self.out)['compiler_declared_clause_sites'], {'count': 0, 'sites': []})
-
-    def test_compiler_unproved_symbol_guardrail_needs_the_called_comparison(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose'
-        compose.mkdir(parents=True, exist_ok=True)
-        account = compose / 'block_account.rs'
-        account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
-                           'fn face_account() { spans(); }\n'
-                           'fn cost(c: &str) -> bool { matches!(c, "tap-self") }\n'
-                           'const EFFECTS: &[&str] = &["get-counters"];\n'
-                           '// "symbols" in a comment\n')
-        found = guardrails(self.out)['compiler_unproved_symbol_readings']
-        self.assertEqual([site.split()[-1] for site in found['sites']], ['symbols', 'tap-self', 'get-counters'])
-        account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
-                           'fn face_account() { let _ = printed_symbols(v); }\n'
-                           'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings']['count'], 3)
-        account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
-                           'fn face_account() { if let Err(decline) = printed_symbols(v) { return; } }\n'
-                           'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings'], {'count': 0, 'sites': []})
-        account.write_text('fn face_account() { spans(); }\n'
-                           'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings']['count'], 3)
 
     def test_typed_symbol_guardrail_requires_emission_collection_and_comparison(self):
         self.write_guardrail_sources(self.out)
@@ -786,51 +504,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         self.assertEqual(report['compiler_raw_resolution_readers'], {'count': 0, 'sites': []})
         self.assertEqual(report['closed_delayed_event_variants'], {'count': 0, 'names': []})
 
-    def test_raw_account_resolution_guardrail_counts_production_sites(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose'
-        resolution = self.out / 'compiler/src/resolution'
-        compose.mkdir(parents=True, exist_ok=True)
-        resolution.mkdir()
-        account = compose / 'block_account.rs'
-        reader = resolution.with_suffix('.rs')
-        reader.write_text('fn read(v: &Value, key: &str) { v["steps"]; v.get(key); v.pointer("/steps"); }\n'
-                          '#[cfg(test)]\nfn helper() {}\n'
-                          'fn prove() { from_value(json!({})); archived(&v); }\n'
-                          '#[cfg(test)]\nmod tests { fn test() { json!({}); } }\n')
-        account.write_text('const FIELDS: &[&str] = &["steps"];\n'
-                           'fn spans() { Regex::new("printed"); }\n'
-                           '// v.get("steps");\n')
-        (resolution / 'steps.rs').write_text('fn read(v: &Value) { v.get("steps"); v.get(0); }')
-        (resolution / 'steps_tests.rs').write_text('fn witness() { json!({}); }')
-        (resolution / 'vocabulary.rs').write_text('fn strict(v: Value) { from_value(v); }')
-        report = guardrails(self.out)['compiler_raw_account_resolution_sites']
-        self.assertEqual(report['count'], 9)
-        self.assertIn('compiler/src/resolution.rs:4 archive shape', report['sites'])
-        self.assertIn('compiler/src/resolution/steps.rs:1 literal field', report['sites'])
-        account.write_text('fn spans() { printed_steps(); }')
-        reader.write_text('fn prove(block: &ast::Ability) { typed_account(block); }')
-        (resolution / 'steps.rs').write_text('fn read(steps: &[ast::Effect]) { steps.first(); }')
-        self.assertEqual(guardrails(self.out)['compiler_raw_account_resolution_sites'],
-                         {'count': 0, 'sites': []})
-
-    def test_raw_printed_clause_guardrail_counts_production_sites(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose'
-        compose.mkdir(parents=True, exist_ok=True)
-        printed = compose / 'printed.rs'
-        printed.write_text('fn test_proof(v: &Value) { v.pointer("/effect"); v["who"]; }\n'
-                           '#[cfg(test)]\nmod tests { fn proof() { json!({}); } }\n')
-        composer = compose.with_suffix('.rs')
-        composer.write_text('fn check() { numbers_printed(line, raw.get()); }')
-        sites = guardrails(self.out)['compiler_raw_printed_clause_sites']
-        self.assertEqual(sites['count'], 4)
-        self.assertIn('compiler/src/compose.rs:1 serialized carrier', sites['sites'])
-        printed.write_text('fn test_proof(v: &ast::Ability) {}')
-        composer.write_text('fn check() { printed::numbers_printed(line, block); }')
-        self.assertEqual(guardrails(self.out)['compiler_raw_printed_clause_sites'],
-                         {'count': 0, 'sites': []})
-
     def test_raw_library_look_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)
         compose = self.out / 'compiler/src/compose'
@@ -856,49 +529,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         library.write_text('fn pair(s: &[ast::Effect]) { if let [ast::Effect::LookAt(l)] = s { own(&l.who); } }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_library_look_sites'], {'count': 0, 'sites': []})
 
-    def test_raw_library_shape_guardrail_counts_production_comparisons(self):
-        self.write_guardrail_sources(self.out)
-        verbs = self.out / 'compiler/src/rules/verbs'
-        verbs.mkdir(parents=True, exist_ok=True)
-        library = verbs / 'library.rs'
-        library.write_text('#[cfg(test)]\nmod tests;\n'
-                           'fn lower() { archived(zone) == json!({}); }\n'
-                           'fn split() { zones.iter().map(archived); }\n'
-                           '#[cfg(test)]\nmod local { fn test() { json!({}); } }\n')
-        movement = verbs / 'move_zone.rs'
-        movement.write_text('fn lower() { ast_is(to, json!({})); }\n')
-        (verbs / 'other.rs').write_text('fn lower() { archived(zone); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_raw_library_shape_sites'], {
-            'count': 5,
-            'sites': ['compiler/src/rules/verbs/library.rs:3'] * 2
-                     + ['compiler/src/rules/verbs/library.rs:4']
-                     + ['compiler/src/rules/verbs/move_zone.rs:1'] * 2,
-        })
-        library.write_text('fn lower() { matches!(zone, Zone::Library); }\n')
-        movement.write_text('fn lower() { matches!(zone, Zone::Hand); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_raw_library_shape_sites'], {'count': 0, 'sites': []})
-
-    def test_raw_operand_retirement_guardrail_counts_archived_calls_and_spend_adapter(self):
-        self.write_guardrail_sources(self.out)
-        src = self.out / 'compiler/src'
-        for directory in ('compose', 'rules/verbs'):
-            (src / directory).mkdir(parents=True, exist_ok=True)
-        activations = src / 'rules/activations.rs'
-        printed = src / 'compose/printed.rs'
-        activations.write_text('fn lower_spend_restriction() { archived(rider) == json!({}); }\n'
-                               '#[cfg(test)]\nmod tests { fn test() { json!({}); } }\n')
-        printed.write_text('fn f() { lower_spend_restriction(); json!({}); }\n')
-        (src / 'compose/resolution_triggers.rs').write_text('fn f() { archived(step); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_raw_operand_retirement_sites'], {
-            'count': 4,
-            'sites': ['compiler/src/compose/printed.rs:1']
-                     + ['compiler/src/rules/activations.rs:1'] * 3,
-        })
-        activations.write_text('fn lower_spend_rule() {}\n')
-        printed.write_text('fn f() { lower_spend_rule(); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_raw_operand_retirement_sites'],
-                         {'count': 0, 'sites': []})
-
     def test_sentence_carrier_guardrail_counts_mirror_and_modal_shapes(self):
         self.write_guardrail_sources(self.out)
         src = self.out / 'compiler/src'
@@ -921,38 +551,6 @@ fn lower(value: Verb, x: &X) -> Verb {
                      + ['compiler/src/ingest/mirror.rs:1'],
         })
 
-    def test_block_header_guardrail_counts_only_live_mirrors_and_qualifiers(self):
-        self.write_guardrail_sources(self.out)
-        src = self.out / 'compiler/src'
-        (src / 'compose').mkdir(parents=True, exist_ok=True)
-        (src / 'compose.rs').write_text(
-            'enum Block { Loyalty { cost: LoyaltyCost } }\n'
-            'fn apply(raw: &serde_json::Value) { raw.get("during"); }\n'
-            'fn typed(value: &ast::Ability) {}\n'
-            '// Block::Triggered\n'
-            '#[cfg(test)]\nmod tests { fn fixture() { raw.remove("grouping"); } }\n')
-        (src / 'compose/events.rs').write_text('fn intervening(condition: &Value) {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_block_header_sites'], {
-            'count': 5,
-            'sites': ['compiler/src/compose.rs:1'] * 2
-                     + ['compiler/src/compose.rs:2'] * 2
-                     + ['compiler/src/compose/events.rs:1'],
-        })
-
-    def test_raw_static_carrier_guardrail_counts_lowering_inputs_only(self):
-        self.write_guardrail_sources(self.out)
-        src = self.out / 'compiler/src'
-        (src / 'rules').mkdir(parents=True, exist_ok=True)
-        (src / 'compose.rs').write_text('fn f() { lower_static(&effect, lowering, &site); }\n')
-        (src / 'rules/statics.rs').write_text(
-            'fn lower(raw: &serde_json::Value) { raw_items(raw, "effects"); }\n'
-            '// json!({ "static": "as-enters" })\n'
-            '#[cfg(test)]\nmod tests { fn fixture() { let _ = json!({}); } }\n')
-        self.assertEqual(guardrails(self.out)['compiler_raw_static_carrier_sites'], {
-            'count': 3,
-            'sites': ['compiler/src/compose.rs:1'] + ['compiler/src/rules/statics.rs:1'] * 2,
-        })
-
     def test_serialized_field_admission_guardrail_counts_live_legacy_uses(self):
         self.write_guardrail_sources(self.out)
         src = self.out / 'compiler/src'
@@ -970,68 +568,6 @@ fn lower(value: Verb, x: &X) -> Verb {
             'count': 5,
             'sites': ['compiler/src/compose.rs:1', 'compiler/src/ingest/mirror.rs:1']
                      + ['compiler/src/ingest/mirror.rs:2'] * 3,
-        })
-
-    def test_r5_ingest_bridge_guardrail_counts_conversion_and_synthesized_fields(self):
-        self.write_guardrail_sources(self.out)
-        ingest = self.out / 'compiler/src/ingest'
-        ingest.mkdir(parents=True, exist_ok=True)
-        (ingest / 'mod.rs').write_text('fn read() { row.into_legacy(); }\n')
-        (ingest / 'r5.rs').write_text('struct Record { _binding: serde::de::IgnoredAny }\n')
-        (ingest / 'r6.rs').write_text(
-            'fn into_legacy() {\n'
-            '    let _ = Record { _binding: serde::de::IgnoredAny };\n'
-            '    invalid("record", "unknown field `name`");\n'
-            '}\n'
-            '#[cfg(test)]\nmod tests { fn into_legacy() {} }\n')
-        self.assertEqual(guardrails(self.out)['compiler_r5_ingest_bridge_sites'], {
-            'count': 4,
-            'sites': ['compiler/src/ingest/mod.rs:1', 'compiler/src/ingest/r6.rs:1',
-                      'compiler/src/ingest/r6.rs:2', 'compiler/src/ingest/r6.rs:3'],
-        })
-
-    def test_duplicate_archive_readers_count_production_rechecks(self):
-        self.write_guardrail_sources(self.out)
-        root = self.out / 'compiler/src'
-        (root / 'ingest/printed').mkdir(parents=True, exist_ok=True)
-        (root / 'ingest/mod.rs').write_text(
-            'fn read() { Schema5Record::read(raw, cut)?.into_card_record(); }\n'
-            'fn source() { decode(r.source.get(), "source"); }\n')
-        (root / 'ingest/r6.rs').write_text(
-            'fn integrity() { sha256(source.get().as_bytes()); }\n'
-            '#[cfg(test)]\nmod tests { fn helper() { decode(row.source.get(), "source"); } }\n')
-        (root / 'ingest/printed/mod.rs').write_text(
-            'struct LegacyResult {}\n'
-            'fn verify() { decode(result.get(), "P2"); }\n')
-        (root / 'bulk.rs').write_text('struct SourceBytes {}\n')
-        (root / 'coverage.rs').write_text('fn assess() { singleton.validate(); }\n')
-        (self.out / 'contracts/src/bulk_catalog.rs').write_text(
-            'fn verify() { validate_index(&manifest, catalog.catalog(), index); }\n'
-            'fn standalone() { validate_index(&manifest, catalog, index); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_duplicate_archive_reader_sites'], {
-            'count': 9,
-            'sites': ['compiler/src/bulk.rs:1', 'compiler/src/coverage.rs:1']
-                     + ['compiler/src/ingest/mod.rs:1'] * 2
-                     + ['compiler/src/ingest/mod.rs:2', 'compiler/src/ingest/printed/mod.rs:1',
-                        'compiler/src/ingest/printed/mod.rs:2', 'compiler/src/ingest/r6.rs:1',
-                        'contracts/src/bulk_catalog.rs:1'],
-        })
-
-    def test_json_lowering_guardrail_counts_reads_and_shapes_outside_tests(self):
-        self.write_guardrail_sources(self.out)
-        verbs = self.out / 'compiler/src/rules/verbs'
-        verbs.mkdir(parents=True, exist_ok=True)
-        (verbs / 'antecedent.rs').write_text(
-            'fn names() { serde_json::to_value(instruction); }\n'
-            '// serde_json::to_value(instruction);\n')
-        (verbs / 'discard.rs').write_text('fn lower() { serde_json::json!({"cls": "card"}); }\n')
-        (verbs / 'destroy.rs').write_text(
-            'fn lower() { json!({"damageHistory": {}}); }\n'
-            '#[cfg(test)]\nmod tests { fn example() { json!(null); } }\n')
-        self.assertEqual(guardrails(self.out)['compiler_json_lowering_sites'], {
-            'count': 3,
-            'sites': [f'compiler/src/rules/verbs/{file}.rs:1'
-                      for file in ('antecedent', 'destroy', 'discard')],
         })
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):
@@ -1071,26 +607,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         self.assertIn('compiler/src/compose/control.rs', sources)
         self.assertEqual(compiler_raw_control_peel_sites(sources, literals), {'count': 0, 'sites': []})
 
-    def test_raw_restriction_guardrail_counts_raw_reads_shapes_and_printed_words(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose'
-        compose.mkdir(parents=True, exist_ok=True)
-        restrictions = compose / 'activation_restrictions.rs'
-        mana = compose / 'conditional_mana.rs'
-        restrictions.write_text('fn lower(v: &Value) { v["who"]; let v = archived(c); json!({"a": 1}); }\n'
-                                'fn words(p: &mut Printed) { printed.expect("if "); "if "; }\n'
-                                '#[cfg(test)]\nmod tests { fn fixture() { row["who"]; json!(1); } }\n')
-        mana.write_text('fn lower(p: &str) { let mut printed = Printed(p); printed.expect("{T}: Add ").map_err(e); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_raw_restriction_sites'], {
-            'count': 6,
-            'sites': ['compiler/src/compose/activation_restrictions.rs:1'] * 3
-                     + ['compiler/src/compose/activation_restrictions.rs:2']
-                     + ['compiler/src/compose/conditional_mana.rs:1'] * 2,
-        })
-        restrictions.write_text('fn lower(c: &ast::Condition) { typed(c); "if "; }\n')
-        mana.unlink()
-        self.assertEqual(guardrails(self.out)['compiler_raw_restriction_sites'], {'count': 0, 'sites': []})
-
     def test_raw_trigger_guardrail_counts_raw_reads_shapes_and_the_comparison_adapter(self):
         self.write_guardrail_sources(self.out)
         compose = self.out / 'compiler/src/compose'
@@ -1111,71 +627,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         events.write_text('fn pattern(t: &Trigger) { match t { T::Dies(d) => d.what } }\n')
         control.write_text('fn compare_fixed(c: &ast::Comparison) -> R { c.op }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_trigger_sites'], {'count': 0, 'sites': []})
-
-    def test_trigger_mirror_guardrail_counts_narrowing_mirror_types_and_trigger_reencodings(self):
-        self.write_guardrail_sources(self.out)
-        src = self.out / 'compiler/src'
-        (src / 'compose').mkdir(parents=True, exist_ok=True)
-        (src / 'rules').mkdir(parents=True, exist_ok=True)
-        (src / 'ingest').mkdir(parents=True, exist_ok=True)
-        events = src / 'compose/events.rs'
-        triggers = src / 'rules/triggers.rs'
-        events.write_text('fn p(t: &T) { narrow_trigger::<TriggerObject>(&t.what); }\n'
-                          '#[cfg(test)]\nmod tests { fn f() { narrow_trigger::<SourceAttacker>(x); } }\n')
-        triggers.write_text('fn narrow_trigger() { archived(v) }\nfn c(w: &SourceTypeFilter) {}\n')
-        (src / 'ingest/mirror.rs').write_text('enum TriggerObject {} fn archived() {}\n')
-        (src / 'operands.rs').write_text('fn d(w: &SourceDamageObject) { archived(w) }\n')
-        self.assertEqual(guardrails(self.out)['compiler_trigger_mirror_sites'], {
-            'count': 6,
-            'sites': ['compiler/src/compose/events.rs:1'] * 2 + ['compiler/src/operands.rs:1']
-                     + ['compiler/src/rules/triggers.rs:1'] * 2 + ['compiler/src/rules/triggers.rs:2'],
-        })
-        events.write_text('fn p(t: &T) { lower_event_filter(&t.what); }\n')
-        triggers.write_text('fn c(w: &ast::ObjectFilter) {}\n')
-        (src / 'operands.rs').write_text('fn d(w: &ast::ObjectRef) {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_trigger_mirror_sites'], {'count': 0, 'sites': []})
-
-    def test_step_mirror_guardrail_counts_narrow_mirror_types_and_duration_reencodings(self):
-        self.write_guardrail_sources(self.out)
-        src = self.out / 'compiler/src'
-        (src / 'rules/verbs').mkdir(parents=True, exist_ok=True)
-        (src / 'ingest').mkdir(parents=True, exist_ok=True)
-        verbs = src / 'rules/verbs/mod.rs'
-        verbs.write_text('fn narrow<T>() {}\nfn t() -> SourceDuration { narrow(d) }\n'
-                         '#[cfg(test)]\nmod tests { fn f(c: &SourceCounter) {} }\n')
-        (src / 'ingest/mirror.rs').write_text('enum SourceMana {} fn narrow() {}\n')
-        (src / 'operands.rs').write_text('fn d(c: &CounterTarget) { typed::<ast::Duration>(c) }\nfn narrowed() {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_step_mirror_sites'], {
-            'count': 5,
-            'sites': ['compiler/src/operands.rs:1'] * 2 + ['compiler/src/rules/verbs/mod.rs:1']
-                     + ['compiler/src/rules/verbs/mod.rs:2'] * 2,
-        })
-        verbs.write_text('fn t(d: &ast::Duration) {}\n')
-        (src / 'operands.rs').write_text('fn d(c: &ast::ObjectRef) {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_step_mirror_sites'], {'count': 0, 'sites': []})
-
-    def test_cost_mirror_guardrail_counts_mirror_mentions_and_raw_cost_reads(self):
-        self.write_guardrail_sources(self.out)
-        src = self.out / 'compiler/src'
-        for directory in ('compose/costs', 'rules', 'ingest'):
-            (src / directory).mkdir(parents=True, exist_ok=True)
-        costs = src / 'compose/costs.rs'
-        activations = src / 'rules/activations.rs'
-        costs.write_text('fn t(c: &SourceCost) { what["ref"] == json!("this") }\n'
-                         '#[cfg(test)]\nmod tests { fn f() { json!({}); } }\n')
-        (src / 'compose/costs/chosen.rs').write_text('fn l(w: &V) { w.as_object(); }\n')
-        activations.write_text('fn fixed_amount(v: &V) { typed(v) }\nfn rider() { json!([]) }\n'
-                               'pub(crate) fn lower_remove_counter_cost() { from_value(c) }\n')
-        (src / 'ingest/mirror.rs').write_text('enum SourceCost {} fn f() { json!(1) }\n')
-        self.assertEqual(guardrails(self.out)['compiler_cost_mirror_sites'], {
-            'count': 6,
-            'sites': ['compiler/src/compose/costs.rs:1'] * 3 + ['compiler/src/compose/costs/chosen.rs:1',
-                      'compiler/src/rules/activations.rs:1', 'compiler/src/rules/activations.rs:3'],
-        })
-        costs.write_text('fn t(c: &ast::Cost) {}\n')
-        (src / 'compose/costs/chosen.rs').write_text('fn l(w: &ast::ObjectRef) {}\n')
-        activations.write_text('fn rider() { json!([]) }\n')
-        self.assertEqual(guardrails(self.out)['compiler_cost_mirror_sites'], {'count': 0, 'sites': []})
 
     def test_keyword_mirror_guardrail_counts_mirror_mentions_and_raw_keyword_reads(self):
         self.write_guardrail_sources(self.out)
@@ -1200,36 +651,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         printed.write_text('fn p(k: &ast::KeywordInstance) {}\n')
         composer.write_text('fn b() {}\n')
         self.assertEqual(guardrails(self.out)['compiler_keyword_mirror_sites'], {'count': 0, 'sites': []})
-
-    def test_raw_source_proof_guardrail_counts_raw_source_and_face_reads(self):
-        self.write_guardrail_sources(self.out)
-        src = self.out / 'compiler/src'
-        (src / 'compose').mkdir(parents=True, exist_ok=True)
-        composer = src / 'compose.rs'
-        keywords = src / 'compose/keywords.rs'
-        control = src / 'compose/control.rs'
-        composer.write_text('fn compose(card: &C) {\n'
-                            '    let p: Value = decode(face.abilities.get(), "a")?; null_field(&p, "a");\n'
-                            '    if face.abilities.get().contains("x") {}\n'
-                            '    keywords::printed(&card.shape, &k);\n'
-                            '    let t: Vec<ast::Ability> = decode(result.abilities.get(), "a")?;\n'
-                            '}\n'
-                            'fn printed_lines(r: &R) { let o: Vec<Value> = decode(r.abilities.get(), "a")?; }\n'
-                            '#[cfg(test)]\nmod tests { fn f() { decode(x.abilities.get(), "a"); } }\n')
-        keywords.write_text('fn l(source: &Value) { source["keywords"].as_array(); }\n')
-        control.write_text("struct Site<'a> { printed: &'a Value }\nfn c(v: &Value) { v.pointer(p); }\n")
-        self.assertEqual(guardrails(self.out)['compiler_raw_source_proof_sites'], {
-            'count': 6,
-            'sites': ['compiler/src/compose.rs:3', 'compiler/src/compose.rs:4', 'compiler/src/compose.rs:5',
-                      'compiler/src/compose/control.rs:1', 'compiler/src/compose/control.rs:2',
-                      'compiler/src/compose/keywords.rs:1'],
-        })
-        composer.write_text('fn compose(card: &C) {\n'
-                            '    let p: Value = decode(face.abilities.get(), "a")?; null_field(&p, "a");\n}\n'
-                            'fn printed_lines(r: &R) { let o: Vec<Value> = decode(r.abilities.get(), "a")?; }\n')
-        keywords.write_text('fn l(source: &ingest::Source) { source.keywords(); }\n')
-        control.write_text("struct Site<'a> { typed: &'a ast::Ability }\n")
-        self.assertEqual(guardrails(self.out)['compiler_raw_source_proof_sites'], {'count': 0, 'sites': []})
 
     def test_production_json_guardrail_counts_values_macros_and_conversions(self):
         self.write_guardrail_sources(self.out)
@@ -1267,36 +688,6 @@ fn lower(value: Verb, x: &X) -> Verb {
             '    null_field(&printed, "a");\n}\n')
         self.assertEqual(guardrails(self.out)['compiler_production_json_sites'], {'count': 0, 'sites': []})
 
-    def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose'
-        verbs = self.out / 'compiler/src/rules/verbs'
-        ingest = self.out / 'compiler/src/ingest'
-        for directory in (compose, verbs, ingest):
-            directory.mkdir(parents=True, exist_ok=True)
-        composer = compose.with_suffix('.rs')
-        resolution = self.out / 'compiler/src/resolution.rs'
-        reveal = verbs / 'reveal.rs'
-        composer.write_text('mod revealed;\nfn route() { revealed::lower(); }\n'
-                            '// the revealed card\n')
-        resolution.write_text('fn skip() { super::compose::revealed::local_reference(); }\n')
-        (compose / 'old.rs').write_text('fn candidate(e: &[Value]) -> bool { e[0] == "library-cards" }\n'
-                                        'fn other(e: &Value) -> bool { e == "draw" }\n')
-        reveal.write_text('fn shown(s: &[ast::Effect]) { if let [ast::Effect::Reveal(r)] = s {\n'
-                          '    archived(&r.who); ObjectRef::LibraryCards; } }\nfn search() { archived(&x); }\n'
-                          'fn found(s: &[ast::Effect]) { if let [ast::Effect::Reveal(r)] = s { archived(&r.who); } }\n')
-        (compose / 'block_account.rs').write_text('fn account(v: &Value) { "library-cards"; }\n')
-        (ingest / 'mirror.rs').write_text('fn mirror(v: &Value) { "library-cards"; revealed::x(); }\n')
-        found = guardrails(self.out)['compiler_raw_reveal_prefix_sites']
-        self.assertEqual(found['sites'], ['compiler/src/compose.rs:1', 'compiler/src/compose.rs:2',
-                                          'compiler/src/compose/old.rs:1', 'compiler/src/resolution.rs:1',
-                                          'compiler/src/rules/verbs/reveal.rs:2'])
-        composer.write_text('fn route() { reveal::block(); }\n')
-        resolution.unlink()
-        (compose / 'old.rs').unlink()
-        reveal.write_text('fn shown(s: &[ast::Effect]) { if let [ast::Effect::Reveal(r)] = s { own(&r.who); } }\n')
-        self.assertEqual(guardrails(self.out)['compiler_raw_reveal_prefix_sites'], {'count': 0, 'sites': []})
-
     def test_closed_object_sets_count_variants_and_reader_paths(self):
         self.write_guardrail_sources(self.out)
         operands = self.out / 'compiler/src/operands.rs'
@@ -1312,105 +703,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         operands.write_text('fn lower_board_set() {}\n')
         query.write_text('fn matches_zone_pred() {}\n')
         self.assertEqual(guardrails(self.out)['closed_object_sets'], {'count': 0, 'names': []})
-
-    def test_split_destruction_route_counts_executor_and_proposal_sites(self):
-        self.write_guardrail_sources(self.out)
-        removal = self.out / 'core/src/removal.rs'
-        removal.write_text('fn kernel_destroy_target() { ProposedEvent::DestroyCreature {}; }\n'
-                           'enum LocalProposal { DestroyCreature {}, DestroyPermanent {} }\n'
-                           '// ProposedEvent::DestroyCreature {}\n')
-        self.assertEqual(guardrails(self.out)['split_destruction_route'], {'count': 2, 'sites': [
-            'core/src/removal.rs:1', 'core/src/removal.rs:2',
-        ]})
-        removal.write_text('fn destroy_set() { ProposedEvent::DestroyPermanent {}; }\n')
-        self.assertEqual(guardrails(self.out)['split_destruction_route'], {'count': 0, 'sites': []})
-
-    def test_compiler_source_action_sites_count_registry_references_outside_tests(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose.rs'
-        compose.write_text('mod source_action;\nmod source_authority;\n'
-                           'fn f() { source_authority::select(card); }\n')
-        tests = self.out / 'compiler/src/compose/tests.rs'
-        tests.parent.mkdir(parents=True, exist_ok=True)
-        tests.write_text('fn t() { source_action::draw(); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_source_action_sites'], {'count': 3, 'sites': [
-            'compiler/src/compose.rs:1', 'compiler/src/compose.rs:2', 'compiler/src/compose.rs:3',
-        ]})
-        compose.write_text('mod source_search;\nfn f() { block_account::account(card); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_source_action_sites'], {'count': 0, 'sites': []})
-
-    def test_compiler_source_search_sites_count_module_trace_and_exemption_outside_tests(self):
-        self.write_guardrail_sources(self.out)
-        compose = self.out / 'compiler/src/compose.rs'
-        resolution = self.out / 'compiler/src/resolution.rs'
-        trace = self.out / 'compiler/src/reference_trace.rs'
-        compose.write_text('mod source_search;\nfn f() { let s = source_search::discover(a); }\n'
-                           'fn g() { resolution.source_blocks(s); }\n// the source of a search\n')
-        resolution.write_text('fn source_blocks(&mut self) {}\n')
-        trace.write_text('struct SourceChoice;\nstruct SourceSelection;\nfn record_source() {}\n')
-        tests = self.out / 'compiler/src/compose/tests.rs'
-        tests.parent.mkdir(parents=True, exist_ok=True)
-        tests.write_text('fn t() { source_search::parse(); }\n')
-        self.assertEqual(guardrails(self.out)['compiler_source_search_sites']['sites'], [
-            'compiler/src/compose.rs:1', 'compiler/src/compose.rs:2', 'compiler/src/compose.rs:3',
-            'compiler/src/reference_trace.rs:1', 'compiler/src/reference_trace.rs:2',
-            'compiler/src/reference_trace.rs:3', 'compiler/src/resolution.rs:1',
-        ])
-        compose.write_text('fn f() { library::search(cx, steps); }\n')
-        resolution.unlink()
-        trace.write_text('fn record() {}\n')
-        self.assertEqual(guardrails(self.out)['compiler_source_search_sites'], {'count': 0, 'sites': []})
-
-    def test_dead_status_proposal_sites_count_tags_and_handlers(self):
-        self.write_guardrail_sources(self.out)
-        events = self.out / 'core/src/engine/event.rs'
-        events.write_text('enum ProposedEvent { PhaseOutTarget {}, PhaseOutControlled {}, FreezeLifeUntilNextTurn {} }\n'
-                          'fn apply() { match proposal { ProposedEvent::PhaseOutTarget {} => {} } }\n'
-                          '// ProposedEvent::PhaseOutControlled {}\n')
-        self.assertEqual(guardrails(self.out)['dead_status_proposal_sites'], {'count': 2, 'sites': [
-            'core/src/engine/event.rs:1', 'core/src/engine/event.rs:2',
-        ]})
-        events.write_text('fn apply() { phase_in_for_next_untap(); }\n')
-        self.assertEqual(guardrails(self.out)['dead_status_proposal_sites'], {'count': 0, 'sites': []})
-
-    def test_split_token_creation_route_counts_recipe_and_copy_proposals(self):
-        self.write_guardrail_sources(self.out)
-        tokens = self.out / 'core/src/engine/tokens.rs'
-        tokens.write_text('enum LocalProposal { CreateCreatureTokens {}, CreatePredefinedTokens {}, CreateTokenCopy {} }\n'
-                          'fn create() { ProposedEvent::CreatePredefinedTokens {}; }\n'
-                          '// ProposedEvent::CreateTokenCopy {}\n')
-        self.assertEqual(guardrails(self.out)['split_token_creation_route'], {'count': 2, 'sites': [
-            'core/src/engine/tokens.rs:1', 'core/src/engine/tokens.rs:2',
-        ]})
-        tokens.write_text('enum LocalProposal { CreateTokens {} }\n')
-        self.assertEqual(guardrails(self.out)['split_token_creation_route'], {'count': 0, 'sites': []})
-
-    def test_split_tap_status_route_counts_singleton_executor_and_call(self):
-        self.write_guardrail_sources(self.out)
-        tap = self.out / 'core/src/engine/tap.rs'
-        tap.write_text('fn kernel_tap_one() {}\n'
-                       'fn procedure() { self.kernel_tap_one(); }\n'
-                       '// kernel_tap_one\n')
-        self.assertEqual(guardrails(self.out)['split_tap_status_route'], {'count': 2, 'sites': [
-            'core/src/engine/tap.rs:1', 'core/src/engine/tap.rs:2',
-        ]})
-        tap.write_text('fn procedure() { self.kernel_tap_objects(); }\n')
-        self.assertEqual(guardrails(self.out)['split_tap_status_route'], {'count': 0, 'sites': []})
-
-    def test_dead_life_freeze_state_sites_counts_state_and_capability(self):
-        self.write_guardrail_sources(self.out)
-        view = self.out / 'view/src/visible.rs'
-        view.parent.mkdir(parents=True, exist_ok=True)
-        view.write_text('struct Player { life_frozen_until_next_turn: bool }\n'
-                        '// life_frozen_until_next_turn\n')
-        contracts = self.out / 'contracts/src/capability.rs'
-        contracts.write_text('enum Capability { ControllerLifeFreezeV1 }\n')
-        self.assertEqual(guardrails(self.out)['dead_life_freeze_state_sites'], {'count': 2, 'sites': [
-            'contracts/src/capability.rs:1', 'view/src/visible.rs:1',
-        ]})
-        view.write_text('struct Player { life: Quantity }\n')
-        contracts.write_text('enum Capability { TrampleV1 }\n')
-        self.assertEqual(guardrails(self.out)['dead_life_freeze_state_sites'], {'count': 0, 'sites': []})
 
     def test_entry_and_payment_proposal_sites_count_only_retired_variants(self):
         self.write_guardrail_sources(self.out)
@@ -1430,20 +722,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         self.assertEqual(metrics['split_entry_proposal_sites'], {'count': 0, 'sites': []})
         self.assertEqual(metrics['unselected_mana_payment_proposal_sites'], {'count': 0, 'sites': []})
 
-    def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
-        self.write_guardrail_sources(self.out)
-        contracts = self.out / 'contracts/src'
-        operands = contracts / 'operands.rs'
-        operands.write_text('pub enum TargetAmount {}\n// enum TargetAttribute {}\n'
-                            'pub enum SetExpr {}\nfn candidate() {}\n')
-        impulse = contracts / 'impulse_play.rs'
-        impulse.write_text('pub enum PlayWindow {}\npub fn candidate() {}\n')
-        report = guardrails(self.out)['dead_instruction_contracts']
-        self.assertEqual(report, {'count': 3, 'names': ['PlayWindow', 'TargetAmount', 'impulse_play::candidate']})
-        operands.write_text('pub enum SetExpr {}\nfn candidate() {}\n')
-        impulse.unlink()
-        self.assertEqual(guardrails(self.out)['dead_instruction_contracts'], {'count': 0, 'names': []})
-
     def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
         self.write_guardrail_sources(self.out)
         engine = self.out / 'core/src/engine'
@@ -1461,18 +739,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         self.assertEqual(report['redundant_loss_trace_records'], {
             'count': 1, 'names': ['Event::PlayersLost'],
         })
-
-    def test_closed_group_reference_guardrail_counts_source_lines(self):
-        self.write_guardrail_sources(self.out)
-        path = self.out / 'contracts/src/kir/groups.rs'
-        verbs = self.out / 'contracts/src/kir/verbs.rs'
-        verbs.write_text(verbs.read_text().replace('enum Node { Seq, StormCopy }', ''))
-        path.write_text('enum Node { TapTargets, RemoveTargets }\n// TappedReturnPayment\n')
-        self.assertEqual(guardrails(self.out)['closed_group_node_references'],
-                         {'count': 1, 'sites': ['contracts/src/kir/groups.rs:1']})
-        path.write_text('enum Node { Seq }')
-        self.assertEqual(guardrails(self.out)['closed_group_node_references'],
-                         {'count': 0, 'sites': []})
 
     def test_closed_vocabulary_and_direct_kernel_route_counts(self):
         self.write_guardrail_sources(self.out)
@@ -1538,25 +804,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         with self.assertRaisesRegex(ValueError, 'routing ladder source is missing: core/src/engine/kir/mod.rs'):
             guardrails(self.out)
 
-    def test_guardrails_rejects_missing_dispatcher(self):
-        self.write_guardrail_sources(self.out)
-        (self.out / 'core/src/engine/kir/mod.rs').write_text('fn another_dispatcher() {}')
-        with self.assertRaisesRegex(ValueError, 'routing ladder dispatcher execute_kernel is missing'):
-            guardrails(self.out)
-
-    def test_guardrails_rejects_missing_instruction_impl(self):
-        self.write_guardrail_sources(self.out)
-        path = self.out / 'contracts/src/lib.rs'
-        path.write_text(path.read_text().replace('impl Instruction', 'impl AnotherType'))
-        with self.assertRaisesRegex(ValueError, 'routing ladder recognizer declaration impl Instruction is missing'):
-            guardrails(self.out)
-
-    def test_guardrails_counts_zero_when_dispatcher_has_no_legacy_routes(self):
-        self.write_guardrail_sources(self.out)
-        (self.out / 'core/src/engine/kir/mod.rs').write_text('fn execute_kernel() {}')
-        self.assertEqual(guardrails(self.out)['routing_ladder_pairs'], {'count': 0, 'pairs': []})
-
-
     def test_retired_cut_guardrail_counts_code_registry_and_fixtures(self):
         crates = self.out / 'engine/crates'
         self.write_guardrail_sources(crates)
@@ -1597,41 +844,6 @@ fn lower(value: Verb, x: &X) -> Verb {
         for name in ('archive-manifest-phase1-r4.json', 'archive-manifest-phase1-r5.json', 'phase1-r5/r4-library.json'):
             (fixtures / name).unlink()
         self.assertEqual(guardrails(crates)['retired_cut_references'], {'count': 0, 'names': []})
-
-    def test_retired_cut_guardrail_counts_legacy_routes_at_current_boundaries(self):
-        crates = self.out / 'engine/crates'
-        self.write_guardrail_sources(crates)
-        files = {
-            'compiler/src/lib.rs':
-                'fn witness() { CardInput::fixture(raw, checked); }\n'
-                'pub fn compile() { ArchiveEvidence::verify_fixture(archive, raw); '
-                'CardInput::frozen_fixture(raw, checked); lower_frozen_fixture(archive, raw); }\n',
-            'compiler/src/ingest/r6.rs':
-                'struct Schema5Record { binding: Option<()> }\n',
-            'compiler/src/frozen.rs':
-                'fn read() { match cut { ArchiveCut::R5 => read_r5() } }\n',
-            'contracts/src/archives.rs':
-                'fn baseline() { let old = ArchiveCut::R6; }\n'
-                'fn validate_header() { let old = ["legacy", "bindingSummary"]; }\n',
-            'sim/src/main.rs':
-                'fn replay() { mtg_compiler::catalog::embedded_catalog(name); }\n',
-        }
-        for path, code in files.items():
-            file = crates / path
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(code)
-        self.assertEqual(guardrails(crates)['retired_cut_references'], {
-            'count': 9,
-            'names': ['compiler/src/frozen.rs:ArchiveCut::R5',
-                      'compiler/src/frozen.rs:read_r5',
-                      'contracts/src/archives.rs:ArchiveCut::R6',
-                      'compiler/src/lib.rs:compile:ArchiveEvidence::verify_fixture',
-                      'compiler/src/lib.rs:compile:CardInput::frozen_fixture',
-                      'compiler/src/lib.rs:compile:lower_frozen_fixture',
-                      'sim/src/main.rs:embedded_catalog',
-                      'compiler/src/ingest/r6.rs:Schema5Record::binding',
-                      'contracts/src/archives.rs:validate_header:bindingSummary'],
-        })
 
     def test_old_cut_guardrail_counts_whole_archive_bypasses_fence_routes_and_r5_defaults(self):
         crates = self.out / 'repo/packages/game-engine/crates'

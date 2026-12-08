@@ -120,6 +120,25 @@ fn trigger_source_label(
         EffectiveTriggerAbility::Granted { grant, face } => {
             return txn.granted_line(grant, Some(face)).map(Cow::Owned);
         }
+        // CR 611.2a: a trigger a resolved effect grants is labelled by the
+        // line that installed the effect, read from its kept origin.
+        EffectiveTriggerAbility::Effect { effect } => {
+            let origin = &txn
+                .state
+                .rules
+                .effects
+                .iter()
+                .find(|e| e.id == effect)?
+                .origin;
+            return txn
+                .face_definition(origin.source.card, origin.source_face)
+                .ok()?
+                .source_labels
+                .as_ref()?
+                .blocks
+                .get(origin.source_block as usize)
+                .map(|line| Cow::Borrowed(line.as_str()));
+        }
         EffectiveTriggerAbility::Followup { creator } => {
             let block = txn
                 .resolution_trigger_program(creator)

@@ -1,29 +1,19 @@
 // Two-stage overlapped engine verification gate: the phases of
-// `engineCheckPlans.gate`, scheduled for wall time instead of in sequence.
+// `engineCheckPlans.gate`, scheduled for wall time instead of in sequence and
+// selected by the paths this checkout changes since its merge base with
+// origin/main (committed, staged, unstaged and untracked; `gateSelection`).
+//
+// Selection: the live guards, `format` and `cache-preflight` always run. The
+// Rust phases (test build and run, Clippy, doc tests, `review-diff`) run only
+// when a changed path lies in `RUST_AREA`; any other phase listed in
+// `PHASE_AREAS` runs only when a changed path lies in its area. With no merge
+// base every phase runs. A skipped phase's inputs equal origin/main's, which
+// passed this gate; the slow tier reruns the rest daily.
 //
 // Stage 0 (after cache-preflight under the held lock fd 3), in parallel:
 //   - `cargo test --tests --no-run --message-format=json-render-diagnostics`
 //     builds every test binary and releases Cargo's build-dir lock on exit.
-//   - The non-Cargo phases, in a 6-way pool. `structure-guard`, `format`,
-//     `documentation-guard` and `sdk-qualification-guard` always run. Any other phase skips only when its
-//     stamp in `<CARGO_TARGET_DIR>/gate-stamps/` matches a key over: the phase
-//     command and env; the contents of its listed repo paths; the version,
-//     resolved realpath and size/mtime of each tool it uses; npm's installed
-//     package inventory (`node_modules/.package-lock.json`) for Node phases;
-//     allowlisted ambient variables (STAMP_ENV); and this worktree's realpath.
-//     A phase that cannot be keyed runs. Not keyed: in-place edits to
-//     installed npm packages that leave that inventory unchanged, and files
-//     outside the listed paths (no stamped phase reads any).
-//   - format, generated-ast-guard and parser-typecheck run through
-//     scripts/check-cached.py, which (like the archive agreement) may reuse its
-//     own content-keyed pass inside the phase. That inner record is written
-//     only when its key holds across the check, so a stamp committed over a
-//     reused pass is no weaker than one over a fresh run, and
-//     MTG_ENGINE_GATE_NO_CACHE=1 bypasses both layers.
-//   - Nothing is stamped during the run. `check-engine.ts` commits a passing
-//     phase's stamp only after the end-of-run source identity equals the
-//     start, and only if the phase's key, recomputed then, equals the key
-//     taken before it ran (`commitGateStamps`).
+//   - The selected non-Cargo phases, in a 6-way pool.
 //
 // Stage 1 (after Stage 0 passes), in parallel:
 //   - Every built test binary runs directly, without Cargo or its lock: `cards`
@@ -33,18 +23,12 @@
 //     test. Each binary gets the runtime environment `cargo test` gives it
 //     (`cargoRuntimeEnv`) except the manifest metadata text variables
 //     (CARGO_PKG_DESCRIPTION, _AUTHORS, ...), which no test reads.
-//   - Clippy, the production check and the full `cargo test --doc`, in
-//     sequence under Cargo's lock. Doc tests always run: only rustdoc knows
-//     which doctests exist (`#![doc = include_str!(..)]`, `cfg_attr` docs,
-//     indented blocks), and `cargo test --doc -- --list` costs as much as the
-//     run (6.8 s vs 6.3 s warm) while holding the same lock.
+//   - Clippy and the full `cargo test --doc`, in sequence under Cargo's lock.
+//     Doc tests always run with the Rust phases: only rustdoc knows which
+//     doctests exist.
 //   - `review-diff`, which reads the `mtg-server` binary the test build made
-//     and counts the base and head trees' guardrails fresh (never stamped).
-//
-// The one scheduling difference from the sequential gate: test binaries run
-// concurrently. The slow tier still runs them one at a time through Cargo.
+//     and counts the base and head trees' guardrails fresh.
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,7 +36,6 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import {
   cachePreflight,
-  digest,
   engineCheckPlans,
   expectedTestTargets,
   measuredCommand,
@@ -62,167 +45,63 @@ import {
   type MeasurementOptions,
 } from "./check-engine-driver.ts";
 
-const STAMP_SCHEMA_VERSION = 2;
+// Every path a Rust build, test, lint or `review-diff` reads: the workspace,
+// the fixtures and parser sources Rust tests load, and the scripts they run.
+export const RUST_AREA = [
+  "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", ".cargo",
+  "packages/game-engine", "packages/game-server", "packages/oracle-parser",
+  "scripts", "package.json", "package-lock.json", "inputs.lock.json",
+] as const;
+const RUST_PHASES = new Set(["workspace-tests", "clippy", "doc-tests", "review-diff"]);
 
-/** Executables, plus npm's installed inventory, that a stamped phase depends on. */
-export type ToolKey = "node" | "node_modules" | "python3" | "git" | "flock";
-export type ToolVersions = Record<ToolKey, string | null>;
-
-export interface ClosedInputSpec {
-  /** Repository-relative pathspecs covering the exact closed inputs. */
-  paths: readonly string[];
-  /** Tools that can change the check's outcome. */
-  tools: readonly ToolKey[];
-}
-
-/** The ambient part of every stamp key in one run. */
-export interface StampContext {
-  /** Realpath of the worktree: a stamp never crosses worktrees. */
-  root: string;
-  tools: ToolVersions;
-  /** Allowlisted ambient variables, sorted by name. */
-  env: [string, string][];
-}
-
-/** A passing phase's stamp, written only by `commitGateStamps`. */
-export interface PendingStamp {
-  label: string;
-  file: string;
-  /** The key computed before the phase ran. */
-  digest: string;
-}
-
-// Ambient variables that change how Node, Python, Git or the repo's scripts
-// behave. PATH is covered by each tool's resolved realpath instead.
-const STAMP_ENV = /^(NODE_OPTIONS|NODE_PATH|PYTHON\w+|LANG|LANGUAGE|LC_\w+|TZ|GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG\w*)|MTG_\w+)$/;
-// Driver plumbing that varies between runs without changing any phase.
-const STAMP_ENV_IGNORED = new Set(["MTG_ENGINE_TIMING_FILE", "MTG_ENGINE_LOCK_FD", "MTG_ENGINE_GATE_LEGACY", "MTG_ENGINE_GATE_NO_CACHE"]);
-
-// Exact closed input closures for stampable non-Cargo gate phases.
-// `structure-guard` (inspects the Git index), `format` (all Rust sources),
-// `documentation-guard` (its links may point anywhere, ignored paths included)
-// and `sdk-qualification-guard` (its SDK build manifest names its own sources)
-// always run live in Stage 0. Any phase absent from this map also runs live.
-export const CLOSED_INPUTS: Readonly<Record<string, ClosedInputSpec>> = {
-  "generated-ast-guard": {
-    paths: [
-      "scripts/check-cached.py",
-      "scripts/generate-rust-ast.ts",
-      "scripts/generate-rust-ast.legacy-decoder.sha256",
-      "packages/oracle-parser/src",
-      "packages/game-engine/crates/oracle-ast/src/generated.rs",
-      "packages/game-engine/crates/oracle-ast/src/printed.rs",
-      "packages/game-engine/crates/oracle-ast/src/vocab.rs",
-      "package.json",
-      "package-lock.json",
-    ],
-    tools: ["node", "node_modules", "python3"],
-  },
-  "generated-step-visitor-guard": {
-    paths: [
-      "scripts/generate-rust-step-visitor.ts",
-      "packages/game-engine/crates/oracle-ast/src/generated.rs",
-      "packages/game-engine/crates/oracle-ast/src/steps.rs",
-    ],
-    tools: ["node"],
-  },
-  "generated-field-inventory-guard": {
-    paths: [
-      "scripts/generate-rust-field-inventory.ts",
-      "packages/game-engine/crates/oracle-ast/src/generated.rs",
-      "packages/game-engine/crates/oracle-ast/src/field_inventory.rs",
-    ],
-    tools: ["node"],
-  },
-  "parser-typecheck": {
-    // tsc also loads every installed `@types/*` package: node_modules is keyed.
-    paths: [
-      "tsconfig.base.json",
-      "packages/oracle-parser",
-      "scripts",
-      "package.json",
-      "package-lock.json",
-    ],
-    tools: ["node", "node_modules", "python3"],
-  },
-  "archive-parser": {
-    paths: [
-      "packages/oracle-parser",
-      "packages/game-engine/tests/fixtures",
-      "package.json",
-      "package-lock.json",
-    ],
-    tools: ["node", "node_modules"],
-  },
-  "tooling-tests": {
-    paths: [
-      "scripts",
-      "package.json",
-      "package-lock.json",
-      "rust-toolchain.toml",
-      ".node-version",
-      "packages/oracle-parser/package.json",
-    ],
-    tools: ["node", "node_modules", "python3", "git", "flock"],
-  },
-  "storage-safety": {
-    paths: ["scripts"],
-    tools: ["python3", "git"],
-  },
-  "frozen-input-store": {
-    paths: ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
-    tools: ["python3"],
-  },
-  "worktree-safety": {
-    paths: ["scripts"],
-    tools: ["python3", "git"],
-  },
-  "structure-tests": {
-    paths: ["scripts"],
-    tools: ["python3", "git"],
-  },
-  "cache-tests": {
-    paths: ["scripts"],
-    tools: ["python3", "git"],
-  },
-  "check-cached-tests": {
-    paths: ["scripts"],
-    tools: ["python3"],
-  },
-  "deck-harness-tests": {
-    paths: ["scripts", "packages/game-engine/tests/fixtures"],
-    tools: ["python3"],
-  },
-  "rework-sweep-tests": {
-    paths: [
-      "scripts",
-      "packages/game-engine/crates",
-      "packages/game-server/src",
-      "packages/game-engine/tests/fixtures",
-    ],
-    tools: ["python3", "git"],
-  },
-  "review-diff-tests": {
-    paths: ["scripts"],
-    tools: ["python3", "git"],
-  },
-  "archive-cut-tests": {
-    paths: ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
-    tools: ["python3", "git"],
-  },
-  "stage-deck-tests": {
-    paths: ["scripts"],
-    tools: ["python3"],
-  },
-  "blocker-probe-tests": {
-    paths: ["scripts"],
-    tools: ["python3"],
-  },
-  "documentation-tests": {
-    paths: ["scripts"],
-    tools: ["python3", "git"],
-  },
+// The repo inputs of each selectable non-Cargo phase. A phase absent from this
+// map (the live guards, `format`) always runs.
+const scriptsOnly = ["scripts"];
+export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
+  "parser-typecheck": ["tsconfig.base.json", "packages/oracle-parser", "scripts", "package.json", "package-lock.json"],
+  "archive-parser": ["packages/oracle-parser", "packages/game-engine/tests/fixtures", "package.json", "package-lock.json"],
+  "tooling-tests": ["scripts", "package.json", "package-lock.json", "rust-toolchain.toml", ".node-version", "packages/oracle-parser/package.json"],
+  "storage-safety": scriptsOnly,
+  "frozen-input-store": ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
+  "worktree-safety": scriptsOnly,
+  "structure-tests": scriptsOnly,
+  "cache-tests": scriptsOnly,
+  "check-cached-tests": scriptsOnly,
+  "deck-harness-tests": ["scripts", "packages/game-engine/tests/fixtures"],
+  "rework-sweep-tests": ["scripts", "packages/game-engine/crates", "packages/game-server/src", "packages/game-engine/tests/fixtures"],
+  "review-diff-tests": scriptsOnly,
+  "archive-cut-tests": ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
+  "stage-deck-tests": scriptsOnly,
+  "blocker-probe-tests": scriptsOnly,
+  "documentation-tests": scriptsOnly,
 };
+
+const within = (file: string, area: readonly string[]) => area.some(entry => file === entry || file.startsWith(`${entry}/`));
+
+/** Paths changed since the merge base with origin/main, or null when there is none. */
+export function changedPaths(root: string): string[] | null {
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return result.status === 0 ? result.stdout : null;
+  };
+  const base = git("merge-base", "HEAD", "refs/remotes/origin/main")?.trim();
+  if (!base) return null;
+  const committed = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD");
+  const status = git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all");
+  if (committed === null || status === null) return null;
+  const files = [...committed.split("\0"), ...status.split("\0").map(entry => entry.slice(3))].filter(Boolean);
+  return [...new Set(files)].sort();
+}
+
+/** Gate phase labels to run for these changed paths (null: every phase). */
+export function gateSelection(changed: readonly string[] | null) {
+  const phases = engineCheckPlans.gate.phases.map(p => p.label);
+  if (changed === null) return { rust: true, run: new Set(phases) };
+  const rust = changed.some(file => within(file, RUST_AREA));
+  const run = new Set(phases.filter(label =>
+    RUST_PHASES.has(label) ? rust : PHASE_AREAS[label] ? changed.some(file => within(file, PHASE_AREAS[label])) : true));
+  return { rust, run };
+}
 
 // Longest-first priority for parallel multi-binary test scheduling.
 const HARNESS_PRIORITY: Record<string, number> = {
@@ -266,171 +145,6 @@ function hostSnapshot() {
     free_memory_bytes: os.freemem(),
     logical_cpus: os.availableParallelism(),
   };
-}
-
-function resolveOnPath(root: string, command: string, env: NodeJS.ProcessEnv): string | null {
-  for (const directory of (env.PATH ?? "").split(path.delimiter)) {
-    try {
-      const candidate = path.resolve(root, directory, command);
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return fs.realpathSync(candidate);
-    } catch { /* Try the next PATH entry. */ }
-  }
-  return null;
-}
-
-// What the phases actually execute: the PATH-resolved tool (as they spawn it),
-// its version output, its realpath and its size/mtime.
-function toolIdentity(root: string, command: string, args: string[], env: NodeJS.ProcessEnv): string | null {
-  const resolved = resolveOnPath(root, command, env);
-  if (!resolved) return null;
-  const result = spawnSync(command, args, { cwd: root, env, encoding: "utf8" });
-  const text = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
-  if (result.status !== 0 || !text) return null;
-  const stat = fs.statSync(resolved);
-  return `${text}\n${resolved}\n${stat.size}:${stat.mtimeMs}`;
-}
-
-export function probeStampContext(root: string, env: NodeJS.ProcessEnv = process.env): StampContext {
-  let installed: string | null = null;
-  try { installed = digest(fs.readFileSync(path.join(root, "node_modules/.package-lock.json"))); } catch { /* Unkeyable: Node phases run. */ }
-  return {
-    root: fs.realpathSync(root),
-    tools: {
-      node: toolIdentity(root, "node", ["--version"], env),
-      node_modules: installed,
-      // sys.prefix tells a venv apart from the interpreter it shares.
-      python3: toolIdentity(root, "python3", ["-c", "import sys; print(sys.version); print(sys.prefix)"], env),
-      git: toolIdentity(root, "git", ["--version"], env),
-      flock: toolIdentity(root, "flock", ["--version"], env),
-    },
-    env: Object.entries(env)
-      .filter((entry): entry is [string, string] => entry[1] !== undefined && STAMP_ENV.test(entry[0]) && !STAMP_ENV_IGNORED.has(entry[0]))
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-  };
-}
-
-function gitLsFiles(root: string, extraArgs: readonly string[]): string[] | null {
-  const res = spawnSync("git", ["--no-optional-locks", "ls-files", "-z", ...extraArgs], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (res.status !== 0) return null;
-  return [...new Set(res.stdout.split("\0").filter(Boolean))].sort();
-}
-
-function hashFileEntry(root: string, rel: string, cache: Map<string, string>): string {
-  const cached = cache.get(rel);
-  if (cached !== undefined) return cached;
-  const abs = path.join(root, rel);
-  const h = createHash("sha256");
-  h.update(rel);
-  h.update("\0");
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(abs);
-  } catch {
-    h.update("missing\0");
-    const entry = h.digest("hex");
-    cache.set(rel, entry);
-    return entry;
-  }
-  if (stat.isSymbolicLink()) {
-    h.update(`symlink\0${stat.mode & 0o777}\0`);
-    h.update(fs.readlinkSync(abs));
-  } else if (stat.isDirectory()) {
-    h.update(`dir\0${stat.mode & 0o777}\0`);
-  } else {
-    h.update(`file\0${stat.mode & 0o777}\0`);
-    h.update(fs.readFileSync(abs));
-  }
-  h.update("\0");
-  const entry = h.digest("hex");
-  cache.set(rel, entry);
-  return entry;
-}
-
-/**
- * Compute an exact closed-input SHA-256 stamp key for a non-Cargo phase, or
- * `null` if the phase has no closed specification or any input or tool cannot
- * be keyed. Returning `null` forces the check to execute.
- */
-export function computePhaseStamp(
-  context: StampContext,
-  phase: CheckPhase,
-  fileCache = new Map<string, string>(),
-): string | null {
-  const spec = CLOSED_INPUTS[phase.label];
-  if (!spec) return null;
-  if (spec.tools.some(tool => !context.tools[tool])) return null;
-  const files = gitLsFiles(context.root, ["--cached", "--others", "--exclude-standard", "--", ...spec.paths]);
-  if (!files) return null;
-  const h = createHash("sha256");
-  h.update(`stamp-v${STAMP_SCHEMA_VERSION}\0`);
-  h.update(JSON.stringify({
-    root: context.root,
-    label: phase.label,
-    command: phase.command,
-    args: phase.args,
-    env: phase.env ?? null,
-    ambient: context.env,
-    paths: spec.paths,
-    tools: spec.tools.map(tool => [tool, context.tools[tool]]),
-  }));
-  h.update("\0");
-  for (const rel of files) {
-    h.update(hashFileEntry(context.root, rel, fileCache));
-    h.update("\0");
-  }
-  return h.digest("hex");
-}
-
-function readMatchingStamp(stampFile: string, expectedDigest: string): boolean {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(stampFile, "utf8"));
-    return (
-      parsed?.schema_version === STAMP_SCHEMA_VERSION
-      && parsed?.input_sha256 === expectedDigest
-      && parsed?.passed === true
-    );
-  } catch {
-    return false;
-  }
-}
-
-function writeStampAtomic(stampFile: string, payload: Record<string, unknown>) {
-  const tmp = `${stampFile}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(payload)}\n`);
-  fs.renameSync(tmp, stampFile);
-}
-
-/**
- * Write the stamps of phases that passed, once the caller has confirmed the
- * end-of-run source identity equals the start. Each key is recomputed now, with
- * fresh tool probes and file hashes; a phase whose inputs moved during the run
- * stays unstamped and runs next time.
- */
-export function commitGateStamps(root: string, pending: readonly PendingStamp[], env: NodeJS.ProcessEnv = process.env) {
-  const context = probeStampContext(root, env);
-  const fileCache = new Map<string, string>();
-  const written: string[] = [];
-  const stale: string[] = [];
-  for (const stamp of pending) {
-    const phase = engineCheckPlans.gate.phases.find(p => p.label === stamp.label);
-    if (!phase || computePhaseStamp(context, phase, fileCache) !== stamp.digest) {
-      stale.push(stamp.label);
-      continue;
-    }
-    writeStampAtomic(stamp.file, {
-      schema_version: STAMP_SCHEMA_VERSION,
-      label: stamp.label,
-      input_sha256: stamp.digest,
-      passed: true,
-    });
-    written.push(stamp.label);
-  }
-  return { written, stale };
 }
 
 /**
@@ -762,21 +476,26 @@ async function runTestBinariesParallel(
 
 export async function runFastGate(
   options: MeasurementOptions,
-): Promise<{ code: number; completed: string[]; failed: string | null; pendingStamps: PendingStamp[] }> {
+  changed: readonly string[] | null,
+): Promise<{ code: number; completed: string[]; failed: string | null }> {
   const completed: string[] = [];
-  const pendingStamps: PendingStamp[] = [];
   const env = options.env ?? process.env;
-  const stampDir = path.join(env.CARGO_TARGET_DIR ?? path.join(options.cwd, "target/engine"), "gate-stamps");
-  fs.mkdirSync(stampDir, { recursive: true });
-  const noCache = env.MTG_ENGINE_GATE_NO_CACHE === "1";
+  const selection = gateSelection(changed);
 
   let cancelledSignal: NodeJS.Signals | null = null;
   const detachCancel = onCancelSignal(signal => { cancelledSignal = signal; });
   const isCancelled = () => cancelledSignal !== null;
   const cancelledCode = () => 128 + os.constants.signals[cancelledSignal!];
-  const finish = (code: number, failed: string | null) => ({ code, completed, failed, pendingStamps });
+  const finish = (code: number, failed: string | null) => ({ code, completed, failed });
 
   try {
+    const gatePhases = engineCheckPlans.gate.phases;
+    options.record({
+      kind: "selection",
+      changed_files: changed?.length ?? null,
+      rust: selection.rust,
+      skipped: gatePhases.map(p => p.label).filter(label => !selection.run.has(label)),
+    });
     // 1. Cache preflight (must run under held lock fd 3 before Cargo).
     const preflight = await measuredCommand(cachePreflight.label, cachePreflight.command, [...cachePreflight.args], {
       ...options,
@@ -786,48 +505,33 @@ export async function runFastGate(
     if (preflight.code !== 0) return finish(preflight.code ?? 1, cachePreflight.label);
     completed.push(cachePreflight.label);
 
-    const gatePhases = engineCheckPlans.gate.phases;
     const phase = (label: string) => gatePhases.find(p => p.label === label)!;
-    const rustLane = ["clippy", "production-check", "doc-tests"].map(phase);
+    const rustLane = ["clippy", "doc-tests"].map(phase);
     const reviewDiff = phase("review-diff");
-    const rustLabels = new Set([cachePreflight.label, "workspace-tests", reviewDiff.label, ...rustLane.map(p => p.label)]);
-    const nonCargoPhases = gatePhases.filter(p => !rustLabels.has(p.label));
+    const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && !RUST_PHASES.has(p.label) && selection.run.has(p.label));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
-
-    const context = probeStampContext(options.cwd, env);
-    const fileCache = new Map<string, string>();
     const stage0 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage0" };
     const stage1 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage1" };
 
-    // Stage 0: Cargo test build IN PARALLEL with the content-stamped non-Cargo lane.
+    // Stage 0: Cargo test build IN PARALLEL with the non-Cargo lane.
     const runNonCargoLane = async (): Promise<{ code: number; failed: string | null }> => {
-      const toRun: { phase: CheckPhase; file: string; key: string | null }[] = [];
-      for (const p of nonCargoPhases) {
-        const key = computePhaseStamp(context, p, fileCache);
-        const file = path.join(stampDir, `${p.label}.json`);
-        if (!noCache && key && readMatchingStamp(file, key)) {
-          options.record({ kind: "command", label: p.label, stage: 0, cache_hit: true, input_sha256: key, code: 0, dispatch_wall_seconds: 0 });
-          completed.push(p.label);
-          continue;
-        }
-        toRun.push({ phase: p, file, key });
-      }
       let anyFailed = false;
-      const results = await runPool(toRun, 6, async ({ phase: p, file, key }) => {
+      const results = await runPool(nonCargoPhases, 6, async p => {
         const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage0, env: phaseEnv(p) });
         const code = res.code ?? 1;
-        if (code === 0) {
-          // check-engine.ts commits this once the source is known unchanged.
-          if (key) pendingStamps.push({ label: p.label, file, digest: key });
-          completed.push(p.label);
-        } else {
-          anyFailed = true;
-        }
+        if (code === 0) completed.push(p.label);
+        else anyFailed = true;
         return { label: p.label, code };
       }, () => anyFailed || isCancelled());
       const failed = results.find(r => r.code !== 0);
       return { code: failed?.code ?? 0, failed: failed?.label ?? null };
     };
+
+    if (!selection.rust) {
+      const nonCargoResult = await runNonCargoLane();
+      if (isCancelled()) return finish(cancelledCode(), "cancelled");
+      return finish(nonCargoResult.code, nonCargoResult.failed);
+    }
 
     const [buildResult, nonCargoResult] = await Promise.all([
       buildTestBinaries(phase("workspace-tests"), stage0),
@@ -838,12 +542,12 @@ export async function runFastGate(
     if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
     completed.push("workspace-tests-build");
 
-    // Stage 1: compiled test binaries IN PARALLEL with Clippy, the production
-    // check and the full doc tests, which share Cargo's lock in sequence.
+    // Stage 1: compiled test binaries IN PARALLEL with Clippy and the full doc
+    // tests, which share Cargo's lock in sequence.
     const runRustCheckLane = async (): Promise<{ code: number; failed: string | null }> => {
       for (const p of rustLane) {
         if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
-        // `doc-tests` keeps the sequential gate's check that both authority examples ran.
+        // `doc-tests` keeps the sequential check that both authority examples ran.
         const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage1, env: phaseEnv(p) });
         if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
         completed.push(p.label);

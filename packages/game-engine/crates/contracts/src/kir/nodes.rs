@@ -661,6 +661,41 @@ impl Node {
         }
     }
 
+    /// Visits this node and every node beneath it in [`Self::any_node`]'s
+    /// order, including the programs of its delayed and reflexive triggers.
+    pub fn each_node<'a>(&'a self, visit: &mut impl FnMut(&'a Self)) {
+        visit(self);
+        match self {
+            Self::Do(_) => {}
+            Self::Seq(nodes) => nodes.iter().for_each(|node| node.each_node(visit)),
+            Self::If {
+                then, otherwise, ..
+            } => {
+                then.each_node(visit);
+                if let Some(otherwise) = otherwise {
+                    otherwise.each_node(visit);
+                }
+            }
+            Self::Choose { domain, body, .. } => {
+                if let ChoiceDomain::Instructions { options } = domain {
+                    options.iter().for_each(|node| node.each_node(visit));
+                }
+                body.each_node(visit);
+            }
+            Self::Optional { node, .. }
+            | Self::UnlessPays { node, .. }
+            | Self::IfPays { node, .. }
+            | Self::ForEach { body: node, .. }
+            | Self::Inspect { body: node, .. }
+            | Self::Repeat { body: node, .. } => node.each_node(visit),
+            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
+                for crate::Instruction::Kernel { node, .. } in &program.instructions {
+                    node.each_node(visit);
+                }
+            }
+        }
+    }
+
     /// The kernel's one node address: child `index` of this node. A `Seq`
     /// member is its position; `If` is `then` at 0 and `otherwise` at 1;
     /// option `i` of an instruction choice is at `i + 1` (CR 608.2d), its

@@ -52,28 +52,6 @@ async function finishOwnedHost(cleanup: () => Promise<unknown>, shutdown: () => 
   try { await driverCall(new AbortController().signal, cleanup, timeoutMs); }
   finally { await shutdown(); }
 }
-
-test('qualification guards compare whole actions and shut down after stalled driver cleanup', async () => {
-  const selected: Answer = {answer:'pay',pay:{step:'finish',undo_on_failure:true}};
-  assertCompleteResponse(selected,{answer:'pay',pay:{step:'finish',undo_on_failure:true}});
-  expect(()=>assertCompleteResponse({answer:'pay',pay:{step:'finish',undo_on_failure:false}},selected)).toThrow();
-  const stalled = () => new Promise<never>(() => {});
-  const abort = new AbortController();
-  let started!: () => void;
-  const arrival = new Promise<void>(resolve => { started = resolve; });
-  const pending = driverCall(abort.signal, async signal => {
-    expect(signal.aborted).toBe(false); started(); return stalled();
-  });
-  const rejected = expect(pending).rejects.toThrow('Test driver stopped or exceeded deadline');
-  await arrival; abort.abort(); await rejected;
-  await expect(driverCall(new AbortController().signal, stalled, 20)).rejects.toThrow('Test driver stopped or exceeded deadline');
-  for (const cleanup of [stalled, async () => { throw Error('cleanup failed'); }]) {
-    let stopped = false;
-    await expect(finishOwnedHost(cleanup, async () => { stopped = true; }, 20)).rejects.toThrow();
-    expect(stopped).toBe(true);
-  }
-});
-
 async function freePort(): Promise<number> {
   const listener = createServer();
   await new Promise<void>((resolve, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', resolve); });

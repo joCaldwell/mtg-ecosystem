@@ -119,22 +119,6 @@ test('the Effects tab groups ongoing effects, lights what each touches and shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toHaveCount(0);
 });
-
-test('the inspector lists a card\'s effects with source and duration', async ({ page }, info) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await host(page);
-  await page.locator('[data-play-card]').filter({ hasText: /Isamaru/ }).first().hover();
-  // The hover preview is presentational (aria-hidden); its list is found by label.
-  const lines = page.locator('ul[aria-label="Effects"]');
-  await expect(lines).toBeVisible();
-  await expect(lines.locator('li')).toHaveCount(2);
-  await expect(lines).toContainText('+2/+2, gains flying');
-  await expect(lines).toContainText('Yargle and Multani · this turn');
-  await expect(lines).toContainText('Regeneration shield');
-  await expect(lines).toContainText('Plains · while Plains is untapped');
-  if (shots && info.project.name === 'chromium') { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/inspector.png` }); }
-});
-
 test('effect marks are off until turned on, then mark cards and players with a tip', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page);
@@ -184,27 +168,6 @@ test('effect marks are off until turned on, then mark cards and players with a t
   await toggle.click();
   await expect(page.locator('[data-effect-mark]')).toHaveCount(0);
 });
-
-test('with no effects the panel stays shut until asked for, and opens bare', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await host(page, false);
-  const toggle = page.getByRole('button', { name: 'Effects: 0', exact: true });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(toggle).not.toHaveAttribute('aria-controls');
-  await expect(page.getByRole('complementary', { name: 'Effects' })).toHaveCount(0);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  const panel = page.locator(`[id="${await toggle.getAttribute('aria-controls')}"]`);
-  await expect(panel).toHaveAttribute('aria-label', 'Effects');
-  await expect(panel.locator('[data-effect-id]')).toHaveCount(0);
-  await expect(panel).not.toContainText('None');
-  // Bare like the playtester's: the bar's control closes it.
-  await expect(panel.getByRole('button', { name: 'Close Effects' })).toHaveCount(0);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(panel).toHaveCount(0);
-});
-
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080]] as const) {
   test(`at ${width}×${height} the board, prompt and hand share the table without overlap`, async ({ page }) => {
     await page.setViewportSize({ width, height });

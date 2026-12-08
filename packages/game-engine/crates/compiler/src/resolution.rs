@@ -208,7 +208,8 @@ impl Resolution {
     /// otherwise leave the lowerer reading the operand by shape alone. A
     /// spending rider the mana-rider lowerer reads whole and an attack-cost
     /// rule the static lowerer reads whole are the exceptions
-    /// ([`closed_subtree`]).
+    /// ([`closed_subtree`]), as are the literal operands of a cast-keyword
+    /// grant (`rules::cast_keyword_operands`).
     pub(super) fn referenced(&self, typed: &[ast::Ability]) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
@@ -218,6 +219,12 @@ impl Resolution {
                 .get(index)
                 .map(crate::compose::attached_player::whole_operands)
                 .unwrap_or_default();
+            closed.extend(
+                typed
+                    .get(index)
+                    .map(crate::rules::cast_keyword_operands)
+                    .unwrap_or_default(),
+            );
             if crate::compose::linked_exile::pair(typed).is_some_and(|(_, leave)| leave == index) {
                 closed.extend(crate::compose::linked_exile::RETURN_OPERANDS.map(str::to_owned));
             }

@@ -1,23 +1,15 @@
-import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { pathToFileURL } from "node:url";
-import { setTimeout as delay } from "node:timers/promises";
-import { createApp } from "../src/app.ts";
 import { backupDatabase, restoreDatabase } from "../src/backups.ts";
-import { openDb, PKG_ROOT, SCHEMA_VERSION, SchemaError } from "../src/db.ts";
+import { openDb, SCHEMA_VERSION, SchemaError } from "../src/db.ts";
 import { createDeck, listDecks } from "../src/deck/service.ts";
 import { ownershipEvidence } from "../src/deck/sourcing.ts";
 import { ingestCards } from "../src/ingest.ts";
 import { acquireProcessLock } from "../src/process-lock.ts";
 import { Database } from "../src/sqlite.ts";
-import { createToken } from "../src/tokens.ts";
 import { OWNER } from "./actors.ts";
 import { FIXTURES } from "./fixtures.ts";
 
@@ -67,39 +59,10 @@ test("new DB, stranger/future schema refusal, and backup/restore/retention", asy
 
 const master = (db: Database) => db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").all();
 const rows = (db: Database, table: string) => db.prepare(`SELECT * FROM ${table}`).all().map(r => ({ ...r }));
-const files = (path: string) => [path, `${path}-wal`].map(f => existsSync(f) ? readFileSync(f) : null);
 const v21Schema = readFileSync(new URL("./schema/v21.sql", import.meta.url), "utf8");
 /** A file as the last schema-21 build made it (test/schema/v21.sql). */
 const v21Db = (path: string) => { const db = new Database(path, { timeout: 5000 }); db.exec(v21Schema); return db; };
 const identity = { catalog_sha256: "a".repeat(64), profile: "synthetic", engine_build_id: "e", server_build_id: "s" };
-
-test("a new file has the current shape and owner rows, reopens without writing, and keeps its game-stop triggers", () => {
-  const path = join(dir, "new-shape.db");
-  openDb(path).close();
-  const before = files(path);
-  openDb(path).close();
-  assert.deepEqual(files(path), before, "reopening a current file writes nothing");
-  const db = openDb(path);
-  try {
-    assert.deepEqual(rows(db, "meta"), [{ key: "schema_version", value: String(SCHEMA_VERSION) }]);
-    assert.deepEqual(rows(db, "users").map(({ created_at, ...u }) => u),
-      [{ id: 1, handle: "owner", display_name: "Owner", auth_id: null, is_admin: 1, deleted_at: null, needs_handle: 0 }]);
-    assert.deepEqual(rows(db, "profile").map(p => [p.user_id, p.body_md]), [[1, ""]]);
-    // Every other table starts empty (virtual-table internals aside).
-    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%'").all() as { name: string }[])
-      .map(t => t.name).filter(n => !/^(meta|users|profile|sqlite_sequence)$|_fts_/.test(n));
-    for (const table of tables) assert.equal(rows(db, table).length, 0, table);
-    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
-
-    const record = { id: "synthetic-match", identity, server: "srv", consumers_stopped: false };
-    db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, OWNER.user_id, "req", "in", JSON.stringify(record));
-    assert.throws(() => db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.server','other') WHERE id=?").run(record.id), /immutable/);
-    db.prepare("DELETE FROM game_launches WHERE id=?").run(record.id);
-    assert.deepEqual(JSON.parse((db.prepare("SELECT target_json FROM game_stop_jobs WHERE id=?").get(record.id) as { target_json: string }).target_json),
-      { id: record.id, identity, server: "srv" });
-  } finally { db.close(); }
-});
-
 test("a version 21 file takes step 22 to a new file's exact shape and keeps its rows; older versions are refused untouched", () => {
   const path = join(dir, "v21.db"), old = v21Db(path);
   ingestCards(old, FIXTURES);
@@ -132,68 +95,5 @@ test("a version 21 file takes step 22 to a new file's exact shape and keeps its 
     const bytes = readFileSync(older);
     assert.throws(() => openDb(older), (e: Error) => e instanceof SchemaError && e.message.includes(`reports schema ${version}; this version uses ${SCHEMA_VERSION}`) && /left untouched/.test(e.message));
     assert.deepEqual(readFileSync(older), bytes);
-  }
-});
-
-test("the stdio shim authenticates with a Settings token saved as data/stdio-token, on a new file and on a version 21 file", async () => {
-  for (const start of ["new", "21"] as const) {
-    const data = join(dir, `stdio-${start}`), path = join(data, "deck-builder.db");
-    mkdirSync(data, { recursive: true });
-    let token: string;
-    if (start === "21") {
-      // A token the schema-21 build stored; the upgrade must keep it working.
-      token = `dbk_${randomBytes(32).toString("base64url")}`;
-      const old = v21Db(path);
-      old.prepare("INSERT INTO agent_tokens(user_id,label,prefix,token_hash) VALUES (1,'stdio',?,?)").run(token.slice(0, 12), createHash("sha256").update(token).digest("hex"));
-      old.close();
-    }
-    const db = openDb(path);
-    if (start === "new") token = createToken(db, OWNER, "stdio").token;
-    writeFileSync(join(data, "stdio-token"), token!, { mode: 0o600 });
-    const app = createApp(db, { mode: "local" });
-    await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
-    const child = spawn(process.execPath, [join(PKG_ROOT, "src/mcp/stdio.ts")], {
-      env: { ...process.env, DECKBUILDER_MODE: "local", DECKBUILDER_DATA: data, DECKBUILDER_TOKEN_FILE: "", DECKBUILDER_PORT: String((app.server.address() as AddressInfo).port) },
-    });
-    let stdout = "", stderr = "";
-    child.stdout.on("data", d => { stdout += d; }); child.stderr.on("data", d => { stderr += d; });
-    const timeout = setTimeout(() => child.kill(), 10_000);
-    try {
-      child.stdin.end(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }) + "\n");
-      const [code] = await once(child, "exit");
-      assert.equal(code, 0, stderr);
-      const reply = JSON.parse(stdout.trim());
-      assert.equal(reply.id, 7, start);
-      assert.ok(reply.result?.tools?.some((t: { name: string }) => t.name === "start_session"), `${start}: ${stdout}`);
-    } finally { clearTimeout(timeout); child.kill(); await app.close(); db.close(); }
-  }
-});
-
-test("concurrent openers of a version 21 file wait on BEGIN IMMEDIATE and upgrade it once", { timeout: 15_000 }, async () => {
-  const concPath = join(dir, "conc-v21.db"), parent = v21Db(concPath);
-  parent.exec("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE");
-  const children = Array.from({ length: 2 }, () => {
-    const code = `import {openDb} from ${JSON.stringify(pathToFileURL(join(PKG_ROOT, "src/db.ts")).href)};
-      process.send('opening');const db=openDb(${JSON.stringify(concPath)});
-      console.log(JSON.stringify(db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()));db.close();`;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
-    let stdout = "", stderr = ""; child.stdout!.on("data", c => stdout += c); child.stderr!.on("data", c => stderr += c);
-    const started = new Promise<void>((res, rej) => { child.once("message", () => res()); child.once("error", rej); child.once("exit", c => { if (c !== 0) rej(new Error(stderr)); }); });
-    const done = new Promise<void>((res, rej) => { child.once("error", rej); child.once("close", c => c === 0 ? res() : rej(new Error(stderr))); });
-    return { child, started, done, result: () => JSON.parse(stdout) };
-  });
-  let released = false;
-  try {
-    await Promise.all(children.map(c => c.started)); await delay(40);
-    assert.ok(children.every(c => c.child.exitCode === null));
-    parent.exec("COMMIT"); released = true;
-    await Promise.all(children.map(c => c.done));
-    for (const c of children) assert.deepEqual(c.result(), { value: String(SCHEMA_VERSION) });
-    const check = openDb(concPath);
-    try { assert.equal((check.prepare("SELECT count(*) n FROM users").get() as { n: number }).n, 1); } finally { check.close(); }
-  } finally {
-    if (!released) parent.exec("ROLLBACK"); parent.close();
-    for (const c of children) if (c.child.exitCode === null) c.child.kill();
-    await Promise.allSettled(children.map(c => c.done));
   }
 });

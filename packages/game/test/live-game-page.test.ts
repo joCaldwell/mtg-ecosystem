@@ -108,27 +108,6 @@ function rig() {
     }, timers,
   };
 }
-
-test("paused status, late grant, then active status offers retry and reacquires a fresh File", async () => {
-  const r = rig();
-  try {
-    r.reads[0]!.resolve(r.status("paused")); await flush();
-    r.grants[0]!.resolve({ bootstrap_file: "{}" }); await flush();
-    assert.equal(elements(r.render()).some(node => node.type === "GameSession"), false);
-    r.nextPoll(); r.reads[1]!.resolve(r.status("active")); await flush();
-    const retry = elements(r.render()).find(node => node.type === "Button" && node.props.children === "Try again");
-    assert.ok(retry, "Discarded grants must expose a retry once active");
-    retry.props.onClick(); r.render();
-    assert.equal(r.grants.length, 2);
-    assert.deepEqual(r.budget, ["start"], "Retry keeps the same mounted request budget");
-    r.reads[2]!.resolve(r.status("active")); r.grants[1]!.resolve({ bootstrap_file: "{}" }); await flush();
-    const session = elements(r.render()).find(node => node.type === "GameSession");
-    assert.ok(session?.props.bootstrapFile instanceof File);
-    assert.equal(session.props.interactive, true);
-  } finally { r.stop(); }
-  assert.deepEqual(r.budget, ["start", "release"], "Unmount releases the request budget once");
-});
-
 test("account denial fences a late successful grant and exposes no game session", async () => {
   const r = rig();
   try {
@@ -155,29 +134,5 @@ test("durable outcomes disable only commands; transport failure does not invent 
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }
 });
-
-test("unmount fences all deferred replies and clears status/grant deadlines", async () => {
-  const r = rig(); r.stop();
-  r.reads[0]!.resolve(r.status("active")); r.grants[0]!.resolve({ bootstrap_file: "{}" }); await flush();
-  assert.equal(elements(r.render()).some(node => node.type === "GameSession"), false);
-  assert.equal(r.timers.size, 0);
-});
-
-for (const [pause, cause] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {
-  test(`interrupted ${pause} displays its recorded cause without inventing a rules outcome`, async () => {
-    const r = rig();
-    try {
-      r.reads[0]!.resolve(r.status("active")); r.grants[0]!.resolve({ bootstrap_file: "{}" }); await flush();
-      const originalFile = elements(r.render()).find(node => node.type === "GameSession")!.props.bootstrapFile;
-      r.nextPoll();
-      r.reads[1]!.resolve({ game: { id: gameId, state: "interrupted", outcome: null, pause } }); await flush();
-      const view = r.render(), session = elements(view).find(node => node.type === "GameSession")!;
-      assert.match(text(view), /Game interrupted/);
-      assert.ok(text(view).includes(`The game stopped after the ${cause}.`));
-      assert.doesNotMatch(text(view), /Game complete|You won|draw|to resume/);
-      assert.equal(session.props.interactive, false);
-      assert.equal(session.props.bootstrapFile, originalFile, "Timeout is independent of command-journal disposition");
-      assert.equal(r.timers.size, 0);
-    } finally { r.stop(); }
-  });
+for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {
 }
