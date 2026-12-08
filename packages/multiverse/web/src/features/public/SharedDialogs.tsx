@@ -62,8 +62,8 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
     } catch (err) { setError(message(err)); } finally { setBusy(false); }
   }
   return (
-    <Dialog title="Fork this deck" art={creditedArt(shared.cards.filter((c) => c.role === "commander" && !c.maybe))[0]} onClose={() => { if (!busy) onClose(); }} placement={phone ? "sheet" : "center"}
-      footer={<><Button size={phone ? "touch" : "md"} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button size={phone ? "touch" : "md"} variant="primary" type="submit" form={formId} disabled={busy}>{busy ? "Forking…" : "Fork"}</Button></>}>
+    <Dialog title="Copy to my decks" art={creditedArt(shared.cards.filter((c) => c.role === "commander" && !c.maybe))[0]} onClose={() => { if (!busy) onClose(); }} placement={phone ? "sheet" : "center"}
+      footer={<><Button size={phone ? "touch" : "md"} variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button size={phone ? "touch" : "md"} variant="primary" type="submit" form={formId} disabled={busy}>{busy ? "Copying…" : "Copy"}</Button></>}>
       <form id={formId} method="post" onSubmit={submit}>
         <Stack gap={5}>
           <Text tone="muted" as="p">
@@ -105,7 +105,7 @@ export function CompareSharedDialog({ shared, onClose }: { shared: PublicDeckSta
         <Field label="One of your decks">
           <Select options={[{ value: "", label: "Choose a deck…" }, ...(decks ?? []).map((d) => ({ value: String(d.id), label: d.name }))]} value={String(mine ?? "")} onChange={(value) => setMine(value === "" ? null : Number(value))} data-autofocus="" />
         </Field>
-        {decks && decks.length === 0 && <Text tone="muted" as="p">You have no decks yet. Fork this one to start.</Text>}
+        {decks && decks.length === 0 && <Text tone="muted" as="p">You have no decks yet. Copy this one to start.</Text>}
         {error && <ErrorNote>{error}</ErrorNote>}
         {mine != null && !diff && !error && <Loading />}
         {diff && <DeckDifferences diff={diff} />}

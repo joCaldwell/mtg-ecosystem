@@ -10,6 +10,7 @@ import { useMediaQuery, PANEL_QUERY, PHONE_QUERY } from "./breakpoints.ts";
 const chunks = {
   deck: () => import("../features/deck/index.ts"),
   decks: () => import("../features/decks/index.ts"),
+  browse: () => import("../features/browse/index.ts"),
   inbox: () => import("../features/inbox/index.ts"),
   memories: () => import("../features/memories/index.ts"),
   activity: () => import("../features/activity/index.ts"),
@@ -24,6 +25,7 @@ const chunks = {
   servers: () => import("../features/servers/index.ts"),
 };
 const DeckPage = lazy(() => chunks.deck().then(m => ({ default: m.DeckPage })));
+const BrowsePage = lazy(() => chunks.browse().then(m => ({ default: m.BrowsePage })));
 const DecksPage = lazy(() => chunks.decks().then(m => ({ default: m.DecksPage })));
 const InboxPage = lazy(() => chunks.inbox().then(m => ({ default: m.InboxPage })));
 const MemoriesPage = lazy(() => chunks.memories().then(m => ({ default: m.MemoriesPage })));
@@ -43,7 +45,7 @@ const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveG
 // App.tsx loads this module while the session is checked; start the first
 // screen's code with it rather than after the shell renders.
 const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
-  home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks",
+  home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks", browse: "browse",
   inbox: "inbox", memories: "memories", profile: "profile", activity: "activity", settings: "settings", design: "styleguide",
 };
 if (typeof location !== "undefined") {
@@ -69,6 +71,8 @@ function screen(route: Route): ReactNode {
     case "privacy":
     case "terms":
       return <DecksPage />;
+    case "browse":
+      return <BrowsePage />;
     case "inbox":
       return <InboxPage entryKey={route.entry} />;
     case "memories":
