@@ -345,10 +345,13 @@ fn valid_copy_facts(txn: &RulesTxn, copy: &CopyOccurrence) -> Result<bool, Strin
         && copy.copier.0 < 4
         && copy.spell.controller == copy.copier
         && copy.spell.zone == Zone::Stack
-        && rules.tokens.get(&copy.spell.object.card).is_some_and(|token| {
-            matches!(token.spec, tokens::TokenTemplate::SpellCopy { stack_id, .. }
+        && rules
+            .tokens
+            .get(&copy.spell.object.card)
+            .is_some_and(|token| {
+                matches!(token.spec, tokens::TokenTemplate::SpellCopy { stack_id, .. }
                 if stack_id == copy.stack_id)
-        })
+            })
         && rules
             .stack
             .iter()

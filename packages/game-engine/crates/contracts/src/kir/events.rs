@@ -407,7 +407,9 @@ impl EventPattern {
     pub fn supports_trigger_gate(&self) -> bool {
         !self.looks_back()
             && !self.observes_cast()
-            && !self.alternatives().any(|event| matches!(event, Self::Copy { .. }))
+            && !self
+                .alternatives()
+                .any(|event| matches!(event, Self::Copy { .. }))
     }
 
     /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.

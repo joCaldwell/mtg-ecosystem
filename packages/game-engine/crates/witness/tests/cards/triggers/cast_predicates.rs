@@ -432,10 +432,16 @@ fn cast_or_copy_triggers_once_per_copy() {
         // priority, so they go on the stack above both copies.
         answer_while(&mut g, |g, d| {
             d.reason == Reason::Priority
-                && g.state.rules.stack.iter().any(|e| e.kind.is_spell() && e.paid.is_none())
+                && g.state
+                    .rules
+                    .stack
+                    .iter()
+                    .any(|e| e.kind.is_spell() && e.paid.is_none())
         });
         let stack = &g.state.rules.stack;
-        let copies = stack.iter().filter(|e| e.kind.is_spell() && e.paid.is_none());
+        let copies = stack
+            .iter()
+            .filter(|e| e.kind.is_spell() && e.paid.is_none());
         assert_eq!(copies.count(), 2, "{card}");
         let above = stack.iter().rev().take_while(|e| !e.kind.is_spell());
         assert_eq!(above.count(), 2, "{card}");
