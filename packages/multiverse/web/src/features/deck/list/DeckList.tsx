@@ -140,7 +140,7 @@ export function DeckList({ view, emptyAction, EditorEffects }: {
                   Not a heading: the group already has one in the outline. */}
               {continued.map((c) => (
                 <div key={c.key} className={styles.continued} style={{ top: c.top, left: c.left, width: c.width }} aria-hidden="true">
-                  <span className={styles.continuedTitle}>{c.title}</span> <span className={styles.continuedMark}>(cont.)</span>
+                  <span className={styles.continuedTitle}>{c.title}, continued</span>
                 </div>
               ))}
             </div>

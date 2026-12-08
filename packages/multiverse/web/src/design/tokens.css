@@ -211,11 +211,17 @@
      (GroupHeader: its 1.17em line, bottom padding, rule and margin). */
   --group-cont-h: calc(var(--text-md) * 1.17 * var(--leading) + var(--s-2) + 1px + var(--s-1));
   --mana-list-size: 16px;
+  /* The deck list's quantity column: room for two digits. */
+  --qty-w: 2ch;
   /* Touch: the smallest thing a finger is asked to hit (DESIGN.md, narrow screens). */
   --tap: 44px;
   /* The dropdown chevron (ui/Chevron), and the gap from it to its trigger's edge. */
   --chevron-size: 14px;
   --chevron-inset: var(--s-4);
+  /* The chevron and tick icons (ui/Icon paths) as masks, for drawn controls
+     with no element to hold an icon: <summary> and the checkbox. */
+  --chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+  --check-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8'/%3E%3C/svg%3E");
   --stepper-input-w: calc(var(--s-8) * 2);
   --card-copies-input-w: calc(3ch + var(--s-5) * 2);
   /* The brand mark (app/BrandMark): as tall as its wordmark's capitals, and

@@ -20,9 +20,14 @@
 }
 
 .link {
-  color: var(--sel);
+  color: inherit;
   text-decoration: underline;
+  text-decoration-color: var(--faint);
   text-underline-offset: 2px;
+}
+
+.link:hover {
+  text-decoration-color: currentColor;
 }
 
 .codeSpan {

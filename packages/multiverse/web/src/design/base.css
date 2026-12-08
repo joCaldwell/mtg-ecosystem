@@ -96,6 +96,35 @@ a {
   border-radius: var(--r-sm);
 }
 
+/* A disclosure leads with the animated chevron (ui/Chevron), not the
+   browser's triangle: it points right when closed and turns down open. */
+summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: var(--chevron-size);
+  height: var(--chevron-size);
+  margin-right: var(--s-3);
+  vertical-align: -0.15em;
+  background: currentColor;
+  mask: var(--chevron-mask) center / contain no-repeat;
+  transform: rotate(-90deg);
+  transition: transform var(--base);
+}
+
+details[open] > summary::before {
+  transform: none;
+}
+
 /* Standard styling applies to pane scrollers as well as the viewport. */
 * {
   scrollbar-width: thin;

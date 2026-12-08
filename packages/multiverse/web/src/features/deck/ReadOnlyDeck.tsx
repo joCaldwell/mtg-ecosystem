@@ -13,7 +13,7 @@ import { bracketLabel } from "../../domain/power.ts";
 import { formatPrice } from "../../domain/price.ts";
 import { priceSource, type ReadOnlyDeckModel } from "../../domain/readOnlyDeck.ts";
 import { ago } from "../../domain/time.ts";
-import { Chip, Eyebrow, Segmented, Stack, Text } from "../../ui/index.ts";
+import { Byline, Chip, Eyebrow, Segmented, Stack, Text } from "../../ui/index.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { DeckListProvider, useDeckList } from "./DeckListStore.tsx";
 import { DeckUiProvider, useDeckUi } from "./DeckUi.tsx";
@@ -183,7 +183,7 @@ function ReadOnlyBody({ model, header, decisions, listNavigation, useView = useP
                       <li key={`${d.at}-${i}`} className={styles.decision}>
                         <div className={styles.decisionHead}>
                           <Chip tone={d.kind === "accept" ? "add" : d.kind === "reject" ? "cut" : "neutral"}>{d.kind}</Chip>
-                          <Text size="xs" tone={d.by === "agent" ? "agent" : "muted"}>{d.who ?? (d.by === "agent" ? "an agent" : "the owner")} · {ago(d.at)}</Text>
+                          <Text size="xs" tone="muted"><Byline agent={d.by === "agent"}>{d.who ?? (d.by === "agent" ? "an agent" : "the owner")}</Byline> · {ago(d.at)}</Text>
                         </div>
                         <Text size="sm" as="p"><InlineText text={d.summary} /></Text>
                         {d.reason && <Text size="sm" tone="soft" as="p">“<InlineText text={d.reason} />”</Text>}

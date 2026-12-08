@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "./Button.tsx";
 import { Chevron } from "./Chevron.tsx";
+import { Icon } from "./Icon.tsx";
 import { cx } from "./internal.ts";
 import { Popover } from "./Popover.tsx";
 import listbox from "./Listbox.module.css";
@@ -197,7 +198,7 @@ export function Select({ options, value, onChange, placeholder, invalid = false,
                 }}
                 onClick={() => commit(index)}
               >
-                <span aria-hidden="true">{index === selected ? "✓" : "○"}</span>{option.marker}{option.label}
+                <span className={listbox.tick}>{index === selected && <Icon name="check" size={12} />}</span>{option.marker}{option.label}
                 {option.detail && <span className={styles.detail}>{option.detail}</span>}
               </div>
             ))}

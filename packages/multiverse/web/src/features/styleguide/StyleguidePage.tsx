@@ -2,58 +2,7 @@ import { BrandMark } from "../../app/BrandMark.tsx";
 import { ArtExamples } from "./ArtExamples.tsx";
 import { OnboardingPatterns } from "./OnboardingPatterns.tsx";
 import { useId, useState, type ReactNode } from "react";
-import {
-  Badge,
-  Banner,
-  Box,
-  Button,
-  ButtonLink,
-  Checkbox,
-  Chip,
-  ClickableRow,
-  ConfirmDialog,
-  Dialog,
-  DiffView,
-  Dot,
-  EmptyState,
-  ErrorNote,
-  Explainer,
-  Eyebrow,
-  Field,
-  Icon,
-  IconButton,
-  Kbd,
-  KeyValue,
-  Loading,
-  Menu,
-  Meter,
-  MultiSelect,
-  Page,
-  PageHeader,
-  Pill,
-  Popover,
-  ResizeHandle,
-  Row,
-  Section,
-  Segmented,
-  Select,
-  Spacer,
-  SplitPane,
-  Stack,
-  Table,
-  Stepper,
-  Tabs,
-  Text,
-  TextArea,
-  TextField,
-  Toolbar,
-  ToolbarSeparator,
-  useHotkeys,
-  useLocalStorage,
-  useToast,
-  type Gap,
-  type IconName,
-} from "../../ui/index.ts";
+import { Badge, Banner, Box, Button, ButtonLink, Byline, Checkbox, Chip, ClickableRow, ConfirmDialog, Dialog, DiffView, Dot, EmptyState, ErrorNote, Explainer, Eyebrow, Field, type Gap, Icon, IconButton, type IconName, Kbd, KeyValue, Loading, Menu, Meter, MultiSelect, Page, PageHeader, Pill, Popover, ResizeHandle, Row, Section, Segmented, Select, Spacer, SplitPane, Stack, Stepper, Table, Tabs, Text, TextArea, TextField, Toolbar, ToolbarSeparator, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { MtgExamples } from "./MtgExamples.tsx";
 import { ContextMenuExample } from "./ContextMenuExample.tsx";
 import styles from "./StyleguidePage.module.css";
@@ -853,7 +802,7 @@ function Layout() {
             <tbody>
               {[["You", "Cut Mind Stone", "2 min ago"], ["Claude Code", "Added Arcane Signet", "12 min ago"], ["You", "Set the brief", "yesterday"]].map(([who, change, when]) => (
                 <ClickableRow key={change} onClick={() => setPicked(change ?? "")}>
-                  <td>{who === "You" ? who : <Text tone="agent">{who}</Text>}</td>
+                  <td><Byline agent={who !== "You"}>{who}</Byline></td>
                   <td>{change}</td>
                   <td><Text tone="faint">{when}</Text></td>
                 </ClickableRow>

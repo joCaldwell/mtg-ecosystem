@@ -72,12 +72,12 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
   ];
 
   const moreItems: MenuItem[] = [
-    { id: "fork", label: "Fork", onSelect: () => ui.openDialog("fork") },
-    { id: "compare", label: "Compare", onSelect: () => ui.openDialog("compare") },
-    ...(!readOnly ? [{ id: "import", label: "Import", onSelect: () => ui.openDialog("import") }] : []),
-    { id: "export", label: "Export", onSelect: () => ui.openDialog("export") },
-    { id: "slots", label: "Edit slots and tags", disabled: readOnly, onSelect: () => ui.openDialog("slots") },
-    { id: "delete", label: "Delete deck", disabled: readOnly, tone: "cut", onSelect: () => ui.openDialog("delete") },
+    { id: "fork", label: "Fork", icon: "fork", onSelect: () => ui.openDialog("fork") },
+    { id: "compare", label: "Compare", icon: "compare", onSelect: () => ui.openDialog("compare") },
+    ...(!readOnly ? [{ id: "import", label: "Import", icon: "import" as const, onSelect: () => ui.openDialog("import") }] : []),
+    { id: "export", label: "Export", icon: "export", onSelect: () => ui.openDialog("export") },
+    { id: "slots", label: "Edit slots and tags", icon: "tag", disabled: readOnly, onSelect: () => ui.openDialog("slots") },
+    { id: "delete", label: "Delete deck", icon: "trash", separated: true, disabled: readOnly, tone: "cut", onSelect: () => ui.openDialog("delete") },
   ];
 
   const content = (
@@ -127,7 +127,8 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
                 <ManaCost cost={c.mana_cost} />
               </span>
             ))}
-            <ColorIdentity colors={deck.color_identity} />
+            {/* Set apart from the cost beside it, which uses the same symbols. */}
+            <span className={styles.identity}><span className={styles.identityLabel} aria-hidden="true">Identity</span><ColorIdentity colors={deck.color_identity} /></span>
           </>
         ) : (
           <Text tone="warn">No commander yet</Text>

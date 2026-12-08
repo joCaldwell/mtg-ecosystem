@@ -28,8 +28,8 @@
 }
 
 /* Drawn into the space a long group reserves at the top of each column it
-   continues into (GroupBlock), styled as that group's header without its
-   count, target or cost. */
+   continues into (GroupBlock): the group's name, quieter than its header,
+   with no rule, count, target or cost. */
 .continued {
   position: absolute;
   display: flex;
@@ -37,9 +37,9 @@
   gap: var(--s-2);
   height: calc(var(--group-cont-h) - var(--s-1));
   padding: 0 var(--s-3) var(--s-2);
-  border-bottom: 1px solid var(--line);
   overflow: hidden;
-  font-size: var(--text-sm);
+  color: var(--faint);
+  font-size: var(--text-xs);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -47,12 +47,6 @@
 .continuedTitle {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-weight: 600;
-}
-
-.continuedMark {
-  flex: none;
-  color: var(--muted);
 }
 
 .cols {

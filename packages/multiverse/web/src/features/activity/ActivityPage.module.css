@@ -59,8 +59,7 @@
 }
 
 .agent {
-  color: var(--agent);
-  font-weight: 600;
+  color: var(--text-soft);
   overflow-wrap: anywhere;
 }
 

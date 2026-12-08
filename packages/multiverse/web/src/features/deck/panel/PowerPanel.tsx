@@ -4,7 +4,7 @@ import { useInbox } from "../../../app/Inbox.tsx";
 import { bracketLabel, powerRows } from "../../../domain/power.ts";
 import { ago } from "../../../domain/time.ts";
 import { CardRef, RichText } from "../../../mtg/index.ts";
-import { Button, Eyebrow, Row, Stack, Text } from "../../../ui/index.ts";
+import { Button, Byline, EmptyState, Eyebrow, Row, Stack, Text } from "../../../ui/index.ts";
 import { DocumentEditCard } from "../../decisions/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { PowerEditor } from "./PowerEditor.tsx";
@@ -20,16 +20,25 @@ export function PowerPanel() {
   const readOnly = deck.category === "archived";
   const a = power.assessment;
   const t = power.target;
+  // Nothing to compare yet: one line and the two ways to start.
+  if (!a && !t && !state.document_edits.some(e => e.kind === "power_target")) return <>
+    <EmptyState icon="activity" title="This deck has no power assessment yet" action={<>
+      <Button variant="primary" disabled={readOnly} onClick={() => setEditing("assessment")}>Assess deck</Button>
+      <Button variant="ghost" disabled={readOnly} onClick={() => setEditing("target")}>Set target</Button>
+    </>} />
+    {!!power.game_changers.cards.length && <Stack gap={2}><Eyebrow as="h3">Game Changers in this list</Eyebrow>{power.game_changers.cards.map(c => <CardRef key={c.oracle_id} name={c.name} />)}</Stack>}
+    {editing && !readOnly && <PowerEditor kind={editing} power={power} revision={deck.revision} onClose={() => setEditing(null)} />}
+  </>;
   return <>
     <Stack gap={4}>
       <Row justify="between"><Eyebrow as="h2">Deck power</Eyebrow><Button size="sm" reach disabled={readOnly} onClick={() => setEditing("assessment")}>{a ? "Reassess" : "Assess deck"}</Button></Row>
       <div className={styles.summary}>
         <Stack gap={2}><Text size="xs" tone="muted">Current assessment</Text><Text size="xl" tone={a?.stale ? "warn" : "soft"}>{a ? bracketLabel(a.mapping) : "Not assessed"}</Text>
-          {a && <Text size="xs" tone={a.owner_touched ? "muted" : "agent"}>{a.author_display ?? a.author} · {ago(a.created_at)}</Text>}
+          {a && <Text size="xs" tone="muted"><Byline agent={!a.owner_touched}>{a.author_display ?? a.author}</Byline> · {ago(a.created_at)}</Text>}
         </Stack>
         <Stack gap={2}><Text size="xs" tone="muted">Target</Text><Text size="xl">{t ? bracketLabel(t.mapping) : "Not set"}</Text>
           <Button size="sm" reach disabled={readOnly} onClick={() => setEditing("target")}>{t ? "Edit target" : "Set target"}</Button>
-          {t && <Text size="xs" tone={t.author_via === "ui" ? "muted" : "agent"}>{t.author_display ?? t.author} · {ago(t.updated_at)}</Text>}
+          {t && <Text size="xs" tone="muted"><Byline agent={t.author_via !== "ui"}>{t.author_display ?? t.author}</Byline> · {ago(t.updated_at)}</Text>}
         </Stack>
       </div>
       {a?.stale && <Text as="p" tone="warn" role="status">Cards changed after this assessment. Review it before comparing it with the target.</Text>}
@@ -56,7 +65,7 @@ export function PowerPanel() {
     {state.document_edits.filter(e => e.kind === "power_target").map(edit => <DocumentEditCard key={edit.id} edit={edit} onRuled={r => { apply(r); inbox.apply(r.inbox); }} />)}
     {power.history.length > 1 && <details className={styles.details}><summary>Previous assessments</summary><Stack gap={5}>
       {power.history.slice(1).map(old => <Stack key={old.id} gap={2}>
-        <Text size="sm" tone={old.owner_touched ? "muted" : "agent"}>{old.author_display ?? old.author} · {bracketLabel(old.mapping)} · {old.confidence} · {old.evidence} · {ago(old.created_at)}</Text>
+        <Text size="sm" tone="muted"><Byline agent={!old.owner_touched}>{old.author_display ?? old.author}</Byline> · {bracketLabel(old.mapping)} · {old.confidence} · {old.evidence} · {ago(old.created_at)}</Text>
         <details><summary>View this assessment</summary><Stack gap={2}>{powerRows({ ...power, assessment: old }).map(row => <Text key={row.field} size="sm" tone="muted">{row.field}: {row.current}</Text>)}</Stack></details>
         <RichText text={old.notes} />
       </Stack>)}

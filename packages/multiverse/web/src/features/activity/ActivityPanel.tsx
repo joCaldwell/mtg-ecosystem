@@ -6,7 +6,7 @@ import { href } from "../../app/routes.ts";
 import { groupByDay } from "../../domain/activity.ts";
 import { clockTime } from "../../domain/time.ts";
 import { InlineText } from "../../mtg/index.ts";
-import { Button, ButtonLink, Chip, EmptyState, ErrorNote, Loading, Pill, Text } from "../../ui/index.ts";
+import { Button, ButtonLink, Byline, Chip, EmptyState, ErrorNote, Loading, Pill, Text } from "../../ui/index.ts";
 import styles from "./ActivityPage.module.css";
 
 // The action strings recordActivity is called with (src/mcp/tools.ts), as words.
@@ -86,7 +86,7 @@ export function ActivityPanel() {
                   {day.entries.map((e) => (
                     <li key={e.id} className={styles.event}>
                       <span className={styles.time}>{clockTime(e.ts)}</span>
-                      <span className={styles.agent}>{e.actor_display ?? e.actor}</span>
+                      <Byline agent className={styles.agent}>{e.actor_display ?? e.actor}</Byline>
                       <span className={styles.deck}>
                         {e.deck_name && (e.deck_id != null ? <a href={href({ page: "deck", deckId: e.deck_id })}>{e.deck_name}</a> : e.deck_name)}
                       </span>
@@ -94,7 +94,7 @@ export function ActivityPanel() {
                       <span className={styles.summary}>
                         <InlineText text={e.action === "assess_deck_power" ? e.summary.replace(/^Assessed power at r\d+(?= \()/, "Assessed power") : e.summary} />
                       </span>
-                      {wasProposal(e) ? <Chip tone="agent">proposal</Chip> : <Chip>applied</Chip>}
+                      <Chip>{wasProposal(e) ? "proposal" : "applied"}</Chip>
                     </li>
                   ))}
                 </ul>

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { LogEntry } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
 import { CardRef, InlineText } from "../../mtg/index.ts";
-import { Button } from "../../ui/index.ts";
+import { Button, Byline, Chip } from "../../ui/index.ts";
 import { canUndo, documentEditLabel } from "./logText.ts";
 import styles from "./LogRow.module.css";
 
@@ -62,7 +62,8 @@ function describe(entry: LogEntry): ReactNode {
   const summary = entry.summary
     .replace(/^(Imported a list) at revision \d+(?=: \+\d+\/−\d+(?:, \d+ quantity change\(s\))?(?:, \d+ role change\(s\))?$)/, "$1")
     .replace(/^(Forked from "[^\n]*") at its revision \d+(?=(?:, with \d+ deck memor(?:y|ies))?$)/, "$1");
-  if (kind === "import") return summary || "a list";
+  // The lead word already says "Imported".
+  if (kind === "import") return summary.replace(/^Imported /, "") || "a list";
   // Summaries are sentences of their own, so they follow a dash, not the verb directly.
   if (kind === "undo") return `— ${summary.replace(/^Undo of #\d+:\s*/, "")}`;
   if (entry.document_edit_id != null && cards.length === 0) {
@@ -115,14 +116,14 @@ export function LogRow({
     <div className={styles.row}>
       <div className={styles.what}>
         <span className={styles[lead.tone]}>{lead.word}</span> <span className={undone ? styles.dim : undefined}>{describe(entry)}</span>
-        <span
-          className={styles.unread}
+        <Chip
+          className={styles.status}
           title={unread ? "No agent has read this decision yet" : `Reviewed by an agent ${ago(entry.reviewed_at!)}`}
         >
           {unread ? "Unreviewed" : "Reviewed"}
-        </span>
-        {undone && <span className={styles.undone}>undone</span>}
-        {onToggleHidden && !!entry.hidden && <span className={styles.undone}>hidden from the page</span>}
+        </Chip>
+        {undone && <Chip className={styles.status}>undone</Chip>}
+        {onToggleHidden && !!entry.hidden && <Chip className={styles.status}>hidden from the page</Chip>}
       </div>
       <div className={styles.action}>
         {onUndo && !entry.read_only && canUndo(entry) && (
@@ -140,7 +141,7 @@ export function LogRow({
         {entry.decision_reason && <q className={styles.quote}>{entry.decision_reason}</q>}
         <CardReasons cards={entry.cards} />
         <div className={styles.faint}>
-          <span className={entry.author_via === "agent" ? styles.agentAuthor : undefined}>{entry.author_display ?? entry.author}</span>
+          <Byline agent={entry.author_via === "agent"}>{entry.author_display ?? entry.author}</Byline>
           {entry.proposal_id != null && ` · via proposal ${entry.proposal_id}`}
           {entry.document_edit_id != null && ` · via edit ${entry.document_edit_id}`}
           {` · ${ago(entry.ts)}`}

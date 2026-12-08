@@ -42,9 +42,9 @@
   color: var(--text-soft);
 }
 
-/* The pill trigger shows a current state, not an action: grey, rounded,
-   smaller than a button. The face is what is drawn; the button around it can
-   grow into a tap target. */
+/* The pill trigger shows a current state, not an action: a small glass pill,
+   since it sits over card art. The face is what is drawn; the button around
+   it can grow into a tap target. */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -57,19 +57,19 @@
   gap: var(--s-2);
   min-height: var(--h-sm);
   padding: 0 var(--chevron-inset) 0 var(--s-4);
-  border: 1px solid var(--line-strong);
   border-radius: var(--r-pill);
-  background: var(--raised);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-edge);
   color: var(--text-soft);
   font-size: var(--text-sm);
   white-space: nowrap;
-  transition: background var(--fast), border-color var(--fast), color var(--fast);
+  transition: background var(--fast), color var(--fast);
 }
 
 .pill:hover .pillFace,
 .pill[aria-expanded="true"] .pillFace {
-  border-color: var(--line-hover);
-  background: linear-gradient(var(--hover), var(--hover)), var(--raised);
+  background: var(--glass-hover);
   color: var(--text);
 }
 
