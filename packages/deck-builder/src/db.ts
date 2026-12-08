@@ -734,11 +734,11 @@ function addGameServers(db: Database) {
       END;`);
 }
 
-// Step 23, from 22 (and from 21 after step 22). Decks already Public count
-// as public since they were made.
+// Step 23, from 22 (and from 21 after step 22).
 function addDiscovery(db: Database) {
   db.exec(DISCOVERY);
-  db.exec("INSERT INTO public_since(deck_id, at) SELECT id, created_at FROM decks WHERE visibility = 'public'");
+  // Decks already Public start now: their creation date is not public (§18.3).
+  db.exec("INSERT INTO public_since(deck_id) SELECT id FROM decks WHERE visibility = 'public'");
 }
 
 export function openDb(path: string = DEFAULT_DB_PATH): Database {

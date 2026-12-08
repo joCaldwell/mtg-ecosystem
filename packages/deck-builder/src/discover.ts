@@ -51,8 +51,8 @@ export interface PublicDeckQuery {
 const utcDay = (at: Date) => at.toISOString().slice(0, 10);
 const windowStart = (at: Date) => utcDay(new Date(at.getTime() - (VIEW_WINDOW_DAYS - 1) * 86_400_000));
 
-/** Copies are cross-owner forks (§18.4); a fork keeps its parent's slug. */
-const COPIES = "(SELECT COUNT(*) FROM decks f WHERE f.parent_slug = d.slug AND f.user_id != d.user_id)";
+/** Copies are the people who forked it across owners (§18.4); a fork keeps its parent's slug. */
+const COPIES = "(SELECT COUNT(DISTINCT f.user_id) FROM decks f WHERE f.parent_slug = d.slug AND f.user_id != d.user_id)";
 const VIEWS = "(SELECT COUNT(*) FROM deck_views v WHERE v.deck_id = d.id AND v.day >= :since)";
 
 export function viewsAndCopies(db: Database, deckId: number, now = new Date()): { views: number; copies: number } {
@@ -64,15 +64,16 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   const sort = query.sort ?? "views";
   if (!SORTS.includes(sort)) throw new ServiceError("sort must be views, copies or new");
   const limit = Math.min(Math.max(query.limit ?? 24, 1), 48), page = Math.max(query.page ?? 1, 1);
-  const text = (query.q ?? "").trim().toLocaleLowerCase().slice(0, 100);
+  const text = (query.q ?? "").trim().slice(0, 100);
   const colors = query.colors?.toUpperCase() ?? null;
   if (colors !== null && !/^(C|W?U?B?R?G?)$/.test(colors)) throw new ServiceError("colors must be WUBRG letters in that order, or C");
   const prices = priceResolver(db, viewer);
   const where = ["d.visibility = 'public'", "d.slug IS NOT NULL", "u.deleted_at IS NULL", "u.id > 0"];
   const params: Record<string, string | number> = { since: windowStart(now) };
   if (text) {
-    where.push(`(instr(lower(d.name), :text) OR instr(lower(u.handle), :text) OR EXISTS (SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-      WHERE dc.deck_id = d.id AND dc.maybe = 0 AND instr(lower(c.name), :text)))`);
+    // SQLite's lower() folds ASCII only, so both sides fold the same way: "Æther" finds Æther Vial.
+    where.push(`(instr(lower(d.name), lower(:text)) OR instr(lower(u.handle), lower(:text)) OR EXISTS (SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
+      WHERE dc.deck_id = d.id AND dc.maybe = 0 AND instr(lower(c.name), lower(:text))))`);
     params.text = text;
   }
   if (colors !== null) { where.push("d.color_identity = :colors"); params.colors = colors === "C" ? "" : colors; }
@@ -82,12 +83,12 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   }
   const rows = db.prepare(
     `SELECT d.id, d.slug, d.name, d.category, d.color_identity, u.handle AS owner_handle,
-       COALESCE(s.at, d.created_at) AS public_since, ${VIEWS} AS views, ${COPIES} AS copies,
+       s.at AS public_since, ${VIEWS} AS views, ${COPIES} AS copies,
        (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json,
        COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count,
        COALESCE((SELECT SUM(dc.quantity * ${prices.sql("dc.oracle_id")}) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.maybe = 0), 0) AS cents,
        (SELECT COUNT(*) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.maybe = 0 AND ${prices.sql("dc.oracle_id")} IS NULL) AS unpriced
-     FROM decks d JOIN users u ON u.id = d.user_id LEFT JOIN public_since s ON s.deck_id = d.id
+     FROM decks d JOIN users u ON u.id = d.user_id JOIN public_since s ON s.deck_id = d.id
      WHERE ${where.join(" AND ")}`,
   ).all(params) as unknown as Array<Omit<PublicDeckTile, "commanders" | "commander_art" | "price" | "bracket"> & { id: number; target_json: string | null; cents: number; unpriced: number }>;
   const tiles = rows.map(r => {
@@ -139,12 +140,13 @@ function daySalt(db: Database, day: string): Buffer {
 
 /** Counts one read of a shared deck's page (§19.7): once per viewer per UTC
  * day, never the owner's own or a bot's. `address` is the client's IP bucket
- * (mode.ts clientIp); only its salted hash, with the user agent, is stored. */
+ * (mode.ts clientIp); only its salted hash is stored. The user agent is not
+ * part of the key: changing it must not make a new viewer. */
 export function recordView(db: Database, deck: { id: number; user_id: number }, viewer: Actor | null,
   client: { address: string; userAgent: string | undefined }, now = new Date()): void {
   if (viewer?.user_id === deck.user_id || isBot(client.userAgent)) return;
   const day = utcDay(now);
-  const who = viewer ? `user:${viewer.user_id}` : `anon:${client.address}\n${client.userAgent}`;
+  const who = viewer ? `user:${viewer.user_id}` : `anon:${client.address}`;
   const hash = createHmac("sha256", daySalt(db, day)).update(who).digest("base64url");
   db.prepare("INSERT OR IGNORE INTO deck_views(deck_id, day, viewer) VALUES (?, ?, ?)").run(deck.id, day, hash);
 }

@@ -176,6 +176,7 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
         for (const [visibility, suggestions] of VISIBILITY_ROWS) {
           for (const published of [0, 1]) {
             db.prepare("UPDATE decks SET visibility=?, accept_suggestions=?, category=?, publish_decisions=? WHERE id=?").run(visibility, suggestions, category, published, t.id);
+            db.prepare(visibility === "public" ? "INSERT OR IGNORE INTO public_since(deck_id) VALUES (?)" : "DELETE FROM public_since WHERE deck_id = ?").run(t.id);
             const before = personalSnapshot(db);
             for (const [who, viewer] of actors) {
               const owner = viewer?.user_id === 1, readable = owner || visibility !== "private", label = `${who} ${visibility} ${category} pub=${published}`;
@@ -289,7 +290,7 @@ test("views count unique non-owner, non-bot readers per UTC day without storing 
     const day = (d: number, h = 10) => new Date(Date.UTC(2026, 11, d, h));
     const deck = decks.requireViewableDeck(db, null, slugOf(a));
     const read = (viewer: Actor | null, address: string, at: Date, userAgent: string | undefined = firefox) => discover.recordView(db, deck, viewer, { address, userAgent }, at);
-    read(null, "203.0.113.7", day(1)); read(null, "203.0.113.7", day(1, 23)); read(null, "198.51.100.2", day(1));
+    read(null, "203.0.113.7", day(1)); read(null, "203.0.113.7", day(1, 23), "Mozilla/5.0 Chrome/150.0"); read(null, "198.51.100.2", day(1));
     read(other, "203.0.113.7", day(1)); read(other, "192.0.2.1", day(1, 23));
     read(a.ui, "203.0.113.9", day(1));
     for (const bot of ["Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", "facebookexternalhit/1.1", ""])

@@ -89,7 +89,8 @@ function BrowseDecks() {
     if (!current?.next) return;
     setMore(true);
     publicDecks({ ...query, page: current.next }).then(
-      r => setListing(l => l?.key === key ? { ...l, decks: [...l.decks, ...r.decks], next: r.next_page } : l),
+      // Counts move between pages, so a deck can reach the next page twice.
+      r => setListing(l => l?.key === key ? { ...l, decks: [...l.decks, ...r.decks.filter(d => !l.decks.some(s => s.slug === d.slug))], next: r.next_page } : l),
       (e: unknown) => setListing(l => l?.key === key ? { ...l, error: e instanceof Error ? e.message : String(e) } : l),
     ).finally(() => setMore(false));
   };
