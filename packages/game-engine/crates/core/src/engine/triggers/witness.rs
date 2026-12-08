@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Scope, StaticRule};
 
 impl RulesTxn {
     #[inline]
@@ -55,6 +56,9 @@ fn collect_trigger_witness_staged(
 
     let subject = witness.subject();
     let after = txn.fork();
+    // CR 603.2d: the additional-triggers statics, read once per event from
+    // the game just after it (CR 603.10).
+    let mut additional = None;
     let observers = if witness.looks_back() {
         before
             .as_ref()
@@ -391,7 +395,7 @@ fn collect_trigger_witness_staged(
                     }
                     // CR 603.2c: the placement has one occurrence per
                     // settled counter. A once-per-turn ability uses only one.
-                    let mut copies = 1;
+                    let mut units = 1;
                     if let TriggerEventWitness::CounterChanged {
                         ordinal: Some(_),
                         change,
@@ -401,8 +405,22 @@ fn collect_trigger_witness_staged(
                     {
                         let requested = change.delta().to_usize().unwrap_or(usize::MAX);
                         txn.preflight_trigger_emission(requested)?;
-                        copies = u32::try_from(requested)
+                        units = u32::try_from(requested)
                             .map_err(|_| "counter trigger count outside stack capacity")?;
+                    }
+                    // CR 603.2d: each unit triggers once more per matching
+                    // additional-triggers static.
+                    let times = 1 + additional_triggers(
+                        &after,
+                        &mut additional,
+                        (&seen, &matched_witness),
+                        (object, ability, &event),
+                    )?;
+                    let copies = units
+                        .checked_mul(times)
+                        .ok_or("additional trigger count outside stack capacity")?;
+                    if times > 1 {
+                        txn.preflight_trigger_emission(copies as usize)?;
                     }
                     if let (Some(context), Some(key)) = (&mut before, member_key) {
                         context.seen.insert(key);
@@ -444,7 +462,7 @@ fn collect_trigger_witness_staged(
                             ..
                         } = &mut witness
                         {
-                            *ordinal = index;
+                            *ordinal = index / times;
                         }
                         txn.enqueue_trigger(
                             ability,
@@ -453,7 +471,7 @@ fn collect_trigger_witness_staged(
                             grantor,
                             death_controller,
                             match_condition,
-                            (event.clone(), witness, binding),
+                            (event.clone(), witness, binding, index % times),
                         )?;
                     }
 
@@ -827,4 +845,94 @@ fn pattern_holds(
         EventPattern::BecomesTarget { .. } | EventPattern::AnyOf { .. } => false,
     };
     Ok((matches, entry_witness))
+}
+
+/// One printed additional-triggers static (CR 603.2d): its source, the
+/// sources whose abilities it reaches, its cause and its count.
+type Additional<'a> = (&'a Object, &'a Scope, &'a EventPattern, u32);
+
+/// CR 603.2d: how many additional times `ability` of `object` triggers on
+/// this event. Each static counts when its scope holds `object` and one
+/// alternative of its cause holds for the witness the ability matched (any
+/// member of a grouped one), read by the one matcher with the static's
+/// controller as "you". The checker admits only causes
+/// that don't look back and name no source (CR 603.10a), so a look-back
+/// event, a target occurrence and a delayed, rule or effect trigger never
+/// count.
+fn additional_triggers<'a>(
+    after: &'a RulesTxn,
+    statics: &mut Option<Vec<Additional<'a>>>,
+    (seen, matched): (&EventSeen<'_>, &TriggerEventWitness),
+    (object, ability, event): (&Object, EffectiveTriggerAbility, &TriggerOccurrenceId),
+) -> Result<u32, String> {
+    if seen.witness.looks_back()
+        || !matches!(
+            ability,
+            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+        )
+        || !matches!(event, TriggerOccurrenceId::Batch(_))
+    {
+        return Ok(0);
+    }
+    let statics = match statics {
+        Some(statics) => statics,
+        None => {
+            let mut found = vec![];
+            for (source, effect) in after.battlefield_statics(None)? {
+                if let Some(StaticRule::AdditionalTriggers {
+                    affects,
+                    cause,
+                    count,
+                }) = after.unpack_static_rule(source, effect, |rule| {
+                    matches!(rule, StaticRule::AdditionalTriggers { .. })
+                })? {
+                    found.push((source, affects, cause, *count));
+                }
+            }
+            statics.insert(found)
+        }
+    };
+    if statics.is_empty() {
+        return Ok(0);
+    }
+    let witnesses: Vec<&TriggerEventWitness> = match matched {
+        TriggerEventWitness::Grouped { members, .. } => {
+            members.iter().map(|member| &member.witness).collect()
+        }
+        single => vec![single],
+    };
+    let facts = after.color_layer(object.id)?;
+    let mut extra = 0u32;
+    for &(source, affects, cause, count) in statics.iter() {
+        if !after.static_matches(affects, source, object, &facts, object.controller) {
+            continue;
+        }
+        let observer = Observer {
+            object: source,
+            you: source.controller,
+            attached_player: None,
+            entered_role: false,
+        };
+        let mut caused = false;
+        for witness in &witnesses {
+            let seen = EventSeen {
+                observers: seen.observers,
+                witness,
+                enters: witness.enters(),
+                dies: false,
+                subject: witness.subject(),
+                dying: None,
+            };
+            let mut reads = EventReads::default();
+            for alternative in cause.alternatives() {
+                caused |= pattern_holds(&seen, &mut reads, None, alternative, &observer, &|_| None)?.0;
+            }
+        }
+        if caused {
+            extra = extra
+                .checked_add(count)
+                .ok_or("additional trigger count outside stack capacity")?;
+        }
+    }
+    Ok(extra)
 }

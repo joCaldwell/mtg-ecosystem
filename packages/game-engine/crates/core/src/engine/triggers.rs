@@ -50,6 +50,10 @@ pub struct PendingTrigger {
     /// triggered, last known once it leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grantor: Option<Box<actions::GrantorFacts>>,
+    /// CR 603.2d: which additional time this ability triggered on its
+    /// occurrence (0 for the first).
+    #[serde(default, skip_serializing_if = "crate::engine::state::is_zero_count")]
+    pub(super) repeat: u32,
 }
 impl PendingTrigger {
     /// The pending ability's intervening-condition bindings (CR 603.4).
@@ -180,6 +184,7 @@ struct TriggerMember<'a> {
     group_player: Option<PlayerId>,
     group_source: Option<ObjectId>,
     attack_defender: Option<AttackDefenderKey>,
+    repeat: u32,
 }
 
 #[derive(Default)]
@@ -190,6 +195,7 @@ struct TriggerOccurrences<'a> {
         Option<ObjectId>,
         EffectiveTriggerAbility,
         WitnessMember,
+        u32,
     )>,
     movements: BTreeSet<(
         ObjectId,
@@ -197,6 +203,7 @@ struct TriggerOccurrences<'a> {
         EffectiveTriggerAbility,
         ObjectId,
         TriggerMovement,
+        u32,
     )>,
 }
 
@@ -207,11 +214,13 @@ impl<'a> TriggerOccurrences<'a> {
         source: Option<ObjectId>,
         ability: EffectiveTriggerAbility,
         member: WitnessMember,
+        repeat: u32,
     ) -> bool {
         // Actual members already name their exact occurrence, even when
         // their group starts at a different member of the same publication.
         let occurrence = matches!(member, WitnessMember::BlockPair(_)).then_some(event);
-        self.committed.insert((occurrence, source, ability, member))
+        self.committed
+            .insert((occurrence, source, ability, member, repeat))
     }
 }
 

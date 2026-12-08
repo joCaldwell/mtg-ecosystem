@@ -1055,6 +1055,7 @@ fn check_event_branches(
     }
     let players: &[&PlayerExpr] = match pattern {
         EventPattern::Cast { caster, .. } => &[caster],
+        EventPattern::Copy { copier, .. } => &[copier],
         EventPattern::BecomesTapped {
             activator: Some(player),
             ..
@@ -1186,7 +1187,7 @@ fn check_event_branches(
         // CR 601.2i: a spell is never this permanent or its host.
         if matches!(
             pattern,
-            EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
+            EventPattern::Cast { .. } | EventPattern::Copy { .. } | EventPattern::ManaSpent { .. }
         ) && !pattern.casts_source()
             && (mentions(object, Ref::Source) || mentions(object, Ref::AttachedTo))
         {
@@ -1198,6 +1199,7 @@ fn check_event_branches(
         if matches!(
             pattern,
             EventPattern::Cast { .. }
+                | EventPattern::Copy { .. }
                 | EventPattern::ManaSpent { .. }
                 | EventPattern::Attacks { .. }
                 | EventPattern::AttackDeclaration { .. }
