@@ -76,7 +76,7 @@ fn intrinsic_choice_colors(
     txn.validate_simple_tap_mana(player, source)?;
     // CR 305.6, 602.5: a land's intrinsic ability is an activated mana
     // ability, so a ban covering mana abilities forbids it too.
-    if txn.activation_prohibited(source, true)? {
+    if txn.activation_forbidden(player, source, true)? {
         return Err("a static ability prohibits activating this mana ability".into());
     }
     let colors = txn.intrinsic_mana_colors(source)?;
@@ -92,6 +92,8 @@ fn validate_simple_tap_mana(
 ) -> Result<(), String> {
     let o = txn.current(source)?;
     // CR 302.6: a creature's {T} ability needs control since its controller's turn began.
+    // CR 602.2: only the controller activates; the published
+    // `activation_ban` relies on it.
     if !txn.is_live(player)
         || !o.present_on_battlefield()
         || o.controller != player

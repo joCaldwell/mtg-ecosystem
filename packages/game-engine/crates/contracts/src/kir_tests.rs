@@ -5829,11 +5829,24 @@ fn cast_spell_filter_admission_is_what_the_reader_reads() {
     }]));
     for filter in &filters {
         assert_eq!(
-            cast_spell_filter_admitted(filter),
-            cast_spell_matches(filter, &spell).is_some(),
+            restriction_filter_admitted(filter),
+            restriction_filter_matches(filter, &spell).is_some(),
             "{filter:?}"
         );
+        let activate = PlayerAction::Activate {
+            abilities: ActivationBan::All,
+            sources: Some(filter.clone()),
+        };
+        assert_eq!(activate.admitted(), restriction_filter_admitted(filter));
     }
+    // CR 602.5: a ban that describes no source reads no filter.
+    assert!(
+        PlayerAction::Activate {
+            abilities: ActivationBan::NonMana,
+            sources: None,
+        }
+        .admitted()
+    );
 }
 
 /// CR 105.4, 608.2d, 608.2h: a decided colour choice whose one lasting

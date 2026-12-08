@@ -2384,22 +2384,25 @@ impl Definition {
             })
     }
 
-    /// CR 113.10a: the triggered abilities this face's statics grant in
-    /// quotes, in static and change order.
+    /// CR 113.10a: the triggered abilities this face's statics grant, in
+    /// quotes or as a spell's cast keyword, in static and change order.
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
-        self.static_abilities
-            .iter()
-            .filter_map(|s| match &s.effect {
-                kir::StaticEffect::Continuous { changes, .. } => Some(changes),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|change| match change {
-                kir::Change::GrantAbility {
-                    ability: kir::GrantedAbility::Triggered(a),
-                } => Some(a),
-                _ => None,
-            })
+        self.static_abilities.iter().flat_map(|s| match &s.effect {
+            kir::StaticEffect::Continuous { changes, .. } => changes
+                .iter()
+                .filter_map(|change| match change {
+                    kir::Change::GrantAbility {
+                        ability: kir::GrantedAbility::Triggered(a),
+                    } => Some(a),
+                    _ => None,
+                })
+                .collect(),
+            kir::StaticEffect::Rule {
+                rule: kir::StaticRule::SpellAbility(grant),
+                ..
+            } => vec![&grant.ability],
+            _ => vec![],
+        })
     }
 
     pub fn requirements(&self) -> BTreeSet<Capability> {

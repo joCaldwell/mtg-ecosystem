@@ -1,7 +1,7 @@
 import type { GameSession as PublicGameSession, GameSessionProps as PublicProps } from '../web/src/app/session-public.d.ts';
 import type { GameSession, GameSessionProps } from '../web/src/app/GameSession.tsx';
-import type { isQualifiedProductSession as PublicQualification, ProductSessionIdentity as PublicIdentity } from '../web/src/session/qualification-public.d.ts';
-import type { isQualifiedProductSession, ProductSessionIdentity } from '../web/src/session/qualification.ts';
+import type { isQualifiedProductSession as PublicQualification, isQualifiedServerBuild as PublicServerQualification, ProductSessionIdentity as PublicIdentity } from '../web/src/session/qualification-public.d.ts';
+import type { isQualifiedProductSession, isQualifiedServerBuild, ProductSessionIdentity } from '../web/src/session/qualification.ts';
 
 // Consumer declarations remain independent of generated SDK inputs, while this
 // package proves parity with the implementation against the qualified SDK.
@@ -13,3 +13,5 @@ const qualification: typeof PublicQualification = null! as typeof isQualifiedPro
 const publicIdentity: PublicIdentity = null! as ProductSessionIdentity;
 const implementationIdentity: ProductSessionIdentity = null! as PublicIdentity;
 void qualification; void publicIdentity; void implementationIdentity;
+const serverQualification: typeof PublicServerQualification = null! as typeof isQualifiedServerBuild;
+void serverQualification;

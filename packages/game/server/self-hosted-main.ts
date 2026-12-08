@@ -1,10 +1,12 @@
-// The self-hosted Multiverse server (docs/self-hosted-server.md). Run from the
-// repository with `npm --prefix packages/game run server -- --site <origin>`.
-// It connects to the owner's account once, then hosts the games the owner
-// starts on it over its own outbound connection to the site.
+// The self-hosted Multiverse server (docs/self-hosted-server.md). The download
+// runs it as `multiverse-server --site <origin>`; from the repository, run
+// `npm --prefix packages/game run server -- --site <origin>`. It connects to the
+// owner's account once, then hosts the games the owner starts on it over its
+// own outbound connection to the site. `multiverse-server update` installs the
+// build the site asked for.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,28 +15,67 @@ import type { GameIdentity } from "../shared/contracts.ts";
 import { createNativeLifecycle } from "./native-lifecycle.ts";
 import { privateDirectory, readPrivate, writePrivate } from "./native-private.ts";
 import { runBridge } from "./self-hosted-bridge.ts";
-import { loopbackOrigin } from "./relay-protocol.ts";
+import { loopbackOrigin, parseRelease, type ServerRelease } from "./relay-protocol.ts";
+import { InstallBroken, installableOffer, installRelease, lockInstall, markRunning, serverRunning, verifyInstall } from "./self-hosted-update.ts";
 
-export const SERVER_VERSION = "0.1.0";
 const PROFILE = "commander-foundations-v1";
 // The logical loopback origin seats are bound to. It never changes for a
 // data directory, because recovery binds each match to it.
 const DEFAULT_HUMAN_ORIGIN = "http://127.0.0.1:8791";
 const KEY = /^mvh_[A-Za-z0-9_-]{43}$/;
 const PAIRING_PATH = "/api/servers/pairing", RELAY_PATH = "/api/servers/relay";
+// scripts/server-release.mjs bundles this file as app/self-hosted-main.mjs
+// beside bin/mtg-server, bin/node and build.json.
+const packagedRoot = import.meta.url.endsWith(".mjs") ? fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/, "") : undefined;
+// Every file is hashed against build.json; the payload digest the site
+// qualifies is computed from those files, never taken from configuration.
+const packaged = packagedRoot ? (() => { try { return verifyInstall(packagedRoot); } catch (error) { fail(`${error instanceof Error ? error.message : error}. Download Multiverse Server again.`); } })() : undefined;
+// The exact build: the download's commit, or "source" from a checkout.
+const serverVersion = packaged ? packaged.build.slice(0, 12) : "source";
 
 function fail(message: string): never { console.error(message); process.exit(1); }
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(done => { const t = setTimeout(done, ms); signal.addEventListener("abort", () => { clearTimeout(t); done(); }, { once: true }); });
 
-const { values } = parseArgs({ options: {
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   site: { type: "string" }, name: { type: "string" }, native: { type: "string" }, data: { type: "string" },
 } });
+const command = positionals[0] ?? "run";
+if (positionals.length > 1 || !["run", "update"].includes(command)) fail("Usage: multiverse-server [update] [--site <origin>] [--name <name>] [--data <dir>]");
 if (process.platform !== "linux") fail("Multiverse Server runs on Linux.");
 // The engine supervises each game's automated seats as transient units of the
 // user's systemd manager (packages/game-server/src/process.rs: systemd-run --user).
 if (!process.env.XDG_RUNTIME_DIR) fail("Multiverse Server needs a logged-in systemd user session (XDG_RUNTIME_DIR is not set).");
 const data = resolve(values.data ?? join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "multiverse-server"));
 privateDirectory(data);
+const pidFile = join(data, "server.pid"), updatePath = join(data, "update.json");
+if (command === "update") {
+  if (!packagedRoot || !packaged) fail("This server runs from the repository: update it with git and rebuild.");
+  // Install-level: no server may run from this install, whatever its --data.
+  let unlock: () => void;
+  try { unlock = lockInstall(packagedRoot); } catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+  process.once("exit", unlock);
+  const release = existsSync(updatePath) ? parseRelease(JSON.parse(readPrivate(updatePath))) : null;
+  if (!release) fail("No update is waiting. The server says Update required when the site needs one.");
+  if (release.release <= packaged.release) { rmSync(updatePath, { force: true }); fail("The waiting update is not newer than this build; nothing to install."); }
+  let note: string | null;
+  try { note = await installRelease(packagedRoot, packaged, release, AbortSignal.timeout(15 * 60_000), line => console.log(line)); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    fail(error instanceof InstallBroken ? `Update failed partway. ${message}` : `Update failed; this build is unchanged. ${message}`);
+  }
+  rmSync(updatePath, { force: true });
+  console.log(`✓ Updated to ${release.build.slice(0, 12)}. Start it again: ${join(packagedRoot, "multiverse-server")}`);
+  if (note) console.log(`  ${note}`);
+  process.exit(0);
+}
+if (serverRunning(pidFile)) fail(`Multiverse Server is already running from ${data}.`);
+if (packagedRoot) {
+  const unmark = markRunning(packagedRoot);
+  if (!unmark) fail("This install is being updated. Start it again when the update finishes.");
+  process.once("exit", unmark);
+}
+writePrivate(pidFile, String(process.pid));
+process.once("exit", () => { try { if (readFileSync(pidFile, "utf8") === String(process.pid)) rmSync(pidFile); } catch { /* already gone */ } });
 const configPath = join(data, "config.json");
 const saved = existsSync(configPath) ? JSON.parse(readPrivate(configPath)) as { site?: string; human_origin?: string } : {};
 const siteText = values.site ?? saved.site ?? fail("Pass --site with the Multiverse address, for example --site https://multiverse.example");
@@ -49,12 +90,13 @@ writePrivate(configPath, JSON.stringify({ site: site.origin, human_origin: human
 // another --site gets its own key and connects afresh.
 const keyPath = join(data, `host-key-${createHash("sha256").update(site.origin).digest("hex").slice(0, 16)}`);
 
-const executable = values.native ?? process.env.MULTIVERSE_NATIVE_EXECUTABLE ?? fileURLToPath(new URL("../../../target/engine/release/mtg-server", import.meta.url));
+const executable = values.native ?? process.env.MULTIVERSE_NATIVE_EXECUTABLE ?? (packagedRoot ? join(packagedRoot, "bin", "mtg-server") : fileURLToPath(new URL("../../../target/engine/release/mtg-server", import.meta.url)));
 if (!isAbsolute(executable) || !existsSync(executable)) fail(`No game engine at ${executable}. Build it with: sh scripts/engine-env.sh cargo build --release -p mtg-server --bin mtg-server`);
 const profile = JSON.parse(execFileSync(executable, ["lifecycle-profile", PROFILE], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }));
 const identity: GameIdentity = { catalog_sha256: profile.catalog_sha256, profile: profile.profile, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
+if (packaged && (Object.keys(identity) as (keyof GameIdentity)[]).some(key => identity[key] !== packaged.identity[key])) fail(`${executable} is not the engine this download was built with. Download it again.`);
 const platform = `Linux ${process.arch}`;
-console.log(`Multiverse Server ${SERVER_VERSION}  engine ${identity.engine_build_id.slice(0, 7)} · ${platform}`);
+console.log(`Multiverse Server ${serverVersion}  engine ${identity.engine_build_id.slice(0, 7)} · ${platform}`);
 
 // The host key is made here and never leaves this machine except as a bearer
 // header to the site, which stores only its SHA-256.
@@ -78,7 +120,7 @@ async function connect() {
     if (state === undefined) { console.log("Can't reach the site. Retrying…"); await sleep(5_000, stop.signal); continue; }
     if (state?.state === "connected") return state;
     const response = await fetch(new URL(PAIRING_PATH, site), { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({ key_sha256: createHash("sha256").update(key).digest("hex"), name: (values.name ?? hostname()).slice(0, 60) || "Linux server", platform, version: SERVER_VERSION }) });
+      body: JSON.stringify({ key_sha256: createHash("sha256").update(key).digest("hex"), name: (values.name ?? hostname()).slice(0, 60) || "Linux server", platform, version: serverVersion }) });
     if (!response.ok) fail(`The site refused to connect this server (${response.status}).`);
     const { code, expires_at } = await response.json() as { code: string; expires_at: number };
     // The code rides in the fragment, which browsers never send to a server.
@@ -105,11 +147,28 @@ console.log("  Games 0 of 2 running");
 // Diagnostics are closed, credential-free causes; failures are worth a line.
 const quietCauses = new Set(["cleanup_started", "cleanup_succeeded", "child_exit_during_stop", "status_timing"]);
 const adapter = createNativeLifecycle({ executable, identity, directory: join(data, "games"), humanOrigin,
+  ...(packagedRoot ? { botWorker: join(packagedRoot, "app", "native-bot-worker.mjs") } : {}),
   diagnostic: event => { if (event.source === "adapter" && !quietCauses.has(event.cause)) console.log(`Game ${event.game_id.slice(0, 8)}: ${event.stage} ${event.cause.replaceAll("_", " ")}`); } });
+let told = "";
+function update(required: boolean, release: ServerRelease | null) {
+  // Only an offer the site makes now is installable: one it no longer makes,
+  // or one not newer than this build, is forgotten.
+  const newer = installableOffer(required, release, packaged);
+  if (newer) writePrivate(updatePath, JSON.stringify(newer)); else rmSync(updatePath, { force: true });
+  const said = JSON.stringify([required, release]);
+  if (said === told) return;
+  told = said;
+  if (!required) return;
+  console.log(`Update required: ${site.host} starts no games on this build.`);
+  if (!packagedRoot) return console.log("  Pull the repository and rebuild the engine.");
+  if (!release) return console.log("  No download is published for the build it needs yet.");
+  if (!newer) return console.log(`  It offers ${release.build.slice(0, 12)}, which is not newer than this build; keeping this one.`);
+  console.log(`  Stop this server, then run: ${join(packagedRoot, "multiverse-server")} update`);
+}
 const relay = new URL(RELAY_PATH, site); relay.protocol = site.protocol === "https:" ? "wss:" : "ws:";
 const outcome = await runBridge({
-  relay, key, adapter, human_origin: humanOrigin, server_version: SERVER_VERSION, platform, log: line => console.log(line),
-  revoked: async () => (await pairingState()) === null,
+  relay, key, adapter, human_origin: humanOrigin, server_version: serverVersion, platform, log: line => console.log(line), payload_sha256: packaged?.payload_sha256 ?? null,
+  revoked: async () => (await pairingState()) === null, update,
 }, stop.signal);
 if (outcome === "revoked") {
   rmSync(keyPath, { force: true });

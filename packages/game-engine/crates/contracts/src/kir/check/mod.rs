@@ -2356,7 +2356,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::InstallRule { rule, .. } => match rule {
                 InstallableRule::Player(PlayerRestriction { player, action }) => {
                     if !action.admitted() {
-                        return unaudited("player_restriction:cast:spell_filter");
+                        return unaudited(match action {
+                            PlayerAction::Activate { .. } => "player_restriction:activate:sources",
+                            _ => "player_restriction:cast:spell_filter",
+                        });
                     }
                     self.player(player)
                 }
