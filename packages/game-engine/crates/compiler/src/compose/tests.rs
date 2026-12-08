@@ -964,7 +964,7 @@ fn changed_sources_reject_instead_of_dropping_or_guessing() {
         }),
     ) {
         CompileResult::Lowered { definition, .. } => {
-            assert!(definition.x_mana_cost);
+            assert!(definition.announces_x());
             assert_eq!(definition.characteristics.mana_cost.colored, vec![]);
             assert_eq!(
                 definition.characteristics.hybrid_mana,

@@ -771,7 +771,7 @@ pub(super) fn crew(
     });
     Ok(ActivatedAbility {
         keyword: None,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -812,7 +812,7 @@ pub(super) fn equip(
     });
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Equip),
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -848,7 +848,7 @@ pub(super) fn outlast(
     ));
     Ok(ActivatedAbility {
         keyword: None,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -1070,7 +1070,7 @@ pub(super) fn cycling(
     ));
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -1149,7 +1149,7 @@ pub(super) fn typecycling(
     ];
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],

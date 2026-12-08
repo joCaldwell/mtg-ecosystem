@@ -214,6 +214,10 @@ pub struct Characteristics {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
     pub mana_cost: ManaCost,
+    /// CR 107.3, 202.3e: the number of `{X}` symbols in the mana cost. Each
+    /// is the announced X on the stack and 0 everywhere else. Omitted when 0.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub mana_cost_x: u8,
     pub colors: Vec<Color>,
     pub color_identity: Vec<Color>,
     pub power: Option<Quantity>,
@@ -229,7 +233,28 @@ pub struct Characteristics {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+/// CR 107.3, 202.3e: the part of a cost or mana value its `{X}` symbols
+/// give: `count` × the announced X, or 0 when X was not announced. The one
+/// place a repeated X is multiplied.
+pub fn x_part(count: u8, x: Option<&Quantity>) -> Quantity {
+    let Some(x) = x else {
+        return Quantity::zero();
+    };
+    let mut part = Quantity::from(i64::from(count));
+    part.multiply(x);
+    part
+}
 impl Characteristics {
+    /// CR 202.3e: the mana value of this spell on the stack, where each X
+    /// in its mana cost is the announced `x`.
+    pub fn stack_mana_value(&self, x: Option<&Quantity>) -> Quantity {
+        let mut value = self.printed_mana_value();
+        value.add(&x_part(self.mana_cost_x, x));
+        value
+    }
     pub fn printed_mana_value(&self) -> Quantity {
         if let Some(value) = &self.front_face_mana_value {
             return value.clone();
@@ -887,6 +912,7 @@ impl CreatureToken {
             power: Some(self.power.clone()),
             toughness: Some(self.toughness.clone()),
             loyalty: None,
+            mana_cost_x: 0,
             front_face_mana_value: None,
         }
     }
@@ -1760,10 +1786,11 @@ impl ActivationWindow {
 #[serde(deny_unknown_fields)]
 pub struct ActivatedAbility {
     pub functioning_zone: FunctioningZone,
-    /// CR 107.3a, 602.2b: the mana cost begins with one `{X}`, announced as
-    /// the ability is activated and added to its generic mana.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub x_mana_cost: bool,
+    /// CR 107.3a, 107.3i, 602.2b: the number of `{X}` symbols the mana cost
+    /// begins with. X is announced as the ability is activated, and each
+    /// symbol adds it to the generic mana.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub x_mana: u8,
     /// CR 107.4e-f, 602.2b: two-color hybrid and single-color Phyrexian
     /// symbols of the mana cost, in printed order, each announced as one of
     /// its alternatives before targets.
@@ -1838,9 +1865,7 @@ impl ActivatedAbility {
         for payment in hybrid {
             payment.add_to(&mut total);
         }
-        if let Some(x) = x {
-            total.generic.add(x);
-        }
+        total.generic.add(&x_part(self.x_mana, x));
         total
     }
     /// Executable versions of this ability's program: its selections when
@@ -2299,8 +2324,6 @@ pub struct Definition {
     /// Offline compiler-owned labels; absent on historical IR and synthetic definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_labels: Option<SourceLabels>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub x_mana_cost: bool,
     /// CR 702.34a: "Flashback [cost]": this instant or sorcery may be cast
     /// from its owner's graveyard for this mana instead of its mana cost,
     /// and is exiled whenever it would leave the stack.
@@ -2360,12 +2383,18 @@ pub struct Definition {
     pub provenance: SourceProvenance,
 }
 impl Definition {
+    /// CR 107.3, 601.2b: casting this card announces X: its mana cost has
+    /// at least one `{X}`.
+    pub fn announces_x(&self) -> bool {
+        self.characteristics.mana_cost_x > 0
+    }
+
     /// CR 107.3m: an ability that triggers when this permanent enters reads
     /// the X of the spell that became it as it resolved. Any other entry,
     /// and every other triggered ability, has no announced X.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
-        self.x_mana_cost
+        self.announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
             && *ability.condition.pattern() == kir::EventPattern::self_enters()
     }
@@ -2418,6 +2447,7 @@ impl Definition {
         both.mana_cost.generic.add(&right.mana_cost.generic);
         both.mana_cost.colored.extend(&right.mana_cost.colored);
         both.hybrid_mana.extend_from_slice(&right.hybrid_mana);
+        both.mana_cost_x += right.mana_cost_x;
         both.colors.extend(&right.colors);
         both.colors.sort();
         both.colors.dedup();

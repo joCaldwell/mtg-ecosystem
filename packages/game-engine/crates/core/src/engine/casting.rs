@@ -925,7 +925,7 @@ fn quote_optional_cast_cost(
         .as_ref()
         .ok_or("missing spell cost program")?;
     if !definition.characteristics.hybrid_mana.is_empty()
-        || x.is_some() != definition.x_mana_cost
+        || x.is_some() != definition.announces_x()
         || x.is_some_and(Quantity::is_negative)
     {
         return Err("optional cost quote requires a complete nonhybrid announcement".into());
@@ -1384,7 +1384,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     if !definition.characteristics.hybrid_mana.is_empty() && stack.hybrid_colors.is_empty() {
         return Ok(Frame::HybridCost { cast });
     }
-    if definition.x_mana_cost && stack.x.is_none() {
+    if definition.announces_x() && stack.x.is_none() {
         if !stack.without_mana_cost {
             return Ok(Frame::AnnounceX { cast });
         }

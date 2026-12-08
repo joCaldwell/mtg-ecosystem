@@ -718,7 +718,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     let additional_pending = !txn.optional_cost_declarations(entry)?.is_empty()
         && entry.selected_additional_costs.is_none();
     let hybrid_pending = needs_choice && entry.hybrid_colors.is_empty();
-    let x_pending = definition.x_mana_cost && entry.x.is_none();
+    let x_pending = definition.announces_x() && entry.x.is_none();
     if (!entry.hybrid_colors.is_empty() && additional_pending)
         || (entry.x.is_some() && (additional_pending || hybrid_pending))
         || (entry.cost_lock.is_some() && (additional_pending || hybrid_pending || x_pending))

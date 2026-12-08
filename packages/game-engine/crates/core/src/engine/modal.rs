@@ -283,7 +283,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     let definition = txn.stack_definition(entry)?;
     // These announcements can still change the mana due. Their own payment
     // window checks the locked cost once those choices are available.
-    if definition.x_mana_cost
+    if definition.announces_x()
         || definition.convoke
         || definition.improvise
         || definition.delve

@@ -105,7 +105,7 @@ fn printed_alternative_departures_reject_by_name() {
     assert!(definition_tiers(&skewer).is_ok());
     skewer.alternative_cost.as_mut().unwrap().condition = None;
     let mut x = guardianship.clone();
-    x.x_mana_cost = true;
+    x.characteristics.mana_cost_x = 1;
     let mut hybrid = guardianship.clone();
     hybrid.characteristics.hybrid_mana = vec![mtg_contracts::ColorHybridSymbol {
         colors: [

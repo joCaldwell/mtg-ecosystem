@@ -1674,7 +1674,7 @@ impl Strategy<'_> {
         };
         let x = if let Some(p) = &d.spell
             && !alternative_graveyard_mana
-            && d.x_mana_cost
+            && d.announces_x()
         {
             match self.choose_x(v, d, p, quote) {
                 Some(x) => Some(x),
@@ -1837,7 +1837,7 @@ impl Strategy<'_> {
             }
             let definition = root.face(*face)?;
             let attempt = PaymentAction::Cast(definition.oracle_id.clone(), object.zone, *face);
-            if definition.x_mana_cost
+            if definition.announces_x()
                 || !definition.characteristics.hybrid_mana.is_empty()
                 || !self.definition_ready(view, definition)
                 || self.memory.payment.failed[usize::from(view.viewer.0)].contains(&attempt)
@@ -2164,7 +2164,7 @@ impl Strategy<'_> {
                 matches!(failed, PaymentAction::Activate(handle, index) if handle == &o.handle && *index == ability)
             })
             // An X ability's readiness is judged at the X it announces.
-            || (!a.x_mana_cost && !self.program_ready(v, d, &a.program))
+            || (a.x_mana == 0 && !self.program_ready(v, d, &a.program))
         {
             return None;
         }
@@ -2266,7 +2266,7 @@ impl Strategy<'_> {
                 )
             })
         };
-        let (hybrid, x, plan) = if a.x_mana_cost {
+        let (hybrid, x, plan) = if a.x_mana > 0 {
             // Each X this view funds (an X of 0 does nothing) is paired with
             // its first fundable hybrid announcement; the best-scoring ready
             // X wins: a wipe's smallest best X, else the largest.
