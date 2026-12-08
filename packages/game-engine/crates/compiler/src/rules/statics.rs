@@ -1968,8 +1968,10 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
 }
 
 fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Failure> {
-    let ast::CostModificationScope::Cast(scope_data) = &*x.scope else {
-        return Err(gap("cost-modification:activation"));
+    let scope_data = match &*x.scope {
+        ast::CostModificationScope::Cast(scope_data) => scope_data,
+        ast::CostModificationScope::Activate(scope_data) => return activation_cost(x, scope_data),
+        _ => return Err(gap("cost-modification:activation")),
     };
     if scope_data.from.is_some()
         || scope_data.not_from.is_some()
@@ -2009,6 +2011,61 @@ fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Fa
             multiplier,
         },
         x.condition.as_deref().map(condition).transpose()?,
+    ))
+}
+
+/// CR 601.2f, 602.2b, 605.1a: "Activated abilities of [permanents] cost
+/// {N} less to activate", optionally "This effect can't reduce the mana in
+/// that cost to less than one mana." Any player's activation, mana
+/// abilities included; any other part of the scope rejects.
+fn activation_cost(
+    x: &ast::StaticEffectCostModification,
+    scope_data: &ast::CostModificationScopeActivate,
+) -> Result<StaticAbility, Failure> {
+    let ast::CostModificationScopeActivate {
+        source: Some(source),
+        activator: None,
+        abilities: None,
+        keyword: None,
+        loyalty: None,
+        occurrence: None,
+    } = scope_data
+    else {
+        return Err(gap("cost-modification:activation"));
+    };
+    if x.maximum_reduction.is_some()
+        || x.colored_only.is_some()
+        || x.only_color.is_some()
+        || x.bindings.is_some()
+        || x.multiplier.is_some()
+        || x.condition.is_some()
+    {
+        return Err(gap("cost-modification:qualifier"));
+    }
+    let floor = match x.minimum_total_mana.as_deref() {
+        None => false,
+        Some(ast::Amount::Fixed(n)) if n.value == 1 => true,
+        Some(_) => return Err(gap("cost-modification:qualifier")),
+    };
+    let SpellCostChange::Reduce { mana, .. } = cost_change(&x.change)? else {
+        return Err(gap("cost-modification:activation:increase"));
+    };
+    if !mana.colored.is_empty() {
+        return Err(gap("cost-modification:symbols"));
+    }
+    let affects = scope(source, false)?;
+    if affects == Scope::Source {
+        return Err(gap("cost-modification:activation"));
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::ActivationCost {
+            affects,
+            abilities: ActivationBan::All,
+            activator: PlayerExpr::EachPlayer,
+            change: SpellCostChange::Reduce { mana, floor },
+        },
+        None,
     ))
 }
 
@@ -2084,7 +2141,9 @@ fn bound_cost_change(
                 ast::CostModificationChangeDirection::Increase => {
                     SpellCostChange::Increase { mana }
                 }
-                ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce { mana },
+                ast::CostModificationChangeDirection::Reduce => {
+                    SpellCostChange::Reduce { mana, floor: false }
+                }
             };
             Ok((change, Some(cost_amount(&binding.value)?)))
         }
@@ -2138,7 +2197,9 @@ fn cost_change(change: &ast::CostModificationChange) -> Result<SpellCostChange, 
     let mana = mana_cost(&text).map_err(|_| gap("cost-modification:symbols"))?;
     Ok(match change.direction {
         ast::CostModificationChangeDirection::Increase => SpellCostChange::Increase { mana },
-        ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce { mana },
+        ast::CostModificationChangeDirection::Reduce => {
+            SpellCostChange::Reduce { mana, floor: false }
+        }
     })
 }
 

@@ -177,20 +177,22 @@ fn search_chosen_funding(
     // CR 605.3a: a chain of priced activations needs a first activation
     // funded without any of the priced outputs. If any price could be
     // funded from the optimistic pool, leave the actual chain to payment.
-    let could_start = priced.iter().any(|ability: &ManaAbility| {
-        mtg_contracts::mana_spend::payment(&ability.costs.fixed_mana(), &upper_pool).is_some()
-            && ability.hybrid_mana.iter().all(|symbol| {
-                symbol
-                    .colors
-                    .iter()
-                    .filter_map(|payment| payment.color())
-                    .any(|color| {
-                        upper_pool
-                            .get(&color)
-                            .is_some_and(|amount| *amount > Quantity::zero())
-                    })
-            })
-    });
+    let could_start = priced
+        .iter()
+        .any(|(price, ability): &(ManaCost, ManaAbility)| {
+            mtg_contracts::mana_spend::payment(price, &upper_pool).is_some()
+                && ability.hybrid_mana.iter().all(|symbol| {
+                    symbol
+                        .colors
+                        .iter()
+                        .filter_map(|payment| payment.color())
+                        .any(|color| {
+                            upper_pool
+                                .get(&color)
+                                .is_some_and(|amount| *amount > Quantity::zero())
+                        })
+                })
+        });
     Ok(if could_start {
         FundingVerdict::Unproven
     } else {
@@ -279,7 +281,7 @@ fn chosen_funding_options(
     player: PlayerId,
     source: ObjectId,
     reserved_tap: Option<ObjectId>,
-    priced: &mut Vec<ManaAbility>,
+    priced: &mut Vec<(ManaCost, ManaAbility)>,
 ) -> Result<Option<Vec<FundingOption>>, String> {
     let one = Quantity::from(1);
     let reserved = reserved_tap == Some(source);
@@ -336,7 +338,10 @@ fn chosen_funding_options(
             continue;
         }
         if ability.costs.mana().is_some() || !ability.hybrid_mana.is_empty() {
-            priced.push(ability);
+            let price = txn
+                .mana_ability_quote(player, source, &ability)?
+                .unwrap_or_else(|| ability.costs.fixed_mana());
+            priced.push((price, ability));
             continue;
         }
 

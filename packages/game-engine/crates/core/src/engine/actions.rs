@@ -594,7 +594,7 @@ fn validate_activation(
         let mana = if ability.x_mana_cost || !ability.hybrid_mana.is_empty() {
             None
         } else {
-            let lock = txn.activation_cost_lock(object, &ability.cost_changes)?;
+            let lock = txn.activation_cost_lock(object, player, false, &ability.cost_changes)?;
             Some(costs::locked_activation_total(
                 ability.cost.fixed_mana(),
                 lock.as_ref(),
