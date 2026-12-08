@@ -1663,10 +1663,10 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
 /// static's controller alone (CR 802.3a); other shapes refuse by name.
 fn declaration_limit(x: &ast::StaticEffectPlayerCombatRule) -> Result<StaticRule, Failure> {
     use ast::PlayerCombatRule as R;
-    if !matches!(*x.who, ast::PlayerRef::EachPlayer(_)) {
-        return Err(gap("player-combat-rule:who"));
-    }
     let maximum = |amount: &ast::Amount| {
+        if !matches!(*x.who, ast::PlayerRef::EachPlayer(_)) {
+            return Err(gap("player-combat-rule:who"));
+        }
         let ast::Amount::Fixed(n) = amount else {
             return Err(gap("player-combat-rule:maximum"));
         };
