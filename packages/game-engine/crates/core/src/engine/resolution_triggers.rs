@@ -859,6 +859,7 @@ fn execute_delayed_trigger(
             };
             let origin = TokenOrigin {
                 stack_id: frame.stack_id,
+                key: entry.program_key()?,
                 instruction: producer,
                 path: Vec::new(),
             };
@@ -1655,6 +1656,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                                 txn,
                                 &TokenOrigin {
                                     stack_id: creator,
+                                    key: row.creator_key(),
                                     instruction,
                                     path: Vec::new(),
                                 },
