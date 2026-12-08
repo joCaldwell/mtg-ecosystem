@@ -2954,6 +2954,7 @@ mod tests {
             to: kir::Destination::Battlefield {
                 controller: PlayerExpr::you(Context::Spell),
                 tapped: false,
+                counters: vec![],
             },
         };
         assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());

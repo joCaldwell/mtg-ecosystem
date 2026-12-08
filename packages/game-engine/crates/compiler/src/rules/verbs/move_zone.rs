@@ -65,6 +65,7 @@ pub(super) fn lower(
                 to: Destination::Battlefield {
                     controller: PlayerExpr::you(cx.context),
                     tapped: false,
+                    counters: vec![],
                 },
             }));
         }
@@ -78,6 +79,7 @@ pub(super) fn lower(
                 to: Destination::Battlefield {
                     controller: PlayerExpr::you(cx.context),
                     tapped: *tapped == Some(true),
+                    counters: vec![],
                 },
             }));
         }
@@ -102,6 +104,7 @@ pub(super) fn lower(
                         to: Destination::Battlefield {
                             controller: PlayerExpr::OwnerOf { object },
                             tapped: *tapped == Some(true),
+                            counters: vec![],
                         },
                     })),
                 },
@@ -123,6 +126,7 @@ pub(super) fn lower(
                 to: Destination::Battlefield {
                     controller,
                     tapped: *tapped == Some(true),
+                    counters: vec![],
                 },
             }));
         }
@@ -132,6 +136,7 @@ pub(super) fn lower(
         let entry = Destination::Battlefield {
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
+            counters: vec![],
         };
         if let Some(set) = graveyard_set(cx, what)? {
             if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
@@ -171,6 +176,7 @@ pub(super) fn lower(
             Destination::Battlefield {
                 controller: PlayerExpr::you(cx.context),
                 tapped: *tapped == Some(true),
+                counters: vec![],
             },
             cx.source_block,
         ));
