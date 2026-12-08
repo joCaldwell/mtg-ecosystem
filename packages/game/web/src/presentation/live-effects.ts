@@ -108,9 +108,14 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
 function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
   switch (change.change) {
     case 'power_toughness': {
-      const p = Number(change.power), t = Number(change.toughness);
-      if (!Number.isFinite(p) || !Number.isFinite(t)) return 'other';
-      return p >= 0 && t >= 0 && p + t > 0 ? 'up' : p <= 0 && t <= 0 && p + t < 0 ? 'down' : 'other';
+      // One delta per target (CR 613.4c); a plain direction when they all agree.
+      const ways = new Set(change.deltas.map((delta) => {
+        const p = Number(delta.power), t = Number(delta.toughness);
+        if (!Number.isFinite(p) || !Number.isFinite(t)) return 'other';
+        return p >= 0 && t >= 0 && p + t > 0 ? 'up' : p <= 0 && t <= 0 && p + t < 0 ? 'down' : 'other';
+      }));
+      const [only] = ways;
+      return ways.size === 1 && only ? only : 'other';
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'remove_all_abilities': return 'down';
@@ -154,7 +159,7 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'continuous': {
       const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
       // Verbs agree with how many objects the effect still applies to.
-      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1));
+      const parts = effect.changes.map((change) => changeText(change, names, effect.changes, cards.length > 1, effect.targets));
       const text = parts.length > 0 && parts.every((part): part is string => part !== null)
         ? capital(parts.join(', ')) : fallback('Effect', source);
       return { text, cards, affects: cards.length === 1 ? names.object(cards[0]!) : cards.length ? `${cards.length} permanents` : null };
@@ -372,10 +377,18 @@ export function requirement(rule: Requirement, plural: boolean): string {
 }
 
 /** CR 613.1: one layer change, or null when it cannot be said exactly. */
-export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false): string | null {
+export function changeText(change: Change, names: EffectNames, all: readonly Change[] = [change], plural = false, targets: readonly Target[] = []): string | null {
   const verb = (one: string, many: string) => plural ? many : one;
   switch (change.change) {
-    case 'power_toughness': return `${signed(change.power)}/${signed(change.toughness)}`;
+    case 'power_toughness': {
+      // One delta per target, in order (CR 613.4c): the shared delta, or each
+      // shown permanent with its own ("double its power", CR 701.10b).
+      const pairs = change.deltas.map((delta) => `${signed(delta.power)}/${signed(delta.toughness)}`);
+      const [first] = pairs;
+      if (first !== undefined && pairs.every((pair) => pair === first)) return first;
+      const shown = targets.flatMap((target, i) => target.current && pairs[i] ? [`${names.object(target.current)} ${pairs[i]}`] : []);
+      return shown.length ? shown.join(', ') : null;
+    }
     case 'set_power_toughness': {
       const p = change.power, t = change.toughness;
       return p != null && t != null ? `base power and toughness ${p}/${t}` : p != null ? `base power ${p}` : t != null ? `base toughness ${t}` : null;

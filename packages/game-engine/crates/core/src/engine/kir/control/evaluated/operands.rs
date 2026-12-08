@@ -1051,7 +1051,8 @@ fn nested_continuous_kind(
                     colors: colors.clone(),
                 }
             }
-            change => RulesTxn::fixed_resolved_change(change)?.ok_or("nested continuous amount")?,
+            change => RulesTxn::fixed_resolved_change(change, targets.len())?
+                .ok_or("nested continuous amount")?,
         });
     }
     Ok(Some(ResolvedEffectKind::Continuous {

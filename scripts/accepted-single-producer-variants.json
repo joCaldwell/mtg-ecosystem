@@ -2,5 +2,7 @@
  {"variant": "Node::Repeat", "item": "CAP-10"},
  {"variant": "QuantityModification::Subtract", "item": "CAP-28"},
  {"variant": "StaticRule::ActivationCost", "item": "CAP-66"},
- {"variant": "EventPattern::Copy", "item": "CAP-71"}
+ {"variant": "EventPattern::Copy", "item": "CAP-71"},
+ {"variant": "Ref::Recipient", "item": "CAP-74"},
+ {"variant": "Amount::SignedStatOf", "item": "CAP-74"}
 ]

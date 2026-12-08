@@ -882,6 +882,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
+            // Read only through `Amount::is_recipient_signed_stat`.
+            Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
             Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
@@ -1419,6 +1421,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Fixed { .. } => Ok(()),
             // CR 601.2f: read only as a spell cost change's multiplier.
             Amount::SpellTargets { .. } => scope("a spell's target count is read only by its cost"),
+            // CR 107.1b: admitted only by `resolving_change`.
+            Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
             Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
             // CR 701.38b: the tally of one of the vote's two words.
             Amount::Votes { var, word } => {
@@ -2441,8 +2445,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
-                self.amount(power)?;
-                self.amount(toughness)
+                for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
+                    if !delta.is_recipient_signed_stat(axis) {
+                        self.amount(delta)?;
+                    }
+                }
+                Ok(())
             }
             Change::SetPowerToughness { power, toughness } => {
                 if power.is_none() && toughness.is_none() {

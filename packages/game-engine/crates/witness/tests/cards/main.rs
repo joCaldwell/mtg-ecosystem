@@ -26,6 +26,7 @@ mod damage_sources;
 mod damage_triggers;
 mod detain;
 mod dice_and_random_picks;
+mod doubled_pt;
 mod entry_costs;
 mod entry_x;
 mod evaluated_moves;

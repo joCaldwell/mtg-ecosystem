@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::{ChoiceDomain, ColorsValue, ValueDomain};
+use mtg_contracts::kir::{ChoiceDomain, ColorsValue, Stat, ValueDomain};
 
 impl RulesTxn {
     #[inline]
@@ -770,6 +770,17 @@ fn valid_resolved_changes(
             }
         }
     };
+    let ResolvedEffectKind::Continuous { targets, .. } = &effect.kind else {
+        return false;
+    };
+    // CR 611.2c, 613.4c: one delta per captured member. A delta read from
+    // each member's own stat keeps its sign (CR 107.1b, 701.10b); any other
+    // delta is read once, so every member holds the same value.
+    let pump = |amount: &Amount, axis, values: Vec<&Quantity>| {
+        amount.is_recipient_signed_stat(axis)
+            || (values.windows(2).all(|pair| pair[0] == pair[1])
+                && values.first().is_some_and(|value| delta(amount, value)))
+    };
     let base = |amount: &Option<Amount>, value: &Option<Quantity>| match (amount, value) {
         (None, None) => true,
         (Some(amount), Some(value)) => match derived(amount, announced_x) {
@@ -787,11 +798,20 @@ fn valid_resolved_changes(
             .all(|(change, saved)| match (change, saved) {
                 (
                     Change::PowerToughness { power, toughness },
-                    ResolvedChange::PowerToughness {
-                        power: p,
-                        toughness: t,
-                    },
-                ) => delta(power, p) && delta(toughness, t),
+                    ResolvedChange::PowerToughness { deltas },
+                ) => {
+                    deltas.len() == targets.len()
+                        && pump(
+                            power,
+                            Stat::Power,
+                            deltas.iter().map(|d| &d.power).collect(),
+                        )
+                        && pump(
+                            toughness,
+                            Stat::Toughness,
+                            deltas.iter().map(|d| &d.toughness).collect(),
+                        )
+                }
                 (
                     Change::SetPowerToughness { power, toughness },
                     ResolvedChange::SetPowerToughness {
@@ -823,9 +843,8 @@ fn valid_resolved_changes(
                 ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
-                (change, saved) => {
-                    RulesTxn::fixed_resolved_change(change).is_ok_and(|c| c.as_ref() == Some(saved))
-                }
+                (change, saved) => RulesTxn::fixed_resolved_change(change, targets.len())
+                    .is_ok_and(|c| c.as_ref() == Some(saved)),
             })
 }
 
