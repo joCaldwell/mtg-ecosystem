@@ -11,7 +11,7 @@
 
 .trigger[aria-expanded="true"] {
   background: var(--button-bg-hover);
-  box-shadow: var(--edge-hover), var(--edge-highlight);
+  box-shadow: var(--edge-hover);
 }
 
 @media (forced-colors: none) {

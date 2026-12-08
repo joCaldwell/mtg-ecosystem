@@ -64,7 +64,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--raised);
-  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
+  box-shadow: var(--edge), var(--elevation-1);
 }
 
 .drop[popover]:not(:popover-open) { display: none; }
