@@ -696,7 +696,8 @@ fn the_color_or_colors_of_your_choice() {
                     .is_some_and(|names| names.iter().any(|n| n == name))
             });
             assert_eq!(
-                seen.and_then(|o| o.characteristics.as_ref()).map(|c| c.colors.as_slice()),
+                seen.and_then(|o| o.characteristics.as_ref())
+                    .map(|c| c.colors.as_slice()),
                 Some(row.chosen),
                 "seat {seat:?}"
             );

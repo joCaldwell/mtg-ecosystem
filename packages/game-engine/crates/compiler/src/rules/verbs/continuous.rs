@@ -425,7 +425,9 @@ pub(super) fn modify(
                     // one color and "the color or colors of your choice"
                     // one to five, as the effect is applied; one choice
                     // serves every recipient.
-                    Colors::FreshChoice(choice) if matches!(*choice.who, ast::PlayerRef::You(_)) => {
+                    Colors::FreshChoice(choice)
+                        if matches!(*choice.who, ast::PlayerRef::You(_)) =>
+                    {
                         let bound = vars.bind();
                         let var = bound.id();
                         let maximum = match choice.quantity {
