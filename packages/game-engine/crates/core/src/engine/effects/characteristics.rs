@@ -172,15 +172,26 @@ fn color_layer_with_sources<'txn>(
 ) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
     let mut facts = txn.structural_characteristics(object)?;
     let statics = txn.static_changes_by_source(object, Layer::Color, sources)?;
-    let colors = statics
-        .into_iter()
-        .filter_map(|(time, source, change, _)| match change {
-            // A static's colors are printed (`kir::check`).
-            Change::SetColors { colors } => colors
-                .listed()
-                .map(|colors| ((time, Some(txn.source_rank(source))), colors)),
-            _ => None,
-        });
+    let mut colors = vec![];
+    for (time, source, change, _) in statics {
+        let Change::SetColors { colors: value } = change else {
+            continue;
+        };
+        let set = match value {
+            mtg_contracts::kir::ColorsValue::Listed { colors } => colors.as_slice(),
+            // CR 607.2d: the source's entry color; none chosen sets nothing.
+            mtg_contracts::kir::ColorsValue::SourceChosen {} => {
+                match &txn.current(source)?.entry_selection {
+                    Some(EntrySelection::Color { color }) => std::slice::from_ref(color),
+                    _ => continue,
+                }
+            }
+            mtg_contracts::kir::ColorsValue::Chosen { .. } => {
+                return Err("chosen colors in a static".into());
+            }
+        };
+        colors.push(((time, Some(txn.source_rank(source))), set));
+    }
     let resolved = txn
         .resolved_changes(object)
         .filter_map(|(time, change)| match change {
@@ -189,7 +200,7 @@ fn color_layer_with_sources<'txn>(
         });
     // CR 613.8a: static color scopes cannot read colors, and a
     // resolved setter always affects its captured objects.
-    if let Some(colors) = latest_setter(colors.chain(resolved))? {
+    if let Some(colors) = latest_setter(colors.into_iter().chain(resolved))? {
         facts.to_mut().colors = colors.to_vec();
     }
     Ok(facts)
@@ -648,6 +659,7 @@ fn create_resolved_effect(
         }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::PlayerRestriction { .. }
+        | ResolvedEffectKind::SpellAbility { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. } => vec![],
     };
     let effect = ResolvedEffect {

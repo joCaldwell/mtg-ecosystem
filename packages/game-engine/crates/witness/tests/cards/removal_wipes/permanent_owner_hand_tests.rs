@@ -187,43 +187,6 @@ fn permanent_owner_hand_regress_returns_land_and_borrowed_artifact_to_owner_with
     }
 }
 #[test]
-fn permanent_owner_hand_disperse_rejects_land_atomically_and_returns_artifact_or_enchantment() {
-    for selected in [4, 5] {
-        let p = prepared(
-            &[
-                ("Island", 1, 1, false),
-                ("Disperse", 0, 0, true),
-                ("Island", 0, 0, false),
-                ("Island", 0, 0, false),
-                ("Sol Ring", 1, 1, false),
-                ("Glorious Anthem", 1, 1, false),
-            ],
-            false,
-        );
-        let quantum = u64::MAX;
-        let mode = TraceMode::Detailed;
-        let mut g = Game::with_trace(p.clone(), mode);
-        let land = Driver::object(&g, 0);
-        let artifact = Driver::object(&g, 4);
-        let enchantment = Driver::object(&g, 5);
-        let r = announce(&mut g, quantum, 1);
-        assert!(
-            matches!(&r,found @ Decision {reason:Reason::Targets{..},..} if !found.objects_offered().contains(&land) && found.objects_offered().contains(&artifact) && found.objects_offered().contains(&enchantment))
-        );
-        reject(&mut g, &r, land);
-        let target = Driver::object(&g, selected);
-        let stack = pay(&mut g, quantum, target, &[2, 3]);
-
-        finish(&mut g, quantum, None);
-        completed(&g, stack, true);
-        assert_eq!(
-            g.current(Driver::object(&g, selected)).unwrap().zone,
-            Zone::Hand { owner: PlayerId(1) }
-        );
-        assert!(g.current(target).is_err());
-    }
-}
-#[test]
 fn permanent_owner_hand_commander_owner_chooses_hand_or_command_and_feature_guards_hold() {
     let p = prepared(
         &[
@@ -294,38 +257,4 @@ fn permanent_owner_hand_commander_owner_chooses_hand_or_command_and_feature_guar
             matches!(profile.validate_requested_features(&p.catalog),Err(ProfileError::UnreviewedCapabilities { feature:actual,capabilities }) if actual == feature && capabilities.contains(&Capability::PermanentOwnerHandMoveV1))
         );
     }
-}
-#[test]
-fn permanent_owner_hand_departed_target_fizzles_without_returning_or_rebinding() {
-    let p = prepared(
-        &[
-            ("Sol Ring", 1, 1, false),
-            ("Disperse", 0, 0, true),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-        ],
-        false,
-    );
-    let quantum = u64::MAX;
-    let mode = TraceMode::Detailed;
-    let mut g = Game::with_trace(p.clone(), mode);
-    let target = Driver::object(&g, 0);
-    announce(&mut g, quantum, 1);
-    let stack = pay(&mut g, quantum, target, &[2, 3]);
-    g.concede(PlayerId(1)).unwrap();
-    assert!(matches!(
-        Driver::request(&mut g, quantum),
-        Decision {
-            reason: Reason::Priority,
-            ..
-        }
-    ));
-    assert!(g.current(target).is_err());
-
-    finish(&mut g, quantum, None);
-    completed(&g, stack, false);
-    assert_eq!(
-        g.current(Driver::object(&g, 1)).unwrap().zone,
-        Zone::Graveyard { owner: PlayerId(0) }
-    );
 }

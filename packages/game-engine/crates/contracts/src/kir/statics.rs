@@ -384,14 +384,20 @@ pub fn spell_grant_filter_admitted(spells: &Pred) -> bool {
 }
 
 impl SpellAbilityGrant {
-    /// CR 601.2i, 113.10: the caster is bound, the filter is read, the zone
-    /// is one a spell is cast from, and the ability is exactly a trigger on
-    /// its holder's own cast with no condition, limit or window (each would
-    /// key a use row or gate by a printed index the grant does not have).
+    /// CR 601.2i, 113.10: a static grant's caster is bound and its grant is
+    /// [`Self::grant_admitted`].
     pub fn admitted(&self) -> bool {
+        player_is_bound(&self.caster) && self.grant_admitted()
+    }
+
+    /// CR 601.2i, 113.10: the filter is read, the zone is one a spell is
+    /// cast from, and the ability is exactly a trigger on its holder's own
+    /// cast with no condition, limit or window (each would key a use row or
+    /// gate by a printed index the grant does not have). The static and the
+    /// installed arm share it; each checks its own caster.
+    pub fn grant_admitted(&self) -> bool {
         let a = &self.ability;
-        player_is_bound(&self.caster)
-            && spell_grant_filter_admitted(&self.spells)
+        spell_grant_filter_admitted(&self.spells)
             && !matches!(self.from, Some(HistoryZone::Any | HistoryZone::Battlefield))
             && self
                 .nth
@@ -1426,20 +1432,26 @@ fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool 
             }
             _ => return true,
         };
-        definition
-            .static_abilities
-            .iter()
-            .any(|ability| match &ability.effect {
-                StaticEffect::ChooseOnEntry { choice } => {
-                    if color {
-                        choice.is_color()
-                    } else {
-                        *choice == EntryChoiceSpec::CreatureType
-                    }
-                }
-                _ => false,
-            })
+        entry_choice(definition, color)
     })
+}
+
+/// Whether `definition` chooses a color (`color`) or a creature type as it
+/// enters (CR 614.12).
+fn entry_choice(definition: &crate::Definition, color: bool) -> bool {
+    definition
+        .static_abilities
+        .iter()
+        .any(|ability| match &ability.effect {
+            StaticEffect::ChooseOnEntry { choice } => {
+                if color {
+                    choice.is_color()
+                } else {
+                    *choice == EntryChoiceSpec::CreatureType
+                }
+            }
+            _ => false,
+        })
 }
 
 // CR 613.8: only the Creature term can depend on a layer-4 change.
@@ -2129,9 +2141,15 @@ impl crate::StaticAbility {
                                             if kinds.contains(&CardKind::Land))
                                     }))
                         }
-                        Change::SetColors { colors } => colors
-                            .listed()
-                            .is_some_and(|colors| colors.iter().all(|color| *color != Color::C)),
+                        Change::SetColors { colors } => match colors {
+                            ColorsValue::Listed { colors } => {
+                                colors.iter().all(|color| *color != Color::C)
+                            }
+                            // CR 607.2d, 613.8a: the source's linked entry
+                            // color, which no layer changes.
+                            ColorsValue::SourceChosen {} => entry_choice(definition, true),
+                            ColorsValue::Chosen { .. } => false,
+                        },
                         Change::Subtypes {
                             op: SubtypeOp::Add,
                             family: SubtypeFamily::Creature,

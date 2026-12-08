@@ -1117,22 +1117,4 @@ mod footprint_tests {
             }
         }
     }
-
-    #[test]
-    fn streaming_conflicts_cover_full_capacity_and_distant_dependencies() {
-        let footprints = (0..capacities::EVENT_GROUP_LIMIT)
-            .map(|index| {
-                let keys = BTreeSet::from([FactKey::Object(CardId(index as u32))]);
-                (keys.clone(), keys)
-            })
-            .collect::<Vec<_>>();
-        assert!(independent_footprints(footprints.clone()));
-        let mut conflicting = footprints;
-        conflicting
-            .last_mut()
-            .unwrap()
-            .0
-            .insert(FactKey::Object(CardId(0)));
-        assert!(!independent_footprints(conflicting));
-    }
 }

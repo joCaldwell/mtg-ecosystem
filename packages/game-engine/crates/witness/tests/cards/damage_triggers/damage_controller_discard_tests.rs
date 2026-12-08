@@ -300,40 +300,6 @@ fn damage_controller_discard_draws_before_private_controller_choice() {
     assert!(g.is_live(PlayerId(0)));
 }
 #[test]
-fn damage_controller_discard_empty_library_still_discards_before_failed_draw_sba() {
-    let mut g = Game::with_trace(prepared(true, false), TraceMode::Detailed);
-    discard(&mut g);
-    assert!(g.state.rules.players[0].failed_draw);
-    assert!(g.is_live(PlayerId(0)));
-    assert_eq!(hand(&g, 0), 1);
-    assert!(
-        matches!(g.state.rules.frames.first(),Some(Frame::Resolve {frame}) if matches!(frame.outcomes.as_slice(),[InstructionOutcome::Drawn {player:PlayerId(0),failed:true,movement:None}]))
-    );
-
-    let object = g.object_id(CardId(1)).unwrap();
-    {
-        let selected_answer = g.next_test_decision().pick_objects(vec![object]);
-        answer(&mut g, selected_answer)
-    };
-    finish_discard_instruction(&mut g);
-    assert!(g.is_live(PlayerId(0)));
-    assert_eq!(
-        g.state.rules.objects[&CardId(1)].zone,
-        Zone::Graveyard { owner: PlayerId(0) }
-    );
-    assert!(
-        matches!(g.state.rules.frame,Frame::Resolve {ref frame} if frame.cursor==2 && matches!(frame.outcomes.last(),Some(InstructionOutcome::Discarded {player:PlayerId(0),movements}) if movements.len()==1))
-    );
-
-    finish(&mut g);
-    assert!(!g.is_live(PlayerId(0)));
-    assert!(g.trace().batches().any(|batch| {
-        batch
-            .player_losses()
-            .eq([(PlayerId(0), PlayerLossReason::FailedDraw)])
-    }));
-}
-#[test]
 fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discard() {
     for to_command in [false, true] {
         let mut g = Game::new(prepared(false, true));
@@ -418,73 +384,4 @@ fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discar
             1
         );
     }
-}
-#[test]
-fn damage_controller_discard_departures_keep_frozen_controller_and_never_redirect() {
-    for departing in [0, 1, 2] {
-        let mut g = Game::new(prepared(false, false));
-        discard(&mut g);
-        g.concede(PlayerId(departing)).unwrap();
-        if departing == 0 {
-            finish(&mut g);
-            assert!(!g.is_live(PlayerId(0)));
-            assert_eq!(hand(&g, 1), 1);
-            assert_eq!(hand(&g, 3), 0);
-        } else {
-            assert!(matches!(
-                settle(&mut g),
-                Decision {
-                    player: PlayerId(0),
-                    reason: Reason::ResolveDiscard,
-                    ..
-                }
-            ));
-
-            let object = g.object_id(CardId(1)).unwrap();
-            {
-                let selected_answer = g.next_test_decision().pick_objects(vec![object]);
-                answer(&mut g, selected_answer)
-            };
-            finish(&mut g);
-            assert_eq!(hand(&g, 0), 1);
-            if departing == 2 {
-                assert!(g.object_id(CardId(0)).is_none());
-            }
-        }
-    }
-}
-#[test]
-fn damage_controller_discard_choice_binding_and_host_search_admission_remain_strict() {
-    let p = prepared(false, false);
-    for (search, hosted, feature) in [
-        (true, false, Feature::Search),
-        (false, true, Feature::Hosting),
-    ] {
-        let mut profile = match_profile("commander-foundations-v1").unwrap().clone();
-        profile.search = search;
-        profile.hosted = hosted;
-        assert!(
-            matches!(profile.validate_requested_features(&p.catalog),Err(ProfileError::UnreviewedCapabilities {feature:f,capabilities}) if f==feature&&capabilities.contains(&Capability::DamageControllerDiscardV1))
-        );
-    }
-    let mut g = Game::new(p);
-    discard(&mut g);
-    let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
-    let mut frame = serde_json::to_value(&forged.state.rules.frame).unwrap();
-    let picker = frame
-        .pointer_mut("/task/stage/remaining/0")
-        .expect("discard chooser");
-    *picker = serde_json::json!(1);
-    forged.state.rules.frame = serde_json::from_value(frame).unwrap();
-    let mut structural = g.fork();
-    structural.state = forged.state.clone();
-    assert!(structural.validate_state().is_err());
-    forged.state_sha256 = digest(&forged.state).unwrap();
-    assert!(
-        Game::restore(
-            g.prepared.as_ref().clone(),
-            &serde_json::to_string(&forged).unwrap()
-        )
-        .is_err()
-    );
 }

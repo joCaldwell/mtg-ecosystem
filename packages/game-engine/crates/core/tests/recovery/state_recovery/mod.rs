@@ -49,5 +49,3 @@ mod visibility {
     use super::*;
     mod index_tests;
 }
-
-pub(super) use kernel_control_tests::suspended_control;

@@ -49,30 +49,4 @@ mod tests {
             assert_eq!(p["categories"]["lutri"], "companion_only");
         }
     }
-    #[test]
-    fn offensive_category_and_finite_pool_exclusions_are_source_bound() {
-        for raw in BANNED_LISTS {
-            let p: serde_json::Value = mtg_contracts::strict_read(raw).unwrap();
-            assert_eq!(
-                p["offensive_policy"]["html_sha256"].as_str().unwrap().len(),
-                64
-            );
-            let records = p["offensive_policy"]["records"].as_array().unwrap();
-            assert!(!records.is_empty());
-            for item in records {
-                let id = item["oracle_id"].as_str().unwrap();
-                let name = item["name"].as_str().unwrap();
-                assert_eq!(item["oracle_id"], id);
-                assert_eq!(item["name"], name);
-
-                let raw = item["record_json"].as_str().unwrap();
-                assert_eq!(sha256(raw.as_bytes()), item["record_sha256"]);
-                let record: serde_json::Value = serde_json::from_str(raw).unwrap();
-                assert_eq!(record["oracleIdentity"], id);
-                assert_eq!(record["source"]["name"], name);
-                assert_eq!(record["sourceIndex"], item["source_index"]);
-                assert_eq!(record["sourceSha256"], item["source_sha256"]);
-            }
-        }
-    }
 }

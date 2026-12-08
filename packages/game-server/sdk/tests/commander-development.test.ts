@@ -7,7 +7,7 @@ import { command, stream } from '../src/validation.ts';
 
 const catalog=JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json',import.meta.url),'utf8'));
 const definition=name=>{const d=catalog.definitions.find(row=>row.name===name);assert(d);return d;};
-const commander=definition('Isamaru, Hound of Konda'), plains=definition('Plains');
+const commander=definition('Isamaru, Hound of Konda');
 const deck = JSON.parse(fs.readFileSync(new URL('../../../game-engine/tests/fixtures/profiles/commander-foundations-v1.json', import.meta.url), 'utf8')).decks[0];
 const manifest=()=>({protocol_version:2,match_id:'abc',engine_build_id:'b'.repeat(64),server_build_id:'c'.repeat(64),catalog_sha256:fs.readFileSync(new URL('../../../game-engine/tests/fixtures/catalogs/match.sha256', import.meta.url), 'utf8').trim(),profile:'commander-foundations-v1',decks:Array.from({length:4},()=>structuredClone(deck)),starting_player:0,catalog:structuredClone(catalog)});
 const object=(name,handle,zone,extra={})=>({oracle_id:definition(name).oracle_id,handle,owner:0,controller:0,zone,tapped:false,attack_ready:true,marked_damage:'0',characteristics:structuredClone(definition(name).characteristics),...extra});
@@ -40,28 +40,7 @@ test('priority chooses an offered own Plains, then an affordable commander, resp
  assert.deepEqual(choose(o),expectedPick(0));
  o.view.players[0].mana.W='18014398509481987';assert.deepEqual(choose(o),expectedPick(2));
 });
-test('payment uses offered sources, supports reversal, and preserves exact white spending',()=>{
- const cost=commander.characteristics.mana_cost;
- const o=observation(pay('produce',cost,{},['foreign','land']));
- o.view.objects=[land('foreign',{zone:'battlefield'},{controller:1}),land('land')];
- assert.deepEqual(choose(o),{answer:'pay',pay:{step:'activate',source:1}});
- o.view.players[0].mana.W='1';assert.deepEqual(choose(o),{answer:'pay',pay:{step:'finish',undo_on_failure:true}});
- o.view.players[0].mana={};o.view.objects=[];
- assert.deepEqual(choose(o),{answer:'pay',pay:{step:'finish',undo_on_failure:true}});
- const huge='9007199254740995';
- assert.deepEqual(choose(observation(pay('spend',{generic:huge,colored:[]},{W:huge}))),{answer:'pay',pay:{step:'spend',unrestricted:{W:huge}}});
-});
 const attacks=()=>pick({reason:'attackers'},[{candidate:'object',object:'commander-handle'},...([3,2].map(player=>({candidate:'player',player})))],[slot([1,2],0,1,0,'attack_with')]);
-test('uses supplied combat slots and ordered opening cards',()=>{
- const o=observation(attacks());o.view.objects=[dog({zone:'battlefield'})];
- assert.deepEqual(choose(o),expectedPick(2));
- o.view.objects[0].attack_ready=false;assert.deepEqual(choose(o),{answer:'pick',picks:[[]]});
- assert.deepEqual(choose(observation(decision({reason:'bottom_opening'},[{candidate:'object',object:'a'}],{shape:'order',items:[0],min:1,max:1}))),{answer:'order',order:[0]});
- assert.deepEqual(choose(observation(pick({reason:'opening_hand',mulligans_taken:0,bottom_if_mulligan:0},[{candidate:'flag',flag:'keep'}],[slot([0])]))),expectedPick(0));
- assert.deepEqual(choose(observation(pick({reason:'opening_hand_action'},[],[slot([],0,0)]))),{answer:'pick',picks:[[]]});
- assert.deepEqual(choose(observation(pick({reason:'opening_hand_action'},[{candidate:'object',object:'a'}],[slot([0],0,1)]))),{answer:'pick',picks:[[]]});
- const bad=manifest();bad.decks[2].commander='different';assert.throws(()=>choose(observation(),bad),/commander_policy_unsupported/);
-});
 test('callback retains private bindings and sends the six indexed decisions once through GameClient',async()=>{
  const states=[];
  const p=observation(priority({action:'play_land',object:'plains'}));p.view.turn.lands_played=0;p.view.objects=[dog(),land('plains',{zone:'hand',owner:0})];states.push(p);

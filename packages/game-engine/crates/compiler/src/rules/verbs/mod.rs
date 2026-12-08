@@ -22,6 +22,7 @@ mod exile;
 mod referent;
 mod retarget;
 pub(crate) use exile::exile_until_cast;
+pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
 mod for_each;
 mod gain_abilities;
 mod install;
@@ -1451,6 +1452,13 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["prohibition", "duration"])?;
             install::prohibit(cx, e)
         }
+        E::GrantCastKeyword(e) => {
+            reads_only(
+                s,
+                &["duration", "timing", "caster", "from", "what", "keyword"],
+            )?;
+            install::grant_cast_keyword(cx, e)
+        }
         E::Choice(e) => {
             reads_only(s, &["who", "options"])?;
             instruction_choice(cx, e)
@@ -1753,7 +1761,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::MultiplyPt(_)
         | E::SwitchPt(_)
         | E::CantHaveAbilities(_)
-        | E::GrantCastKeyword(_)
         | E::PlayerGainAbilities(_)
         | E::LoseUnspentMana(_)
         | E::SetLifeTotal(_)

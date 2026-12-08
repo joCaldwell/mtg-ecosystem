@@ -81,6 +81,7 @@ COPY --from=build /app/packages/game/shared ./packages/game/shared
 COPY --from=build /app/packages/game/package.json ./packages/game/package.json
 COPY --from=build /app/packages/game/web/src/session/qualification.ts ./packages/game/web/src/session/qualification.ts
 COPY --from=build /app/packages/game/web/src/session/qualification-public.d.ts ./packages/game/web/src/session/qualification-public.d.ts
+COPY --from=build /app/packages/game/generated/sdk-identity.ts ./packages/game/generated/sdk-identity.ts
 COPY packages/game/scripts/check-sdk-runtime.mjs ./packages/game/scripts/check-sdk-runtime.mjs
 COPY packages/game/sdk-qualification.json ./packages/game/sdk-qualification.json
 COPY packages/deck-builder/scripts/container-entrypoint.sh /usr/local/bin/deck-builder-entrypoint

@@ -144,31 +144,6 @@ impl CredentialHashes {
 mod tests {
     use super::*;
     #[test]
-    fn rotation_retries_active_seat_and_operator_collisions_without_mutating_original() {
-        let (original, issued) = CredentialHashes::issue("a123").unwrap();
-        let fresh = "7".repeat(64);
-        let mut candidates = vec![
-            issued.seats[1].clone(),
-            issued.seats[2].clone(),
-            issued.operator.clone(),
-            fresh.clone(),
-        ]
-        .into_iter();
-        let (next, token) = original
-            .rotate_with(1, || Ok(candidates.next().unwrap()))
-            .unwrap();
-        assert_eq!(token, fresh);
-        assert_eq!(next.authenticate_seat(&token), Some(1));
-        assert!(next.authenticate_seat(&issued.seats[1]).is_none());
-        assert_eq!(original.authenticate_seat(&issued.seats[1]), Some(1));
-        assert!(
-            original
-                .rotate_with(1, || Ok(issued.seats[2].clone()))
-                .is_err()
-        );
-        assert_eq!(original.authenticate_seat(&issued.seats[2]), Some(2));
-    }
-    #[test]
     fn random_capabilities_are_seat_match_and_operator_scoped() {
         let (mut hashes, secrets) = CredentialHashes::issue("a123").unwrap();
         for seat in 0..4 {

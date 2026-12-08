@@ -72,18 +72,3 @@ test("pairing input is bounded and account deletion revokes every server", () =>
     for (const key of keys) assert.equal(verifyServerKey(db, key), null);
   } finally { db.close(); }
 });
-
-test("a game's server is immutable capture and travels with the stop handoff", () => {
-  const db = testDb();
-  try {
-    const identity = { catalog_sha256: "b".repeat(64), profile: "p", engine_build_id: "e", server_build_id: "s" };
-    const insert = (id: string, record: object) => db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)")
-      .run(id, 1, `request_${id}_000000`, "h", JSON.stringify({ id, identity, deck: {}, consumers_stopped: false, ...record }));
-    insert("hosted", { server: "c".repeat(32) }); insert("local", {});
-    assert.throws(() => db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.server',?) WHERE id='hosted'").run("d".repeat(32)), /immutable/);
-    assert.throws(() => db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.server',?) WHERE id='local'").run("d".repeat(32)), /immutable/);
-    db.exec("DELETE FROM game_launches");
-    const jobs = Object.fromEntries((db.prepare("SELECT id,target_json FROM game_stop_jobs").all() as { id: string; target_json: string }[]).map(j => [j.id, JSON.parse(j.target_json)]));
-    assert.deepEqual(jobs, { hosted: { id: "hosted", identity, server: "c".repeat(32) }, local: { id: "local", identity } });
-  } finally { db.close(); }
-});

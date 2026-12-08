@@ -16,7 +16,6 @@ macro_rules! r7 {
 const CLIFFTOP_LOOKOUT: &str = r7!("446db5a4-21b0-44c1-b12b-d365313dd67a");
 const EVOLUTIONARY_LEAP: &str = r7!("44cf5ef4-2b0f-4d9d-bf87-8835424721d0");
 const ATLA_PALANI: &str = r7!("b56cebe0-3752-4ce5-afbd-911543784015");
-const HERMIT_DRUID: &str = r7!("16f6438d-2a29-41cb-bf0c-4d02bd66112b");
 
 const P0: PlayerId = PlayerId(0);
 
@@ -198,62 +197,4 @@ fn evolutionary_leap_finds_a_creature_or_reveals_the_whole_library() {
             assert_eq!(all, (3..3 + size as u32).map(CardId).collect::<Vec<_>>());
         }
     }
-}
-
-/// Atla Palani and Evolutionary Leap: sacrificing an Egg to the Leap
-/// triggers Atla, whose reveal resolves first and puts the first creature
-/// card onto the battlefield; the Leap's reveal then finds the next one
-/// (CR 603.3, 608.1).
-#[test]
-fn atla_palani_reveals_before_the_leap_that_sacrificed_its_egg() {
-    // Cards: 0 Atla Palani, 1 Evolutionary Leap, 2-4 Forest, then P0's
-    // library: 5 Island, 6-7 Grizzly Bears, then each seat's Islands.
-    let mut b = board()
-        .permanent_or_hand("Atla Palani, Nest Tender", 0, 0, false)
-        .permanent_or_hand("Evolutionary Leap", 0, 0, false);
-    for _ in 0..3 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let b = b
-        .library_card("Island", 0)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Grizzly Bears", 0)
-        .libraries("Island", 3);
-    let mut g = Game::new(b.prepare());
-    let before: Vec<CardId> = g.state.rules.objects.keys().collect();
-    let atla = Driver::object(&g, 0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: atla,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut g, &[2, 3]);
-    settle(&mut g);
-    let egg = g
-        .state
-        .rules
-        .objects
-        .iter()
-        .find(|(id, o)| !before.contains(id) && o.zone == Zone::Battlefield)
-        .map(|(id, _)| Driver::object(&g, id.0))
-        .expect("Egg token");
-    activate_sacrificing(&mut g, 1, &[4], egg);
-    settle(&mut g);
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
-    assert_eq!(zone(&g, 7), Zone::Hand { owner: P0 });
-    assert_eq!(library(&g).last(), Some(&CardId(5)));
-}
-
-/// Negative neighbour: the rest put somewhere other than the bottom of the
-/// library rejects.
-#[test]
-fn other_destinations_for_the_rest_reject() {
-    let mtg_compiler::CompileResult::Unsupported { reason, .. } =
-        mtg_witness::compile_pinned(HERMIT_DRUID)
-    else {
-        panic!("Hermit Druid must reject");
-    };
-    assert_eq!(reason, "account:other:context");
 }

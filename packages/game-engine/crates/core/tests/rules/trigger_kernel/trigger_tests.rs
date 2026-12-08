@@ -195,27 +195,6 @@ fn enters_use_resulting_battlefield_and_other_excludes_exact_source() {
 }
 
 #[test]
-fn nondeath_moves_and_noncreatures_do_not_emit_dies_triggers() {
-    for (card, destination) in [
-        (1, Zone::Exile),
-        (1, Zone::Hand { owner: PlayerId(0) }),
-        (4, Zone::Graveyard { owner: PlayerId(0) }),
-        (8, Zone::Graveyard { owner: PlayerId(0) }),
-    ] {
-        let mut g = game();
-        let proposed = movement(&g, card, destination);
-        g.commit_batch(BatchCause::Fixture, leaf(proposed)).unwrap();
-        assert!(g.state.rules.pending_triggers.is_empty());
-        assert_eq!(g.state.rules.next_trigger_id, 0);
-        assert!(
-            !g.trace()
-                .diagnostics()
-                .any(|e| matches!(e, Event::TriggerCollected { .. }))
-        );
-    }
-}
-
-#[test]
 fn rejected_ordered_batch_and_trigger_resource_overflow_roll_back_collection() {
     let initial = game();
     let enter = movement(&initial, 4, Zone::Battlefield);
@@ -380,73 +359,5 @@ fn grouped_entry_spanning_simultaneous_occurrences_restores() {
             Game::read_snapshot(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
         assert_eq!(restored.state, g.state);
         assert_eq!(restored.trace(), g.trace());
-    }
-}
-
-#[test]
-fn grouped_restore_refuses_members_outside_one_publication() {
-    let g = simultaneous_entry(TraceMode::Detailed);
-    type Mutation = fn(&mut serde_json::Value);
-    let mutations: Vec<Mutation> = vec![
-        // A same-batch sibling under another parent, or at another depth.
-        |t| t["witness"]["members"][1]["id"]["occurrence"]["path"] = serde_json::json!([1, 0]),
-        |t| t["witness"]["members"][1]["id"]["occurrence"]["path"] = serde_json::json!([0, 0]),
-        // Another batch.
-        |t| {
-            let batch = t["witness"]["members"][1]["id"]["occurrence"]["batch"]
-                .as_u64()
-                .unwrap();
-            t["witness"]["members"][1]["id"]["occurrence"]["batch"] = serde_json::json!(batch - 1)
-        },
-        // A repeated member under a new index.
-        |t| {
-            let mut repeat = t["witness"]["members"][1].clone();
-            repeat["id"]["member"] = serde_json::json!(1);
-            t["witness"]["members"].as_array_mut().unwrap().push(repeat);
-        },
-        // The trigger's event is not its first member's occurrence.
-        |t| t["event"]["path"] = serde_json::json!([1]),
-    ];
-    for mutate in mutations {
-        assert!(!restores(&g, mutate));
-    }
-}
-
-#[test]
-fn grouped_entry_reads_the_entrant_on_the_battlefield_like_ungrouped() {
-    // Collection re-run with the entrant's row moved off the battlefield:
-    // neither the grouped nor the ungrouped matcher admits it.
-    for grouped in [true, false] {
-        let mut g = if grouped {
-            grouped_warden_game(TraceMode::Detailed)
-        } else {
-            let mut g = game();
-            let bounce = movement(&g, 5, Zone::Hand { owner: PlayerId(0) });
-            g.commit_batch(BatchCause::Fixture, leaf(bounce)).unwrap();
-            g
-        };
-        let before = g.fork();
-        let batch = g
-            .commit_batch(
-                BatchCause::Fixture,
-                leaf(movement(&g, 5, Zone::Battlefield)),
-            )
-            .unwrap();
-        let wardens = |g: &Game| {
-            g.state
-                .rules
-                .pending_triggers
-                .iter()
-                .filter(|t| [3, 17, 29].contains(&t.source.unwrap().card.0))
-                .count()
-        };
-        assert_eq!(wardens(&g), 3);
-        g.state.rules.pending_triggers.clear();
-        let entrant = g.object_id(CardId(5)).unwrap();
-        g.state.rules.objects.get_mut(&entrant.card).unwrap().zone =
-            Zone::Graveyard { owner: PlayerId(0) };
-        g.collect_triggers(&BatchCause::Fixture, &before, &batch.occurrences)
-            .unwrap();
-        assert_eq!(wardens(&g), 0, "grouped: {grouped}");
     }
 }

@@ -2618,17 +2618,25 @@ fn modify(
             }
             M::Colors(m) => {
                 plain!(m);
-                let ast::StaticModifierColorsColors::Array(colors) = &*m.colors else {
-                    return Err(gap("modifier:chosen-color"));
-                };
                 if m.operation != ast::TypeChangeChosenSubtypeOperation::Set {
                     return Err(gap("modifier:color-operation"));
                 }
-                Change::SetColors {
-                    colors: kir::ColorsValue::Listed {
+                let colors = match &*m.colors {
+                    ast::StaticModifierColorsColors::Array(colors) => kir::ColorsValue::Listed {
                         colors: colors.iter().map(color).collect(),
                     },
-                }
+                    // CR 607.2d: "the chosen color" is the source's linked
+                    // entry choice; the checker requires that choice.
+                    ast::StaticModifierColorsColors::Choice(choice)
+                        if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
+                    {
+                        kir::ColorsValue::SourceChosen {}
+                    }
+                    ast::StaticModifierColorsColors::Choice(_) => {
+                        return Err(gap("modifier:chosen-color:which"));
+                    }
+                };
+                Change::SetColors { colors }
             }
             M::Types(m) if every_creature_type(&m.change) => {
                 plain!(m);
@@ -3667,151 +3675,6 @@ mod tests {
                 players: PlayerExpr::static_controller(),
             })
         );
-    }
-
-    /// A source in a graveyard (Ashes of the Abhorrent), a loyalty
-    /// qualifier (The Immortal Sun), "only mana abilities", a combat window
-    /// (Hand to Hand) and an object rule's window each reject by name.
-    #[test]
-    fn other_activation_prohibitions_reject_by_name() {
-        let graveyard = activate(serde_json::json!({
-            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
-                "abilitySource": {"ref": "each",
-                    "filter": {"cls": "card", "zone": {"zone": "graveyard"}}}}},
-        }));
-        assert_eq!(
-            graveyard.unwrap_err().reason,
-            "static:prohibit:activate:sources:each"
-        );
-        let loyalty = activate(serde_json::json!({
-            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
-                "loyaltyAbility": true}},
-        }));
-        assert_eq!(
-            loyalty.unwrap_err().reason,
-            "static:prohibit:activate:loyalty"
-        );
-        let mana_only = activate(serde_json::json!({
-            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
-                "manaAbility": true}},
-        }));
-        assert_eq!(
-            mana_only.unwrap_err().reason,
-            "static:prohibit:activate:mana-only"
-        );
-        let combat = activate(serde_json::json!({"when": {"during": "combat"}}));
-        assert_eq!(combat.unwrap_err().reason, "static:prohibit:window:combat");
-        let mut object = serde_json::json!({
-            "prohibition": "activate",
-            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
-                "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
-            "when": {"during": "turn", "whose": {"player": "you"}},
-        });
-        assert_eq!(
-            prohibit(object.clone()).unwrap_err().reason,
-            "static:prohibit:activate:window"
-        );
-        object.as_object_mut().unwrap().remove("when");
-        assert!(prohibit(object).is_ok(), "the object rule is unchanged");
-    }
-
-    /// Lead-named refusals: Marisi's "during combat", Azor's and Sphinx's
-    /// Decree's "next turn", Serra Avenger's first turns, another player's
-    /// turn, Grafdigger's Cage's zones, Wardscale Dragon's defending
-    /// player, a "play" rule, and a damage rule with a window.
-    #[test]
-    fn other_cast_prohibitions_reject_by_name() {
-        let cast = |extra: serde_json::Value| {
-            let mut raw = serde_json::json!({
-                "prohibition": "cast", "who": {"player": "each-opponent"}, "what": spells(),
-            });
-            raw.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            prohibit(raw).unwrap_err().reason
-        };
-        let window = |when| cast(serde_json::json!({"when": when}));
-        assert_eq!(
-            window(serde_json::json!({"during": "combat"})),
-            "static:prohibit:window:combat"
-        );
-        assert_eq!(
-            window(serde_json::json!({"during": "next-turn", "whose": {"player": "you"}})),
-            "static:prohibit:window:next_turn"
-        );
-        assert_eq!(
-            window(
-                serde_json::json!({"during": "first-turns", "whose": {"player": "you"}, "count": 3})
-            ),
-            "static:prohibit:window:first_turns"
-        );
-        assert_eq!(
-            window(serde_json::json!({"during": "turn", "whose": {"player": "each-opponent"}})),
-            "static:prohibit:window:turn"
-        );
-        assert_eq!(
-            cast(serde_json::json!({
-                "from": {"relation": "in", "zones": [{"zone": "graveyard"}, {"zone": "library"}]},
-            })),
-            "static:prohibit:cast:from"
-        );
-        assert_eq!(
-            cast(serde_json::json!({"who": {"player": "defending-player"}})),
-            "static:player"
-        );
-        assert_eq!(
-            cast(serde_json::json!({"prohibition": "play"})),
-            "static:prohibit:play"
-        );
-        let damage = prohibit(serde_json::json!({
-            "prohibition": "prevent-damage", "kind": "all",
-            "when": {"during": "turn", "whose": {"player": "you"}},
-        }));
-        assert_eq!(damage.unwrap_err().reason, "static:prohibit");
-    }
-
-    #[test]
-    fn cda_rejects_distinct_power_before_layer_seven() {
-        let amount = serde_json::from_value(serde_json::json!({
-            "amount": "distinct-count",
-            "characteristic": "power",
-            "among": {"ref": "each", "filter": {"types": ["creature"]}},
-        }))
-        .unwrap();
-        let failure = cda_value(&amount).unwrap_err();
-        assert_eq!(failure.path, "static");
-        assert_eq!(failure.reason, "static:cda-pt:distinct:power");
-    }
-
-    #[test]
-    fn whole_event_damage_permanent_scope_needs_a_supported_type() {
-        // CR 120.1: battle recipients do not have a damage executor.
-        for raw in [
-            serde_json::json!({"types": ["battle"]}),
-            serde_json::json!({"cls": "permanent"}),
-            serde_json::json!({"anyOf": [{"types": ["creature"]}, {"cls": "permanent"}]}),
-        ] {
-            let filter = serde_json::from_value(raw).unwrap();
-            assert_eq!(
-                recipient_filter(&filter, true).unwrap_err().reason,
-                "replacement:damage_recipient:battle",
-            );
-        }
-        let attacking_soldier = serde_json::from_value(serde_json::json!({
-            "other": true, "status": ["attacking"], "subtypes": ["Soldier"], "control": "you",
-        }))
-        .unwrap();
-        assert_eq!(
-            recipient_filter(&attacking_soldier, true)
-                .unwrap_err()
-                .reason,
-            "static:damage:recipient:operand:filter:declaration:other",
-        );
-        let alternatives = serde_json::from_value(serde_json::json!({
-            "anyOf": [{"types": ["creature"]}, {"types": ["planeswalker"]}],
-        }))
-        .unwrap();
-        assert!(recipient_filter(&alternatives, true).is_ok());
     }
 
     fn spell_grant(

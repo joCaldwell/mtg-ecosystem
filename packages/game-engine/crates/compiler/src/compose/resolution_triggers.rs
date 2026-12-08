@@ -28,7 +28,7 @@ pub(crate) fn delayed(
 ) -> Result<Instruction, Failure> {
     let reject = delayed_reject;
     let event = match effect.duration.as_deref() {
-        None => delayed_step(effect, context)?,
+        None => delayed_step(effect, context, false)?,
         Some(ast::Duration::ThisTurn(_)) => {
             if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
                 || effect.next_only.is_some()
@@ -39,6 +39,47 @@ pub(crate) fn delayed(
         }
         Some(_) => return Err(reject("duration")),
     };
+    delayed_on(
+        effect,
+        event,
+        context,
+        source_block,
+        enclosing,
+        enclosing_roles,
+    )
+}
+
+/// CR 103.6b: the delayed trigger an opening-hand reveal creates. It is
+/// created before the first turn begins, so the next such step is the
+/// first one of the game (CR 603.7b). Its controller is the revealer.
+pub(crate) fn opening_hand(
+    effect: &ast::EffectCreateDelayedTrigger,
+    source_block: u32,
+) -> Result<Instruction, Failure> {
+    if effect.duration.is_some() {
+        return Err(delayed_reject("duration"));
+    }
+    let context = Context::Triggered;
+    let event = delayed_step(effect, context, true)?;
+    delayed_on(
+        effect,
+        event,
+        context,
+        source_block,
+        &SpellProgram::instructions(SpellTiming::Instant),
+        crate::operands::EventRoles::default(),
+    )
+}
+
+fn delayed_on(
+    effect: &ast::EffectCreateDelayedTrigger,
+    event: DelayedEvent,
+    context: Context,
+    source_block: u32,
+    enclosing: &SpellProgram,
+    enclosing_roles: crate::operands::EventRoles,
+) -> Result<Instruction, Failure> {
+    let reject = delayed_reject;
     let [sentence] = effect.effects.as_slice() else {
         return Err(reject("effects"));
     };
@@ -125,9 +166,12 @@ fn delayed_reject(field: &str) -> Failure {
     )
 }
 
+/// `opening_hand`: the trigger is created before the first turn, so it may
+/// name the game's first turn (CR 103.6b); no other creator can.
 fn delayed_step(
     effect: &ast::EffectCreateDelayedTrigger,
     context: Context,
+    opening_hand: bool,
 ) -> Result<DelayedEvent, Failure> {
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let reject = delayed_reject;
@@ -174,6 +218,30 @@ fn delayed_step(
                 PlayerExpr::EachPlayer,
                 true,
             ))
+        }
+        Trigger::PhaseInTurn(phase) if matches!(phase.turn.as_ref(), ast::TurnRef::First(_)) => {
+            let ast::TurnRef::First(first) = phase.turn.as_ref() else {
+                unreachable!("matched above");
+            };
+            if !opening_hand {
+                return Err(reject("turn:first"));
+            }
+            if trigger.first_unread_field(&["phase", "turn"]).is_some() {
+                return Err(reject("trigger"));
+            }
+            let step = match phase.phase {
+                TriggerAnyOfInPhasePhase::Upkeep => BeginningStep::Upkeep,
+                TriggerAnyOfInPhasePhase::PrecombatMain => BeginningStep::PrecombatMain,
+                _ => return Err(reject("trigger")),
+            };
+            // "The first upkeep" is the game's; "your first" is the
+            // revealer's, the next such step of their turn.
+            let active = match first.whose.as_deref() {
+                None => PlayerExpr::EachPlayer,
+                Some(ast::PlayerRef::You(_)) => PlayerExpr::you(context),
+                Some(_) => return Err(reject("trigger")),
+            };
+            Ok(DelayedEvent::step(step, active, false))
         }
         _ => Err(reject("trigger")),
     }
@@ -313,7 +381,7 @@ fn performed_step(cx: &mut crate::rules::StepCx<'_>, at: Option<usize>) -> Resul
     Ok(0)
 }
 
-fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {
+pub(super) fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {
     let ast::Sentence {
         condition: None,
         condition_kind: None,

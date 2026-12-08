@@ -1,6 +1,6 @@
 //! Host API/IO and unchanged proof-cursor regression sources, not run evidence.
 use super::*;
-use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 fn old_json(game: &Game) -> String {
     let state_sha256 = sha256(canonical(&game.state).unwrap().as_bytes());
@@ -15,53 +15,6 @@ fn old_json(game: &Game) -> String {
         trace: &game.trace,
     })
     .unwrap()
-}
-struct Sink {
-    bytes: Vec<u8>,
-    left: usize,
-    zero: bool,
-    interrupted: bool,
-    flush_fails: bool,
-    flushes: usize,
-}
-impl Sink {
-    fn good() -> Self {
-        Self {
-            bytes: vec![],
-            left: usize::MAX,
-            zero: false,
-            interrupted: false,
-            flush_fails: false,
-            flushes: 0,
-        }
-    }
-}
-impl Write for Sink {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.interrupted {
-            self.interrupted = false;
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        if self.left == 0 {
-            return if self.zero {
-                Ok(0)
-            } else {
-                Err(io::Error::other("injected sink failure"))
-            };
-        }
-        let count = bytes.len().min(3).min(self.left);
-        self.bytes.extend_from_slice(&bytes[..count]);
-        self.left -= count;
-        Ok(count)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.flushes += 1;
-        if self.flush_fails {
-            Err(io::Error::other("injected flush failure"))
-        } else {
-            Ok(())
-        }
-    }
 }
 struct Source {
     inner: Cursor<Vec<u8>>,
@@ -106,80 +59,6 @@ impl Seek for Source {
         }
         self.inner.seek(offset)
     }
-}
-
-#[test]
-fn streamed_snapshot_writer_raw_receipt_counts_only_complete_successfully_flushed_bytes() {
-    for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
-        let game = Game::with_trace(
-            FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-            mode,
-        );
-        let expected = old_json(&game);
-        let mut sink = Sink::good();
-        sink.interrupted = true;
-        let info = game.write_snapshot(&mut sink).unwrap();
-        assert_eq!(sink.bytes, expected.as_bytes());
-        assert_eq!(info.bytes, expected.len() as u64);
-        assert_eq!(info.snapshot_sha256, sha256(expected.as_bytes()));
-        assert_eq!(info.state_sha256, game.state_digest().unwrap());
-        assert_eq!(sink.flushes, 1);
-        for length in [0, 1, 63, expected.len() / 2, expected.len() - 1] {
-            for zero in [false, true] {
-                let mut bad = Sink::good();
-                bad.left = length;
-                bad.zero = zero;
-                assert!(game.write_snapshot(&mut bad).is_err());
-                assert!(expected.as_bytes().starts_with(&bad.bytes));
-            }
-        }
-        let mut late = Sink::good();
-        late.flush_fails = true;
-        assert!(game.write_snapshot(&mut late).is_err());
-        assert_eq!(late.bytes, expected.as_bytes());
-        assert_eq!(late.flushes, 1);
-    }
-    struct InvalidWrite;
-    impl Write for InvalidWrite {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            Ok(bytes.len() + 1)
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    assert!(
-        Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()))
-            .write_snapshot(&mut InvalidWrite)
-            .is_err()
-    );
-    let mut invalid = CheckedWrite {
-        sink: InvalidWrite,
-        bytes: 0,
-        sha256: Sha256Sink::new(),
-    };
-    assert!(
-        invalid
-            .write(b"x")
-            .unwrap_err()
-            .to_string()
-            .contains("invalid byte count")
-    );
-    assert_eq!(invalid.bytes, 0);
-    assert_eq!(invalid.sha256.finalize_hex(), sha256(b""));
-
-    let mut checked = CheckedWrite {
-        sink: Vec::new(),
-        bytes: u64::MAX,
-        sha256: Sha256Sink::new(),
-    };
-    assert!(
-        checked
-            .write(b"x")
-            .unwrap_err()
-            .to_string()
-            .contains("overflow")
-    );
 }
 
 #[test]

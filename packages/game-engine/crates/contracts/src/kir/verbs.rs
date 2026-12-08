@@ -393,14 +393,17 @@ pub enum ColorsValue {
     /// [`Node::Choose`] over [`ValueDomain::Colors`] bound to `var`, chosen
     /// as the effect is applied and saved with it for as long as it lasts.
     Chosen { var: u32 },
+    /// CR 607.2d, 614.12: the color the static's source chose as it entered
+    /// (`StaticEffect::ChooseOnEntry`); with none chosen it sets nothing.
+    SourceChosen {},
 }
 
 impl ColorsValue {
-    /// The printed colors; `None` for a value read while resolving.
+    /// The printed colors; `None` for a value read from a choice.
     pub fn listed(&self) -> Option<&[Color]> {
         match self {
             Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } => None,
+            Self::Chosen { .. } | Self::SourceChosen {} => None,
         }
     }
 }
@@ -859,6 +862,11 @@ pub enum InstallableRule {
     /// activated. The ban binds the incarnation the reference names as the
     /// rule is installed (CR 400.7), whoever controls it later.
     Activation(ActivationProhibition<Ref>),
+    /// CR 113.10, 611.2a: spells `caster` casts while the rule lasts gain
+    /// `ability`, a trigger on their own cast ("as you cast spells from your
+    /// hand this turn, they gain cascade"). Only spells cast after the rule
+    /// is installed qualify; the grant has no filter or ordinal.
+    SpellAbility(SpellAbilityGrant),
 }
 
 impl InstallableRule {
@@ -869,7 +877,9 @@ impl InstallableRule {
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Player(_) | Self::DamageCantBePrevented { .. } => *until == Until::EndOfTurn,
+            Self::Player(_) | Self::DamageCantBePrevented { .. } | Self::SpellAbility(_) => {
+                *until == Until::EndOfTurn
+            }
             Self::Activation(_) => *until == Until::ControllerNextTurn,
         }
     }

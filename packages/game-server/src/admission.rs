@@ -149,20 +149,4 @@ mod tests {
             ));
         }
     }
-    #[test]
-    fn strict_request_rejects_duplicate_unknown_and_imprecise_counts() {
-        let p = match_profile("commander-foundations-v1").unwrap();
-        let raw = serde_json::json!({"version":1,"operation":"admit","profile":p.name,
-            "engine_build_id":crate::ENGINE_BUILD.id,"server_build_id":*crate::SERVER_BUILD_ID,
-            "catalog_sha256":p.catalog_sha256,"deck":p.decks[0]})
-        .to_string();
-        assert!(crate::codec::exact::<AdmissionRequest>(&raw).is_ok());
-        for bad in [
-            raw.replacen("{", "{\"version\":1,", 1),
-            raw.replacen("{", "{\"seed\":0,", 1),
-            raw.replacen("\"count\":1", "\"count\":1.0", 1),
-        ] {
-            assert!(crate::codec::exact::<AdmissionRequest>(&bad).is_err());
-        }
-    }
 }

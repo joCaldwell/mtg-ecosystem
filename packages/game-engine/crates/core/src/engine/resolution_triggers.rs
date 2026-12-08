@@ -4,7 +4,8 @@
 //! Turn watches observe the death of a captured announced permanent.
 //! Reflexive watchers fire on the invocation's actual payment or move. A permanent
 //! spell's paid alternative cost can register a step watcher against the
-//! battlefield incarnation produced by resolution.
+//! battlefield incarnation produced by resolution. An opening-hand reveal
+//! registers its printed step watcher before the first turn (CR 103.6b).
 //!
 //! CR 400.7j, 513.2, 603.7a–e, 603.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -36,6 +37,9 @@ enum CreatorProgram {
     Triggered {
         index: u32,
     },
+    /// CR 103.6b: the revealed card's opening-hand action. No invocation
+    /// creates it; its creator id is allocated for the row alone.
+    OpeningHand,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +163,10 @@ impl CreatorProgram {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
             Self::PermanentCompletion => None,
+            Self::OpeningHand => match &definition.opening_hand_action {
+                Some(OpeningHandAction::Reveal { program }) => Some(program),
+                _ => None,
+            },
         }
     }
 }
@@ -242,10 +250,14 @@ impl ResolutionTrigger {
         let increment = !in_controller_turn || self.step < TurnStep::Upkeep;
         let first_upkeep = self.controller_upkeeps.checked_add(u64::from(increment));
         let upkeeps = rules.players[usize::from(self.controller.0)].upkeeps;
+        // In the controller's untap step the counter still names their
+        // previous turn, so a watch it already reached stays reached.
         Ok(first_upkeep.is_some_and(|first| {
             upkeeps > first
                 || (upkeeps == first
-                    && (rules.turn_owner != self.controller || rules.turn.step >= step))
+                    && (rules.turn_owner != self.controller
+                        || rules.turn.step >= step
+                        || rules.turn.step < TurnStep::Upkeep))
         }))
     }
 
@@ -309,6 +321,31 @@ impl RulesTxn {
         capture: Option<Capture>,
     ) -> Result<(), String> {
         register_resolution_trigger(self, frame, capture)
+    }
+
+    /// CR 103.6b, 701.20a: `player` reveals `object` from their opening
+    /// hand. Every player learns its identity there, and its printed delayed
+    /// trigger is registered under their control.
+    #[inline]
+    pub(super) fn reveal_opening_hand_card(
+        &mut self,
+        player: PlayerId,
+        object: ObjectId,
+    ) -> Result<(), String> {
+        reveal_opening_hand_card(self, player, object)
+    }
+
+    /// CR 103.6b: whether `object`'s opening-hand reveal was already taken.
+    #[inline]
+    pub(super) fn opening_hand_revealed(&self, object: ObjectId) -> bool {
+        opening_hand_revealed(self, object)
+    }
+
+    /// CR 103.8: the first turn's owner is fixed when setup finishes; the
+    /// rows setup registered get that owner.
+    #[inline]
+    pub(super) fn stamp_opening_hand_turn_owner(&mut self, owner: PlayerId) {
+        stamp_opening_hand_turn_owner(self, owner)
     }
 
     /// CR 603.7c, 608.3: capture the battlefield incarnation produced by a
@@ -602,6 +639,54 @@ fn register_permanent_completion(
     }
     txn.check_history_capacity()?;
     Ok(())
+}
+fn reveal_opening_hand_card(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+) -> Result<(), String> {
+    if txn.zone(object) != Some(Zone::Hand { owner: player }) || opening_hand_revealed(txn, object)
+    {
+        return Err("invalid opening-hand reveal".into());
+    }
+    txn.remember_revealed_hand_cards(player, &[object])?;
+    let creator = StackId(txn.state.rules.next_stack_id);
+    txn.rules_mut().next_stack_id = creator.0.checked_add(1).ok_or("stack ID resource limit")?;
+    let source_facts = txn.object_before(object)?;
+    let row = ResolutionTrigger {
+        source: object,
+        source_face: object.face,
+        source_transforms: source_facts.transforms,
+        controller: player,
+        creator_program: CreatorProgram::OpeningHand,
+        cursor: 0,
+        first_batch: txn.state.rules.next_batch_id,
+        turn: txn.state.rules.turn.number,
+        step: txn.state.rules.turn.step,
+        turn_owner: txn.state.rules.turn_owner,
+        controller_upkeeps: txn.state.rules.players[usize::from(player.0)].upkeeps,
+        source_facts,
+        capture: None,
+        firing: None,
+        retired: false,
+    };
+    txn.rules_mut().resolution_triggers.insert(creator, row);
+    txn.check_history_capacity()?;
+    Ok(())
+}
+fn opening_hand_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
+    txn.state
+        .rules
+        .resolution_triggers
+        .values()
+        .any(|row| row.creator_program == CreatorProgram::OpeningHand && row.source == object)
+}
+fn stamp_opening_hand_turn_owner(txn: &mut RulesTxn, owner: PlayerId) {
+    for row in txn.rules_mut().resolution_triggers.values_mut() {
+        if row.creator_program == CreatorProgram::OpeningHand {
+            row.turn_owner = owner;
+        }
+    }
 }
 fn move_graveyard_source_to_battlefield(
     txn: &mut RulesTxn,
@@ -1196,6 +1281,7 @@ fn resolution_triggers_in_flight(txn: &RulesTxn) -> BTreeSet<StackId> {
         EffectiveTriggerAbility::Followup { creator } => Some(creator),
         EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
+        | EffectiveTriggerAbility::Effect { .. }
         | EffectiveTriggerAbility::Rule { .. } => None,
     };
     let rules = &txn.state.rules;
@@ -1415,6 +1501,20 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
             || row.source_facts.controller != row.controller)
         {
             return Err("resolution trigger spell controller invariant".into());
+        }
+        // CR 103.6b: a reveal row's source is the card in its revealer's
+        // hand at registration, and no invocation holds its creator id.
+        if row.creator_program == CreatorProgram::OpeningHand
+            && (row.source_facts.zone
+                != (Zone::Hand {
+                    owner: row.controller,
+                })
+                || row.source_facts.owner != row.controller
+                || row.cursor != 0
+                || row.capture.is_some()
+                || txn.entry(creator).is_ok())
+        {
+            return Err("resolution trigger opening-hand invariant".into());
         }
         if let Ok(entry) = txn.entry(creator)
             && (entry.source_id()? != row.source

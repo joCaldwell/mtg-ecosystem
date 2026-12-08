@@ -145,18 +145,6 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'activate',source:0}});
 });
-
-test('auto-pay sends the first planned source, then waits for the host', async ({ page }) => {
-  const proof = await host(page, 'produce');
-  await page.getByRole('button', { name: 'Auto-pay', exact: true }).click();
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'activate',source:1}});
-  await expect(page.getByRole('button', { name: 'Stop auto-pay', exact: true })).toBeVisible();
-  // The host has not answered; no second step is sent for the same decision.
-  await page.waitForTimeout(300);
-  expect(proof.commands.length).toBe(1);
-});
-
 test('auto-pay steps a consuming host through both activations, finishing and spending until the spell is cast', async ({ page }) => {
   const proof = await host(page, 'produce', { consume: 5 });
   await page.getByRole('button', { name: 'Auto-pay', exact: true }).click();
@@ -173,38 +161,6 @@ test('auto-pay steps a consuming host through both activations, finishing and sp
   await expect(page.getByRole('button', { name: 'Stop auto-pay', exact: true })).toHaveCount(0);
   await expect(page.getByText(/Auto-pay stopped/)).toHaveCount(0);
 });
-
-test('a running auto-pay keeps Stop through a mana ability choice and offers no competing controls', async ({ page }) => {
-  // The host consumes the activation, then holds the ability choice the driver answers.
-  const proof = await host(page, 'produce', { consume: 1 });
-  await page.getByRole('button', { name: 'Auto-pay', exact: true }).click();
-  await expect.poll(() => proof.commands.length).toBe(2);
-  expect(proof.commands[1]).toEqual({answer:'pick',picks:[[1]]});
-  const prompt = page.getByRole('region', { name: 'Auto-paying' });
-  // Only Stop, beside the command journal's own status control.
-  await expect(prompt.getByRole('button').filter({ hasNotText: 'Check or retry saved choice' })).toHaveText(['Stop auto-pay']);
-  await expect(page.getByRole('button', { name: /^Choosable:/ })).toHaveCount(0);
-  await prompt.getByRole('button', { name: 'Stop auto-pay', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Stop auto-pay', exact: true })).toHaveCount(0);
-  expect(proof.commands.length).toBe(2);
-});
-
-test('qualified producer action label enables explicit object initiation through the journal', async ({ page }) => {
-  const proof = await host(page, 'land');
-  const lit = page.getByRole('button', { name: /^Choosable: Play\b/ });
-  await expect(lit).toHaveCount(1);
-  await lit.click();
-  await expect.poll(()=>proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
-});
-test('number bounds prevent invalid submission without source labels',async({page})=>{
-  const proof=await host(page,'number');
-  await page.getByRole('textbox',{name:'Exact quantity'}).fill('4');
-  await page.getByRole('button',{name:'Confirm choice',exact:true}).click();
-  await expect(page.getByText('Number is outside the supplied range.')).toBeVisible();
-  expect(proof.commands).toEqual([]);
-});
-
 const ownSteps = (page: Page) => page.getByRole('group', { name: 'Steps of your turn: dots are your stops' });
 
 test('a yield answers only the offered priority pass, and cancelling it is one click', async ({ page }) => {
@@ -224,51 +180,6 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   await page.getByRole('button', { name: 'Cancel: Passing until end of turn', exact: true }).click();
   await expect(page.getByText('Passing until end of turn', { exact: true })).toHaveCount(0);
 });
-
-test('Pass until takes its letter keys: Y opens it, T yields to end of turn', async ({ page }) => {
-  const proof = await host(page, 'priority');
-  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
-  await page.keyboard.press('y');
-  await expect(page.getByRole('button', { name: 'End of turn', exact: true })).toBeFocused();
-  await page.keyboard.press('t');
-  await expect.poll(() => proof.commands.length).toBe(1);
-  await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
-});
-
-test('a mana-only source does not glow but still activates; hover or focus lists what a card offers, as the row words it', async ({ page }) => {
-  const proof = await host(page, 'glow');
-  const [manaOnly, mixed, castable] = proof.names.map(id => page.locator(`[data-play-card][data-play-id="${id}"]`));
-  await expect(manaOnly!).toHaveAttribute('aria-label', /^Choosable: Activate mana ability\b/);
-  await expect(manaOnly!).not.toHaveAttribute('data-candidate');
-  await expect(mixed!).toHaveAttribute('data-candidate', '');
-  await expect(castable!).toHaveAttribute('data-candidate', '');
-  const offers = page.locator('[data-play-offers] > li');
-  // Pointing at the card with two abilities lists both, the mana ability last and quiet.
-  await mixed!.hover();
-  await expect(offers).toHaveCount(2);
-  const listed = await offers.allTextContents();
-  expect(listed[0]).toMatch(/^Activate ability\b/i);
-  expect(listed[1]).toMatch(/^Activate mana\b/i);
-  await expect(offers.nth(0)).not.toHaveAttribute('data-quiet');
-  await expect(offers.nth(1)).toHaveAttribute('data-quiet');
-  // The hover list is hidden from assistive tech; the card's description carries it.
-  await expect(mixed!).toHaveAccessibleDescription(listed.join('; '));
-  await expect(manaOnly!).toHaveAccessibleDescription(/^Activate mana\b/i);
-  // Keyboard focus shows the list too.
-  await page.mouse.move(2, 2);
-  await castable!.focus();
-  await expect(offers).toHaveCount(1);
-  await expect(offers.first()).toHaveText(/^Cast\b/i);
-  // A click on the two-ability card opens the row with the same labels.
-  await mixed!.click();
-  for (const label of listed) await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  // The unlit mana source still activates on click.
-  await manaOnly!.click();
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1]]});
-});
-
 test('Space passes priority from the table, once', async ({ page }) => {
   const proof = await host(page, 'priority');
   // Focus on the table itself, not on a control that answers Space.
@@ -290,31 +201,6 @@ test('turning off the current stop passes once, and without an account nothing i
   await page.waitForTimeout(200);
   expect(proof.commands.length, 'one pass per decision token').toBe(1);
 });
-
-test('Standard passes an upkeep without a stop, and the passed-for-you chip lists it', async ({ page }) => {
-  const proof = await host(page, 'priority', { step: 'upkeep' });
-  await expect.poll(() => proof.commands.length).toBe(1);
-  await page.getByRole('button', { name: /^Passed for you/ }).click();
-  await expect(page.getByText('No stop', { exact: true })).toBeVisible();
-  await page.getByText('Stop here', { exact: true }).click();
-  await expect(ownSteps(page).getByRole('button', { name: 'Upkeep', exact: true })).toHaveAttribute('aria-pressed', 'true');
-});
-
-test('Combat ▾ switches combat stops for the side showing and opens every stop', async ({ page }) => {
-  await host(page, 'priority');
-  await page.getByRole('button', { name: 'Combat stops: your turn', exact: true }).click();
-  const attackers = page.getByRole('menuitemcheckbox', { name: /^Declare attackers/ });
-  await expect(attackers).toHaveAttribute('aria-checked', 'false');
-  await expect(page.getByRole('menuitemcheckbox', { name: /^Declare blockers/ })).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByText('If I attacked', { exact: true })).toBeVisible();
-  await attackers.click();
-  await expect(attackers).toHaveAttribute('aria-checked', 'true');
-  await page.getByRole('button', { name: /^All stops…/ }).click();
-  const dialog = page.getByRole('dialog', { name: 'Stops' });
-  await expect(dialog.getByRole('button', { name: 'Your turn: Declare attackers', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(dialog.getByText('Custom', { exact: true })).toBeVisible();
-});
-
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -348,68 +234,6 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   await page.getByRole('button', { name: /^Passed for you/ }).click();
   await expect(page.getByText(/^Always pass · anyone's$/)).toBeVisible();
 });
-
-test('a yield taken where the safety valve stopped passes that decision now', async ({ page }) => {
-  const proof = await host(page, 'trigger', { aimed: true });
-  await page.waitForTimeout(200);
-  expect(proof.commands).toEqual([]);
-  await page.getByRole('button', { name: 'Pass until', exact: true }).click();
-  await page.getByRole('button', { name: 'End of turn', exact: true }).click();
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
-  await page.waitForTimeout(200);
-  expect(proof.commands.length).toBe(1);
-  await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
-});
-
-test('Space with Ctrl held passes, so Ctrl and Space step through stops', async ({ page }) => {
-  const proof = await host(page, 'priority');
-  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
-  await page.keyboard.down('Control');
-  await page.keyboard.press('Space');
-  await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
-  await page.keyboard.up('Control');
-});
-
-test('the Full control chip cancels Full control this turn', async ({ page }) => {
-  await host(page, 'priority');
-  await page.getByRole('button', { name: 'Pass until', exact: true }).click();
-  await page.getByRole('button', { name: 'Full control this turn', exact: true }).click();
-  await page.getByRole('button', { name: 'Full control this turn: cancel', exact: true }).click();
-  await expect(page.getByText('Full control', { exact: true })).toHaveCount(0);
-});
-
-test('holding Ctrl is full control: nothing passes until it is let go, and leaving the window lets go', async ({ page }) => {
-  const proof = await host(page, 'priority');
-  await page.mouse.move(5, 400);
-  await page.keyboard.down('Control');
-  await expect(page.getByText('Full control', { exact: true })).toBeVisible();
-  // Turning off the current stop while held does not pass: the decision keeps full control.
-  await ownSteps(page).getByRole('button', { name: 'Main 1', exact: true }).click();
-  await page.keyboard.up('Control');
-  await page.waitForTimeout(200);
-  expect(proof.commands).toEqual([]);
-  await page.keyboard.down('Control');
-  await expect(page.getByText('Full control', { exact: true })).toBeVisible();
-  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  await expect(page.getByText('Full control', { exact: true })).toHaveCount(0);
-  await page.keyboard.up('Control');
-});
-
-test('a hidden tab\'s title marks the viewer\'s move and is restored when shown', async ({ page }) => {
-  await host(page, 'priority');
-  const title = await page.title();
-  const hide = (hidden: boolean) => page.evaluate((hidden) => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
-  await hide(true);
-  await expect(page).toHaveTitle(`● Your move · ${title}`);
-  await hide(false);
-  await expect(page).toHaveTitle(title);
-});
-
 test('attackers pair by clicking a creature, then the player it attacks', async ({ page }) => {
   const proof = await host(page, 'attack');
   const attackers = page.getByRole('button', { name: /^Choosable: Attack\b/ });

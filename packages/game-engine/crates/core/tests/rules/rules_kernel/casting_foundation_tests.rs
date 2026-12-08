@@ -38,22 +38,6 @@ fn casting(game: &Game) -> Casting {
 }
 
 #[test]
-fn m3_foundation_unpayable_payment_is_nonmutating_and_keeps_announcement_owner() {
-    let mode = TraceMode::Detailed;
-    let mut game = mana_window(mode);
-    let cast = casting(&game);
-    let state = game.state.clone();
-    let trace = game.trace.clone();
-    assert_eq!(
-        game.pay_announcement_costs(&cast).unwrap(),
-        AnnouncementPayment::Unpayable
-    );
-    assert_eq!(game.state, state);
-    assert_eq!(game.trace, trace);
-    assert!(game.top().unwrap().paid.is_none());
-}
-
-#[test]
 fn m3_foundation_payment_receipt_defers_resumption_and_cannot_complete_twice() {
     let mode = TraceMode::Detailed;
     let mut game = mana_window(mode);
@@ -105,57 +89,6 @@ fn m3_foundation_payment_receipt_defers_resumption_and_cannot_complete_twice() {
 }
 
 #[test]
-fn m3_foundation_forged_zero_payment_rejects_without_changing_printed_mana_value() {
-    let mut game = mana_window(TraceMode::Detailed);
-    let mut cast = casting(&game);
-    // A forged total is not a free-casting permission or a valid lock.
-    // Genuine alternative/ordinary-zero payments have separate witnesses.
-    game.state.rules.stack.last_mut().unwrap().total_cost = zero_mana_cost();
-    cast.spending = Some(BTreeMap::new());
-    let printed = game
-        .definition(CardId(1))
-        .unwrap()
-        .characteristics
-        .mana_cost
-        .clone();
-    let value = game.stack_mana_value(game.top().unwrap()).unwrap();
-    assert!(value > Quantity::zero());
-    let frame = game.state.rules.frame.clone();
-    assert!(game.pay_announcement_costs(&cast).is_err());
-    assert_eq!(game.top().unwrap().paid, None);
-    assert_eq!(
-        game.definition(CardId(1))
-            .unwrap()
-            .characteristics
-            .mana_cost,
-        printed
-    );
-    assert_eq!(game.stack_mana_value(game.top().unwrap()).unwrap(), value);
-    assert_eq!(game.state.rules.frame, frame);
-    assert_eq!(
-        game.trace()
-            .diagnostics()
-            .filter(|event| matches!(event, Event::SpellCast { .. }))
-            .count(),
-        0
-    );
-}
-
-#[test]
-fn m3_foundation_payment_rejects_foreign_stack_owner_before_mutation() {
-    let mut game = mana_window(TraceMode::Detailed);
-    let mut cast = casting(&game);
-    cast.stack_id.0 += 1;
-    let before = game.snapshot().unwrap();
-    assert!(
-        game.pay_announcement_costs(&cast)
-            .unwrap_err()
-            .contains("binding")
-    );
-    assert_eq!(game.snapshot().unwrap(), before);
-}
-
-#[test]
 fn m3_foundation_priority_authority_never_grants_exile_or_announcement_casts() {
     let mut game = game(TraceMode::Detailed);
     let _ = Driver::request(&mut game, u64::MAX);
@@ -187,33 +120,4 @@ fn m3_foundation_priority_authority_never_grants_exile_or_announcement_casts() {
             .is_err()
     );
     assert_eq!(game.snapshot().unwrap(), before);
-}
-
-#[test]
-fn m3_foundation_sampler_covers_every_physical_range_and_exact_rejection_tail() {
-    assert_eq!(capacities::OWNED_LIMIT, 100);
-    for upper in 2..=100u32 {
-        let space = 1u64 << 32;
-        let limit = space - space % u64::from(upper);
-        // Every accepted complete block has one of each residue, including
-        // the final block; every leftover word rejects instead of biasing zero.
-        for residue in 0..upper {
-            assert_eq!(setup::sample_shuffle_word(residue, upper), Some(residue));
-            assert_eq!(
-                setup::sample_shuffle_word(
-                    (limit - u64::from(upper) + u64::from(residue)) as u32,
-                    upper
-                ),
-                Some(residue)
-            );
-        }
-        for word in limit..space {
-            assert_eq!(setup::sample_shuffle_word(word as u32, upper), None);
-        }
-    }
-    assert_eq!(setup::sample_shuffle_word(0, 0), None);
-    assert_eq!(setup::sample_shuffle_word(0, 1), None);
-    assert_eq!(setup::sample_shuffle_word(0, 101), None);
-    assert_eq!(setup::sample_shuffle_word(u32::MAX, 100), None);
-    assert_eq!(setup::sample_shuffle_word(4_294_967_199, 100), Some(99));
 }

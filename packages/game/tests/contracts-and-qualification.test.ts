@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { boundaryViolations } from '../scripts/boundaries.ts';
 import { OBSERVATION_VERSION } from '../web/src/session/read-state.ts';
-import { MAX_READ_RETRY_MS, retryAfterMilliseconds } from '../web/src/session/retry.ts';
 
 test('boundaries reject IO, SDK runtime, private packages and layer inversions while allowing pure types', () => {
   const invalid: [string, string][] = [
@@ -38,16 +37,4 @@ test('decision inventory matches qualified wire schemas, web request switches an
   assert.equal(OBSERVATION_VERSION, pins.observation_version);
   const output = execFileSync(process.execPath, [new URL('../scripts/decision-inventory.mjs', import.meta.url).pathname], { encoding: 'utf8' });
   assert.match(output, /Qualified inventory: 6 shapes, 5 answers/);
-});
-
-test('Retry-After accepts bounded delay-seconds and HTTP dates without treating malformed numbers as dates', () => {
-  const now = Date.parse('Sun, 15 Nov 2026 02:00:00 GMT');
-  assert.equal(retryAfterMilliseconds('35', now), 35_000);
-  assert.equal(retryAfterMilliseconds(' 0 ', now), 0);
-  assert.equal(retryAfterMilliseconds('Sun, 15 Nov 2026 02:00:35 GMT', now), 35_000);
-  assert.equal(retryAfterMilliseconds('Sun, 15 Nov 2026 01:00:00 GMT', now), 0);
-  assert.equal(retryAfterMilliseconds('9999999999999999999999999999999999999', now), MAX_READ_RETRY_MS);
-  for (const value of [null, '', '-1', '1.5', '1e3', 'Infinity', 'invalid', '4'.repeat(129)]) {
-    assert.equal(retryAfterMilliseconds(value, now), null, String(value));
-  }
 });

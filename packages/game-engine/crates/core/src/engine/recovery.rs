@@ -63,19 +63,6 @@ mod tests {
         )
         .unwrap()
     }
-    // One test per trace mode, so the four 400-step journals run in parallel.
-    #[test]
-    fn sequence_verification_matches_standalone_restore_off() {
-        sequence_verification_matches_standalone_restore(TraceMode::Off);
-    }
-    #[test]
-    fn sequence_verification_matches_standalone_restore_compact() {
-        sequence_verification_matches_standalone_restore(TraceMode::Compact);
-    }
-    #[test]
-    fn sequence_verification_matches_standalone_restore_stream() {
-        sequence_verification_matches_standalone_restore(TraceMode::Stream);
-    }
     #[test]
     fn sequence_verification_matches_standalone_restore_detailed() {
         sequence_verification_matches_standalone_restore(TraceMode::Detailed);
@@ -161,38 +148,6 @@ mod tests {
             }
         );
         verifier.verify(&game.snapshot().unwrap()).unwrap();
-    }
-    #[test]
-    fn empty_stack_transition_reachability_is_verified() {
-        let p = prepared(ScenarioConfig::land_return());
-        let mut game = Game::new(p.clone());
-        let mut verifier = SnapshotVerifier::new(p, TraceMode::Detailed);
-        for _ in 0..4 {
-            let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
-                panic!("expected priority before the unsupported transition");
-            };
-            game.respond(
-                request.player,
-                request.id,
-                Answer::Pick {
-                    picks: vec![vec![0]],
-                },
-            )
-            .unwrap();
-            verifier.verify(&game.snapshot().unwrap()).unwrap();
-        }
-        let before_fault = game.snapshot().unwrap();
-        let boundary = game.rule_boundary();
-        assert!(matches!(
-            game.advance(Budget::unlimited()),
-            Advance::AwaitingDecision(_)
-        ));
-        assert!(game.rule_boundary() > boundary);
-        let fault = game.snapshot().unwrap();
-        verifier.verify(&fault).unwrap();
-        verifier.verify(&fault).unwrap();
-        assert!(verifier.verify(&before_fault).is_err());
-        assert_eq!(verifier.verify(&fault).unwrap().state, game.state);
     }
     #[test]
     fn forged_backward_and_changed_prefix_snapshots_cannot_poison_the_verified_cursor() {

@@ -2072,7 +2072,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         let controller = *active == PlayerExpr::you(self.env.context);
         let everyone = *active == PlayerExpr::EachPlayer;
         let admitted = match step {
-            BeginningStep::Upkeep | BeginningStep::End => everyone || controller,
+            // CR 505.1: the precombat main phase begins each turn once.
+            BeginningStep::Upkeep | BeginningStep::End | BeginningStep::PrecombatMain => {
+                everyone || controller
+            }
             BeginningStep::EndOfCombat => everyone,
             _ => false,
         };
@@ -2369,6 +2372,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
+                InstallableRule::SpellAbility(grant) => self.player(&grant.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target { target } => self
@@ -2430,6 +2434,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            // CR 607.2d: a source's entry choice is read only by its
+            // static (`kir::statics`).
+            Change::SetColors {
+                colors: ColorsValue::SourceChosen {},
+            } => scope("source-chosen colors outside a static"),
             Change::AddTypes { kinds } => {
                 if kinds.is_empty() {
                     return kind("empty type change");
@@ -3482,6 +3491,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                             condition.as_ref(),
                         )?;
                     }
+                    // CR 106.4, 701.22a: the controller's own mana or scry.
+                    // The step event is the mana's origin (CR 605.1b).
+                    (
+                        None,
+                        Node::Do(
+                            Verb::AddMana { player, .. } | Verb::PartitionLibraryTop { player, .. },
+                        ),
+                    ) if *player == PlayerExpr::you(Context::Triggered) && !event.this_turn => {
+                        let step = TriggerCondition::on(event.pattern.clone());
+                        self.resolution_trigger_children(program, &[child], false, Some(&step))?;
+                    }
                     (None, Node::Do(Verb::Damage { .. })) if condition.is_some() => {
                         self.resolution_trigger_children(
                             program,
@@ -4430,6 +4450,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
                 InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
+                InstallableRule::SpellAbility(_) => Capability::RuleStaticsV1,
             });
         }
         Verb::InstallReplacement {

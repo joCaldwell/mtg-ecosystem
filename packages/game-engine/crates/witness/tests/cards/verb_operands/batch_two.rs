@@ -13,11 +13,6 @@ macro_rules! frozen {
     };
 }
 
-#[track_caller]
-fn rejects(raw: &str, path: &str, reason: &str) {
-    crate::rejects_at(mtg_witness::CURRENT_MANIFEST, raw, path, reason);
-}
-
 fn scenario(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in cards {
@@ -55,55 +50,6 @@ fn choice(game: &mut Game, wanted: Reason<Rules>) -> Decision<Rules> {
         Driver::pass(game);
     }
     panic!("no {wanted:?} decision");
-}
-
-#[test]
-fn counters_follow_the_target_incarnation_through_destroy_and_exile() {
-    let battlegrowth = frozen!("650bf82e-7f83-470c-bf4a-34281bfe9341");
-    for (card, name, destination, life) in [
-        (
-            frozen!("57fd34d3-3e30-4467-bace-3f4dc2a85c80"),
-            "Parting Thoughts",
-            Zone::Graveyard { owner: PlayerId(0) },
-            39,
-        ),
-        (
-            frozen!("b233a9e4-0b4c-41e8-a5b8-77824241966b"),
-            "Flay Essence",
-            Zone::Exile,
-            41,
-        ),
-    ] {
-        let prepared = scenario(&[battlegrowth, card])
-            .permanent_or_hand("Battlegrowth", 0, 0, true)
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .library_card("Island", 0)
-            .empty_libraries()
-            .prepare();
-        let mut game = Game::new(prepared);
-        let bear = Driver::object(&game, 2);
-        Driver::cast(&mut game, CardId(0));
-        Driver::pick_object(&mut game, bear);
-        Driver::pay(&mut game, &[3]);
-        resolve(&mut game);
-        Driver::cast(&mut game, CardId(1));
-        Driver::pick_object(&mut game, bear);
-        Driver::pay(&mut game, &[4, 5, 6]);
-        resolve(&mut game);
-        assert_eq!(game.zone(Driver::object(&game, 2)), Some(destination));
-        assert_eq!(game.state.rules.players[0].life, life.into());
-        let drawn_card = if life == 39 {
-            Zone::Hand { owner: PlayerId(0) }
-        } else {
-            Zone::Library { owner: PlayerId(0) }
-        };
-        assert_eq!(game.zone(Driver::object(&game, 7)), Some(drawn_card));
-    }
 }
 
 #[test]
@@ -152,32 +98,6 @@ fn color_cardinality_is_shared_by_move_and_sacrifice() {
             assert_eq!(game.zone(Driver::object(&game, id)), Some(zone));
         }
     }
-}
-
-/// Villainous Wrath's subject-relative count feeds its life loss.
-#[test]
-fn subject_relative_counts_feed_life_loss() {
-    let mut game = Game::new(
-        scenario(&[frozen!("1c7c1867-20cb-4035-bb2a-42760edf0a55")])
-            .permanent_or_hand("Villainous Wrath", 0, 0, true)
-            .permanent_or_hand("Soul's Attendant", 1, 1, false)
-            .permanent_or_hand("Storm Crow", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Storm Crow", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    pick_player(&mut game, PlayerId(1));
-    Driver::pay(&mut game, &[5, 6, 7, 8, 9]);
-    resolve(&mut game);
-    assert_eq!(game.state.rules.players[0].life, 40.into());
-    assert_eq!(game.state.rules.players[1].life, 37.into());
 }
 
 /// CR 608.2c: Chaotic Backlash's "permanents they control" names the target
@@ -259,29 +179,6 @@ fn coerced_confession_counts_creatures_milled_into_the_targets_graveyard() {
 }
 
 #[test]
-fn a_mill_destination_read_also_feeds_life_loss() {
-    let mut game = Game::new(
-        scenario(&[frozen!("c724dd2e-c62d-4a20-a1b9-54264d0b811a")])
-            .permanent_or_hand("Liliana's Indignation", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Island", 0)
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let request = Driver::request(&mut game, 1);
-    assert_eq!(request.reason, Reason::AnnounceX);
-    Driver::answer(&mut game, 1, Answer::Number { value: 2.into() });
-    pick_player(&mut game, PlayerId(1));
-    Driver::pay(&mut game, &[1, 2, 3]);
-    resolve(&mut game);
-    assert_eq!(game.state.rules.players[1].life, 38.into());
-}
-
-#[test]
 fn draw_quantity_uses_completed_draws_and_keeps_choices_private() {
     let mut game = Game::new(
         scenario(&[frozen!("46db3dc2-9eb1-4be3-96f9-0013119fcd97")])
@@ -318,146 +215,4 @@ fn draw_quantity_uses_completed_draws_and_keeps_choices_private() {
     );
     Driver::answer(&mut game, 1, request.pick_objects(vec![drawn]));
     resolve(&mut game);
-}
-
-#[test]
-fn draw_quantity_also_feeds_life_loss_in_the_selected_mode() {
-    let mut game = Game::new(
-        scenario(&[frozen!("57ea9f63-8267-4303-a3dd-9ded220294dc")])
-            .permanent_or_hand("Rise of the Deathbringer", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .libraries("Forest", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let request = Driver::request(&mut game, 1);
-    assert_eq!(request.reason, Reason::ChooseModes);
-    let mode = request
-        .candidates
-        .iter()
-        .find(|candidate| matches!(candidate, Candidate::Modes { mask: 1, .. }))
-        .unwrap();
-    Driver::answer(&mut game, 1, request.pick_one(mode).unwrap());
-    Driver::pay(&mut game, &[2, 3, 4, 5, 6]);
-    resolve(&mut game);
-    assert_eq!(game.state.rules.players[0].life, 38.into());
-    assert_eq!(game.zone(Driver::object(&game, 1)), Some(Zone::Battlefield));
-}
-
-#[test]
-fn filtered_public_graveyard_sets_can_move_or_supply_an_actual_count() {
-    let own = Zone::Graveyard { owner: PlayerId(0) };
-    let opponent = Zone::Graveyard { owner: PlayerId(1) };
-    for (card, name, exile) in [
-        (
-            frozen!("a69a24d0-ca58-4a44-8af1-a3bd1608d2f9"),
-            "Raise the Past",
-            false,
-        ),
-        (
-            frozen!("ce00e0d0-c6f4-4fe8-97c3-7279b06d8fdb"),
-            "Crypt Incursion",
-            true,
-        ),
-    ] {
-        let mut game = Game::new(
-            scenario(&[card])
-                .permanent_or_hand(name, 0, 0, true)
-                .card("Grizzly Bears", 0, 0, own)
-                .card("Storm Crow", 0, 0, own)
-                .card("Darksteel Myr", 0, 0, own)
-                .card("Llanowar Elves", 1, 1, opponent)
-                .card("Forest", 0, 0, own)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .empty_libraries()
-                .prepare(),
-        );
-        Driver::cast(&mut game, CardId(0));
-        if exile {
-            pick_player(&mut game, PlayerId(0));
-            Driver::pay(&mut game, &[6, 7, 8]);
-        } else {
-            Driver::pay(&mut game, &[6, 7, 8, 9]);
-        }
-        resolve(&mut game);
-        let destination = if exile {
-            Zone::Exile
-        } else {
-            Zone::Battlefield
-        };
-        for id in 1..=2 {
-            assert_eq!(game.zone(Driver::object(&game, id)), Some(destination));
-        }
-        assert_eq!(
-            game.zone(Driver::object(&game, 3)),
-            Some(if exile { Zone::Exile } else { own })
-        );
-        assert_eq!(game.zone(Driver::object(&game, 4)), Some(opponent));
-        assert_eq!(game.zone(Driver::object(&game, 5)), Some(own));
-        assert_eq!(
-            game.state.rules.players[0].life,
-            (if exile { 49 } else { 40 }).into()
-        );
-    }
-}
-
-#[test]
-fn that_player_discards_after_their_damage() {
-    let mut game = Game::new(
-        scenario(&[frozen!("aba5c046-2f8c-4749-b347-9a7d8cb1c865")])
-            .permanent_or_hand("Ozai's Cruelty", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, true)
-            .permanent_or_hand("Forest", 1, 1, true)
-            .permanent_or_hand("Forest", 0, 0, true)
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    pick_player(&mut game, PlayerId(1));
-    Driver::pay(&mut game, &[1, 2, 3]);
-    let request = choice(&mut game, Reason::ResolveDiscard);
-    assert_eq!(request.player, PlayerId(1));
-    assert_eq!(game.state.rules.players[1].life, 38.into());
-    let selected = [4, 5].map(|id| Driver::object(&game, id));
-    assert_eq!(request.objects_offered(), selected);
-    Driver::answer(&mut game, 1, request.pick_objects(selected.into()));
-    resolve(&mut game);
-    assert_eq!(
-        game.zone(Driver::object(&game, 6)),
-        Some(Zone::Hand { owner: PlayerId(0) })
-    );
-}
-
-#[test]
-fn unproved_result_and_player_shapes_are_located() {
-    for (card, path, reason) in [
-        (
-            frozen!("b17ea905-0696-4e58-b564-557e87236e27"),
-            "operand",
-            "operand:filter:relation",
-        ),
-        (
-            frozen!("e5223a09-f732-4747-8914-e6546ab0ef4c"),
-            "operand",
-            "operand:set:graveyard_entry_owner",
-        ),
-        (
-            frozen!("a46f9136-b904-403e-b263-e99c9a2fe2ec"),
-            "account",
-            "account:vocabulary:effect=double-counters",
-        ),
-    ] {
-        rejects(card, path, reason);
-    }
 }

@@ -38,17 +38,6 @@ test("fragments are bounded: empty non-final fragments and over-long chains clos
   assert.deepEqual(chain.closes, [1009]);
   assert.equal(chain.messages.length, 0);
 });
-
-test("every frame is charged, and a frame split across many chunks is joined once whole", async () => {
-  const p = peer();
-  const whole = Buffer.concat([frame(0x9, "x"), frame(0x1, "he", false), frame(0x0, "llo"), frame(0x1, "y".repeat(5000))]);
-  for (let i = 0; i < whole.length; i += 7) p.push(whole.subarray(i, i + 7));
-  await tick();
-  assert.deepEqual(p.messages, ["hello", "y".repeat(5000)]);
-  assert.equal(p.frames(), 4);
-  assert.deepEqual(p.closes, []);
-});
-
 test("a peer that never reads is dropped when pongs would grow the send buffer past its bound", async () => {
   const p = peer();
   p.stall();

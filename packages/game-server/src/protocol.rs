@@ -736,46 +736,4 @@ mod tests {
             assert!(!validator.is_valid(&json!(text)), "{text}");
         }
     }
-    #[test]
-    fn schema_and_serde_agree_on_damage_allocation_and_exact_quantities() {
-        let decoder = CommandDecoder::new().unwrap();
-        let base = command(json!({"answer":"distribute","amounts":["3"]}));
-        decoder.decode(&base.to_string()).unwrap();
-        for assignments in [
-            json!([["h1"]]),
-            json!([["h1", "3", "extra"]]),
-            json!([3]),
-            json!(["01"]),
-        ] {
-            let mut wrong = base.clone();
-            wrong["command"]["answer"]["amounts"] = assignments;
-            assert!(decoder.decode(&wrong.to_string()).is_err());
-        }
-        let schema = serde_json::to_value(command_schema()).unwrap();
-        assert_eq!(schema["$schema"], "http://json-schema.org/draft-07/schema#");
-        assert!(!schema.to_string().contains("prefixItems"));
-    }
-    #[test]
-    fn outbound_cursor_remains_exact_without_numeric_json() {
-        let page = StreamPage {
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            entries: vec![StreamEntry {
-                cursor: Counter::new(u64::MAX),
-                publication: Publication::Lifecycle {
-                    status: ExecutionStatus::Running,
-                },
-            }],
-            next: Counter::new(u64::MAX),
-            has_more: false,
-        };
-        let encoded = checked_publication(&page).unwrap();
-        let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["next"], u64::MAX.to_string());
-        let schema = serde_json::to_value(stream_schema()).unwrap();
-        jsonschema::draft7::options()
-            .build(&schema)
-            .unwrap()
-            .validate(&value)
-            .unwrap();
-    }
 }

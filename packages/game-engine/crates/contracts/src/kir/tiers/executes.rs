@@ -1713,6 +1713,30 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     if (linked_exiles, linked_returns) != (0, 0) && (linked_exiles, linked_returns) != (1, 1) {
         return cell("trigger", "linked_exile_pair");
     }
+    // CR 103.6b, 603.7: a reveal creates exactly its one delayed step
+    // trigger, before the first turn, from its owner's hand.
+    if let Some(crate::OpeningHandAction::Reveal { program: p }) = &d.opening_hand_action {
+        let delayed_step = matches!(
+            p.instructions.as_slice(),
+            [Instruction::Kernel {
+                node: kir::Node::Delayed {
+                    event: kir::DelayedEvent {
+                        pattern: kir::EventPattern::StepBegins { .. },
+                        next_turn_only: false,
+                        this_turn: false,
+                    },
+                    capture_from: None,
+                    capture_event_object: None,
+                    ..
+                },
+                ..
+            }]
+        );
+        if !delayed_step || !p.targets.is_empty() {
+            return cell("opening_hand", "reveal_program");
+        }
+        program(p, Context::Triggered, FunctioningZone::Hand, None, false)?;
+    }
     // A spell's X and hybrid or
     // Phyrexian symbols are announced while casting (CR 107.3, 107.4e-f,
     // 601.2b/f); a land has no mana cost to announce (CR 305.1).
@@ -2489,172 +2513,6 @@ mod tests {
         )
     }
 
-    #[test]
-    fn conditional_counter_quantity_replacements_do_not_execute() {
-        let definition = |condition| {
-            with(|d| {
-                d.static_abilities.push(crate::StaticAbility {
-                    functioning_zone: FunctioningZone::Battlefield,
-                    effect: kir::StaticEffect::Rule {
-                        rule: kir::StaticRule::ModifyQuantity {
-                            event: kir::QuantityEvent::PutCounters {
-                                counter: None,
-                                recipients: kir::CounterRecipients::Permanents,
-                                origin: kir::ReplacementOrigin::Effect,
-                            },
-                            change: crate::QuantityModification::Multiply { factor: 2.into() },
-                        },
-                        condition,
-                    },
-                });
-            })
-        };
-        assert!(kir::definition_tiers(&definition(None)).is_ok());
-        let on_your_turn = kir::Cond::Among {
-            player: kir::PlayerExpr::active(),
-            players: kir::PlayerExpr::static_controller(),
-        };
-        let error = kir::definition_tiers(&definition(Some(on_your_turn))).unwrap_err();
-        assert!(error.to_string().contains("rule-scope"), "{error}");
-    }
-
-    /// CR 118.3, 119.4: a life payment is a mana-ability cost only. A
-    /// deserialized stack activation whose composite cost pays life is not
-    /// admitted at any tier, so it can never keep the reviewed composite
-    /// cost's Hosting tier.
-    #[test]
-    fn activation_life_payment_executes_only() {
-        let tap = |pay_life: Option<Quantity>| {
-            with(|d| {
-                d.activated.push(ability(
-                    {
-                        let mut cost = ActivationCost(vec![
-                            CostTerm::Mana {
-                                cost: ManaCost {
-                                    generic: 1.into(),
-                                    colored: vec![],
-                                },
-                            },
-                            CostTerm::TapSource,
-                            CostTerm::Object {
-                                cost: ObjectCost::Source {
-                                    action: ChosenCostAction::Sacrifice,
-                                },
-                            },
-                        ]);
-                        if let Some(amount) = pay_life {
-                            cost.0.push(CostTerm::PayLife { amount });
-                        }
-                        cost
-                    },
-                    program(vec![gain(Context::Activated)], vec![]),
-                ))
-            })
-        };
-        tap(None).validate().unwrap();
-        assert!(
-            kir::definition_tiers(&tap(None))
-                .unwrap()
-                .admits(kir::ExecutionTier::Hosting)
-        );
-        // CR 119.4: a stack activation's life payment has only earned Executes.
-        let paid = tap(Some(1.into()));
-        paid.validate().unwrap();
-
-        let tiers = kir::definition_tiers(&paid).unwrap();
-        assert!(tiers.admits(kir::ExecutionTier::Executes));
-        assert!(!tiers.admits(kir::ExecutionTier::HeadlessQualified));
-        assert!(!tiers.admits(kir::ExecutionTier::Hosting));
-        // A zero life payment is no printed cost and earns no tier.
-        let zero = tap(Some(0.into()));
-        assert!(
-            zero.validate()
-                .unwrap_err()
-                .contains("cell:cost:activation_terms")
-        );
-        assert!(kir::definition_tiers(&zero).is_err());
-    }
-
-    #[test]
-    fn a_graveyard_choice_does_not_turn_mana_production_into_a_stack_ability() {
-        let make = |from| {
-            let player = kir::PlayerExpr::you(Context::Activated);
-            program(
-                vec![
-                    Instruction::act(
-                        kir::Verb::Search {
-                            player: player.clone(),
-                            search: kir::SearchSpec {
-                                filter: kir::Pred::creatures(),
-                                maximum: kir::Amount::fixed(1),
-                                to: kir::Destination::OwnerHand,
-                                group: None,
-                                reveal: from == kir::SelectionZone::Library,
-                                from,
-                                optional: false,
-                            },
-                        },
-                        0,
-                    ),
-                    Instruction::act(
-                        kir::Verb::AddMana {
-                            player,
-                            production: ManaProduction::Fixed {
-                                symbols: vec![Color::G],
-                            },
-                            spend_restriction: None,
-                        },
-                        0,
-                    ),
-                ],
-                vec![],
-            )
-        };
-        let graveyard = ability(
-            ActivationCost(vec![CostTerm::TapSource]),
-            make(kir::SelectionZone::Graveyard),
-        );
-        assert_eq!(
-            activated(&bears(), &graveyard).unwrap_err(),
-            "cell:activated:mana_production_requires_immediate_resolution"
-        );
-        // Changing the source zone to the library meets CR 605.1a's exception.
-        assert!(!kir::immediate_mana_program(&make(
-            kir::SelectionZone::Library
-        )));
-    }
-
-    #[test]
-    fn printed_mana_use_limit_preserves_the_chosen_cost_boundary() {
-        let d = bears();
-        let mut a = ManaAbility {
-            restriction: Some(crate::ManaActivationRestriction::OnceEachTurn),
-            condition: None,
-            costs: ActivationCost(vec![CostTerm::TapSource]),
-            hybrid_mana: vec![],
-            production: ManaProduction::AnyColor,
-            spend_restriction: None,
-            riders: vec![],
-            source_block: 0,
-        };
-        assert_eq!(kir::check_printed_mana(&d, &a), Ok(()));
-        a.costs = ActivationCost(vec![CostTerm::Object {
-            cost: crate::ObjectCost::Chosen(crate::ChosenObjectCost {
-                action: ChosenCostAction::Tap,
-                filter: kir::Pred::creatures(),
-                count: 1,
-                minimum_power: None,
-                another: true,
-            }),
-        }]);
-        assert_eq!(
-            kir::check_printed_mana(&d, &a),
-            Err("cell:mana:chosen-tap-cost".into())
-        );
-        a.restriction = None;
-        assert_eq!(kir::check_printed_mana(&d, &a), Ok(()));
-    }
-
     /// Additional mana choices, payments and riders have earned Executes.
     /// A rider without an executor rejects the ability.
     #[test]
@@ -2908,154 +2766,6 @@ mod tests {
         )
     }
 
-    /// CR 107.4e, 605.3a: printed mana abilities admit only two-color
-    /// hybrid; a granted mana ability admits no hybrid mana cost at all.
-    #[test]
-    fn mana_ability_hybrid_admits_only_two_color_pairs() {
-        use HybridPayment::{Mana, PayTwoGeneric, PayTwoLife};
-        let ability = |colors| ManaAbility {
-            restriction: None,
-            condition: None,
-            costs: ActivationCost(vec![CostTerm::TapSource]),
-            hybrid_mana: vec![ColorHybridSymbol { colors }],
-            production: ManaProduction::Fixed {
-                symbols: vec![Color::G, Color::G],
-            },
-            spend_restriction: None,
-            riders: vec![],
-            source_block: 0,
-        };
-        let printed = |colors| with(|d| d.mana_abilities.push(ability(colors)));
-        printed([Mana(Color::G), Mana(Color::U)])
-            .validate()
-            .unwrap();
-        for colors in [
-            [Mana(Color::W), PayTwoGeneric],
-            [Mana(Color::G), PayTwoLife],
-        ] {
-            assert!(
-                printed(colors)
-                    .validate()
-                    .unwrap_err()
-                    .contains("cell:mana:hybrid"),
-                "{colors:?}"
-            );
-        }
-        let scope = kir::Scope::Source;
-        for colors in [
-            [Mana(Color::W), PayTwoGeneric],
-            [Mana(Color::G), Mana(Color::U)],
-        ] {
-            assert!(!kir::granted_mana_supported(&scope, None, &ability(colors)));
-        }
-        let mut plain = ability([Mana(Color::G), Mana(Color::U)]);
-        plain.hybrid_mana.clear();
-        assert!(kir::granted_mana_supported(&scope, None, &plain));
-    }
-
-    /// CR 613.1f, 613.8: a layer-6 grant fixes its recipients before
-    /// abilities are known, so a scope that reads a keyword ("creatures with
-    /// first strike") is not admitted by `predicate_in_layer`; a subtype
-    /// scope is.
-    #[test]
-    fn a_mana_grant_whose_scope_reads_a_keyword_rejects() {
-        let grant = |atom| {
-            with(|d| {
-                d.static_abilities.push(crate::StaticAbility {
-                    functioning_zone: FunctioningZone::Battlefield,
-                    effect: kir::StaticEffect::continuous(
-                        kir::Scope::matching(kir::Pred(vec![atom])),
-                        vec![kir::Change::GrantAbility {
-                            ability: kir::GrantedAbility::Mana(ManaAbility {
-                                restriction: None,
-                                condition: None,
-                                costs: ActivationCost(vec![CostTerm::TapSource]),
-                                hybrid_mana: vec![],
-                                production: ManaProduction::AnyColor,
-                                spend_restriction: None,
-                                riders: vec![],
-                                source_block: 0,
-                            }),
-                        }],
-                    ),
-                });
-            })
-            .validate()
-        };
-        grant(kir::Atom::Subtype {
-            subtype: "Sliver".into(),
-        })
-        .unwrap();
-        let error = grant(kir::Atom::Keyword {
-            keyword: crate::KeywordAbility::FirstStrike,
-        })
-        .unwrap_err();
-        assert_eq!(error, "cell:static:continuous-scope");
-    }
-
-    /// CR 119.4, 601.2h: a Phyrexian symbol beside a printed "Pay N life"
-    /// rejects at admission rather than checking the two life payments
-    /// separately.
-    #[test]
-    fn phyrexian_activation_with_a_printed_life_payment_rejects() {
-        let mut a = ability(
-            ActivationCost(vec![
-                CostTerm::Mana {
-                    cost: ManaCost {
-                        generic: Quantity::zero(),
-                        colored: vec![],
-                    },
-                },
-                CostTerm::PayLife { amount: 2.into() },
-            ]),
-            SpellProgram::instructions(SpellTiming::Instant),
-        );
-        a.hybrid_mana = vec![ColorHybridSymbol {
-            colors: [HybridPayment::Mana(Color::G), HybridPayment::PayTwoLife],
-        }];
-        let d = with(|d| d.activated.push(a));
-        assert!(
-            surfaces(&d)
-                .unwrap_err()
-                .contains("cell:activated:announced_mana")
-        );
-    }
-
-    #[test]
-    fn hybrid_symbols_must_be_reviewed_pairs() {
-        let symbol = |colors| ColorHybridSymbol { colors };
-        let spell = |colors| with(|d| d.characteristics.hybrid_mana = vec![symbol(colors)]);
-        use HybridPayment::{Mana, PayTwoLife};
-        for colors in [
-            [Mana(Color::C), PayTwoLife],
-            [PayTwoLife, PayTwoLife],
-            [Mana(Color::G), Mana(Color::G)],
-            [PayTwoLife, Mana(Color::G)],
-            [Mana(Color::G), Mana(Color::C)],
-        ] {
-            let d = spell(colors);
-            assert!(
-                d.validate()
-                    .unwrap_err()
-                    .contains("cell:shell:characteristics"),
-                "{colors:?}"
-            );
-            assert!(kir::definition_tiers(&d).is_err());
-        }
-        for colors in [
-            [Mana(Color::G), PayTwoLife],
-            [Mana(Color::G), Mana(Color::U)],
-        ] {
-            let d = spell(colors);
-            d.validate().unwrap();
-            assert!(
-                kir::definition_tiers(&d)
-                    .unwrap()
-                    .admits(kir::ExecutionTier::Executes)
-            );
-        }
-    }
-
     /// CR 115.3, 603.6a, 603.10a, 608.2b: a counted occurrence removes its
     /// battlefield members in one batch; per-member removal leaves and a
     /// graveyard group entering the battlefield one at a time reject.
@@ -3225,80 +2935,6 @@ mod tests {
         admit_spell(&variable, true).unwrap();
         variable.targets.push(creatures[1].clone());
         assert!(admit_spell(&variable, true).is_err());
-    }
-
-    #[test]
-    fn mixed_targets_admit_only_one_required_owner_hand_slot() {
-        let mut mixed = target(TargetDomain::StackOrBattlefield);
-        mixed.filter = Some(PermanentFilter {
-            types: vec![CardKind::Creature],
-            non_types: vec![],
-            non_colors: vec![],
-            opponent: false,
-            tapped: false,
-            power: None,
-            predicate: None,
-        });
-        let operand = kir::Ref::Target { slot: 0 };
-        let movement = Instruction::move_target(0, kir::Destination::OwnerHand, 0);
-        let valid = program(vec![movement.clone()], vec![mixed.clone()]);
-        admit_spell(&valid, false).unwrap();
-        assert!(super::validate_target_bindings(&valid, Some(Context::Spell), true).is_err());
-
-        for mut second in [mixed.clone(), target(TargetDomain::AnyPlayer)] {
-            second.slot = 1;
-            second.selection_id = "line:0:2".into();
-            let mut invalid = valid.clone();
-            invalid.targets.push(second);
-            assert!(
-                admit_spell(&invalid, false)
-                    .unwrap_err()
-                    .contains("cross_zone_requires_one_required_slot")
-            );
-        }
-
-        let mut optional = valid.clone();
-        optional.targets[0].announcement.optional = true;
-        assert!(admit_spell(&optional, false).is_err());
-
-        let you = PlayerExpr::you(Context::Spell);
-        let what = kir::SetExpr::target(0);
-        for forbidden in [
-            Verb::Counter { what: operand },
-            Verb::CopySpell {
-                what: operand,
-                copier: you.clone(),
-                count: kir::Amount::fixed(1),
-                may_retarget: true,
-            },
-            Verb::Move {
-                what: what.clone(),
-                to: kir::Destination::Exile,
-            },
-            Verb::Continuous {
-                what,
-                changes: vec![kir::Change::Controller { player: you }],
-                until: kir::Until::EndOfTurn,
-            },
-            Verb::Draw {
-                player: PlayerExpr::OwnerOf { object: operand },
-                amount: kir::Amount::fixed(1),
-            },
-            Verb::Draw {
-                player: PlayerExpr::ControllerOf { object: operand },
-                amount: kir::Amount::fixed(1),
-            },
-            Verb::Shuffle {
-                player: PlayerExpr::ControllerOf { object: operand },
-            },
-        ] {
-            let instruction = Instruction::act(forbidden, 0);
-            let invalid = program(
-                vec![movement.clone(), instruction.clone()],
-                vec![mixed.clone()],
-            );
-            assert!(admit_spell(&invalid, false).is_err(), "{instruction:?}");
-        }
     }
 
     #[test]

@@ -7,11 +7,8 @@ use mtg_core::HistoryFact;
 
 const MONK: &str = record!("2d3998fc-a68a-4923-a456-b3e43ab6decb");
 const MORBID_OPPORTUNIST: &str = record!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5");
-const AJANIS_PRIDEMATE: &str = record!("95e94dea-5ac0-4d6f-adec-ca147aee861f");
 const MAZIREK: &str = record!("e0420f2c-d578-421e-ae75-e7dc5f70661a");
 const FAERIE_MASTERMIND: &str = record!("a984db23-40ea-428d-829f-e944267280f8");
-const MONOLOGUE_TAX: &str = record!("ace8e88e-ca6a-4bdf-8c6d-1b914fc00259");
-const MOUSE_TRAPPER: &str = record!("5b0a4530-6e19-41a2-9ea6-e4c8cf85b6c4");
 
 fn counters(g: &Game, object: ObjectId) -> Quantity {
     g.current(object).unwrap().plus_one_counters.clone()
@@ -88,80 +85,6 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
     assert_eq!(spells_this_turn(&g, 0), 3);
 }
 
-/// A spell cast before the Monk entered still counts (CR 603.2): the Monk
-/// is the second spell, so the spell after it is the third and the Monk,
-/// which was not on the battlefield as the second spell was cast, never
-/// triggers.
-#[test]
-fn turn_history_counts_spells_cast_before_the_source_entered() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MONK], TurnStep::PrecombatMain)
-                .permanent_or_hand("Monk of the Open Hand", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let bears = Driver::object(&g, 1);
-    grow(&mut g, 2, bears, 5);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4]);
-    settle(&mut g);
-    let monk = Driver::object(&g, 0);
-    assert_eq!(g.current(monk).unwrap().zone, Zone::Battlefield);
-    grow(&mut g, 3, monk, 6);
-    assert_eq!(spells_this_turn(&g, 0), 3);
-    assert_eq!(counters(&g, monk), 0.into());
-    assert_recoverable((&g).into());
-}
-
-/// The ledger resets as the next turn begins: on the opponent's turn the
-/// Monk's controller casts a first and then a second spell, and only the
-/// second triggers.
-#[test]
-fn turn_history_resets_at_the_next_turn() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MONK], TurnStep::PrecombatMain)
-                .permanent_or_hand("Monk of the Open Hand", 0, 0, false)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let monk = Driver::object(&g, 0);
-    let turn = g.state.rules.turn.number;
-    grow(&mut g, 1, monk, 5);
-    grow(&mut g, 2, monk, 6);
-    assert_eq!(counters(&g, monk), 1.into());
-    drive(&mut g, &[], |g| {
-        g.state.rules.turn.number == turn + 1
-            && g.state.rules.turn.step == TurnStep::Upkeep
-            && g.state.rules.priority == PlayerId(0)
-            && g.state.rules.stack.is_empty()
-    });
-    assert_eq!(spells_this_turn(&g, 0), 0);
-    checked(&g);
-    grow(&mut g, 3, monk, 7);
-    assert_eq!(counters(&g, monk), 1.into());
-    // Priority returns to the active opponent, who passes it back.
-    drive(&mut g, &[], |g| g.state.rules.priority == PlayerId(0));
-    grow(&mut g, 4, monk, 8);
-    assert_eq!(counters(&g, monk), 2.into());
-    assert_recoverable((&g).into());
-}
-
 /// Morbid Opportunist: "Whenever one or more other creatures die, draw a
 /// card. This ability triggers only once each turn." Infest kills two
 /// creatures at once and the ability triggers once (CR 603.2c); a later
@@ -208,43 +131,6 @@ fn turn_history_once_each_turn_limits_simultaneous_and_later_deaths() {
     settle(&mut g);
     assert!(g.current(nighthawk).is_err());
     assert_eq!(hand(&g, 0), before - 1);
-    assert_recoverable((&g).into());
-}
-
-/// Ajani's Pridemate: "Whenever you gain life, put a +1/+1 counter on this
-/// creature." Soul's Attendant's gain is one life-gain event (CR 119.9).
-#[test]
-fn turn_history_life_gain_event_triggers() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[AJANIS_PRIDEMATE], TurnStep::PrecombatMain)
-                .permanent_or_hand("Ajani's Pridemate", 0, 0, false)
-                .permanent_or_hand("Soul's Attendant", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let pridemate = Driver::object(&g, 0);
-    let before = life(&g, 0);
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[3, 4]);
-    settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&before, 1));
-    assert_eq!(counters(&g, pridemate), 1.into());
-    assert_eq!(
-        u32::try_from(
-            turn_history(&g, 0)
-                .filter(|fact| matches!(fact, HistoryFact::Life { gain: true, .. }))
-                .count()
-        )
-        .unwrap(),
-        1
-    );
-    assert!(turn_history(&g, 0).any(
-        |fact| matches!(fact, HistoryFact::Life { gain: true, amount } if *amount == 1.into())
-    ));
     assert_recoverable((&g).into());
 }
 
@@ -346,58 +232,5 @@ fn turn_history_each_sacrifice_triggers() {
     checked(&g);
     settle(&mut g);
     assert_eq!(counters(&g, mazirek), 2.into());
-    assert_recoverable((&g).into());
-}
-
-/// Valiant ("becomes the target ... for the first time each turn") needs a
-/// per-object targeting ledger, which the turn ledger does not keep, so the
-/// ordinal rejects by name instead of lowering as an unlimited trigger.
-#[test]
-fn turn_history_unledgered_ordinal_rejects_by_name() {
-    let result = mtg_witness::compile_pinned(MOUSE_TRAPPER);
-    assert!(
-        format!("{result:?}").contains("trigger:occurrence:becomes_target"),
-        "{result:?}"
-    );
-}
-
-/// Monologue Tax: "Whenever an opponent casts their second spell each turn,
-/// you create a Treasure token." The opponent's own count is read on the
-/// active player's turn, and the controller's spells never count toward it.
-#[test]
-fn turn_history_opponents_second_spell_counts_their_own_spells() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MONOLOGUE_TAX], TurnStep::PrecombatMain)
-                .permanent_or_hand("Monologue Tax", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Giant Growth", 1, 1, true)
-                .permanent_or_hand("Giant Growth", 1, 1, true)
-                .permanent_or_hand("Forest", 1, 1, false)
-                .permanent_or_hand("Forest", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let treasures = |g: &Game| {
-        g.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| {
-                o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card)
-            })
-            .count()
-    };
-    let (mine, theirs) = (Driver::object(&g, 1), Driver::object(&g, 4));
-    grow(&mut g, 2, mine, 3);
-    for (card, land, expected) in [(5, 7, 0), (6, 8, 1)] {
-        drive(&mut g, &[], |g| g.state.rules.priority == PlayerId(1));
-        grow(&mut g, card, theirs, land);
-        assert_eq!(treasures(&g), expected);
-    }
-    assert_eq!(spells_this_turn(&g, 1), 2);
     assert_recoverable((&g).into());
 }

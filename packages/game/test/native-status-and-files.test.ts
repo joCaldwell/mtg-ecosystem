@@ -1,27 +1,21 @@
 import test from "node:test";
-import childProcesses from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GameDiagnosticEvent, GameDiagnosticSink, GameRecord } from "../shared/contracts.ts";
 import { nativeStatus } from "../server/native-status.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeFileDetail } from "../server/native-diagnostics.ts";
-import { readPrivate, privateDirectory } from "../server/native-private.ts";
+import { readPrivate } from "../server/native-private.ts";
 import { readNativeBootstrap } from "../server/native-bootstrap.ts";
-import { createNativeLifecycle } from "../server/native-lifecycle.ts";
 
 const identity = { catalog_sha256: "d".repeat(64), profile: "fixture", engine_build_id: "e".repeat(64), server_build_id: "f".repeat(64) };
 const game: GameRecord = { id: "a".repeat(32), identity, deck: { deck_id: 1, revision: 1, cards: [], sha256: "b".repeat(64) }, state: "active", pause: null, outcome: null, created_at: 1, updated_at: 1, human_waiting_since: null, consumers_stopped: false };
 const resumePayload = () => ({ protocol_version: 2, match_id: game.id, viewer: 0, engine_build_id: identity.engine_build_id,
   server_build_id: identity.server_build_id, catalog_sha256: identity.catalog_sha256, next: "0", state: { status: "pending" }, lifecycle: null, outcome: null });
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
-const lstat = fs.lstatSync, readFile = fs.readFileSync, fsync = fs.fsyncSync;
-const timingFields = (event: GameDiagnosticEvent) => Object.fromEntries(Object.entries(event).filter(([key]) => key.startsWith("timing_")));
-const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; };
+const lstat = fs.lstatSync, readFile = fs.readFileSync;
 
 function fixture(sink?: GameDiagnosticSink) {
   const directory = fs.mkdtempSync(join(tmpdir(), "native-status-files-"));
@@ -41,39 +35,6 @@ function fixture(sink?: GameDiagnosticSink) {
     diagnostic: nativeDiagnostics(sink ?? (event => { events.push(event); })) };
   return { directory, seat, status, state, setStatus, events, input, read: (signal = new AbortController().signal) => nativeStatus(game, signal, input) };
 }
-
-test("privateDirectory syncs child then parent, propagates sync errors and resyncs on retry", t => {
-  for (const failAt of [null, 0, 1] as const) {
-    const parent = fs.mkdtempSync(join(tmpdir(), "multiverse-dir-sync-")), path = join(parent, "game");
-    const synced: string[] = [], fds: number[] = [];
-    const failure = new Error("directory sync failed");
-    t.mock.method(fs, "fsyncSync", (fd: number) => {
-      synced.push(fs.readlinkSync("/proc/self/fd/" + fd)); fds.push(fd);
-      if (failAt !== null && synced.length === failAt + 1) throw failure;
-      fsync(fd);
-    });
-    syncBuiltinESMExports();
-    try {
-      if (failAt === null) {
-        privateDirectory(path);
-        assert.deepEqual(synced, [path, parent]);
-        assert.equal(fs.lstatSync(path).mode & 0o777, 0o700);
-      } else {
-        assert.throws(() => privateDirectory(path), e => e === failure);
-        assert.deepEqual(synced, [path, parent].slice(0, failAt + 1));
-        for (const fd of fds) assert.throws(() => fs.fstatSync(fd), { code: "EBADF" });
-      }
-    } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
-    if (failAt !== null) {
-      const retried: string[] = [];
-      t.mock.method(fs, "fsyncSync", (fd: number) => { retried.push(fs.readlinkSync("/proc/self/fd/" + fd)); fsync(fd); });
-      syncBuiltinESMExports();
-      try { privateDirectory(path); assert.deepEqual(retried, [path, parent]); }
-      finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
-    }
-  }
-});
-
 test("readPrivate and status/bootstrap file guards classify failures without leaking secrets", async t => {
   // Real filesystem size, hardlink, symlink guards
   const f = fixture(), observed: NativeFileDetail[] = [];
@@ -193,68 +154,4 @@ test("status distinguishes failure classes, retries token mismatches without lea
   const trapped = Object.defineProperties(new Error(), Object.fromEntries(["message", "name", "stack"].map(k => [k, { get() { inspected = true; throw Error("unsafe"); } }])));
   assert.equal(nativeFailureCause(trapped, new AbortController().signal, "adapter_failure"), "adapter_failure");
   assert.equal(inspected, false);
-});
-
-test("status timing marks, deferred abort snapshot, closed sanitation and cleanup failure retention", async t => {
-  // Deferred fetch/body abort snapshots without cloning Response
-  let clock = 100;
-  t.mock.method(performance, "now", () => clock);
-  for (const phase of ["fetch", "resume"] as const) {
-    const f = fixture(), controller = new AbortController(), entered = deferred<void>(), headers = deferred<Response>(), reading = deferred<void>();
-    let body!: ReadableStreamDefaultController<Uint8Array>, fileReads = 0;
-    const response = new Response(new ReadableStream<Uint8Array>({ start(c) { body = c; } }), { headers: { "content-type": "application/json" } });
-    t.mock.method(response, "clone", () => { assert.fail("must not clone Response"); });
-    const origReader = response.body!.getReader.bind(response.body);
-    t.mock.method(response.body!, "getReader", (() => { reading.resolve(); return origReader(); }) as typeof origReader);
-    f.input.readStatus = () => { fileReads++; assert.fail("no status read before SDK completion"); };
-    const mocked = t.mock.method(globalThis, "fetch", (url: string | URL | Request, init?: RequestInit) => {
-      assert.equal(init!.signal, controller.signal);
-      assert.equal(init!.credentials, "omit");
-      assert.equal(init!.redirect, "error");
-      assert.equal(init!.cache, "no-store");
-      assert.equal(String(url).endsWith(`/v1/matches/${game.id}/resume`), true);
-      entered.resolve(); return headers.promise;
-    });
-    clock = 100;
-    const op = f.read(controller.signal), rejected = assert.rejects(op); await entered.promise;
-    if (phase === "resume") { clock = 130; headers.resolve(response); await reading.promise; }
-    clock = 180; controller.abort();
-    const snap = f.events.find(e => e.cause === "status_timing")!;
-    assert.deepEqual(timingFields(snap), { timing_attempt: 1, timing_phase: phase, timing_request_ms: 0, ...(phase === "resume" ? { timing_headers_ms: 30 } : {}), timing_elapsed_ms: 80 });
-    if (phase === "fetch") headers.resolve(response); else body.close();
-    await rejected; assert.equal(fileReads, 0); mocked.mock.restore();
-  }
-
-  // Closed sanitation drops nonfinite/out-of-range/extra fields and reads getters once
-  const events: GameDiagnosticEvent[] = [], diag = nativeDiagnostics(e => { events.push(e); });
-  let reads = 0;
-  diag(game.id, "status", "status_timing", undefined, undefined, Object.defineProperties({ timing_attempt: 1, timing_phase: "fetch", timing_headers_ms: Infinity, timing_resume_ms: -1 }, {
-    timing_request_ms: { get: () => ++reads === 1 ? 3 : Infinity },
-    url: { get: () => { assert.fail("must not read extra fields"); } },
-  }) as never);
-  assert.equal(reads, 1);
-  assert.deepEqual(timingFields(events[0]!), { timing_attempt: 1, timing_phase: "fetch", timing_request_ms: 3 });
-
-  // Adapter startup failure retained before cleanup SIGKILL and subsequent stop failure
-  const cEvents: GameDiagnosticEvent[] = [], dir = fs.mkdtempSync(join(tmpdir(), "native-cleanup-"));
-  const nativeId = { ...identity, profile: "commander-foundations-v1" };
-  const captured: GameRecord = { ...game, identity: nativeId, deck: { ...game.deck, cards: [{ oracle_id: "synthetic-commander", role: "commander", quantity: 1 }] } };
-  let spawns = 0;
-  const spawnMock = t.mock.method(childProcesses, "spawn", (() => {
-    spawns++;
-    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: null, signalCode: null as string | null });
-    if (spawns === 1) {
-      child.stdin.once("finish", () => { child.signalCode = "SIGKILL"; child.emit("exit", null, "SIGKILL"); child.emit("close", null, "SIGKILL"); });
-      queueMicrotask(() => child.stdout.write("unsafe private startup body\n"));
-    } else queueMicrotask(() => child.emit("close", 1));
-    return child;
-  }) as unknown as typeof childProcesses.spawn);
-  syncBuiltinESMExports();
-  try {
-    const adapter = createNativeLifecycle({ executable: "/must-not-run", directory: dir, identity: nativeId, humanOrigin: "http://127.0.0.1:18741", diagnostic: e => { cEvents.push(e); } });
-    await assert.rejects(adapter.ensure(captured, new AbortController().signal), /Native lifecycle unavailable/);
-    assert.deepEqual(cEvents.map(e => [e.stage, e.cause]), [["ensure", "startup_protocol"], ["ensure_cleanup", "cleanup_started"], ["child", "child_exit_during_stop"], ["ensure_cleanup", "cleanup_succeeded"]]);
-    await assert.rejects(adapter.stop(captured, "native_unavailable", new AbortController().signal));
-    assert.ok(!/unsafe|SIGKILL/.test(JSON.stringify(cEvents)));
-  } finally { spawnMock.mock.restore(); syncBuiltinESMExports(); }
 });

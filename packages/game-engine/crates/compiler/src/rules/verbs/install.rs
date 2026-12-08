@@ -6,7 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::rules::statics::{activate_prohibition, cast_prohibition, restricted_action};
-use kir::{DamageEvent, InstallableRule, PlayerRestriction, Until};
+use kir::{DamageEvent, HistoryZone, InstallableRule, PlayerRestriction, SpellAbilityGrant, Until};
 
 /// CR 611.2a, 514.2: "this turn". Other durations reject by name.
 fn until(effect: &str, duration: &Option<Box<ast::Duration>>) -> Result<Until, Failure> {
@@ -122,6 +122,59 @@ pub(super) fn prohibit(
         other => return Err(step("prohibit", &variant(other))),
     };
     Ok(cx.act(Verb::InstallRule { rule, until }))
+}
+
+/// CR 113.10, 611.2a, 702.85a: "as you cast spells from your hand this
+/// turn, they gain cascade". The archive's one form names the caster, the
+/// zone, the keyword and the duration literally, so each lowers without a
+/// choice; the spells are those cast after the rule is installed.
+pub(super) fn grant_cast_keyword(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectGrantCastKeyword,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let name = cast_keyword_name(e);
+    let ability = crate::compose::keywords::cast_keyword_trigger(name, true, cx.source_block)
+        .ok_or_else(|| step("grant-cast-keyword", &format!("keyword:{name}")))?;
+    Ok(cx.act(Verb::InstallRule {
+        rule: InstallableRule::SpellAbility(SpellAbilityGrant {
+            caster: PlayerExpr::you(cx.context),
+            spells: kir::Pred::default(),
+            from: Some(HistoryZone::OwnHand),
+            nth: None,
+            ability,
+        }),
+        until: Until::EndOfTurn,
+    }))
+}
+
+/// The keyword a cast-keyword grant prints.
+pub(crate) fn cast_keyword_name(e: &ast::EffectGrantCastKeyword) -> &'static str {
+    match e.keyword {
+        ast::LitCascade::Cascade => "cascade",
+    }
+}
+
+/// The operands of each "as you cast spells from your hand this turn, they
+/// gain cascade" step of a triggered ability, which [`grant_cast_keyword`]
+/// reads whole: its caster, zone and "they" are literals of the one form,
+/// and "they" names the spells of the same instruction, not an antecedent.
+/// The block account and the reference check omit them.
+pub(crate) fn cast_keyword_operands(ability: &ast::Ability) -> Vec<String> {
+    let ast::Ability::Triggered(ability) = ability else {
+        return vec![];
+    };
+    let mut whole = vec![];
+    for (sentence, body) in ability.effects.iter().enumerate() {
+        for (index, step) in body.steps.iter().enumerate() {
+            if matches!(step, ast::Effect::GrantCastKeyword(_)) {
+                for field in ["caster", "from", "what"] {
+                    whole.push(format!("/effects/{sentence}/steps/{index}/{field}"));
+                }
+            }
+        }
+    }
+    whole
 }
 
 #[cfg(test)]

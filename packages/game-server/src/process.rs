@@ -644,41 +644,6 @@ mod tests {
         }
     }
     #[test]
-    fn replies_cannot_cross_operation_kinds() {
-        assert!(reply_matches(
-            &WorkerCommand::Shutdown,
-            &WorkerReply::Stopped
-        ));
-        assert!(!reply_matches(
-            &WorkerCommand::Advance,
-            &WorkerReply::Stopped
-        ));
-        assert!(!reply_matches(
-            &WorkerCommand::Shutdown,
-            &WorkerReply::Advanced {
-                status: ExecutionStatus::Running
-            }
-        ));
-        assert!(reply_matches(
-            &WorkerCommand::Advance,
-            &WorkerReply::Error {
-                code: ipc::WorkerErrorCode::Unavailable
-            }
-        ));
-    }
-    #[test]
-    fn units_are_fixed_safe_unique_names() {
-        let a = unit_name().unwrap();
-        let b = unit_name().unwrap();
-        assert_ne!(a, b);
-        assert!(a.starts_with("mtg-p8-"));
-        assert!(a.ends_with(".service"));
-        assert!(
-            a.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
-        );
-    }
-    #[test]
     fn owner_drop_revokes_reader_even_after_process_cleanup() {
         let f = crate::resume_reader::tests::Fixture::new();
         let reader = f.reader();

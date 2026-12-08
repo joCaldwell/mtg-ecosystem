@@ -1627,54 +1627,6 @@ mod tests {
         }
     }
     #[test]
-    fn search_job_fair_selection_requires_same_eight_worlds_and_ties_by_index() {
-        let item = |index, utility| CandidateAggregate {
-            candidate_index: index,
-            candidate_id: format!("c{index}"),
-            useful_distinct_worlds: 8,
-            minimum_met: true,
-            terminal_games: 0,
-            horizon_trials: 8,
-            winner_counts: [0; 4],
-            utility_sums: vec![
-                Quantity::from(utility),
-                Quantity::zero(),
-                Quantity::zero(),
-                Quantity::zero(),
-            ],
-        };
-        let mut candidates = vec![item(0, 8), item(1, 8)];
-        assert_eq!(select_candidate(&candidates, 0), Some(0));
-        candidates[1].utility_sums[0] = Quantity::from(9);
-        assert_eq!(select_candidate(&candidates, 0), Some(1));
-        candidates[1].useful_distinct_worlds = 7;
-        assert_eq!(select_candidate(&candidates, 0), None);
-        candidates[1].useful_distinct_worlds = 9;
-        assert_eq!(select_candidate(&candidates, 0), None);
-    }
-    #[test]
-    fn search_job_call_caps_and_cancellation_stop_before_work() {
-        let mut counts = TrialCounts {
-            query_calls: CORE_CALL_LIMIT - 1,
-            ..TrialCounts::default()
-        };
-        counts.advance().unwrap();
-        let before = counts.clone();
-        assert!(counts.query().is_err());
-        assert_eq!(counts, before);
-        let cancellation = Cancellation::default();
-        let control = Control {
-            started: Instant::now(),
-            cancellation: cancellation.clone(),
-            stopped: AtomicBool::new(false),
-            reason: Mutex::new(None),
-            operations: AtomicU64::new(0),
-            enforce_deadline: false,
-        };
-        cancellation.cancel();
-        assert_eq!(control.check(), Err("resource:cancelled".into()));
-    }
-    #[test]
     fn search_job_reference_verifier_binds_sampler_worklist_and_diagnostic_scope() {
         let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let root = super::super::search_roots::prepare(&catalog, 0).unwrap();

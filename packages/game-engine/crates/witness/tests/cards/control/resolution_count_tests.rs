@@ -20,11 +20,7 @@ macro_rules! record {
 }
 
 const CHAIN_REACTION: &str = record!("086b2564-9114-4ba2-94fd-b490f98f38a7");
-const HELLKITE_IGNITER: &str = record!("12aba1d4-477f-4d36-96bb-c3c7bbd51b75");
-const CONFRONT_THE_UNKNOWN: &str = record!("221240c5-3c97-438c-b906-2508eacf190f");
-const SHAMANIC_REVELATION: &str = record!("d1d171de-1c6d-4fb9-817a-9c689c709f3d");
 const OVERWHELMING_STAMPEDE: &str = record!("e1e96802-fd0c-41f1-aa21-3287d75a0e88");
-const BECOME_THE_AVALANCHE: &str = record!("e5fcbbaf-9431-4fa8-ac11-12ace1f2054c");
 const SANGUIMANCY: &str = record!("f0a85525-b174-41d9-8871-870af29d3480");
 
 const P0: PlayerId = PlayerId(0);
@@ -190,71 +186,6 @@ fn overwhelming_stampede_reads_the_greatest_power_once() {
     assert_eq!(stats(&g, 9), pt(2, 2));
 }
 
-/// Become the Avalanche: "Draw a card for each creature you control with
-/// power 4 or greater. Then creatures you control get +X/+X until end of
-/// turn, where X is the number of cards in your hand." The second
-/// instruction counts the hand after the first one drew.
-#[test]
-fn become_the_avalanche_counts_the_hand_after_its_own_draw() {
-    let (mut g, lands) = game(Setup {
-        card: BECOME_THE_AVALANCHE,
-        hand: &["Lightning Bolt", "Lightning Bolt"],
-        land: "Forest",
-        mine: &["Colossal Dreadmaw", "Grizzly Bears"],
-        theirs: &["Colossal Dreadmaw"],
-    });
-    cast(&mut g, &lands, None);
-    resolve(&mut g);
-    assert_eq!(hand(&g), 3);
-    assert_eq!(stats(&g, 9), pt(9, 9));
-    assert_eq!(stats(&g, 10), pt(5, 5));
-    assert_eq!(stats(&g, 11), pt(6, 6));
-}
-
-/// Confront the Unknown: "Investigate, then target creature gets +1/+1
-/// until end of turn for each Clue you control." The Clue the first
-/// instruction created is counted.
-#[test]
-fn confront_the_unknown_counts_the_clue_it_just_created() {
-    let (mut g, lands) = game(Setup {
-        card: CONFRONT_THE_UNKNOWN,
-        hand: &[],
-        land: "Forest",
-        mine: &["Grizzly Bears"],
-        theirs: &[],
-    });
-    let bear = Driver::object(&g, 2);
-    cast(&mut g, &lands, Some(bear));
-    resolve(&mut g);
-    assert_eq!(stats(&g, 2), pt(3, 3));
-}
-
-/// Shamanic Revelation: "Draw a card for each creature you control. /
-/// Ferocious — You gain 4 life for each creature you control with power 4
-/// or greater." With no creatures both counts are zero: nothing is drawn
-/// and no life changes (CR 119.8).
-#[test]
-fn shamanic_revelation_multiplies_its_counts_and_does_nothing_for_zero() {
-    for (mine, drawn, gained) in [
-        (&[][..], 0, 0),
-        (&["Colossal Dreadmaw", "Grizzly Bears"][..], 2, 4),
-    ] {
-        let (mut g, lands) = game(Setup {
-            card: SHAMANIC_REVELATION,
-            hand: &[],
-            land: "Forest",
-            mine,
-            theirs: &["Colossal Dreadmaw"],
-        });
-        let mut life = g.state.rules.players[0].life.clone();
-        life.add(&Quantity::from(gained));
-        cast(&mut g, &lands, None);
-        resolve(&mut g);
-        assert_eq!(hand(&g), drawn, "{mine:?}");
-        assert_eq!(g.state.rules.players[0].life, life, "{mine:?}");
-    }
-}
-
 /// Sanguimancy: "You draw X cards and you lose X life, where X is your
 /// devotion to black." Both instructions read the same devotion: the
 /// counted draws change neither the battlefield nor a mana cost.
@@ -273,62 +204,4 @@ fn sanguimancy_draws_and_loses_its_devotion() {
     resolve(&mut g);
     assert_eq!(hand(&g), 3);
     assert_eq!(g.state.rules.players[0].life, life);
-}
-
-/// Hellkite Igniter: "{1}{R}: This creature gets +X/+0 until end of turn,
-/// where X is the number of artifacts you control." The counted source
-/// change uses a resolution count.
-#[test]
-fn hellkite_igniter_counts_artifacts_for_its_own_pump() {
-    let d = lowered(HELLKITE_IGNITER);
-    let json = serde_json::to_string(&d.activated).unwrap();
-    assert!(json.contains(r#""verb":"continuous""#), "{json}");
-    assert!(json.contains(r#""amount":"count""#), "{json}");
-    assert!(!json.contains("announced_x"), "{json}");
-}
-
-/// A synthetic program: "deals X damage to each creature, where X is the
-/// greatest power among creatures you control. Creatures you control get
-/// +1/+1 until end of turn." The damage's recorded X stays valid after the
-/// later pump raises that power (CR 608.2h); every quantum re-validates it.
-#[test]
-fn recorded_set_damage_count_survives_a_later_change_to_its_source() {
-    let mut definition = lowered(CHAIN_REACTION);
-    let program = definition.spell.as_mut().unwrap();
-    let json = serde_json::to_string(&program.instructions).unwrap();
-    let count = r#"{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"}]}}"#;
-    let mine = r#"[{"atom":"type","kind":"creature"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}]"#;
-    let greatest = format!(
-        r#"{{"amount":"greatest","set":{{"set":"matching","zone":{{"zone":"battlefield"}},"filter":{mine}}},"stat":"power"}}"#
-    );
-    assert!(json.contains(count), "{json}");
-    program.instructions = serde_json::from_str(&json.replace(count, &greatest)).unwrap();
-    let mine: mtg_contracts::kir::Pred = serde_json::from_str(mine).unwrap();
-    program.instructions.push(Instruction::pump(
-        mtg_contracts::kir::SetExpr::battlefield(mine),
-        Quantity::from(1),
-        Quantity::from(1),
-        0,
-    ));
-    let (mut g, lands) = game_with(
-        definition,
-        Setup {
-            card: CHAIN_REACTION,
-            hand: &[],
-            land: "Mountain",
-            mine: &["Grizzly Bears", "Grizzly Bears"],
-            theirs: &["Colossal Dreadmaw"],
-        },
-    );
-    cast(&mut g, &lands, None);
-    resolve(&mut g);
-    let dreadmaw = g.current(Driver::object(&g, 7)).unwrap();
-    assert_eq!(dreadmaw.marked_damage, 2.into());
-    // Two damage, then +1/+1: each Bear survives as a 3/3.
-    for bear in [5, 6] {
-        let bear_now = g.current(Driver::object(&g, bear)).unwrap();
-        assert_eq!(bear_now.zone, Zone::Battlefield);
-        assert_eq!(bear_now.marked_damage, 2.into());
-        assert_eq!(stats(&g, bear), pt(3, 3));
-    }
 }

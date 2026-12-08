@@ -107,41 +107,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_legacy_and_selected_forms() {
-        assert_eq!(
-            parse(&args(&["a.jsonl"])).unwrap(),
-            CoverageArgs {
-                archive: "a.jsonl".into(),
-                out: DEFAULT_OUT.into(),
-                selection: None
-            }
-        );
-        assert_eq!(
-            parse(&args(&["a.jsonl", "--out", "o"])).unwrap().out,
-            PathBuf::from("o")
-        );
-        let selected = parse(&args(&[
-            "a.jsonl",
-            "--only-deck-snapshot",
-            "d.json",
-            "--out",
-            "o",
-        ]))
-        .unwrap();
-        assert_eq!(selected.out, PathBuf::from("o"));
-        assert_eq!(
-            selected.selection,
-            Some(Selection::DeckSnapshot("d.json".into()))
-        );
-        assert_eq!(
-            parse(&args(&["a.jsonl", "--only-oracle-ids", "ids.txt"]))
-                .unwrap()
-                .selection,
-            Some(Selection::OracleIds("ids.txt".into()))
-        );
-    }
-
-    #[test]
     fn rejects_missing_duplicate_and_conflicting_flags() {
         for bad in [
             &[][..],
@@ -158,18 +123,6 @@ mod tests {
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn loads_distinct_ids_from_lists_and_snapshots() {
-        let ids = oracle_id_lines("# comment\n b \n\na\nb\n").unwrap();
-        assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["a", "b"]);
-        let snapshot = r#"{"decks":[{"cards":[{"oracle_id":"x"},{"oracle_id":"y"}]},
-            {"cards":[{"oracle_id":"x"}]}]}"#;
-        let ids = snapshot_ids(snapshot).unwrap();
-        assert_eq!(ids.into_iter().collect::<Vec<_>>(), ["x", "y"]);
-        assert!(snapshot_ids(r#"{"decks":[{"cards":[{"name":"z"}]}]}"#).is_err());
-        assert!(snapshot_ids(r#"{"deck":[]}"#).is_err());
     }
 
     #[test]

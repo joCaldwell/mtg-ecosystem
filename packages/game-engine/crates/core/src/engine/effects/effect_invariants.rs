@@ -454,6 +454,38 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *kind == event.kind
                             && e.target_handles.is_empty()
                     }
+                    // CR 113.10, 611.2a: one caster named as the grant was
+                    // installed (who may since have left), the node's own
+                    // ability, and a first qualifying stack id past the
+                    // installing object's and not past the next one.
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                rule @ mtg_contracts::kir::InstallableRule::SpellAbility(
+                                    mtg_contracts::kir::SpellAbilityGrant {
+                                        spells,
+                                        from,
+                                        nth: None,
+                                        ability,
+                                        ..
+                                    },
+                                ),
+                            until,
+                        }),
+                        ResolvedEffectKind::SpellAbility {
+                            caster,
+                            from: saved_from,
+                            ability: saved,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && spells.is_empty()
+                            && from == saved_from
+                            && **saved == *ability
+                            && txn.state.rules.original_seating.contains(caster)
+                            && e.target_handles.is_empty()
+                    }
                     // CR 602.5, 701.35a, 400.7: a ban on the announced
                     // incarnation, read at resolution.
                     (

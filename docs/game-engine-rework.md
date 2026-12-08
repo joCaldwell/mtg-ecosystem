@@ -31,8 +31,8 @@ Order is S1–S7 with S8 in parallel. Keyword tails are data; one rules entry pe
 ## Work rules
 
 - **Composable primitives:** extend shared operands, verb signatures, event roles and checker rules; no single-wording variants or parallel authorities. Generalize touched machinery when complete and tested; one coherent change per PR.
-- **Grammar and witnesses:** grammar lowers or rejects at a location. General constructs need witnesses from two unrelated producers. Adding a `Reason` gets a sim/env policy arm in the same PR.
-- **Interpretation:** test every plausible reading against frozen text and pinned CR. One counterexample invalidates; ties keep the located rejection.
+- **Grammar and witnesses:** grammar lowers or rejects at a location. General constructs need two unrelated producers; one runtime witness test covers both as table rows. Adding a `Reason` gets a sim/env policy arm in the same PR.
+- **Interpretation:** check every plausible reading against frozen text and pinned CR. One counterexample invalidates; ties keep the located rejection.
 - **Tiers:** preserve the `Executes` / `HeadlessQualified` / `Search` / `Hosting` ladder ([tiers](game-engine-architecture.md#derived-capability-tiers)). Work gates on `Executes`. At most one unconsumed groundwork PR ahead of a consumer.
 - **Plans:** Multi-PR work, KIR primitives, `Reason`s or contract changes need a short plan in agent-state (deleted once landed) tested against two real attack cases. Answer six questions:
   1. Outcome: what becomes possible, simpler or correct, plus governing rules.

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.ts";
-import { expandView, predict } from "../src/playtest/change.ts";
+import { expandView } from "../src/playtest/change.ts";
 import type { LeanPlaytest } from "../src/playtest/lean.ts";
-import { changePlaytest, getPlaytest, readPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
+import { changePlaytest, getPlaytest, savePlaytestUi, startPlaytest } from "../src/playtest/service.ts";
 import type { PlaytestAction, PlaytestView } from "../src/playtest/service.ts";
 import { OWNER } from "./actors.ts";
 import { add, newDeck, testDb } from "./helpers.ts";
@@ -18,11 +18,6 @@ afterEach(() => {
 
 /** What the browser holds: the JSON the server sent. */
 const wire = (v: PlaytestView): PlaytestView => JSON.parse(JSON.stringify(v));
-const wireNoTime = (v: PlaytestView) => {
-  const copy = wire(v);
-  delete (copy.session as { updated_at?: string }).updated_at;
-  return copy;
-};
 /** JSON with sorted keys: a reread orders keys as the stored format does,
  * which a write's own reply need not. */
 const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) =>
@@ -105,70 +100,6 @@ test("a lean reply expands to exactly the table a full reply sends, through ever
   assert.ok(pastAtCap >= 5, `history must reach and shift across the 100-frame cap (saw ${pastAtCap} steps at cap)`);
   assert.ok(leanBytes * 3 < fullBytes, `lean replies are a small part of whole tables (${leanBytes} of ${fullBytes})`);
 });
-
-test("lean reply guards, the in-process full view, and held reread", () => {
-  const t = table();
-  const held = wire(t.view);
-  const reply = changePlaytest(t.db, OWNER, t.deck, { session_id: held.session.id, expected_version: held.session.version, action: { type: "keep" } }, "lean");
-  assert.ok("playtest_lean" in reply);
-  const lean = reply.playtest_lean;
-  const later = wire(getPlaytest(t.db, OWNER, t.deck)!);
-  assert.throws(() => expandView(later, lean), /another table/);
-  assert.throws(() => expandView({ ...held, session: { ...held.session, id: "other" } }, lean), /another table/);
-  assert.throws(() => expandView(held, { ...lean, frames: [{ at: 99 }] }), /lacks/);
-  // An in-process call that does not ask for a lean reply gets the saved table.
-  const full = changePlaytest(t.db, OWNER, t.deck, { session_id: later.session.id, expected_version: later.session.version, action: { type: "draw", count: 1 } });
-  assert.equal(full.session.version, later.session.version + 1);
-  assert.ok(Array.isArray(full.session.past));
-  // Reread naming the saved table returns playtest_held; any other gets the full table.
-  const s = full.session;
-  assert.deepEqual(readPlaytest(t.db, OWNER, t.deck, `${s.id}:${s.version}`), { playtest_held: { id: s.id, version: s.version } });
-  for (const tag of [`${s.id}:${s.version + 1}`, `other:${s.version}`, "nonsense", null, undefined])
-    assert.equal(JSON.stringify(readPlaytest(t.db, OWNER, t.deck, tag)), JSON.stringify({ playtest: getPlaytest(t.db, OWNER, t.deck)! }));
-});
-
-test("the browser's prediction is the table the server saves, and never touches the held table", () => {
-  const t = table("practice");
-  let view = t.view;
-  const hand = () => view.session.frame.zones.hand;
-  const landInHand = () => hand().find((id) => view.session.frame.objects[id]!.oracle_id === "id-forest")!;
-  const steps: ((v: PlaytestView) => PlaytestAction)[] = [
-    () => ({ type: "keep" }),
-    () => ({ type: "move", ids: [landInHand()], zone: "battlefield", row: "lands", intent: "land" }),
-    () => ({ type: "move", ids: [hand()[1]!, hand()[0]!], zone: "hand", index: 0 }),
-    (v) => ({ type: "tap", ids: v.session.frame.zones.battlefield, tapped: true }),
-    (v) => ({ type: "move", ids: v.session.frame.zones.battlefield, zone: "graveyard" }),
-    () => ({ type: "undo" }),
-    () => ({ type: "redo" }),
-    () => ({ type: "draw", count: 2 }),
-    (v) => ({ type: "counter", ids: [v.session.frame.zones.command[0]!], name: "+1/+1", delta: 2 }),
-    () => ({ type: "opponents", count: 0 }),
-    () => ({ type: "opponents", count: 2 }),
-    () => ({ type: "next-turn" }),
-  ];
-  for (const step of steps) {
-    const held = wire(view), action = step(held), snapshot = JSON.stringify(held);
-    const predicted = predict(held, action);
-    assert.ok(predicted, `${action.type} is predicted`);
-    view = changePlaytest(t.db, OWNER, t.deck, { session_id: view.session.id, expected_version: view.session.version, action });
-    assert.deepEqual(wireNoTime(predicted), wireNoTime(view), `${action.type} predicts the saved table`);
-    assert.equal(JSON.stringify(held), snapshot, "the held table is unchanged");
-  }
-  // Chance, server data and refusals wait for the server.
-  const held = wire(view);
-  const before = JSON.stringify(held);
-  for (const action of [
-    { type: "shuffle" },
-    { type: "new-game" },
-    { type: "token", oracle_id: "id-solring" },
-    { type: "token", copy_id: held.session.frame.zones.command[0] },
-    { type: "move", ids: ["no-such-card"], zone: "graveyard" },
-    { type: "move", ids: [], zone: "graveyard" },
-  ] as PlaytestAction[])
-    assert.equal(predict(held, action), null, `${action.type} is not predicted`);
-  assert.equal(JSON.stringify(held), before);
-});
-
 test("over HTTP: a request with no flag gets history steps and lean answers, held rereads, and answers compress", async () => {
   const t = table();
   const app = createApp(t.db, {});

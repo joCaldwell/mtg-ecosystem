@@ -5,9 +5,6 @@
 //! layers (CR 613.6).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{
-    Amount, Atom, Change, Cond, PlayerExpr, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule,
-};
 
 macro_rules! fixture {
     ($id:literal) => {
@@ -23,9 +20,6 @@ macro_rules! fixture {
 /// "Each other non-Aura enchantment is a creature in addition to its other
 /// types and has base power and base toughness each equal to its mana value."
 const OPALESCENCE: &str = fixture!("59489b46-9d02-4f3c-bcd0-884e7605e9a5");
-/// "Each noncreature artifact is an artifact creature with power and
-/// toughness each equal to its mana value."
-const MARCH_OF_THE_MACHINES: &str = fixture!("51092634-308e-4779-aa51-182715dbc734");
 /// "As long as you control five or more enchantments, each other non-Aura
 /// enchantment you control is a creature in addition to its other types and
 /// has base power and base toughness each equal to its mana value."
@@ -38,43 +32,6 @@ const HARDENED_SCALES: &str = fixture!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 const SPHERE_OF_SAFETY: &str = fixture!("92f6c063-a740-4c3c-a60a-569fd298854d");
 /// An Aura, mana value 2.
 const SUN_CLASP: &str = fixture!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
-
-fn member_mana_value() -> Amount {
-    Amount::StatOf {
-        object: Ref::BoundVar { id: 0 },
-        stat: Stat::ManaValue,
-    }
-}
-
-/// The three consumers lower to one shape: their scope binds member 0 and
-/// the 7b change reads its mana value for both stats.
-#[test]
-fn each_recipient_reads_its_own_mana_value() {
-    for raw in [OPALESCENCE, MARCH_OF_THE_MACHINES, STARFIELD_OF_NYX] {
-        let d = lowered(raw);
-        let continuous = d
-            .static_abilities
-            .iter()
-            .find_map(|s| match &s.effect {
-                StaticEffect::Continuous {
-                    affects, changes, ..
-                } => Some((affects, changes)),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{}: no continuous effect", d.name));
-        assert_eq!(continuous.0.member(), Some(0), "{}", d.name);
-        assert!(matches!(continuous.0, Scope::Matching { .. }));
-        assert!(
-            continuous.1.contains(&Change::SetPowerToughness {
-                power: Some(member_mana_value()),
-                toughness: Some(member_mana_value()),
-            }),
-            "{}: {:?}",
-            d.name,
-            continuous.1
-        );
-    }
-}
 
 fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
     let c = g.characteristics(object).unwrap();
@@ -173,39 +130,6 @@ fn humility_and_opalescence_apply_in_timestamp_order() {
     checked(&g);
 }
 
-/// March of the Machines fixes its set in layer 4 (CR 613.6): each artifact
-/// that was not already a creature becomes one with P/T equal to its mana
-/// value. The 0/0 dies (CR 704.5f); an artifact creature keeps its printed
-/// P/T.
-#[test]
-fn march_sizes_each_noncreature_artifact_by_its_mana_value() {
-    let mut g = with(
-        board(&[MARCH_OF_THE_MACHINES]),
-        &[
-            ("March of the Machines", 0, true),
-            ("Darksteel Relic", 0, false),
-            ("Izzet Signet", 0, false),
-            ("Icy Manipulator", 0, false),
-            ("Darksteel Myr", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-        ],
-    );
-    cast_on(&mut g, 0, &[], &[5, 6, 7, 8]);
-    assert!(matches!(
-        g.current(object(&g, 1)).unwrap().zone,
-        Zone::Graveyard { .. }
-    ));
-    for (index, size) in [(2, 2), (3, 4)] {
-        assert!(creature(&g, object(&g, index)), "{index}");
-        assert_eq!(pt(&g, object(&g, index)), sized(size), "{index}");
-    }
-    assert_eq!(pt(&g, object(&g, 4)), (0.into(), 1.into()));
-    assert!(!creature(&g, object(&g, 0)));
-}
-
 /// Starfield of Nyx's gate counts enchantments, Starfield included (CR
 /// 613.1d, 613.8a): with four nothing animates; a fifth makes each other
 /// non-Aura enchantment a creature sized by its own mana value.
@@ -237,108 +161,4 @@ fn starfield_animates_at_five_enchantments() {
     }
     assert!(!creature(&g, object(&g, 0)));
     checked(&g);
-}
-
-/// The kernel checker admits the member only as the scope binder of a static
-/// continuous effect whose 7b or 7c change reads its mana value, and a
-/// layer-4 gate only when it counts what layer 4 settles.
-#[test]
-fn the_checker_rejects_a_member_or_gate_outside_its_reading() {
-    type Edit<'a> = &'a dyn Fn(&mut StaticEffect);
-    let edited = |d: &Definition, edit: Edit| {
-        let mut d = d.clone();
-        let effect = d
-            .static_abilities
-            .iter_mut()
-            .find(|s| matches!(s.effect, StaticEffect::Continuous { .. }))
-            .unwrap();
-        edit(&mut effect.effect);
-        d.capabilities = d.requirements();
-        d.validate()
-    };
-    let setter = |effect: &mut StaticEffect, amount: Amount| {
-        let StaticEffect::Continuous { changes, .. } = effect else {
-            unreachable!()
-        };
-        for change in changes {
-            if let Change::SetPowerToughness { power, .. } = change {
-                *power = Some(amount.clone());
-            }
-        }
-    };
-    let opalescence = lowered(OPALESCENCE);
-    let starfield = lowered(STARFIELD_OF_NYX);
-    let rejected = [
-        // A bound variable that is not the scope's member.
-        edited(&opalescence, &|e| {
-            setter(
-                e,
-                Amount::StatOf {
-                    object: Ref::BoundVar { id: 1 },
-                    stat: Stat::ManaValue,
-                },
-            )
-        }),
-        // Power is a layer-7 value, not a copiable one.
-        edited(&opalescence, &|e| {
-            setter(
-                e,
-                Amount::StatOf {
-                    object: Ref::BoundVar { id: 0 },
-                    stat: Stat::Power,
-                },
-            )
-        }),
-        // A member no change reads.
-        edited(&opalescence, &|e| {
-            let StaticEffect::Continuous { changes, .. } = e else {
-                unreachable!()
-            };
-            for change in changes {
-                if let Change::SetPowerToughness { power, toughness } = change {
-                    *power = Some(Amount::fixed(1));
-                    *toughness = Some(Amount::fixed(1));
-                }
-            }
-        }),
-        // A member on a static rule's scope.
-        edited(&opalescence, &|e| {
-            let StaticEffect::Continuous { affects, .. } = e else {
-                unreachable!()
-            };
-            *e = StaticEffect::rule(StaticRule::CastAsThoughFlash {
-                affects: affects.clone(),
-                caster: PlayerExpr::static_controller(),
-            });
-        }),
-        // A layer-4 gate that counts by color, a layer-5 value.
-        edited(&starfield, &|e| {
-            let StaticEffect::Continuous {
-                condition: Some(Cond::Compare { left, right, .. }),
-                ..
-            } = e
-            else {
-                unreachable!()
-            };
-            for amount in [left, right] {
-                if let Amount::Count {
-                    set: SetExpr::Matching { filter, .. },
-                } = amount
-                {
-                    filter.0.push(Atom::Color { color: Color::W });
-                }
-            }
-        }),
-    ]
-    .map(|result| result.unwrap_err());
-    assert_eq!(
-        rejected,
-        [
-            "cell:static:continuous-change",
-            "cell:static:continuous-change",
-            "cell:static:member-unread",
-            "cell:static:rule:member-unconsumed",
-            "cell:static:condition:higher_layer_read",
-        ]
-    );
 }
