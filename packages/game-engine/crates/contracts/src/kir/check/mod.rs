@@ -3955,11 +3955,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.audit_copy_count(count)
             }
-            // CR 115.7: a spell's effect changes the targets of a spell or
-            // ability on the stack; "with a single target" names ChangeAll.
+            // CR 115.7: a spell's or ability's effect changes the targets of
+            // a spell or ability on the stack; "with a single target" names
+            // ChangeAll.
             Verb::RetargetStackObject { what, mode } => {
-                if self.env.context == Context::Spell
-                    && matches!(what, Ref::Target { .. })
+                if matches!(what, Ref::Target { .. })
                     && matches!(
                         self.stack_operand_domain(what)?,
                         Some(TargetDomain::Stack { target_count, .. })
