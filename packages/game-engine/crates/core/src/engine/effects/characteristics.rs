@@ -149,6 +149,48 @@ impl RulesTxn {
     ) -> Result<EventFacts, String> {
         create_resolved_effect(self, origin, kind, until, block)
     }
+
+    /// CR 400.7a: a resolved change on a permanent spell continues on the
+    /// permanent it becomes.
+    #[inline]
+    pub(in crate::engine) fn carry_spell_changes(
+        &mut self,
+        spell: ObjectId,
+        permanent: ObjectId,
+    ) -> Result<(), String> {
+        carry_spell_changes(self, spell, permanent)
+    }
+}
+
+fn carry_spell_changes(
+    txn: &mut RulesTxn,
+    spell: ObjectId,
+    permanent: ObjectId,
+) -> Result<(), String> {
+    let carried: Vec<usize> = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .enumerate()
+        .filter(|(_, effect)| {
+            matches!(&effect.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&spell))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if carried.is_empty() {
+        return Ok(());
+    }
+    // Each member keeps a handle per seat (`ResolvedEffect::target_handles`).
+    let handles = txn.capture_trigger_source_handles(permanent)?;
+    for index in carried {
+        let effect = &mut txn.rules_mut().effects[index];
+        if let ResolvedEffectKind::Continuous { targets, .. } = &mut effect.kind {
+            targets.push(permanent);
+            effect.target_handles.extend(handles.iter().cloned());
+        }
+    }
+    Ok(())
 }
 
 fn structural_characteristics(
