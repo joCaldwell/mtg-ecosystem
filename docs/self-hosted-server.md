@@ -75,9 +75,11 @@ build exports the commit into the fixed root `/var/tmp/multiverse-server-build`
 with empty `RUSTFLAGS`, so two builds of one commit give the same bytes.
 
 Self-hosted builds qualify through this audited packaged run. Unpack the build's
-archive, run the witness on it, and add its exact identity and
-payload digest to `approvedServerBuilds` in `qualification.ts`, citing the
-receipt. Then publish that archive:
+archive, run the witness on it, and add its exact identity, payload digest and
+protocol schema digest to `approvedServerBuilds` in `qualification.ts`, citing
+the receipt. Then publish that archive. The site qualifies only builds that
+speak its own table client's protocol, so build the release from the exact
+commit the site will deploy, and deploy that commit:
 
 ```sh
 sh scripts/engine-env.sh node scripts/server-release.mjs build --commit <main sha> --out <dir>
