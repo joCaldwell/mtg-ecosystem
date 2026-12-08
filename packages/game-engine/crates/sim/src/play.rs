@@ -12,6 +12,8 @@ pub(crate) mod capacity_witness;
 mod opening_hand_witness;
 #[cfg(test)]
 mod replay_reuse_tests;
+#[cfg(test)]
+mod reveal_witness;
 pub const DECISION_LIMIT: usize = 100_000;
 pub const TURN_LIMIT: u64 = 1_000;
 pub const WORK_LIMIT: usize = 2_000_000;

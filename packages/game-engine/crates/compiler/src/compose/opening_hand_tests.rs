@@ -5,7 +5,9 @@
 use super::tests::{EditedSource, compile, edit_source};
 use crate::CompileResult;
 use crate::tests::CURRENT;
-use mtg_contracts::{Definition, OpeningHandAction};
+use mtg_contracts::kir::{Context, DelayedEvent, Node, PlayerExpr};
+use mtg_contracts::{BeginningStep, Definition, Instruction, OpeningHandAction};
+use serde_json::json;
 
 macro_rules! card {
     ($id:literal) => {
@@ -25,11 +27,21 @@ const LEYLINES: [&str; 8] = [
     card!("cbf2b19e-32a3-489f-9979-ba2748c52845"),
 ];
 const YOKED_OX: &str = card!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
+const FORGE: &str = card!("0aedf049-db6b-420e-80e7-591ed38d4fba");
+const TANGLE: &str = card!("2a521811-7106-4531-b69c-631e207b8988");
+const SPHINX: &str = card!("d1108bd1-87b2-4795-9690-54ff4504e04f");
 
 fn lowered(raw: &EditedSource) -> Definition {
     match compile(CURRENT, raw) {
         CompileResult::Lowered { definition } => *definition,
         other => panic!("expected a lowering, got {other:?}"),
+    }
+}
+
+fn reason(raw: &EditedSource) -> String {
+    match compile(CURRENT, raw) {
+        CompileResult::Unsupported { reason, .. } | CompileResult::Invalid { reason, .. } => reason,
+        CompileResult::Lowered { .. } => panic!("changed opening-hand source lowered"),
     }
 }
 
@@ -49,4 +61,101 @@ fn the_leylines_lower_their_begin_action() {
         lowered(&edit_source(YOKED_OX, |_| {})).opening_hand_action,
         None
     );
+}
+
+/// The delayed event of a lowered reveal's one instruction.
+fn reveal_event(raw: &str) -> DelayedEvent {
+    let definition = lowered(&edit_source(raw, |_| {}));
+    let Some(OpeningHandAction::Reveal { program }) = definition.opening_hand_action else {
+        panic!("{} lowered no reveal", definition.name);
+    };
+    let [
+        Instruction::Kernel {
+            node: Node::Delayed { event, .. },
+            ..
+        },
+    ] = program.instructions.as_slice()
+    else {
+        panic!("{} reveal is not one delayed trigger", definition.name);
+    };
+    event.clone()
+}
+
+/// CR 103.6b: each reveal creates its printed delayed trigger. "The first
+/// upkeep" is the game's; "your first" upkeep or main phase is the
+/// revealer's (the trigger's controller).
+#[test]
+fn the_reveal_cards_lower_their_delayed_trigger() {
+    let you = PlayerExpr::you(Context::Triggered);
+    assert_eq!(
+        reveal_event(FORGE),
+        DelayedEvent::step(BeginningStep::Upkeep, PlayerExpr::EachPlayer, false)
+    );
+    assert_eq!(
+        reveal_event(TANGLE),
+        DelayedEvent::step(BeginningStep::PrecombatMain, you.clone(), false)
+    );
+    assert_eq!(
+        reveal_event(SPHINX),
+        DelayedEvent::step(BeginningStep::Upkeep, you, false)
+    );
+}
+
+/// Sphinx of Foresight's reveal line with `edit` applied to its ability.
+fn sphinx_reveal(edit: impl Fn(&mut serde_json::Value)) -> EditedSource {
+    edit_source(SPHINX, |row| {
+        let result = &mut row["faces"][0]["result"];
+        let index = result["abilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|ability| ability["effect"]["action"] == "reveal")
+            .unwrap();
+        edit(&mut result["abilities"][index]);
+        edit(&mut result["lines"][index]["ability"]);
+    })
+}
+
+/// Negative neighbours: another revealer, a sentence other than one
+/// delayed trigger, and a first step other than upkeep or main phase.
+#[test]
+fn reveal_neighbours_refuse_by_name() {
+    assert_eq!(
+        reason(&sphinx_reveal(|ability| {
+            ability["effect"]["who"] = json!({"player": "each-player"});
+        })),
+        "static:opening-hand:who"
+    );
+    assert_eq!(
+        reason(&sphinx_reveal(|ability| {
+            ability["effect"]["effects"][0]["steps"][0] =
+                json!({"effect": "scry", "amount": {"amount": "fixed", "value": 3}});
+        })),
+        "static:opening-hand:reveal-effects"
+    );
+    assert_eq!(
+        reason(&sphinx_reveal(|ability| {
+            ability["effect"]["effects"][0]["steps"][0]["trigger"]["phase"] = json!("end-step");
+        })),
+        "verb:create-delayed-trigger:trigger"
+    );
+}
+
+/// Negative neighbour: only an opening-hand reveal may name the game's first
+/// turn. Carrier Pigeons' enters trigger with "the first upkeep" refuses.
+#[test]
+fn the_first_turn_refuses_outside_a_reveal() {
+    const PIGEONS: &str = card!("2d30a634-43c6-4e78-ba10-7ef7ee17ac40");
+    let first = edit_source(PIGEONS, |row| {
+        let result = &mut row["faces"][0]["result"];
+        for path in ["/abilities/1", "/lines/1/ability"] {
+            let ability = result.pointer_mut(path).unwrap();
+            ability["effects"][0]["steps"][0]["trigger"]["turn"] = json!({"turn": "first"});
+        }
+    });
+    assert_eq!(
+        lowered(&edit_source(PIGEONS, |_| {})).opening_hand_action,
+        None
+    );
+    assert_eq!(reason(&first), "account:relation:turn=first");
 }
