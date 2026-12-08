@@ -861,6 +861,18 @@ pub(super) fn entry_mana(
     cast_mana(mana).filter(|check| check.cmp == Cmp::AtLeast && check.value == Quantity::from(1))
 }
 
+/// CR 601.2h, 603.4, 608.2c: a cast trigger's resolving "if ... mana was
+/// spent to cast that spell" reads its event spell's committed payment.
+pub(super) fn event_mana(refs: &[RefEntry], path: &str, clause: &ast::Condition) -> Option<Check> {
+    let ast::Condition::ManaSpentToCast(mana) = clause else {
+        return None;
+    };
+    matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
+        if object.role == object_role_label(kir::EventObjectRole::CastSpell))
+    .then(|| cast_mana(mana))
+    .flatten()
+}
+
 fn reference<'a>(refs: &'a [RefEntry], path: &str) -> Option<&'a ResolvedRef> {
     refs.iter().find_map(|entry| match entry {
         RefEntry::Ref(row) if row.path == path && row.scope.is_none() => Some(row.r#ref.as_ref()),
@@ -934,12 +946,13 @@ fn cast_mana(mana: &ast::ConditionManaSpentToCast) -> Option<Check> {
         return None;
     }
     let color = match mana.mana {
-        Mana::White => Color::W,
-        Mana::Blue => Color::U,
-        Mana::Black => Color::B,
-        Mana::Red => Color::R,
-        Mana::Green => Color::G,
-        Mana::Colorless => Color::C,
+        Mana::Any => None,
+        Mana::White => Some(Color::W),
+        Mana::Blue => Some(Color::U),
+        Mana::Black => Some(Color::B),
+        Mana::Red => Some(Color::R),
+        Mana::Green => Some(Color::G),
+        Mana::Colorless => Some(Color::C),
         _ => return None,
     };
     Check::compared(HistoryQuery::mana_spent(color), &mana.comparison)

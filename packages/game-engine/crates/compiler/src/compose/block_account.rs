@@ -4570,7 +4570,7 @@ fn spent_mana_symbol(check: Option<turn_facts::Check>, symbol: &str) -> bool {
             kir::HistoryQuery {
                 aggregate:
                     kir::HistoryAggregate::Sum {
-                        field: kir::HistoryField::ManaSpent { color },
+                        field: kir::HistoryField::ManaSpent { color: Some(color) },
                     },
                 ..
             },

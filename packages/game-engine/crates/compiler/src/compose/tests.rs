@@ -218,7 +218,9 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
     assert_eq!(
         check.query.aggregate,
         kir::HistoryAggregate::Sum {
-            field: kir::HistoryField::ManaSpent { color: Color::C }
+            field: kir::HistoryField::ManaSpent {
+                color: Some(Color::C)
+            }
         }
     );
     assert_eq!((check.cmp, check.value), (kir::Cmp::AtLeast, 3.into()));
