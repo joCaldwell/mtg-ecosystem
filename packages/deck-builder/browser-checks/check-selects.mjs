@@ -162,10 +162,10 @@ try {
       assert.deepEqual([...new Set(ids)].sort((a, b) => a - b), decks.filter(deck => category === 'all' || deck.category === category).map(deck => deck.id).sort((a, b) => a - b), `Lifecycle ${category}`);
     }
     // Inside a dialog: Escape closes the list and leaves the dialog open.
-    await page.getByRole('button', { name: 'New deck', exact: true }).click();
-    let dialog = page.getByRole('dialog', { name: 'New deck', exact: true });
+    await page.getByRole('button', { name: 'Import deck', exact: true }).click();
+    let dialog = page.getByRole('dialog', { name: 'Import deck', exact: true });
     const lifecycle = combo('Lifecycle', dialog);
-    await lifecycle.focus(); await lifecycle.press('Enter'); await assertUnclipped(page, 'new deck lifecycle');
+    await lifecycle.focus(); await lifecycle.press('Enter'); await assertUnclipped(page, 'import deck lifecycle');
     await page.keyboard.press('Escape');
     assert.equal(await dialog.isVisible(), true, 'Escape leaves the dialog open');
     assert.equal(await expanded(lifecycle), false); assert.equal(await focused(lifecycle), true);

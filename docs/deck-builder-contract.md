@@ -66,7 +66,7 @@ Power targets and bracket suggestions are advisory; owners approve target change
 
 ## 6. Documents
 
-Agents propose edits to the owner's global profile and per-deck briefs; owners rule on them.
+Agents propose edits to the owner's global profile (Settings ▸ About you) and per-deck briefs; owners rule on them.
 
 ## 7. Memories
 

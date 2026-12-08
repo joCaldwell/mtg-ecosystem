@@ -110,7 +110,7 @@ export function LogRow({
   const lead = LEAD[entry.kind];
   const unread = entry.reviewed_at == null;
   const undone = entry.undone_by != null;
-  const deck = entry.deck_name ?? "Your profile";
+  const deck = entry.deck_name ?? "About you";
 
   return (
     <div className={styles.row}>

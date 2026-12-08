@@ -48,7 +48,7 @@ function routeShape(path: string) {
   // Shared pages name the page kind, never the slug or handle (§18).
   const shared = path.match(/^\/(d|u)\/[^/]+\/?$/);
   if (shared) return `/${shared[1]}/:value`;
-  return ["/", "/signin", "/privacy", "/terms", "/consent", "/consent.js"].includes(path) ? path : "/:other";
+  return ["/", "/privacy", "/terms", "/consent", "/consent.js"].includes(path) ? path : "/:other";
 }
 
 /** Transport-only logging; it observes resolved Actors and grants no rights. */

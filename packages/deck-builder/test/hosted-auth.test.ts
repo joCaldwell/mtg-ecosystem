@@ -34,6 +34,12 @@ test("hosted HTTP session cookies scope UI data; metadata, headers, invite gate 
     assert.match(response.headers.get("content-security-policy")!,/img-src \x27self\x27 data: https:\/\/cards\.scryfall\.io https:\/\/svgs\.scryfall\.io;/);
     assert.equal(response.headers.get("x-content-type-options"),"nosniff");
     assert.equal((await f.call("/api/decks",{method:"POST",headers:{Cookie:cookie,Origin:"https://evil.invalid","Content-Type":"application/json"},body:'{"name":"bad"}'})).status,403);
+    // A deck started from its commander is one act: an unknown card leaves no deck behind.
+    const post=(body:object)=>f.call("/api/decks",{method:"POST",headers:{Cookie:cookie,"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const started=await (await post({name:"Atraxa",commander:"id-atraxa"})).json() as any;
+    assert.deepEqual(started.state.cards.map((c:any)=>[c.oracle_id,c.role]),[["id-atraxa","commander"]]);
+    assert.equal((await post({name:"Nobody",commander:"id-missing"})).status>=400,true);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM decks WHERE name='Nobody'").get()!.n,0);
     assert.equal((await f.call("/api/signup",{method:"POST",headers:{"Content-Type":"application/json"},body:'{"code":"wrong"}'})).status,403);
     const challenge=await f.call("/mcp",{method:"POST"});assert.equal(challenge.status,401);assert.match(challenge.headers.get("www-authenticate")!,/oauth-protected-resource\/mcp/);
     const prm=await f.call("/.well-known/oauth-protected-resource/mcp");assert.equal(prm.status,200);

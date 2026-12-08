@@ -34,7 +34,11 @@
 /* Inline, so the mark stands on the wordmark's baseline at cap height. */
 .mark { margin-inline-end: var(--s-3); }
 
-.nav a {
+.nav a, .nav button {
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   min-height: var(--tap);
@@ -42,7 +46,7 @@
   color: var(--muted);
 }
 
-.nav a:hover {
+.nav a:hover, .nav button:hover {
   color: var(--text);
 }
 
