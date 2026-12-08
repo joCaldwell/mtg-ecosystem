@@ -9,6 +9,7 @@ import { mapBracket, parseTarget } from "./deck/power.ts";
 import type { DeckCategory } from "./deck/service.ts";
 import { ServiceError } from "./errors.ts";
 import { priceResolver } from "./prices.ts";
+import { withheldSql } from "./safety.ts";
 import type { Database } from "./sqlite.ts";
 
 /** Most viewed, and every view count shown, covers this many UTC days. */
@@ -68,7 +69,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   const colors = query.colors?.toUpperCase() ?? null;
   if (colors !== null && !/^(C|W?U?B?R?G?)$/.test(colors)) throw new ServiceError("colors must be WUBRG letters in that order, or C");
   const prices = priceResolver(db, viewer);
-  const where = ["d.visibility = 'public'", "d.slug IS NOT NULL", "u.deleted_at IS NULL", "u.id > 0"];
+  const where = ["d.visibility = 'public'", "d.slug IS NOT NULL", "u.deleted_at IS NULL", "u.id > 0", `NOT ${withheldSql("d", "u")}`];
   const params: Record<string, string | number> = { since: windowStart(now) };
   if (text) {
     // SQLite's lower() folds ASCII only, so both sides fold the same way: "Æther" finds Æther Vial.

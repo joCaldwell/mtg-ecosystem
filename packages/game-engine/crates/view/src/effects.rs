@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination, HistoryZone,
-    PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift, SubtypeFamily, SubtypeOp, ZoneExpr,
+    ChangeOp, CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination,
+    HistoryZone, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift, SubtypeFamily, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
@@ -27,12 +27,12 @@ pub enum ResolvedChange {
     /// Layer 6 (CR 113.10, 613.1f).
     RemoveAllAbilities { except_own_grants: bool },
     /// Layer 5.
-    SetColors { colors: Vec<Color> },
+    Colors { op: ChangeOp, colors: Vec<Color> },
     /// Layer 4.
     AddTypes { kinds: Vec<CardKind> },
     /// Layer 4 (CR 205.1b, 205.3d).
     Subtypes {
-        op: SubtypeOp,
+        op: ChangeOp,
         family: SubtypeFamily,
         subtypes: Vec<String>,
     },

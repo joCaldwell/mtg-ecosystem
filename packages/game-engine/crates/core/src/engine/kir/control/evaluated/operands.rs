@@ -973,7 +973,7 @@ fn nested_continuous_kind(
     task: &Task,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::{Change, ChosenValue, ColorsValue, SubtypeFamily, SubtypeOp};
+    use mtg_contracts::kir::{Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily};
     let Verb::Continuous { what, changes, .. } = verb else {
         return Err("unexpected nested continuous effect".into());
     };
@@ -1005,7 +1005,7 @@ fn nested_continuous_kind(
         .iter()
         .map(|change| match change {
             Change::Subtypes {
-                op: SubtypeOp::Add,
+                op: ChangeOp::Add,
                 family: SubtypeFamily::Creature,
                 subtypes,
             } => Some(subtypes),
@@ -1038,14 +1038,16 @@ fn nested_continuous_kind(
             }
             // CR 608.2d, 608.2h: the colours the enclosing choice named, saved
             // as the effect begins.
-            Change::SetColors {
+            Change::Colors {
+                op,
                 colors: ColorsValue::Chosen { var },
             } => {
                 let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
                 else {
                     return Err("missing chosen colors".into());
                 };
-                ResolvedChange::SetColors {
+                ResolvedChange::Colors {
+                    op: *op,
                     colors: colors.clone(),
                 }
             }

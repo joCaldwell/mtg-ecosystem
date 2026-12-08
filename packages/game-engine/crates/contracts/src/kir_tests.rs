@@ -418,7 +418,8 @@ fn continuous_effects_require_battlefield_sources_only_for_source_recipients() {
                 },
                 Verb::Continuous {
                     what: what.clone(),
-                    changes: vec![Change::SetColors {
+                    changes: vec![Change::Colors {
+                        op: ChangeOp::Set,
                         colors: ColorsValue::Listed {
                             colors: vec![crate::Color::R],
                         },
@@ -1315,7 +1316,7 @@ fn continuous_kinds_admit_their_own_durations() {
     ];
     assert_eq!(refusal(animate.clone()), None);
     let vampire = Change::Subtypes {
-        op: SubtypeOp::Add,
+        op: ChangeOp::Add,
         family: SubtypeFamily::Creature,
         subtypes: vec!["Vampire".into()],
     };

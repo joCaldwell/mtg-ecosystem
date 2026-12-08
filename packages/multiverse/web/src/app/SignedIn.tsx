@@ -22,6 +22,7 @@ const chunks = {
   play: () => import("../features/play/index.ts"),
   live_game: () => import("../features/live-game/index.ts"),
   servers: () => import("../features/servers/index.ts"),
+  safety: () => import("../features/safety/index.ts"),
 };
 const DeckPage = lazy(() => chunks.deck().then(m => ({ default: m.DeckPage })));
 const BrowsePage = lazy(() => chunks.browse().then(m => ({ default: m.BrowsePage })));
@@ -33,6 +34,7 @@ const PhoneApp = lazy(() => chunks.phone().then(m => ({ default: m.PhoneApp })))
 const PlaytestPage = lazy(() => chunks.playtest().then(m => ({ default: m.PlaytestPage })));
 const SettingsPage = lazy(() => chunks.settings().then(m => ({ default: m.SettingsPage })));
 const StyleguidePage = lazy(() => chunks.styleguide().then(m => ({ default: m.StyleguidePage })));
+const ModerationPage = lazy(() => chunks.safety().then(m => ({ default: m.ModerationPage })));
 const HomePage = lazy(() => chunks.home().then(m => ({ default: m.HomePage })));
 const NotFound = lazy(() => chunks.home().then(m => ({ default: m.NotFound })));
 const PlayPage = lazy(() => chunks.play().then(m => ({ default: m.PlayPage })));
@@ -44,7 +46,7 @@ const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveG
 // screen's code with it rather than after the shell renders.
 const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
   home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks", browse: "browse",
-  inbox: "inbox", memories: "memories", activity: "activity", settings: "settings", design: "styleguide",
+  inbox: "inbox", memories: "memories", activity: "activity", settings: "settings", moderation: "safety", design: "styleguide",
 };
 if (typeof location !== "undefined") {
   const first = matchMedia(PHONE_QUERY).matches ? "phone" : FIRST_SCREEN[parseRoute(location.pathname, location.search).page];
@@ -78,6 +80,8 @@ function screen(route: Route): ReactNode {
       return <ActivityPage />;
     case "settings":
       return <SettingsPage />;
+    case "moderation":
+      return <ModerationPage />;
     case "design":
       return <StyleguidePage />;
     case "shared":

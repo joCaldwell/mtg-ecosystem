@@ -1522,7 +1522,7 @@ fn type_replacement(change: &Change) -> bool {
         Change::SetCardTypes { .. }
             | Change::RemoveCardTypes { .. }
             | Change::Subtypes {
-                op: SubtypeOp::Set,
+                op: ChangeOp::Set,
                 ..
             }
     )
@@ -1705,7 +1705,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                         c,
                         Change::RemoveAllAbilities { .. }
                             | Change::Subtypes {
-                                op: SubtypeOp::Set,
+                                op: ChangeOp::Set,
                                 family: SubtypeFamily::Land,
                                 ..
                             }
@@ -1719,7 +1719,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                         || (matches!(
                             c,
                             Change::Subtypes {
-                                op: SubtypeOp::Set,
+                                op: ChangeOp::Set,
                                 family: SubtypeFamily::Land,
                                 ..
                             }
@@ -1997,7 +1997,7 @@ impl crate::StaticAbility {
                             matches!(
                                 change,
                                 Change::Subtypes {
-                                    op: SubtypeOp::Add,
+                                    op: ChangeOp::Add,
                                     family: SubtypeFamily::Creature,
                                     ..
                                 }
@@ -2037,8 +2037,9 @@ impl crate::StaticAbility {
                     return invalid("continuous-scope");
                 }
                 // CR 109.2a-b, 611.3a: a scope reaching spells or cards off the
-                // battlefield is admitted for layer-4 changes the off-battlefield
-                // readers apply (no Land: land play reads printed types). They
+                // battlefield is admitted for layer-4 and layer-5 changes the
+                // off-battlefield readers apply (no Land: land play reads printed
+                // types). They
                 // are idempotent, so an object matched by two members of one
                 // printed group is changed once (CR 613.1d).
                 if affects.zone().is_some_and(|zone| !zone.is_battlefield())
@@ -2055,8 +2056,9 @@ impl crate::StaticAbility {
                             ) || matches!(
                                 change,
                                 Change::AllCreatureTypes
+                                    | Change::Colors { .. }
                                     | Change::Subtypes {
-                                        op: SubtypeOp::Add,
+                                        op: ChangeOp::Add,
                                         ..
                                     }
                             )
@@ -2188,7 +2190,7 @@ impl crate::StaticAbility {
                                 && changes.len() == 1
                         }
                         Change::Subtypes {
-                            op: SubtypeOp::Set,
+                            op: ChangeOp::Set,
                             family: SubtypeFamily::Creature,
                             subtypes,
                         } => {
@@ -2202,7 +2204,7 @@ impl crate::StaticAbility {
                                     }))
                         }
                         Change::Subtypes {
-                            op: SubtypeOp::Set,
+                            op: ChangeOp::Set,
                             family: SubtypeFamily::Land,
                             subtypes,
                         } => {
@@ -2214,7 +2216,7 @@ impl crate::StaticAbility {
                                             if kinds.contains(&CardKind::Land))
                                     }))
                         }
-                        Change::SetColors { colors } => match colors {
+                        Change::Colors { colors, .. } => match colors {
                             ColorsValue::Listed { colors } => {
                                 colors.iter().all(|color| *color != Color::C)
                             }
@@ -2224,7 +2226,7 @@ impl crate::StaticAbility {
                             ColorsValue::Chosen { .. } => false,
                         },
                         Change::Subtypes {
-                            op: SubtypeOp::Add,
+                            op: ChangeOp::Add,
                             family: SubtypeFamily::Creature,
                             subtypes,
                         } => {
@@ -2241,7 +2243,7 @@ impl crate::StaticAbility {
                         // land types" on lands; a basic land type brings its
                         // intrinsic mana ability.
                         Change::Subtypes {
-                            op: SubtypeOp::Add,
+                            op: ChangeOp::Add,
                             family: SubtypeFamily::Land,
                             subtypes,
                         } => {

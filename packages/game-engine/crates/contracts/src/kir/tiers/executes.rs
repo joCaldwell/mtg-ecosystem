@@ -1080,7 +1080,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
             node: kir::Node::Do(kir::Verb::Continuous { changes, until: kir::Until::EndOfTurn, .. }), ..
-        }] if !changes.iter().any(|c| matches!(c, kir::Change::SetColors { .. } | kir::Change::AddKeywords { .. }))))
+        }] if !changes.iter().any(|c| matches!(c, kir::Change::Colors { .. } | kir::Change::AddKeywords { .. }))))
     {
         return cell("activated", "crew_shape");
     }

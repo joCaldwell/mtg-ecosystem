@@ -10,6 +10,7 @@ import { creditedArt, type CardArt } from "../art.ts";
 import type { Database } from "../sqlite.ts";
 import { isUniqueViolation, ServiceError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
+import { deckWithheld, isAdmin } from "../safety.ts";
 import { type Actor, type DeckRole, isDeckOwner, requireDeckOwner, authorOf, PermissionError, requireUi } from "../actor.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { lintProse, requireCardById } from "../cards.ts";
@@ -267,7 +268,9 @@ export function requireViewableDeck(db: Database, viewer: Actor | null, slug: st
   const deck = db.prepare("SELECT * FROM decks WHERE slug = ?").get(String(slug)) as DeckRow | undefined;
   const owner = !!deck && !!viewer && deck.user_id === viewer.user_id;
   const owned = !!deck && !!db.prepare("SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL").get(deck.user_id);
-  if (!deck || !owned || (!owner && deck.visibility === "private"))
+  // Hidden by moderation or a banned owner: everyone else but admins sees the same 404 (§19.6).
+  const withheld = !!deck && !owner && deckWithheld(db, deck.id) && !isAdmin(db, viewer);
+  if (!deck || !owned || withheld || (!owner && deck.visibility === "private"))
     throw new ServiceError("There is no shared deck at that link. It may be private, or it may have been deleted.", 404);
   return { ...deck, role: owner ? "owner" : "viewer" };
 }

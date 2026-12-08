@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 
-export type PageName = "home" | "decks" | "browse" | "inbox" | "memories" | "activity" | "settings" | "design";
+export type PageName = "home" | "decks" | "browse" | "inbox" | "memories" | "activity" | "settings" | "moderation" | "design";
 /** `review` opens the deck with its pending proposals already drawn into the
  *  list — the link the inbox hands a proposal off with. `proposal` names the
  *  one the inbox had selected, so the review starts at its first decision; the
@@ -58,7 +58,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     const value = segment(shared[2]);
     if (value != null) return shared[1] === "d" ? { page: "shared", slug: value } : { page: "user", handle: value };
   }
-  const page = path.match(/^\/(decks|browse|inbox|memories|activity|settings|design|privacy|terms)$/)?.[1];
+  const page = path.match(/^\/(decks|browse|inbox|memories|activity|settings|moderation|design|privacy|terms)$/)?.[1];
   return { page: (page ?? "missing") as PageName | "privacy" | "terms" | "missing" };
 }
 

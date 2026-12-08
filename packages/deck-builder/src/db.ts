@@ -4,12 +4,13 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppError } from "./errors.ts";
+import { containsSlur, reservedHandle } from "./handles.ts";
 
 export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 // Discovery (contract §18.6, §19.7). A view row names no one: the viewer is
 // an HMAC under a salt held only in memory for one UTC day. Rows past the
@@ -27,6 +28,53 @@ CREATE TABLE public_since (
   at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_decks_parent_slug ON decks(parent_slug) WHERE parent_slug IS NOT NULL;`;
+
+// Community safety (contract §19). Blocks are one-way. A report names a
+// moderation target: its kind is checked in safety.ts, not here, so later
+// kinds need no table rebuild; ref is the target's own id and user_id whose
+// content it is. A report with no user_id is the name filter's flag. The log
+// and the banned sign-in digests outlive the accounts they name.
+const SAFETY = `CREATE TABLE blocks (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, blocked_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_blocks_blocked ON blocks(blocked_id);
+CREATE TABLE moderation_targets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  ref INTEGER NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  hidden_at TEXT,
+  UNIQUE (kind, ref)
+);
+CREATE INDEX idx_moderation_targets_user ON moderation_targets(user_id);
+CREATE TABLE reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  target_id INTEGER NOT NULL REFERENCES moderation_targets(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT,
+  UNIQUE (target_id, user_id)
+);
+CREATE INDEX idx_reports_user ON reports(user_id);
+CREATE TABLE moderation_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_user_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  target_kind TEXT NOT NULL,
+  target_ref INTEGER NOT NULL,
+  target_user_id INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE banned_identities (
+  key_hash TEXT PRIMARY KEY,
+  banned_at TEXT NOT NULL DEFAULT (datetime('now'))
+) WITHOUT ROWID;`;
 
 // The current shape, run once on a new file. SQLite stores each CREATE
 // statement's text, comments inside it included, in sqlite_master, and an
@@ -338,7 +386,7 @@ CREATE TABLE users (
     display_name TEXT NOT NULL, auth_id TEXT UNIQUE,
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
-  , needs_handle INTEGER NOT NULL DEFAULT 0);
+  , needs_handle INTEGER NOT NULL DEFAULT 0, standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned')), age_confirmed_at TEXT);
 
 -- The player profile (contract §6): one row, the owner's document.
 CREATE TABLE "profile" (
@@ -692,6 +740,7 @@ CREATE TRIGGER game_launches_stop_handoff BEFORE DELETE ON game_launches
         ON CONFLICT(id) DO NOTHING;
       END;
 ${DISCOVERY}
+${SAFETY}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -741,6 +790,20 @@ function addDiscovery(db: Database) {
   db.exec("INSERT INTO public_since(deck_id) SELECT id FROM decks WHERE visibility = 'public'");
 }
 
+// Step 24, from 23 (and from 21 and 22 after their steps). Names already
+// taken are not renamed: one that is reserved or matches the slur list is flagged into the
+// admin queue (§19.4), which hides nothing until an admin acts.
+function addSafety(db: Database) {
+  db.exec(`ALTER TABLE users ADD COLUMN standing TEXT NOT NULL DEFAULT 'active' CHECK (standing IN ('active','suspended','banned'));
+    ALTER TABLE users ADD COLUMN age_confirmed_at TEXT;
+    ${SAFETY}`);
+  const users = db.prepare("SELECT id, handle, display_name FROM users WHERE id > 0 AND deleted_at IS NULL").all() as { id: number; handle: string; display_name: string }[];
+  for (const user of users.filter(u => reservedHandle(u.handle) || containsSlur(u.handle) || containsSlur(u.display_name))) {
+    const target = Number(db.prepare("INSERT INTO moderation_targets(kind, ref, user_id) VALUES ('profile', ?, ?)").run(user.id, user.id).lastInsertRowid);
+    db.prepare("INSERT INTO reports(target_id, reason, note) VALUES (?, 'hate', 'The handle is reserved or the handle or display name matches the slur list')").run(target);
+  }
+}
+
 export function openDb(path: string = DEFAULT_DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { timeout: 5000 });
@@ -759,6 +822,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       } else {
         if (version === "21") addGameServers(db);
         if (version === "21" || version === "22") addDiscovery(db);
+        if (version !== String(SCHEMA_VERSION)) addSafety(db);
       }
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -770,7 +834,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
   return db;
 }
 
-// A file that already holds tables must say it is this version, 22 or 21;
+// A file that already holds tables must say it is this version, 23, 22 or 21;
 // otherwise this refuses before writing anything, rather than adding
 // tables beside ones nothing here can read. Returns null for a new file.
 function assertOurs(db: Database, path: string) {
@@ -787,7 +851,7 @@ function assertOurs(db: Database, path: string) {
   } catch {
     /* no meta table at all */
   }
-  if (found === String(SCHEMA_VERSION) || found === "22" || found === "21") return found;
+  if (found === String(SCHEMA_VERSION) || found === "23" || found === "22" || found === "21") return found;
   throw new SchemaError(
     `${path} is not a database this version of the deck builder can open ` +
       `(it reports schema ${found ?? "unknown"}; this version uses ${SCHEMA_VERSION}). ` +

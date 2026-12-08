@@ -206,17 +206,22 @@ Every social feature (playgroups, comments, invites, presence, public play) ship
 
 - Reserved handles also cover staff and brand names (admin, mod, official, support, multiverse, wotc and similar).
 - Handles and display names reject a slur blocklist. Comments get no automatic word filter.
+- The blocklist is `packages/deck-builder/src/slurs.txt`, which cites its source; matching folds case, separators and digit-for-letter swaps. A sign-in whose handle is reserved or blocked starts as `player` and must choose another. Existing accounts that match are queued as profile reports, never renamed.
 
 ### 19.5 Limits
 
 - Every account has per-hour caps on comments and invites; accounts under 24 hours old get lower caps.
-- Users must be 13 or older.
+- Hourly caps (established / under 24 hours): reports 10 / 3, blocks 30 / 10, new decks and forks 100 / 20, publishing 60 / 10. Counters live in server memory. Over a cap answers 429 with `Retry-After` and a sentence saying when to try again.
+- Users must be 13 or older: creating an account needs a ticked "I'm 13 or older" box, stored as `age_confirmed_at`. Accounts created before the box stay unconfirmed.
 
 ### 19.6 Reports and moderation
 
 - Users can report a comment, a profile, a deck's name or text, or a player after a game.
 - Reports reach an admin-only queue. Admin actions are hide, suspend (read-only account) and ban; each is logged with actor, target, reason and time.
 - Content reported by several distinct users is hidden until reviewed.
+- Reports cover decks and profiles so far, one per user per target; three distinct reporters hide the target until an admin dismisses it. A hidden deck, or any deck of a hidden or banned owner, answers 404 to everyone but its owner and admins and leaves every list and fork link.
+- A suspended account can read, export, delete itself, sign out, block, unblock and make decks private; every other write refuses, over MCP and in games too.
+- A ban ends sessions, tokens, grants and paired servers and records digests of the email and every linked provider account; a later suspend leaves it in place. Admins cannot be suspended or banned.
 - Sign-in providers may grow beyond Discord; one account may link several identities, and a ban blocks every linked identity from signing in or creating a new account.
 - Appeals go to the operator contact address.
 
