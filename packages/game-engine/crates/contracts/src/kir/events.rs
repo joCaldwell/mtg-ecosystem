@@ -155,6 +155,12 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         target: Pred,
     },
+    /// CR 707.10: a player puts a copy of a spell onto the stack. A copy isn't
+    /// cast, so no [`Self::Cast`] matches it; each copy is one occurrence
+    /// (CR 603.2c). The copy is matched on its characteristics on the stack,
+    /// as for [`Self::Cast`], and supplies the same roles: the copy as
+    /// `CastSpell` and its controller as `Caster`.
+    Copy { copier: PlayerExpr, spell: Pred },
     /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
     /// unit, "when that mana is spent to cast [spell]". Only spending a unit
     /// whose rule names this ability raises it (see
@@ -321,6 +327,7 @@ impl EventPattern {
             | Self::BecomesTapped { .. }
             | Self::TurnedFaceUp { .. }
             | Self::Cast { .. }
+            | Self::Copy { .. }
             | Self::ManaSpent { .. }
             | Self::BecomesTarget { .. }
             | Self::Draws { .. }
@@ -362,6 +369,7 @@ impl EventPattern {
             Self::AttacksWithGreaterPower { .. } => "attacks_with_greater_power",
             Self::AttacksUnblocked { .. } => "attacks_unblocked",
             Self::Cast { .. } => "cast",
+            Self::Copy { .. } => "copy",
             Self::ManaSpent { .. } => "mana_spent",
             Self::BecomesTarget { .. } => "becomes_target",
             Self::Draws { .. } => "draws",
@@ -393,10 +401,13 @@ impl EventPattern {
 
     /// CR 603.2, 603.10: a printed "while" is read in the state immediately
     /// after its event. A look-back event ([`Self::looks_back`], CR 603.10a)
-    /// would read it before the event, and a cast event as the spell becomes
-    /// cast (CR 601.2i); neither has a gate reader.
+    /// would read it before the event, a cast event as the spell becomes
+    /// cast (CR 601.2i), and a copy event as the copy is put on the stack
+    /// (CR 707.10); none has a gate reader.
     pub fn supports_trigger_gate(&self) -> bool {
-        !self.looks_back() && !self.observes_cast()
+        !self.looks_back()
+            && !self.observes_cast()
+            && !self.alternatives().any(|event| matches!(event, Self::Copy { .. }))
     }
 
     /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.
@@ -419,6 +430,7 @@ impl EventPattern {
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
             | (Self::IsDealtDamage { object, .. }, Role::Damaged)
             | (Self::Cast { spell: object, .. }, Role::CastSpell)
+            | (Self::Copy { spell: object, .. }, Role::CastSpell)
             | (
                 Self::BecomesTapped {
                     object,
@@ -528,7 +540,7 @@ impl EventPattern {
             Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
             Role::ControllerOfEventObject if at_match => matches!(event, Self::Enters { .. }),
             _ if at_match => false,
-            Role::Caster => matches!(event, Self::Cast { .. }),
+            Role::Caster => matches!(event, Self::Cast { .. } | Self::Copy { .. }),
             Role::ActivatingPlayer => event.taps_for_mana(),
             Role::DamagedPlayer => matches!(
                 event,
@@ -574,6 +586,7 @@ impl EventPattern {
                     | Self::DealsDamage { .. }
                     | Self::IsDealtDamage { .. }
                     | Self::Cast { .. }
+                    | Self::Copy { .. }
                     | Self::Attacks { .. }
                     | Self::AttacksAlone { .. }
                     | Self::AttacksWithGreaterPower { .. }
@@ -657,7 +670,9 @@ impl EventPattern {
             | Self::AttacksAlone { attacker }
             | Self::AttacksWithGreaterPower { attacker }
             | Self::AttacksUnblocked { attacker } => Some(attacker),
-            Self::Cast { spell, .. } | Self::ManaSpent { spell } => Some(spell),
+            Self::Cast { spell, .. } | Self::Copy { spell, .. } | Self::ManaSpent { spell } => {
+                Some(spell)
+            }
             Self::DealsDamage { source, .. } => Some(source),
             Self::StepBegins { .. }
             | Self::Draws { .. }

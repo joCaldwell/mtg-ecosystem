@@ -1,5 +1,6 @@
 //! CR 202.3e, 601.2i, 700.6, 702.37c, 708.5: match a committed cast
-//! using its stack appearance and announced mana value.
+//! using its stack appearance and announced mana value. CR 603.2c, 707.10:
+//! a copy of a spell is matched once per copy, and never as a cast.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::{canonical, digest, strict_read};
@@ -15,6 +16,15 @@ const DISCIPLE: &str = record!("0f052d9f-5a40-4eb9-9d8a-e01dec1db191");
 const JHOIRA: &str = record!("c803b788-4213-4fab-b841-7e5bbf66088e");
 const FIREBOLT: &str = record!("7aa31280-12c3-479d-a6dd-f1c669043083");
 const WASTES: &str = record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4");
+const CHATTERSTORM: &str = record!("7e6c7b57-bd6a-4ac8-bcab-c3a879f479c2");
+const PYROMANCER: &str = record!("5fac139a-07d3-4e6c-98e3-d98b199f7a6f");
+const MAGECRAFT: [&str; 5] = [
+    record!("8305d576-21d8-4ce7-8eda-a7cd9793aca5"),
+    record!("696f554d-0485-48a5-9273-3f6fb7d16a5d"),
+    record!("a145ff8c-5812-4bcb-bd16-9839dc25121d"),
+    record!("e3d2df4d-8c79-4391-bc4e-69325958a5be"),
+    record!("6b071146-2f83-4fda-a55a-46fcb74e6f28"),
+];
 const OPUS: [&str; 8] = [
     record!("2e80d632-cf84-4562-8c93-5850cceb5bec"),
     record!("31f3d37f-e613-427f-b34c-cc87611ea078"),
@@ -161,12 +171,18 @@ fn cast_predicates_handle_the_historic_union_once_per_ability() {
 /// when `empty`): pass priority, aim every target at seat 1, discard the
 /// first allowed card, keep the offered trigger order.
 fn answer_until(g: &mut Game, empty: bool) {
-    for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason == Reason::Priority
+    answer_while(g, |g, d| {
+        d.reason == Reason::Priority
             && d.player == PlayerId(0)
             && (!empty || g.state.rules.stack.is_empty())
-        {
+    });
+}
+
+/// Answer every decision until `done` holds for the next one.
+fn answer_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
+    for _ in 0..64 {
+        let d = Driver::request(g, u64::MAX);
+        if done(g, &d) {
             return;
         }
         let answer = match &d.reason {
@@ -314,6 +330,119 @@ fn opus_triggers_read_the_mana_spent_on_their_spell() {
         answer_until(&mut g, true);
         assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile), "{card}");
         assert_eq!(read(&g, source), flashback, "{card} by flashback");
+        checked(&g);
+    }
+}
+
+/// "Whenever you cast or copy an instant or sorcery spell" triggers once
+/// per cast and once per copy (CR 603.2c, 707.10), above the copies; a cast
+/// trigger sees no copy. The first player casts two Lightning Bolts, then
+/// Chatterstorm, whose storm puts two copies onto the stack in one effect
+/// (CR 702.40a). Mage Hunter's opponent is the caster and copier ("they").
+/// Young Pyromancer makes an Elemental per cast. Each row reads its effect after one, two and all three casts.
+#[test]
+fn cast_or_copy_triggers_once_per_copy() {
+    type Read = fn(&Game) -> Vec<u32>;
+    fn tokens(g: &Game, name: &str) -> Vec<ObjectId> {
+        let rules = &g.state.rules;
+        rules
+            .objects
+            .values()
+            .filter(|o| {
+                o.zone == Zone::Battlefield
+                    && rules
+                        .tokens
+                        .get(&o.id.card)
+                        .is_some_and(|t| t.definition.name.starts_with(name))
+            })
+            .map(|o| o.id)
+            .collect()
+    }
+    let rows: [(&str, u8, Read, [Vec<u32>; 3]); 5] = [
+        (
+            "Archmage Emeritus",
+            0,
+            |g| vec![hand(g, 0) as u32],
+            [vec![3], vec![3], vec![5]],
+        ),
+        (
+            "Witherbloom Apprentice",
+            0,
+            |g| vec![life(g, 0).to_u32().unwrap()],
+            [vec![41], vec![42], vec![45]],
+        ),
+        (
+            "Storm-Kiln Artist",
+            0,
+            |g| vec![tokens(g, "Treasure").len() as u32],
+            [vec![1], vec![2], vec![5]],
+        ),
+        (
+            "Mage Hunter",
+            1,
+            |g| vec![life(g, 0).to_u32().unwrap()],
+            [vec![39], vec![38], vec![35]],
+        ),
+        (
+            // CR 202.3e, 707.10: each copy of Chatterstorm has mana value 2.
+            "Deekah, Fractal Theorist",
+            0,
+            |g| {
+                let fractals = tokens(g, "Fractal");
+                let power = fractals.iter().map(|&o| {
+                    let power = g.characteristics(o).unwrap().power.unwrap();
+                    power.to_u32().unwrap()
+                });
+                vec![fractals.len() as u32, power.sum()]
+            },
+            [vec![1, 1], vec![2, 2], vec![5, 8]],
+        ),
+    ];
+    for (card, seat, read, [one, two, three]) in rows {
+        let mut cards = MAGECRAFT.to_vec();
+        cards.extend([CHATTERSTORM, PYROMANCER]);
+        let mut setup = board(&cards, TurnStep::PrecombatMain)
+            .permanent_or_hand(card, seat, seat, false)
+            .permanent_or_hand("Young Pyromancer", 0, 0, false)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Chatterstorm", 0, 0, true);
+        for land in ["Mountain", "Mountain", "Forest", "Forest"] {
+            setup = setup.permanent_or_hand(land, 0, 0, false);
+        }
+        let mut g = Game::new(setup.libraries("Island", 8).prepare());
+        let elementals = |g: &Game| tokens(g, "Elemental").len();
+        for (bolt, land, after) in [(2, 5, &one), (3, 6, &two)] {
+            Driver::cast(&mut g, CardId(bolt));
+            let d = Driver::request(&mut g, u64::MAX);
+            let seat = TargetEntity::Player {
+                player: PlayerId(1),
+            };
+            g.respond(d.player, d.id, d.entity_targets(vec![seat]))
+                .unwrap();
+            Driver::pay(&mut g, &[land]);
+            answer_until(&mut g, true);
+            assert_eq!(read(&g), *after, "{card} after Bolt {bolt}");
+        }
+        assert_eq!(elementals(&g), 2, "{card}");
+
+        Driver::cast(&mut g, CardId(4));
+        Driver::pay(&mut g, &[7, 8]);
+        // CR 603.3b: the copy triggers wait until a player would receive
+        // priority, so they go on the stack above both copies.
+        answer_while(&mut g, |g, d| {
+            d.reason == Reason::Priority
+                && g.state.rules.stack.iter().any(|e| e.kind.is_spell() && e.paid.is_none())
+        });
+        let stack = &g.state.rules.stack;
+        let copies = stack.iter().filter(|e| e.kind.is_spell() && e.paid.is_none());
+        assert_eq!(copies.count(), 2, "{card}");
+        let above = stack.iter().rev().take_while(|e| !e.kind.is_spell());
+        assert_eq!(above.count(), 2, "{card}");
+        checked(&g);
+        answer_until(&mut g, true);
+        assert_eq!(read(&g), three, "{card} after Chatterstorm");
+        assert_eq!(elementals(&g), 3, "{card}");
         checked(&g);
     }
 }

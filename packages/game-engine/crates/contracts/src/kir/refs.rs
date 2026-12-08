@@ -76,7 +76,8 @@ impl EventObjectRole {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum EventPlayerRole {
-    /// CR 601.2: the player who cast the triggering spell.
+    /// CR 601.2, 707.10: the player who cast the triggering spell, or who
+    /// put the triggering copy of a spell onto the stack.
     Caster,
     /// CR 602.2, 605.1: the player who activated the triggering ability.
     ActivatingPlayer,
