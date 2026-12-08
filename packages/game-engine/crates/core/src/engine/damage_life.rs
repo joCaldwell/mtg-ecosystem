@@ -464,13 +464,23 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             .targets
             .iter()
             .copied()
-            .chain(entry.entity_targets.iter().filter_map(|target| match target {
-                TargetEntity::Object { object } => Some(*object),
-                TargetEntity::Player { .. } => None,
-            }))
+            .chain(
+                entry
+                    .entity_targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetEntity::Object { object } => Some(*object),
+                        TargetEntity::Player { .. } => None,
+                    }),
+            )
             .collect();
         let lock = txn
-            .activation_cost_lock(entry.source_id()?, entry.controller, Some(activated), &targets)?
+            .activation_cost_lock(
+                entry.source_id()?,
+                entry.controller,
+                Some(activated),
+                &targets,
+            )?
             .0
             .unwrap_or_else(|| costs::CostLock::activation(vec![]));
         let total = costs::locked_activation_total(

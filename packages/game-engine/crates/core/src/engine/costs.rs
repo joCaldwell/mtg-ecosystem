@@ -707,9 +707,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
             && matches!(frame, Frame::ChooseModes {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id);
         return match &entry.cost_lock {
             None if !activation || announcing || unfinished => Ok(()),
-            Some(lock) if activation && !announcing && lock.increases == Quantity::zero() => {
-                Ok(())
-            }
+            Some(lock) if activation && !announcing && lock.increases == Quantity::zero() => Ok(()),
             _ => Err("activation cost lock invariant".into()),
         };
     }
