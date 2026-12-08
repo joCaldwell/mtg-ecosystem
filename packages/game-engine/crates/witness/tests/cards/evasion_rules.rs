@@ -490,6 +490,9 @@ enum Tried {
     Blocks(&'static [u32], &'static [(u32, u32)], bool),
 }
 
+/// A board's cards: (name, owner seat, zone).
+type Board<'a> = &'a [(&'static str, u8, Zone)];
+
 /// CR 508.1c-d, 509.1b, 509.1c, 802.3a, 802.4b: a declaration limit counts
 /// the whole declaration, a limit on "you" counts only creatures attacking
 /// that player, and the requirements obeyed must be the most obeyable, with the declaration's
@@ -528,7 +531,7 @@ fn a_declaration_limit_counts_the_whole_declaration() {
         ("Grizzly Bears", 1, B),
         ("Grizzly Bears", 1, B),
     ];
-    let rows: [(&[(&str, u8, Zone)], Vec<Tried>); 8] = [
+    let rows: [(Board, Vec<Tried>); 8] = [
         // Rule 1: a second attacker is refused.
         (
             arbiter_bears,
