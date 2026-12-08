@@ -3,6 +3,5 @@
  {"variant": "QuantityModification::Subtract", "item": "CAP-28"},
  {"variant": "StaticRule::ActivationCost", "item": "CAP-66"},
  {"variant": "EventPattern::Copy", "item": "CAP-71"},
- {"variant": "StaticRule::UntapStep", "item": "CAP-68"},
  {"variant": "Amount::SignedStatOf", "item": "CAP-74"}
 ]

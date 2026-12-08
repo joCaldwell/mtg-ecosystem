@@ -1088,6 +1088,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Prohibit(_)
             | S::Replacement(_)
             | S::UntapStepSuppression(_)
+            | S::UntapDuringStep(_)
     )
 }
 
@@ -3543,6 +3544,31 @@ impl<'a> Walker<'a> {
                 P::Group(group) if listed_player_group(group) => {
                     self.evaluated(path.to_owned());
                     self.member_row(path);
+                }
+                // CR 502.3: "each other player's untap step" is every player
+                // but the static's controller, fixed by the typed untap
+                // static; its "you" is the static's controller.
+                P::Filtered(filtered)
+                    if filtered.random.is_none()
+                        && matches!(*filtered.base, P::EachPlayer(_))
+                        && crate::operands::player_filter_fields(&filtered.filter)
+                            == ["otherThan"]
+                        && matches!(filtered.filter.other_than.as_deref(), Some(P::You(_)))
+                        && path.strip_suffix("/step/owner").is_some_and(|effect| {
+                            tree.nodes(effect).any(|node| {
+                                matches!(
+                                    node,
+                                    AbilityNode::StaticEffect(ast::StaticEffect::UntapDuringStep(
+                                        _
+                                    ))
+                                )
+                            })
+                        }) =>
+                {
+                    self.evaluated(path.to_owned());
+                    self.evaluated(format!("{path}/base"));
+                    self.refer(format!("{path}/filter/otherThan"), controller(you));
+                    return Ok(());
                 }
                 // Its base and filter are the phrase itself: each player,
                 // less the controller.
