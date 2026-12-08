@@ -420,6 +420,12 @@ pub(crate) fn lower_static(
                     {
                         return Err(gap("modifier:all-creature-types:condition"));
                     }
+                    // A cast grant is read as the spell becomes cast; its
+                    // checker admits no condition.
+                    StaticEffect::Rule {
+                        rule: StaticRule::SpellAbility(_),
+                        ..
+                    } => return Err(gap("spell-grant:condition")),
                     StaticEffect::Continuous { condition, .. }
                     | StaticEffect::Rule { condition, .. } => condition,
                     StaticEffect::EntersTapped {
@@ -608,7 +614,7 @@ pub(crate) fn lower_static(
         S::OptionalUntap(_) => return Err(gap("optional-untap")),
         S::UntapDuringStep(_) => return Err(gap("untap-during-step")),
         S::UntapStepLimit(_) => return Err(gap("untap-step-limit")),
-        S::CastSpellAbilities(_) => return Err(gap("cast-spell-abilities")),
+        S::CastSpellAbilities(x) => return cast_spell_abilities(x, site),
         S::AlternativeCost(_) => return Err(gap("alternative-cost")),
         S::DamageAsThough(_) => return Err(gap("damage-as-though")),
         S::AlternativeActivationCost(_) => return Err(gap("alternative-activation-cost")),
@@ -2223,7 +2229,8 @@ fn cast_spells(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, &ast::Objec
 }
 
 /// CR 702.1: the keyword instances a static grants to spells as they are
-/// cast ([`spell_ability_grant`]), at any conditional depth, so a face's
+/// cast ([`spell_ability_grant`], [`cast_spell_abilities`]), at any
+/// conditional depth, so a face's
 /// printed triggered keywords account for them.
 pub(crate) fn spell_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::KeywordInstance> {
     match effect {
@@ -2234,6 +2241,14 @@ pub(crate) fn spell_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::Keyw
                 ast::StaticModifier::Abilities(m) => m.abilities.as_slice(),
                 _ => &[],
             })
+            .filter_map(|grant| match grant {
+                ast::GainedAbility::Keyword(g) => Some(&*g.keyword),
+                _ => None,
+            })
+            .collect(),
+        ast::StaticEffect::CastSpellAbilities(x) => x
+            .abilities
+            .iter()
             .filter_map(|grant| match grant {
                 ast::GainedAbility::Keyword(g) => Some(&*g.keyword),
                 _ => None,
@@ -2284,7 +2299,101 @@ fn spell_ability_grant(
         return Err(gap("spell-grant:spell-filter"));
     }
     let permanent = !instant_or_sorcery(&spells);
-    m.abilities
+    Ok(granted_cast_triggers(&m.abilities, permanent, site.block)?
+        .into_iter()
+        .map(|ability| {
+            rule(
+                FunctioningZone::Battlefield,
+                StaticRule::SpellAbility(SpellAbilityGrant {
+                    caster: caster.clone(),
+                    spells: spells.clone(),
+                    from,
+                    nth: None,
+                    ability,
+                }),
+                None,
+            )
+        })
+        .collect())
+}
+
+/// CR 113.10, 601.2i, 611.3a: "The first spell [caster] casts [from
+/// zone] each turn has [cast keyword]" (Maelstrom Nexus, Wild-Magic
+/// Sorcerer). The ordinal counts every cast of the turn by the caster from
+/// that zone, including casts before this permanent arrived, since a
+/// static applies to whatever its text indicates at each moment (CR
+/// 611.3a). Any spell matches, so storm is never granted here (CR
+/// 702.40a).
+fn cast_spell_abilities(
+    x: &ast::StaticEffectCastSpellAbilities,
+    site: &StaticSite<'_>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let scope = &x.scope;
+    // Only "spell" itself: a filter beside an ordinal would count casts
+    // the filter skips.
+    let ast::ObjectRef::Each(each) = &*scope.spells else {
+        return Err(gap("cast-spell-abilities:spells"));
+    };
+    let mut rest = (*each.filter).clone();
+    if rest.cls.take() != Some(ast::ObjectFilterCls::Spell) || !static_filter(&rest)?.is_empty() {
+        return Err(gap("cast-spell-abilities:spells"));
+    }
+    if scope.not_from.is_some() {
+        return Err(gap("cast-spell-abilities:not-from"));
+    }
+    let caster = scope
+        .caster
+        .as_deref()
+        .map(player)
+        .transpose()?
+        .ok_or_else(|| gap("cast-spell-abilities:caster"))?;
+    let from = match scope.from.as_deref() {
+        None => None,
+        Some(ast::CostModificationScopeCastFrom::ZoneRef(zone)) => Some(cast_zone(
+            &ast::ZoneRef {
+                zone: zone.zone,
+                position: zone.position,
+                depth: zone.depth,
+                owner: zone.owner.clone(),
+            },
+            &caster,
+        )?),
+        Some(_) => return Err(gap("cast-spell-abilities:from")),
+    };
+    let nth = match scope.occurrence.as_deref() {
+        Some(ast::CostModificationOccurrence::Ordinal(o)) => u32::try_from(o.ordinal)
+            .ok()
+            .filter(|nth| (1..=4).contains(nth))
+            .ok_or_else(|| gap("cast-spell-abilities:ordinal"))?,
+        _ => return Err(gap("cast-spell-abilities:occurrence")),
+    };
+    Ok(granted_cast_triggers(&x.abilities, true, site.block)?
+        .into_iter()
+        .map(|ability| {
+            rule(
+                FunctioningZone::Battlefield,
+                StaticRule::SpellAbility(SpellAbilityGrant {
+                    caster: caster.clone(),
+                    spells: Pred::default(),
+                    from,
+                    nth: Some(nth),
+                    ability,
+                }),
+                None,
+            )
+        })
+        .collect())
+}
+
+/// CR 702.40a, 702.85a: each gained ability as its keyword's own cast
+/// trigger. Storm needs a filter no permanent spell matches, as a printed
+/// storm does; any other gained ability rejects by name.
+fn granted_cast_triggers(
+    abilities: &[ast::GainedAbility],
+    permanent: bool,
+    block: u32,
+) -> Result<Vec<mtg_contracts::TriggeredAbility>, Failure> {
+    abilities
         .iter()
         .map(|grant| {
             let ast::GainedAbility::Keyword(g) = grant else {
@@ -2294,22 +2403,12 @@ fn spell_ability_grant(
             if !bare_keyword(&g.keyword, name) {
                 return Err(gap("modifier:parameterized-keyword"));
             }
-            let ability =
-                crate::compose::keywords::cast_keyword_trigger(name, permanent, site.block)
-                    .ok_or_else(|| match name {
-                        "storm" => gap("grant:storm:permanent_spell"),
-                        _ => gap(&format!("grant:keyword:{name}")),
-                    })?;
-            Ok(rule(
-                FunctioningZone::Battlefield,
-                StaticRule::SpellAbility(SpellAbilityGrant {
-                    caster: caster.clone(),
-                    spells: spells.clone(),
-                    from,
-                    ability,
-                }),
-                None,
-            ))
+            crate::compose::keywords::cast_keyword_trigger(name, permanent, block).ok_or_else(
+                || match name {
+                    "storm" => gap("grant:storm:permanent_spell"),
+                    _ => gap(&format!("grant:keyword:{name}")),
+                },
+            )
         })
         .collect()
 }
@@ -3713,11 +3812,108 @@ mod tests {
             spell_grant(graveyard, keyword("cascade")).unwrap_err(),
             "static:spell-grant:from"
         );
+        let conditional: ast::StaticEffect = serde_json::from_value(serde_json::json!({
+            "static": "conditional",
+            "condition": {"condition": "your-turn"},
+            "effect": {
+                "static": "modify",
+                "what": {"ref": "each", "filter": creatures},
+                "modifiers": [{"modifier": "abilities", "abilities": [keyword("cascade")]}],
+            },
+        }))
+        .unwrap();
+        let site = StaticSite {
+            quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            block: 0,
+        };
+        assert_eq!(
+            lower_static(&conditional, &site).unwrap_err().reason,
+            "static:spell-grant:condition"
+        );
         let commander = serde_json::json!({"cls": "spell", "cast": you, "commander": true});
         assert!(
             spell_grant(commander, keyword("cascade"))
                 .unwrap_err()
                 .starts_with("static:scope:operand:filter:")
+        );
+    }
+
+    fn cast_spell_abilities_static(
+        scope: serde_json::Value,
+        name: &str,
+    ) -> Result<Vec<StaticAbility>, String> {
+        let effect: ast::StaticEffect = serde_json::from_value(serde_json::json!({
+            "static": "cast-spell-abilities",
+            "scope": scope,
+            "abilities": [keyword(name)],
+        }))
+        .unwrap();
+        let site = StaticSite {
+            quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            block: 0,
+        };
+        lower_static(&effect, &site).map_err(|error| error.reason)
+    }
+
+    /// CR 611.3a, 702.85a: "the first spell you cast [from exile] each
+    /// turn has cascade" lowers with its ordinal and zone; a spell filter,
+    /// an unbounded ordinal, a missing ordinal and storm reject by name.
+    #[test]
+    fn ordinal_spell_grants_lower_or_reject_by_name() {
+        let scope = |extra: serde_json::Value| {
+            let mut raw = serde_json::json!({
+                "action": "cast", "spells": {"ref": "each", "filter": {"cls": "spell"}},
+                "caster": {"player": "you"}, "occurrence": {"ordinal": 1, "period": "turn"},
+            });
+            raw.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            raw
+        };
+        let [sorcerer] = cast_spell_abilities_static(
+            scope(serde_json::json!({"from": {"zone": "exile"}})),
+            "cascade",
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        let StaticEffect::Rule {
+            rule: StaticRule::SpellAbility(grant),
+            condition: None,
+        } = &sorcerer.effect
+        else {
+            panic!("{sorcerer:?}");
+        };
+        assert!(grant.admitted());
+        assert_eq!(
+            (grant.nth, grant.from, grant.spells.is_empty()),
+            (Some(1), Some(HistoryZone::Exile), true)
+        );
+        assert_eq!(
+            cast_spell_abilities_static(scope(serde_json::json!({})), "storm").unwrap_err(),
+            "static:grant:storm:permanent_spell"
+        );
+        assert_eq!(
+            cast_spell_abilities_static(
+                scope(serde_json::json!({"spells": {"ref": "each", "filter": {"cls": "spell", "types": ["creature"]}}})),
+                "cascade"
+            )
+            .unwrap_err(),
+            "static:cast-spell-abilities:spells"
+        );
+        assert_eq!(
+            cast_spell_abilities_static(
+                scope(serde_json::json!({"occurrence": {"ordinal": 5, "period": "turn"}})),
+                "cascade"
+            )
+            .unwrap_err(),
+            "static:cast-spell-abilities:ordinal"
+        );
+        let mut unbounded = scope(serde_json::json!({}));
+        unbounded.as_object_mut().unwrap().remove("occurrence");
+        assert_eq!(
+            cast_spell_abilities_static(unbounded, "cascade").unwrap_err(),
+            "static:cast-spell-abilities:occurrence"
         );
     }
 }

@@ -1,5 +1,4 @@
 [
  {"variant": "Node::Repeat", "item": "CAP-10"},
- {"variant": "QuantityModification::Subtract", "item": "CAP-28"},
- {"variant": "StaticRule::SpellAbility", "item": "CAP-48"}
+ {"variant": "QuantityModification::Subtract", "item": "CAP-28"}
 ]
