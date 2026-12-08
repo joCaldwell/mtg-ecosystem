@@ -58,6 +58,12 @@ const PARIAHS_SHIELD: &str = record!("f2103ab8-a183-4db8-98dd-4146217b5125");
 const VIZIER_OF_TUMBLING_SANDS: &str = record!("699fc7cf-1ad3-4c32-b3e4-49f9a2da4b26");
 /// "Flying. Islandcycling {2}"
 const SHORELINE_RANGER: &str = record!("606fbf99-d3e3-4131-b991-3cb71c003834");
+/// "... Equip abilities you activate that target Cloud cost {2} less to
+/// activate."
+const CLOUD: &str = record!("8512bd08-ecba-4e0e-b65c-8209764a65e5");
+/// "... Equip abilities you activate that target this creature cost {3} less
+/// to activate."
+const FERVENT_CHAMPION: &str = record!("8de50bda-1ef6-4ccf-9efc-fab10b7eb2e5");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -115,9 +121,11 @@ fn mana(generic: i64, colored: &[Color]) -> ManaCost {
     }
 }
 
-/// Begin activating `ability` of board object `id`, then return the
-/// locked total of the announced activation.
-fn activate(g: &mut Game, id: u32, ability: u32) -> ManaCost {
+/// Begin activating `ability` of board object `id`, targeting board object
+/// `target` if given, then return the locked total of the announced
+/// activation. CR 601.2f, 602.2b: until its target is chosen the
+/// activation has no lock and recovers.
+fn activate(g: &mut Game, id: u32, ability: u32, target: Option<u32>) -> ManaCost {
     let action = Action::ActivateAbility {
         object: Driver::object(g, id),
         ability: ActivatedAbilityIdentity::Printed { index: ability },
@@ -130,6 +138,13 @@ fn activate(g: &mut Game, id: u32, ability: u32) -> ManaCost {
         "{d:?}"
     );
     Driver::action(g, action);
+    if let Some(target) = target {
+        Driver::request(g, u64::MAX);
+        assert!(g.state.rules.stack.last().unwrap().cost_lock.is_none());
+        checked(g);
+        assert_recoverable((&*g).into());
+        Driver::pick_object(g, Driver::object(g, target));
+    }
     // Advance to the mana window the announcement opens.
     Driver::request(g, u64::MAX);
     checked(g);
@@ -211,7 +226,7 @@ fn tamiyos_logbook_counts_other_artifacts_and_keeps_its_colored_mana() {
             .permanent_or_hand("Sol Ring", 1, 1, false),
     );
     let before = hand(&g, 0);
-    assert_eq!(activate(&mut g, 0, 0), mana(3, &[Color::U]));
+    assert_eq!(activate(&mut g, 0, 0, None), mana(3, &[Color::U]));
     Driver::pay(&mut g, &[3, 4, 5, 6]);
     resolve(&mut g);
     assert_eq!(hand(&g, 0), before + 1);
@@ -228,7 +243,7 @@ fn tamiyos_logbook_counts_other_artifacts_and_keeps_its_colored_mana() {
             .permanent_or_hand("Island", 0, 0, false),
     );
     let before = hand(&g, 0);
-    assert_eq!(activate(&mut g, 0, 0), mana(0, &[Color::U]));
+    assert_eq!(activate(&mut g, 0, 0, None), mana(0, &[Color::U]));
     Driver::pay(&mut g, &[7]);
     resolve(&mut g);
     assert_eq!(hand(&g, 0), before + 1);
@@ -247,7 +262,7 @@ fn esquire_of_the_king_reduces_only_while_its_condition_holds() {
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false),
     );
-    assert_eq!(activate(&mut g, 0, 0), mana(4, &[Color::W]));
+    assert_eq!(activate(&mut g, 0, 0, None), mana(4, &[Color::W]));
 
     let mut g = game(
         board(&[ESQUIRE_OF_THE_KING])
@@ -257,7 +272,7 @@ fn esquire_of_the_king_reduces_only_while_its_condition_holds() {
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false),
     );
-    assert_eq!(activate(&mut g, 0, 0), mana(2, &[Color::W]));
+    assert_eq!(activate(&mut g, 0, 0, None), mana(2, &[Color::W]));
     Driver::pay(&mut g, &[2, 3, 4]);
     resolve(&mut g);
     let isamaru = g.characteristics(Driver::object(&g, 1)).unwrap();
@@ -292,7 +307,7 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false),
     );
-    assert_eq!(activate(&mut g, 0, 0), mana(3, &[Color::B, Color::B]));
+    assert_eq!(activate(&mut g, 0, 0, None), mana(3, &[Color::B, Color::B]));
     assert_recoverable((&g).into());
     Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
     resolve(&mut g);
@@ -304,7 +319,7 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
 /// a board, the activations in order and each locked total.
 /// - Training Grounds takes Knight of the Ebon Legion's {2}{B} to {B}, but
 ///   Atla Palani's {2} only to {1} (its floor), and Heckling Fiends' {2}{R}
-///   to {R} while its target is still open (the early lock recovers).
+///   to {R} once its target is chosen.
 /// - Heartstone under an opponent's control reaches your creature.
 /// - Blossoming Tortoise (no floor) takes Mishra's Foundry's {2} to {1};
 ///   once the Foundry is a creature, Training Grounds' floored reduction
@@ -317,10 +332,14 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
 ///   islandcycling {2} to {0} and Vizier of Tumbling Sands' Cycling {1}{U}
 ///   to {U} in hand, leaving coloured mana untouched; Training Grounds does
 ///   not reach a creature card in hand.
+/// - CR 115.1, 601.2c: "Equip abilities you activate that target [this]"
+///   reads the chosen target. Pariah's Shield's Equip {3} targeting Cloud
+///   costs {1} (Fervent Champion's {3} less is for itself), then {0}
+///   targeting Fervent Champion.
 #[test]
 fn battlefield_statics_lower_activated_abilities() {
-    // (card id, printed index, locked total, lands that pay it)
-    type Activation<'a> = (u32, u32, ManaCost, &'a [u32]);
+    // (card id, printed index, target id, locked total, lands that pay it)
+    type Activation<'a> = (u32, u32, Option<u32>, ManaCost, &'a [u32]);
     // (records, permanents and their controller, cards in player 0's hand,
     // activations in order)
     type Row<'a> = (
@@ -329,7 +348,7 @@ fn battlefield_statics_lower_activated_abilities() {
         &'a [&'a str],
         &'a [Activation<'a>],
     );
-    let rows: [Row; 9] = [
+    let rows: [Row; 10] = [
         (
             &[TRAINING_GROUNDS, KNIGHT_OF_THE_EBON_LEGION, ATLA_PALANI],
             &[
@@ -340,21 +359,21 @@ fn battlefield_statics_lower_activated_abilities() {
             ],
             &[],
             &[
-                (1, 0, mana(0, &[Color::B]), &[2]),
-                (3, 0, mana(1, &[]), &[]),
+                (1, 0, None, mana(0, &[Color::B]), &[2]),
+                (3, 0, None, mana(1, &[]), &[]),
             ],
         ),
         (
             &[TRAINING_GROUNDS, HECKLING_FIENDS],
             &[("Training Grounds", 0), ("Heckling Fiends", 0)],
             &[],
-            &[(1, 0, mana(0, &[Color::R]), &[])],
+            &[(1, 0, Some(1), mana(0, &[Color::R]), &[])],
         ),
         (
             &[HEARTSTONE, KNIGHT_OF_THE_EBON_LEGION],
             &[("Heartstone", 1), ("Knight of the Ebon Legion", 0)],
             &[],
-            &[(1, 0, mana(1, &[Color::B]), &[])],
+            &[(1, 0, None, mana(1, &[Color::B]), &[])],
         ),
         (
             &[TRAINING_GROUNDS, BLOSSOMING_TORTOISE, MISHRAS_FOUNDRY],
@@ -365,19 +384,22 @@ fn battlefield_statics_lower_activated_abilities() {
                 ("Forest", 0),
             ],
             &[],
-            &[(2, 0, mana(1, &[]), &[3]), (2, 0, mana(0, &[]), &[])],
+            &[
+                (2, 0, None, mana(1, &[]), &[3]),
+                (2, 0, None, mana(0, &[]), &[]),
+            ],
         ),
         (
             &[KNIGHT_OF_THE_EBON_LEGION],
             &[("Knight of the Ebon Legion", 0)],
             &[],
-            &[(0, 0, mana(2, &[Color::B]), &[])],
+            &[(0, 0, None, mana(2, &[Color::B]), &[])],
         ),
         (
             &[BUREAU_HEADMASTER, SKULLCLAMP],
             &[("Bureau Headmaster", 0), ("Skullclamp", 0)],
             &[],
-            &[(1, 0, mana(0, &[]), &[])],
+            &[(1, 0, Some(0), mana(0, &[]), &[])],
         ),
         (
             &[AURIOK_STEELSHAPER, PARIAHS_SHIELD],
@@ -387,19 +409,36 @@ fn battlefield_statics_lower_activated_abilities() {
                 ("Pariah's Shield", 0),
             ],
             &[],
-            &[(2, 0, mana(2, &[]), &[])],
+            &[(2, 0, Some(0), mana(2, &[]), &[])],
         ),
         (
             &[FLUCTUATOR, SHORELINE_RANGER, VIZIER_OF_TUMBLING_SANDS],
             &[("Fluctuator", 0)],
             &["Shoreline Ranger", "Vizier of Tumbling Sands"],
-            &[(1, 0, mana(0, &[]), &[]), (2, 1, mana(0, &[Color::U]), &[])],
+            &[
+                (1, 0, None, mana(0, &[]), &[]),
+                (2, 1, None, mana(0, &[Color::U]), &[]),
+            ],
         ),
         (
             &[TRAINING_GROUNDS, VIZIER_OF_TUMBLING_SANDS],
             &[("Training Grounds", 0)],
             &["Vizier of Tumbling Sands"],
-            &[(1, 1, mana(1, &[Color::U]), &[])],
+            &[(1, 1, None, mana(1, &[Color::U]), &[])],
+        ),
+        (
+            &[CLOUD, FERVENT_CHAMPION, PARIAHS_SHIELD],
+            &[
+                ("Cloud, Planet's Champion", 0),
+                ("Fervent Champion", 0),
+                ("Pariah's Shield", 0),
+                ("Plains", 0),
+            ],
+            &[],
+            &[
+                (2, 0, Some(0), mana(1, &[]), &[3]),
+                (2, 0, Some(1), mana(0, &[]), &[]),
+            ],
         ),
     ];
     for (records, cards, hand, activations) in rows {
@@ -411,8 +450,12 @@ fn battlefield_statics_lower_activated_abilities() {
             b = b.permanent_or_hand(name, 0, 0, true);
         }
         let mut g = game(b);
-        for (id, ability, total, paid) in activations {
-            assert_eq!(&activate(&mut g, *id, *ability), total, "{cards:?}");
+        for (id, ability, target, total, paid) in activations {
+            assert_eq!(
+                &activate(&mut g, *id, *ability, *target),
+                total,
+                "{cards:?}"
+            );
             assert_recoverable((&g).into());
             if !paid.is_empty() {
                 Driver::pay(&mut g, paid);
