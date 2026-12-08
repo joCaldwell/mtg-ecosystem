@@ -747,11 +747,13 @@ pub(crate) fn board_filter(
         Some(true) => return Err(operand("filter", "other")),
         Some(false) => return Err(operand("filter", "other:false")),
     };
-    let history = plain.combat_history.take();
+    // The history clause is lowered first, so its own refusals name it.
+    let history = match plain.combat_history.take() {
+        Some(history) => Some(combat_history(&history, "filter")?),
+        None => None,
+    };
     let mut pred = lower_filter_for(&plain, PlayerExpr::you(context), announced_bound)?;
-    if let Some(history) = &history {
-        pred.0.push(combat_history(history, "filter")?);
-    }
+    pred.0.extend(history);
     if other {
         pred.0.push(Atom::IsNot {
             object: Ref::Source,
