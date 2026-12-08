@@ -133,10 +133,8 @@ fn printed_alternative_terms(terms: &[CostTerm], spell: Option<&SpellProgram>) -
             cost: ObjectCost::Chosen(cost),
         } => {
             chosen += 1;
-            matches!(
-                cost.action,
-                ChosenCostAction::Sacrifice | ChosenCostAction::Discard
-            ) && cost.minimum_power.is_none()
+            cost.action != ChosenCostAction::Tap
+                && cost.minimum_power.is_none()
                 && !cost.another
                 && cost.valid()
         }

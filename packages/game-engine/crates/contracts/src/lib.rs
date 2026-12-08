@@ -1375,7 +1375,8 @@ impl ModeCost {
                 match cost.action {
                     ChosenCostAction::Tap | ChosenCostAction::Sacrifice => {}
                     ChosenCostAction::Discard => return refuse("discard"),
-                    ChosenCostAction::EXILE_FROM_GRAVEYARD => return refuse("exile_from_graveyard"),
+                    ChosenCostAction::Exile { .. } => return refuse("exile"),
+                    ChosenCostAction::ReturnToHand => return refuse("return_to_hand"),
                 }
                 if cost.minimum_power.is_some() {
                     return refuse("minimum_power");

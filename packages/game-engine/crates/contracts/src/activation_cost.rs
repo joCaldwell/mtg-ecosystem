@@ -310,8 +310,8 @@ impl ActivationCost {
 
 impl ChosenObjectCost {
     pub(crate) fn valid(&self) -> bool {
-        use ChosenCostAction::{Discard, Sacrifice, Tap};
-        if self.count == 0 || self.another && self.action == Discard {
+        use ChosenCostAction::Tap;
+        if self.count == 0 || self.another && self.action.takes_hand_cards() {
             return false;
         }
         if let Some(power) = self.minimum_power {
@@ -321,6 +321,6 @@ impl ChosenObjectCost {
                 && self.another
                 && self.filter == Pred::creatures();
         }
-        cost_characteristic_predicate(&self.filter, matches!(self.action, Tap | Sacrifice))
+        cost_characteristic_predicate(&self.filter, self.action.takes_permanents())
     }
 }
