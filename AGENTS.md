@@ -24,7 +24,7 @@ Agents develop; Josh supplies product direction and decisions. Read the target p
 - **Pointers:** Goal → [game-engine-rework.md](docs/game-engine-rework.md); boundaries → [ARCHITECTURE.md](packages/multiverse/web/ARCHITECTURE.md#application-boundaries); shared table → [play-table.md](docs/play-table.md).
 - **Build first:** Run the cheapest compile check plus one witness; defer broad qualification.
 - **Few tests:** Test what a change makes possible, not every input. One test per new behaviour or fixed bug; add a row to an existing table test before writing a new test, and delete tests your change supersedes. Never test getters, derives, serde round trips, exact message text or internals. Reviewers never ask for more cases than this.
-- **Git:** Follow [enter a task](docs/game-engine-development.md#enter-a-task). Set `git config --local commit.gpgsign false`. Commit and push checkpoints; never force-push shared branches or merge incidentally.
+- **Git:** Follow [enter a task](docs/game-engine-development.md#enter-a-task). Set `git config --local commit.gpgsign false`. Commit and push checkpoints; never force-push shared branches or merge incidentally. Merge only when the PR's `cheap-checks` GitHub check (docs and test ceilings, `cargo fmt`) is green.
 - **Storage:** `generated/` is a deletable cache; rebuild from tracked code and `inputs.lock.json` (lock build downloads) and cite reproduction commands instead of cache paths. Track scripts and curated data. Put handoffs in `~/.local/share/mtg-ecosystem/agent-state/`. Preserve unrelated work and unique failures.
 
 ## Documentation and handoff
