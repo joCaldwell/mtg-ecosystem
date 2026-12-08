@@ -597,15 +597,18 @@ fn validate_activation(
     txn.check_activation_source_terms(player, object, &ability.cost)?;
     if let Some(cost) = ability.cost.chosen() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
-        // Let the payment window check a cost that still needs an answer.
+        // Let the payment window check a cost that still needs an answer,
+        // or one a reduction lowers only once targets are chosen.
         let mana = if ability.x_mana_cost || !ability.hybrid_mana.is_empty() {
             None
         } else {
-            let lock = txn.activation_cost_lock(object, player, Some(ability))?;
-            Some(costs::locked_activation_total(
-                ability.cost.fixed_mana(),
-                lock.as_ref(),
-            )?)
+            match txn.activation_cost_lock(object, player, Some(ability), &[])? {
+                (_, true) => None,
+                (lock, false) => Some(costs::locked_activation_total(
+                    ability.cost.fixed_mana(),
+                    lock.as_ref(),
+                )?),
+            }
         };
         if !txn.can_choose_cost(player, object, &ability.cost, cost, mana.as_ref())? {
             return Err("no payable chosen-object cost".into());

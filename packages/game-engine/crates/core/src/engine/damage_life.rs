@@ -456,6 +456,46 @@ fn bind_entity_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> 
 }
 fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> {
     let entry = txn.top()?;
+    // CR 601.2f, 602.2b: the total cost locks after targets, so a reduction
+    // for "abilities that target [this]" reads them. A copy pays nothing.
+    if entry.copy_of.is_none() {
+        let activated = txn.entry_activated(entry)?;
+        let targets: Vec<ObjectId> = entry
+            .targets
+            .iter()
+            .copied()
+            .chain(
+                entry
+                    .entity_targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetEntity::Object { object } => Some(*object),
+                        TargetEntity::Player { .. } => None,
+                    }),
+            )
+            .collect();
+        let lock = txn
+            .activation_cost_lock(
+                entry.source_id()?,
+                entry.controller,
+                Some(activated),
+                &targets,
+            )?
+            .0
+            .unwrap_or_else(|| costs::CostLock::activation(vec![]));
+        let total = costs::locked_activation_total(
+            activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
+            Some(&lock),
+        )?;
+        let top = txn
+            .rules_mut()
+            .stack
+            .last_mut()
+            .ok_or("missing activation")?;
+        top.total_cost = total;
+        top.cost_lock = Some(lock);
+    }
+    let entry = txn.top()?;
     let terms = txn
         .stack_cost_terms(entry)
         .ok_or("missing activation terms")?;

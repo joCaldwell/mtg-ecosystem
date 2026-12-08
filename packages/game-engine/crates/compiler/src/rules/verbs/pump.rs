@@ -23,7 +23,32 @@ pub(super) fn lower(
     // checker admits a pump's durations (`ContinuousKind::admits_until`).
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
-    let set = if is_set(what) {
+    let set = recipients(cx, what)?;
+    let (power, toughness) = match (for_each, &bound) {
+        (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
+        (Some(for_each), None) => {
+            let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
+            // CR 608.2h: the count is read once, as the effect begins.
+            let count = lower_for_each(for_each, &one, cx.context)?;
+            (per_object(power, &count)?, per_object(toughness, &count)?)
+        }
+        (None, bound) => (
+            delta(power, bound.as_ref())?,
+            delta(toughness, bound.as_ref())?,
+        ),
+    };
+    Ok(cx.act(continuous::effect(
+        set,
+        vec![kir::Change::PowerToughness { power, toughness }],
+        until,
+    )))
+}
+
+/// The recipients of a P/T change: a checked board set, the exact source,
+/// one announced permanent, the announced group a plural pronoun names, or
+/// the object a pronoun names (CR 608.2c).
+fn recipients(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    Ok(if is_set(what) {
         let mut set = lower_board_set(what, cx.context)?;
         if let SetExpr::Matching { filter, .. } = &mut set {
             // CR 205.3m, 308.2: a controlled creature subtype proves creature
@@ -64,20 +89,47 @@ pub(super) fn lower(
             what,
             TargetRequirement::Permanent,
         )?)
-    };
-    let (power, toughness) = match (for_each, &bound) {
-        (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),
-        (Some(for_each), None) => {
-            let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
-            // CR 608.2h: the count is read once, as the effect begins.
-            let count = lower_for_each(for_each, &one, cx.context)?;
-            (per_object(power, &count)?, per_object(toughness, &count)?)
+    })
+}
+
+/// CR 701.10a-c: doubling a creature's power or toughness gives it +X,
+/// where X is that creature's own value as the effect begins, sign kept
+/// (CR 107.1b). One change over the set fixed as it begins (CR 611.2c)
+/// reads each member's value before any member changes. Tripling
+/// (CR 701.11) and "X times" are refused by name.
+pub(super) fn multiply(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectMultiplyPt,
+) -> Result<Instruction, Failure> {
+    use ast::{EffectMultiplyPtFactor as Factor, EffectMultiplyPtStat as Which};
+    if e.times.is_some() {
+        return Err(operand("multiply-pt", "times"));
+    }
+    if matches!(e.factor, Factor::Triple) {
+        return Err(operand("multiply-pt", "triple"));
+    }
+    let duration = required("multiply-pt", &e.duration)?;
+    let until = continuous::until(cx, Some(duration), None)
+        .ok_or_else(|| operand("duration", variant(duration)))?;
+    let set = recipients(cx, &e.what)?;
+    let gain = |stat: kir::Stat, doubled: bool| {
+        if doubled {
+            Amount::SignedStatOf {
+                object: Ref::Recipient,
+                stat,
+            }
+        } else {
+            Amount::fixed(0)
         }
-        (None, bound) => (
-            delta(power, bound.as_ref())?,
-            delta(toughness, bound.as_ref())?,
-        ),
     };
+    let power = gain(
+        kir::Stat::Power,
+        matches!(e.stat, Which::Power | Which::Both),
+    );
+    let toughness = gain(
+        kir::Stat::Toughness,
+        matches!(e.stat, Which::Toughness | Which::Both),
+    );
     Ok(cx.act(continuous::effect(
         set,
         vec![kir::Change::PowerToughness { power, toughness }],
