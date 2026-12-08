@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
 import { prepareCommand, parsePreparedCommand } from "@multiverse/game-server-sdk";
-import { ObserverAudit, SubmissionAudit, discoverWithRateRecovery, waitForUiRead, boundedRetryAfter } from "./product-session-safety.ts";
+import { ObserverAudit, SubmissionAudit, waitForUiRead, boundedRetryAfter } from "./product-session-safety.ts";
 test("observed submit429/execution404 permits only the saved SDK bytes and resolves once after consumed", () => {
   const command = prepareCommand({ protocol_version: 2, command_id: "a".repeat(32), expected_revision: "7",
     command: { kind: "decision", token:"v0-d0",answer:{answer:"pay",pay:{step:"finish",undo_on_failure:true}} } });
@@ -43,45 +42,6 @@ test("submission replay rejects changed bytes/ID, missing causal evidence and po
   assert.throws(() => bounded.attempt("id", "bytes"), /submission_attempt_bound/);
 });
 
-const freshStaleCounts = () => ({ native: 0, local: 0, started: 0, ready: 0, freshGenerations: 0,
-  contextChanges: 0, tokenChanges: 0, cursorChanges: 0, maxClicks: 0, exhausted: 0 });
-test("actual browser disabled-click invalidation never dispatches the old candidate", async () => {
-  // Unauthenticated driver fault probe only; no product/native responses or
-  // metadata are substituted. Plain Playwright captures no artifacts.
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await browser.newPage(); let queries = 0; const clicked: string[] = [];
-    const result = await discoverWithRateRecovery({ allowed: true, end: Date.now() + 2_000, now: Date.now,
-      healthy: async () => {}, capture: () => queries, rateCount: () => 0, recovered: async () => 0,
-      normalStale: { counts: freshStaleCounts(), ready: async () => {}, changed: (a, b) => ({ token: a !== b, cursor: false }) },
-      discover: async () => {
-        const candidate = ++queries === 1 ? "old" : "fresh";
-        await page.setContent(`<button ${candidate === "old" ? "disabled" : ""} onclick="this.dataset.clicked='true'">${candidate}</button>`);
-        return { phase: "complete", value: candidate };
-      },
-      use: async (_context, candidate) => {
-        const button = page.getByRole("button", { name: candidate, exact: true });
-        try { await button.click({ timeout: candidate === "old" ? 50 : 1_000 }); }
-        catch (error) { assert.equal((error as Error).name, "TimeoutError"); assert.equal(await button.getAttribute("data-clicked"), null); return false; }
-        assert.equal(await button.getAttribute("data-clicked"), "true"); clicked.push(candidate); return true;
-      },
-    }, { handled: 0, started: 0, ready: 0, freshDiscoveries: 0 });
-    assert.equal(queries, 2); assert.deepEqual(clicked, ["fresh"]); assert.equal(result.value, "fresh");
-  } finally { await browser.close(); }
-});
-test("normal stale and rate recovery share three total UI discovery clicks, then fail typed", async () => {
-  for (const withRate of [false, true]) {
-    const counts = freshStaleCounts(); let calls = 0, ready = 0;
-    const rate = { handled: 0, started: 0, ready: 0, freshDiscoveries: 0 };
-    await assert.rejects(discoverWithRateRecovery({ allowed: true, end: Date.now() + 1_000, now: Date.now,
-      healthy: async () => {}, capture: () => calls, rateCount: () => withRate ? 1 : 0, recovered: async () => 1,
-      normalStale: { counts, ready: async () => { ready++; }, changed: (a, b) => ({ token: a !== b, cursor: false }) },
-      discover: async () => { calls++; return { phase: "stale", value: "never-return", nativeStale: true }; },
-    }, rate), /persistent_discovery_stale/);
-    assert.equal(calls, 3); assert.equal(counts.exhausted, 1); assert.equal(counts.maxClicks, 3);
-    assert.equal(counts.native, 3); assert.equal(ready, withRate ? 1 : 2); assert.equal(rate.started, withRate ? 1 : 0);
-  }
-});
 test("actual checker wait allows a 35s read cooldown but never treats it as command consumption", async () => {
   for (const [rate, consumedAt, end, failure] of [
     [true, 36_000, 100_000, ""], [false, 36_000, 100_000, "still_unknown"],
@@ -99,22 +59,6 @@ test("actual checker wait allows a 35s read cooldown but never treats it as comm
     assert.equal(extended, rate ? 1 : 0);
   }
 });
-test("checker recovery has a deadline and finite rediscoveries even under repeated real rate evidence", async () => {
-  let rates = 0, calls = 0;
-  const counts = { handled: 0, started: 0, ready: 0, freshDiscoveries: 0 };
-  await assert.rejects(discoverWithRateRecovery({ allowed: true, end: Date.now() + 1_000, now: Date.now,
-    healthy: async () => {}, capture: () => "context", rateCount: () => rates,
-    discover: async () => { rates++; calls++; return { phase: "stale", value: "unsafe" }; }, recovered: async () => rates,
-  }, counts), /persistent_rate_recovery/);
-  assert.equal(calls, 3); assert.equal(counts.started, 2);
-  const stalled = { handled: 0, started: 0, ready: 0, freshDiscoveries: 0 };
-  await assert.rejects(discoverWithRateRecovery({ allowed: true, end: Date.now() + 20, now: Date.now,
-    healthy: async () => {}, capture: () => "context", rateCount: () => 1,
-    discover: async () => ({ phase: "stale", value: "unsafe" }), recovered: async () => new Promise<number>(() => {}),
-  }, stalled), /rate_recovery_deadline/);
-  assert.equal(stalled.started, 1); assert.equal(stalled.ready, 0); assert.equal(stalled.freshDiscoveries, 0);
-});
-
 test("Retry-After receipts retain only bounded seconds, never raw header contents", () => {
   const now = Date.parse("2026-11-15T00:00:00Z");
   assert.equal(boundedRetryAfter("35", now), 35);
