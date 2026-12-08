@@ -11,7 +11,7 @@
   background: var(--overlay);
   border: 1px solid transparent;
   border-radius: var(--r-lg);
-  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
+  box-shadow: var(--edge), var(--elevation-1);
   overflow: hidden;
 }
 .viewer:focus { outline: none; }
@@ -39,8 +39,7 @@
 }
 .count {
   color: var(--muted);
-  font: var(--text-sm) var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
 }
 .search {
   grid-column: 2;
@@ -98,7 +97,7 @@
   gap: var(--s-2);
   min-height: var(--tap-control-size);
   color: var(--muted);
-  font: var(--text-xs) var(--font-mono);
+  font-size: var(--text-xs);
 }
 .position { margin-right: auto; }
 .reorder {
@@ -135,7 +134,6 @@
   margin-right: auto;
   color: var(--text-soft);
   font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .moves {

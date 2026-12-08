@@ -60,15 +60,15 @@ export function ReviewDelta() {
         {rows.map((r) => (
           <div key={r.key} className={styles.row}>
             <span className={styles.label}>{r.label}</span>
-            <Text tone="muted" mono>
+            <Text tone="muted">
               {r.from} →
             </Text>
             <span className={styles.to}>
-              <Text mono tone={r.tone === "ok" ? "add" : r.tone === "warn" ? "warn" : "default"}>
+              <Text tone={r.tone === "ok" ? "add" : r.tone === "warn" ? "warn" : "default"}>
                 {r.to}
               </Text>
               {r.target && (
-                <Text mono tone="faint">
+                <Text tone="faint">
                   {" "}
                   / {r.target}
                 </Text>

@@ -5,7 +5,7 @@
 .figures > div { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: var(--s-3); border-left: 1px solid var(--line-hover); padding-left: var(--s-6); }
 .figures > div:first-child { border-left: 0; padding-left: 0; }
 .figures dt { white-space: nowrap; color: var(--muted); font-size: var(--text-md); }
-.figures dd { margin: 0; font: 550 var(--stats-figure)/var(--leading-display) var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.figures dd { margin: 0; font-weight: 550; font-size: var(--stats-figure); line-height: var(--leading-display); color: var(--text); }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-6); align-items: stretch; }
 .column { display: grid; grid-template-rows: auto 1fr; gap: var(--s-6); min-width: 0; }
 .averages { grid-column: span 2; }

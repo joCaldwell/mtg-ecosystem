@@ -11,6 +11,10 @@ const FIERCE_GUARDIANSHIP: &str =
     include_str!("../../../../tests/fixtures/cards/d09c9cba-fdd2-479b-ad5d-d05181c3e3f9.json");
 const SKEWER_THE_CRITICS: &str =
     include_str!("../../../../tests/fixtures/cards/c43b616e-ef87-4c12-810b-a1a3260168fa.json");
+const SNUFF_OUT: &str =
+    include_str!("../../../../tests/fixtures/cards/324824cb-f938-401c-b9b5-d8908b431ef0.json");
+const FLARE_OF_CULTIVATION: &str =
+    include_str!("../../../../tests/fixtures/cards/1766f1f4-0924-4436-8379-94030adcccc5.json");
 
 fn lowered(raw: &str) -> Definition {
     match compile(CURRENT, raw) {
@@ -63,6 +67,20 @@ fn printed_alternative_departures_reject_by_name() {
         };
         assert_eq!(reason, expected);
     }
+    // "... rather than pay the mana cost for [other] spells you cast" is
+    // another spell's alternative cost, not this spell's own.
+    let others = edit_source(SNUFF_OUT, |row| {
+        let result = &mut row["faces"][0]["result"];
+        let spells = json!({"ref": "each", "filter": {"types": ["creature"], "cls": "spell", "cast": {"by": {"player": "you"}}}});
+        result["abilities"][0]["effect"]["spells"] = spells.clone();
+        result["lines"][0]["ability"]["effect"]["spells"] = spells;
+    });
+    let result = compile(CURRENT, &others);
+    assert!(
+        matches!(&result, CompileResult::Unsupported { reason, .. }
+            if reason == "static:alternative-cost:spells"),
+        "{result:?}"
+    );
     // Tier: a condition only on the printed and spectacle alternatives, the
     // printed one has no X or hybrid mana (CR 107.3b), and spectacle carries
     // its condition as data.
@@ -95,7 +113,13 @@ fn printed_alternative_departures_reject_by_name() {
             mtg_contracts::HybridPayment::Mana(mtg_contracts::Color::R),
         ],
     }];
-    for (row, refused) in [kicker(printed.condition.clone()), skewer, x, hybrid]
+    // A chosen-object alternative is the cast's only chosen objects (CR
+    // 601.2h): the spell's own sacrifice cost would be a second.
+    let mut flare = lowered(FLARE_OF_CULTIVATION);
+    assert!(definition_tiers(&flare).is_ok());
+    let sacrifice = flare.alternative_cost.as_ref().unwrap().terms.clone();
+    flare.spell.as_mut().unwrap().additional_costs = sacrifice;
+    for (row, refused) in [kicker(printed.condition.clone()), skewer, x, hybrid, flare]
         .iter()
         .enumerate()
     {

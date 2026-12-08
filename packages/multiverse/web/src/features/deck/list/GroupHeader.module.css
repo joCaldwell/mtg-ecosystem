@@ -34,8 +34,7 @@
   flex: 0 1 auto;
   min-width: 0;
   color: var(--text-soft);
-  font: var(--text-sm) var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 

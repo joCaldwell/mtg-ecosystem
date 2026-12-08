@@ -174,7 +174,12 @@ pub(super) fn lower(
     let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
         bind_graveyard_target(cx.program, cx.slots, what, false)?
     } else {
-        bind_printed_target(cx.program, cx.slots, what, TargetRequirement::OwnerHand)?
+        bind_printed_target(
+            cx.program,
+            cx.slots,
+            what,
+            TargetRequirement::SpellOrPermanent,
+        )?
     };
     Ok(Instruction::move_target(
         slot,

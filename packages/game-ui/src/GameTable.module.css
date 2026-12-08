@@ -20,7 +20,7 @@
   font-size: var(--game-text-small);
 }
 .turnline > span + span { padding-inline-start: var(--game-space-3); border-inline-start: 1px solid var(--game-line); }
-.turnline strong { font-family: var(--game-mono); font-weight: 500; color: var(--game-soft); }
+.turnline strong { font-family: var(--game-sans); font-weight: 500; color: var(--game-soft); }
 .turnline > :nth-child(2) { color: var(--game-text); text-transform: capitalize; }
 
 .seats {

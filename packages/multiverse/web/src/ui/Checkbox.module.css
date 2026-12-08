@@ -6,14 +6,44 @@
   cursor: pointer;
 }
 
+/* Drawn, not the browser's box: a raised square with a ring edge that fills
+   ivory with a black tick when checked. */
 .input {
   flex: none;
+  appearance: none;
+  display: grid;
+  place-items: center;
   width: var(--s-6);
   height: var(--s-6);
   margin: 0;
-  accent-color: var(--sel);
-  color-scheme: dark;
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  box-shadow: var(--edge);
   cursor: inherit;
+  transition: background var(--base), box-shadow var(--base);
+}
+
+.input::after {
+  content: "";
+  width: 100%;
+  height: 100%;
+  background: var(--action-ink);
+  mask: var(--check-mask) center / 80% no-repeat;
+  opacity: 0;
+  transition: opacity var(--base);
+}
+
+.checkbox:hover .input:not(:checked) {
+  box-shadow: var(--edge-hover);
+}
+
+.input:checked {
+  background: var(--action);
+  box-shadow: none;
+}
+
+.input:checked::after {
+  opacity: 1;
 }
 
 .disabled {
@@ -26,4 +56,9 @@
   .checkbox {
     min-height: var(--tap);
   }
+}
+
+@media (forced-colors: active) {
+  .input { appearance: auto; }
+  .input::after { content: none; }
 }

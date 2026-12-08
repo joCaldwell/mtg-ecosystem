@@ -140,7 +140,7 @@ export function SlotsTable() {
       </Table>
       <form id={formId} method="post" onSubmit={add} />
       {computed.slot_deltas.length === 0 ? (
-        <EmptyState title="No slots yet">Name one above, such as ramp or removal, to start filing cards under it.</EmptyState>
+        <EmptyState icon="decks" title="No slots yet" />
       ) : null}
     </>
   );

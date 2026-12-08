@@ -45,7 +45,7 @@ export function InboxEntry({ entry, selected, onSelect, href }: { entry: Entry; 
       }}
     >
       <span className={styles.top}>
-        <Chip tone="agent">{p.chip}</Chip>
+        <Chip>{p.chip}</Chip>
         <span className={styles.where}>{p.where}</span>
         <span className={styles.when}>{ago(entry.created_at)}</span>
       </span>

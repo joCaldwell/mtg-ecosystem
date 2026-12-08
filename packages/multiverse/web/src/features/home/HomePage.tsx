@@ -23,7 +23,8 @@ export function HomePage() {
     <section className={styles.library} aria-labelledby="home-decks-title">
       <div className={styles.heading}><h2 id="home-decks-title">Your decks</h2><ButtonLink variant="ghost" href={href({ page: "decks" })}>My decks</ButtonLink></div>
       {decks.error ? <ErrorNote>{decks.error}</ErrorNote> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
-        ? <EmptyState title="No decks yet">Create or import a deck in <a href={href({ page: "decks" })}>My decks</a>.</EmptyState>
+        ? <EmptyState icon="decks" title="No decks yet"
+          action={<ButtonLink variant="primary" href={href({ page: "decks" })}>Start a deck</ButtonLink>} />
         : <ul className={styles.decks} role="list">{decks.data.slice(0, 6).map(deck => <li key={deck.id}>
           <DeckThumbnail cards={deck.commander_art} className={styles.art} />
           <div className={styles.deck}>

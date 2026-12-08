@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type PriceSource, type Settings } from "../../api/client.ts";
-import { Box, Button, ErrorNote, Field, Row, Select, Stack, Text } from "../../ui/index.ts";
+import { Button, ErrorNote, Field, Row, Select, Stack, Text } from "../../ui/index.ts";
 
 /** Personal prices, below both front doors; agents can only read (§4.4). */
 export function PriceSourceCard({ source, onSaved }: { source: Settings["price_source"]; onSaved: () => void }) {
@@ -15,7 +15,7 @@ export function PriceSourceCard({ source, onSaved }: { source: Settings["price_s
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
-  return <Box><Stack gap={5}>
+  return <section><Stack gap={5}>
     <Text as="h2" size="lg" weight="bold">Price source</Text>
     <Text tone="muted" size="sm">Daily Scryfall estimates of the cheapest playable printing; no currency conversion.</Text>
     <Row gap={5} wrap>
@@ -24,5 +24,5 @@ export function PriceSourceCard({ source, onSaved }: { source: Settings["price_s
     </Row>
     {error && <ErrorNote>{error}</ErrorNote>}
     <Row><Button variant="primary" disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : "Save price source"}</Button></Row>
-  </Stack></Box>;
+  </Stack></section>;
 }

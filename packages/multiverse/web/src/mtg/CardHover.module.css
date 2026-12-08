@@ -12,7 +12,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--overlay);
-  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
+  box-shadow: var(--edge), var(--elevation-1);
   color: var(--text);
   max-height: calc(100dvh - var(--s-4) * 2);
   overflow: auto;
@@ -69,7 +69,6 @@
 .pt {
   margin-left: var(--s-3);
   color: var(--text-soft);
-  font-family: var(--font-mono);
 }
 
 .oracle {

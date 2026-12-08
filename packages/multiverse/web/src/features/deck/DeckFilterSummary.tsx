@@ -38,7 +38,7 @@ export function DeckFilterSummary() {
 
   return <div className={styles.summary} role="group" aria-label="Active deck filters">
     <Text className={styles.query} title={query}>{query}</Text>
-    <Text mono size="sm" role="status" className={styles.count}>
+    <Text size="sm" role="status" className={styles.count}>
       {total === 0 ? "No matches" : total === 1 ? "1 match" : `${total} matches`}
     </Text>
     <Button size="sm" onClick={clear}>Clear filters</Button>

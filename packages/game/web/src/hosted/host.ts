@@ -14,6 +14,7 @@ export interface GameBrowserHost {
     gameAdmission(deckId: number, revision: number, server?: string): Promise<{ admission: GameAdmission }>;
     launchGame(deckId: number, revision: number, requestId: string, server?: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
+    listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<{ bootstrap_file: string }>;
     /** The owner ends the game with no result. */
@@ -31,7 +32,7 @@ export interface GameBrowserHost {
   ui: {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary"; "aria-describedby"?: string }>;
     ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
-    ErrorNote: ComponentType<{ children?: ReactNode }>;
+    ErrorNote: ComponentType<{ children?: ReactNode; action?: ReactNode }>;
     Loading: ComponentType;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };

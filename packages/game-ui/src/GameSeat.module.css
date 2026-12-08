@@ -12,10 +12,10 @@
 .seatTop { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--game-space-1) var(--game-space-2); }
 .seat h2 { font-size: var(--game-text-body); margin: 0; }
 .seat h2 span { color: var(--game-accent); font-weight: 500; }
-.life { font: 1.125rem/1 var(--game-mono); }
-.life small { font: var(--game-text-small) var(--game-sans); color: var(--game-muted); margin-inline-start: var(--game-space-1); }
+.life { font: 1.125rem/1 var(--game-sans); font-variant-numeric: tabular-nums; }
+.life small { font: var(--game-text-small) var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-muted); margin-inline-start: var(--game-space-1); }
 .seat p { color: var(--game-muted); font-size: var(--game-text-small); margin: 0; }
-.seat p b { color: var(--game-soft); font: inherit; font-family: var(--game-mono); }
+.seat p b { color: var(--game-soft); font: inherit; font-variant-numeric: tabular-nums; font-family: var(--game-sans); }
 .seat p > span { margin-inline: var(--game-space-1); }
 .seatDetails { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--game-space-2); }
 .commanders { display: flex; flex-wrap: wrap; min-inline-size: 0; gap: 0 var(--game-space-2); }

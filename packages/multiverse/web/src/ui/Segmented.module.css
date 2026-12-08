@@ -6,7 +6,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-xl);
   background: var(--button-bg);
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
 }
 
 .option {

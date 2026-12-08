@@ -35,7 +35,7 @@
   border-bottom: 1px solid var(--game-line);
 }
 .facts dt { color: var(--game-muted); }
-.facts dd { margin: 0; text-align: end; font-family: var(--game-mono); overflow-wrap: anywhere; }
+.facts dd { margin: 0; text-align: end; font-family: var(--game-sans); overflow-wrap: anywhere; }
 .source { margin-block-start: var(--game-space-5); font-size: var(--game-text-small); color: var(--game-muted); overflow-wrap: anywhere; }
 .source summary { padding-block: var(--game-space-2); }
 .empty h2 { margin: 0; color: var(--game-muted); font-size: var(--game-text-body); font-weight: 500; }

@@ -11,7 +11,7 @@ import styles from "./DeckArt.module.css";
  * the DOM, so a screen reader meets the deck before its credit. */
 export function DeckArt({ cards, identity, variant = "strip", load = true, priority, children }: {
   cards: readonly ArtFacts[] | null | undefined; identity?: string;
-  variant?: "strip" | "editor" | "banner" | "showcase" | "backdrop" | "feature";
+  variant?: "strip" | "editor" | "banner" | "backdrop" | "feature";
   load?: boolean; priority?: "auto" | "high"; children?: ReactNode;
 }) {
   const art = creditedArt(cards);

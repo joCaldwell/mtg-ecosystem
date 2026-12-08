@@ -6,7 +6,7 @@
   padding: var(--s-7) var(--s-7) var(--art-editor-bottom-inset);
   color: var(--text);
 }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-5); max-width: var(--art-editor-text-width); }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-7); max-width: var(--art-editor-text-width); }
 .title { min-width: 0; font-size: var(--art-editor-title); line-height: var(--art-editor-leading); font-weight: 650; letter-spacing: var(--art-editor-tracking); overflow-wrap: anywhere; }
 .name { max-width: 100%; border-radius: var(--r-sm); text-align: left; }
 button.name:hover { color: var(--text-soft); text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-2); }
@@ -14,6 +14,8 @@ button.name:hover { color: var(--text-soft); text-decoration: underline dotted v
 .sub, .metadata { max-width: var(--art-editor-text-width); color: var(--text-soft); font-size: var(--text-sm); margin-top: var(--s-4); }
 .sub { font-size: var(--text-md); }
 .commander { display: inline-flex; align-items: center; gap: var(--s-4); }
+.identity { display: inline-flex; align-items: center; gap: var(--s-3); padding-left: var(--s-5); border-left: 1px solid var(--line-strong); }
+.identityLabel { color: var(--muted); font-size: var(--text-xs); }
 .link { color: var(--text-soft); border-bottom: 1px dotted var(--faint); }
 .link:hover { border-bottom-color: var(--sel); }
 .powerLink { text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-1); border-radius: 0; color: var(--text-soft); text-align: left; }

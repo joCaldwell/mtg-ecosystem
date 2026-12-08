@@ -5,7 +5,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { DeckArt } from "../../mtg/index.ts";
-import { ButtonLink, Dot, EmptyState, ErrorNote, Loading, Page, PageHeader, Select, type SelectOption } from "../../ui/index.ts";
+import { Button, ButtonLink, Dot, EmptyState, ErrorNote, Loading, Page, PageHeader, Select, type SelectOption } from "../../ui/index.ts";
 import { SavedGames } from "./SavedGames.tsx";
 import { SelectedDeck } from "./SelectedDeck.tsx";
 import styles from "./PlayPage.module.css";
@@ -48,7 +48,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
     <div className={styles.setup}>
       <div className={styles.controls}>
         {decks.error ? <ErrorNote>{decks.error}</ErrorNote> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
-          ? <EmptyState title="Your library is empty"><ButtonLink href={href({ page: "decks" })}>Go to My decks</ButtonLink></EmptyState>
+          ? <EmptyState icon="decks" title="You have no decks to play yet" action={<ButtonLink variant="primary" href={href({ page: "decks" })}>Start a deck</ButtonLink>} />
           : <div className={styles.selector}>
             <label id="your-deck-label">Your deck</label>
             <Select aria-labelledby="your-deck-label" value={deckId === undefined ? "" : String(deckId)} placeholder="Choose a deck" disabled={launching !== null}
@@ -57,7 +57,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
           </div>)}
         <div className={styles.selector}>
           <label id="game-server-label">Server</label>
-          {servers.error && !servers.data ? <ErrorNote>{servers.error}</ErrorNote> : !servers.data ? <Loading /> : <span className={styles.host}>
+          {servers.error && !servers.data ? <ErrorNote action={<Button size="sm" onClick={servers.reload}>Try again</Button>}>Servers could not be loaded. {servers.error}</ErrorNote> : !servers.data ? <Loading /> : <span className={styles.host}>
             <Select aria-labelledby="game-server-label" value={host?.value ?? ""} placeholder="No servers" disabled={!hosts.length || launching !== null}
               options={hosts} onChange={value => navigate({ page: "play", ...(deckId === undefined ? {} : { deckId }), server: value })} />
             {blocked && <span className={styles.blocked} role="status">{blocked}</span>}

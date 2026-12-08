@@ -7,6 +7,7 @@ export { Button, type ButtonProps } from "./Button.tsx";
 export { ButtonLink, type ButtonLinkProps } from "./ButtonLink.tsx";
 export { Checkbox, type CheckboxProps } from "./Checkbox.tsx";
 export { Chevron } from "./Chevron.tsx";
+export { Byline } from "./Byline.tsx";
 export { Chip, type ChipProps } from "./Chip.tsx";
 export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.tsx";
 export { ContextMenu, type ContextMenuProps, type ContextMenuTarget } from "./ContextMenu.tsx";

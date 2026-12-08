@@ -11,11 +11,12 @@
 /* A failed or deferred picture takes its credit with it; the frame stays. */
 .crop[data-failed] > *, .crop:not(:has(img)) > .credit { visibility: hidden; }
 
-/* Small, quiet and inside its own crop: bottom-right of the band. */
+/* Small, quiet and inside its own crop: bottom-right of the band, on the
+   same lineless glass as every other control over art. */
 .credit {
   position: absolute; z-index: 1; right: var(--s-3); top: calc(var(--band) - var(--s-2)); transform: translateY(-100%);
-  max-width: calc(100% - var(--s-5)); overflow: hidden; padding: var(--s-1) var(--s-3); border-radius: var(--r-sm);
-  background: var(--art-overlay-text); color: var(--muted); font-size: var(--text-xs); line-height: var(--leading);
+  max-width: calc(100% - var(--s-5)); overflow: hidden; padding: var(--s-1) var(--s-3); border-radius: var(--r-pill);
+  background: var(--glass); backdrop-filter: var(--glass-filter); color: var(--text-soft); font-size: var(--text-xs); line-height: var(--leading);
   text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -34,7 +35,7 @@
   aspect-ratio: var(--art-aspect);
   padding-top: 0;
   border: 1px solid transparent;
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   border-radius: var(--r-lg);
   overflow: hidden;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 18%, transparent), transparent), var(--surface);
@@ -48,7 +49,7 @@
   padding-bottom: var(--s-8);
   background: var(--art-caption-gradient);
 }
-.strip:is(:hover, :focus-within) { box-shadow: 0 0 0 1px var(--art-gallery-line), var(--edge-highlight); }
+.strip:is(:hover, :focus-within) { box-shadow: 0 0 0 1px var(--art-gallery-line); }
 .strip .visual { height: 100%; z-index: auto; }
 .strip .visual::after { content: none; }
 .strip .crop { overflow: hidden; }
@@ -105,17 +106,11 @@
   top: var(--s-3);
   right: var(--s-4);
   transform: none;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: color-mix(in srgb, var(--text-soft) calc(var(--art-gallery-credit-opacity) * 100%), transparent);
-  font-size: var(--text-xs);
 }
 .editor .identity, .banner .identity { opacity: var(--identity-opacity); }
 
-.showcase { --band: var(--art-showcase-space); border-bottom: 1px solid var(--line); }
-.showcase .visual, .backdrop .visual { height: calc(var(--band) + var(--s-8)); }
-.showcase .visual::after, .backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
+.backdrop .visual { height: calc(var(--band) + var(--s-8)); }
+.backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
 
 /* Sign-in and first run: the land unblurred in a band, the form on the surface below. */
 .backdrop { --band: var(--art-backdrop-space); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -128,9 +123,14 @@
 @media (max-width: 1099px) {
   .editor { min-height: var(--art-editor-tablet-h); }
 }
+/* A phone has no room beside the art: it takes a band of its own above the
+   text, so the title never sits on the commander's face. */
 @media (max-width: 719px) {
-  .banner { min-height: var(--art-editor-phone-h); }
-  .showcase { --band: var(--art-showcase-phone-space); }
+  .editor, .banner { --band: var(--art-editor-phone-band); min-height: 0; }
+  .editor[data-art], .banner[data-art] { padding-top: var(--band); }
+  .editor .visual, .banner .visual { inset: 0 0 auto; width: 100%; height: calc(var(--band) + var(--s-8)); mask-image: linear-gradient(to bottom, black calc(var(--band) - var(--s-5)), transparent); }
+  .editor .visual::after, .banner .visual::after { background: none; }
+  .editor .credit, .banner .credit { top: calc(var(--band) - var(--s-2)); right: var(--s-3); transform: translateY(-100%); }
   .backdrop { --band: var(--art-backdrop-phone-space); }
 }
 
@@ -138,7 +138,7 @@
   display: grid;
   min-block-size: var(--art-feature-height, 16rem);
   border: 1px solid transparent;
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   border-radius: var(--r-lg);
   overflow: clip;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 14%, transparent), transparent), var(--surface);
