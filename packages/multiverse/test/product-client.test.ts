@@ -87,9 +87,10 @@ test("deck state ordering prevents version rollback while allowing equal-version
       { id: 3, group_id: 11, deck_id: 2, status: "pending" },
     ],
     playgroups: { member_of: 1, invites: [{ id: 1 }], mentions: [] },
+    comments: [{ comment_id: 1 }],
   } as unknown as Inbox;
   const summary = { id: 1, pending_items: 2, pending_document_edits: 2 };
-  assert.equal(waitingCount(inbox), 4, "a playgroup invite waits too");
+  assert.equal(waitingCount(inbox), 5, "a playgroup invite and an unread comment wait too");
   assert.deepEqual(deckWaitingState(summary, waitingByDeck(inbox)), { count: 2, pending: true });
   assert.deepEqual(deckWaitingState(summary, null), { count: null, pending: true });
   assert.deepEqual(deckWaitingState(summary, new Map()), { count: 0, pending: false });

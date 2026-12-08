@@ -14,16 +14,17 @@ import { CardRef, ColorIdentity, DeckArt } from "../../mtg/index.ts";
 import { Button, Chip, Icon, Toolbar, useToast } from "../../ui/index.ts";
 // One import site keeps the public bundle's preload list to one copy.
 type Dialogs = typeof import("./SharedDialogs.tsx");
-const dialogs = <K extends keyof Dialogs>(name: K) =>
+export const dialogs = <K extends keyof Dialogs>(name: K) =>
   lazy(() => import("./SharedDialogs.tsx").then(m => ({ default: m[name] }))) as LazyExoticComponent<Dialogs[K]>;
 const CompareSharedDialog = dialogs("CompareSharedDialog");
 const ExportSharedDialog = dialogs("ExportSharedDialog");
 const ForkSharedDialog = dialogs("ForkSharedDialog");
 const SafetyMenu = dialogs("SafetyMenu");
+const SuggestDialog = dialogs("SuggestDialog");
 import styles from "./SharedDeckHeader.module.css";
 import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
-type Open = "fork" | "compare" | "export" | null;
+type Open = "fork" | "compare" | "export" | "suggest" | null;
 
 export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own: boolean }) {
   const { session } = useSession();
@@ -90,6 +91,8 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
         <Toolbar label="Deck actions" className={styles.actions}>
           {signedIn ? <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Copy to my decks</Button>
             : offerSignIn && <Button size={size} variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to copy this deck")}>Copy to my decks</Button>}
+          {/* Only a fellow playgroup member the owner hasn't blocked (§19.1). */}
+          {signedIn && deck.can_suggest && <Button size={size} variant="ghost" aria-haspopup="dialog" onClick={() => setOpen("suggest")}>Suggest changes</Button>}
           {signedIn && <Button size={size} variant="ghost" onClick={() => setOpen("compare")}>Compare</Button>}
           <Button size={size} variant="ghost" onClick={() => setOpen("export")}>Export</Button>
           <Button size={size} variant="ghost" icon={<Icon name="link" />} onClick={() => void copyLink()}>Copy link</Button>
@@ -101,6 +104,7 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
       {open === "export" && <ExportSharedDialog shared={shared} onClose={() => setOpen(null)} />}
       {open === "fork" && <ForkSharedDialog shared={shared} onClose={() => setOpen(null)} />}
       {open === "compare" && <CompareSharedDialog shared={shared} onClose={() => setOpen(null)} />}
+      {open === "suggest" && <SuggestDialog shared={shared} onClose={() => setOpen(null)} />}
       </Suspense>
     </DeckArt>
   );

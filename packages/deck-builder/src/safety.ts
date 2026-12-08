@@ -23,7 +23,7 @@ export function requireWritable(db: Database, actor: Actor): void {
 // ---------- action limits (§19.5) ----------
 
 const HOUR = 3_600_000, DAY = 86_400_000;
-/** Per account per hour: [established, under 24 hours old]. Comments and invites add rows here. */
+/** Per account per hour: [established, under 24 hours old]. */
 export const ACTION_LIMITS = {
   report: { name: "reports", caps: [10, 3] },
   block: { name: "blocks", caps: [30, 10] },
@@ -31,6 +31,8 @@ export const ACTION_LIMITS = {
   publish: { name: "decks shared", caps: [60, 10] },
   playgroup: { name: "new playgroups", caps: [10, 2] },
   post: { name: "posts", caps: [60, 10] },
+  comment: { name: "comments", caps: [60, 10] },
+  suggestion: { name: "suggestions", caps: [20, 3] },
   invite: { name: "invites", caps: [30, 5] },
   link: { name: "invite links", caps: [20, 3] },
 } as const;
@@ -104,8 +106,8 @@ export function listBlocked(db: Database, actor: Actor): Array<{ handle: string;
 // ---------- reports (§19.6) ----------
 
 /** What a report can name. The kind is checked here, not by the schema, so
- * comment, player (after a game) and post add a line, not a migration. */
-export const REPORT_KINDS = ["deck", "profile", "post", "playgroup"] as const;
+ * player (after a game) adds a line, not a migration. */
+export const REPORT_KINDS = ["deck", "profile", "post", "playgroup", "comment"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 export const REPORT_REASONS = ["hate", "harassment", "sexual", "spam", "other"] as const;
 /** Distinct reporters whose open reports hide content until an admin reviews it. */
@@ -168,6 +170,14 @@ function resolveTarget(db: Database, actor: Actor, input: { kind?: unknown; slug
     if (!post) throw new ServiceError("There is no post with that id in your playgroups", 404);
     return { kind: "post", ref: post.id, user_id: post.user_id };
   }
+  // A comment is reported by someone who reads it: on a deck they own or read by its link.
+  if (input.kind === "comment") {
+    const comment = db.prepare(`SELECT c.id, c.user_id FROM deck_comments c JOIN decks d ON d.id = c.deck_id JOIN users u ON u.id = d.user_id
+      WHERE c.id = :id AND c.user_id > 0 AND (d.user_id = :viewer OR (${linkReadableSql("d", ":viewer")} AND u.deleted_at IS NULL AND NOT ${withheldSql("d", "u")}
+        AND NOT EXISTS (SELECT 1 FROM comments_off o WHERE o.deck_id = d.id)))`).get({ id: Number(input.id), viewer: actor.user_id }) as { id: number; user_id: number } | undefined;
+    if (!comment) throw new ServiceError("There is no comment with that id on a deck you can read", 404);
+    return { kind: "comment", ref: comment.id, user_id: comment.user_id };
+  }
   throw new ServiceError(`A report names a ${REPORT_KINDS.join(" or ")}`);
 }
 
@@ -176,7 +186,7 @@ function resolveTarget(db: Database, actor: Actor, input: { kind?: unknown; slug
 export function report(db: Database, actor: Actor, input: { kind?: unknown; slug?: unknown; handle?: unknown; id?: unknown; reason?: unknown; note?: unknown }) {
   requireUi(actor, "report something");
   const target = resolveTarget(db, actor, input);
-  if (target.user_id === actor.user_id) throw new ServiceError("You can't report your own deck, profile, playgroup or post");
+  if (target.user_id === actor.user_id) throw new ServiceError("You can't report your own deck, profile, playgroup, post or comment");
   if (!REPORT_REASONS.includes(input.reason as never)) throw new ServiceError(`Choose a reason: ${REPORT_REASONS.join(", ")}`);
   const note = String(input.note ?? "").trim();
   if (note.length > 500) throw new ServiceError("Keep the note under 500 characters");
@@ -228,6 +238,7 @@ export function moderationQueue(db: Database, actor: Actor) {
   const deck = db.prepare("SELECT d.name, d.slug, d.visibility, b.thesis FROM decks d LEFT JOIN briefs b ON b.deck_id = d.id WHERE d.id = ?");
   const post = db.prepare("SELECT p.body, g.name AS playgroup FROM playgroup_posts p JOIN playgroups g ON g.id = p.playgroup_id WHERE p.id = ?");
   const group = db.prepare("SELECT name FROM playgroups WHERE id = ?");
+  const comment = db.prepare("SELECT c.body, d.name AS deck FROM deck_comments c JOIN decks d ON d.id = c.deck_id WHERE c.id = ?");
   return {
     threshold: HIDE_THRESHOLD,
     targets: targets.map(t => {
@@ -240,6 +251,7 @@ export function moderationQueue(db: Database, actor: Actor) {
         // A deleted post or playgroup has none left to act on.
         post: t.kind === "post" ? (post.get(t.ref) as { body: string; playgroup: string } | undefined) ?? null : undefined,
         playgroup: t.kind === "playgroup" ? (group.get(t.ref) as { name: string } | undefined) ?? null : undefined,
+        comment: t.kind === "comment" ? (comment.get(t.ref) as { body: string; deck: string } | undefined) ?? null : undefined,
         reports: reports.all(t.id) as Array<{ reason: string; note: string; created_at: string; reporter: string }>,
       };
     }),
