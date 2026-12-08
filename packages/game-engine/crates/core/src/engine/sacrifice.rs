@@ -305,7 +305,7 @@ fn validate_sacrifice_state(txn: &RulesTxn) -> Result<(), String> {
             };
             // CR 707.10: copies retain the paid object of the original.
             if !cost_object
-                || (f.controller != e.controller && !txn.is_spell_copy(e))
+                || (f.controller != e.copy_of.unwrap_or(e.controller) && !txn.is_spell_copy(e))
                 || another_than.is_some_and(|source| source.card == f.object.card)
             {
                 return Err("snapshot sacrificed cost facts invariant".into());
@@ -315,7 +315,12 @@ fn validate_sacrifice_state(txn: &RulesTxn) -> Result<(), String> {
         if complete && cost_object && e.sacrificed.is_none() {
             return Err("snapshot missing sacrifice cost facts".into());
         }
-        let expected = if !cost_object && complete { count } else { 0 };
+        // CR 707.10: an ability's copy paid nothing.
+        let expected = if !cost_object && complete && e.copy_of.is_none() {
+            count
+        } else {
+            0
+        };
         if u32::try_from(e.sacrificed_set.len()) != Ok(expected)
             || !e.sacrificed_set.windows(2).all(|w| w[0] < w[1])
         {

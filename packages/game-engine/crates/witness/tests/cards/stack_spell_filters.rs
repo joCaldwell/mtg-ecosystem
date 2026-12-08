@@ -32,6 +32,8 @@ fn catalog() -> Catalog {
         record!("3a272fa9-5f28-43a4-95de-10cb511f1b43"), // Kirol, Attentive First-Year
         record!("6bc8fd7e-7616-484a-ac23-04d37c93733b"), // Piranha Marsh
         record!("b3b00911-ece7-4484-bc36-f211ce72b6cc"), // Stifle
+        record!("10777360-c046-43e3-ab44-9d0b926fbbf8"), // Peter Parker's Camera
+        record!("edad60c6-80de-4033-af1b-a703ac332983"), // Goblin Bombardment
     ] {
         let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
         else {
@@ -342,12 +344,14 @@ fn filtered_counters_resolve_on_their_targets() {
 }
 
 /// Strionic Resonator and Kirol copy their controller's Piranha Marsh
-/// trigger (CR 707.10): the copy is controlled by its copier, keeps its
-/// target player or takes a new one (CR 707.10c), and resolves after Stifle
-/// counters the original, since a copy is independent of it.
+/// trigger, and Peter Parker's Camera copies Goblin Bombardment's activated
+/// ability (CR 707.10): the copy is controlled by its copier, keeps the
+/// original's sacrificed object, keeps its target player or takes a new one
+/// (CR 707.10c), and resolves after Stifle counters the original, since a
+/// copy is independent of it.
 #[test]
-fn triggered_abilities_copy_on_the_stack() {
-    let mut open = game(&[
+fn abilities_copy_on_the_stack() {
+    let open = game(&[
         ("Strionic Resonator", P0, false),
         ("Kirol, Attentive First-Year", P0, false),
         ("Grizzly Bears", P0, false),
@@ -356,28 +360,45 @@ fn triggered_abilities_copy_on_the_stack() {
         ("Piranha Marsh", P0, true),
         ("Stifle", P1, true),
         ("Island", P1, false),
+        ("Peter Parker's Camera", P0, true),
+        ("Goblin Bombardment", P0, false),
+        ("Island", P0, false),
     ]);
-    let land = Driver::object(&open, 5);
-    Driver::action(&mut open, Action::PlayLand { object: land });
-    select(&mut open, Candidate::Player { player: P1 });
-    let marsh = open.state.rules.stack[0].id;
 
-    // (row, producer card, the copy's new target player, restore)
-    for (name, card, retarget, restore) in [
-        ("Strionic Resonator", 0, Some(P0), true),
-        ("Kirol", 1, None, false),
+    // (row, copier card, the original's source card, the copy's new target
+    // player, restore)
+    for (name, card, original, retarget, restore) in [
+        ("Strionic Resonator", 0, 5, Some(P0), true),
+        ("Kirol", 1, 5, None, false),
+        ("Peter Parker's Camera", 8, 9, Some(P0), true),
     ] {
         let mut game = open.fork();
-        activate(&mut game, card, 0);
-        assert_stack_targets(&game, &[marsh], name);
-        select(&mut game, Candidate::Stack { stack: marsh });
-        if card == 0 {
-            Driver::pay(&mut game, &[3, 4]);
+        if card == 8 {
+            // It enters with its film counters.
+            cast(&mut game, 8, None, &[10]);
+            resolve_top(&mut game);
+        }
+        if original == 5 {
+            let land = Driver::object(&game, 5);
+            Driver::action(&mut game, Action::PlayLand { object: land });
+            select(&mut game, Candidate::Player { player: P1 });
         } else {
+            activate(&mut game, original, 0);
+            select(&mut game, Candidate::Player { player: P1 });
+            let bears = Driver::object(&game, 2);
+            Driver::pick_object(&mut game, bears);
+        }
+        let original = game.state.rules.stack[0].id;
+        activate(&mut game, card, 0);
+        assert_stack_targets(&game, &[original], name);
+        select(&mut game, Candidate::Stack { stack: original });
+        if card == 1 {
             for creature in [1, 2] {
                 let creature = Driver::object(&game, creature);
                 Driver::pick_object(&mut game, creature);
             }
+        } else {
+            Driver::pay(&mut game, &[3, 4]);
         }
         // Every seat passes; the copy's controller may choose new targets.
         let request = loop {
@@ -396,14 +417,21 @@ fn triggered_abilities_copy_on_the_stack() {
         assert_eq!(request.player, P0, "{name}");
         Driver::answer(&mut game, u64::MAX, answer);
         Driver::request(&mut game, u64::MAX);
-        let target = retarget.unwrap_or(P1);
-        let copy = game.state.rules.stack.last().unwrap();
+        let stack = &game.state.rules.stack;
+        let copy = stack.last().unwrap();
         assert_eq!(copy.controller, P0, "{name}");
-        assert_eq!(copy.player_targets, [target], "{name}");
+        // CR 707.10: the copy refers to the object the original sacrificed.
+        assert_eq!(copy.sacrificed, stack[0].sacrificed, "{name}");
+        assert_eq!(copy.sacrificed.is_some(), card == 8, "{name}");
         let copy = copy.id;
 
         Driver::pass(&mut game);
-        cast(&mut game, 6, Some(Candidate::Stack { stack: marsh }), &[7]);
+        cast(
+            &mut game,
+            6,
+            Some(Candidate::Stack { stack: original }),
+            &[7],
+        );
         if restore {
             assert_recoverable(JournalCase::from(&game));
         }
@@ -411,10 +439,14 @@ fn triggered_abilities_copy_on_the_stack() {
         let stack: Vec<_> = game.state.rules.stack.iter().map(|item| item.id).collect();
         assert_eq!(stack, [copy], "{name}");
         resolve_top(&mut game);
-        assert_eq!(
-            game.state.rules.players[usize::from(target.0)].life,
-            Quantity::from(39),
-            "{name}"
-        );
+        let target = retarget.unwrap_or(P1);
+        for player in [P0, P1] {
+            let life = if player == target { 39 } else { 40 };
+            assert_eq!(
+                game.state.rules.players[usize::from(player.0)].life,
+                Quantity::from(life),
+                "{name}"
+            );
+        }
     }
 }

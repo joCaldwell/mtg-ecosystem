@@ -841,7 +841,8 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     let paid = &entry.chosen_payment;
     let Some(cost) = txn
         .invocation_chosen_cost(entry)?
-        .filter(|_| entry.paid.is_some())
+        // CR 707.10: an ability's copy paid nothing.
+        .filter(|_| entry.paid.is_some() && entry.copy_of.is_none())
     else {
         return if paid.is_empty() {
             Ok(())
