@@ -563,6 +563,10 @@ export function pickError(shape: Extract<Decision['shape'], { shape: 'pick' }>, 
       const indices = picks.flat();
       if (rule.candidates.some((c) => indices.filter((i) => i === c).length > rule.count))
         return `Choose each marked candidate at most ${rule.count} times.`;
+    } else if (rule.rule === 'filled') {
+      // CR 508.1c, 509.1b: a slot listed n times counts n times once it holds a pick.
+      const n = rule.slots.filter((i) => (picks[i]?.length ?? 0) > 0).length;
+      if (n < rule.min || n > rule.max) return 'Selection is outside the supplied count.';
     } else {
       unreachable(rule);
     }

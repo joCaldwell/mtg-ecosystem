@@ -264,6 +264,12 @@ fn public_candidate_order(
                             JointRule::Distinct { slots }
                         }
                         rule @ JointRule::Total { .. } => rule,
+                        // A slot listed twice counts twice: sort, no dedup.
+                        JointRule::Filled { slots, min, max } => {
+                            let mut slots: Vec<u32> = slots.iter().map(s).collect();
+                            slots.sort_unstable();
+                            JointRule::Filled { slots, min, max }
+                        }
                     })
                     .collect(),
             }
