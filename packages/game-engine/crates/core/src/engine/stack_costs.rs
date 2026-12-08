@@ -905,15 +905,12 @@ fn validate_activated_entry(
                 || !matches!(entry.player_targets.as_slice(), [p] if p.0 < 4)))
         || (entry.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
         || (!entry.stack_targets.is_empty()
-            && program
-                .targets
-                .first()
-                .is_none_or(|t| {
-                    !matches!(
-                        t.domain,
-                        TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
-                    )
-                }))
+            && program.targets.first().is_none_or(|t| {
+                !matches!(
+                    t.domain,
+                    TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                )
+            }))
         || entry.total_cost != expected
         || entry.cast_from
             != match activated.functioning_zone {

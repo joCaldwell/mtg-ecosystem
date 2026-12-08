@@ -538,10 +538,42 @@ fn an_activated_ability_targets_a_spell_or_permanent() {
 
     // (row, source card, ability, target a spell, payment, chosen colour, colour)
     for (name, source, index, spell, payment, chosen, color) in [
-        ("Blind Seer, spell", 0, 0, true, &[4, 7][..], Some(Color::B), Color::B),
-        ("Blind Seer, permanent", 0, 0, false, &[4, 7][..], Some(Color::B), Color::B),
-        ("Eight-and-a-Half-Tails, spell", 1, 1, true, &[7][..], None, Color::W),
-        ("Eight-and-a-Half-Tails, permanent", 1, 1, false, &[7][..], None, Color::W),
+        (
+            "Blind Seer, spell",
+            0,
+            0,
+            true,
+            &[4, 7][..],
+            Some(Color::B),
+            Color::B,
+        ),
+        (
+            "Blind Seer, permanent",
+            0,
+            0,
+            false,
+            &[4, 7][..],
+            Some(Color::B),
+            Color::B,
+        ),
+        (
+            "Eight-and-a-Half-Tails, spell",
+            1,
+            1,
+            true,
+            &[7][..],
+            None,
+            Color::W,
+        ),
+        (
+            "Eight-and-a-Half-Tails, permanent",
+            1,
+            1,
+            false,
+            &[7][..],
+            None,
+            Color::W,
+        ),
     ] {
         let mut g = open.fork();
         let (target, candidate) = if spell {
@@ -568,7 +600,11 @@ fn an_activated_ability_targets_a_spell_or_permanent() {
         if let Some(color) = chosen {
             pick(&mut g, &request, Candidate::Color { color });
         }
-        assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority, "{name}");
+        assert_eq!(
+            Driver::request(&mut g, 1).reason,
+            Reason::Priority,
+            "{name}"
+        );
         assert_eq!(colors(&g, target), [color], "{name}");
         if spell && chosen.is_some() {
             assert_recoverable((&g).into());
