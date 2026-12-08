@@ -419,11 +419,14 @@ impl Strategy<'_> {
         };
         let chosen = total(picks);
         let Some(cost) = quote(chosen) else { return };
+        if funded(&cost) {
+            return;
+        }
         // A total no count changes was priced as the cast was offered.
-        let fixed = [0, chosen + 1]
+        if [0, chosen + 1]
             .into_iter()
-            .all(|n| quote(n).as_ref() == Some(&cost));
-        if fixed || funded(&cost) {
+            .all(|n| quote(n).as_ref() == Some(&cost))
+        {
             return;
         }
         for (ordinal, min, max, rest) in counted {
@@ -1649,10 +1652,13 @@ impl Strategy<'_> {
         // CR 601.2c, 601.2f: when a reduction counts the targets still to be
         // announced, this quote is only the highest the total can lock at;
         // it never withholds the cast. Target choice prices the real total.
-        let bounded = quote.is_some_and(|(game, card, face)| {
-            game.cast_cost_reduced_by_targets(v.viewer, card, face)
-                .unwrap_or(false)
-        });
+        // Read only when no plan is found.
+        let bounded = || {
+            quote.is_some_and(|(game, card, face)| {
+                game.cast_cost_reduced_by_targets(v.viewer, card, face)
+                    .unwrap_or(false)
+            })
+        };
         let x = if let Some(p) = &d.spell
             && !alternative_graveyard_mana
             && d.x_mana_cost
@@ -1660,7 +1666,7 @@ impl Strategy<'_> {
             match self.choose_x(v, d, p, quote) {
                 Some(x) => Some(x),
                 // CR 107.3: zero is the least X; the lock prices the rest.
-                None if bounded => Some(Quantity::zero()),
+                None if bounded() => Some(Quantity::zero()),
                 None => return None,
             }
         } else {
@@ -1734,7 +1740,9 @@ impl Strategy<'_> {
         }) {
             Some(plan) => plan,
             // The payment step plans from the total that locks.
-            None if bounded && let Some(cost) = ordinary_cost => {
+            None if bounded()
+                && let Some(cost) = ordinary_cost =>
+            {
                 (cost, vec![], std::collections::VecDeque::new())
             }
             // CR 118.9: try the printed alternative if the ordinary cast

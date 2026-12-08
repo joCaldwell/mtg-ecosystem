@@ -2329,11 +2329,12 @@ impl crate::StaticAbility {
                             && player_is_bound(caster)
                             && !mana.generic.is_negative()
                             && multiplier.as_ref().is_none_or(|m| {
-                                // CR 601.2c, 601.2f: the spell's own
-                                // targets, counted as its cost locks.
-                                matches!(m, Amount::SpellTargets { .. })
-                                    || (cost_amount(m)
-                                        && !m.as_fixed().is_some_and(Quantity::is_negative))
+                                // A repeated change names no {C}, as the
+                                // activation and attack admissions require.
+                                !mana.colored.contains(&crate::Color::C)
+                                    && (matches!(m, Amount::SpellTargets { .. })
+                                        || (cost_amount(m)
+                                            && !m.as_fixed().is_some_and(Quantity::is_negative)))
                             })
                             && match affects {
                                 Scope::Source => on_stack,

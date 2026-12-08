@@ -140,7 +140,7 @@ impl ManaCost {
                     self.generic == unit.generic
                 };
         }
-        if self.colored.len() % unit.colored.len() != 0 {
+        if !self.colored.len().is_multiple_of(unit.colored.len()) {
             return false;
         }
         let n = (self.colored.len() / unit.colored.len()) as i64;
