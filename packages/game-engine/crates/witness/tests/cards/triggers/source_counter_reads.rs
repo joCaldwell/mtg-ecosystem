@@ -9,6 +9,7 @@ const DRAGSTER: &str = record!("6aa96a6e-9a88-4662-aa26-b4c16c0ef650");
 const AYARA: &str = record!("ff3936bb-3281-4260-84de-1f65dbfbe993");
 const BASTION: &str = record!("9fb8cd81-403a-4988-8f1c-b8eccf8abd9c");
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 const CORPSEJACK: &str = record!("ca0cc02b-b106-4eca-9388-d4b48dd3be49");
@@ -150,10 +151,11 @@ impl Dragster {
 
 /// A's Daredevil Dragster attacks on A's first turn and gets its first
 /// velocity counter; nothing else happens. A also controls two crew
-/// members, Karn's Bastion and lands; B, C and D each control a creature.
+/// members, Karn's Bastion and lands, and holds Disenchant and Reality
+/// Ripple; B, C and D each control a creature.
 fn dragster() -> Dragster {
     let mut definitions = compiled(&[DRAGSTER], true);
-    definitions.extend(compiled(&[BASTION, DISENCHANT], false));
+    definitions.extend(compiled(&[BASTION, DISENCHANT, REALITY_RIPPLE], false));
     let mut setup = board_with(definitions, TurnStep::PrecombatMain)
         .permanent_or_hand("Daredevil Dragster", 0, 0, false) // 0
         .permanent_or_hand("Grizzly Bears", 0, 0, false) // 1
@@ -166,6 +168,9 @@ fn dragster() -> Dragster {
     for land in ["Island", "Island", "Island", "Island", "Plains", "Plains"] {
         setup = setup.permanent_or_hand(land, 0, 0, false); // 8..13
     }
+    setup = setup
+        .permanent_or_hand("Reality Ripple", 0, 0, true) // 14
+        .permanent_or_hand("Island", 0, 0, false); // 15
     // A, B, C and D each have six Islands in their library.
     let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
     assert_eq!(g.active_player(), Some(A));
@@ -203,7 +208,8 @@ enum Response {
     SecondCounterThenLeave,
     /// Disenchant destroys the Vehicle at one counter.
     Leave,
-    /// Karn's Bastion proliferates, then the Vehicle phases out.
+    /// Karn's Bastion proliferates, then Reality Ripple phases the Vehicle
+    /// out.
     SecondCounterThenPhase,
 }
 
@@ -239,14 +245,12 @@ fn respond(s: &mut Dragster, response: Response) {
             assert_recoverable((&*g).into());
         }
         Response::SecondCounterThenPhase => {
-            // Phasing is available through the engine's private test
-            // operation, which keeps the source's facts as it phases out.
-            g.phase_out_permanents(phasing::PhaseSelection::Target(s.dragster))
-                .unwrap();
+            Driver::cast(g, CardId(14));
+            Driver::pick_object(g, s.dragster);
+            Driver::pay(g, &[12, 15]);
+            play(g, &[], &[], |g, d| priority_to_a(d) && triggered(g));
             assert!(g.current(s.dragster).unwrap().phased_out.is_some());
-            // The private operation is not an accepted input, so the state
-            // validates but no longer replays or restores.
-            g.validate_state().unwrap();
+            assert_recoverable((&*g).into());
         }
         Response::None => {}
     }
@@ -321,7 +325,7 @@ fn daredevil_dragster_reads_its_departure_counters_on_every_seats_turn() {
 /// CR 702.26b, 608.2h: a phased-out source is read as it phased out (two
 /// counters): A draws two, while the placement and the sacrifice do
 /// nothing. Once it phases in at A's untap step its live count is read
-/// again. CAP-46's card-level phasing must keep this behaviour.
+/// again.
 #[test]
 fn daredevil_dragster_reads_its_phased_out_counters() {
     let base = dragster();
@@ -331,7 +335,7 @@ fn daredevil_dragster_reads_its_phased_out_counters() {
     play(&mut s.g, &[], &[], |g, d| {
         d.reason == Reason::Priority && g.state.rules.stack.is_empty()
     });
-    s.g.validate_state().unwrap();
+    checked(&s.g);
     let mut expected = before;
     expected[0] += 2;
     assert_eq!(hands(&s.g), expected);
@@ -349,7 +353,7 @@ fn daredevil_dragster_reads_its_phased_out_counters() {
     play(&mut s.g, &[], &[], |g, d| {
         d.reason == Reason::Priority && g.state.rules.stack.is_empty()
     });
-    s.g.validate_state().unwrap();
+    checked(&s.g);
     assert!(s.g.current(s.dragster).is_err());
     let mut expected = before;
     expected[0] += 2;

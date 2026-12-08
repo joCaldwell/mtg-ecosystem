@@ -158,8 +158,7 @@ fn rallying_roar_skips_a_phased_out_creature() {
     );
     let [present, phased] = [1, 2].map(|id| object(&g, id));
     g.state.rules.objects.get_mut(&CardId(2)).unwrap().tapped = true;
-    g.phase_out_permanents(phasing::PhaseSelection::Target(phased))
-        .unwrap();
+    g.phase_out_permanents(&[phased]).unwrap();
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[3, 4, 5]);
     while !g.state.rules.stack.is_empty() {

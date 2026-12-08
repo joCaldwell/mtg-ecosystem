@@ -673,7 +673,8 @@ impl Walk<'_, '_, '_> {
             }
             // CR 506.4, 110.5: the source's own facts. At a trigger's match
             // its current facts; as it resolves, current facts or the facts
-            // it last had on the battlefield (CR 608.2h).
+            // it last had on the battlefield (CR 608.2h). A phased-out
+            // source is read as it phased out (CR 702.26b).
             (
                 CondCtx::Trigger(read),
                 Cond::Satisfies {
@@ -681,7 +682,7 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => match txn.current(read.source) {
-                Ok(o) if o.zone == Zone::Battlefield => Some(
+                Ok(o) if o.present_on_battlefield() => Some(
                     query::matches_pred(&txn.object_facts(o), read.controller, filter) == Tri::Yes,
                 ),
                 _ if read.stage == TriggerStage::Resolution

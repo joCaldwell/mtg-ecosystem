@@ -1,6 +1,6 @@
-//! Return timing for phased permanents and private selection for test boards.
-//! Phasing uses exact battlefield incarnations (CR 502.1, 702.26a, 702.26d,
-//! 702.26g–i, 702.26n).
+//! Phasing out a set of permanents and their return timing. Phasing uses
+//! exact battlefield incarnations (CR 502.1, 702.26a, 702.26d, 702.26g–i,
+//! 702.26k, 702.26n).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -14,55 +14,42 @@ pub struct PhasingSchedule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum PhaseReturn {
-    Direct { controller_at_phase_out: PlayerId },
-    Indirect { attached_to: ObjectId },
-}
-
-#[derive(Clone, Copy)]
-#[cfg(feature = "testkit")]
-pub enum PhaseSelection {
-    Controlled(PlayerId),
-    Target(ObjectId),
+    Direct {
+        controller_at_phase_out: PlayerId,
+    },
+    /// CR 702.26g: phased out with `attached_to`, a phased-out host that
+    /// still exists, and phases in with it.
+    Indirect {
+        attached_to: ObjectId,
+    },
+    /// CR 702.26g, 702.26k: phased out indirectly, and the host has since
+    /// left the battlefield. It holds no reference to the host and never
+    /// phases in; it leaves the game with its own owner.
+    Stranded,
 }
 
 impl PhasingSchedule {
-    #[cfg(feature = "testkit")]
-    fn return_condition(&self, object: ObjectId) -> Option<PhaseReturn> {
-        self.members.get(&object).copied()
-    }
-
     /// Construct the simultaneous status transition from one unmodified game
-    /// state. Objects already phased out cannot be selected a second time.
-    #[cfg(feature = "testkit")]
+    /// state: each selected permanent and, by CR 702.26g, every attachment
+    /// on one of them. A member selected with its host phases out
+    /// indirectly (702.26h). Every selected object must be a present
+    /// battlefield incarnation.
     fn phase_out(
         &mut self,
         game: &RulesTxn,
-        selection: PhaseSelection,
-    ) -> Result<Vec<ObjectId>, String> {
-        match selection {
-            PhaseSelection::Controlled(player) if !game.is_live(player) => {
-                return Err("phasing requires a live invocation controller".into());
-            }
-            PhaseSelection::Target(id)
-                if !game.current(id)?.present_on_battlefield()
-                    || self.members.contains_key(&id) =>
-            {
-                return Err("phasing target is absent".into());
-            }
-            _ => {}
-        }
+        objects: &[ObjectId],
+    ) -> Result<Vec<(ObjectId, PhaseReturn)>, String> {
         let mut direct = BTreeSet::new();
+        for &id in objects {
+            if !game.current(id)?.present_on_battlefield() || self.members.contains_key(&id) {
+                return Err("phase-out member is not a present permanent".into());
+            }
+            direct.insert(id);
+        }
         let mut attachments = BTreeMap::<ObjectId, Vec<ObjectId>>::new();
         for o in game.state.rules.objects.values() {
-            if o.zone != Zone::Battlefield || self.members.contains_key(&o.id) {
+            if !o.present_on_battlefield() || self.members.contains_key(&o.id) {
                 continue;
-            }
-            let selected = match selection {
-                PhaseSelection::Controlled(player) => o.controller == player,
-                PhaseSelection::Target(id) => o.id == id,
-            };
-            if selected {
-                direct.insert(o.id);
             }
             if let Some(parent) = o.attached_to.and_then(AttachmentHost::object) {
                 attachments.entry(parent).or_default().push(o.id);
@@ -102,8 +89,9 @@ impl PhasingSchedule {
                 current = *attached_to;
             }
         }
-        self.members.extend(changes);
-        Ok(selected.into_iter().collect())
+        self.members
+            .extend(changes.iter().map(|(&id, &status)| (id, status)));
+        Ok(changes.into_iter().collect())
     }
 
     /// CR 702.26n: the cyclic interval of seats passed on the transition
@@ -173,13 +161,40 @@ impl RulesTxn {
         validate_phasing_state(self)
     }
 
+    /// CR 702.26g, h: the members one phase-out of `objects` changes, with
+    /// their statuses. Access, touched objects and the apply all read it.
+    #[inline]
+    pub(super) fn phase_out_members(
+        &self,
+        objects: &[ObjectId],
+    ) -> Result<Vec<(ObjectId, PhaseReturn)>, String> {
+        phase_out_members(self, objects)
+    }
+
+    /// CR 702.26g, 702.26k: `host`, a phased-out permanent, is leaving the
+    /// battlefield (its owner left the game, or CR 800.4a/c exiled it).
+    /// Every attachment phased out indirectly with it stays phased out with
+    /// no host. Both applies that end a battlefield incarnation, a move and
+    /// leaving the game, call this.
+    #[inline]
+    pub(super) fn strand_indirect_members(&mut self, host: ObjectId) {
+        strand_indirect_members(self, host)
+    }
+
+    #[inline]
+    pub(super) fn apply_phase_out(&mut self, objects: &[ObjectId]) -> Result<EventFacts, String> {
+        apply_phase_out(self, objects)
+    }
+
+    /// Test boards phase permanents out through the same event, committed
+    /// as a fixture batch.
     #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn phase_out_permanents(
         &mut self,
-        selection: PhaseSelection,
-    ) -> Result<EventFacts, String> {
-        phase_out_permanents(self, selection)
+        objects: &[ObjectId],
+    ) -> Result<CommittedBatch, String> {
+        phase_out_permanents(self, objects)
     }
 
     #[inline]
@@ -189,6 +204,50 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         phase_in_for_next_untap(self, previous_owner)
     }
+}
+
+#[inline]
+fn phase_out_members(
+    txn: &RulesTxn,
+    objects: &[ObjectId],
+) -> Result<Vec<(ObjectId, PhaseReturn)>, String> {
+    txn.installed_phasing().phase_out(txn, objects)
+}
+#[inline]
+fn strand_indirect_members(txn: &mut RulesTxn, host: ObjectId) {
+    let stranded: Vec<CardId> = txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.phased_out == Some(PhaseReturn::Indirect { attached_to: host }))
+        .map(|o| o.id.card)
+        .collect();
+    for card in stranded {
+        let o = txn
+            .rules_mut()
+            .objects
+            .get_mut(&card)
+            .expect("stranded member");
+        o.phased_out = Some(PhaseReturn::Stranded);
+        o.attached_to = None;
+        o.attachment_timestamp = None;
+    }
+}
+#[cfg(feature = "testkit")]
+#[inline]
+fn phase_out_permanents(
+    txn: &mut RulesTxn,
+    objects: &[ObjectId],
+) -> Result<CommittedBatch, String> {
+    txn.commit_batch(
+        BatchCause::Fixture,
+        EventGroup::Simultaneous {
+            occurrences: vec![ProposedEvent::PhaseOut {
+                objects: objects.to_vec(),
+            }],
+        },
+    )
 }
 
 fn installed_phasing(txn: &RulesTxn) -> PhasingSchedule {
@@ -224,62 +283,59 @@ fn validate_phasing_state(txn: &RulesTxn) -> Result<(), String> {
             } if controller_at_phase_out.0 >= 4 => {
                 return Err("invalid phasing return seat".into());
             }
+            // CR 702.26g: an indirect member's host is a phased-out
+            // permanent that still exists.
             PhaseReturn::Indirect { attached_to } => {
                 if object.attached_to != Some(AttachmentHost::Object(attached_to)) {
                     return Err("invalid indirect phasing attachment".into());
                 }
                 let mut seen = BTreeSet::from([object.id]);
                 let mut parent = attached_to;
-                while let Ok(host) = txn.current(parent) {
-                    if !seen.insert(parent) {
-                        return Err("cyclic indirect phasing return".into());
+                loop {
+                    let host = txn
+                        .current(parent)
+                        .map_err(|_| "indirectly phased attachment has no host")?;
+                    if host.zone != Zone::Battlefield || !seen.insert(parent) {
+                        return Err("invalid indirect phasing host".into());
                     }
                     match host.phased_out {
                         Some(PhaseReturn::Indirect { attached_to }) => parent = attached_to,
-                        Some(PhaseReturn::Direct { .. }) => break,
+                        Some(PhaseReturn::Direct { .. } | PhaseReturn::Stranded) => break,
                         None => {
                             return Err("indirectly phased attachment has present host".into());
                         }
                     }
                 }
             }
+            // CR 702.26g, 702.26k: a stranded member names no host.
+            PhaseReturn::Stranded if object.attached_to.is_some() => {
+                return Err("stranded phased attachment names a host".into());
+            }
             _ => {}
         }
     }
     Ok(())
 }
-#[cfg(feature = "testkit")]
-fn phase_out_permanents(
-    txn: &mut RulesTxn,
-    selection: PhaseSelection,
-) -> Result<EventFacts, String> {
-    let controller = match selection {
-        PhaseSelection::Controlled(controller) => controller,
-        PhaseSelection::Target(id) => txn.current(id)?.controller,
-    };
-    let mut schedule = txn.installed_phasing();
-    let ids = schedule.phase_out(txn, selection)?;
-    for &id in &ids {
+/// CR 702.26b, d, g, h: the closure phases out at once. Every holder of a
+/// member's last-known facts is refreshed first (CR 608.2h), so an ability
+/// whose source phased out reads it as it last existed.
+fn apply_phase_out(txn: &mut RulesTxn, objects: &[ObjectId]) -> Result<EventFacts, String> {
+    let members = txn.phase_out_members(objects)?;
+    for &(id, _) in &members {
         txn.retain_source_lki(id)?;
     }
-    let mut members = Vec::with_capacity(ids.len());
-    for id in ids {
-        let status = schedule
-            .return_condition(id)
-            .ok_or("missing phased status")?;
+    for &(id, status) in &members {
         txn.rules_mut()
             .objects
             .get_mut(&id.card)
-            .unwrap()
+            .ok_or("missing phase-out member")?
             .phased_out = Some(status);
         txn.remove_from_combat(id);
-        members.push((id, status));
     }
     // CR 702.26d, 611.2b: a phased-out source no longer satisfies an
     // "as long as" duration, which ends and stays ended.
     txn.reconcile_controllers()?;
     Ok(EventFacts {
-        player: Some(controller),
         phased: members,
         ..Default::default()
     })

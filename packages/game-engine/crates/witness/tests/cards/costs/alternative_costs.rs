@@ -1287,8 +1287,7 @@ fn dash_does_not_return_a_phased_out_permanent() {
     Driver::pay(&mut g, &[1, 2]);
     resolve_all(&mut g);
     let scout = Driver::object(&g, 0);
-    g.phase_out_permanents(phasing::PhaseSelection::Target(scout))
-        .unwrap();
+    g.phase_out_permanents(&[scout]).unwrap();
     let triggered = std::cell::Cell::new(false);
     advance_unchecked(&mut g, &[], |g, d| {
         if g.state.rules.turn.step == TurnStep::End && !g.state.rules.stack.is_empty() {
