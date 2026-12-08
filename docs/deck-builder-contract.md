@@ -181,7 +181,7 @@ Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slu
 
 - At most 20 members. The owner renames, sets the banner, removes members and turns links off; an owner who leaves hands over to the longest-standing member, and the last to leave deletes it. Leaving or removal deletes that member's posts, links, sent invites and mentions there.
 - Invite links: any member makes one (default 7 days and 5 uses, at most 30 and 20); it replaces their last. A dead link shows only the name and banner.
-- The feed: posts, joins, newly shared decks and their daily adds and cuts.
+- The feed: posts, joins, decks shared after their owner joined, and their later daily adds and cuts.
 
 ## 19. Community safety
 

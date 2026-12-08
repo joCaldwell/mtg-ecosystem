@@ -386,15 +386,18 @@ function feed(db: Database, viewer: number, group: GroupRow, members: number[], 
   }
   for (const m of db.prepare(`SELECT user_id, joined_at FROM playgroup_members WHERE playgroup_id = ? AND user_id IN (${marks})`).all(group.id, ...shown) as { user_id: number; joined_at: string }[])
     items.push({ kind: "joined", at: m.joined_at, person: who.get(m.user_id)! });
+  // A deck counts as new to the group when it was shared after its owner joined; older ones are on the Decks tab.
   const decks = db.prepare(`SELECT d.id, d.user_id, s.at FROM decks d JOIN users u ON u.id = d.user_id JOIN group_since s ON s.deck_id = d.id
-    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} ORDER BY s.at DESC LIMIT ${FEED_LENGTH}`).all(...shown) as { id: number; user_id: number; at: string }[];
+      JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = d.user_id
+    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND s.at >= m.joined_at ORDER BY s.at DESC LIMIT ${FEED_LENGTH}`).all(group.id, ...shown) as { id: number; user_id: number; at: string }[];
   for (const d of decks) items.push({ kind: "shared", at: d.at, person: who.get(d.user_id)!, deck: deckRef(db, d.id) });
-  // Changes since a deck reached the group, one line per deck per UTC day.
+  // Changes since a deck reached the group and its owner joined, one line per deck per UTC day.
   const changes = db.prepare(`SELECT l.deck_id, d.user_id, date(l.ts) AS day, MAX(l.ts) AS at,
       json_group_array(json_object('action', lc.action, 'name', lc.card_name)) AS cards
     FROM log l JOIN log_cards lc ON lc.log_id = l.id JOIN decks d ON d.id = l.deck_id JOIN users u ON u.id = d.user_id JOIN group_since s ON s.deck_id = d.id
-    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND l.kind != 'reject' AND l.hidden = 0 AND l.ts > s.at AND lc.action IN ('add','cut')
-    GROUP BY l.deck_id, day ORDER BY at DESC LIMIT ${FEED_LENGTH}`).all(...shown) as { deck_id: number; user_id: number; at: string; cards: string }[];
+      JOIN playgroup_members m ON m.playgroup_id = ? AND m.user_id = d.user_id
+    WHERE d.user_id IN (${marks}) AND ${GROUP_DECKS} AND l.kind != 'reject' AND l.hidden = 0 AND l.ts > s.at AND l.ts > m.joined_at AND lc.action IN ('add','cut')
+    GROUP BY l.deck_id, day ORDER BY at DESC LIMIT ${FEED_LENGTH}`).all(group.id, ...shown) as { deck_id: number; user_id: number; at: string; cards: string }[];
   for (const c of changes) {
     const cards = JSON.parse(c.cards) as { action: "add" | "cut"; name: string }[];
     const { card_count: _n, ...deck } = deckRef(db, c.deck_id);
