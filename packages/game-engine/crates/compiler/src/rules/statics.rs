@@ -1660,9 +1660,6 @@ pub(super) fn cast_prohibition(
     if !kir::cast_spell_filter_admitted(&spells) {
         return Err("player_restriction:cast:spell_filter".into());
     }
-    if !spells.0.is_empty() {
-        return Err("prohibit:cast:filtered".into());
-    }
     Ok((&x.who, PlayerAction::Cast { spells }))
 }
 
@@ -3250,8 +3247,8 @@ mod tests {
     /// Lead-named refusals: Marisi's "during combat", Azor's and Sphinx's
     /// Decree's "next turn", Serra Avenger's first turns, another player's
     /// turn, Grafdigger's Cage's zones, Wardscale Dragon's defending
-    /// player, a filtered or "play" rule, Grand Abolisher's activation ban,
-    /// and a damage rule with a window.
+    /// player, a "play" rule, Grand Abolisher's activation ban, and a
+    /// damage rule with a window.
     #[test]
     fn other_cast_prohibitions_reject_by_name() {
         let cast = |extra: serde_json::Value| {
@@ -3291,12 +3288,6 @@ mod tests {
         assert_eq!(
             cast(serde_json::json!({"who": {"player": "defending-player"}})),
             "static:player"
-        );
-        assert_eq!(
-            cast(
-                serde_json::json!({"what": {"ref": "each", "filter": {"types": ["creature"], "cls": "spell"}}})
-            ),
-            "static:prohibit:cast:filtered"
         );
         assert_eq!(
             cast(serde_json::json!({"prohibition": "play"})),

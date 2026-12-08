@@ -253,7 +253,10 @@ pub enum PlayerAction {
 /// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
 /// colour, CR 718.3b). Admitting either, or a characteristic change that
 /// reaches a spell off the battlefield (CR 601.3e), first moves the read
-/// after that choice (CR 601.3a, 601.2e).
+/// after that choice (CR 601.3a, 601.2e). A split spell is its cast half
+/// (CR 709.3b); fuse, whose spell has both halves' characteristics (CR
+/// 702.102b), is rejected when the card compiles, and admitting it reads
+/// the combined halves here.
 pub fn cast_spell_matches(spells: &Pred, spell: &crate::Characteristics) -> Option<bool> {
     spells.0.iter().try_fold(true, |all, atom| {
         let matched = match atom {
