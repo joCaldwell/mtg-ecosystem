@@ -86,6 +86,8 @@ import { SearchError, search } from "./search/index.ts";
 import { deckState, publicDeckState } from "./state.ts";
 import { listPublicDecks, recordView, type PublicDeckSort } from "./discover.ts";
 import { publicProfile, setPublishDecisions, setVisibility } from "./sharing.ts";
+import { answerInvite, createLink, createPlaygroup, createPost, deletePost, inviteByHandle, joinByLink, leavePlaygroup, linkExists, markMentionsSeen,
+  myPlaygroups, playgroupInbox, playgroupPage, previewLink, removeMember, updatePlaygroup } from "./playgroups.ts";
 import { linkPreview, withPreview } from "./preview.ts";
 import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
 import { playerStats } from "./stats.ts";
@@ -112,7 +114,7 @@ export interface AppOptions {
   cardImages?: CardImageOptions;
 }
 
-type Handler = (actor: Actor, params: string[], body: any, url: URL) => unknown | Promise<unknown>;
+type Handler = (actor: Actor, params: string[], body: any, url: URL, req: IncomingMessage) => unknown | Promise<unknown>;
 /** A route anyone may call, signed in or not (contract §18.6); the capability takes the nullable viewer. */
 type PublicHandler = (viewer: Actor | null, params: string[], body: any, url: URL, req: IncomingMessage) => unknown | Promise<unknown>;
 
@@ -162,8 +164,9 @@ function validateNumbers(body: Record<string, any>) {
 const PLAYTEST_PATH = /^\/api\/decks\/\d+\/playtest(?:\/|$)/;
 const PLAYTEST_WRITE = /^\/api\/decks\/\d+\/playtest\/(?:actions|ui)$/;
 /** What a suspended account may still write (§19.6): leave, cut off its
- * agents and servers, block people, report focus, and make a deck private. */
-const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/blocks|(?:PUT|POST) \/api\/focus)$/;
+ * agents and servers, block people, leave a playgroup, mark mentions read,
+ * report focus, and make a deck private. */
+const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|playgroups\/mentions\/seen)|(?:PUT|POST) \/api\/focus)$/;
 function stillWritable(method: string, path: string, body: Record<string, unknown>): boolean {
   if (SUSPENDED_WRITES.test(`${method} ${path}`)) return true;
   return method === "PATCH" && /^\/api\/decks\/\d+\/sharing$/.test(path) && body.visibility === "private" && Object.keys(body).every(k => k === "visibility" || k === "expected_revision");
@@ -239,6 +242,44 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   }
   // Hourly caps on making and sharing decks (§19.5); local mode has one person.
   const spend = (actor: Actor, kind: "deck" | "publish") => { if (mode === "hosted") spendAction(db, actor, kind); };
+
+  // ---------- playgroups (contract §18.8, §19); UI only, no MCP tool ----------
+  // The other members' open pages refetch; the actor's own is told by the dispatcher.
+  const tell = (ids: Array<number | null>) => { for (const id of ids) if (id !== null) notify(id, { kind: "playgroups", resources: ["playgroups", "inbox"] }); };
+  // A guessed invite code costs the guesser's budget, like signup invite codes.
+  const guessed = (code: unknown, req: IncomingMessage) => { if (mode === "hosted" && !linkExists(db, code)) rateLimit("claim", clientIp(req)); };
+  route("GET", /^\/api\/playgroups$/, actor => myPlaygroups(db, actor));
+  route("POST", /^\/api\/playgroups$/, (actor, _p, body) => createPlaygroup(db, actor, body));
+  route("GET", /^\/api\/playgroups\/(\d+)$/, (actor, [id]) => playgroupPage(db, actor, num(id), userId => listeners.has(userId)));
+  route("PATCH", /^\/api\/playgroups\/(\d+)$/, (actor, [id], body) => (tell(updatePlaygroup(db, actor, num(id), body).members), { ok: true }));
+  route("POST", /^\/api\/playgroups\/(\d+)\/leave$/, (actor, [id]) => (tell(leavePlaygroup(db, actor, num(id)).members), { ok: true }));
+  route("DELETE", /^\/api\/playgroups\/(\d+)\/members\/([a-z0-9_-]+)$/i, (actor, [id, handle]) => (tell(removeMember(db, actor, num(id), handle).members), { ok: true }));
+  route("POST", /^\/api\/playgroups\/(\d+)\/links$/, (actor, [id], body) => createLink(db, actor, num(id), body));
+  route("POST", /^\/api\/playgroups\/(\d+)\/invites$/, (actor, [id], body) => {
+    const { notify: invitee } = inviteByHandle(db, actor, num(id), String(body.handle ?? ""));
+    tell([invitee]);
+    return { invited: true };
+  });
+  route("POST", /^\/api\/playgroups\/invites\/(\d+)$/, (actor, [id], body) => {
+    const { playgroup_id, members } = answerInvite(db, actor, num(id), body.join === true);
+    tell(members);
+    return { playgroup_id };
+  });
+  route("POST", /^\/api\/playgroups\/join$/, (actor, _p, body, _u, req) => {
+    guessed(body.code, req);
+    const { playgroup_id, members } = joinByLink(db, actor, String(body.code ?? ""));
+    tell(members);
+    return { playgroup_id };
+  });
+  route("POST", /^\/api\/playgroups\/(\d+)\/posts$/, (actor, [id], body) => {
+    const { id: post, members } = createPost(db, actor, num(id), body.body);
+    tell(members.filter(m => m !== actor.user_id));
+    return { id: post };
+  });
+  route("DELETE", /^\/api\/playgroups\/posts\/(\d+)$/, (actor, [id]) => (tell(deletePost(db, actor, num(id)).members.filter(m => m !== actor.user_id)), { ok: true }));
+  route("POST", /^\/api\/playgroups\/mentions\/seen$/, (actor, _p, body) => markMentionsSeen(db, actor, body));
+  // The join page (§18.6): signed out too.
+  publicRoute(/^\/api\/public\/playgroup-links\/([0-9A-Za-z]+)$/, (viewer, [code], _b, _u, req) => (guessed(code, req), previewLink(db, viewer, code)));
 
   // ---------- decks ----------
   route("GET", /^\/api\/health$/, (actor) => ({
@@ -404,6 +445,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     proposals: listProposals(db, actor, { status: "open" }).filter(p => requireDeck(db, actor, p.deck_id).category !== "archived"),
     document_edits: listDocumentEdits(db, actor, { status: "pending" }).filter(e => e.deck_id == null || requireDeck(db, actor, e.deck_id).category !== "archived"),
     unreviewed: unreviewedCount(db, actor),
+    playgroups: actor.via === "ui" ? playgroupInbox(db, actor) : { member_of: 0, invites: [], mentions: [] },
   });
   route("GET", /^\/api\/inbox$/, inbox);
   route("GET", /^\/api\/proposal-history$/, (actor) => ({

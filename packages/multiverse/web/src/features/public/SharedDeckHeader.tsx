@@ -21,6 +21,7 @@ const ExportSharedDialog = dialogs("ExportSharedDialog");
 const ForkSharedDialog = dialogs("ForkSharedDialog");
 const SafetyMenu = dialogs("SafetyMenu");
 import styles from "./SharedDeckHeader.module.css";
+import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
 type Open = "fork" | "compare" | "export" | null;
 
@@ -56,8 +57,8 @@ export function SharedDeckHeader({ shared, own }: { shared: PublicDeckState; own
           <Chip>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
           {deck.visibility !== "private" && (
             <span className={styles.visibility}>
-              <Icon name={deck.visibility === "public" ? "globe" : "link"} />
-              {deck.visibility === "public" ? "Public" : "Unlisted"}
+              <Icon name={VISIBILITY_ICON[deck.visibility]} />
+              {VISIBILITY_LABEL[deck.visibility]}
             </span>
           )}
           <ColorIdentity colors={deck.color_identity} />

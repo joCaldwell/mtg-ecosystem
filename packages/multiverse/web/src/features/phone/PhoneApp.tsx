@@ -13,6 +13,8 @@ const NotFound = lazy(() => import("../home/index.ts").then(module => ({ default
 const PlayPage = lazy(() => import("../play/index.ts").then(module => ({ default: module.PlayPage })));
 const BrowsePage = lazy(() => import("../browse/index.ts").then(module => ({ default: module.BrowsePage })));
 const ModerationPage = lazy(() => import("../safety/index.ts").then(module => ({ default: module.ModerationPage })));
+const PlaygroupsPage = lazy(() => import("../playgroups/index.ts").then(module => ({ default: module.PlaygroupsPage })));
+const PlaygroupPage = lazy(() => import("../playgroups/index.ts").then(module => ({ default: module.PlaygroupPage })));
 const ServersPage = lazy(() => import("../servers/index.ts").then(module => ({ default: module.ServersPage })));
 
 /** The signed-in app below 720 px (contract §11): read and rule. Only the
@@ -29,7 +31,9 @@ export function PhoneApp({ route }: { route: Route }) {
         : route.page === "inbox" ? <PhoneInbox />
         : route.page === "browse" ? <BrowsePage />
         : route.page === "moderation" ? <ModerationPage />
-        : route.page === "missing" || route.page === "shared" || route.page === "user"
+        : route.page === "playgroups" ? <PlaygroupsPage />
+        : route.page === "playgroup" ? <PlaygroupPage id={route.id} key={route.id} />
+        : route.page === "missing" || route.page === "shared" || route.page === "user" || route.page === "join"
           ? <NotFound />
           : <LargerScreen route={route} />}</Suspense>
     </PhoneShell>

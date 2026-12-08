@@ -11,13 +11,15 @@ interface InboxStore {
   inbox: Inbox | null;
   /** Proposals with something pending, plus proposed document edits. */
   waiting: number;
+  /** Playgroups shows in the nav once someone is in one or invited (DESIGN.md). */
+  inPlaygroups: boolean;
   /** Null until the shared inbox is available; counts use proposals/edit groups. */
   deckWaiting: ReadonlyMap<number, number> | null;
   apply: (inbox: Inbox) => void;
   reload: () => void;
 }
 
-const InboxContext = /* @__PURE__ */ createContext<InboxStore>({ inbox: null, waiting: 0, deckWaiting: null, apply: () => {}, reload: () => {} });
+const InboxContext = /* @__PURE__ */ createContext<InboxStore>({ inbox: null, waiting: 0, inPlaygroups: false, deckWaiting: null, apply: () => {}, reload: () => {} });
 
 export function InboxProvider({ children }: { children: ReactNode }) {
   const query = useQuery(() => api.getInbox(), [], "inbox");
@@ -28,7 +30,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
   const deckWaiting = useMemo(() => inbox ? waitingByDeck(inbox) : null, [inbox]);
   const apply = useCallback((next: Inbox) => setInbox(next), []);
   return (
-    <InboxContext.Provider value={{ inbox, waiting: inbox ? waitingCount(inbox) : 0, deckWaiting, apply, reload: query.reload }}>
+    <InboxContext.Provider value={{ inbox, waiting: inbox ? waitingCount(inbox) : 0, inPlaygroups: !!inbox && (inbox.playgroups.member_of > 0 || inbox.playgroups.invites.length > 0), deckWaiting, apply, reload: query.reload }}>
       {children}
     </InboxContext.Provider>
   );

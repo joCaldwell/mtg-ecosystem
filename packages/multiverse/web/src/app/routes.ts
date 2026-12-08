@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 
-export type PageName = "home" | "decks" | "browse" | "inbox" | "memories" | "activity" | "settings" | "moderation" | "design";
+export type PageName = "home" | "decks" | "browse" | "playgroups" | "inbox" | "memories" | "activity" | "settings" | "moderation" | "design";
 /** `review` opens the deck with its pending proposals already drawn into the
  *  list — the link the inbox hands a proposal off with. `proposal` names the
  *  one the inbox had selected, so the review starts at its first decision; the
@@ -21,6 +21,9 @@ export type Route =
   | { page: "live-game"; gameId: string }
   | { page: "servers" }
   | { page: "server-connect" }
+  | { page: "playgroup"; id: number }
+  /** An invite link (contract §18.8): public, like a shared deck. */
+  | { page: "join"; code: string }
   | { page: "shared"; slug: string }
   | { page: "user"; handle: string }
   | { page: "privacy" | "terms" }
@@ -46,11 +49,15 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (liveGame) return { page: "live-game", gameId: liveGame[1] };
   const playtest = path.match(/^\/deck\/(\d+)\/playtest$/);
   if (playtest) return { page: "playtest", deckId: Number(playtest[1]) };
+  const group = path.match(/^\/playgroups\/([1-9]\d{0,14})$/);
+  if (group) return { page: "playgroup", id: Number(group[1]) };
+  const join = path.match(/^\/join\/([0-9A-Za-z]{12})$/);
+  if (join) return { page: "join", code: join[1] };
   const deck = path.match(/^\/deck\/(\d+)(\/review)?$/);
   if (deck) return { page: "deck", deckId: Number(deck[1]), review: deck[2] != null, ...(new URLSearchParams(search).get("import") === "1" ? { importing: true } : {}) };
   if (path === "/inbox") {
     const entry = new URLSearchParams(search).get("entry");
-    return { page: "inbox", ...(entry && /^(proposal|edit)-[1-9]\d*$/.test(entry) ? { entry } : {}) };
+    return { page: "inbox", ...(entry && /^(proposal|edit|invite|mention)-[1-9]\d*$/.test(entry) ? { entry } : {}) };
   }
   // Both public paths share decoding and malformed-escape handling.
   const shared = path.match(/^\/([du])\/([^/]+)$/);
@@ -58,7 +65,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     const value = segment(shared[2]);
     if (value != null) return shared[1] === "d" ? { page: "shared", slug: value } : { page: "user", handle: value };
   }
-  const page = path.match(/^\/(decks|browse|inbox|memories|activity|settings|moderation|design|privacy|terms)$/)?.[1];
+  const page = path.match(/^\/(decks|browse|playgroups|inbox|memories|activity|settings|moderation|design|privacy|terms)$/)?.[1];
   return { page: (page ?? "missing") as PageName | "privacy" | "terms" | "missing" };
 }
 
@@ -77,6 +84,8 @@ export function href(route: Route): string {
     case "servers": return "/servers";
     case "server-connect": return "/servers/connect";
     case "playtest": return `/deck/${route.deckId}/playtest`;
+    case "playgroup": return `/playgroups/${route.id}`;
+    case "join": return `/join/${route.code}`;
     case "shared": return `/d/${encodeURIComponent(route.slug)}`;
     case "user": return `/u/${encodeURIComponent(route.handle)}`;
     case "missing": return "/";
@@ -87,7 +96,7 @@ export function href(route: Route): string {
 /** Pages anyone may read, signed in or not (§18.5, §18.6). Shared pages
  *  render without the signed-in app around them; Browse is in it when signed in. */
 export function isPublicRoute(route: Route): boolean {
-  return route.page === "shared" || route.page === "user" || route.page === "browse";
+  return route.page === "shared" || route.page === "user" || route.page === "browse" || route.page === "join";
 }
 
 /** Where sign-in returns to: a same-origin path only (one leading "/", no
