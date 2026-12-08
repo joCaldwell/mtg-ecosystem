@@ -453,8 +453,8 @@ fn compound_escape_exiles_only_other_cards_from_the_casters_graveyard() {
                 0,
                 Reason::ChosenObjectCost {
                     action: CostChoiceAction::Exile {
-                    from: mtg_contracts::CostCardZone::Graveyard,
-                },
+                        from: mtg_contracts::CostCardZone::Graveyard,
+                    },
                 },
             );
             assert_eq!(d.candidates.len(), 1);

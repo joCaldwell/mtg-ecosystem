@@ -249,11 +249,9 @@ pub(crate) fn announced_terms(
             ast::Cost::Discard(_)
             | ast::Cost::TapObjects(_)
             | ast::Cost::Exile(_)
-            | ast::Cost::Return(_) => {
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(chosen::lower(cost)?),
-                }
-            }
+            | ast::Cost::Return(_) => CostTerm::Object {
+                cost: ObjectCost::Chosen(chosen::lower(cost)?),
+            },
             ast::Cost::PayLife(pay) => {
                 if pay.multiplier.is_some() {
                     return Err(multiplied());

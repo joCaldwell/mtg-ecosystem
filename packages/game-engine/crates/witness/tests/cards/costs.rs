@@ -878,7 +878,8 @@ fn treasure_cruise_partial_delve_survives_restore() {
             return;
         }
         if let Reason::ChosenObjectCost {
-            action: CostChoiceAction::Exile {
+            action:
+                CostChoiceAction::Exile {
                     from: mtg_contracts::CostCardZone::Graveyard,
                 },
         } = decision.reason

@@ -3,8 +3,8 @@
 #![cfg(not(doctest))]
 mod activation_cost;
 pub use activation_cost::{
-    ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostTerm, CounterPlacementSubject,
-    ObjectCost,
+    ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostTerm,
+    CounterPlacementSubject, ObjectCost,
 };
 
 mod basic_landwalk;

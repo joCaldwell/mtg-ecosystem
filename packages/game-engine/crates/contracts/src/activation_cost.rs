@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// sacrifice take a controlled battlefield permanent; return puts it into
 /// its owner's hand (CR 400.3). Written tap also requires it untapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenCostAction {
     Discard,
     Exile { from: CostCardZone },
