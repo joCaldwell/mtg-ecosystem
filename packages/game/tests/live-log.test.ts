@@ -43,7 +43,7 @@ const read = (...views: View[]) => observeLog(null, 'match', steps(...views));
 const text = (part: PlayLogPart) => (typeof part === 'string' ? part : `[${part.name}]`);
 /** Every line as text, by seat: "You: Drew [Alpha]", "Seat 2: Drew a card". */
 function lines(log: LiveLog, v: View = log.view!): string[] {
-  return liveLogPanel(log, v, metadata).turns.flatMap((turn) => turn.runs().flatMap((run) =>
+  return liveLogPanel(log, v, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) =>
     run.lines.map((line) => `${run.seat ? run.name : 'You'}: ${line.parts.map(text).join('')}`)));
 }
 
@@ -119,6 +119,18 @@ test('a reconnect, a repeated page or a resume at a newer cursor never repeats a
   assert.deepEqual(resumed.entries, log.entries);
   assert.equal(resumed.entries.length, 1);
   assert.deepEqual(observeLog(resumed, 'other', steps(b)).entries, []);
+});
+
+test('a resume after other seats moved logs their moves, filed by round and player', () => {
+  const players = (c1: number, c2: number) => [seat(0), seat(1, { hand_count: c1, library_count: 50 - c1 }), seat(2, { hand_count: c2, library_count: 50 - c2 })];
+  const a = view({ turn: 1, live_turn_order: [0, 1, 2], players: [...players(3, 3)] });
+  // The resume after the viewer acted skips turn 2: seat 3 drew on turn 3.
+  const b = view({ turn: 3, turn_owner: 2, active: 2, live_turn_order: [0, 1, 2], players: players(3, 4) });
+  const c = view({ turn: 4, turn_owner: 0, live_turn_order: [0, 1, 2], players: players(3, 4), objects: [card('h1', 'alpha', hand())] });
+  const log = read(a, b, c);
+  assert.deepEqual(lines(log), ['Seat 3: Drew a card', 'You: Drew [Alpha]']);
+  const rounds = liveLogPanel(log, log.view!, metadata).turns;
+  assert.deepEqual(rounds.map((r) => [r.label, r.turns?.map((t) => t.label)]), [['Round 1', ['Seat 3']], ['Round 2', ['You']]]);
 });
 const exile: Zone = { zone: 'exile' };
 test('face-down cards pair by a shared identity, or as a face-down spell resolving', () => {

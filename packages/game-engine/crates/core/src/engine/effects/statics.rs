@@ -1038,7 +1038,9 @@ fn static_changes_bound<'a>(
     let Ok(target) = txn.current(target) else {
         return Ok(Vec::new());
     };
-    if !target.present_on_battlefield() {
+    // CR 611.3a: off the battlefield only a static whose scope names the
+    // object's zone reaches it (`Scope::zone`).
+    if !target.present_on_battlefield() && !txn.global_types()?.zoned {
         return Ok(Vec::new());
     }
     let setters = txn.land_type_setters(sources);
@@ -1058,7 +1060,12 @@ fn static_changes_bound<'a>(
         else {
             continue;
         };
-        if !changes.iter().any(|c| c.layer() == layer) {
+        if !changes.iter().any(|c| c.layer() == layer)
+            || !affects
+                .zone()
+                .is_none_or(|zone| crate::engine::layers::types::zone_reaches(zone, target))
+            || affects.zone().is_none() && !target.present_on_battlefield()
+        {
             continue;
         }
         // CR 613.6: the first layer fixes membership across the effect.
@@ -1431,12 +1438,13 @@ fn has_uncounterable_static(
 ) -> Result<bool, String> {
     let object = txn.current(target)?;
     let definition = txn.copiable_definition(target)?;
-    let characteristics = &definition.characteristics;
+    // CR 611.3a: the spell's values on the stack.
+    let characteristics = txn.structural_characteristics(target)?;
     Ok(txn
         .spell_static_rules(object, definition)?
         .any(|(source, rule)| {
             matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.static_matches(affects, source, object, characteristics, caster))
+                if txn.static_matches(affects, source, object, &characteristics, caster))
         }))
 }
 
@@ -1461,7 +1469,8 @@ fn static_cost_changes(
         ..object.clone()
     };
     let definition = txn.proposal_definition(proposed, face_down)?;
-    let characteristics = &definition.characteristics;
+    // CR 601.2f, 601.3e: the spell's values as it is cast.
+    let characteristics = &*txn.proposal_types(&object, &definition.characteristics)?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (source, rule) in txn.spell_static_rules(&object, definition)? {
@@ -1516,7 +1525,7 @@ fn has_flash_permission(
     // CR 708.4: a face-down cast reads the face-down spell's values, its
     // statics included.
     let definition = txn.proposal_definition(object.id, face_down)?;
-    let characteristics = &definition.characteristics;
+    let characteristics = &*txn.proposal_types(&object, &definition.characteristics)?;
     Ok(txn
         .spell_static_rules(&object, definition)?
         .any(|(source, rule)| {

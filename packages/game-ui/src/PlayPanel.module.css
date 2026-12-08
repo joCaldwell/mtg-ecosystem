@@ -73,6 +73,14 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 .group[data-open] .row { color: var(--game-text); font-size: var(--game-text-body); font-weight: 600; }
 .group[data-open] .row:hover { background: transparent; }
 .group[data-open] .counts { font-size: var(--game-panel-meta); font-weight: 500; }
+/* A group inside an open group (a player's turn in a round): rows on the
+   round's tile, only the round's heading sticks, the open one a shade up. */
+.lines .group { margin-inline: 4px; }
+.lines .group[data-open] { margin-block-end: 4px; background: var(--game-panel-head); }
+.lines .group[data-open]:last-child { margin-block-end: 0; }
+.lines .head { position: static; }
+.lines .group[data-open] .head { background: transparent; }
+.lines .group[data-open] .row::after { content: none; }
 
 .lines ol { margin: 0; padding: 0; list-style: none; }
 .lines li {

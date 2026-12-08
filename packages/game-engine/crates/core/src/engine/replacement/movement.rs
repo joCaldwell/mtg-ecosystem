@@ -429,6 +429,7 @@ fn printed_moves(
                 Scope::Matching {
                     filter,
                     member: None,
+                    zone: ZoneExpr::Battlefield,
                 } if source.present_on_battlefield() && (token.is_none() || is_token) => {
                     matches_subject(filter, is_token, &|kind| {
                         Ok(subject.hideaway.is_none()
@@ -538,6 +539,7 @@ pub(in crate::engine) fn paid_move_destination(
             Scope::Matching {
                 member: None,
                 filter,
+                zone: ZoneExpr::Battlefield,
             } if matches!(proposed, Zone::Graveyard { .. })
                 && (*source != before.object || before.zone == Zone::Battlefield) =>
             {

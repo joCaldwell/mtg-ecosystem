@@ -1247,6 +1247,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             | ZoneExpr::Graveyards
             | ZoneExpr::Exile
             | ZoneExpr::Stack => Ok(()),
+            // CR 109.2a: only a static continuous scope names it (`Scope::zone`).
+            ZoneExpr::NotBattlefield => unaudited("a set outside the battlefield"),
         }
     }
 
