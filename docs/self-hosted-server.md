@@ -69,8 +69,7 @@ build. An ended game only stops its seats; nothing changes its cause again.
 Restart ends the connection; the server stops its seats,
 reconnects at once and its games resume. The server needs a
 logged-in Linux session (seats run under the systemd user manager). Run it with
-`npm --prefix packages/game run server -- --site <origin>`; the end-to-end witness
-is `packages/game/browser-checks/self-hosted-witness.ts`.
+`npm --prefix packages/game run server -- --site <origin>`.
 
 **Download and updates.** The download is `multiverse-server-linux-x64.tar.gz`
 (ustar), a bundled runtime: the release `mtg-server` (catalog embedded), the
@@ -81,8 +80,7 @@ digest over every file but `mtg-server`. Releases come from merged main. The
 build exports the commit into the fixed root `/var/tmp/multiverse-server-build`
 with empty `RUSTFLAGS`, so two builds of one commit give the same bytes.
 
-Self-hosted builds qualify through this audited packaged run, and every
-release ships with the site deploy that approves it, so the site's table client
+Every release ships with the site deploy that approves it, so the site's table client
 and the offered server speak one protocol (`protocolSchemaHash`). One
 command does it for a main commit (default `origin/main`):
 
@@ -93,7 +91,7 @@ sh scripts/engine-env.sh node scripts/server-release.mjs ship [--commit <main sh
 Under `agent-state/self-hosted-server/<commit12>/` it keeps a detached worktree
 pinned to the commit (never the shared checkout), the build, the witness receipt,
 logs and `ship.json`. It builds and unpacks the archive, runs
-`browser-checks/self-hosted-witness.ts` (about 10 minutes), approves that exact
+`browser-checks/self-hosted-witness.ts` (under a minute), approves that exact
 build in `qualification.ts`, publishes the GitHub release `server-<commit12>`
 (refusing an unapproved build or a release number not above the tracked one),
 opens a PR with only `qualification.ts` and `server/release.json`, takes the

@@ -2644,7 +2644,10 @@ fn requires_creature(atoms: &[Atom]) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetRequirement {
     Permanent,
-    OwnerHand,
+    /// A permanent, a spell, or "spell or permanent" (CR 109.2-b): a verb
+    /// that reaches the stack as well as the battlefield. The context names
+    /// `you` for a "spell you control" arm (CR 109.5).
+    SpellOrPermanent(Context),
     /// A rule needs a creature. The caller cites that rule.
     Creature,
     /// The compiler currently admits only a creature in this operand.
@@ -2656,7 +2659,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::OwnerHand => None,
+            Self::Permanent | Self::SpellOrPermanent(_) => None,
             Self::Creature => Some("requires_creature"),
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
@@ -2674,8 +2677,8 @@ pub(crate) fn bind_printed_target(
     requirement: TargetRequirement,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
-    if requirement == TargetRequirement::OwnerHand
-        && let Some((domain, filter)) = owner_hand_target(printed)?
+    if let TargetRequirement::SpellOrPermanent(context) = requirement
+        && let Some((domain, filter)) = spell_or_permanent_target(printed, context)?
     {
         if optional {
             return Err(operand("target", "cross_zone:optional"));
@@ -2750,15 +2753,26 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
             .any(names_battle)
 }
 
-/// CR 109.2–b: the spell arm is bare. A permanent predicate must belong to
-/// the permanent arm; a shared qualifier cannot silently narrow only that arm.
-fn owner_hand_target(
+/// CR 109.2–b: a spell, read through the stack target's spell filter
+/// (CR 115.1, 608.2b), or a bare spell arm beside a permanent arm. A
+/// permanent predicate must belong to the permanent arm; a shared qualifier
+/// cannot silently narrow only that arm.
+fn spell_or_permanent_target(
     printed: &ast::ObjectFilter,
+    context: Context,
 ) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
     use ast::ObjectFilterCls::Spell;
 
-    if printed.cls == Some(Spell) && present_fields(printed) == ["cls"] {
-        return Ok(Some((TargetDomain::stack_spells(), None)));
+    if printed.cls == Some(Spell) && printed.single_target.is_none() {
+        let atoms = lower_stack_spell_filter(printed, &PlayerExpr::you(context))?.0;
+        return Ok(Some((
+            TargetDomain::Stack {
+                classes: vec![StackTargetClass::Spell],
+                predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
+                target_count: None,
+            },
+            None,
+        )));
     }
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);

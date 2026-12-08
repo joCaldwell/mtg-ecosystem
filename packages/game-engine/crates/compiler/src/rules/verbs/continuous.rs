@@ -153,7 +153,14 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     {
         return Ok(SetExpr::target(slot));
     }
-    let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
+    // CR 611.2c, 109.2b, 400.7a: a resolved change can reach a spell; the checker
+    // admits which changes may.
+    let slot = bind_printed_target(
+        cx.program,
+        cx.slots,
+        what,
+        TargetRequirement::SpellOrPermanent(cx.context),
+    )?;
     Ok(SetExpr::target(slot))
 }
 
