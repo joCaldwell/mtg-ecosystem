@@ -187,7 +187,7 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
       completeResponses++;
       await expect.poll(() => accepted.has(id) && consumed.has(id) && !protocolFailure).toBe(true);
       await expect.poll(() => journal(page)).toBe(true);
-      await expect(page.getByRole('region', { name: 'Choice status' })).toContainText('The table used your choice.');
+      await expect(page.getByRole('region', { name: 'Choice status' })).toHaveCount(0);
     };
     const confirm=()=>page.getByRole('button',{name:'Confirm choice',exact:true}).click();
     const choose = async (predicate:(action:Action)=>boolean) => {
