@@ -54,24 +54,10 @@
 .strip .visual::after { content: none; }
 .strip .crop { overflow: hidden; }
 .strip:is(:hover, :focus-within) .visual::after { content: ""; background: var(--art-gallery-highlight); }
-/* Each credit stays in its crop, but sits above the caption's shared scrim.
-   The extra caption inset keeps both partner credits below all metadata. */
-.strip .credit {
-  z-index: 2;
-  top: auto;
-  bottom: var(--s-3);
-  right: var(--s-5);
-  transform: none;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: color-mix(in srgb, var(--text-soft) calc(var(--art-gallery-credit-opacity) * 100%), transparent);
-  font-size: var(--text-xs);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.strip:focus-within .credit { color: var(--text-soft); }
-@media (hover: hover) { .strip:hover .credit { color: var(--text-soft); } }
+/* Each credit stays in its crop, on the standard glass pill, above the
+   caption's shared scrim. The extra caption inset keeps both partner credits
+   below all metadata. */
+.strip .credit { z-index: 2; top: auto; bottom: var(--s-3); transform: none; }
 @media (prefers-reduced-motion: no-preference) {
   .strip .crop img { transition: transform var(--art-gallery-motion); }
   .strip:is(:hover, :focus-within) .crop img { transform: scale(var(--art-gallery-zoom)); }
