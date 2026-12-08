@@ -300,31 +300,40 @@ impl RulesTxn {
     /// instruction of `source` put there. The incarnation is checked here
     /// (CR 400.7), so an object reads none of an earlier object's cards
     /// whether or not the store was pruned.
+    #[inline]
     pub(in crate::engine) fn linked_cards(&self, source: ObjectId) -> Vec<ObjectId> {
-        self.state
-            .rules
-            .linked_exile
-            .iter()
-            .filter(|link| link.read_by(source) && self.linked_card_present(link.exiled))
-            .map(|link| link.exiled)
-            .collect()
+        linked_cards(self, source)
     }
 
     /// CR 607.2a, 400.7: the permanent whose linked ability can read this
     /// exiled card now, if any. A link to a departed source is unreadable.
+    #[inline]
     pub(in crate::engine) fn readable_link_source(&self, exiled: ObjectId) -> Option<ObjectId> {
-        self.state
-            .rules
-            .linked_exile
-            .iter()
-            .find(|link| {
-                link.linked_ability
-                    && link.exiled == exiled
-                    && link_source_on_battlefield(self, link.source)
-                    && self.linked_card_present(exiled)
-            })
-            .map(|link| link.source)
+        readable_link_source(self, exiled)
     }
+}
+
+fn linked_cards(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
+    txn.state
+        .rules
+        .linked_exile
+        .iter()
+        .filter(|link| link.read_by(source) && txn.linked_card_present(link.exiled))
+        .map(|link| link.exiled)
+        .collect()
+}
+fn readable_link_source(txn: &RulesTxn, exiled: ObjectId) -> Option<ObjectId> {
+    txn.state
+        .rules
+        .linked_exile
+        .iter()
+        .find(|link| {
+            link.linked_ability
+                && link.exiled == exiled
+                && link_source_on_battlefield(txn, link.source)
+                && txn.linked_card_present(exiled)
+        })
+        .map(|link| link.source)
 }
 
 fn release_linked_exile(txn: &mut RulesTxn, source: ObjectId) {
