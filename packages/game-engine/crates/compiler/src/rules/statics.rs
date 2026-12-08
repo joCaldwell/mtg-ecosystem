@@ -834,7 +834,8 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
 }
 
 /// CR 101.2: a static "can't". A window ("during ...") is read only by the
-/// cast rule; every other prohibition with one rejects by name.
+/// player rules (cast and activate); every other prohibition with one
+/// rejects by name.
 fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility, Failure> {
     Ok(match x {
         ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
@@ -844,6 +845,18 @@ fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility, Failure> 
             },
             None,
         ),
+        // CR 602.5: a ban that names who can't activate restricts players.
+        ast::GameProhibition::Activate(x) if x.who.is_some() => {
+            let (who, action) = activate_prohibition(x).map_err(|code| gap(&code))?;
+            rule(
+                FunctioningZone::Battlefield,
+                StaticRule::PlayerRestriction(PlayerRestriction {
+                    player: player(who)?,
+                    action,
+                }),
+                your_turn_window(x.when.as_deref())?,
+            )
+        }
         ast::GameProhibition::Activate(x) => rule(
             FunctioningZone::Battlefield,
             StaticRule::ActivationProhibition(activation_prohibition(x)?),
@@ -855,19 +868,32 @@ fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility, Failure> 
 }
 
 /// CR 602.5, 605.1a, 109.2: "Activated abilities of [permanents] can't be
-/// activated [unless they're mana abilities]." The rule restricts objects.
-/// A ban that names who can't activate or when ("your opponents can't
-/// activate … during your turn") restricts players instead, and rejects by
-/// name; so do the loyalty and {T}-cost qualifiers and a chosen name (an
-/// entry choice this lowering does not make).
+/// activated [unless they're mana abilities]." The rule restricts objects;
+/// a ban that names who can't activate is a player rule
+/// ([`activate_prohibition`]). A window without a player rejects by name.
 fn activation_prohibition(
     x: &ast::GameProhibitionActivate,
 ) -> Result<ActivationProhibition<Scope>, Failure> {
-    if x.who.is_some() || x.when.is_some() {
-        return Err(gap("prohibit:activate:activator"));
+    if x.when.is_some() {
+        return Err(gap("prohibit:activate:window"));
     }
+    let (abilities, source) = banned_abilities(x).map_err(|code| gap(&code))?;
+    let source = source.ok_or_else(|| gap("prohibit:activate:unsourced"))?;
+    Ok(ActivationProhibition {
+        affects: scope(source, false)?,
+        abilities,
+    })
+}
+
+/// CR 602.5, 605.1a: the activated abilities a printed ban names, and the
+/// description of their source if it prints one. The loyalty and {T}-cost
+/// qualifiers, "only mana abilities" and a chosen name (an entry choice
+/// this lowering does not make) reject by name.
+fn banned_abilities(
+    x: &ast::GameProhibitionActivate,
+) -> Result<(ActivationBan, Option<&ast::ObjectRef>), String> {
     let ast::ObjectRef::Each(each) = &*x.abilities else {
-        return Err(gap("prohibit:activate:abilities"));
+        return Err("prohibit:activate:abilities".into());
     };
     let filter = &*each.filter;
     let fields = crate::operands::present_fields(filter);
@@ -876,7 +902,7 @@ fn activation_prohibition(
         ("tap_in_cost", "prohibit:activate:tap-in-cost"),
     ] {
         if fields.contains(&field) {
-            return Err(gap(code));
+            return Err(code.into());
         }
     }
     if filter.cls != Some(ast::ObjectFilterCls::Ability)
@@ -888,24 +914,44 @@ fn activation_prohibition(
             )
         })
     {
-        return Err(gap("prohibit:activate:abilities"));
+        return Err("prohibit:activate:abilities".into());
     }
     let abilities = match filter.mana_ability {
         None => ActivationBan::All,
         Some(false) => ActivationBan::NonMana,
-        Some(true) => return Err(gap("prohibit:activate:mana-only")),
+        Some(true) => return Err("prohibit:activate:mana-only".into()),
     };
-    let source = filter
-        .ability_source
-        .as_deref()
-        .ok_or_else(|| gap("prohibit:activate:unsourced"))?;
-    if matches!(source, ast::ObjectRef::Each(e) if e.filter.chosen_name.is_some()) {
-        return Err(gap("prohibit:chosen-name"));
+    let source = filter.ability_source.as_deref();
+    if matches!(source, Some(ast::ObjectRef::Each(e)) if e.filter.chosen_name.is_some()) {
+        return Err("prohibit:chosen-name".into());
     }
-    Ok(ActivationProhibition {
-        affects: scope(source, false)?,
-        abilities,
-    })
+    Ok((abilities, source))
+}
+
+/// CR 602.5, 101.2: the player and action of "[players] can't activate
+/// [abilities] [of sources]", shared by the static rule and the resolving
+/// install, which each lower the player and its window and reject with
+/// their own prefix. No source description is every zone; a type
+/// description with no zone is a battlefield permanent (CR 109.2), read by
+/// [`kir::restriction_filter_matches`]. "Cards" or a zone rejects by name.
+pub(super) fn activate_prohibition(
+    x: &ast::GameProhibitionActivate,
+) -> Result<(&ast::PlayerRef, PlayerAction), String> {
+    let who = x.who.as_deref().ok_or("prohibit:activate:activator")?;
+    let (abilities, source) = banned_abilities(x)?;
+    let sources = match source {
+        None => None,
+        Some(ast::ObjectRef::Each(each)) if each.filter.cls.is_none() => {
+            let filter = lower_static_filter(&each.filter)
+                .map_err(|e| format!("prohibit:activate:sources:{}", e.reason))?;
+            if !kir::restriction_filter_admitted(&filter) {
+                return Err("player_restriction:activate:sources".into());
+            }
+            Some(filter)
+        }
+        Some(other) => return Err(format!("prohibit:activate:sources:{}", variant(other))),
+    };
+    Ok((who, PlayerAction::Activate { abilities, sources }))
 }
 
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
@@ -1659,7 +1705,7 @@ pub(super) fn restricted_action(
 /// CR 101.2, 601.3: the player and action of "[players] can't cast
 /// [spells]", shared by the static rule and the resolving install, which
 /// each lower the player and its window and reject with their own prefix.
-/// The spell filter is one [`kir::cast_spell_matches`] reads (face-fixed
+/// The spell filter is one [`kir::restriction_filter_matches`] reads (face-fixed
 /// values, CR 601.2a); a zone the spell is cast from (Grafdigger's Cage) or
 /// "can't play" rejects by name.
 pub(super) fn cast_prohibition(
@@ -1681,7 +1727,7 @@ pub(super) fn cast_prohibition(
     filter.cls = None;
     let spells =
         lower_static_filter(&filter).map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
-    if !kir::cast_spell_filter_admitted(&spells) {
+    if !kir::restriction_filter_admitted(&spells) {
         return Err("player_restriction:cast:spell_filter".into());
     }
     Ok((&x.who, PlayerAction::Cast { spells }))
@@ -1693,26 +1739,32 @@ pub(super) fn cast_prohibition(
 /// by name.
 fn cast_prohibition_rule(x: &ast::GameProhibitionVariant0) -> Result<StaticAbility, Failure> {
     let (who, action) = cast_prohibition(x).map_err(|code| gap(&code))?;
-    let window = match x.when.as_deref() {
-        None => None,
-        Some(ast::ProhibitionWindow::Turn(turn))
-            if matches!(*turn.whose, ast::PlayerRef::You(_)) =>
-        {
-            Some(Cond::Among {
-                player: PlayerExpr::active(),
-                players: PlayerExpr::static_controller(),
-            })
-        }
-        Some(other) => return Err(gap(&format!("prohibit:window:{}", variant(other)))),
-    };
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerRestriction(PlayerRestriction {
             player: player(who)?,
             action,
         }),
-        window,
+        your_turn_window(x.when.as_deref())?,
     ))
+}
+
+/// CR 500.1, 604.1: a player rule's "during your turn" window, its static
+/// condition. Any other window ("during combat", "next turn", a card's
+/// first turns) rejects by name.
+fn your_turn_window(when: Option<&ast::ProhibitionWindow>) -> Result<Option<Cond>, Failure> {
+    match when {
+        None => Ok(None),
+        Some(ast::ProhibitionWindow::Turn(turn))
+            if matches!(*turn.whose, ast::PlayerRef::You(_)) =>
+        {
+            Ok(Some(Cond::Among {
+                player: PlayerExpr::active(),
+                players: PlayerExpr::static_controller(),
+            }))
+        }
+        Some(other) => Err(gap(&format!("prohibit:window:{}", variant(other)))),
+    }
 }
 
 fn hand_size(x: &ast::PlayerRuleMaximumHandSize) -> Result<StaticAbility, Failure> {
@@ -3503,11 +3555,106 @@ mod tests {
         );
     }
 
+    fn activate(extra: serde_json::Value) -> Result<StaticAbility, Failure> {
+        let mut raw = serde_json::json!({
+            "prohibition": "activate", "who": {"player": "each-opponent"},
+            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
+                "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
+        });
+        raw.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        prohibit(raw)
+    }
+
+    /// CR 602.5, 605.1a, 109.2: Grand Abolisher's "your opponents can't
+    /// activate abilities of creatures during your turn" is the opponents'
+    /// activation rule over creature permanents, mana abilities included,
+    /// under the cast rule's "your turn" condition.
+    #[test]
+    fn activation_prohibition_with_an_activator_is_a_player_rule() {
+        let rule = activate(serde_json::json!({
+            "when": {"during": "turn", "whose": {"player": "you"}},
+        }))
+        .unwrap();
+        let StaticEffect::Rule {
+            rule: StaticRule::PlayerRestriction(restriction),
+            condition,
+        } = rule.effect
+        else {
+            panic!("{rule:?}");
+        };
+        assert_eq!(
+            restriction,
+            PlayerRestriction {
+                player: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
+                action: PlayerAction::Activate {
+                    abilities: ActivationBan::All,
+                    sources: Some(Pred(vec![Atom::Type {
+                        kind: CardKind::Creature
+                    }])),
+                },
+            }
+        );
+        assert_eq!(
+            condition,
+            Some(Cond::Among {
+                player: PlayerExpr::active(),
+                players: PlayerExpr::static_controller(),
+            })
+        );
+    }
+
+    /// A source in a graveyard (Ashes of the Abhorrent), a loyalty
+    /// qualifier (The Immortal Sun), "only mana abilities", a combat window
+    /// (Hand to Hand) and an object rule's window each reject by name.
+    #[test]
+    fn other_activation_prohibitions_reject_by_name() {
+        let graveyard = activate(serde_json::json!({
+            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
+                "abilitySource": {"ref": "each",
+                    "filter": {"cls": "card", "zone": {"zone": "graveyard"}}}}},
+        }));
+        assert_eq!(
+            graveyard.unwrap_err().reason,
+            "static:prohibit:activate:sources:each"
+        );
+        let loyalty = activate(serde_json::json!({
+            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
+                "loyaltyAbility": true}},
+        }));
+        assert_eq!(
+            loyalty.unwrap_err().reason,
+            "static:prohibit:activate:loyalty"
+        );
+        let mana_only = activate(serde_json::json!({
+            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
+                "manaAbility": true}},
+        }));
+        assert_eq!(
+            mana_only.unwrap_err().reason,
+            "static:prohibit:activate:mana-only"
+        );
+        let combat = activate(serde_json::json!({"when": {"during": "combat"}}));
+        assert_eq!(combat.unwrap_err().reason, "static:prohibit:window:combat");
+        let mut object = serde_json::json!({
+            "prohibition": "activate",
+            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
+                "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
+            "when": {"during": "turn", "whose": {"player": "you"}},
+        });
+        assert_eq!(
+            prohibit(object.clone()).unwrap_err().reason,
+            "static:prohibit:activate:window"
+        );
+        object.as_object_mut().unwrap().remove("when");
+        assert!(prohibit(object).is_ok(), "the object rule is unchanged");
+    }
+
     /// Lead-named refusals: Marisi's "during combat", Azor's and Sphinx's
     /// Decree's "next turn", Serra Avenger's first turns, another player's
     /// turn, Grafdigger's Cage's zones, Wardscale Dragon's defending
-    /// player, a "play" rule, Grand Abolisher's activation ban, and a
-    /// damage rule with a window.
+    /// player, a "play" rule, and a damage rule with a window.
     #[test]
     fn other_cast_prohibitions_reject_by_name() {
         let cast = |extra: serde_json::Value| {
@@ -3551,16 +3698,6 @@ mod tests {
         assert_eq!(
             cast(serde_json::json!({"prohibition": "play"})),
             "static:prohibit:play"
-        );
-        let abolisher = prohibit(serde_json::json!({
-            "prohibition": "activate", "who": {"player": "each-opponent"},
-            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
-                "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
-            "when": {"during": "turn", "whose": {"player": "you"}},
-        }));
-        assert_eq!(
-            abolisher.unwrap_err().reason,
-            "static:prohibit:activate:activator"
         );
         let damage = prohibit(serde_json::json!({
             "prohibition": "prevent-damage", "kind": "all",
