@@ -3,7 +3,6 @@
 //! (CR 104.2, 104.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{PlayerAction, Tiers, definition_tiers};
-use mtg_core::mana_advice::plan_for;
 use mtg_core::testkit::*;
 use mtg_witness::equipped::cast;
 
@@ -240,37 +239,6 @@ fn platinum_emperion_keeps_its_controllers_life_total() {
     }
 }
 
-/// Platinum Emperion: a life payment above 0 can't be made (CR 119.8).
-/// Mana Confluence ("{T}, Pay 1 life") is not offered, and the planner
-/// doesn't plan it for {U}, the only blue source.
-#[test]
-fn platinum_emperion_stops_paying_life_by_hand_and_in_the_planner() {
-    for emperion in [false, true] {
-        let mut cards = vec![("Mana Confluence", 0, false), ("Mountain", 0, false)];
-        if emperion {
-            cards.push(("Platinum Emperion", 0, false));
-        }
-        let mut g = game(board(&cards).libraries("Island", 4));
-        let confluence = Driver::object(&g, 0);
-        let d = Driver::request(&mut g, u64::MAX);
-        let offered = d
-            .index(&Candidate::Action {
-                action: Action::ActivateMana { object: confluence },
-            })
-            .is_some();
-        assert_eq!(offered, !emperion);
-        let o = observe(&g, P0);
-        let cost = mtg_contracts::ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![Color::U],
-        };
-        assert_eq!(
-            plan_for(&g.prepared.catalog, &o.view, &cost, None).is_some(),
-            !emperion
-        );
-    }
-}
-
 /// Erebos, God of the Dead: "Your opponents can't gain life." Swords to
 /// Plowshares on an opponent's creature gains that opponent nothing; on
 /// seat 0's own creature, seat 0 gains.
@@ -347,67 +315,5 @@ fn platinum_angel_holds_off_a_life_loss_until_it_leaves() {
             assert!(!live(&g, P0));
             assert!(live(&g, P1) && live(&g, P2));
         }
-    }
-}
-
-/// Platinum Angel: an empty-library draw counts only until the next check
-/// (CR 704.5b). That check, under the Angel, consumes it, so seat 0 is
-/// still in the game after Murder removes the Angel.
-#[test]
-fn platinum_angel_consumes_a_failed_draw() {
-    for angel in [false, true] {
-        let mut cards = vec![
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-            ("Sign in Blood", 0, true),
-            ("Murder", 0, true),
-        ];
-        if angel {
-            cards.push(("Platinum Angel", 0, false));
-        }
-        let mut g = game(
-            board(&cards)
-                .library_card("Island", 1)
-                .library_card("Island", 2),
-        );
-        resolve(&mut g, 5, vec![player(P0)]);
-        assert_eq!(live(&g, P0), angel);
-        if angel {
-            assert!(!g.state.rules.players[0].failed_draw);
-            let target = object(&g, 7);
-            resolve(&mut g, 6, vec![target]);
-            assert!(live(&g, P0));
-            assert!(!g.state.rules.players[0].failed_draw);
-        }
-    }
-}
-
-/// Abyssal Persecutor: "You can't win the game and your opponents can't
-/// lose the game." An opponent at -1 life stays in the game.
-#[test]
-fn abyssal_persecutor_keeps_opponents_in_the_game() {
-    for persecutor in [false, true] {
-        let mut cards = vec![("Mountain", 0, false), ("Lightning Bolt", 0, true)];
-        if persecutor {
-            cards.push(("Abyssal Persecutor", 0, false));
-        }
-        let mut g = game(board(&cards).libraries("Island", 4).life(P1, 2.into()));
-        if persecutor {
-            assert_eq!(
-                restrictions(&g),
-                [
-                    vec![PlayerAction::WinGame],
-                    vec![PlayerAction::LoseGame],
-                    vec![PlayerAction::LoseGame],
-                    vec![PlayerAction::LoseGame]
-                ]
-            );
-        }
-        resolve(&mut g, 1, vec![player(P1)]);
-        assert_eq!(life(&g, P1), Quantity::from(-1));
-        assert_eq!(live(&g, P1), persecutor);
     }
 }

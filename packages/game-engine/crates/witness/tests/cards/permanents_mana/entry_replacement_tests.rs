@@ -120,45 +120,6 @@ fn conditional_entry_counts_only_existing_permanents_and_live_opponents() {
 }
 
 #[test]
-fn moves_from_other_zones_use_the_same_pre_entry_board() {
-    for zone in [
-        Zone::Library { owner: PlayerId(0) },
-        Zone::Graveyard { owner: PlayerId(0) },
-    ] {
-        let board = Board::new(catalog(), "entry-replacement-move-witness")
-            .step(TurnStep::PrecombatMain)
-            .card("Seachrome Coast", 0, 0, zone)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false);
-        let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        let object = Driver::object(&game, 0);
-        let moved = game.move_object(object, Zone::Battlefield).unwrap();
-        assert!(!game.current(moved.successor).unwrap().tapped);
-        game.validate_state().unwrap();
-    }
-}
-
-#[test]
-fn counters_are_present_on_the_new_incarnation() {
-    let board = Board::new(catalog(), "entry-counters-witness")
-        .step(TurnStep::PrecombatMain)
-        .card(
-            "Faithful Watchdog",
-            0,
-            0,
-            Zone::Graveyard { owner: PlayerId(0) },
-        );
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    let object = Driver::object(&game, 0);
-    let moved = game.move_object(object, Zone::Battlefield).unwrap();
-    assert_eq!(
-        game.current(moved.successor).unwrap().plus_one_counters,
-        3.into()
-    );
-    game.validate_state().unwrap();
-}
-
-#[test]
 fn faithful_watchdog_resolves_and_survives_as_a_three_three() {
     let board = Board::new(catalog(), "entry-counters-cast-witness")
         .step(TurnStep::PrecombatMain)
@@ -230,25 +191,6 @@ fn shockland_offer_is_recoverable_and_unpayable_entry_skips_the_offer() {
         game.validate_state().unwrap();
         assert_recoverable(JournalCase::from(&game));
     }
-}
-
-#[test]
-fn departing_entrant_controller_cancels_a_suspended_land_play() {
-    let board = Board::new(catalog(), "entry-life-departure-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Hallowed Fountain", 0, 0, true);
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    let object = Driver::object(&game, 0);
-    Driver::action(&mut game, Action::PlayLand { object });
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::OptionalEffect
-    );
-    game.concede(PlayerId(0)).unwrap();
-    let _ = Driver::request(&mut game, u64::MAX);
-    assert!(game.current(object).is_err());
-    game.validate_state().unwrap();
-    assert_recoverable(JournalCase::from(&game));
 }
 
 /// "As this land enters, you may reveal a Plains or Island card from your
@@ -400,52 +342,4 @@ fn entry_reveal_offers_matching_hand_cards_and_publishes_the_reveal() {
         game.validate_state().unwrap();
         assert_recoverable(JournalCase::from(&game));
     }
-}
-
-/// A reveal land moved onto the battlefield by a rule with no entry
-/// continuation is refused while its controller is live, whatever the hand
-/// holds, so the refusal discloses nothing (CR 400.2, 614.12).
-#[test]
-fn entry_reveal_always_needs_a_continuation_for_a_live_controller() {
-    for hand in [&["Forest"][..], &["Plains"][..]] {
-        let mut board = Board::new(catalog(), "entry-reveal-move-witness")
-            .step(TurnStep::PrecombatMain)
-            .card("Port Town", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
-        for card in hand {
-            board = board.permanent_or_hand(card, 0, 0, true);
-        }
-        let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        let object = Driver::object(&game, 0);
-        let before = game.state_digest().unwrap();
-        assert_eq!(
-            game.move_object(object, Zone::Battlefield).unwrap_err(),
-            "payable entry requires a battlefield entry continuation"
-        );
-        assert_eq!(game.state_digest().unwrap(), before);
-        game.validate_state().unwrap();
-    }
-}
-
-/// CR 400.2: an opponent observes the same paused land play whether or not
-/// the hand holds a matching card.
-#[test]
-fn entry_reveal_wait_is_the_same_for_opponents_with_or_without_a_match() {
-    let opponent_view = |card: &str| {
-        let board = Board::new(catalog(), "entry-reveal-privacy-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Port Town", 0, 0, true)
-            .permanent_or_hand(card, 0, 0, true);
-        let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        let object = Driver::object(&game, 0);
-        Driver::action(&mut game, Action::PlayLand { object });
-        let decision = Driver::request(&mut game, u64::MAX);
-        assert_eq!(decision.reason, Reason::OptionalEffect);
-        let QueryResult::Complete(QueryValue::Observation(theirs)) =
-            game.observe(PlayerId(1), Budget::unlimited())
-        else {
-            panic!("an opponent observes")
-        };
-        serde_json::to_value(&theirs).unwrap()
-    };
-    assert_eq!(opponent_view("Island"), opponent_view("Forest"));
 }

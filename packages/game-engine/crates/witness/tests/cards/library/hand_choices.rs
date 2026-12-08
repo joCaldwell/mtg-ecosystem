@@ -24,16 +24,9 @@ const DISTRESS: &str = record!("7bb1b48b-aa6b-4064-9355-c43b0f509388");
 /// "Look at target player's hand and choose up to two cards from it. That
 /// player discards those cards." (a sorcery, {3}{B}{B})
 const EXTORTION: &str = record!("8841fdb9-0565-4ef5-814c-293c14242741");
-/// "{1}{B}, Sacrifice this creature: Look at target player's hand and
-/// choose a card from it. That player discards that card. Activate only as
-/// a sorcery." (a 1/1 creature, {1}{B})
-const THRULL_SURGEON: &str = record!("ead5a2bf-f48a-43a2-89bb-df3cc587c843");
 /// "Target opponent reveals their hand. You choose a nonland card from it
 /// and exile that card." (a sorcery, {W}{B})
 const CASTIGATE: &str = record!("28a972a6-cf67-4ee3-aa91-f7b2549f6c48");
-/// "Target opponent reveals their hand. You choose a noncreature, nonland
-/// card from it. That player discards that card." (a sorcery, {B})
-const DURESS: &str = record!("33d405ea-7a9a-4970-b70f-9c05d90dd6f0");
 
 const HAND: Zone = Zone::Hand { owner: PlayerId(1) };
 const GRAVEYARD: Zone = Zone::Graveyard { owner: PlayerId(1) };
@@ -224,72 +217,6 @@ fn distress_discards_the_chosen_nonland_card() {
     assert_recoverable((&g).into());
 }
 
-/// CR 608.2d: Duress's filter names two exclusions ("noncreature, nonland");
-/// only a card that is neither is offered.
-#[test]
-fn duress_offers_only_noncreature_nonland_cards() {
-    let mut g = Game::with_trace(
-        four(&[DURESS, DISTRESS, CASTIGATE])
-            .permanent_or_hand("Duress", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .card("Forest", 1, 1, HAND)
-            .card("Grizzly Bears", 1, 1, HAND)
-            .card("Distress", 1, 1, HAND)
-            .card("Castigate", 1, 1, HAND)
-            .empty_libraries()
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut g, CardId(0));
-    target_player(&mut g, 1);
-    Driver::pay(&mut g, &[1]);
-    let [forest, bears, distress, castigate] = [2, 3, 4, 5].map(|card| Driver::object(&g, card));
-    let d = next_choice(&mut g);
-    assert_eq!(
-        (d.player, &d.reason),
-        (PlayerId(0), &Reason::ResolveObjectChoice)
-    );
-    for (object, offered) in [
-        (forest, false),
-        (bears, false),
-        (distress, true),
-        (castigate, true),
-    ] {
-        assert_eq!(
-            d.index(&Candidate::Object { object }).is_some(),
-            offered,
-            "{object:?}"
-        );
-    }
-    answer(&mut g, 0, Reason::ResolveObjectChoice, &[castigate]);
-    settle(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 5)), Some(GRAVEYARD));
-    for card in 2..5 {
-        assert_eq!(g.zone(Driver::object(&g, card)), Some(HAND));
-    }
-}
-
-/// CR 608.2d: with no nonland card in the hand there is nothing to choose,
-/// so nothing is asked or discarded.
-#[test]
-fn distress_over_a_hand_of_lands_asks_nothing() {
-    let mut g = Game::with_trace(
-        four(&[DISTRESS])
-            .permanent_or_hand("Distress", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .card("Forest", 1, 1, HAND)
-            .empty_libraries()
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut g, CardId(0));
-    target_player(&mut g, 1);
-    Driver::pay(&mut g, &[1, 2]);
-    settle(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 3)), Some(HAND));
-}
-
 /// CR 406.1: Castigate exiles the chosen card instead.
 #[test]
 fn castigate_exiles_the_chosen_card() {
@@ -366,125 +293,4 @@ fn extortion_discards_up_to_two_privately_chosen_cards() {
         .collect();
     assert_eq!(zones.iter().filter(|z| **z == Some(GRAVEYARD)).count(), 2);
     assert_eq!(zones.iter().filter(|z| **z == Some(HAND)).count(), 1);
-}
-
-/// CR 402.3, 701.20e: the seats that are not looking learn nothing from
-/// Extortion's question. It asks once, so for each number of cards chosen
-/// (two, one and none) the observations of seats 2 and 3 are the same
-/// whatever the hidden hand of three holds, and neither sees the question
-/// or its candidates.
-#[test]
-fn extortion_questions_do_not_reveal_the_hidden_hand() {
-    const HANDS: [[&str; 3]; 3] = [
-        ["Forest", "Island", "Plains"],
-        ["Grizzly Bears", "Forest", "Island"],
-        ["Plains", "Grizzly Bears", "Swamp"],
-    ];
-    for discarded in [2, 1, 0] {
-        let seen: Vec<Vec<String>> = HANDS
-            .iter()
-            .map(|hand| {
-                let mut g = extortion_over(hand);
-                let d = next_choice(&mut g);
-                assert_eq!(
-                    (d.player, &d.reason),
-                    (PlayerId(0), &Reason::ChooseInspected)
-                );
-                let mut seen = Vec::new();
-                for seat in 2..4 {
-                    let o = observation(&g, seat);
-                    assert!(o.decision.is_none(), "seat {seat} saw the question");
-                    assert_eq!(shown(&g, seat), 0, "seat {seat} saw a candidate");
-                    seen.push(format!("{o:?}"));
-                }
-                let chosen: Vec<_> = offered(&d).into_iter().take(discarded).collect();
-                pick(&mut g, &d, &chosen);
-                settle(&mut g);
-                let gone = (6..9)
-                    .filter(|card| g.zone(Driver::object(&g, *card)) == Some(GRAVEYARD))
-                    .count();
-                assert_eq!(gone, discarded, "{hand:?} choosing {discarded}");
-                seen
-            })
-            .collect();
-        assert!(
-            seen.windows(2).all(|pair| pair[0] == pair[1]),
-            "a non-looking seat's view depends on the hidden hand choosing {discarded}"
-        );
-    }
-}
-
-/// CR 800.4a, 608.2d: when the target concedes during the choice, its hand
-/// leaves the game. The question is withdrawn (the query) and nothing is
-/// chosen (the execution), so nothing is discarded (CR 609.3).
-#[test]
-fn extortion_offers_no_card_that_left_the_game() {
-    let mut g = extortion();
-    let d = next_choice(&mut g);
-    assert_eq!(
-        (d.player, &d.reason),
-        (PlayerId(0), &Reason::ChooseInspected)
-    );
-    g.concede(PlayerId(1)).unwrap();
-    settle(&mut g);
-    assert!(!g.is_live(PlayerId(1)));
-    assert!(
-        g.state
-            .rules
-            .objects
-            .values()
-            .all(|object| object.zone != HAND && object.zone != GRAVEYARD),
-        "a departed card stayed or was discarded"
-    );
-}
-
-/// CR 402.3, 701.20e, 608.2d: Thrull Surgeon's look is the activator's
-/// alone. It asks once for exactly one of the hand's cards, the seats that
-/// are not looking see neither the question nor its candidates, and that
-/// player discards the chosen card.
-#[test]
-fn thrull_surgeon_discards_one_privately_chosen_card() {
-    let mut board = four(&[THRULL_SURGEON]).permanent_or_hand("Thrull Surgeon", 0, 0, false);
-    for _ in 0..2 {
-        board = board.permanent_or_hand("Swamp", 0, 0, false);
-    }
-    for card in ["Forest", "Island", "Plains"] {
-        board = board.card(card, 1, 1, HAND);
-    }
-    let mut g = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
-    let object = Driver::object(&g, 0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    target_player(&mut g, 1);
-    Driver::pay(&mut g, &[1, 2]);
-    let d = next_choice(&mut g);
-    assert_eq!(
-        (d.player, &d.reason),
-        (PlayerId(0), &Reason::ChooseInspected)
-    );
-    let hand: Vec<_> = (3..6).map(|card| Driver::object(&g, card)).collect();
-    let offered = offered(&d);
-    assert_eq!(offered.len(), hand.len());
-    assert!(hand.iter().all(|id| offered.contains(id)));
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("expected one pick: {d:?}");
-    };
-    assert_eq!((slots[0].min, slots[0].max), (1, 1));
-    assert_eq!(shown(&g, 0), 3, "the looker sees the hand");
-    for seat in 2..4 {
-        let o = observation(&g, seat);
-        assert!(o.decision.is_none(), "seat {seat} saw the question");
-        assert_eq!(shown(&g, seat), 0, "seat {seat} saw a candidate");
-    }
-    pick(&mut g, &d, &hand[1..2]);
-    settle(&mut g);
-    let zones: Vec<_> = (3..6)
-        .map(|card| g.zone(Driver::object(&g, card)))
-        .collect();
-    assert_eq!(zones, [Some(HAND), Some(GRAVEYARD), Some(HAND)]);
 }

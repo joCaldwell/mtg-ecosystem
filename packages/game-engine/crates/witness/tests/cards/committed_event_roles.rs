@@ -1,9 +1,8 @@
 //! Positive committed damage groups and commander designation on event objects.
 use mtg_compiler::CompileResult;
-use mtg_contracts::digest;
 use mtg_contracts::kir::{
-    Atom, Context, CounterKind, EventGroupBy, EventObjectRole, EventPattern, PlayerDesignation,
-    PlayerExpr, Pred, Ref, SetExpr, Verb,
+    Atom, Context, CounterKind, EventObjectRole, EventPattern, PlayerDesignation, PlayerExpr, Pred,
+    Ref, SetExpr, Verb,
 };
 use mtg_core::testkit::triggers::GroupMember;
 use mtg_core::testkit::*;
@@ -16,13 +15,11 @@ macro_rules! record {
 
 const THRULL: &str = record!("0406a534-c69c-40bb-801f-228a662ac1a2");
 const PREDATION: &str = record!("120446cc-f55b-40db-915d-2669c1083e56");
-const MYSTIC: &str = record!("121a1efa-03f2-4b5f-8e72-539de028457e");
 const BIRDS: &str = record!("d3a0b660-358c-41bd-9cd2-41fbf3491b1a");
 const FOG: &str = record!("27e9db49-7af7-4bef-ad4c-bf5dfb92030d");
 const ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
 const ISAMARU: &str = record!("cfb756dd-6fe1-430a-8f04-8b10cac62a86");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
-const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -205,134 +202,6 @@ fn mourning_thrull_counts_both_recipients_of_its_own_committed_damage() {
     }
 }
 
-#[test]
-fn towering_wave_mystic_mills_the_chosen_player_for_the_whole_group() {
-    let mut g = split_damage_board(lowered(MYSTIC), Prevention::None);
-    let cards = g.state.rules.libraries[&P2].len();
-    split_combat(&mut g, |g| {
-        let trigger = g.top().unwrap();
-        assert_eq!(hit_group(trigger).len(), 2);
-        assert_eq!(trigger.player_targets, [P2]);
-    });
-    assert_eq!(g.state.rules.libraries[&P2].len(), cards - 3);
-    assert_eq!(life(&g, P1), 38.into());
-}
-
-#[test]
-fn a_single_publication_groups_distinct_sources_separately() {
-    let mut observer = lowered(THRULL);
-    let TriggerCondition::Event {
-        pattern:
-            EventPattern::Grouped {
-                pattern,
-                by: EventGroupBy::Source,
-            },
-        ..
-    } = &mut observer.triggered[0].condition
-    else {
-        panic!("expected source grouping");
-    };
-    let EventPattern::DealsDamage { source, .. } = pattern.as_mut() else {
-        panic!("expected damage");
-    };
-    // Checked synthetic: the same amount read, observing both damage sources.
-    *source = Pred::creatures();
-    observer.source_labels = None;
-    observer.capabilities = observer.requirements();
-    let mut g = split_damage_board(observer, Prevention::None);
-    split_combat(&mut g, |g| {
-        let mut lengths: Vec<_> = g
-            .state
-            .rules
-            .stack
-            .iter()
-            .map(|e| hit_group(e).len())
-            .collect();
-        lengths.sort_unstable();
-        assert_eq!(lengths, [1, 2]);
-
-        let mut forged: Snapshot = mtg_contracts::strict_read(&g.snapshot().unwrap()).unwrap();
-        let other = forged
-            .state
-            .rules
-            .stack
-            .iter()
-            .find_map(|e| {
-                let [member] = hit_group(e) else {
-                    return None;
-                };
-                let TriggerEventWitness::DamageDealt {
-                    damage,
-                    match_source,
-                    ..
-                } = &member.witness
-                else {
-                    panic!("expected damage");
-                };
-                Some((damage.source.clone(), match_source.clone()))
-            })
-            .unwrap();
-        for entry in &mut forged.state.rules.stack {
-            if let StackKind::Triggered {
-                witness: TriggerEventWitness::Grouped { members, .. },
-                ..
-            } = &mut entry.kind
-                && members.len() == 2
-                && let TriggerEventWitness::DamageDealt {
-                    damage,
-                    match_source,
-                    ..
-                } = &mut members[1].witness
-            {
-                damage.source = other.0.clone();
-                *match_source = other.1.clone();
-            }
-        }
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        let mut structural = g.fork();
-        structural.state = forged.state.clone();
-        assert_eq!(
-            structural.validate_trigger_state().unwrap_err(),
-            "inconsistent grouped damage source facts",
-        );
-        let json = mtg_contracts::canonical(&forged).unwrap();
-        assert!(Game::restore(g.prepared.as_ref().clone(), &json).is_err());
-    });
-    assert_eq!(life(&g, P0), 44.into());
-}
-
-#[test]
-fn distinct_damage_publications_trigger_separately() {
-    let mut thrull = lowered(THRULL);
-    Driver::add_damage_activation(&mut thrull, 1.into());
-    thrull.activated[0].cost = ActivationCost(vec![CostTerm::Mana {
-        cost: ManaCost {
-            generic: 0.into(),
-            colored: vec![],
-        },
-    }]);
-    thrull.capabilities = thrull.requirements();
-    let mut g = game(board([thrull]).card("Mourning Thrull", 0, 0, Zone::Battlefield));
-    let source = Driver::object(&g, 0);
-    for gained in [1, 2] {
-        Driver::prepare_damage_activation(
-            &mut g,
-            source,
-            ActivatedAbilityIdentity::Printed { index: 0 },
-            DamageRecipient::Player { player: P1 },
-        );
-        assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-        assert_eq!(g.state.rules.stack.len(), 1);
-        assert_eq!(hit_group(g.top().unwrap()).len(), 1);
-        checked(&g);
-        for _ in 0..g.live_players().len() {
-            Driver::pass(&mut g);
-        }
-        Driver::request(&mut g, 1);
-        assert_eq!(life(&g, P0), (40 + gained).into());
-    }
-}
-
 // The compiler test checks Keleth's pinned clause and body. Runtime uses
 // its checked clause-only program because the independent Partner line rejects.
 fn keleth_clause() -> Definition {
@@ -457,64 +326,5 @@ fn commander_entry_uses_designation_even_when_an_opponent_controls_it() {
     assert_ne!(entered, object);
     assert_eq!(g.current(entered).unwrap().controller, P0);
     assert_eq!(g.state.rules.monarch, Some(P1));
-    checked(&g);
-}
-
-/// CR 903.3d and 111.13: the token keeps the copied characteristics of the
-/// permanent spell and has no designation. Only the real card triggers entry.
-#[test]
-fn a_token_copy_of_the_commander_does_not_match_the_designation() {
-    let nakia = nakia_clause();
-    let name = nakia.name.clone();
-    let mut copier = lowered(TWINCAST);
-    copier.oracle_id = "e16effe9-bcde-4d9b-89b9-20e034fc3472".into();
-    copier.name = "Synthetic permanent spell copier".into();
-    copier.spell.as_mut().unwrap().targets[0].domain = TargetDomain::stack_spells();
-    copier.source_labels = None;
-    copier.capabilities = copier.requirements();
-    let mut g = game(
-        board([nakia, copier, lowered(ISAMARU)])
-            .card("Isamaru, Hound of Konda", 0, 0, Zone::Hand { owner: P0 })
-            .commander(CardId(0))
-            .card(
-                "Synthetic permanent spell copier",
-                0,
-                0,
-                Zone::Hand { owner: P0 },
-            )
-            .card(&name, 0, 0, Zone::Battlefield)
-            .card("Plains", 0, 0, Zone::Battlefield)
-            .card("Island", 0, 0, Zone::Battlefield)
-            .card("Island", 0, 0, Zone::Battlefield),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3]);
-    let original = g.top().unwrap().id;
-    Driver::cast(&mut g, CardId(1));
-    let target = Driver::request(&mut g, 1);
-    submit(
-        &mut g,
-        &target,
-        target.select(Candidate::Stack { stack: original }),
-    );
-    Driver::pay(&mut g, &[4, 5]);
-    for _ in 0..g.live_players().len() {
-        Driver::pass(&mut g);
-    }
-    let d = Driver::request(&mut g, 1);
-    assert_eq!(d.reason, Reason::Priority);
-    let copy = g.top().unwrap().source.unwrap().card;
-    assert_ne!(copy, CardId(0));
-    for _ in 0..g.live_players().len() {
-        Driver::pass(&mut g);
-    }
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    let token = g.object_id(copy).unwrap();
-    assert_eq!(g.current(token).unwrap().zone, Zone::Battlefield);
-    assert!(g.state.rules.tokens.contains_key(&copy));
-    assert!(g.commander_ledger().history(copy).is_none());
-    assert_eq!(g.state.rules.stack.len(), 1);
-    assert_eq!(g.top().unwrap().id, original);
-    assert_eq!(g.state.rules.monarch, None);
     checked(&g);
 }

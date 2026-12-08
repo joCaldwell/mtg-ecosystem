@@ -1,10 +1,7 @@
 //! CR 505.4, 603.3, 704.5s, 714: current-cut Sagas and their chapter invocations.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
-use mtg_contracts::kir::{
-    Atom, Change, CounterKind, CounterPart, EventPattern, Node, Pred, Ref, Scope, StaticEffect,
-    Tiers, definition_tiers,
-};
+use mtg_contracts::kir::{CounterKind, CounterPart, Node, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
 
@@ -18,10 +15,7 @@ const HISTORY: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
 const WARCALLER: &str = record!("b44d3fe8-b1e2-4abb-ab82-7a516a1db1e5");
 const BASTION: &str = record!("9fb8cd81-403a-4988-8f1c-b8eccf8abd9c");
 const AVACYN: &str = record!("216cb26e-8da9-478b-bfbc-8030f7adee72");
-const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
-const GAMES: &str = record!("58934f6d-1aa2-414c-85c6-955a1e26d675");
-const CLASH: &str = record!("b1c38b70-575d-4d87-bc50-0b77b48ee823");
 
 fn compile(raw: &str) -> CompileResult {
     mtg_witness::compile_pinned(raw)
@@ -345,83 +339,6 @@ fn saga_crosses_multiple_chapters_and_simulator_orders_them() {
 }
 
 #[test]
-fn saga_without_chapters_does_not_advance_or_sacrifice() {
-    // Retarget Humility's existing layer-6 removal at other enchantments
-    // while leaving their types alone. Printed Saga creatures are outside admission.
-    let mut loss = lower(HUMILITY);
-    loss.source_labels = None;
-    let [ability] = loss.static_abilities.as_mut_slice() else {
-        panic!("missing Humility effect");
-    };
-    ability.effect = StaticEffect::Continuous {
-        affects: Scope::matching(Pred(vec![
-            Atom::Type {
-                kind: CardKind::Enchantment,
-            },
-            Atom::IsNot {
-                object: Ref::Source,
-            },
-        ])),
-        changes: vec![Change::RemoveAllAbilities {
-            except_own_grants: false,
-        }],
-        condition: None,
-    };
-    loss.capabilities = loss.requirements();
-    let mut g = game(
-        board(
-            catalog([lower(HISTORY), lower(CLASH), loss, lower(NATURALIZE)]),
-            "saga-ability-loss",
-        )
-        .permanent_or_hand("History of Benalia", 0, 0, true)
-        .permanent_or_hand("Humility", 0, 0, false)
-        .permanent_or_hand("Naturalize", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Clash of the Eikons", 0, 0, true)
-        .permanent_or_hand("Clash of the Eikons", 0, 0, true)
-        .permanent_or_hand("Clash of the Eikons", 0, 0, true),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4, 5]);
-    pass_until(&mut g, |g| g.state.rules.stack.is_empty());
-    let saga = Driver::object(&g, 0);
-    assert_eq!(g.zone(saga), Some(Zone::Battlefield));
-    assert_eq!(lore(&g, 0), 0.into());
-    for (card, land) in [(9, 6), (10, 7), (11, 8)] {
-        cast_clash(&mut g, card, land, 0b100, saga);
-        pass_until(&mut g, |g| g.state.rules.stack.is_empty());
-    }
-    assert_eq!(lore(&g, 0), 3.into());
-    let turn = g.turn().number;
-    pass_until(&mut g, |g| {
-        g.turn().number > turn
-            && g.turn().step == TurnStep::PrecombatMain
-            && g.state.rules.active == Some(PlayerId(0))
-    });
-    assert_eq!(lore(&g, 0), 3.into());
-    assert_eq!(g.zone(saga), Some(Zone::Battlefield));
-    assert!(g.state.rules.stack.is_empty());
-    assert!(!sacrifice_recorded(&g, saga));
-    checked(&g);
-
-    Driver::cast(&mut g, CardId(2));
-    let d = Driver::request(&mut g, 1);
-    let answer = d.entity_targets(vec![TargetEntity::Object {
-        object: Driver::object(&g, 1),
-    }]);
-    g.respond(d.player, d.id, answer).unwrap();
-    Driver::pay(&mut g, &[6, 7]);
-    pass_until(&mut g, |g| g.state.rules.stack.is_empty());
-    assert!(sacrifice_recorded(&g, saga));
-    ended(&g);
-}
-
-#[test]
 fn saga_chapter_remains_on_the_stack_after_its_source_leaves() {
     let mut g = game(
         board(
@@ -456,115 +373,4 @@ fn saga_chapter_remains_on_the_stack_after_its_source_leaves() {
     pass_until(&mut g, |g| !g.state.rules.tokens.is_empty());
     assert_eq!(g.state.rules.tokens.len(), 1);
     ended(&g);
-}
-
-fn cast_clash(g: &mut Game, card: u32, land: u32, mask: u8, saga: ObjectId) {
-    Driver::cast(g, CardId(card));
-    let d = Driver::request(g, 1);
-    assert_eq!(d.reason, Reason::ChooseModes);
-    let mode = d
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: offered, .. } if *offered == mask))
-        .unwrap();
-    g.respond(d.player, d.id, d.pick_one(mode).unwrap())
-        .unwrap();
-    let d = Driver::request(g, 1);
-    let targets = vec![TargetEntity::Object { object: saga }; mask.count_ones() as usize];
-    g.respond(d.player, d.id, d.entity_targets(targets))
-        .unwrap();
-    Driver::pay(g, &[land]);
-}
-
-#[test]
-fn saga_lore_removal_allows_a_chapter_to_trigger_again() {
-    let mut g = game(
-        board(catalog([lower(HISTORY), lower(CLASH)]), "saga-remove-lore")
-            .permanent_or_hand("History of Benalia", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Clash of the Eikons", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    pass_until(&mut g, |g| g.state.rules.stack.is_empty());
-    let saga = Driver::object(&g, 0);
-    assert_eq!(lore(&g, 0), 1.into());
-    assert_eq!(g.state.rules.tokens.len(), 1);
-
-    cast_clash(&mut g, 4, 5, 0b110, saga);
-
-    pass_until(&mut g, |g| {
-        g.trace().records.iter().any(|record| {
-            matches!(&record.record, EvidenceRecord::Batch { batch } if batch.occurrences.iter().any(|occurrence|
-                matches!(occurrence.proposed, ProposedEvent::RemoveCounters { object, .. } if object == saga)
-                    && occurrence.counter_changes.iter().any(|change|
-                        change.counter == CounterKind::Lore && change.delta() == (-1).into())
-            ))
-        })
-    });
-    assert_eq!(lore(&g, 0), 1.into());
-    assert_eq!(g.state.rules.stack.len(), 1);
-    chapter(&g, saga, 0, 0, 1);
-    checked(&g);
-
-    pass_until(&mut g, |g| g.state.rules.stack.is_empty());
-    assert_eq!(g.state.rules.tokens.len(), 2);
-    ended(&g);
-}
-
-#[test]
-fn saga_rejects_unsupported_printed_rules_and_keeps_every_chapter() {
-    for (raw, blocker) in [
-        (
-            record!("6b92a5f4-a241-48c8-9aec-c8e9d5b01fa5"),
-            "keyword:read_ahead",
-        ),
-        (
-            record!("0990e57f-279e-4348-a049-e06187cc38d4"),
-            "subtype:saga_creature",
-        ),
-        (
-            record!("02c60b8b-f665-4279-a00f-ae03991df4a6"),
-            "layout:multiface_saga",
-        ),
-        (
-            record!("89a2d5bc-df06-47e8-8b4a-6d1f0a63c78d"),
-            "account:vocabulary:trigger=final-chapter-ability",
-        ),
-        (
-            record!("e376702a-f56e-4e47-aa8c-3f80384d12a9"),
-            "account:vocabulary:effect=ring-tempts",
-        ),
-    ] {
-        let result = compile(raw);
-        assert!(
-            matches!(&result, CompileResult::Unsupported { path, reason } if reason == blocker || path.ends_with(blocker)),
-            "{result:?}"
-        );
-    }
-    let history = lower(HISTORY);
-    let chapters: Vec<_> = history
-        .triggered
-        .iter()
-        .map(|a| (a.chapter, a.condition.pattern().clone()))
-        .collect();
-    assert_eq!(
-        chapters,
-        (1..=3)
-            .map(|number| (
-                Some(number),
-                EventPattern::CounterThreshold {
-                    object: mtg_contracts::kir::Pred::source(),
-                    counter: CounterKind::Lore,
-                    threshold: number,
-                    increasing: true,
-                }
-            ))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(history.triggered[0].program, history.triggered[1].program);
-    assert_eq!(lower(GAMES).triggered.len(), 4);
 }

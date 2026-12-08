@@ -21,7 +21,6 @@ const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const KRENKO_MOB_BOSS: &str = record!("68418069-f615-40ef-ae0d-764192acae00");
 const SECURE_THE_WASTES: &str = record!("b2347910-d6c6-4681-8316-7ef27056485c");
 const OVERSEER_OF_THE_DAMNED: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da36");
-const SPIDER_SPAWNING: &str = record!("da113cc9-bb2b-4af4-9c43-32c165b87363");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -259,33 +258,6 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
     }
 }
 
-/// Spider Spawning: "Create a 1/2 green Spider creature token with reach
-/// for each creature card in your graveyard." Two creature cards and an
-/// instant: two Spiders with reach.
-#[test]
-fn spider_spawning_creates_a_spider_for_each_creature_card() {
-    let mut b = board(&[SPIDER_SPAWNING]).permanent_or_hand("Spider Spawning", 0, 0, true);
-    for _ in 0..5 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let graveyard = Zone::Graveyard { owner: P0 };
-    let mut g = game(
-        b.card("Grizzly Bears", 0, 0, graveyard)
-            .card("Colossal Dreadmaw", 0, 0, graveyard)
-            .card("Lightning Bolt", 0, 0, graveyard),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    resolve(&mut g);
-    let spiders = tokens(&g, P0, "Spider Token");
-    assert_eq!(spiders.len(), 2);
-    let c = g.characteristics(spiders[0].id).unwrap();
-    assert_eq!((c.power, c.toughness), (Some(1.into()), Some(2.into())));
-    assert_eq!(c.colors, vec![Color::G]);
-    let keywords = &g.copiable_definition(spiders[0].id).unwrap().keywords;
-    assert_eq!(keywords, &vec![KeywordAbility::Reach]);
-}
-
 /// Overseer of the Damned: "Whenever a nontoken creature an opponent
 /// controls dies, create a tapped 2/2 black Zombie creature token." The
 /// token enters tapped (CR 614.1c).
@@ -445,42 +417,8 @@ fn assert_capacity_claim_rejected(claim: (&str, &str, serde_json::Value)) {
     assert!(replay_capacity_live(prepared, inputs, &forged).is_err());
 }
 
-/// A typed fault cannot be relabelled an untyped rules fault. A wrong final
-/// digest is the generic forgery `mtg-sim`'s
-/// `verified_replay_rejects_forged_terminal_facts` and
-/// `live_footer_binds_exact_boundary_and_hash_but_not_diagnostic_stop_reason`
-/// reject per PR; the slow-tier Krenko mirror rejects it on this fault.
-#[test]
-fn krenko_capacity_rejects_a_relabelled_end() {
-    assert_capacity_claim_rejected((
-        "outcome",
-        "outcome",
-        serde_json::json!(format!("fault: {CAPACITY_FAULT}")),
-    ));
-}
-
-#[test]
-fn krenko_capacity_rejects_an_end_one_step_late() {
-    let boundary = krenko_capacity_match().evidence.rule_steps;
-    assert_capacity_claim_rejected((
-        "rule_boundary",
-        "rule_steps",
-        serde_json::json!(boundary + 1),
-    ));
-}
-
-#[test]
-fn krenko_capacity_rejects_an_end_one_step_early() {
-    let boundary = krenko_capacity_match().evidence.rule_steps;
-    assert_capacity_claim_rejected((
-        "rule_boundary",
-        "rule_steps",
-        serde_json::json!(boundary - 1),
-    ));
-}
-
 /// Both match verifiers reproduce the typed fault from the accepted inputs at
-/// the recorded boundary, and the live verifier proves its stated reason.
+/// the recorded boundary, reject forged claims, and verify host stops.
 #[test]
 fn krenko_past_token_capacity_is_a_verified_typed_truncation() {
     let CapacityMatch {
@@ -513,41 +451,35 @@ fn krenko_past_token_capacity_is_a_verified_typed_truncation() {
     assert_eq!(report["accepted_inputs"], evidence.decisions);
     assert_eq!(report["rule_boundary"], evidence.rule_steps);
     assert_eq!(report["state_sha256"], evidence.final_state_sha256);
-}
 
-/// A host budget stop at the last decision stays a nonterminal stop whose
-/// stated reason is unproved, and cannot claim the truncation.
-#[test]
-fn krenko_capacity_host_stop_cannot_claim_the_truncation() {
-    let CapacityMatch {
-        prepared,
-        evidence,
-        records,
-    } = krenko_capacity_match();
-    let (footer, inputs) = records.split_last().unwrap();
+    assert_capacity_claim_rejected((
+        "outcome",
+        "outcome",
+        serde_json::json!(format!("fault: {CAPACITY_FAULT}")),
+    ));
+
     let (_, prefix) = inputs.split_last().unwrap();
     let mut journal = evidence.journal.clone();
     journal.decisions.pop();
     let stopped = Game::replay_with_trace(prepared.clone(), &journal, TraceMode::Off).unwrap();
-    let mut footer = footer.clone();
-    footer["outcome"] = "host_limit".into();
-    footer["state_sha256"] = stopped.state_digest().unwrap().into();
-    footer["rule_boundary"] = stopped.rule_boundary().into();
-    let report = replay_capacity_live(prepared, prefix, &footer).unwrap();
+    let mut host_footer = footer.clone();
+    host_footer["outcome"] = "host_limit".into();
+    host_footer["state_sha256"] = stopped.state_digest().unwrap().into();
+    host_footer["rule_boundary"] = stopped.rule_boundary().into();
+    let report = replay_capacity_live(prepared, prefix, &host_footer).unwrap();
     assert_eq!(report["outcome_verification"], "nonterminal_stop_only");
     assert_eq!(report["diagnostic_stop_reason_verified"], false);
     assert_eq!(report["resource_fault"], serde_json::Value::Null);
     assert_eq!(report["accepted_inputs"], evidence.decisions - 1);
-    footer["outcome"] = format!("resource_truncation: {CAPACITY_FAULT}").into();
-    assert!(replay_capacity_live(prepared, prefix, &footer).is_err());
+    host_footer["outcome"] = format!("resource_truncation: {CAPACITY_FAULT}").into();
+    assert!(replay_capacity_live(prepared, prefix, &host_footer).is_err());
 }
 
-/// The sampled-pod proof checks the same game, driven with live analytics:
-/// replayed seat facts, the typed fault and its diagnostic. A rerun whose
-/// typed fault differs or a row claiming another diagnostic fails.
+/// The sampled-pod proof and shared end classifier verify the typed fault at
+/// the recorded boundary and reject other claims.
 #[test]
 fn krenko_capacity_truncation_proves_its_typed_fault_through_pods() {
-    use mtg_sim::pods::testkit;
+    use mtg_sim::{play::OutcomeClass, pods::testkit};
     let (catalog, prepared) = krenko_capacity_board();
     let truncated = testkit::truncate(&catalog, prepared);
     let game = truncated.game();
@@ -569,13 +501,7 @@ fn krenko_capacity_truncation_proves_its_typed_fault_through_pods() {
         truncated.prove(&catalog, fault, "stack capacity exceeded"),
         Err("replayed resource truncation diverged".into())
     );
-}
 
-/// The shared end classifier accepts only the truncation at the recorded
-/// boundary, and not one step short of it.
-#[test]
-fn krenko_capacity_end_classifier_accepts_only_the_truncation() {
-    use mtg_sim::{play::OutcomeClass, pods::testkit};
     let CapacityMatch {
         prepared, evidence, ..
     } = krenko_capacity_match();

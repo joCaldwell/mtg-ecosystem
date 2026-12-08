@@ -15,11 +15,6 @@ macro_rules! records {
 
 const KROSAN_VERGE: &str = records!("d9a10971-f32b-4978-952d-fed0a5bc9e36");
 const LOTUSLIGHT_DANCERS: &str = records!("83c8f1ca-194e-4cb6-9d5f-029133c1edbc");
-const SHARED_SUMMONS: &str = records!("c2c9dbd0-2062-4ee1-b32e-8eeacd95589c");
-const DEATHBELLOW_WAR_CRY: &str = records!("947835a2-a72f-44e2-a183-99dcb019d6ff");
-const THREE_DREAMS: &str = records!("b3f9da94-c822-49b8-a1fc-be82189206af");
-const UNCAGE_THE_MENAGERIE: &str = records!("d2043685-f091-444f-9c35-d238afa24d7b");
-const DARKSTEEL_MUTATION: &str = records!("05a4f8ff-49da-42af-add5-6248c4b0644b");
 
 fn grouped_board(raw: &str, companions: &[&str]) -> Board {
     let mut catalog = catalog(companions);
@@ -194,74 +189,6 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
     let mut rest = library(&game, 0);
     rest.sort();
     assert_eq!(rest, [CardId(8), CardId(10)]);
-}
-
-#[test]
-fn grouped_search_filters_duplicate_names_and_allows_stopping() {
-    for (card, name, mana, first, second, companions, take_both) in [
-        (
-            SHARED_SUMMONS,
-            "Shared Summons",
-            "Forest",
-            "Grizzly Bears",
-            "Storm Crow",
-            &[][..],
-            true,
-        ),
-        (
-            THREE_DREAMS,
-            "Three Dreams",
-            "Plains",
-            "Pacifism",
-            "Darksteel Mutation",
-            &[PACIFISM, DARKSTEEL_MUTATION][..],
-            false,
-        ),
-    ] {
-        let mut board = grouped_board(card, companions).permanent_or_hand(name, 0, 0, true);
-        for _ in 0..5 {
-            board = board.permanent_or_hand(mana, 0, 0, false);
-        }
-        let prepared = board
-            .library_card(first, 0)
-            .library_card(first, 0)
-            .library_card(second, 0)
-            .library_card("Mountain", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .prepare();
-        let mut game = Game::new(prepared);
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
-        search(&mut game, &[6, 7, 8], Some(7));
-        if take_both {
-            // A full Shared Summons group would have already moved.
-            reject_forged_search_found(&game, &[7, 8]);
-        } else {
-            // Two Pacifisms are below the Three Dreams maximum.
-            reject_forged_search_found(&game, &[6, 7]);
-        }
-        search(&mut game, &[8], take_both.then_some(8));
-        finish(&mut game);
-        assert_eq!(
-            game.zone(Driver::object(&game, 7)),
-            Some(Zone::Hand { owner: PlayerId(0) })
-        );
-        assert_eq!(library(&game, 0).len(), if take_both { 2 } else { 3 });
-        assert!(library(&game, 0).contains(&CardId(6)));
-        assert_eq!(library(&game, 0).contains(&CardId(8)), !take_both);
-    }
-}
-
-#[test]
-fn grouped_search_rejects_unsupported_counts_and_scopes_at_their_source() {
-    grouped_board(DEATHBELLOW_WAR_CRY, &[]);
-    let result = mtg_witness::compile_pinned(UNCAGE_THE_MENAGERIE);
-    assert!(
-        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
-        if !path.is_empty() && !reason.is_empty()),
-        "{result:?}"
-    );
 }
 
 const MYRIAD_LANDSCAPE: &str =

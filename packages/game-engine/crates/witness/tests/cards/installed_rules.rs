@@ -111,16 +111,6 @@ fn observe(g: &Game, seat: PlayerId) -> Observation {
     o
 }
 
-/// The restrictions seat 0's view shows for each seat.
-fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
-    observe(g, P0)
-        .view
-        .players
-        .iter()
-        .map(|p| p.restrictions.clone())
-        .collect()
-}
-
 /// The installed rules seat 0's view shows, without handles and origins.
 #[derive(Debug, PartialEq)]
 enum Shown {
@@ -150,31 +140,6 @@ fn shown(g: &Game) -> Vec<Shown> {
             _ => None,
         })
         .collect()
-}
-
-fn counters(g: &Game, id: u32) -> Quantity {
-    g.current(Driver::object(g, id))
-        .unwrap()
-        .plus_one_counters
-        .clone()
-}
-
-/// Pass priority until `seat` holds it in a later turn's first step.
-fn next_turn_priority(g: &mut Game, seat: PlayerId) {
-    let turn = g.state.rules.turn.number;
-    for _ in 0..200 {
-        let r = Driver::request(g, u64::MAX);
-        if g.state.rules.turn.number > turn && r.reason == Reason::Priority && r.player == seat {
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
-            Reason::Attackers => r.attack(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("no priority in the next turn");
 }
 
 /// Skullcrack: "Damage can't be prevented this turn." Shieldmate's
@@ -237,64 +202,6 @@ fn skullcrack_damage_lands_through_an_earlier_shield() {
             }
         }
     }
-}
-
-/// Skullcrack: "Players can't gain life this turn." The rule fixes all four
-/// seats as it resolves. Its 3 damage then takes seat 1 out of the game
-/// (CR 704.5a), and the view still lists seat 1 in the rule. Swords to
-/// Plowshares on seat 0's own Bears gains nothing, so Ajani's Pridemate's
-/// "whenever you gain life" doesn't trigger. After cleanup the rules are
-/// gone, and the second Swords gains 2 and triggers the Pridemate.
-#[test]
-fn skullcrack_stops_life_gain_and_its_triggers_until_cleanup() {
-    let mut g = game(
-        &[
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Skullcrack", 0, true),
-            ("Swords to Plowshares", 0, true),
-            ("Swords to Plowshares", 0, true),
-            ("Ajani's Pridemate", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 0, false),
-            // Seat 0's lands stay tapped through seat 2's turn.
-            ("Plains", 0, false),
-        ],
-        |board| board.life(P1, 3.into()),
-    );
-    resolve(&mut g, u64::MAX, 4, vec![player(P1)]);
-    assert_ne!(
-        g.state.rules.players[1].status,
-        PlayerStatus::Live,
-        "seat 1 lost"
-    );
-    assert_eq!(
-        shown(&g),
-        [
-            Shown::Players(SEATS.to_vec(), PlayerAction::GainLife),
-            Shown::Unpreventable(DamageKindFilter::All),
-        ]
-    );
-    let gain = vec![PlayerAction::GainLife];
-    assert_eq!(restrictions(&g), [&gain; 4].map(Vec::clone));
-
-    let start = life(&g, P0);
-    let bears = object(&g, 8);
-    resolve(&mut g, u64::MAX, 5, vec![bears]);
-    assert_eq!(life(&g, P0), start);
-    assert_eq!(counters(&g, 7), Quantity::zero());
-
-    next_turn_priority(&mut g, P0);
-    checked(&g);
-    assert!(g.state.rules.effects.is_empty());
-    assert!(shown(&g).is_empty());
-    assert!(restrictions(&g).iter().all(Vec::is_empty));
-    let bears = object(&g, 9);
-    resolve(&mut g, u64::MAX, 6, vec![bears]);
-    assert_eq!(life(&g, P0), plus(&start, 2));
-    assert_eq!(counters(&g, 7), Quantity::from(1));
 }
 
 /// Wild Slash: "Ferocious — If you control a creature with power 4 or

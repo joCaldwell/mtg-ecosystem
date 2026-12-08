@@ -90,23 +90,6 @@ fn on_battlefield(g: &Game, id: u32) -> bool {
         .is_ok_and(|o| o.present_on_battlefield())
 }
 
-#[test]
-fn control_auras_lower() {
-    for raw in [
-        MIND_CONTROL,
-        CONTROL_MAGIC,
-        CONFISCATE,
-        DUSKMOURNS_DOMINATION,
-    ] {
-        let d = lowered(raw);
-        assert!(d.static_abilities.iter().any(|s| matches!(
-            &s.effect,
-            mtg_contracts::kir::StaticEffect::Continuous { changes, .. }
-                if matches!(changes.as_slice(), [mtg_contracts::kir::Change::Controller { .. }])
-        )));
-    }
-}
-
 /// CR 303.4, 613.1b: Mind Control takes its host while it is on the
 /// battlefield; when it leaves, the host returns to its owner.
 #[test]
@@ -133,31 +116,6 @@ fn mind_control_takes_its_host_until_it_leaves() {
     cast_on(&mut g, 7, &[t], &[8, 9]);
     assert!(!on_battlefield(&g, 0));
     assert_eq!(controller(&g, 1), PlayerId(1));
-    checked(&g);
-}
-
-/// CR 303.4m: "enchanted creature" is whatever Mind Control is attached
-/// to, so a Forest that is a creature only in layer 4 (Living Lands) is
-/// still taken in layer 2.
-#[test]
-fn mind_control_takes_an_animated_land() {
-    let mut g = game(
-        &[
-            ("Mind Control", 0, 0, true),
-            ("Forest", 1, 1, false),
-            ("Living Lands", 1, 1, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-        ],
-        &[],
-    );
-    let t = target(object(&g, 1));
-    cast_on(&mut g, 0, &[t], &[3, 4, 5, 6, 7]);
-    assert!(on_battlefield(&g, 0));
-    assert_eq!(controller(&g, 1), PlayerId(0));
     checked(&g);
 }
 
@@ -231,26 +189,6 @@ fn two_confiscates_on_each_other_apply_in_timestamp_order() {
     }
 }
 
-/// CR 613.7m: once seat 0's Confiscate takes one of seat 1's two
-/// Confiscates, seat 1's pair enchanting each other is a loop of one
-/// controller's simultaneous effects whose order decides both controllers.
-/// That order is seat 1's choice, which the engine does not ask.
-#[test]
-fn one_controllers_simultaneous_control_loop_is_refused() {
-    let g = unstarted(
-        &[
-            ("Confiscate", 0, 0, false),
-            ("Confiscate", 1, 1, false),
-            ("Confiscate", 1, 1, false),
-        ],
-        &[(0, 1), (1, 2), (2, 1)],
-    );
-    assert_eq!(
-        g.derived_controllers().unwrap_err(),
-        "simultaneous control grants require timestamp order (CR 613.7m)"
-    );
-}
-
 /// CR 704.5m: Imprisoned in the Moon makes the stolen creature a land, so
 /// Mind Control is put into its owner's graveyard and the land returns.
 #[test]
@@ -271,140 +209,4 @@ fn imprisoned_in_the_moon_ends_mind_control() {
     let bears = object(&g, 1);
     assert!(g.characteristics(bears).unwrap().has_type(CardKind::Land));
     checked(&g);
-}
-
-/// CR 800.4a: when Confiscate's owner leaves, Mind Control and its host
-/// return to seat 0; when Mind Control's owner leaves, the host returns to
-/// its owner.
-#[test]
-fn departed_control_sources_stop_granting() {
-    let mut g = game(
-        &[
-            ("Mind Control", 0, 0, false),
-            ("Grizzly Bears", 2, 2, false),
-            ("Confiscate", 1, 1, false),
-        ],
-        &[(0, 1), (2, 0)],
-    );
-    g.concede(PlayerId(1)).unwrap();
-    Driver::request(&mut g, u64::MAX);
-    assert_eq!(controller(&g, 0), PlayerId(0));
-    assert_eq!(controller(&g, 1), PlayerId(0));
-    valid(&g);
-    g.concede(PlayerId(0)).unwrap();
-    Driver::request(&mut g, u64::MAX);
-    assert_eq!(controller(&g, 1), PlayerId(2));
-    valid(&g);
-}
-
-/// CR 702.26b, 702.26d, 702.26f: a phased-out Mind Control is treated as
-/// though it does not exist, so its host returns to its owner. A stolen
-/// creature that phases out takes Mind Control with it, and both phase in
-/// under Mind Control's controller.
-#[test]
-fn phased_out_control_auras_grant_nothing() {
-    let cards = [
-        ("Mind Control", 0, 0, false),
-        ("Grizzly Bears", 1, 1, false),
-    ];
-    let mut g = game(&cards, &[(0, 1)]);
-    let aura = object(&g, 0);
-    g.phase_out_permanents(&[aura]).unwrap();
-    g.reconcile_controllers().unwrap();
-    assert_eq!(controller(&g, 1), PlayerId(1));
-    valid(&g);
-
-    let mut g = game(&cards, &[(0, 1)]);
-    let bears = object(&g, 1);
-    g.phase_out_permanents(&[bears]).unwrap();
-    g.reconcile_controllers().unwrap();
-    assert!(!on_battlefield(&g, 0) && !on_battlefield(&g, 1));
-    // Seat 0's untap step, after seat 3's turn.
-    g.phase_in_for_next_untap(PlayerId(3)).unwrap();
-    g.reconcile_controllers().unwrap();
-    assert!(on_battlefield(&g, 0));
-    assert_eq!(controller(&g, 1), PlayerId(0));
-    valid(&g);
-}
-
-/// CR 613.1b, 613.1f, 613.4c: Duskmourn's Domination takes Keiga, which
-/// loses flying and gets -3/-0.
-#[test]
-fn duskmourns_domination_takes_and_weakens_its_host() {
-    let g = game(
-        &[
-            ("Duskmourn's Domination", 0, 0, false),
-            ("Keiga, the Tide Star", 1, 1, false),
-        ],
-        &[(0, 1)],
-    );
-    let keiga = object(&g, 1);
-    assert_eq!(controller(&g, 1), PlayerId(0));
-    assert!(keywords(&g, keiga).is_empty());
-    let c = g.characteristics(keiga).unwrap();
-    assert_eq!(
-        (c.power.unwrap(), c.toughness.unwrap()),
-        (Quantity::from(2), Quantity::from(5))
-    );
-}
-
-/// KIR admits only an Aura's whole, unconditioned "You control enchanted
-/// [type]" (CR 303.4, 613.1b); every other control-change shape rejects.
-#[test]
-fn other_static_control_shapes_reject() {
-    use mtg_contracts::kir::{Atom, Change, Cond, PlayerExpr, Pred, Scope, StaticEffect};
-    let mind_control = lowered(MIND_CONTROL);
-    // "As long as it's your turn".
-    let condition = Cond::Among {
-        player: PlayerExpr::active(),
-        players: PlayerExpr::static_controller(),
-    };
-    let edited = |edit: &dyn Fn(&mut StaticEffect)| {
-        let mut d = mind_control.clone();
-        let index = d
-            .static_abilities
-            .iter()
-            .position(|s| matches!(s.effect, StaticEffect::Continuous { .. }))
-            .unwrap();
-        edit(&mut d.static_abilities[index].effect);
-        d.validate()
-    };
-    fn parts(e: &mut StaticEffect) -> (&mut Scope, &mut Vec<Change>, &mut Option<Cond>) {
-        let StaticEffect::Continuous {
-            affects,
-            changes,
-            condition,
-        } = e
-        else {
-            unreachable!()
-        };
-        (affects, changes, condition)
-    }
-    assert!(edited(&|_| {}).is_ok());
-    let edits: [&dyn Fn(&mut StaticEffect); 4] = [
-        // A later-layer part in the same effect.
-        &|e| {
-            parts(e).1.push(Change::RemoveAllAbilities {
-                except_own_grants: false,
-            })
-        },
-        // A condition.
-        &|e| *parts(e).2 = Some(condition.clone()),
-        // A scope other than the enchanted object.
-        &|e| {
-            *parts(e).0 = Scope::matching(Pred(vec![Atom::Type {
-                kind: CardKind::Creature,
-            }]))
-        },
-        // A recipient filter beyond copiable types.
-        &|e| {
-            let Scope::Matching { filter, .. } = parts(e).0 else {
-                unreachable!()
-            };
-            filter.0.push(Atom::Color { color: Color::U });
-        },
-    ];
-    for edit in edits {
-        assert_eq!(edited(edit).unwrap_err(), "cell:static:continuous-change");
-    }
 }

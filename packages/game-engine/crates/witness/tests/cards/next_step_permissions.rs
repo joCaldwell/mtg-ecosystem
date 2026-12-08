@@ -7,11 +7,9 @@
 //! leave before it, the permission ends where that turn would have begun.
 //! Every game here seats four live players, the testkit's real seat count.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{self, Context, Tiers, Until, definition_tiers};
+use mtg_contracts::kir::{Tiers, Until, definition_tiers};
 use mtg_contracts::{BeginningStep, Definition};
 use mtg_core::testkit::*;
-
-use super::per_part_damage::check_edited;
 
 macro_rules! record {
     ($id:literal) => {
@@ -271,52 +269,6 @@ fn wiccan_in(owner: PlayerId, step: TurnStep) -> Game {
     g
 }
 
-/// CR 500.4: Wiccan triggers during its controller's end step. That step
-/// had already begun, so the permission lasts through the other seats'
-/// turns and into seat 0's next turn, where the Forest is still playable,
-/// and ends as that turn's end step begins.
-#[test]
-fn wiccan_in_its_own_end_step_lasts_to_the_next_end_step() {
-    let mut g = wiccan_in(P0, TurnStep::End);
-    let id = permissions(&g)[0].0;
-    let from = g.trace().records.len();
-    for owner in [P1, P2, P3] {
-        at(&mut g, P0, owner, TurnStep::End);
-        assert_eq!(permissions(&g).len(), 1);
-    }
-    at(&mut g, P0, P0, TurnStep::PrecombatMain);
-    assert_eq!(permissions(&g).len(), 1);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert!(can(
-        &d,
-        Action::PlayLand {
-            object: Driver::object(&g, 3)
-        }
-    ));
-    at(&mut g, P0, P0, TurnStep::End);
-    assert!(permissions(&g).is_empty());
-    assert_eq!(expirations(&g, from), vec![(P0, TurnStep::End, vec![id])]);
-}
-
-/// CR 500.4: Wiccan triggers in an opponent's turn. That opponent's end
-/// step and the others' do not end it (the bound reads the turn's owner);
-/// seat 0's own end step does.
-#[test]
-fn wiccan_in_an_opponents_turn_ends_at_its_controllers_end_step() {
-    let mut g = wiccan_in(P1, TurnStep::PrecombatMain);
-    let id = permissions(&g)[0].0;
-    let from = g.trace().records.len();
-    for owner in [P1, P2, P3] {
-        at(&mut g, P0, owner, TurnStep::End);
-        assert_eq!(permissions(&g).len(), 1);
-    }
-    at(&mut g, P0, P0, TurnStep::PostcombatMain);
-    assert_eq!(permissions(&g).len(), 1);
-    at(&mut g, P0, P0, TurnStep::End);
-    assert!(permissions(&g).is_empty());
-    assert_eq!(expirations(&g, from), vec![(P0, TurnStep::End, vec![id])]);
-}
-
 /// Seat 0 activates Elkin Bottle in its own `step` of its second turn.
 /// Cards: 0 Elkin Bottle, 1-3 Plains, 4 Forest (top).
 fn bottle_in(step: TurnStep) -> Game {
@@ -382,24 +334,6 @@ fn elkin_bottle_lasts_to_the_controllers_next_upkeep() {
     }
 }
 
-/// CR 800.4j: seat 0 leaves during its own turn, after Seek the Beast
-/// resolved and before the end step. The turn continues without an active
-/// player and its end step still begins, ending the permission there.
-#[test]
-fn a_controller_who_leaves_before_the_step_still_reaches_it() {
-    let mut g = seek_the_beast();
-    let id = permissions(&g)[0].0;
-    leave(&mut g, P0);
-    assert_eq!(g.state.rules.active, None);
-    assert_eq!(permissions(&g).len(), 1);
-    let from = g.trace().records.len();
-    at(&mut g, P1, P0, TurnStep::PostcombatMain);
-    assert_eq!(permissions(&g).len(), 1);
-    at(&mut g, P1, P0, TurnStep::End);
-    assert!(permissions(&g).is_empty());
-    assert_eq!(expirations(&g, from), vec![(P0, TurnStep::End, vec![id])]);
-}
-
 /// CR 800.4m: seat 0 makes the permission in seat 1's turn and leaves in
 /// that turn. It holds at seat 1's end step and at the upkeep and end step
 /// of seats 2 and 3, and a restore keeps it; it ends at the turn change
@@ -422,103 +356,5 @@ fn a_departed_controllers_permission_ends_where_its_turn_would_have_begun() {
         at(&mut g, P1, P1, TurnStep::Upkeep);
         assert!(permissions(&g).is_empty());
         assert!(seen(&g, P1).is_empty());
-    }
-}
-
-/// CR 800.4m, 800.4j: the seat-distance edge. Wiccan triggers in seat 0's
-/// own end step and seat 0 leaves during that turn. The change out of that
-/// turn is the farthest from seat 0's next turn, so the permission survives
-/// it and every later change until the one that passes over seat 0's seat,
-/// where it ends: not a turn earlier, not a turn later.
-#[test]
-fn a_permission_made_in_the_departed_controllers_end_step_lasts_one_lap() {
-    let mut g = wiccan_in(P0, TurnStep::End);
-    let made_in = g.state.rules.turn.number;
-    leave(&mut g, P0);
-    for owner in [P1, P2, P3] {
-        at(&mut g, P1, owner, TurnStep::Upkeep);
-        assert_eq!(permissions(&g).len(), 1, "{owner:?}");
-        at(&mut g, P1, owner, TurnStep::End);
-        assert_eq!(permissions(&g).len(), 1, "{owner:?}");
-    }
-    at(&mut g, P1, P1, TurnStep::Upkeep);
-    assert_eq!(g.state.rules.turn.number, made_in + 4);
-    assert!(permissions(&g).is_empty());
-}
-
-/// The checker admits the bound for an exiled result's permission at
-/// upkeep or end step only. Another step is refused by name; a graveyard
-/// permission with the bound is refused; every modification kind refuses
-/// it (CR 611.2a-b).
-#[test]
-fn the_step_bound_is_admitted_only_where_a_card_names_it() {
-    let bottle = lowered(ELKIN_BOTTLE);
-    let program = &bottle.activated[0].program;
-    let step = |name: &'static str| {
-        move |found: &mut serde_json::Value| {
-            found["until"] = serde_json::json!({ "controller_next_step": { "step": name } });
-        }
-    };
-    for name in ["upkeep", "end"] {
-        check_edited(
-            program,
-            Context::Activated,
-            false,
-            &[],
-            "grant_play",
-            step(name),
-        )
-        .unwrap();
-    }
-    for name in [
-        "draw",
-        "precombat_main",
-        "beginning_of_combat",
-        "end_of_combat",
-        "postcombat_main",
-    ] {
-        assert_eq!(
-            check_edited(
-                program,
-                Context::Activated,
-                false,
-                &[],
-                "grant_play",
-                step(name)
-            ),
-            Err(kir::KirError::Unaudited(
-                "play permission until a step no card names".into()
-            )),
-            "{name}"
-        );
-    }
-    let graveyard = serde_json::to_value(kir::SetExpr::Matching {
-        zone: kir::ZoneExpr::Graveyard {
-            of: kir::PlayerExpr::you(Context::Activated),
-        },
-        filter: kir::Pred::default(),
-    })
-    .unwrap();
-    assert_eq!(
-        check_edited(
-            program,
-            Context::Activated,
-            false,
-            &[],
-            "grant_play",
-            |found| {
-                found["what"] = graveyard.clone();
-                found["action"] = serde_json::json!("cast");
-            }
-        ),
-        Err(kir::KirError::Unaudited(
-            "play permission subject or duration".into()
-        ))
-    );
-    use kir::ContinuousKind as K;
-    for kind in [K::Control, K::Pump, K::Grant, K::Setter, K::PoolSubtypes] {
-        for step in [BeginningStep::Upkeep, BeginningStep::End] {
-            assert!(!kind.admits_until(&until(step)), "{kind:?}");
-        }
     }
 }

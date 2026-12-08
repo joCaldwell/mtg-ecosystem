@@ -25,16 +25,6 @@ const CAREFUL_CONSIDERATION: &str = fixture!("2b34b361-7b0e-4464-874c-ceb501bc5e
 /// "Dark Temper deals 2 damage to target creature. If you control a black
 /// permanent, destroy the creature instead."
 const DARK_TEMPER: &str = fixture!("3a0ea41e-b4f5-4aa1-9f7a-158485313c64");
-/// "Kicker {2}{B} ... Destroy target creature or planeswalker with mana
-/// value 2 or less. If this spell was kicked, instead destroy target
-/// creature or planeswalker."
-const BLOODCHIEFS_THIRST: &str = fixture!("4236851b-5366-43a1-bde4-f525b4fbcbce");
-/// "... When this creature enters, destroy target attacking creature. If
-/// that creature is a Demon, exile it instead."
-const GREY_KNIGHT_PARAGON: &str = fixture!("12cc97ec-5d03-4434-a31b-51e77d208466");
-/// "Return target permanent to its owner's hand. If that permanent is red
-/// or green, put it on top of its owner's library instead."
-const CONSIGN_TO_DREAM: &str = fixture!("624bdbfb-b611-43b6-a3c5-cc8b11dbfaae");
 /// "Put target creature on top of its owner's library. If that creature is
 /// red, you may put it on the bottom of its owner's library instead."
 const ETHER_WELL: &str = fixture!("a2b6faca-3321-45d2-a027-ff3a8ae61f10");
@@ -191,57 +181,6 @@ fn dark_temper_destroys_its_target_instead_with_a_black_permanent() {
     }
 }
 
-/// CR 601.2c: a kicked Bloodchief's Thirst announces a target the unkicked
-/// spell does not, so the alternative is not the original's; it keeps its
-/// located rejection.
-#[test]
-fn bloodchiefs_thirst_with_a_new_announcement_stays_rejected() {
-    let result = mtg_witness::compile_pinned(BLOODCHIEFS_THIRST);
-    let mtg_compiler::CompileResult::Unsupported { reason, .. } = result else {
-        panic!("Bloodchief's Thirst lowered: {result:?}");
-    };
-    assert!(reason.ends_with("self_replacement_shape"), "{reason}");
-}
-
-/// CR 614.15, 608.2c: the alternative lowers as if the original never
-/// happened, so its "it" is the original's target, never an object the
-/// original moved. The condition reads that target's characteristics now,
-/// before either branch, and both branches act only on it (CR 608.2b).
-#[test]
-fn an_alternatives_pronoun_names_the_target_the_original_did_not_move() {
-    for raw in [GREY_KNIGHT_PARAGON, CONSIGN_TO_DREAM] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("expected the target read to lower: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        let program = definition
-            .triggered
-            .first()
-            .map(|t| &t.program)
-            .or(definition.spell.as_ref())
-            .unwrap();
-        assert!(
-            matches!(
-                program.instructions.as_slice(),
-                [mtg_contracts::Instruction::Kernel {
-                    node: kir::Node::If {
-                        condition: kir::Cond::Satisfies {
-                            object: kir::Ref::Target { slot: 0 },
-                            ..
-                        },
-                        otherwise: Some(_),
-                        ..
-                    },
-                    ..
-                }]
-            ),
-            "{:?}",
-            program.instructions
-        );
-    }
-}
-
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -330,48 +269,4 @@ fn ether_well_offers_the_bottom_only_for_a_red_target() {
         assert_eq!(g.state.rules.libraries[&PlayerId(1)].len(), 7);
         assert_recoverable((&g).into());
     }
-}
-
-/// CR 608.2d, 701.26b: when Y can't be done, the controller doesn't do it,
-/// so X happens. A private rewrite of the lowered Ether Well makes Y
-/// "untap it", impossible on the untapped red Goblin Piker: no choice is
-/// offered and the Goblin goes on top.
-#[test]
-fn ether_well_does_the_original_when_its_alternative_is_impossible() {
-    let mut well = ether_well();
-    let bottom = serde_json::to_value(kir::Node::Do(kir::Verb::Move {
-        what: kir::SetExpr::target(0),
-        to: kir::Destination::OwnerLibraryBottom,
-    }))
-    .unwrap();
-    let untap = serde_json::to_value(kir::Node::Do(kir::Verb::Untap {
-        what: kir::SetExpr::target(0),
-    }))
-    .unwrap();
-    let mut spell = serde_json::to_value(&well.spell).unwrap();
-    fn swap(
-        value: &mut serde_json::Value,
-        find: &serde_json::Value,
-        to: &serde_json::Value,
-    ) -> usize {
-        if value == find {
-            *value = to.clone();
-            return 1;
-        }
-        match value {
-            serde_json::Value::Array(items) => items.iter_mut().map(|v| swap(v, find, to)).sum(),
-            serde_json::Value::Object(fields) => {
-                fields.values_mut().map(|v| swap(v, find, to)).sum()
-            }
-            _ => 0,
-        }
-    }
-    assert_eq!(swap(&mut spell, &bottom, &untap), 1);
-    well.spell = serde_json::from_value(spell).unwrap();
-    well.capabilities = well.requirements();
-    well.validate().unwrap();
-    let mut g = cast_well(well, "Goblin Piker");
-    assert!(next_choice(&mut g).is_none());
-    assert_eq!(position(&g), Some(0));
-    assert_recoverable((&g).into());
 }

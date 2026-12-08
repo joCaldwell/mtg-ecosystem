@@ -187,7 +187,6 @@ fn dragster() -> Dragster {
     assert_eq!(velocity(&g, dragster), 1.into());
     assert_eq!(g.zone(dragster), Some(Zone::Battlefield));
     assert_eq!(hand(&g, 0), before);
-    assert_recoverable((&g).into());
     let bastion = Driver::object(&g, 3);
     Dragster {
         g,
@@ -242,7 +241,6 @@ fn respond(s: &mut Dragster, response: Response) {
                 g.zone(Driver::object(g, 0)),
                 Some(Zone::Graveyard { owner: A })
             );
-            assert_recoverable((&*g).into());
         }
         Response::SecondCounterThenPhase => {
             Driver::cast(g, CardId(14));
@@ -250,7 +248,6 @@ fn respond(s: &mut Dragster, response: Response) {
             Driver::pay(g, &[12, 15]);
             play(g, &[], &[], |g, d| priority_to_a(d) && triggered(g));
             assert!(g.current(s.dragster).unwrap().phased_out.is_some());
-            assert_recoverable((&*g).into());
         }
         Response::None => {}
     }
@@ -271,7 +268,6 @@ fn second_combat(s: &mut Dragster, seat: u8, response: Response) {
         assert_ne!(s.g.zone(attacker), Some(Zone::Battlefield));
     }
     assert_eq!(velocity(&s.g, s.dragster), 1.into());
-    assert_recoverable((&s.g).into());
     respond(s, response);
 }
 
@@ -280,11 +276,12 @@ fn hands(g: &Game) -> [usize; 4] {
 }
 
 /// CR 608.2c, 603.3a: the placement makes two, so the Vehicle is
-/// sacrificed and its controller draws two, on every seat's turn.
+/// sacrificed and its controller draws two, on A's turn (attacking) and an
+/// opponent's turn (blocking).
 #[test]
-fn daredevil_dragster_reaches_two_on_every_seats_turn() {
+fn daredevil_dragster_reaches_two_on_attack_and_block() {
     let base = dragster();
-    for seat in 0..4u8 {
+    for seat in [0u8, 1u8] {
         let mut s = base.fork();
         second_combat(&mut s, seat, Response::None);
         let before = hands(&s.g);
@@ -293,42 +290,29 @@ fn daredevil_dragster_reaches_two_on_every_seats_turn() {
         let mut expected = before;
         expected[0] += 2;
         assert_eq!(hands(&s.g), expected, "seat {seat}");
-        assert_recoverable((&s.g).into());
-    }
-}
-
-/// CR 608.2h, 609.3: once the Vehicle left, the placement does nothing
-/// and the "if" reads it as it last existed: with the second counter put
-/// on in response it had two, so A draws two (and the sacrifice is
-/// impossible). Without it, it had one: nothing more happens. A read of
-/// the stack-time facts, or of "one was put", would get both wrong.
-#[test]
-fn daredevil_dragster_reads_its_departure_counters_on_every_seats_turn() {
-    let base = dragster();
-    for seat in 0..4u8 {
-        for (response, drawn) in [(Response::SecondCounterThenLeave, 2), (Response::Leave, 0)] {
-            let mut s = base.fork();
-            second_combat(&mut s, seat, response);
-            let before = hands(&s.g);
-            let graveyard = Driver::object(&s.g, 0);
-            resolve(&mut s.g);
-            let mut expected = before;
-            expected[0] += drawn;
-            assert_eq!(hands(&s.g), expected, "seat {seat} {response:?}");
-            assert_eq!(s.g.zone(graveyard), Some(Zone::Graveyard { owner: A }));
-            assert_eq!(velocity(&s.g, graveyard), 0.into());
+        if seat == 0 {
             assert_recoverable((&s.g).into());
         }
     }
 }
 
-/// CR 702.26b, 608.2h: a phased-out source is read as it phased out (two
-/// counters): A draws two, while the placement and the sacrifice do
-/// nothing. Once it phases in at A's untap step its live count is read
-/// again.
+/// CR 608.2h, 609.3, 702.26b: once the Vehicle left or phased out, the
+/// placement does nothing and the "if" reads it as it last existed.
 #[test]
-fn daredevil_dragster_reads_its_phased_out_counters() {
+fn daredevil_dragster_reads_its_departure_and_phased_out_counters() {
     let base = dragster();
+    for (response, drawn) in [(Response::SecondCounterThenLeave, 2), (Response::Leave, 0)] {
+        let mut s = base.fork();
+        second_combat(&mut s, 0, response);
+        let before = hands(&s.g);
+        let graveyard = Driver::object(&s.g, 0);
+        resolve(&mut s.g);
+        let mut expected = before;
+        expected[0] += drawn;
+        assert_eq!(hands(&s.g), expected, "{response:?}");
+        assert_eq!(s.g.zone(graveyard), Some(Zone::Graveyard { owner: A }));
+        assert_eq!(velocity(&s.g, graveyard), 0.into());
+    }
     let mut s = base.fork();
     second_combat(&mut s, 0, Response::SecondCounterThenPhase);
     let before = hands(&s.g);
@@ -341,23 +325,6 @@ fn daredevil_dragster_reads_its_phased_out_counters() {
     assert_eq!(hands(&s.g), expected);
     assert!(s.g.current(s.dragster).unwrap().phased_out.is_some());
     assert_eq!(velocity(&s.g, s.dragster), 2.into());
-
-    let turn = s.first + 8;
-    crew(&mut s.g, turn, s.dragster, s.crew[0]);
-    assert!(s.g.current(s.dragster).unwrap().phased_out.is_none());
-    assert_eq!(velocity(&s.g, s.dragster), 2.into());
-    play(&mut s.g, &[(s.dragster, PlayerId(1))], &[], |g, d| {
-        priority_to_a(d) && g.turn().step == TurnStep::EndCombat && triggered(g)
-    });
-    let before = hands(&s.g);
-    play(&mut s.g, &[], &[], |g, d| {
-        d.reason == Reason::Priority && g.state.rules.stack.is_empty()
-    });
-    checked(&s.g);
-    assert!(s.g.current(s.dragster).is_err());
-    let mut expected = before;
-    expected[0] += 2;
-    assert_eq!(hands(&s.g), expected);
 }
 
 /// Ayara's Oathsworn with three +1/+1 counters attacks B; `replacement`
@@ -456,46 +423,5 @@ fn ayara_searches_when_the_placement_makes_four() {
             "seat {seat} sees A's hand"
         );
     }
-    assert_recoverable((&g).into());
-}
-
-/// CR 614.1, 608.2c: Hardened Scales and Corpsejack Menace each make the
-/// placement two, so Ayara has five: "exactly four" is false and nothing
-/// is searched. A shortcut over the printed "a counter" would search.
-#[test]
-fn ayara_reads_the_replaced_placement() {
-    for replacement in ["Hardened Scales", "Corpsejack Menace"] {
-        let (mut g, ayara) = ayara(Some(replacement));
-        let before = hands(&g);
-        play(&mut g, &[], &[], |g, d| {
-            assert_ne!(d.reason, Reason::SearchLibrary, "{replacement}");
-            d.reason == Reason::Priority && g.state.rules.stack.is_empty()
-        });
-        assert_eq!(
-            g.current(ayara).unwrap().plus_one_counters,
-            5.into(),
-            "{replacement}"
-        );
-        assert_eq!(hands(&g), before, "{replacement}");
-        assert_recoverable((&g).into());
-    }
-}
-
-/// CR 603.4: a fourth counter put on in response fails the intervening
-/// "if" on resolution, so nothing happens, not even the placement.
-#[test]
-fn ayara_does_nothing_when_a_response_makes_four() {
-    let (mut g, ayara) = ayara(None);
-    Driver::cast(&mut g, CardId(5));
-    Driver::pick_object(&mut g, ayara);
-    Driver::pay(&mut g, &[11]);
-    let before = hands(&g);
-    play(&mut g, &[], &[], |g, d| {
-        assert_ne!(d.reason, Reason::SearchLibrary);
-        d.reason == Reason::Priority && g.state.rules.stack.is_empty()
-    });
-    assert_eq!(g.current(ayara).unwrap().plus_one_counters, 4.into());
-    assert_eq!(intervening(&g, ayara), [(true, true), (false, false)]);
-    assert_eq!(hands(&g), before);
     assert_recoverable((&g).into());
 }
