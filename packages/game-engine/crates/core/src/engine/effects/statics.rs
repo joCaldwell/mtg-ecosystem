@@ -95,7 +95,7 @@ impl RulesTxn {
         &self,
         wanted: fn(&StaticRule) -> bool,
     ) -> Result<Vec<(&Object, &StaticRule)>, String> {
-        self.live_static_rules(self.battlefield_statics(None)?, wanted)
+        static_declaration_rules(self, wanted)
     }
 
     #[inline]
@@ -993,6 +993,13 @@ fn unpack_static_rule<'a>(
         }
         _ => None,
     })
+}
+
+fn static_declaration_rules(
+    txn: &RulesTxn,
+    wanted: fn(&StaticRule) -> bool,
+) -> Result<Vec<(&Object, &StaticRule)>, String> {
+    txn.live_static_rules(txn.battlefield_statics(None)?, wanted)
 }
 
 fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Result<bool, String> {
