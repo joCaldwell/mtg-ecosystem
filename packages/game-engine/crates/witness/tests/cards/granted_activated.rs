@@ -493,6 +493,7 @@ fn granted_equip_and_crew_resolve_once_announced() {
     let r = Driver::request(&mut g, u64::MAX);
     g.respond(r.player, r.id, Answer::Pick { picks: vec![vec![]] })
         .unwrap();
+    assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
     assert!(g.current(bears).unwrap().tapped);
     Driver::cast(&mut g, CardId(3));
     let r = Driver::request(&mut g, u64::MAX);
