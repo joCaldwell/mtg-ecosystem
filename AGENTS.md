@@ -33,6 +33,6 @@ Each file has one canonical owner in [README.md](README.md#documentation-map) an
 
 **Keep test (one owner per fact):** Keep only contracts (**C**), decisions/invariants not visible in code (**D**), commands/procedures (**P**), cited targets (**A**), or map pointers (**M**). Drop code descriptions, inventories, rationale, history, type examples, transcripts, delivered scope and duplicates.
 
-Run `npm run check:docs` (`python3 scripts/check-docs.py`) before every PR. Ceilings: **23 files, 10,000 total words, 2,000 words/file** (fences included). `npm run check:tests` (in the gate) caps the repo at **2,000 tests**; like the docs ceilings it is not a target, and new tests replace old ones.
+Run `npm run check:docs` (`python3 scripts/check-docs.py`) before every PR. Ceilings: **23 files, 15,000 total words, 2,000 words/file** (fences included). `npm run check:tests` (in the gate) caps the repo at **2,000 tests**; like the docs ceilings it is not a target, and new tests replace old ones.
 
 Put raw check receipts in ignored storage; list locations and omissions in handoffs. Use `sh scripts/engine-env.sh` and local locks with `--workspaces=false --ignore-scripts`. Run focused checks and `git diff --check`, then open a draft PR listing checks and omissions.

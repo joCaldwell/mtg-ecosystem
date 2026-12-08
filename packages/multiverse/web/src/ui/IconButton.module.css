@@ -31,7 +31,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-pill);
   background: var(--button-bg);
-  box-shadow: var(--edge), var(--edge-highlight);
+  box-shadow: var(--edge);
   color: var(--text);
 }
 

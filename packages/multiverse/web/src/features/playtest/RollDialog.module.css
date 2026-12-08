@@ -18,7 +18,7 @@
   border-radius: var(--tray-radius);
   outline: 0;
   background: var(--surface);
-  box-shadow: var(--edge), var(--edge-highlight), var(--elevation-1);
+  box-shadow: var(--edge), var(--elevation-1);
   overflow: auto;
   overscroll-behavior: contain;
 }
