@@ -388,6 +388,41 @@ fn genesis_chamber_gives_the_myr_to_the_creatures_current_controller() {
     }
 }
 
+/// "Target artifact, creature, or land phases out."
+const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
+
+/// CR 603.4, 702.26b: seat 1 phases its Genesis Chamber out in response to
+/// its trigger. The intervening "if" reads the Chamber as it phased out,
+/// untapped, so seat 0 still creates the Myr.
+#[test]
+fn genesis_chamber_reads_itself_as_it_phased_out() {
+    for quantum in [1, u64::MAX] {
+        let mut g = game(
+            &[GENESIS_CHAMBER, REALITY_RIPPLE],
+            &[
+                ("Genesis Chamber", 1, false),
+                ("Grizzly Bears", 0, true),
+                ("Forest", 0, false),
+                ("Forest", 0, false),
+                ("Reality Ripple", 1, true),
+                ("Island", 1, false),
+                ("Island", 1, false),
+            ],
+        );
+        Driver::cast(&mut g, CardId(1));
+        Driver::pay(&mut g, &[2, 3]);
+        to_response(&mut g, 1);
+        let chamber = Driver::object(&g, 0);
+        Driver::cast(&mut g, CardId(4));
+        Driver::pick_object(&mut g, chamber);
+        Driver::pay(&mut g, &[5, 6]);
+        resolve(&mut g, quantum);
+        assert!(g.current(chamber).unwrap().phased_out.is_some());
+        assert_eq!(tokens(&g, P0, "Myr Token"), 1);
+        assert_eq!(tokens(&g, P1, "Myr Token"), 0);
+    }
+}
+
 /// Pass priority until `stop` holds while a player has priority.
 fn pass_until(g: &mut Game, mut stop: impl FnMut(&Game, PlayerId) -> bool) {
     for _ in 0..48 {

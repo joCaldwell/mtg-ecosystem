@@ -942,6 +942,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
         E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
         E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
+        E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         _ => matches!(
             effect,
             E::AddMana(_)

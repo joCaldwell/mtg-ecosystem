@@ -2667,6 +2667,7 @@ fn mana_replacements_reject_qualified_and_noncommuting_shapes_by_name() {
     };
     let site = StaticSite {
         quoted: &|_| panic!("the replacement has no quoted ability"),
+        block: 0,
     };
     let error = lower_static(&ability.effect, &site).unwrap_err();
     assert_eq!(
@@ -3582,6 +3583,60 @@ fn unlowered_mirror_shapes_reject_at_their_owner() {
     assert_eq!(
         code(archive, (&in_addition).into()),
         "verb:become:type_operation"
+    );
+}
+
+/// CR 305.6: "every basic land type in addition to its other types"
+/// (Prismatic Omen) lowers as the five basic land types; every other
+/// non-list form of that item, and a set or remove of it, is refused by
+/// name.
+#[test]
+fn every_basic_land_type_is_the_only_unlisted_addition() {
+    let archive = accepted_manifest(CURRENT).unwrap();
+    let omen = card_fixture!("d90882ae-6572-4214-8d9c-0bdfb75f9be2");
+    assert!(lower(archive, omen).is_ok());
+    let code = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let row = changed(omen, |row| {
+            edit(
+                &mut row["faces"][0]["result"]["abilities"][0]["effect"]["modifiers"][0]["change"]
+                    ["subtypes"][0],
+            )
+        });
+        let failure = lower(archive, Fixture::from(&row)).unwrap_err();
+        crate::coverage::reason_code(&failure.path, &failure.reason, None)
+    };
+    for (edit, expected) in [
+        // Every land type (Omo, Queen of Vesuva).
+        (json!({"all": true}), "static:modifier:type-operands"),
+        // Every nonbasic land type (Planar Nexus).
+        (
+            json!({"all": true, "basic": false}),
+            "static:modifier:type-operands",
+        ),
+        (
+            json!({"choice": "fresh-choice", "category": "basic-land-type",
+                "who": {"player": "you"}, "when": "effect-created"}),
+            "static:modifier:type-operands",
+        ),
+    ] {
+        assert_eq!(
+            code(&|item| item["types"] = edit.clone()),
+            expected,
+            "{edit}"
+        );
+    }
+    for operation in ["set", "remove"] {
+        assert_eq!(
+            code(&|item| item["operation"] = json!(operation)),
+            "static:modifier:type-operands",
+            "{operation}"
+        );
+    }
+    // A creature family keeps its own every-type reading (CR 205.3m), and
+    // "every basic creature type" is no form.
+    assert_eq!(
+        code(&|item| item["family"] = json!("creature")),
+        "static:modifier:type-operands"
     );
 }
 

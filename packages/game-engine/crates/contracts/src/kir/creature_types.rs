@@ -128,9 +128,14 @@ pub fn is_land_subtype(subtype: &str) -> bool {
     LAND_SUBTYPES.contains(&subtype) || subtype == "Urza's"
 }
 
+/// CR 305.6: the five basic land types, in the rule's order.
+pub fn basic_land_types() -> &'static [&'static str] {
+    &LAND_SUBTYPES[..5]
+}
+
 /// CR 305.6: one of the five basic land types.
 pub fn is_basic_land_type(subtype: &str) -> bool {
-    LAND_SUBTYPES[..5].contains(&subtype)
+    basic_land_types().contains(&subtype)
 }
 
 /// CR 205.1a, 205.3c: the card type `subtype` is correlated with, among

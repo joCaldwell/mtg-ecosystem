@@ -16,6 +16,12 @@ mod mana_policy_tests;
 use crate::mana_spend::payment;
 pub(crate) use mana_policy::available_tap;
 
+/// CR 702.26b: a phased-out permanent is treated as though it doesn't
+/// exist, so only a battlefield object that is phased in is in play.
+pub(crate) fn in_play(object: &mtg_core::VisibleObject) -> bool {
+    object.zone == Zone::Battlefield && !object.phased_out
+}
+
 #[cfg(test)]
 fn insert_mana_fixture(catalog: &mut Catalog, definition: mtg_contracts::Definition) {
     let oracle_id = definition.oracle_id.clone();
@@ -53,10 +59,9 @@ fn tap_payment_plan<'a>(
         .objects
         .iter()
         .filter(|object| {
-            object.zone == Zone::Battlefield
+            in_play(object)
                 && object.controller == view.viewer
                 && !object.tapped
-                && !object.phased_out
                 && object
                     .characteristics
                     .as_ref()

@@ -1492,7 +1492,7 @@ mod tests {
     }
 }
 
-fn zone_matches(zone: HistoryZone, actual: Option<Zone>, actor: PlayerId) -> bool {
+pub(super) fn zone_matches(zone: HistoryZone, actual: Option<Zone>, actor: PlayerId) -> bool {
     match (zone, actual) {
         (HistoryZone::Any, _)
         | (HistoryZone::Battlefield, Some(Zone::Battlefield))

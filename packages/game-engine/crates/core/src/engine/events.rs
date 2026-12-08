@@ -625,6 +625,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::ChangeFace { .. }
             | ProposedEvent::ReverseManaActivation { .. }
             | ProposedEvent::CleanupEffects
+            | ProposedEvent::PhaseOut { .. }
     ) || matches!(event, ProposedEvent::CreateEffect { effect }
             if effect.kind.control_change().is_some())
 }
@@ -823,6 +824,19 @@ fn access(
         | ProposedEvent::Tap { object }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
+            (keys.clone(), keys)
+        }
+        // CR 702.26d, f, g: every member of the closure changes status, and
+        // an "as long as" effect that reads one ends.
+        ProposedEvent::PhaseOut { objects } => {
+            let mut keys = BTreeSet::from([FactKey::Effects]);
+            keys.extend(objects.iter().map(|object| FactKey::Object(object.card)));
+            keys.extend(
+                game.phase_out_members(objects)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(object, _)| FactKey::Object(object.card)),
+            );
             (keys.clone(), keys)
         }
         ProposedEvent::AddMana { player, source, .. } => (

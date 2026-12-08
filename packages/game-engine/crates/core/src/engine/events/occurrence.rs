@@ -147,6 +147,9 @@ fn apply_move(
         return Err("token cannot move again after leaving battlefield".into());
     }
     txn.retain_source_lki(*object)?;
+    if o.zone == Zone::Battlefield && o.phased_out.is_some() {
+        txn.strand_indirect_members(*object);
+    }
     if let Zone::Hand { owner: p }
     | Zone::Graveyard { owner: p }
     | Zone::Library { owner: p }
@@ -1328,6 +1331,9 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        // CR 702.26b: every selected member is a present permanent; the
+        // instruction dropped any that were not.
+        ProposedEvent::PhaseOut { objects } => _txn.apply_phase_out(objects)?,
         ProposedEvent::Tap { object } => {
             let o = _txn.current(*object)?;
             if !o.present_on_battlefield() || o.tapped {
@@ -1434,12 +1440,17 @@ fn apply_occurrence_leaf(
             object,
             departing_owner,
         } => {
-            let from = _txn.current(*object)?.zone;
+            let leaving = _txn.current(*object)?;
+            let (from, phased) = (leaving.zone, leaving.phased_out.is_some());
             _txn.retain_source_lki(*object)?;
             if _txn.state.rules.cards[&object.card].owner != *departing_owner
                 || _txn.is_live(*departing_owner)
             {
                 return Err("invalid leave-game ownership/status".into());
+            }
+            // CR 702.26k.
+            if from == Zone::Battlefield && phased {
+                _txn.strand_indirect_members(*object);
             }
             _txn.rules_mut()
                 .commander_returns

@@ -180,8 +180,7 @@ fn mana_template_omits_a_token_copy_and_a_phased_out_original() {
 
     // CR 702.26b: use the engine phasing fixture to check the same incarnation
     // while phased out and again at the controller's untap.
-    g.phase_out_permanents(phasing::PhaseSelection::Target(original.id))
-        .unwrap();
+    g.phase_out_permanents(&[original.id]).unwrap();
     assert!(g.current(original.id).unwrap().phased_out.is_some());
     assert_eq!(mana_template(&g, P0, original.id), None);
     assert_eq!(

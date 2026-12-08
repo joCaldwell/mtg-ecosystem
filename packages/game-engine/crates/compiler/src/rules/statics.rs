@@ -3,8 +3,8 @@
 use super::*;
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
-    GrantedAbility, HandSizeChange, PlayerAction, PlayerRestriction, Scope, SpellCostChange,
-    StaticRule, ZoneExpr,
+    GrantedAbility, HandSizeChange, HistoryZone, PlayerAction, PlayerRestriction, Scope,
+    SpellAbilityGrant, SpellCostChange, StaticRule, ZoneExpr,
 };
 
 fn gap(code: &str) -> Failure {
@@ -25,6 +25,8 @@ pub(crate) enum QuotedAbility {
 pub(crate) struct StaticSite<'a> {
     /// Lowers the quoted ability at a grant leaf.
     pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
+    /// The printed block a granted keyword's program is labelled with.
+    pub block: u32,
 }
 
 /// CR 205.3m: "is every creature type" (archived as setting or adding all
@@ -39,6 +41,22 @@ fn every_creature_type(change: &ast::TypeChange) -> bool {
     } if matches!(items.as_slice(), [item] if item.family == ast::SubtypeFamily::Creature
         && matches!(item.operation, Set | Add)
         && matches!(&*item.types, ast::TypeChangeSubtypesItemTypes::All(all) if all.basic.is_none())))
+}
+
+/// The subtypes an "in addition to" item names: a printed list, or "every
+/// basic land type" as the five basic land types (CR 305.6). Every other
+/// form (every land type, every nonbasic land type, a chosen type) is `None`
+/// and stays refused.
+fn added_subtypes(item: &ast::TypeChangeSubtypesItem) -> Option<Vec<String>> {
+    match &*item.types {
+        ast::TypeChangeSubtypesItemTypes::Array(names) => Some(names.clone()),
+        ast::TypeChangeSubtypesItemTypes::All(all)
+            if item.family == ast::SubtypeFamily::Land && all.basic == Some(true) =>
+        {
+            Some(kir::basic_land_types().iter().map(|&s| s.into()).collect())
+        }
+        _ => None,
+    }
 }
 
 /// CR 604.3, 702.73a: "This object is every creature type" as a
@@ -1660,9 +1678,6 @@ pub(super) fn cast_prohibition(
     if !kir::cast_spell_filter_admitted(&spells) {
         return Err("player_restriction:cast:spell_filter".into());
     }
-    if !spells.0.is_empty() {
-        return Err("prohibit:cast:filtered".into());
-    }
     Ok((&x.who, PlayerAction::Cast { spells }))
 }
 
@@ -2141,6 +2156,145 @@ fn own_color_protection(
         .collect()
 }
 
+/// "[Spells] [caster] cast": the spell filter and its cast clause of a
+/// static that modifies spells as they are cast.
+fn cast_spells(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, &ast::ObjectFilterCast)> {
+    let filter = match what {
+        ast::ObjectRef::Each(x) => &*x.filter,
+        ast::ObjectRef::All(x) => &*x.filter,
+        _ => return None,
+    };
+    (filter.cls == Some(ast::ObjectFilterCls::Spell))
+        .then_some(())
+        .and(filter.cast.as_deref())
+        .map(|cast| (filter, cast))
+}
+
+/// CR 702.1: the keyword instances a static grants to spells as they are
+/// cast ([`spell_ability_grant`]), at any conditional depth, so a face's
+/// printed triggered keywords account for them.
+pub(crate) fn spell_grant_keywords(effect: &ast::StaticEffect) -> Vec<&ast::KeywordInstance> {
+    match effect {
+        ast::StaticEffect::Modify(x) if cast_spells(&x.what).is_some() => x
+            .modifiers
+            .iter()
+            .flat_map(|modifier| match modifier {
+                ast::StaticModifier::Abilities(m) => m.abilities.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|grant| match grant {
+                ast::GainedAbility::Keyword(g) => Some(&*g.keyword),
+                _ => None,
+            })
+            .collect(),
+        ast::StaticEffect::Conditional(x) => spell_grant_keywords(&x.effect),
+        _ => vec![],
+    }
+}
+
+/// CR 113.10, 601.2i, 611.3a: "[spells] [caster] cast [from zone] have
+/// [cast keyword]": one rule per granted keyword, each the keyword's own
+/// cast trigger on every matching spell (CR 702.40a, 702.85a). Storm is
+/// granted only when the filter keeps every permanent spell out, as a
+/// printed storm is; any other granted ability, a condition and a filter
+/// the cast reader can't read reject by name.
+fn spell_ability_grant(
+    x: &ast::StaticEffectModify,
+    filter: &ast::ObjectFilter,
+    cast: &ast::ObjectFilterCast,
+    site: &StaticSite<'_>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    if x.condition.is_some() {
+        return Err(gap("spell-grant:condition"));
+    }
+    let [ast::StaticModifier::Abilities(m)] = x.modifiers.as_slice() else {
+        return Err(gap("spell-grant:modifier"));
+    };
+    if m.for_each.is_some()
+        || m.multiplier.is_some()
+        || m.value_scope.is_some()
+        || m.condition.is_some()
+        || m.condition_scope.is_some()
+    {
+        return Err(gap("modifier:qualified"));
+    }
+    let caster = player(&cast.by)?;
+    let from = cast
+        .from
+        .as_deref()
+        .map(|zone| cast_zone(zone, &caster))
+        .transpose()?;
+    let mut filter = filter.clone();
+    filter.cls = None;
+    filter.cast = None;
+    let spells = static_filter(&filter)?;
+    if !kir::spell_grant_filter_admitted(&spells) {
+        return Err(gap("spell-grant:spell-filter"));
+    }
+    let permanent = !instant_or_sorcery(&spells);
+    m.abilities
+        .iter()
+        .map(|grant| {
+            let ast::GainedAbility::Keyword(g) = grant else {
+                return Err(gap(&format!("grant:spell:{}", variant(grant))));
+            };
+            let name = g.keyword.keyword.as_str();
+            if !bare_keyword(&g.keyword, name) {
+                return Err(gap("modifier:parameterized-keyword"));
+            }
+            let ability =
+                crate::compose::keywords::cast_keyword_trigger(name, permanent, site.block)
+                    .ok_or_else(|| match name {
+                        "storm" => gap("grant:storm:permanent_spell"),
+                        _ => gap(&format!("grant:keyword:{name}")),
+                    })?;
+            Ok(rule(
+                FunctioningZone::Battlefield,
+                StaticRule::SpellAbility(SpellAbilityGrant {
+                    caster: caster.clone(),
+                    spells: spells.clone(),
+                    from,
+                    ability,
+                }),
+                None,
+            ))
+        })
+        .collect()
+}
+
+/// CR 601.2a: the zone a granted spell was cast from. "Your hand" is the
+/// caster's own hand, so it is read only for spells you cast.
+fn cast_zone(zone: &ast::ZoneRef, caster: &PlayerExpr) -> Result<HistoryZone, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if zone.position.is_some() || zone.depth.is_some() {
+        return Err(gap("spell-grant:from"));
+    }
+    let owner = zone.owner.as_deref();
+    Ok(match (zone.zone, owner) {
+        (ast::Zone::Hand, Some(Owner::Your)) if *caster == PlayerExpr::static_controller() => {
+            HistoryZone::OwnHand
+        }
+        (ast::Zone::Hand, None | Some(Owner::Any)) => HistoryZone::Hand,
+        (ast::Zone::Graveyard, None | Some(Owner::Any)) => HistoryZone::Graveyard,
+        (ast::Zone::Exile, None) => HistoryZone::Exile,
+        (ast::Zone::Command, None) => HistoryZone::Command,
+        _ => return Err(gap("spell-grant:from")),
+    })
+}
+
+/// CR 702.40a: whether `spells` admits only instant and sorcery spells.
+fn instant_or_sorcery(spells: &Pred) -> bool {
+    let spell = |kind: &CardKind| matches!(kind, CardKind::Instant | CardKind::Sorcery);
+    spells.0.iter().any(|atom| match atom {
+        kir::Atom::Type { kind } => spell(kind),
+        kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(spell),
+        kir::Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty() && alternatives.iter().all(instant_or_sorcery)
+        }
+        _ => false,
+    })
+}
+
 fn modify(
     x: &ast::StaticEffectModify,
     site: &StaticSite<'_>,
@@ -2151,6 +2305,9 @@ fn modify(
         || x.modifiers.is_empty()
     {
         return Err(gap("modifier:qualifier"));
+    }
+    if let Some((filter, cast)) = cast_spells(&x.what) {
+        return spell_ability_grant(x, filter, cast, site);
     }
     let condition = x.condition.as_deref().map(condition).transpose()?;
     let mut affects = scope(&x.what, false)?;
@@ -2333,7 +2490,7 @@ fn modify(
                 } = &*m.change
                     && let [item] = items.as_slice()
                     && item.operation == ast::TypeChangeCardTypesOperation::Add
-                    && let ast::TypeChangeSubtypesItemTypes::Array(subtypes) = &*item.types
+                    && let Some(subtypes) = added_subtypes(item)
                 {
                     // CR 205.1b, 305.6: "in addition to its other [land]
                     // types" adds subtypes of one family.
@@ -2344,7 +2501,7 @@ fn modify(
                             ast::SubtypeFamily::Land => kir::SubtypeFamily::Land,
                             _ => return Err(gap("modifier:type-operands")),
                         },
-                        subtypes: subtypes.clone(),
+                        subtypes,
                     });
                     continue;
                 }
@@ -3250,8 +3407,8 @@ mod tests {
     /// Lead-named refusals: Marisi's "during combat", Azor's and Sphinx's
     /// Decree's "next turn", Serra Avenger's first turns, another player's
     /// turn, Grafdigger's Cage's zones, Wardscale Dragon's defending
-    /// player, a filtered or "play" rule, Grand Abolisher's activation ban,
-    /// and a damage rule with a window.
+    /// player, a "play" rule, Grand Abolisher's activation ban, and a
+    /// damage rule with a window.
     #[test]
     fn other_cast_prohibitions_reject_by_name() {
         let cast = |extra: serde_json::Value| {
@@ -3291,12 +3448,6 @@ mod tests {
         assert_eq!(
             cast(serde_json::json!({"who": {"player": "defending-player"}})),
             "static:player"
-        );
-        assert_eq!(
-            cast(
-                serde_json::json!({"what": {"ref": "each", "filter": {"types": ["creature"], "cls": "spell"}}})
-            ),
-            "static:prohibit:cast:filtered"
         );
         assert_eq!(
             cast(serde_json::json!({"prohibition": "play"})),
@@ -3361,5 +3512,75 @@ mod tests {
         }))
         .unwrap();
         assert!(recipient_filter(&alternatives, true).is_ok());
+    }
+
+    fn spell_grant(
+        filter: serde_json::Value,
+        gained: serde_json::Value,
+    ) -> Result<Vec<StaticAbility>, String> {
+        let effect: ast::StaticEffect = serde_json::from_value(serde_json::json!({
+            "static": "modify",
+            "what": {"ref": "each", "filter": filter},
+            "modifiers": [{"modifier": "abilities", "abilities": [gained]}],
+        }))
+        .unwrap();
+        let site = StaticSite {
+            quoted: &|_| panic!("a keyword grant has no quoted ability"),
+            block: 0,
+        };
+        lower_static(&effect, &site).map_err(|error| error.reason)
+    }
+
+    fn keyword(name: &str) -> serde_json::Value {
+        serde_json::json!({"gained": "keyword", "keyword": {"keyword": name}})
+    }
+
+    /// CR 702.40a, 702.85a: a cast keyword over spells you cast lowers to
+    /// the keyword's cast trigger; storm only where no permanent spell
+    /// matches, other keywords and unread filters reject by name.
+    #[test]
+    fn spell_keyword_grants_lower_or_reject_by_name() {
+        let you = serde_json::json!({"by": {"player": "you"}});
+        let instants = serde_json::json!({
+            "cls": "spell", "cast": you,
+            "allOf": [{"anyOf": [{"types": ["instant"]}, {"types": ["sorcery"]}]}],
+        });
+        let [prismari] = spell_grant(instants.clone(), keyword("storm"))
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let StaticEffect::Rule {
+            rule: StaticRule::SpellAbility(grant),
+            condition: None,
+        } = &prismari.effect
+        else {
+            panic!("{prismari:?}");
+        };
+        assert!(grant.admitted());
+        assert_eq!(grant.caster, PlayerExpr::static_controller());
+        let creatures = serde_json::json!({"cls": "spell", "cast": you, "types": ["creature"]});
+        assert_eq!(
+            spell_grant(creatures.clone(), keyword("storm")).unwrap_err(),
+            "static:grant:storm:permanent_spell"
+        );
+        assert!(spell_grant(creatures.clone(), keyword("cascade")).is_ok());
+        assert_eq!(
+            spell_grant(creatures.clone(), keyword("convoke")).unwrap_err(),
+            "static:grant:keyword:convoke"
+        );
+        let graveyard = serde_json::json!({
+            "cls": "spell", "types": ["creature"],
+            "cast": {"by": {"player": "you"}, "from": {"zone": "library", "owner": "your"}},
+        });
+        assert_eq!(
+            spell_grant(graveyard, keyword("cascade")).unwrap_err(),
+            "static:spell-grant:from"
+        );
+        let commander = serde_json::json!({"cls": "spell", "cast": you, "commander": true});
+        assert!(
+            spell_grant(commander, keyword("cascade"))
+                .unwrap_err()
+                .starts_with("static:scope:operand:filter:")
+        );
     }
 }

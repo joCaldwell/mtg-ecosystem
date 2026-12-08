@@ -336,13 +336,15 @@ fn settled_damage_source(
     resolving_source: Option<&ObjectBefore>,
 ) -> Result<Option<Box<ObjectBefore>>, String> {
     // CR 603.10: read the current battlefield appearance after damage.
-    // CR 113.7a, 608.2h: if a resolving instruction's dealer has left,
-    // the damage-time receipt carries its last battlefield appearance.
+    // CR 113.7a, 608.2h: if a resolving instruction's dealer has left or
+    // phased out (CR 702.26b), the damage-time receipt carries its last
+    // battlefield appearance.
     let source = damage.source.object;
     match txn.current(source) {
         Ok(object) if object.present_on_battlefield() => {
             txn.object_before(source).map(Box::new).map(Some)
         }
+        Ok(object) if object.phased_out.is_some() => Ok(resolving_source.cloned().map(Box::new)),
         Ok(_) => Ok(None),
         Err(_) => Ok(resolving_source.cloned().map(Box::new)),
     }
