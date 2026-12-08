@@ -37,6 +37,53 @@ pub(super) fn player_rule(
     }))
 }
 
+/// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its
+/// controller's next untap step", or "... untap step for as long as [bound]".
+/// One announced permanent or the trigger event's object, bound as the rule
+/// is installed (CR 400.7). A group, a class or "your" untap step rejects by
+/// name.
+pub(super) fn untap_skip(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectUntapStepSuppression,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    const NAME: &str = "untap-step-suppression";
+    if !matches!(
+        *e.step.owner,
+        ast::UntapStepWindowOwner::EachAffectedObjectsController
+    ) {
+        return Err(step(NAME, "owner"));
+    }
+    let affects = match &*e.what {
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
+        ast::ObjectRef::Target(_) => Ref::Target {
+            slot: bind_printed_target(cx.program, cx.slots, &e.what, TargetRequirement::Permanent)?,
+        },
+        other => return Err(operand("untap_skipped", variant(other))),
+    };
+    if !matches!(affects, Ref::Target { .. } | Ref::EventObject { .. }) {
+        return Err(operand("untap_skipped", "reference"));
+    }
+    let (next, until) = match (&e.step.occurrence, e.duration.as_deref()) {
+        (ast::EffectCreateDelayedTriggerOccurrence::Next, None) => (true, Until::Indefinite),
+        (
+            ast::EffectCreateDelayedTriggerOccurrence::Each,
+            Some(duration @ ast::Duration::AsLongAs(_)),
+        ) => {
+            let recipient = SetExpr::One { object: affects };
+            let until = continuous::until(cx, Some(duration), Some(&recipient))
+                .ok_or_else(|| step("duration", "as_long_as"))?;
+            (false, until)
+        }
+        (_, Some(other)) => return Err(operand("duration", variant(other))),
+        (_, None) => return Err(step(NAME, "occurrence")),
+    };
+    Ok(cx.act(Verb::InstallRule {
+        rule: InstallableRule::UntapSkip { affects, next },
+        until,
+    }))
+}
+
 /// CR 611.2c: a resolving effect that changes no object's characteristics
 /// or controller modifies the rules, so it is not locked to the players it
 /// first affects. The executor reads the players once, as the rule is

@@ -857,6 +857,7 @@ fn create_resolved_effect(
         ResolvedEffectKind::RegenerationShield { target }
         | ResolvedEffectKind::MoveReplacement { target, .. }
         | ResolvedEffectKind::ActivationProhibition { target, .. }
+        | ResolvedEffectKind::UntapSkip { target, .. }
         | ResolvedEffectKind::CombatProhibition {
             affects: CombatProhibitionScope::Target { target },
             ..

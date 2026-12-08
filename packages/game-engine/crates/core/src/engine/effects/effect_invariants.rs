@@ -506,6 +506,27 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && e.target_handles.len() == 4
                             && txn.state.rules.cards.contains_key(&target.card)
                     }
+                    // CR 502.3, 400.7: a skip of the incarnation bound as it
+                    // was installed; it is dropped as that one leaves. Phasing
+                    // out is not leaving (CR 702.26d), so the skip stays.
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, .. },
+                            until,
+                        }),
+                        ResolvedEffectKind::UntapSkip {
+                            target,
+                            next: saved,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && next == saved
+                            && e.target_handles.len() == 4
+                            && txn
+                                .current(*target)
+                                .is_ok_and(|o| o.zone == Zone::Battlefield)
+                    }
                     (
                         Node::Do(Verb::RestrictCombat {
                             affects,
