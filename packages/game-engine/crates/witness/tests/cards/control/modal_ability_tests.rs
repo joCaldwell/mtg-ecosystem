@@ -310,6 +310,7 @@ fn modal_activator() -> Definition {
     d.spell.as_mut().unwrap().timing = SpellTiming::MainPhase;
     let trigger = d.triggered.remove(0);
     d.activated.push(ActivatedAbility {
+        keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
         x_mana_cost: false,
         hybrid_mana: vec![],

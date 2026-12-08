@@ -464,8 +464,9 @@ impl RulesTxn {
         source: ObjectId,
         activator: PlayerId,
         mana_ability: bool,
+        keyword: Option<mtg_contracts::ActivationKeyword>,
     ) -> Result<Vec<SpellCostChange>, String> {
-        static_activation_changes(self, source, activator, mana_ability)
+        static_activation_changes(self, source, activator, mana_ability, keyword)
     }
 
     #[inline]
@@ -1580,6 +1581,7 @@ fn static_activation_changes(
     source: ObjectId,
     activator: PlayerId,
     mana_ability: bool,
+    keyword: Option<mtg_contracts::ActivationKeyword>,
 ) -> Result<Vec<SpellCostChange>, String> {
     let target = txn.current(source)?;
     let mut rules = txn
@@ -1591,10 +1593,15 @@ fn static_activation_changes(
                 abilities,
                 activator: who,
                 change,
+                keyword: named,
             } if abilities.covers(mana_ability)
+                && named.is_none_or(|named| keyword == Some(named))
                 && txn.static_player(who, static_source.controller, activator)
+                // `Anywhere` (KIR admits it only with a keyword and no
+                // filter): the ability wherever it functions.
                 && affects.zone().is_none_or(|zone| {
-                    crate::engine::layers::types::zone_reaches(zone, target)
+                    *zone == ZoneExpr::Anywhere
+                        || crate::engine::layers::types::zone_reaches(zone, target)
                 }) =>
             {
                 Some((static_source, affects, change))
