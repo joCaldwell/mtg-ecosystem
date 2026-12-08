@@ -83,7 +83,8 @@ pub use tiers::*;
 pub use verbs::*;
 mod creature_types;
 pub use creature_types::{
-    CreatureType, is_basic_land_type, is_creature_subtype, is_land_subtype, subtype_card_type,
+    CreatureType, basic_land_types, is_basic_land_type, is_creature_subtype, is_land_subtype,
+    subtype_card_type,
 };
 
 // ---------------------------------------------------------------------------
