@@ -1039,19 +1039,8 @@ fn lower_filter_for(
         atoms.push(Atom::NotColor { color: color(c) });
     }
     lower_color_cardinality(filter, &mut atoms)?;
-    match &filter.control {
-        None => {}
-        // CR 109.5: "you control" uses the binding for this ability.
-        Some(ast::ObjectFilterControl::You) => atoms.push(Atom::ControlledBy {
-            player: you.clone(),
-        }),
-        // CR 102.3: "your opponents control".
-        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
-            atoms.push(Atom::ControlledBy {
-                player: PlayerExpr::opponents_of(you.clone()),
-            })
-        }
-        Some(other) => return Err(operand("filter", format!("control:{}", variant(other)))),
+    if let Some(control) = &filter.control {
+        atoms.push(lower_control(control, &you)?);
     }
     for status in listed(&filter.status, "status")? {
         atoms.push(match status.as_str() {
@@ -1443,6 +1432,23 @@ pub(crate) fn lower_counter_comparison(
     Ok((counter, cmp, bound.into()))
 }
 
+/// The controller an object filter names, read for `you`.
+fn lower_control(control: &ast::ObjectFilterControl, you: &PlayerExpr) -> Result<Atom, Failure> {
+    match control {
+        // CR 109.5: "you control" uses the binding for this ability.
+        ast::ObjectFilterControl::You => Ok(Atom::ControlledBy {
+            player: you.clone(),
+        }),
+        // CR 102.3: "your opponents control".
+        ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou => {
+            Ok(Atom::ControlledBy {
+                player: PlayerExpr::opponents_of(you.clone()),
+            })
+        }
+        other => Err(operand("filter", format!("control:{}", variant(other)))),
+    }
+}
+
 /// CR 205, 208, 202.3: the printed characteristics a library card is
 /// searched for: card types, supertypes, subtypes, colors and fixed
 /// comparisons, their conjunctions ("all of") and alternatives ("any of").
@@ -1460,17 +1466,29 @@ pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
 
 /// CR 115.1, 202.3e, 608.2b: a spell target's filter is the cast filter's
 /// characteristics and fixed stack mana value, read as the target is chosen
-/// and again on resolution. A controller is not read yet.
-pub(crate) fn lower_stack_spell_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+/// and again on resolution. CR 109.5: "you control" reads the spell's
+/// controller against `you`; other controllers are not read yet.
+pub(crate) fn lower_stack_spell_filter(
+    filter: &ast::ObjectFilter,
+    you: &PlayerExpr,
+) -> Result<Pred, Failure> {
     let mut spell = filter.clone();
     spell.single_target = None;
-    if let Some(control) = spell.control.take() {
-        return Err(unsupported(
-            STACK_TARGET_SITE.0,
-            format!("verb:stack-target:control:{}", variant(&control)),
-        ));
-    }
-    lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))
+    let control = match spell.control.take() {
+        None => None,
+        Some(ast::ObjectFilterControl::You) => {
+            Some(lower_control(&ast::ObjectFilterControl::You, you)?)
+        }
+        Some(other) => {
+            return Err(unsupported(
+                STACK_TARGET_SITE.0,
+                format!("verb:stack-target:control:{}", variant(&other)),
+            ));
+        }
+    };
+    let mut pred = lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))?;
+    pred.0.extend(control);
+    Ok(pred)
 }
 
 /// The located rejection for a spell filter field a site does not read.
