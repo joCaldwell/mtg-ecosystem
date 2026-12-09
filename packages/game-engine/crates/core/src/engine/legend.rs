@@ -38,9 +38,10 @@ fn legend_groups(txn: &RulesTxn) -> Result<Vec<Vec<ObjectId>>, String> {
         .values()
         .filter(|o| o.present_on_battlefield())
     {
+        // CR 707.9b: a copy exception can remove the supertype.
         if txn
-            .copiable_definition(object.id)?
-            .characteristics
+            .copiable_values(CopiableView::Live(object.id))?
+            .characteristics()?
             .legendary
         {
             for name in txn.object_names(object)? {

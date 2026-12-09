@@ -27,7 +27,6 @@ import type {
   Jobs,
   Currency, Store, PriceSource, PriceStatus,
   SearchResult,
-  PlayerStats,
   GameServerRecord, PairingDetails,
   listBlocked, moderationQueue, relations, ModerationAction,
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
@@ -69,7 +68,6 @@ export type {
   Finding,
   ImportDiff,
   LogEntry,
-  PlayerStats,
 };
 export type Power = DeckState["power"];
 export type Visibility = DeckState["deck"]["visibility"];
@@ -401,7 +399,6 @@ export const api = {
     return request<ActivityPage>("GET", `/api/activity?${params}`);
   },
   createSample: () => request<{ state: DeckState; missing: string[] }>("POST", "/api/demo"),
-  getStats: () => request<PlayerStats>("GET", "/api/stats"),
   getFocus: () => request<{ focus: ServerFocus | null }>("GET", "/api/focus"),
   setFocus: (deckId: number | null, selected: string[] = [], report?: FocusReport) =>
     request<{ accepted: boolean; focus: ServerFocus | null }>("PUT", "/api/focus", { deck_id: deckId, selected, ...report }),

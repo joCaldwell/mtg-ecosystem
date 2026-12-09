@@ -58,7 +58,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
           ? "Companion"
           : "In the deck";
   const pt = info ? ptString(info) : "";
-  const type = info ? [info.type_line, pt].filter(Boolean).join(" · ") : "";
+  const type = info ? [info.type_line, pt].filter(Boolean).join(", ") : "";
 
   return (
     <>
@@ -100,7 +100,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
               {info.cents != null && <div className={styles.price}>
                 <Text tone="soft" as="p"><Text>{formatPrice(info.cents, info.currency)}</Text> <span className={styles.date}>cheapest printing</span></Text>
                 <Text tone="muted" size="sm" as="p">
-                  {info.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · Scryfall{" "}
+                  {info.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} through Scryfall,{" "}
                   {info.as_of ? <Text className={styles.date}>{info.as_of.slice(0, 10)}</Text> : "date unknown"}
                 </Text>
               </div>}

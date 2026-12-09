@@ -4,7 +4,7 @@ import type { Inbox } from "../web/src/api/client.ts";
 import { href, isPublicRoute, parseRoute, safeNext } from "../web/src/app/routes.ts";
 import { routeIdentity } from "../web/src/app/routeAccessibility.ts";
 import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals, type DicePool } from "../web/src/domain/dice.ts";
-import { deckWaitingState, waitingByDeck, waitingCount } from "../web/src/domain/inbox.ts";
+import { waitingCount } from "../web/src/domain/inbox.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
 import { isApplicationPath } from "../src/page-paths.ts";
@@ -89,12 +89,7 @@ test("deck state ordering prevents version rollback while allowing equal-version
     playgroups: { member_of: 1, invites: [{ id: 1 }], mentions: [] },
     comments: [{ comment_id: 1 }],
   } as unknown as Inbox;
-  const summary = { id: 1, pending_items: 2, pending_document_edits: 2 };
   assert.equal(waitingCount(inbox), 5, "a playgroup invite and an unread comment wait too");
-  assert.deepEqual(deckWaitingState(summary, waitingByDeck(inbox)), { count: 2, pending: true });
-  assert.deepEqual(deckWaitingState(summary, null), { count: null, pending: true });
-  assert.deepEqual(deckWaitingState(summary, new Map()), { count: 0, pending: false });
-  assert.deepEqual(deckWaitingState({ ...summary, pending_items: 0, pending_document_edits: 0 }, null), { count: null, pending: false });
 });
 
 // ---- Request budget ----

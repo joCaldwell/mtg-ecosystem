@@ -1,0 +1,25 @@
+/* The side column's head: plate, name, a sentence about whose it is, one
+   line of facts, the thesis, then the reader's actions. */
+.lead { display: grid; justify-items: start; min-width: 0; }
+.lead > :first-child { justify-self: stretch; }
+.title {
+  margin: var(--s-7) 0 var(--s-3);
+  font-family: var(--font-heading);
+  font-size: var(--text-display);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--leading-display);
+  overflow-wrap: anywhere;
+}
+.byline { margin: 0; color: var(--text-soft); font-size: var(--text-lg); overflow-wrap: anywhere; }
+.byline a { color: var(--text); }
+.byline a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin: var(--s-5) 0 0; font-size: var(--text-lg); font-variant-numeric: tabular-nums; }
+.thesis { max-width: 46ch; margin-top: var(--s-5); font-size: var(--text-lg); line-height: 1.6; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-6); }
+
+@media (pointer: coarse) { .actions > * { min-height: var(--tap); } }
+@media (max-width: 719px) {
+  .title { margin-top: var(--s-5); font-size: var(--text-2xl); }
+  .byline, .facts, .thesis { font-size: var(--text-md); }
+}

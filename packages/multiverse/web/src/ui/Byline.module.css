@@ -5,7 +5,10 @@
   min-width: 0;
 }
 
-/* The mark sits on the text's x-height, not its baseline. */
-.byline > span:first-child:not(:only-child) {
+/* The agent glyph sits on the text's x-height, in the line's own ink. */
+.glyph {
+  flex: none;
   align-self: center;
+  width: 1em;
+  height: 1em;
 }

@@ -45,6 +45,7 @@ fn land(c: &Catalog, name: &str, controller: u8) -> mtg_core::VisibleObject {
         keywords: vec![],
         granted_abilities: vec![],
         gained_abilities: vec![],
+        copy_exceptions: vec![],
         restrictions: vec![],
         activation_ban: None,
         token: None,
