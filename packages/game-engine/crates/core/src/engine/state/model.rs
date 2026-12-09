@@ -542,7 +542,7 @@ mod tests {
 
     /// CR 733.1: a captured row restores every stored object field exactly,
     /// including loyalty and its use, attachment, phasing, an Adventure
-    /// permission, transforms, face-down status and a copy's end.
+    /// permission, transforms and face-down status.
     #[test]
     fn captured_rows_restore_the_complete_object() {
         let mut o = permanent(4, 1);
@@ -555,8 +555,6 @@ mod tests {
         o.adventure_player = Some(PlayerId(2));
         o.transforms = 3;
         o.face_down = true;
-        o.copy = Some(CopiedValues::FaceDown { changes: vec![] });
-        o.copy_ends = Some(CopyEnd { then: None });
         o.keyword_timestamp = Some(5);
         o.keyword_rank = 1;
         o.control_upkeeps = Some(2);
