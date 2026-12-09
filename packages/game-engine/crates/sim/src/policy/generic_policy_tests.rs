@@ -41,6 +41,7 @@ mod board {
             attachments: vec![],
             keywords: d.keywords.clone(),
             granted_abilities: vec![],
+            gained_abilities: vec![],
             restrictions: vec![],
             activation_ban: None,
             token: None,

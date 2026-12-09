@@ -5,7 +5,8 @@
 //!
 //! Seat 0 controls two Mirrors (cards 0, 1), Grizzly Bears (2) and seven
 //! Mountains (3-9), with a Forest (10) in hand; seat 1 controls Levitation
-//! (11) and Pegasus Refuge (12).
+//! (11) and Pegasus Refuge (12). Seat 0 also controls Thespian's Stage
+//! (13) and four Islands (14-17), with Relm's Sketching (18) in hand.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
@@ -24,14 +25,29 @@ const LEVITATION: &str = record!("94b703c4-5584-4913-8365-7e9f2f535c2d");
 /// "{2}, Discard a card: Create a 1/1 white Pegasus creature token with
 /// flying."
 const PEGASUS_REFUGE: &str = record!("07462467-e4a3-409e-bcef-9cc92ca4c299");
+/// "{T}: Add {C}. {2}, {T}: This land becomes a copy of target land, except
+/// it has this ability."
+const THESPIANS_STAGE: &str = record!("b01e698b-608a-4fc7-8073-b01d044743ec");
+/// "Create a token that's a copy of target artifact, creature, or land."
+const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
 
+const PRINTED: ActivatedAbilityIdentity<ObjectId, EffectKey> =
+    ActivatedAbilityIdentity::Printed { index: 0 };
+const GAINED: ActivatedAbilityIdentity<ObjectId, EffectKey> =
+    ActivatedAbilityIdentity::Gained { index: 0 };
 const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn game() -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [MIRAGE_MIRROR, LEVITATION, PEGASUS_REFUGE] {
+    for raw in [
+        MIRAGE_MIRROR,
+        LEVITATION,
+        PEGASUS_REFUGE,
+        THESPIANS_STAGE,
+        RELMS_SKETCHING,
+    ] {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("copy effect witness card did not lower: {result:?}");
@@ -60,6 +76,11 @@ fn game() -> Game {
     for name in ["Levitation", "Pegasus Refuge"] {
         board = board.permanent_or_hand(name, 1, 1, false);
     }
+    board = board.permanent_or_hand("Thespian's Stage", 0, 0, false);
+    for _ in 0..4 {
+        board = board.permanent_or_hand("Island", 0, 0, false);
+    }
+    board = board.permanent_or_hand("Relm's Sketching", 0, 0, true);
     Game::with_trace(board.libraries("Forest", 20).prepare(), TraceMode::Detailed)
 }
 
@@ -102,22 +123,17 @@ fn settled(g: &mut Game, targets: &[ObjectId], step: TurnStep) {
     assert_restorable(g);
 }
 
-/// Seat 0 activates `object`'s printed ability `index` at `target`, paying
-/// with `lands` and then discarding `discard`, and it resolves.
+/// Seat 0 activates `object`'s `ability` at `target`, paying with `lands`
+/// and then discarding `discard`, and it resolves.
 fn activate(
     g: &mut Game,
     object: ObjectId,
+    ability: ActivatedAbilityIdentity<ObjectId, EffectKey>,
     target: Option<ObjectId>,
     lands: &[u32],
     discard: Option<ObjectId>,
 ) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
+    Driver::action(g, Action::ActivateAbility { object, ability });
     if let Some(target) = target {
         Driver::pick_object(g, target);
     }
@@ -155,7 +171,7 @@ fn mirage_mirror_becomes_a_copy_until_end_of_turn() {
     settled(&mut g, &[], TurnStep::PrecombatMain);
 
     // The copy is a 2/2 Bears, published as one, and attacks.
-    activate(&mut g, mirror, Some(bears), &[3, 4], None);
+    activate(&mut g, mirror, PRINTED, Some(bears), &[3, 4], None);
     let copy = g.characteristics(mirror).unwrap();
     assert_eq!(
         (copy.power, copy.toughness),
@@ -163,8 +179,8 @@ fn mirage_mirror_becomes_a_copy_until_end_of_turn() {
     );
     row(&g, mirror_oracle, Some(BEARS));
     // The other Mirror makes a token with the copied enchantment's ability.
-    activate(&mut g, other, Some(refuge), &[5, 6], None);
-    activate(&mut g, other, None, &[7, 8], Some(forest));
+    activate(&mut g, other, PRINTED, Some(refuge), &[5, 6], None);
+    activate(&mut g, other, PRINTED, None, &[7, 8], Some(forest));
     let tokens: Vec<_> = g
         .state
         .rules
@@ -189,10 +205,81 @@ fn mirage_mirror_becomes_a_copy_until_end_of_turn() {
             .keywords
             .contains(&KeywordAbility::Flying)
     );
-    activate(&mut g, mirror, Some(levitation), &[3, 4], None);
+    activate(&mut g, mirror, PRINTED, Some(levitation), &[3, 4], None);
     let flying = row(&g, BEARS, None)
         .keywords
         .contains(&KeywordAbility::Flying);
     assert!(flying);
+    assert_recoverable((&g).into());
+}
+
+/// Thespian's Stage becomes a copy of a Mountain except it has its copy
+/// ability (CR 707.9a): it is a Mountain with that one gained ability. A
+/// Mirror copying the Stage copies the exception too (CR 707.3), and its
+/// gained ability resolves as the Stage's, making the Mirror an Island that
+/// keeps it. Relm's Sketching's token copy of the Stage keeps it as well, and
+/// taps for the Mountain's red, not the Stage's colourless.
+#[test]
+fn thespians_stage_becomes_a_copy_except_it_has_this_ability() {
+    let mut g = game();
+    let [mirror, mountain, stage, island] = [0, 3, 13, 14].map(|card| Driver::object(&g, card));
+    let oracle = |name: &str| {
+        g.prepared
+            .catalog
+            .definitions
+            .iter()
+            .find(|d| d.name == name)
+            .unwrap()
+            .oracle_id
+            .clone()
+    };
+    let [stage_oracle, mirror_oracle, mountain_oracle, island_oracle] =
+        ["Thespian's Stage", "Mirage Mirror", "Mountain", "Island"].map(oracle);
+    let gained = vec![VisibleGainedAbility {
+        oracle_id: stage_oracle.clone(),
+        face: CardFace::Front,
+        index: 0,
+    }];
+    settled(&mut g, &[], TurnStep::PrecombatMain);
+
+    activate(&mut g, stage, PRINTED, Some(mountain), &[4, 5], None);
+    let copy = row(&g, &stage_oracle, Some(&mountain_oracle));
+    assert_eq!(copy.gained_abilities, gained);
+    activate(&mut g, mirror, PRINTED, Some(stage), &[6, 7], None);
+    let copy = row(&g, &mirror_oracle, Some(&mountain_oracle));
+    assert_eq!(copy.gained_abilities, gained);
+    activate(&mut g, mirror, GAINED, Some(island), &[8, 9], None);
+    let copy = row(&g, &mirror_oracle, Some(&island_oracle));
+    assert_eq!(copy.gained_abilities, gained);
+
+    Driver::cast(&mut g, CardId(18));
+    Driver::pick_object(&mut g, stage);
+    Driver::pay(&mut g, &[14, 15, 16, 17]);
+    settled(&mut g, &[], TurnStep::PrecombatMain);
+    let QueryResult::Complete(QueryValue::Observation(view)) = g.observe(P0, Budget::unlimited())
+    else {
+        panic!("observation unavailable");
+    };
+    let token = view
+        .view
+        .objects
+        .iter()
+        .find(|o| o.token.is_some())
+        .unwrap();
+    assert_eq!(
+        (token.copied_oracle_id.as_deref(), &token.gained_abilities),
+        (Some(mountain_oracle.as_str()), &gained)
+    );
+    let token = g.state.rules.tokens.keys().next().unwrap();
+    let token = g.state.rules.objects[token].id;
+    Driver::action(&mut g, Action::ActivateMana { object: token });
+    Driver::request(&mut g, u64::MAX);
+    let pool: Vec<_> = g.state.rules.players[0]
+        .mana
+        .iter()
+        .filter(|(_, n)| **n > Quantity::zero())
+        .map(|(c, n)| (*c, n.clone()))
+        .collect();
+    assert_eq!(pool, [(Color::R, Quantity::from_u64(1))]);
     assert_recoverable((&g).into());
 }

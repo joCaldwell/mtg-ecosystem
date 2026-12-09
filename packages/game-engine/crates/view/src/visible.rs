@@ -307,6 +307,11 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// its keywords. Each names its grant and carries the granted ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
+    /// CR 707.9a: activated abilities this permanent's copiable values
+    /// gained from copy exceptions, in order; public like its copied card.
+    /// `ActivatedAbilityIdentity::Gained` indexes this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gained_abilities: Vec<VisibleGainedAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<CreatureRestriction>,
     /// CR 602.5, 605.1a: the activated abilities of this battlefield
@@ -388,6 +393,7 @@ impl<H, E> VisibleObject<H, E> {
                 .into_iter()
                 .map(|a| a.map_handles(&mut convert, &mut effect))
                 .collect(),
+            gained_abilities: self.gained_abilities,
             restrictions: self.restrictions,
             activation_ban: self.activation_ban,
             token: self.token,
@@ -1169,8 +1175,12 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 
 /// CR 602.1, 602.2: the activated ability an action activates or a stack
 /// item came from: an index into its source's printed activated abilities,
-/// or an activated ability a battlefield static or a resolved effect grants
-/// it, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
+/// an activated ability a battlefield static or a resolved effect grants
+/// it, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a),
+/// or one its copiable values gained from a copy exception, an index into
+/// `VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part
+/// of the copiable values (layer 1), not a grant (layer 6); only an action
+/// names one, and its stack item names the printed ability it is.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1180,20 +1190,21 @@ impl<O, E> ManaAbilityIdentity<O, E> {
 pub enum ActivatedAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
     Printed { index: u32 },
     Granted { grant: GrantedAbilityId<O, E> },
+    Gained { index: u32 },
 }
 impl<O, E> ActivatedAbilityIdentity<O, E> {
     /// The printed index this identity names.
     pub fn printed_index(&self) -> Option<u32> {
         match self {
             Self::Printed { index } => Some(*index),
-            Self::Granted { .. } => None,
+            Self::Granted { .. } | Self::Gained { .. } => None,
         }
     }
     /// The grant this identity names.
     pub fn granted(&self) -> Option<&GrantedAbilityId<O, E>> {
         match self {
-            Self::Printed { .. } => None,
             Self::Granted { grant } => Some(grant),
+            Self::Printed { .. } | Self::Gained { .. } => None,
         }
     }
     pub fn map_handles<T, F>(
@@ -1203,6 +1214,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
     ) -> ActivatedAbilityIdentity<T, F> {
         match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.map_handles(convert, effect),
             },
@@ -1215,6 +1227,7 @@ impl<O, E> ActivatedAbilityIdentity<O, E> {
     ) -> Result<ActivatedAbilityIdentity<T, F>, X> {
         Ok(match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
                 grant: grant.try_map_handles(convert, effect)?,
             },
@@ -1335,6 +1348,18 @@ impl<O, E> VisibleGrantedAbility<O, E> {
             ability: self.ability,
         }
     }
+}
+
+/// CR 707.9a: an activated ability a copy exception added to copiable
+/// values: the printed ability `index` of the card `oracle_id`'s `face`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "VisibleGainedAbility")]
+pub struct VisibleGainedAbility {
+    pub oracle_id: String,
+    #[serde(default, skip_serializing_if = "CardFace::is_front")]
+    pub face: CardFace,
+    pub index: u32,
 }
 
 #[derive(

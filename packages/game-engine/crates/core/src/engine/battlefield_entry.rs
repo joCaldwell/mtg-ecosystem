@@ -403,9 +403,9 @@ pub(super) fn entry_definition<'a>(
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
     Ok(
-        if entrant.face_down || entrant.copy == Some(CopiedValues::FaceDown) {
+        if entrant.face_down || matches!(entrant.copy, Some(CopiedValues::FaceDown)) {
             face_down::face_down_definition()
-        } else if let Some(CopiedValues::Card { key }) = entrant.copy {
+        } else if let Some(CopiedValues::Card { key, .. }) = entrant.copy {
             // CR 707.5: the values it enters as a copy of.
             txn.face_definition(key)?
         } else if let Some(token) = token {

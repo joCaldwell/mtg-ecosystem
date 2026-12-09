@@ -24,7 +24,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, Stat};
+use mtg_contracts::kir::{Amount, Change, CopyException, Stat};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -56,15 +56,18 @@ impl RulesTxn {
     }
 
     /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
-    /// `original`'s copiable values as they are now; an original no longer
-    /// on the battlefield is not copied.
+    /// `original`'s copiable values as they are now, with the resolving
+    /// `entry`'s `exceptions` (CR 707.9); an original no longer on the
+    /// battlefield is not copied.
     #[inline]
     pub(in crate::engine) fn copy_effect(
         &self,
         targets: &[ObjectId],
         original: Option<ObjectId>,
+        exceptions: &[CopyException],
+        entry: &StackInstance,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        copy_effect(self, targets, original)
+        copy_effect(self, targets, original, exceptions, entry)
     }
 
     #[inline]
@@ -248,9 +251,9 @@ fn continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
-    // CR 608.2b, 400.7: an announced original still legal, the source, or
-    // the event's object, still on the battlefield, is copied.
-    if let [Change::Copy { of }] = changes.as_slice() {
+    // CR 608.2b, 400.7: an announced original still legal, or the source,
+    // still on the battlefield, is copied.
+    if let [Change::Copy { of, exceptions }] = changes.as_slice() {
         let original = match of {
             Ref::Target { slot } => {
                 let slot = *slot as usize;
@@ -263,10 +266,9 @@ fn continuous_kind(
                 )
             }
             Ref::Source => Some(entry.source_id()?),
-            Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role),
             _ => return Err("unaudited copy original".into()),
         };
-        return txn.copy_effect(&targets, original);
+        return txn.copy_effect(&targets, original, exceptions, entry);
     }
     let announced_x = if changes.iter().any(RulesTxn::reads_announced_x) {
         let x = txn.announced_x(entry)?.ok_or("missing announced X")?;
@@ -357,6 +359,8 @@ fn copy_effect(
     txn: &RulesTxn,
     targets: &[ObjectId],
     original: Option<ObjectId>,
+    exceptions: &[CopyException],
+    entry: &StackInstance,
 ) -> Result<Option<ResolvedEffectKind>, String> {
     let [target] = targets else {
         return Err("copy effect names one recipient".into());
@@ -364,9 +368,33 @@ fn copy_effect(
     let Some(original) = original.filter(|&o| txn.is_battlefield_object(o)) else {
         return Ok(None);
     };
+    let mut values = CopiedValues::of(txn, original)?;
+    for exception in exceptions {
+        match exception {
+            // CR 707.9a, 113.7a: the printed activated ability resolving,
+            // read from the values it was activated from.
+            CopyException::ThisAbility {} => {
+                let StackKind::Activated {
+                    ability: ActivatedAbilityIdentity::Printed { index },
+                    ..
+                } = entry.kind
+                else {
+                    return Err("this ability names no printed activated ability".into());
+                };
+                let ability = AbilityKey {
+                    key: entry.program_key()?,
+                    index,
+                };
+                // CR 708.2: face-down values have no abilities to add to.
+                if let CopiedValues::Card { gained, .. } = &mut values {
+                    gained.push(ability);
+                }
+            }
+        }
+    }
     Ok(Some(ResolvedEffectKind::Copy {
         target: *target,
-        values: CopiedValues::of(txn, original)?,
+        values,
     }))
 }
 fn continuous_amount(
