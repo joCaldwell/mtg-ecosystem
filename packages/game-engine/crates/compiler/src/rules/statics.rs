@@ -1580,7 +1580,10 @@ fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
         ast::Amount::Count(n) => Ok(Amount::Count {
             set: counted_set(&n.of, None)?,
         }),
-        ast::Amount::CastCount(n) => command_zone_casts(n),
+        ast::Amount::CastCount(_) => match crate::compose::history_amount(value) {
+            Ok(Some(query)) => Ok(query.amount()),
+            _ => Err(gap("amount:cast-count")),
+        },
         // CR 122.1: counters of one kind on the source itself.
         ast::Amount::CounterCount(_) => crate::operands::source_counter_amount(value)
             .map_err(|_| gap("conditional:amount:counter_count")),
@@ -1599,43 +1602,6 @@ fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
         }
         other => Err(gap(&format!("conditional:amount:{}", variant(other)))),
     }
-}
-
-/// CR 601.2i, 903.3 and 903.8: the controller's completed casts from the
-/// command zone of cards designated as commanders for this game.
-fn command_zone_casts(n: &ast::AmountCastCount) -> Result<Amount, Failure> {
-    let terms = &*n.what;
-    if n.during != ast::AmountCastCountDuring::ThisGame
-        || !matches!(&*n.who, ast::AmountPlayerActionCountWho::PlayerRef(who)
-            if matches!(&**who, ast::PlayerRef::You(_)))
-        || !matches!(
-            n.from.as_deref(),
-            Some(ast::ZoneRef {
-                zone: ast::Zone::Command,
-                depth: None,
-                position: None,
-                owner: None,
-            })
-        )
-        || n.not_from.is_some()
-        || terms.cls != Some(ast::ObjectFilterCls::Spell)
-        || terms.commander.is_none()
-        || !matches!(terms.own, None | Some(ast::ObjectFilterOwn::You))
-        || present_fields(terms)
-            .iter()
-            .any(|field| !matches!(*field, "cls" | "commander" | "own"))
-    {
-        return Err(gap("amount:cast-count:game-command-zone"));
-    }
-    Ok(kir::HistoryQuery::casts(
-        kir::HistoryWindow::Game,
-        kir::HistoryPlayer::Controller,
-        kir::HistoryCast {
-            from: Some(kir::HistoryZone::Command),
-            ..kir::HistoryCast::default()
-        },
-    )
-    .amount())
 }
 
 /// CR 604.1, 611.3a: a static ability's condition
@@ -3032,13 +2998,20 @@ fn modify(
     x: &ast::StaticEffectModify,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    if x.condition_scope.is_some()
-        || x.duration.is_some()
-        || x.bindings.is_some()
-        || x.modifiers.is_empty()
-    {
+    if x.condition_scope.is_some() || x.duration.is_some() || x.modifiers.is_empty() {
         return Err(gap("modifier:qualifier"));
     }
+    // CR 611.3a, 613.4c: "where X is [a number]" is read again whenever the
+    // static's changes are applied. One binding, read by a +X/+X bonus.
+    let bound = match x.bindings.as_deref() {
+        None => None,
+        Some([binding]) => {
+            let ast::LitX::X = binding.variable;
+            Some(amount(&binding.value)?)
+        }
+        Some(_) => return Err(gap("modifier:bindings")),
+    };
+    let mut bound_read = false;
     if let Some((filter, cast)) = cast_spells(&x.what) {
         return spell_ability_grant(x, filter, cast, site);
     }
@@ -3137,9 +3110,17 @@ fn modify(
                 }
                 _ => {
                     plain!(m);
+                    let mut stat = |n: &ast::SignedAmount| match (&bound, &*n.amount, &*n.sign) {
+                        (Some(bound), ast::Amount::X(_), ast::SignedAmountSign::N1) => {
+                            bound_read = true;
+                            Ok(bound.clone())
+                        }
+                        (Some(_), ast::Amount::X(_), _) => Err(gap("modifier:bound-penalty")),
+                        _ => signed(n),
+                    };
                     Change::PowerToughness {
-                        power: signed(&m.power)?,
-                        toughness: signed(&m.toughness)?,
+                        power: stat(&m.power)?,
+                        toughness: stat(&m.toughness)?,
                     }
                 }
             },
@@ -3385,6 +3366,9 @@ fn modify(
             other => return Err(gap(&format!("modifier:{}", variant(other)))),
         };
         changes.push(change);
+    }
+    if bound.is_some() && !bound_read {
+        return Err(gap("modifier:bindings"));
     }
     if !rules.is_empty() && changes.iter().any(|c| c.layer() <= kir::Layer::Color) {
         return Err(gap("modifier:mixed-selection-layer"));

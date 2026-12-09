@@ -20,6 +20,10 @@ macro_rules! record {
 
 const INVADE_THE_CITY: &str = record!("583a4744-89fb-4bd6-8d4c-c3d845e2e19c");
 const ESPER_SENTINEL: &str = record!("5def9f38-0a0b-4e8d-9f9d-29dcb46520b4");
+const ESSENCE_PULSE: &str = record!("0d4bd5e0-8346-4025-8694-d2e1897ee0c2");
+const PAINFUL_TRUTHS: &str = record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2");
+const OBUUN: &str = record!("28fcf855-6372-4d6b-b3fd-76f85247f309");
+const BONEHOARD: &str = record!("83c69c05-173d-4c1b-9541-1dde474fef5f");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -108,15 +112,15 @@ fn zone(g: &Game, id: u32) -> Zone {
     g.state.rules.objects[&CardId(id)].zone
 }
 
-/// The Army tokens on the battlefield, by object.
-fn armies(g: &Game) -> Vec<ObjectId> {
+/// The tokens of `subtype` on the battlefield, by object.
+fn tokens(g: &Game, subtype: &str) -> Vec<ObjectId> {
     g.state
         .rules
         .objects
         .values()
         .filter(|o| o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card))
         .map(|o| o.id)
-        .filter(|id| g.characteristics(*id).unwrap().has_subtype("Army"))
+        .filter(|id| g.characteristics(*id).unwrap().has_subtype(subtype))
         .collect()
 }
 
@@ -153,7 +157,7 @@ fn amass_x_counts_the_graveyard_once_as_it_resolves() {
         resolve(&mut g);
         assert_eq!(zone(&g, 0), graveyard(0));
         assert_eq!(g.state.rules.tokens.len(), 1, "amass created one Army");
-        let armies = armies(&g);
+        let armies = tokens(&g, "Army");
         if counted {
             let [army] = armies[..] else {
                 panic!("one Army survives: {armies:?}");
@@ -246,4 +250,68 @@ fn esper_sentinel_reads_last_known_power_after_it_leaves() {
     assert!(next_choice(&mut g).is_none());
     checked(&g);
     assert_eq!(hand_size(&g, P1), hand, "P0 paid, so P1 does not draw");
+}
+
+/// Pass (targeting `target`) until the stack settles in `step`.
+fn settle_in(g: &mut Game, target: ObjectId, step: TurnStep) {
+    loop {
+        let d = Driver::request(g, u64::MAX);
+        let rules = &g.state.rules;
+        if d.reason == Reason::Priority
+            && rules.turn.step == step
+            && rules.stack.is_empty()
+            && rules.pending_triggers.is_empty()
+        {
+            return checked(g);
+        }
+        let answer = match d.reason {
+            Reason::Targets { .. } => {
+                d.entity_targets(vec![TargetEntity::Object { object: target }])
+            }
+            _ => mtg_witness::temporary::pass(&d),
+        };
+        g.respond(d.player, d.id, answer).unwrap();
+    }
+}
+
+/// X from colours spent (Painful Truths), creature cards in graveyards
+/// (Bonehoard), the source's power (Obuun) and life gained (Essence Pulse).
+#[test]
+fn x_binds_history_and_source_amounts() {
+    let b = board(&[PAINFUL_TRUTHS, BONEHOARD, ESSENCE_PULSE, OBUUN])
+        .life(P0, 20.into())
+        .permanent_or_hand("Painful Truths", 0, 0, true)
+        .permanent_or_hand("Bonehoard", 0, 0, true)
+        .permanent_or_hand("Essence Pulse", 0, 0, true)
+        .permanent_or_hand("Obuun, Mul Daya Ancestor", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false);
+    let b = (7..16).fold(b, |b, _| b.permanent_or_hand("Swamp", 0, 0, false));
+    let b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
+    let mut g = game(b.card("Grizzly Bears", 1, 1, Zone::Graveyard { owner: P1 }));
+    let forest = Driver::object(&g, 4);
+    for (card, lands, step) in [
+        (0, &[7, 5, 6][..], TurnStep::PrecombatMain),
+        (1, &[8, 9, 10, 11], TurnStep::PrecombatMain),
+    ] {
+        Driver::cast(&mut g, CardId(card));
+        Driver::pay(&mut g, lands);
+        settle_in(&mut g, forest, step);
+    }
+    assert_eq!(hand_size(&g, P0), 3);
+    assert_eq!(g.state.rules.players[0].life, Quantity::from(18));
+    let [germ] = tokens(&g, "Germ")[..] else {
+        panic!("one Germ")
+    };
+    assert_eq!(g.characteristics(germ).unwrap().power, Some(1.into()));
+    settle_in(&mut g, forest, TurnStep::BeginningCombat);
+    assert_eq!(g.characteristics(forest).unwrap().power, Some(3.into()));
+    settle_in(&mut g, forest, TurnStep::PostcombatMain);
+    Driver::cast(&mut g, CardId(2));
+    Driver::pay(&mut g, &[12, 13, 14, 15]);
+    settle_in(&mut g, forest, TurnStep::PostcombatMain);
+    assert_eq!(g.state.rules.players[0].life, Quantity::from(20));
+    assert_eq!(zone(&g, 16), Zone::Graveyard { owner: P1 });
+    assert!(tokens(&g, "Germ").is_empty());
 }

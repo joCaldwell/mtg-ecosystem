@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 
-export type ClientId = "claude-code" | "claude-code-oauth" | "codex" | "chatgpt" | "claude-ai" | "http" | "stdio";
+export type ClientId = "claude-code" | "claude-code-oauth" | "codex" | "chatgpt" | "claude-ai" | "gemini" | "http" | "stdio";
 
 export type Part = { prose: ReactNode } | { code: string; label: string };
 
@@ -97,6 +97,12 @@ export function clientConfigs(url: string, token: string, stdio: string | undefi
     ] }, { id: "chatgpt", label: "ChatGPT with OAuth", parts: [
       { prose: <>In ChatGPT, enable developer mode in Settings → Apps, then create an app with this MCP URL and OAuth authentication. Connect, sign in and approve deck-builder access. Your plan or workspace must allow custom apps; a public HTTPS address is required.</> },
       { label: "ChatGPT MCP URL", code: url },
+    ] });
+    // https://support.google.com/gemini/answer/17209137
+    if (url.startsWith("https://")) clients.push({ id: "gemini", label: "Gemini with OAuth", parts: [
+      { prose: <>In <a href="https://gemini.google.com/apps" target="_blank" rel="noreferrer">Gemini Connected Apps</a>, choose Add a custom app and paste this into MCP Server URL.</> },
+      { label: "Gemini MCP server URL", code: url },
+      { prose: <>In Gemini, expand Additional settings and choose Copy redirect URI. Paste it below to create your OAuth credentials.</> },
     ] });
   }
 

@@ -81,12 +81,15 @@ fn life(
     let player = actor(who).ok_or_else(|| reject("life_change:who"))?;
     let (cmp, value) =
         fixed_comparison(comparison).ok_or_else(|| reject("life_change:comparison"))?;
+    let query = HistoryQuery::life(
+        turn_window(*during),
+        player,
+        *change == ast::PlayerFilterLifeChangeChange::Gained,
+    );
     // CR 119.3: "a player" or "an opponent" names one player's total, never
     // a sum across players. The maximum answers only a positive lower bound.
     let aggregate = match player {
-        HistoryPlayer::Controller => HistoryAggregate::Sum {
-            field: HistoryField::Amount {},
-        },
+        HistoryPlayer::Controller => query.aggregate,
         _ if (cmp, value) == (Cmp::AtLeast, 1) => HistoryAggregate::Exists {},
         _ if cmp == Cmp::AtLeast && value > 1 => HistoryAggregate::MaxPerPlayer {
             field: Some(HistoryField::Amount {}),
@@ -94,17 +97,95 @@ fn life(
         _ => return Err(reject("life_change:per_player_amount")),
     };
     Ok(Check {
-        query: HistoryQuery {
-            window: turn_window(*during),
-            event: HistoryEvent::Life {
-                gain: *change == ast::PlayerFilterLifeChangeChange::Gained,
-            },
-            player,
-            aggregate,
-        },
+        query: HistoryQuery { aggregate, ..query },
         cmp,
         value: value.into(),
     })
+}
+
+/// A number read from committed history: the life you or your opponents
+/// gained or lost this turn (CR 119.3), the mana or colours of mana spent to
+/// cast this spell (CR 105.1, 601.2h), or your spells cast this turn or
+/// your commander casts from the command zone (CR 601.2i, 903.8).
+/// `Ok(None)`: the amount does not read history. `Err` names the refusal.
+pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery>, &'static str> {
+    let you = |who: &ast::AmountPlayerActionCountWho| {
+        matches!(who, ast::AmountPlayerActionCountWho::PlayerRef(who)
+            if matches!(who.as_ref(), ast::PlayerRef::You(_)))
+    };
+    Ok(Some(match amount {
+        ast::Amount::LifeChange(life) => {
+            let ast::LitThisTurn::ThisTurn = life.during;
+            let player = match life.who.as_ref() {
+                who if you(who) => HistoryPlayer::Controller,
+                // CR 119.3: "your opponents" sums every opponent's change.
+                ast::AmountPlayerActionCountWho::PlayerRef(who)
+                    if matches!(who.as_ref(), ast::PlayerRef::EachOpponent(_)) =>
+                {
+                    HistoryPlayer::Opponents
+                }
+                _ => return Err("life_change:who"),
+            };
+            HistoryQuery::life(
+                HistoryWindow::Turn,
+                player,
+                life.change == ast::PlayerFilterLifeChangeChange::Gained,
+            )
+        }
+        ast::Amount::ManaSpent(spent) => {
+            if spent.source.is_some() || !matches!(spent.what.as_ref(), ast::ObjectRef::This(_)) {
+                return Err("mana_spent:subject");
+            }
+            match spent.quantity {
+                ast::AmountManaSpentQuantity::Total => HistoryQuery::mana_spent(None),
+                ast::AmountManaSpentQuantity::DistinctColors => HistoryQuery::colors_spent(),
+                // CR 106.3: snow is a property of the mana's source, which
+                // the cast record does not keep.
+                ast::AmountManaSpentQuantity::Snow => return Err("mana_spent:snow"),
+            }
+        }
+        ast::Amount::CastCount(count) => {
+            let what = count.what.as_ref();
+            let spells = what.cls == Some(ast::ObjectFilterCls::Spell);
+            let this_turn = count.during == ast::AmountCastCountDuring::ThisTurn
+                && count.from.is_none()
+                && present_fields(what).as_slice() == ["cls"];
+            // CR 903.8: commander casts from the command zone, for the tax.
+            let commanders = count.during == ast::AmountCastCountDuring::ThisGame
+                && matches!(
+                    count.from.as_deref(),
+                    Some(ast::ZoneRef {
+                        zone: ast::Zone::Command,
+                        depth: None,
+                        position: None,
+                        owner: None,
+                    })
+                )
+                && what.commander.is_some()
+                && matches!(what.own, None | Some(ast::ObjectFilterOwn::You))
+                && present_fields(what)
+                    .iter()
+                    .all(|field| matches!(*field, "cls" | "commander" | "own"));
+            if !you(&count.who) || count.not_from.is_some() || !spells || !(this_turn || commanders)
+            {
+                return Err("cast_count:shape");
+            }
+            let (window, from) = if commanders {
+                (HistoryWindow::Game, Some(HistoryZone::Command))
+            } else {
+                (HistoryWindow::Turn, None)
+            };
+            HistoryQuery::casts(
+                window,
+                HistoryPlayer::Controller,
+                HistoryCast {
+                    from,
+                    ..HistoryCast::default()
+                },
+            )
+        }
+        _ => return Ok(None),
+    }))
 }
 
 // CR 121.1, 701.7, 701.9: the ledger counts individual draws, discards
