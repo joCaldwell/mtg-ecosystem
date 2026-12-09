@@ -43,12 +43,11 @@ import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.
 import { applyChanges, setQuantity, undo } from "./deck/membership.ts";
 import { getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
 import {
-  acceptItems,
-  acceptProposals,
+  applyReview,
   listProposals,
   pendingItemIds,
-  rejectItems,
   suggestChanges,
+  undoReview,
 } from "./deck/proposals.ts";
 import {
   createDeck,
@@ -483,37 +482,14 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("GET", /^\/api\/proposal-history$/, (actor) => ({
     proposals: listProposals(db, actor), document_edits: listDocumentEdits(db, actor),
   }));
-  const rule = (actor: Actor, ids: number[], body: any) =>
-    body.outcome === "accept"
-      ? acceptItems(db, actor, ids, String(body.reason ?? ""), { expected_revision: body.expected_revision, acknowledge_stale: body.acknowledge_stale })
-      : body.outcome === "reject"
-        ? rejectItems(db, actor, ids, String(body.reason ?? ""))
-        : (() => {
-            throw new ServiceError("A decision's outcome is 'accept' or 'reject'");
-          })();
-  const assertItemsInDeck = (actor: Actor, deckId: number, ids: number[]) => {
-    requireDeck(db, actor, deckId);
-    const belongs = db.prepare("SELECT 1 FROM proposal_items i JOIN proposals p ON p.id = i.proposal_id WHERE i.id = ? AND p.deck_id = ?");
-    if (ids.some(id => !belongs.get(id, deckId))) throw new ServiceError("Every proposal item must belong to this deck", 404);
-  };
-  route("POST", /^\/api\/decks\/(\d+)\/items\/rule$/, (actor, [id], body) => {
-    if (!Array.isArray(body.item_ids) || !body.item_ids.length || !body.item_ids.every((v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v > 0))
-      throw new ServiceError("item_ids must be a non-empty array of integers");
-    assertItemsInDeck(actor, num(id), body.item_ids);
-    rule(actor, body.item_ids, body);
-    return { state: state(actor, num(id)), inbox: inbox(actor) };
+  // A review is applied in one act and undone in one act (contract §8).
+  route("POST", /^\/api\/decks\/(\d+)\/review$/, (actor, [id], body) => {
+    const log_ids = applyReview(db, actor, num(id), num(body.expected_revision, "expected_revision"), body.decisions);
+    return { state: state(actor, num(id)), inbox: inbox(actor), log_ids };
   });
-  route("POST", /^\/api\/decks\/(\d+)\/proposals\/rule$/, (actor, [id], body) => {
-    if (!Array.isArray(body.proposals) || !body.proposals.every((p: any) => p && typeof p === "object" && Number.isSafeInteger(p.proposal_id) && p.proposal_id > 0 && (p.acknowledge_stale === undefined || typeof p.acknowledge_stale === "boolean")))
-      throw new ServiceError("proposals must be an array of proposal IDs and optional stale acknowledgements");
-    acceptProposals(db, actor, num(id), body.proposals, num(body.expected_revision, "expected_revision"), String(body.reason ?? ""));
-    return { state: state(actor, num(id)), inbox: inbox(actor) };
-  });
-  route("POST", /^\/api\/decks\/(\d+)\/proposals\/(\d+)\/rule$/, (actor, [id, pid], body) => {
-    const ids = pendingItemIds(db, actor, num(pid));
-    assertItemsInDeck(actor, num(id), ids);
-    rule(actor, ids, body);
-    return { state: state(actor, num(id)), inbox: inbox(actor) };
+  route("POST", /^\/api\/decks\/(\d+)\/review\/undo$/, (actor, [id], body) => {
+    const skipped = undoReview(db, actor, num(id), body.log_ids);
+    return { state: state(actor, num(id)), inbox: inbox(actor), skipped };
   });
   route("POST", /^\/api\/document-edits\/(\d+)\/rule$/, (actor, [editId], body) => {
     if (body.outcome !== "accept" && body.outcome !== "reject")
@@ -528,8 +504,11 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/decks\/(\d+)\/log\/(\d+)\/undo$/, (actor, [id, logId]) => {
     if (!db.prepare("SELECT 1 FROM log WHERE id = ? AND deck_id = ?").get(num(logId), num(id)))
       throw new ServiceError("Log entry does not belong to this deck", 404);
-    const result = undo(db, actor, num(logId));
-    return { state: state(actor, num(id)), skipped: result.skipped };
+    // A decision on a proposal is undone with the review it came from: its
+    // changes go back in front of the owner.
+    const decision = db.prepare("SELECT 1 FROM log WHERE id = ? AND proposal_id IS NOT NULL AND kind IN ('accept', 'reject')").get(num(logId));
+    const skipped = decision ? undoReview(db, actor, num(id), [num(logId)]) : undo(db, actor, num(logId)).skipped;
+    return { state: state(actor, num(id)), inbox: inbox(actor), skipped };
   });
   route("GET", /^\/api\/log$/, (actor, _p, _b, url) =>
     listLog(db, actor, {

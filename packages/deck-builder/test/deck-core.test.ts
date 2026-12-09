@@ -4,7 +4,7 @@ import { PermissionError } from "../src/actor.ts";
 import { CardResolutionError, lintProse, resolveCard, resolveCards, suggestNames } from "../src/cards.ts";
 import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/deck/log.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
-import { acceptItems, createProposal, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
+import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
 import { toRow } from "../src/ingest.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
@@ -163,4 +163,29 @@ test("commander eligibility admits legendary Vehicles and Spacecraft with a powe
     card("The Eternity Elevator", "Legendary Artifact — Spacecraft"),
     card("The One Ring", "Legendary Artifact"),
   ], [1, 1, 0, 0]);
+});
+
+test("a review applies kept and skipped changes across proposals in one act, and one undo puts them all back", () => {
+  const id = newDeck(db); add(db, id, "id-teferi", { role: "commander" }); add(db, id, "id-counterspell"); add(db, id, "id-forest");
+  const a = createProposal(db, AGENT, id, { items: [
+    { action: "cut", oracle_id: "id-counterspell", reason: "Swap.", group: "swap" },
+    { action: "add", oracle_id: "id-solring", reason: "Swap.", group: "swap" },
+  ] });
+  const b = createProposal(db, AGENT, id, { items: [{ action: "cut", oracle_id: "id-forest", reason: "Too many lands." }] });
+  const [cutItem, addItem] = pendingItemIds(db, OWNER, a);
+  const [forestItem] = pendingItemIds(db, OWNER, b);
+  const revision = () => getDeck(db, OWNER, id).revision;
+  assert.throws(() => applyReview(db, AGENT, id, revision(), [{ item_id: addItem, keep: true }]), PermissionError);
+  assert.throws(() => applyReview(db, OWNER, id, revision(), [{ item_id: addItem, keep: true }, { item_id: cutItem, keep: false }]), /as one change/);
+  // Keeping proposal a's swap does not make proposal b "changed since proposed".
+  const logIds = applyReview(db, OWNER, id, revision(), [
+    { item_id: cutItem, keep: true }, { item_id: addItem, keep: true }, { item_id: forestItem, keep: false, reason: "Need it." },
+  ]);
+  assert.deepEqual(names(id).sort(), ["Forest", "Sol Ring", "Teferi, Temporal Archmage"]);
+  assert.equal(getProposal(db, OWNER, b)!.stale, false);
+  assert.deepEqual(getLogEntry(db, OWNER, logIds[0])!.cards.map(c => c.group_id), ["swap", "swap"]);
+  undoReview(db, OWNER, id, logIds);
+  assert.deepEqual(names(id).sort(), ["Counterspell", "Forest", "Teferi, Temporal Archmage"]);
+  assert.deepEqual(pendingItemIds(db, OWNER, a).length + pendingItemIds(db, OWNER, b).length, 3);
+  assert.equal(getProposal(db, OWNER, b)!.status, "open");
 });

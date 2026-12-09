@@ -52,11 +52,11 @@ test("a Playgroups deck, suggestions and presence reach only fellow members the 
     const slug = setVisibility(db, owner, deck, "playgroups").slug!;
     blockUser(db, owner, "rival");
     const reads = (viewer: Actor | null) => { try { requireViewableDeck(db, viewer, slug); return true; } catch { return false; } };
-    const suggests = (actor: Actor) => { try { return suggestChanges(db, actor, slug, { add: ["id-forest"], note: "Try this" }).owner === owner.user_id; } catch { return false; } };
+    const suggests = (actor: Actor) => { try { return suggestChanges(db, actor, slug, { changes: [{ add: "id-forest" }], note: "Try this" }).owner === owner.user_id; } catch { return false; } };
     assert.deepEqual([owner, friend, rival, stranger, null].map(reads), [true, true, false, false, false]);
     assert.deepEqual([owner, friend, rival, stranger].map(suggests), [false, true, false, false]);
     // A change already waiting for the owner answers like any send, so pending proposals cannot be probed.
-    assert.equal(suggestChanges(db, friend, slug, { add: ["id-forest"] }).id, null);
+    assert.equal(suggestChanges(db, friend, slug, { changes: [{ add: "id-forest" }] }).id, null);
     // A member's comment on a group deck is a line in the owner's feed.
     postComment(db, friend, slug, "Nice deck");
     assert.deepEqual(playgroupPage(db, owner, id, () => true).playgroup.feed.filter(f => f.kind === "comment").map(f => f.kind === "comment" && f.excerpt), ["Nice deck"]);

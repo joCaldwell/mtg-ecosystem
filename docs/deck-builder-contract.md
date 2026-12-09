@@ -80,7 +80,7 @@ Memories are principal-scoped and never appear on shared or public views.
 
 ## 8. Proposals and decisions
 
-Proposal edits apply as atomic groups, record logged decisions and support owner undo.
+Proposal edits apply as atomic groups, record logged decisions and support owner undo. The owner reviews a deck's waiting changes together: each change (a swap is one) is kept or skipped, nothing applies until Apply, and Apply is one act with one undo that puts every decided change back in front of the owner. A proposal is stale only when the deck was edited or imported outside proposals after it was made.
 
 ## 9. Checks
 
@@ -195,7 +195,7 @@ Every social feature ships with these rules. Josh is the only moderator, so prev
 - Online presence is visible only within shared playgroups.
 - Playgroup games may use free-text chat; games with strangers use preset messages only.
 - Playgroup posts follow the comment rules and are visible only to members.
-- Only members of a playgroup the deck owner belongs to, unblocked by the owner, can suggest changes: one proposal of adds within the deck's identity, cuts and a note (≤1,000 characters, ≤30 cards) to the owner's Inbox.
+- Only members of a playgroup the deck owner belongs to, unblocked by the owner, can suggest changes: one proposal of changes (an add within the deck's identity, a cut, or an add in place of a cut, each with an optional reason ≤500 characters) and a note (≤1,000 characters, ≤30 cards) to the owner's Inbox.
 - No games between strangers until we run trusted servers and plan that play separately; a self-hosted server's owner sees every hidden zone.
 
 ### 19.2 Blocking
