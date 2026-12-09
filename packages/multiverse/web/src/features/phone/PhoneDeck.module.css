@@ -47,7 +47,7 @@
   color: var(--text);
   text-decoration: underline;
   text-decoration-color: var(--faint);
-  text-underline-offset: 3px;
+  text-underline-offset: var(--s-1);
 }
 
 .waiting[data-waiting-strip] { padding-inline: var(--s-5); }

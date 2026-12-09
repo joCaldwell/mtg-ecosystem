@@ -28,12 +28,12 @@
 }
 .name { max-width: 100%; border-radius: var(--r-sm); text-align: left; }
 button.name:hover { text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-2); }
-.rename { width: min(420px, 100%); }
+.rename { width: min(var(--deck-rename-w), 100%); }
 .lifecycle { display: flex; align-items: center; gap: var(--s-3); }
 
 .sub { margin: var(--s-3) 0 0; color: var(--text-soft); font-size: var(--text-lg); overflow-wrap: anywhere; }
 .link { color: var(--text); }
-.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { text-decoration: underline; text-underline-offset: var(--s-1); }
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin: var(--s-3) 0 0; color: var(--text-soft); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
 .powerLink { color: inherit; text-align: left; text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-1); }
 .powerLink:hover { color: var(--text); text-decoration-color: var(--sel); }
@@ -61,7 +61,7 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
 }
 .count > button + button { box-shadow: inset 1px 0 0 var(--line); border-radius: 0 var(--r-lg) var(--r-lg) 0; }
 .count > button:hover { color: var(--text); }
-.count b { color: var(--text); font-size: var(--text-xl); font-weight: 600; }
+.count b { color: var(--text); font-size: var(--text-xl); font-weight: var(--weight-heading); }
 .count b.warn { color: var(--warn); }
 .count b.error { color: var(--cut); }
 .clear { align-self: center; color: var(--add); }
@@ -87,7 +87,7 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
   padding: var(--s-4) var(--s-6);
 }
 .compact .top { flex-wrap: nowrap; min-width: 0; }
-.compact .title { font-family: inherit; font-size: var(--text-xl); font-weight: 600; letter-spacing: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact .title { font-family: inherit; font-size: var(--text-xl); font-weight: var(--weight-heading); letter-spacing: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compact .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 1099px) {

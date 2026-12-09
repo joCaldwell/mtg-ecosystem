@@ -95,8 +95,11 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
     ? `power ${bracketLabel(assessment.mapping)}${assessment.stale ? ", needs review" : ""}${target ? `, target ${bracketLabel(target.mapping)}` : ""}`
     : target ? `power not assessed, target ${bracketLabel(target.mapping)}` : "power not assessed";
 
+  const showPower = filled || !!assessment || !!target;
+  const hasLead = commanders.length > 0 || (candidates.length > 0 && !readOnly) || count > 0;
+
   const content = (
-    <header className={`${styles.header} ${compact ? styles.compact : ""} ${readOnly ? styles.archived : ""}`}>
+    <header className={`${styles.header} ${compact ? styles.compact : ""}`}>
       {!compact && <DeckPlate className={styles.plate} cards={commanders} identity={deck.color_identity} priority="high" />}
       <div className={styles.main}>
         {readOnly && !compact && <p className={styles.archiveNotice}>Archived decks are read-only. To make changes, switch this deck to Paper or Theorycrafted, or fork it.</p>}
@@ -135,7 +138,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
         </div>
 
         {!compact && <>
-          <p className={styles.sub}>
+          {(hasLead || deck.parent || deck.upstream) && <p className={styles.sub}>
             {commanders.length > 0 ? commanders.map((c, i) => (
               <span key={c.oracle_id} className={styles.commander}>{i > 0 && " and "}<CardRef name={c.name} card={c} /></span>
             )) : candidates.length > 0 && !readOnly ? (
@@ -145,17 +148,17 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
             ) : count > 0 ? (
               <Text tone="warn">No commander yet</Text>
             ) : null}
-            {deck.parent && <span>, a fork of <a className={styles.link} href={href({ page: "deck", deckId: deck.parent.id })}>{deck.parent.name}</a></span>}
-            {deck.upstream && <span>, copied from <a className={styles.link} href={href({ page: "shared", slug: deck.upstream.slug })}>{deck.upstream.owner_handle}/{deck.upstream.name}</a></span>}
-          </p>
-          <p className={styles.facts}>
-            {deck.color_identity && <ColorIdentity colors={deck.color_identity} />}
+            {deck.parent && <span>{hasLead ? ", a fork of " : "A fork of "}<a className={styles.link} href={href({ page: "deck", deckId: deck.parent.id })}>{deck.parent.name}</a></span>}
+            {deck.upstream && <span>{hasLead || deck.parent ? ", copied from " : "Copied from "}<a className={styles.link} href={href({ page: "shared", slug: deck.upstream.slug })}>{deck.upstream.owner_handle}/{deck.upstream.name}</a></span>}
+          </p>}
+          {(commanders.length > 0 || cost.as_of || showPower) && <p className={styles.facts}>
+            {commanders.length > 0 && <ColorIdentity colors={deck.color_identity} />}
             <span>
               {cost.as_of && <span title={costCaption(cost)}>About {wholePrice(cost.cents, cost.currency)}</span>}
-              {cost.as_of && (filled || assessment || target) && ", "}
-              {(filled || assessment || target) && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>{cost.as_of ? power : power[0].toUpperCase() + power.slice(1)}</button>}
+              {cost.as_of && showPower && ", "}
+              {showPower && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>{cost.as_of ? power : power[0].toUpperCase() + power.slice(1)}</button>}
             </span>
-          </p>
+          </p>}
           {/* The figures open the tabs that explain them. */}
           <div className={styles.count} role="group" aria-label="Deck counts">
             <button type="button" aria-description="Open stats" onClick={() => ui.setTab("stats")}>

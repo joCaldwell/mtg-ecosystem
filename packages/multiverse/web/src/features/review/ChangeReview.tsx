@@ -238,7 +238,7 @@ function ReceiptView({ receipt, busy, onUndo }: { receipt: Receipt; busy: boolea
       {receipt.proposals.map((p) => (
         <div key={p.id} className={styles.receipt}>
           <p>
-            <b><InlineText text={p.title} /></b> <span className={styles.quiet}>kept {p.kept.length}, skipped {p.skipped.length}</span>
+            <b>{p.title}</b> <span className={styles.quiet}>kept {p.kept.length}, skipped {p.skipped.length}</span>
             <br />
             <span className={styles.phrases}>
               {p.kept.map((ph, i) => <span key={i}>{i > 0 && ", "}<Phrase p={ph} /></span>)}
@@ -269,11 +269,14 @@ function phraseWords(p: ChangePhrase): string {
   return `${p.maybe ? "moving" : "cutting"} ${p.cut}${p.maybe ? " to Maybe" : ""}`;
 }
 
-/** A proposal's name in the receipt: its summary's first sentence. */
+/** A proposal's name in the receipt: the first sentence of its summary as
+ * plain text (card links and emphasis dropped), cut at a word. */
 function proposalTitle(p: Proposal): string {
-  const first = p.summary.trim().split(/(?<=[.!?])\s/)[0] ?? "";
+  const line = p.summary.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/[*_`]/g, "")
+    .split("\n").map((l) => l.replace(/^\s*(?:[-+]|\d+\.)\s+/, "").trim()).find(Boolean) ?? "";
+  const first = line.split(/(?<=[.!?])\s+(?=[A-Z])/)[0];
   if (!first) return `Changes from ${proposer(p).name}`;
-  return first.length > 90 ? `${first.slice(0, 89).trimEnd()}…` : first;
+  return first.length > 90 ? `${first.slice(0, 90).replace(/\s+\S*$/, "")}…` : first;
 }
 
 function applied(r: Receipt, deck: string): string {

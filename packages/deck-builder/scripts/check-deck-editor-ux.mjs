@@ -44,7 +44,7 @@ try {
     await audit(page);
 
     if (width === 375) {
-      const read = page.getByRole("link", { name: `Read deck · ${state.computed.card_count} cards`, exact: true });
+      const read = page.getByRole("link", { name: `${state.computed.card_count} of 100 cards`, exact: true });
       assert.ok((await read.boundingBox()).y < 500, "the shortcut is visible under the title");
       await read.click();
       assert.ok((await page.locator('#deck-list').boundingBox()).y >= 0);
@@ -71,7 +71,7 @@ try {
       if (state.computed.card_count !== 100) {
         // The compact header also has a stats/action row in the DOM. Select
         // the accessible card-count control, not that hidden row's first button.
-        assert.equal(await page.getByRole('button', { name: `${state.computed.card_count} / 100 cards`, exact: true }).evaluate(e => e.className.includes("_warn_")), true, "off-target card count is amber");
+        assert.equal(await page.getByRole('button', { name: `${state.computed.card_count} / 100 cards`, exact: true }).locator("b").evaluate(e => e.className.includes("_warn_")), true, "off-target card count is amber");
       }
       const numericSizes = await page.locator('[class*="_price_"], [class*="_count_"], [class*="_figure_"]').evaluateAll(elements => elements.map(e => parseFloat(getComputedStyle(e).fontSize)));
       assert.ok(numericSizes.length > 0 && numericSizes.every(size => size >= 12), "numeric metadata is at least 12px");

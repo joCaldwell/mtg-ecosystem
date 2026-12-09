@@ -370,6 +370,7 @@
   --deck-head-plate-w: 216px;
   --deck-head-plate-w-tablet: 160px;
   --deck-head-plate-w-phone: 120px;
+  --deck-rename-w: 420px;
   --art-backdrop-space: 160px;
   --art-backdrop-phone-space: 112px;
   /* Sidebar thumbnails sit in the icon column; quieter until current or hovered. */

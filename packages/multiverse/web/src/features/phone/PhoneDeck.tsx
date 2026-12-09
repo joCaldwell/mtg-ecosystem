@@ -51,13 +51,13 @@ function Deck() {
             {deck.category === "archived" && <p className={styles.archiveNotice}>Read-only. Switch to Paper or Theorycrafted, or fork to edit.</p>}
           </div>
           <div className={styles.lead}>
-            <DeckPlate className={styles.plate} cards={commanders} identity={deck.color_identity} priority="high" />
+            <DeckPlate cards={commanders} identity={deck.color_identity} priority="high" />
             <div className={styles.named}>
               <h1 className={styles.title}>{deck.name}</h1>
-              <p className={styles.commanders}>
+              {commanders.length > 0 && <p className={styles.commanders}>
                 {commanders.map((c, i) => <span key={c.oracle_id}>{i > 0 && " and "}<CardRef name={c.name} card={c} /></span>)}
-              </p>
-              <Chip className={styles.lifecycle}>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
+              </p>}
+              <Chip>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
             </div>
           </div>
           <p className={styles.facts}>

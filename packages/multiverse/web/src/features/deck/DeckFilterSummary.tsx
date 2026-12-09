@@ -18,7 +18,7 @@ export function DeckFilterSummary() {
   const total = matchCount(matches);
   const selected = tags.filter(tag => ui.tagIds.includes(tag.id)).map(tag => tag.name);
   const query = [ui.searchTerm.trim() ? `“${ui.searchTerm.trim()}”` : "", selected.length
-    ? `${ui.tagInverted ? "Not " : ""}${ui.tagMatch} of: ${selected.join(", ")}` : ""].filter(Boolean).join(", ");
+    ? `${ui.tagInverted ? "Not " : ""}${ui.tagMatch} of: ${selected.join(", ")}` : ""].filter(Boolean).join("; ");
 
   function clear(e: MouseEvent<HTMLButtonElement>) {
     const trigger = e.currentTarget;
