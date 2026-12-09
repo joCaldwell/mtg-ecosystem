@@ -1399,10 +1399,10 @@ export type Effect = EffectBase &
     | { effect: "player-rule"; rule: PlayerRule }
     /** CR 724.1, 724.3, 724.5: `who` controls `controlled` during that
      * player's next turn: the next turn that player actually takes (a skipped
-     * turn postpones it, 723.1b), the whole turn. `who` makes every choice and
+     * turn postpones it, 724.1b), the whole turn. `who` makes every choice and
      * decision `controlled` would make; only control of the player changes,
      * not of objects. A later such effect on the same player overwrites it
-     * (723.1a). */
+     * (724.1a). */
     | { effect: "control-player"; who: PlayerRef; controlled: PlayerRef; during: { turn: "next"; whose: PlayerRef } }
     /** See the static of the same name; lasts for the stated duration. */
     | { effect: "legend-rule-exemption"; what?: ObjectRef }
@@ -2137,10 +2137,10 @@ export type StaticEffect =
    * printed power/toughness box: the source is then also a creature, in
    * addition to its other types, with that box's base power and toughness.
    * Oracle text does not carry the box's numbers; they are the card's
-   * printed power/toughness in source metadata (721.2c), and the striation
+   * printed power/toughness in source metadata (722.2c), and the striation
    * is the one the Oracle reminder names ("It's an artifact creature at
    * N+."). The symbol and its contents are copiable; counters are not. The
-   * station keyword itself stays an ordinary keyword line (721.4). */
+   * station keyword itself stays an ordinary keyword line (722.4). */
   | { static: "station-band"; threshold: number; abilities: Ability[]; creature?: { basePT: "printed-box" } }
   | { static: "replacement"; replacement: ReplacementInstruction }
   | ({ static: "cost-modification"; scope: CostModificationScope } & CostModification)

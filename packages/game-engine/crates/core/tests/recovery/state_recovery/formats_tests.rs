@@ -336,7 +336,7 @@ fn granted_mana() -> Game {
     game
 }
 
-/// CR 733.1: a held mana receipt whose cost published actuals, as a
+/// CR 734.1: a held mana receipt whose cost published actuals, as a
 /// sacrificed source's would (cards admit sacrifice mana costs only on
 /// predefined tokens, which no fixture board here creates): its event
 /// identities and every ledger delta field. Only its JSON shape is
@@ -391,7 +391,7 @@ fn sacrificed_mana_receipt() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
-/// CR 605.3a-b, 733.1: a cast paid by Yavimaya Coast's second printed mana
+/// CR 605.3a-b, 734.1: a cast paid by Yavimaya Coast's second printed mana
 /// ability, sampled at its color choice (a nonzero ability index), inside its
 /// damage rider's suspended transaction, and with its kept receipt retained
 /// by the cast.
@@ -1796,7 +1796,7 @@ fn suspended_convoke() -> Game {
 }
 
 /// A frozen Saga cast that entered with a lore counter and put its first
-/// chapter on the stack (CR 714.2b, 714.3a).
+/// chapter on the stack (CR 715.2b, 715.3a).
 fn saga_chapter() -> Game {
     let mut game = Game::new(
         Board::new(
@@ -1887,7 +1887,7 @@ fn per_counter_entry_shape() -> Game {
     panic!("entry did not produce its per-counter trigger");
 }
 
-/// CR 606.4, 733.1: a loyalty ability on the stack, whose source facts
+/// CR 606.4, 734.1: a loyalty ability on the stack, whose source facts
 /// carry the planeswalker's loyalty counters as captured at activation. The
 /// planeswalker is a synthetic retype of Darksteel Relic with loyalty 3 and
 /// "[-1]: Draw a card." The sample also sets the remaining optional prior-row
