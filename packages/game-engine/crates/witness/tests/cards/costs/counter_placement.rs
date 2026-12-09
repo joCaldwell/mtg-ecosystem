@@ -6,20 +6,13 @@ use mtg_contracts::{QuantityModification, StaticEffect};
 use mtg_core::HistoryFact;
 use serde_json::{Value, json};
 
-const DRUID: &str =
-    include_str!("../../../../../tests/fixtures/cards/cb814e16-acf7-41d5-a357-1323dcc369f3.json");
-const QUILL: &str =
-    include_str!("../../../../../tests/fixtures/cards/79cf9c52-56e0-4237-a595-ec07824e5eed.json");
-const STRIKE: &str =
-    include_str!("../../../../../tests/fixtures/cards/5ea1d89c-8650-4373-9835-e369587020ef.json");
-const HEX: &str =
-    include_str!("../../../../../tests/fixtures/cards/eda16b31-33db-4ad2-901a-80fbe6273733.json");
-const VIZIER: &str =
-    include_str!("../../../../../tests/fixtures/cards/79770e65-740a-44c7-bea2-a24e6a722c22.json");
-const BOLT: &str =
-    include_str!("../../../../../tests/fixtures/cards/c8e53740-c633-42f8-9e02-3434d6dc0b30.json");
-const SEASON: &str =
-    include_str!("../../../../../tests/fixtures/cards/01546b7d-a233-4176-8843-d732074dc5b6.json");
+const DRUID: &str = mtg_witness::record!("cb814e16-acf7-41d5-a357-1323dcc369f3");
+const QUILL: &str = mtg_witness::record!("79cf9c52-56e0-4237-a595-ec07824e5eed");
+const STRIKE: &str = mtg_witness::record!("5ea1d89c-8650-4373-9835-e369587020ef");
+const HEX: &str = mtg_witness::record!("eda16b31-33db-4ad2-901a-80fbe6273733");
+const VIZIER: &str = mtg_witness::record!("79770e65-740a-44c7-bea2-a24e6a722c22");
+const BOLT: &str = mtg_witness::record!("c8e53740-c633-42f8-9e02-3434d6dc0b30");
+const SEASON: &str = mtg_witness::record!("01546b7d-a233-4176-8843-d732074dc5b6");
 
 fn activate(g: &mut Game, source: ObjectId, index: u32) {
     Driver::action(
@@ -64,9 +57,8 @@ fn placements(
 }
 
 fn chosen(g: &mut Game, card: u32, amount: i64) {
-    let recipient = Driver::object(g, card);
-    let d = expect(
-        g,
+    let recipient = g.obj(card);
+    let d = g.expect_decision(
         0,
         Reason::ChosenObjectCost {
             action: CostChoiceAction::PlaceCounters {
@@ -80,7 +72,7 @@ fn chosen(g: &mut Game, card: u32, amount: i64) {
 }
 
 fn order(g: &mut Game) {
-    let d = expect(g, 0, Reason::OrderCosts);
+    let d = g.expect_decision(0, Reason::OrderCosts);
     reject_forged_snapshot(g, |state| {
         let frame = &mut state["frame"];
         assert!(frame["order"]["order"].is_null());
@@ -106,21 +98,17 @@ fn reject_forged_snapshot(g: &Game, mutate: impl FnOnce(&mut Value)) {
 
 #[test]
 fn druid_pays_at_zero_and_untaps_with_vizier() {
-    let mut g = Game::with_trace(
-        board(&[(DRUID, None), (VIZIER, None)])
-            .permanent_or_hand("Devoted Druid", 0, 0, false)
-            .permanent_or_hand("Vizier of Remedies", 0, 0, false)
-            .permanent_or_hand("Vizier of Remedies", 0, 0, false)
-            .libraries("Forest", 2)
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    let druid = Driver::object(&g, 0);
+    let mut g = board(&[(DRUID, None), (VIZIER, None)])
+        .battlefield(0, "Devoted Druid")
+        .battlefield_n(0, "Vizier of Remedies", 2)
+        .libraries("Forest", 2)
+        .game(TraceMode::Detailed);
+    let druid = g.obj(0);
     Driver::action(&mut g, Action::ActivateMana { object: druid });
-    expect(&mut g, 0, Reason::Priority);
+    g.expect_decision(0, Reason::Priority);
     assert!(g.current(druid).unwrap().tapped);
     activate(&mut g, druid, 0);
-    expect(&mut g, 0, Reason::Priority);
+    g.expect_decision(0, Reason::Priority);
     assert!(g.state.rules.stack.last().unwrap().paid.is_some());
     assert!(g.current(druid).unwrap().tapped);
     assert!(placements(&g, druid, &CounterKind::MinusOneMinusOne).is_empty());
@@ -133,7 +121,7 @@ fn druid_pays_at_zero_and_untaps_with_vizier() {
     assert_eq!(cost.quantities[0].original, 1.into());
     assert_eq!(cost.quantities[0].amount, 0.into());
     assert_eq!(cost.quantities[0].applied.len(), 1);
-    settle(&mut g);
+    g.settle_and_recover();
     let druid = g.current(druid).unwrap();
     assert_eq!(druid.zone, Zone::Battlefield);
     assert!(!druid.tapped);
@@ -149,29 +137,29 @@ fn druid_pays_at_zero_and_untaps_with_vizier() {
 fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
     let mut g = Game::new(
         board(&[(QUILL, None)])
-            .permanent_or_hand("Bloodletter Quill", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
+            .battlefield(0, "Bloodletter Quill")
+            .battlefield(0, "Island")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Island")
+            .battlefield(0, "Swamp")
             .libraries("Forest", 2)
             .prepare(),
     );
-    let quill = Driver::object(&g, 0);
+    let quill = g.obj(0);
     let blood = CounterKind::Named {
         name: "blood".into(),
     };
-    let before = life(&g, 0);
+    let before = g.life(0);
     activate(&mut g, quill, 0);
     Driver::pay(&mut g, &[1, 2]);
     order(&mut g);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(
         placements(&g, quill, &blood),
         [(1.into(), vec![PlayerId(0)], "cost".into())]
     );
-    assert_eq!(life(&g, 0), plus(&before, -1));
-    assert_eq!(hand_size(&g, 0), 1);
+    assert_eq!(g.life(0), plus(&before, -1));
+    assert_eq!(g.hand_cards(0).len(), 1);
     reject_forged_snapshot(&g, |state| {
         let row = state["history"]["records"]
             .as_array_mut()
@@ -180,16 +168,16 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
             .find(|row| row["fact"]["route"] == "cost")
             .unwrap();
         assert_eq!(row["fact"]["change"]["holder"]["object"], json!(quill));
-        row["fact"]["change"]["holder"]["object"] = json!(Driver::object(&g, 1));
+        row["fact"]["change"]["holder"]["object"] = json!(g.obj(1));
     });
     activate(&mut g, quill, 1);
     Driver::pay(&mut g, &[3, 4]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(g.counters(quill, blood), 0.into());
 }
 
 fn announce(g: &mut Game, paid: bool) {
-    let d = expect(g, 0, Reason::AdditionalCosts);
+    let d = g.expect_decision(0, Reason::AdditionalCosts);
     assert!(matches!(
         d.candidates.as_slice(),
         [Candidate::AdditionalCost { .. }]
@@ -200,28 +188,25 @@ fn announce(g: &mut Game, paid: bool) {
             .text
             .contains("you may blight")
     );
-    g.respond(
-        d.player,
-        d.id,
+    g.reply(
+        &d,
         Answer::Pick {
             picks: vec![if paid { vec![0] } else { vec![] }],
         },
-    )
-    .unwrap();
+    );
 }
 
 fn strike_board(records: &[(&str, Option<Tiers>)]) -> Board {
     board(records)
-        .permanent_or_hand("Pyrrhic Strike", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 1, 1, false)
+        .hand(0, "Pyrrhic Strike")
+        .battlefield(0, "Plains")
+        .battlefield_n(0, "Forest", 2)
+        .battlefield(0, "Colossal Dreadmaw")
+        .battlefield(1, "Sol Ring")
 }
 
 fn strike_announce(g: &mut Game, mask: u8, expected: &[u8]) {
-    let d = expect(g, 0, Reason::ChooseModes);
+    let d = g.expect_decision(0, Reason::ChooseModes);
     assert!(
         d.candidates
             .iter()
@@ -237,18 +222,18 @@ fn strike_announce(g: &mut Game, mask: u8, expected: &[u8]) {
         .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
         .unwrap();
     answer_candidate(g, &d, candidate.clone());
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let targets = [5, 4]
         .into_iter()
         .enumerate()
         .filter(|(index, _)| mask & (1 << index) != 0)
-        .map(|(_, card)| Driver::object(g, card))
+        .map(|(_, card)| g.obj(card))
         .collect();
-    g.respond(d.player, d.id, d.targets(targets)).unwrap();
+    g.reply(&d, d.targets(targets));
     if mask == 3 {
-        expect(g, 0, Reason::Mana { source: None });
+        g.expect_decision(0, Reason::Mana { source: None });
         assert!(
-            mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &observation(g, 0))
+            mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0))
                 .is_none()
         );
     }
@@ -259,19 +244,19 @@ fn strike_announce(g: &mut Game, mask: u8, expected: &[u8]) {
 fn pyrrhic_strike_declines_or_pays_and_season_sees_the_modified_cost() {
     for (mask, vizier, expected) in [(1, false, 0), (2, false, 0), (3, false, 2), (3, true, 2)] {
         let mut b = strike_board(&[(STRIKE, None), (VIZIER, None), (SEASON, None)])
-            .permanent_or_hand("Doubling Season", 0, 0, false);
+            .battlefield(0, "Doubling Season");
         if vizier {
-            b = b.permanent_or_hand("Vizier of Remedies", 0, 0, false);
+            b = b.battlefield(0, "Vizier of Remedies");
         }
-        let mut g = Game::with_trace(b.libraries("Forest", 2).prepare(), TraceMode::Detailed);
-        let dreadmaw = Driver::object(&g, 4);
+        let mut g = b.libraries("Forest", 2).game(TraceMode::Detailed);
+        let dreadmaw = g.obj(4);
         Driver::cast(&mut g, CardId(0));
         announce(&mut g, mask == 3);
         strike_announce(&mut g, mask, if mask == 3 { &[3] } else { &[1, 2] });
         if mask == 3 {
             chosen(&mut g, 4, 2);
         }
-        expect(&mut g, 0, Reason::Priority);
+        g.expect_decision(0, Reason::Priority);
         assert_eq!(
             g.current(dreadmaw)
                 .unwrap()
@@ -290,7 +275,7 @@ fn pyrrhic_strike_declines_or_pays_and_season_sees_the_modified_cost() {
                 assert!(applications.is_empty());
             }
         }
-        settle(&mut g);
+        g.settle_and_recover();
         let result = placements(&g, dreadmaw, &CounterKind::MinusOneMinusOne);
         if mask == 3 {
             assert_eq!(result, [(2.into(), vec![PlayerId(0)], "cost".into())]);
@@ -299,7 +284,7 @@ fn pyrrhic_strike_declines_or_pays_and_season_sees_the_modified_cost() {
         }
         for (bit, object, owner) in [(1, 5, 1), (2, 4, 0)] {
             assert_eq!(
-                zone(&g, object),
+                g.card_zone(object),
                 Some(if mask & bit != 0 {
                     Zone::Graveyard {
                         owner: PlayerId(owner),
@@ -317,16 +302,16 @@ fn if_the_cost_was_paid_reads_the_committed_cast_when_placement_is_zero() {
     for paid in [false, true] {
         let mut g = Game::new(
             board(&[(HEX, None), (VIZIER, None)])
-                .permanent_or_hand("Requiting Hex", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Vizier of Remedies", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .hand(0, "Requiting Hex")
+                .battlefield(0, "Swamp")
+                .battlefield(0, "Vizier of Remedies")
+                .battlefield(1, "Grizzly Bears")
                 .libraries("Forest", 2)
                 .prepare(),
         );
-        let vizier = Driver::object(&g, 2);
-        let bears = Driver::object(&g, 3);
-        let before = life(&g, 0);
+        let vizier = g.obj(2);
+        let bears = g.obj(3);
+        let before = g.life(0);
         Driver::cast(&mut g, CardId(0));
         announce(&mut g, paid);
         Driver::pick_object(&mut g, bears);
@@ -334,9 +319,9 @@ fn if_the_cost_was_paid_reads_the_committed_cast_when_placement_is_zero() {
         if paid {
             chosen(&mut g, 2, 1);
         }
-        settle(&mut g);
-        assert_eq!(life(&g, 0), plus(&before, if paid { 2 } else { 0 }));
-        assert_eq!(zone(&g, 3), Some(Zone::Graveyard { owner: PlayerId(1) }));
+        g.settle_and_recover();
+        assert_eq!(g.life(0), plus(&before, if paid { 2 } else { 0 }));
+        assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(1) }));
         assert!(placements(&g, vizier, &CounterKind::MinusOneMinusOne).is_empty());
     }
 }
@@ -345,22 +330,20 @@ fn if_the_cost_was_paid_reads_the_committed_cast_when_placement_is_zero() {
 fn losing_the_last_counter_cost_recipient_reverses_the_cast_and_mana() {
     let mut g = Game::new(
         board(&[(STRIKE, None)])
-            .permanent_or_hand("Pyrrhic Strike", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Llanowar Elves", 2, 0, false)
+            .hand(0, "Pyrrhic Strike")
+            .battlefield(0, "Plains")
+            .battlefield_n(0, "Forest", 2)
+            .battlefield(1, "Colossal Dreadmaw")
+            .battlefield(1, "Sol Ring")
+            .card("Llanowar Elves", 2, 0, Zone::Battlefield)
             .libraries("Forest", 2)
             .prepare(),
     );
-    let elves = Driver::object(&g, 6);
+    let elves = g.obj(6);
     Driver::cast(&mut g, CardId(0));
     announce(&mut g, true);
     strike_announce(&mut g, 3, &[3]);
-    let offer = expect(
-        &mut g,
+    let offer = g.expect_decision(
         0,
         Reason::ChosenObjectCost {
             action: CostChoiceAction::PlaceCounters {
@@ -371,12 +354,12 @@ fn losing_the_last_counter_cost_recipient_reverses_the_cast_and_mana() {
     );
     assert_eq!(offer.candidates, [Candidate::Object { object: elves }]);
     g.concede(PlayerId(2)).unwrap();
-    expect(&mut g, 0, Reason::Priority);
-    assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+    g.expect_decision(0, Reason::Priority);
+    assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
     assert!(g.state.rules.stack.is_empty());
     assert!(g.state.rules.players[0].mana.is_empty());
     for card in 1..=3 {
-        assert!(!g.current(Driver::object(&g, card)).unwrap().tapped);
+        assert!(!g.current(g.obj(card)).unwrap().tapped);
     }
     assert_recoverable((&g).into());
 }
@@ -416,16 +399,16 @@ fn puncture_bolt_stops_at_zero_or_applies_in_the_affected_controllers_order() {
         }
         let mut g = Game::new(
             board_with_catalog(&[(BOLT, None), (VIZIER, None)], catalog)
-                .permanent_or_hand("Puncture Bolt", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-                .permanent_or_hand("Vizier of Remedies", 1, 1, false)
-                .permanent_or_hand("Sol Ring", 1, 1, false)
+                .hand(0, "Puncture Bolt")
+                .battlefield(0, "Mountain")
+                .battlefield(0, "Forest")
+                .battlefield(1, "Colossal Dreadmaw")
+                .battlefield(1, "Vizier of Remedies")
+                .battlefield(1, "Sol Ring")
                 .libraries("Forest", 2)
                 .prepare(),
         );
-        let creature = Driver::object(&g, 3);
+        let creature = g.obj(3);
         Driver::cast(&mut g, CardId(0));
         Driver::pick_object(&mut g, creature);
         Driver::pay(&mut g, &[1, 2]);
@@ -445,7 +428,7 @@ fn puncture_bolt_stops_at_zero_or_applies_in_the_affected_controllers_order() {
                 }
             );
             assert_recoverable((&g).into());
-            let object = Driver::object(&g, if add_first { 5 } else { 4 });
+            let object = g.obj(if add_first { 5 } else { 4 });
             answer_candidate(
                 &mut g,
                 &d,
@@ -454,7 +437,7 @@ fn puncture_bolt_stops_at_zero_or_applies_in_the_affected_controllers_order() {
                 },
             );
         }
-        settle(&mut g);
+        g.settle_and_recover();
         let change = placements(&g, creature, &CounterKind::MinusOneMinusOne);
         if add_first == Some(true) {
             assert_eq!(

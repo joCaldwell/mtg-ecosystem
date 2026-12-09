@@ -28,18 +28,8 @@ fn fixture(records: &[&str]) -> Board {
     board_with_catalog(&[], catalog)
 }
 
-fn lands(board: Board, name: &str, count: usize) -> Board {
-    (0..count).fold(board, |b, _| b.permanent_or_hand(name, 0, 0, false))
-}
-
-fn graveyard(owner: u8) -> Zone {
-    Zone::Graveyard {
-        owner: PlayerId(owner),
-    }
-}
-
 fn targets(g: &mut Game, candidates: &[Candidate<Rules>]) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     pick(g, 0, d.reason, candidates);
 }
@@ -53,17 +43,18 @@ fn flashback_life_and_mana_are_paid_together() {
         for starting_life in [2, 5] {
             let board = fixture(&[record])
                 .life(PlayerId(0), starting_life.into())
-                .card(name, 0, 0, graveyard(0));
-            let mut g = Game::with_trace(
-                lands(board, land, 2).libraries("Island", 4).prepare(),
-                TraceMode::Detailed,
-            );
-            expect(&mut g, 0, Reason::Priority);
-            let handle = observation(&g, 0)
+                .graveyard(0, name);
+            let mut g = board
+                .battlefield_n(0, land, 2)
+                .libraries("Island", 4)
+                .game(TraceMode::Detailed);
+            g.expect_decision(0, Reason::Priority);
+            let handle = g
+                .observe_seat(0)
                 .view
                 .objects
                 .into_iter()
-                .find(|o| o.zone == graveyard(0))
+                .find(|o| o.zone == Zone::Graveyard { owner: PlayerId(0) })
                 .unwrap()
                 .handle;
             assert_eq!(
@@ -79,26 +70,26 @@ fn flashback_life_and_mana_are_paid_together() {
                     }],
                 );
             }
-            let mana = Driver::request(&mut g, u64::MAX);
+            let mana = g.req();
             assert!(matches!(mana.reason, Reason::Mana { .. }));
-            checked(&g);
-            assert_eq!(life(&g, 0), starting_life.into());
+            assert_restorable(&g);
+            assert_eq!(g.life(0), starting_life.into());
             Driver::pay(&mut g, &[1, 2]);
             if starting_life < 3 {
                 assert!(g.state.rules.stack.is_empty());
-                assert_eq!(zone(&g, 0), Some(graveyard(0)));
-                assert_eq!(life(&g, 0), starting_life.into());
-                assert!(!g.current(Driver::object(&g, 1)).unwrap().tapped);
-                assert!(!g.current(Driver::object(&g, 2)).unwrap().tapped);
+                assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+                assert_eq!(g.life(0), starting_life.into());
+                assert!(!g.current(g.obj(1)).unwrap().tapped);
+                assert!(!g.current(g.obj(2)).unwrap().tapped);
             } else {
-                assert_eq!(life(&g, 0), 2.into());
-                settle(&mut g);
-                assert_eq!(zone(&g, 0), Some(Zone::Exile));
+                assert_eq!(g.life(0), 2.into());
+                g.settle_and_recover();
+                assert_eq!(g.card_zone(0), Some(Zone::Exile));
                 if is_analysis {
-                    assert_eq!(hand_size(&g, 0), 2);
+                    assert_eq!(g.hand_cards(0).len(), 2);
                 } else {
                     assert_eq!(
-                        observation(&g, 0)
+                        g.observe_seat(0)
                             .view
                             .objects
                             .iter()
@@ -112,7 +103,7 @@ fn flashback_life_and_mana_are_paid_together() {
                     );
                 }
             }
-            checked(&g);
+            assert_restorable(&g);
         }
     }
 }
@@ -120,32 +111,33 @@ fn flashback_life_and_mana_are_paid_together() {
 #[test]
 fn flashback_sacrifice_selects_three_controlled_creatures_after_its_target() {
     let b = fixture(&[RETURN])
-        .card("Dread Return", 0, 0, graveyard(0))
-        .card("Colossal Dreadmaw", 0, 0, graveyard(0))
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false);
-    let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
-    let [target, first, second, third] = [1, 2, 3, 4].map(|id| Driver::object(&g, id));
+        .graveyard(0, "Dread Return")
+        .graveyard(0, "Colossal Dreadmaw")
+        .battlefield_n(0, "Grizzly Bears", 3)
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(0, "Sol Ring");
+    let mut g = b.empty_libraries().game(TraceMode::Detailed);
+    let [target, first, second, third] = [1, 2, 3, 4].map(|id| g.obj(id));
     Driver::cast(&mut g, CardId(0));
     targets(&mut g, &[Candidate::Object { object: target }]);
     Driver::pay(&mut g, &[]);
     for object in [first, second, third] {
-        let d = expect(&mut g, 0, Reason::SacrificeCost);
+        let d = g.expect_decision(0, Reason::SacrificeCost);
         assert_eq!(offered_objects(&d), [object]);
         Driver::pick_object(&mut g, object);
     }
-    expect(&mut g, 0, Reason::Priority);
+    g.expect_decision(0, Reason::Priority);
     for card in [2, 3, 4] {
-        assert_eq!(zone(&g, card), Some(graveyard(0)));
+        assert_eq!(
+            g.card_zone(card),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
+        );
     }
-    assert_eq!(zone(&g, 1), Some(graveyard(0)));
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Exile));
-    assert_eq!(zone(&g, 1), Some(Zone::Battlefield));
-    assert_eq!(zone(&g, 5), Some(Zone::Battlefield));
+    assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0), Some(Zone::Exile));
+    assert_eq!(g.card_zone(1), Some(Zone::Battlefield));
+    assert_eq!(g.card_zone(5), Some(Zone::Battlefield));
 }
 
 #[test]
@@ -156,43 +148,42 @@ fn jump_start_pays_printed_mana_and_discards_privately_before_exile() {
     ] {
         for has_discard in [false, true] {
             let b = fixture(&[record])
-                .card(name, 0, 0, graveyard(0))
-                .permanent_or_hand("Grizzly Bears", 1, 1, true);
+                .graveyard(0, name)
+                .hand(1, "Grizzly Bears");
             let b = if has_discard {
-                b.permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
+                b.hand(0, "Colossal Dreadmaw")
             } else {
                 b
             };
-            let mut g = Game::with_trace(
-                lands(b, "Island", mana).libraries("Island", 4).prepare(),
-                TraceMode::Detailed,
-            );
-            let card = Driver::object(&g, 0);
+            let mut g = b
+                .battlefield_n(0, "Island", mana)
+                .libraries("Island", 4)
+                .game(TraceMode::Detailed);
+            let card = g.obj(0);
             assert_eq!(
-                actions(&mut g).contains(&Action::Cast { card }),
+                g.priority_actions().contains(&Action::Cast { card }),
                 has_discard
             );
             if !has_discard {
                 continue;
             }
-            let discard = Driver::object(&g, 2);
+            let discard = g.obj(2);
             Driver::cast(&mut g, CardId(0));
             Driver::pay(&mut g, &(3..3 + mana as u32).collect::<Vec<_>>());
-            let d = expect(
-                &mut g,
+            let d = g.expect_decision(
                 0,
                 Reason::ChosenObjectCost {
                     action: CostChoiceAction::Discard,
                 },
             );
             assert_eq!(offered_objects(&d), [discard]);
-            assert_eq!(observation(&g, 1).decision, None);
+            assert_eq!(g.observe_seat(1).decision, None);
             Driver::pick_object(&mut g, discard);
-            expect(&mut g, 0, Reason::Priority);
-            assert_eq!(zone(&g, 2), Some(graveyard(0)));
-            settle(&mut g);
-            assert_eq!(hand_size(&g, 0), draws);
-            assert_eq!(zone(&g, 0), Some(Zone::Exile));
+            g.expect_decision(0, Reason::Priority);
+            assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            g.settle_and_recover();
+            assert_eq!(g.hand_cards(0).len(), draws);
+            assert_eq!(g.card_zone(0), Some(Zone::Exile));
         }
     }
 }
@@ -210,23 +201,21 @@ fn equip_qualifiers_filter_current_hosts_but_plain_equip_can_move_the_attachment
         (ARMOR, "Hulkbuster Armor", "Amateur Hero", 3, 6),
     ] {
         let b = fixture(&[record, HERO])
-            .permanent_or_hand(name, 0, 0, false)
-            .permanent_or_hand(host, 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand(host, 1, 1, false);
-        let mana = lands(b, "Plains", qualified_mana + plain_mana)
+            .battlefield(0, name)
+            .battlefield(0, host)
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(1, host);
+        let mana = b
+            .battlefield_n(0, "Plains", qualified_mana + plain_mana)
             .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(mana, TraceMode::Detailed);
-        let [equipment, qualified, ordinary] = [0, 1, 2].map(|id| Driver::object(&g, id));
+        let [equipment, qualified, ordinary] = [0, 1, 2].map(|id| g.obj(id));
         Driver::action(&mut g, activate(equipment, 0));
-        assert_eq!(
-            offered_objects(&Driver::request(&mut g, u64::MAX)),
-            [qualified]
-        );
+        assert_eq!(offered_objects(&g.req()), [qualified]);
         Driver::pick_object(&mut g, qualified);
         Driver::pay(&mut g, &(4..4 + qualified_mana as u32).collect::<Vec<_>>());
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(
             g.current(equipment).unwrap().attached_to,
             Some(AttachmentHost::Object(qualified))
@@ -238,7 +227,7 @@ fn equip_qualifiers_filter_current_hosts_but_plain_equip_can_move_the_attachment
             &(4 + qualified_mana as u32..4 + (qualified_mana + plain_mana) as u32)
                 .collect::<Vec<_>>(),
         );
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(
             g.current(equipment).unwrap().attached_to,
             Some(AttachmentHost::Object(ordinary))
@@ -254,19 +243,19 @@ fn undaunted_locks_a_reduction_for_each_remaining_opponent() {
     ] {
         for leaves in [false, true] {
             let b = fixture(&[record])
-                .permanent_or_hand(name, 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false);
-            let mut g = Game::with_trace(
-                lands(b, land, 7).empty_libraries().prepare(),
-                TraceMode::Detailed,
-            );
+                .hand(0, name)
+                .battlefield(0, "Grizzly Bears")
+                .battlefield(1, "Grizzly Bears");
+            let mut g = b
+                .battlefield_n(0, land, 7)
+                .empty_libraries()
+                .game(TraceMode::Detailed);
             if leaves {
                 g.concede(PlayerId(3)).unwrap();
             }
-            expect(&mut g, 0, Reason::Priority);
+            g.expect_decision(0, Reason::Priority);
             assert_eq!(g.live_players().len(), if leaves { 3 } else { 4 });
-            let obs = observation(&g, 0);
+            let obs = g.observe_seat(0);
             let handle = obs
                 .view
                 .objects
@@ -279,17 +268,15 @@ fn undaunted_locks_a_reduction_for_each_remaining_opponent() {
             assert_eq!(quote.generic, expected.into());
             Driver::cast(&mut g, CardId(0));
             if record == CALL {
-                let objects = [1, 2].map(|id| Candidate::Object {
-                    object: Driver::object(&g, id),
-                });
+                let objects = [1, 2].map(|id| Candidate::Object { object: g.obj(id) });
                 targets(&mut g, &objects);
             }
-            Driver::request(&mut g, u64::MAX);
+            g.req();
             assert_eq!(g.state.rules.stack.last().unwrap().total_cost, quote);
             Driver::pay(&mut g, &(3..4 + expected as u32).collect::<Vec<_>>());
-            settle(&mut g);
-            assert_eq!(zone(&g, 1), Some(graveyard(0)));
-            assert_eq!(zone(&g, 2), Some(graveyard(1)));
+            g.settle_and_recover();
+            assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(1) }));
         }
     }
 }

@@ -8,31 +8,7 @@ use mtg_sim::policy::{Policy, Strategy};
 use mtg_witness::record as frozen;
 
 fn board(raw: &str, step: TurnStep) -> Board {
-    Board::new(catalog(&[raw]), "control-results-witness").step(step)
-}
-
-fn catalog(records: &[&str]) -> mtg_contracts::Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen control fixture failed: {result:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
-fn observe(game: &Game, seat: PlayerId) -> mtg_core::Observation {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        game.observe(seat, Budget::unlimited())
-    else {
-        panic!("missing permitted view");
-    };
-    observation
+    Board::from_catalog(mtg_witness::catalog(&[raw]), "control-results-witness").step(step)
 }
 
 fn next_resolution_choice(game: &mut Game) -> Decision<Rules> {
@@ -47,116 +23,76 @@ fn next_resolution_choice(game: &mut Game) -> Decision<Rules> {
     panic!("resolution choice was not offered");
 }
 
-fn settle(game: &mut Game) {
-    for _ in 0..16 {
-        let request = Driver::request(game, 1);
-        assert_eq!(request.reason, Reason::Priority, "{request:?}");
-        if game.state.rules.stack.is_empty() {
-            assert_recoverable((&*game).into());
-            return;
-        }
-        Driver::pass(game);
-    }
-    panic!("stack did not settle");
-}
-
-fn hand(game: &Game, player: PlayerId) -> usize {
-    game.state
-        .rules
-        .objects
-        .values()
-        .filter(|object| object.zone == (Zone::Hand { owner: player }))
-        .count()
-}
-
 #[test]
-fn lane2_decimate_groups_independent_targets_in_one_destruction_event() {
-    decimate([5, 6, 7, 8], false, 4);
-}
-
-#[test]
-fn lane2_decimate_resolves_remaining_targets_after_one_leaves() {
-    decimate([5, 6, 7, 8], true, 3);
-}
-
-fn decimate(target_ids: [u32; 4], bounce_creature: bool, destroyed: usize) {
-    let mut game = Game::with_trace(
-        Board::new(
-            catalog(&[
+fn lane2_decimate_groups_destruction_of_its_remaining_legal_targets() {
+    for (bounce_creature, destroyed) in [(false, 4), (true, 3)] {
+        let mut game = Board::new(
+            mtg_witness::catalog(&[
                 frozen!("a4e5693f-12a0-451e-818d-d6efc7b4ed25"),
                 frozen!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
             ]),
             "decimate-witness",
         )
         .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Decimate", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Ornithopter", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Glorious Anthem", 1, 1, false)
-        .permanent_or_hand("Forest", 1, 1, false)
-        .permanent_or_hand("Unsummon", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
+        .hand(0, "Decimate")
+        .battlefield(0, "Mountain")
+        .battlefield_n(0, "Forest", 3)
+        .battlefield(1, "Ornithopter")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(1, "Glorious Anthem")
+        .battlefield(1, "Forest")
+        .hand(0, "Unsummon")
+        .battlefield(0, "Island")
         .libraries("Island", 2)
-        .prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut game, CardId(0));
-    let targets = Driver::request(&mut game, 1);
-    let picks = target_ids
-        .into_iter()
-        .map(|id| {
-            vec![
-                targets
-                    .index(&Candidate::Object {
-                        object: Driver::object(&game, id),
-                    })
-                    .unwrap(),
-            ]
-        })
-        .collect();
-    game.respond(targets.player, targets.id, Answer::Pick { picks })
-        .unwrap();
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
-    if bounce_creature {
-        Driver::cast(&mut game, CardId(9));
-        let creature = Driver::object(&game, 6);
-        Driver::pick_object(&mut game, creature);
-        Driver::pay(&mut game, &[10]);
+        .game(TraceMode::Detailed);
+        Driver::cast(&mut game, CardId(0));
+        let targets = Driver::request(&mut game, 1);
+        let picks = [5, 6, 7, 8]
+            .into_iter()
+            .map(|id| {
+                vec![
+                    targets
+                        .index(&Candidate::Object {
+                            object: game.obj(id),
+                        })
+                        .unwrap(),
+                ]
+            })
+            .collect();
+        game.reply(&targets, Answer::Pick { picks });
+        Driver::pay(&mut game, &[1, 2, 3, 4]);
+        if bounce_creature {
+            Driver::cast(&mut game, CardId(9));
+            let creature = game.obj(6);
+            Driver::pick_object(&mut game, creature);
+            Driver::pay(&mut game, &[10]);
+        }
+        game.settle_and_recover();
+        for id in 5..=8 {
+            let expected = match id {
+                6 if bounce_creature => Zone::Hand { owner: PlayerId(1) },
+                _ => Zone::Graveyard { owner: PlayerId(1) },
+            };
+            assert_eq!(game.card_zone(id), Some(expected));
+        }
+        assert!(game.trace().records.iter().any(|entry| {
+            matches!(&entry.record, EvidenceRecord::Batch { batch }
+                if matches!(&batch.group, EventGroup::Simultaneous { occurrences }
+                    if occurrences.len() == destroyed && occurrences.iter().all(|occurrence| matches!(occurrence, ProposedEvent::DestroyPermanent { .. }))))
+        }));
     }
-    settle(&mut game);
-    for id in 5..=8 {
-        let expected = match id {
-            6 if bounce_creature => Zone::Hand { owner: PlayerId(1) },
-            6 if !target_ids.contains(&6) => Zone::Battlefield,
-            _ => Zone::Graveyard { owner: PlayerId(1) },
-        };
-        assert_eq!(game.zone(Driver::object(&game, id)), Some(expected));
-    }
-    assert!(game.trace().records.iter().any(|entry| {
-        matches!(&entry.record, EvidenceRecord::Batch { batch }
-            if matches!(&batch.group, EventGroup::Simultaneous { occurrences }
-                if occurrences.len() == destroyed && occurrences.iter().all(|occurrence| matches!(occurrence, ProposedEvent::DestroyPermanent { .. }))))
-    }));
 }
 
 #[test]
 fn lane2_distant_melody_binds_the_type_at_resolution() {
     let records = frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862");
-    let catalog = catalog(&[records]);
+    let catalog = mtg_witness::catalog(&[records]);
     let mut game = Game::new(
         board(records, TurnStep::PrecombatMain)
-            .permanent_or_hand("Distant Melody", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .hand(0, "Distant Melody")
+            .battlefield_n(0, "Island", 4)
+            .battlefield_n(0, "Grizzly Bears", 2)
+            .battlefield(1, "Grizzly Bears")
             .libraries("Forest", 3)
             .prepare(),
     );
@@ -173,7 +109,7 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
         )
     );
     assert_recoverable((&game).into());
-    let observation = observe(&game, choice.player);
+    let observation = game.observe_seat(choice.player.0);
     let bear = Candidate::CreatureType {
         kind: mtg_contracts::kir::CreatureType::from_name("Bear").unwrap(),
     };
@@ -212,9 +148,9 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
         decision.pick_one(&decision.candidates[last]).unwrap()
     );
 
-    game.respond(choice.player, choice.id, answer).unwrap();
-    settle(&mut game);
-    assert_eq!(hand(&game, PlayerId(0)), 2);
+    game.reply(&choice, answer);
+    game.settle_and_recover();
+    assert_eq!(game.hand_cards(0).len(), 2);
 }
 
 /// The seeded Develop policy casts Distant Melody, draws for each Bear, and
@@ -226,22 +162,14 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
         "account:player_result:unsupported_producer",
     );
-    let catalog = catalog(&[frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862")]);
-    let mut game = Game::with_trace(
-        Board::new(catalog.clone(), "lane2-policy-witness")
-            .step(TurnStep::PrecombatMain)
-            .seed([47; 32])
-            .permanent_or_hand("Distant Melody", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .libraries("Island", 3)
-            .prepare(),
-        TraceMode::Detailed,
-    );
+    let catalog = mtg_witness::catalog(&[frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862")]);
+    let mut game = Board::from_catalog(catalog.clone(), "lane2-policy-witness")
+        .seed([47; 32])
+        .hand(0, "Distant Melody")
+        .battlefield_n(0, "Grizzly Bears", 2)
+        .battlefield_n(0, "Island", 4)
+        .libraries("Island", 3)
+        .game(TraceMode::Detailed);
     let mut seen_type = false;
     let mut resolved = false;
     let mut policy = Strategy::new(&catalog, Policy::Develop, [0; 4]);
@@ -277,7 +205,7 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
             assert_eq!(draws(CardId(0)), vec![PlayerId(0); 2]);
             resolved = true;
         }
-        let observation = observe(&game, boundary.player);
+        let observation = game.observe_seat(boundary.player.0);
         let answer = policy.choose_with_game(&observation, &game).unwrap();
         if boundary.reason
             == (Reason::ChooseValue {

@@ -68,19 +68,14 @@ fn may(g: &Game, seat: u8, object: ObjectId, ability: u32) -> bool {
 /// Cast the hand card at board index `card` targeting `target` (if any),
 /// paying with the board indices `pay`, then resolve it.
 fn cast_and_resolve(g: &mut Game, card: u32, target: Option<ObjectId>, pay: &[u32]) {
-    let spell = Driver::object(g, card);
+    let spell = g.obj(card);
     Driver::cast(g, spell.card);
     if let Some(object) = target {
-        let d = Driver::request(g, u64::MAX);
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Object { object }).unwrap(),
-        )
-        .unwrap();
+        let d = g.req();
+        g.reply(&d, d.pick_one(&Candidate::Object { object }).unwrap());
     }
     Driver::pay(g, pay);
-    settle(g);
+    g.settle_and_recover();
 }
 
 /// Idol of Oblivion: "{T}: Draw a card. Activate only if you created a token
@@ -90,16 +85,16 @@ fn cast_and_resolve(g: &mut Game, card: u32, target: Option<ObjectId>, pay: &[u3
 #[test]
 fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
     let prepared = board(&[(IDOL, Some(Tiers::EXECUTES)), (ALARM, None)])
-        .permanent_or_hand("Idol of Oblivion", 0, 0, false)
-        .permanent_or_hand("Raise the Alarm", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Raise the Alarm", 1, 1, true)
+        .battlefield(0, "Idol of Oblivion")
+        .hand(0, "Raise the Alarm")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Sol Ring")
+        .hand(1, "Raise the Alarm")
         .libraries("Forest", 3)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let idol = Driver::object(&g, 0);
-    assert!(!actions(&mut g).contains(&activate(idol, 0)));
+    let idol = g.obj(0);
+    assert!(!g.priority_actions().contains(&activate(idol, 0)));
     assert!(!may(&g, 0, idol, 0));
     cast_and_resolve(&mut g, 1, None, &[2, 3]);
     assert_eq!(
@@ -120,12 +115,12 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
         .unwrap(),
         0
     );
-    let hand = hand_size(&g, 0);
-    assert!(actions(&mut g).contains(&activate(idol, 0)));
+    let hand = g.hand_cards(0).len();
+    assert!(g.priority_actions().contains(&activate(idol, 0)));
     Driver::action(&mut g, activate(idol, 0));
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     assert_eq!(evidence(&g), Some(vec![2]));
-    checked(&g);
+    assert_restorable(&g);
     forge(&g, vec![2]).validate_state().unwrap();
     for counts in [vec![0], vec![3], vec![2, 2]] {
         assert!(
@@ -133,8 +128,8 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
             "{counts:?}"
         );
     }
-    settle(&mut g);
-    assert_eq!(hand_size(&g, 0), hand + 1);
+    g.settle_and_recover();
+    assert_eq!(g.hand_cards(0).len(), hand + 1);
     assert_recoverable((&g).into());
 }
 
@@ -144,22 +139,21 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
 #[test]
 fn skirsdag_high_priest_reads_any_creature_dying() {
     let prepared = board(&[(PRIEST, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Skirsdag High Priest", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
+        .battlefield(0, "Skirsdag High Priest")
+        .battlefield_n(0, "Grizzly Bears", 2)
+        .battlefield(1, "Grizzly Bears")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Mountain")
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let priest = Driver::object(&g, 0);
-    let theirs = Driver::object(&g, 3);
+    let priest = g.obj(0);
+    let theirs = g.obj(3);
     assert!(!may(&g, 0, priest, 0));
     cast_and_resolve(&mut g, 4, Some(theirs), &[5]);
     assert!(may(&g, 0, priest, 0));
-    assert!(actions(&mut g).contains(&activate(priest, 0)));
-    checked(&g);
+    assert!(g.priority_actions().contains(&activate(priest, 0)));
+    assert_restorable(&g);
     assert_recoverable((&g).into());
 }
 
@@ -177,21 +171,20 @@ fn shared_name_conditions_count_one_name() {
             (ATLAS, Some(Tiers::EXECUTES)),
             (SCEPTRE, Some(Tiers::EXECUTES)),
         ])
-        .permanent_or_hand("Endless Atlas", 0, 0, false)
-        .permanent_or_hand("Sceptre of Eternal Glory", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand(third, 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .battlefield(0, "Endless Atlas")
+        .battlefield(0, "Sceptre of Eternal Glory")
+        .battlefield_n(0, "Forest", 2)
+        .battlefield(0, third)
+        .battlefield(0, "Sol Ring")
         .libraries("Forest", 3)
         .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let [atlas, sceptre] = [0, 1].map(|i| Driver::object(&g, i));
-        assert_eq!(actions(&mut g).contains(&activate(atlas, 0)), holds);
+        let [atlas, sceptre] = [0, 1].map(|i| g.obj(i));
+        assert_eq!(g.priority_actions().contains(&activate(atlas, 0)), holds);
         let mut f = g.fork();
         let answer = f.next_test_decision().activate_mana(sceptre);
         Driver::answer(&mut f, u64::MAX, answer);
-        let d = Driver::request(&mut f, u64::MAX);
+        let d = f.req();
         let expected: Vec<_> = if holds {
             vec![printed(0), printed(1)]
         } else {
@@ -203,8 +196,8 @@ fn shared_name_conditions_count_one_name() {
             Driver::pay(&mut g, &[5]);
             assert_eq!(evidence(&g), Some(vec![3]));
             assert!(forge(&g, vec![2]).validate_state().is_err());
-            checked(&g);
-            settle(&mut g);
+            assert_restorable(&g);
+            g.settle_and_recover();
         }
     }
 }
@@ -216,20 +209,23 @@ fn stallion_of_ashmouth_counts_card_types_in_its_graveyard() {
     for artifact in [false, true] {
         let grave = Zone::Graveyard { owner: PlayerId(0) };
         let mut b = board(&[(STALLION, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Stallion of Ashmouth", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .battlefield(0, "Stallion of Ashmouth")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Forest")
             .card("Forest", 0, 0, grave)
             .card("Lightning Bolt", 0, 0, grave)
             .card("Grizzly Bears", 0, 0, grave)
             // Another player's artifact is not in your graveyard.
-            .card("Sol Ring", 1, 1, Zone::Graveyard { owner: PlayerId(1) });
+            .graveyard(1, "Sol Ring");
         if artifact {
             b = b.card("Sol Ring", 0, 0, grave);
         }
-        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
-        let stallion = Driver::object(&g, 0);
-        assert_eq!(actions(&mut g).contains(&activate(stallion, 0)), artifact);
+        let mut g = b.empty_libraries().game(TraceMode::Detailed);
+        let stallion = g.obj(0);
+        assert_eq!(
+            g.priority_actions().contains(&activate(stallion, 0)),
+            artifact
+        );
         if artifact {
             Driver::action(&mut g, activate(stallion, 0));
             Driver::pay(&mut g, &[1, 2]);
@@ -237,8 +233,8 @@ fn stallion_of_ashmouth_counts_card_types_in_its_graveyard() {
             for counts in [vec![3], vec![10]] {
                 assert!(forge(&g, counts).validate_state().is_err());
             }
-            checked(&g);
-            settle(&mut g);
+            assert_restorable(&g);
+            g.settle_and_recover();
         }
     }
 }
@@ -253,25 +249,22 @@ const PIT_IMP: &str = record!("3decbc45-3e79-455f-9d62-878ee31b458d");
 #[test]
 fn pit_imp_activates_at_most_twice_per_object_each_turn() {
     let prepared = board(&[(PIT_IMP, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Pit Imp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Unsummon", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
+        .battlefield(0, "Pit Imp")
+        .battlefield_n(0, "Swamp", 4)
+        .hand(0, "Unsummon")
+        .battlefield(0, "Island")
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let imp = Driver::object(&g, 0);
+    let imp = g.obj(0);
     for swamp in [1, 2] {
-        assert!(actions(&mut g).contains(&activate(imp, 0)));
+        assert!(g.priority_actions().contains(&activate(imp, 0)));
         Driver::action(&mut g, activate(imp, 0));
         Driver::pay(&mut g, &[swamp]);
-        settle(&mut g);
+        g.settle_and_recover();
     }
     assert_eq!(g.state.rules.activation_uses.len(), 2);
-    assert!(!actions(&mut g).contains(&activate(imp, 0)));
+    assert!(!g.priority_actions().contains(&activate(imp, 0)));
     assert!(!may(&g, 0, imp, 0));
     // Pit Imp is 0/1: two resolved pumps.
     assert_eq!(g.characteristics(imp).unwrap().power, Some(2.into()));
@@ -292,10 +285,10 @@ fn pit_imp_activates_at_most_twice_per_object_each_turn() {
     let card = imp.card;
     Driver::cast(&mut g, card);
     Driver::pay(&mut g, &[3]);
-    settle(&mut g);
+    g.settle_and_recover();
     let again = g.object_id(card).unwrap();
     assert_ne!(again, imp);
-    assert!(actions(&mut g).contains(&activate(again, 0)));
+    assert!(g.priority_actions().contains(&activate(again, 0)));
 }
 
 const BEAR: &str = record!("2f6f49a4-f2ea-4147-a6d3-69cf875c302e");
@@ -308,25 +301,23 @@ const BEAR: &str = record!("2f6f49a4-f2ea-4147-a6d3-69cf875c302e");
 fn formidable_reads_the_total_power_you_control() {
     for dreadmaw in [false, true] {
         let mut b = board(&[(BEAR, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Dragon-Scarred Bear", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
+            .battlefield(0, "Dragon-Scarred Bear")
+            .battlefield_n(0, "Forest", 2)
+            .battlefield_n(0, "Grizzly Bears", 2)
+            .battlefield(1, "Colossal Dreadmaw");
         if dreadmaw {
-            b = b.permanent_or_hand("Colossal Dreadmaw", 0, 0, false);
+            b = b.battlefield(0, "Colossal Dreadmaw");
         }
-        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
-        let bear = Driver::object(&g, 0);
-        assert_eq!(actions(&mut g).contains(&activate(bear, 0)), dreadmaw);
+        let mut g = b.empty_libraries().game(TraceMode::Detailed);
+        let bear = g.obj(0);
+        assert_eq!(g.priority_actions().contains(&activate(bear, 0)), dreadmaw);
         if dreadmaw {
             Driver::action(&mut g, activate(bear, 0));
             Driver::pay(&mut g, &[1, 2]);
             assert_eq!(evidence(&g), Some(vec![13]));
             assert!(forge(&g, vec![7]).validate_state().is_err());
-            checked(&g);
-            settle(&mut g);
+            assert_restorable(&g);
+            g.settle_and_recover();
         }
     }
 }
@@ -345,7 +336,7 @@ fn failed_murder(
 ) {
     Driver::cast(g, murder.card);
     Driver::pick_object(g, target);
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let slot = d
         .index(&Candidate::Action {
             action: Action::ActivateMana { object: source },
@@ -358,11 +349,11 @@ fn failed_murder(
             pay: PayAnswer::Activate { source: slot },
         },
     );
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     if matches!(d.reason, Reason::ManaColor { .. }) {
         let black = d.pick_one(&Candidate::Color { color: Color::B }).unwrap();
-        g.respond(d.player, d.id, black).unwrap();
-        Driver::request(g, u64::MAX);
+        g.reply(&d, black);
+        g.req();
     }
     during(g);
     Driver::answer(
@@ -374,7 +365,7 @@ fn failed_murder(
             },
         },
     );
-    assert_eq!(Driver::request(g, u64::MAX).reason, Reason::Priority);
+    assert_eq!(g.req().reason, Reason::Priority);
     assert_eq!(g.state.rules.stack.len(), 0);
 }
 
@@ -399,19 +390,16 @@ const WILD_CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
 fn wild_cantor_death_survives_only_a_completed_payment() {
     const OVERSEER: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da36");
     for complete in [false, true] {
-        let mut g = Game::with_trace(
-            board(&[(WILD_CANTOR, None), (OVERSEER, None)])
-                .permanent_or_hand("Wild Cantor", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Murder", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Overseer of the Damned", 1, 1, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .libraries("Island", 4)
-                .prepare(),
-            TraceMode::Detailed,
-        );
+        let mut g = board(&[(WILD_CANTOR, None), (OVERSEER, None)])
+            .hand(0, "Wild Cantor")
+            .battlefield(0, "Forest")
+            .hand(0, "Murder")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(1, "Overseer of the Damned")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Island")
+            .libraries("Island", 4)
+            .game(TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         pick(
             &mut g,
@@ -422,21 +410,21 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
             }],
         );
         Driver::pay(&mut g, &[1]);
-        settle(&mut g);
+        g.settle_and_recover();
 
-        let cantor = Driver::object(&g, 0);
-        let observer = Driver::object(&g, 4);
+        let cantor = g.obj(0);
+        let observer = g.obj(4);
         let history = g.state.rules.history.clone();
         let before = g.current(cantor).unwrap().clone();
         let mana = g.state.rules.players[0].mana.clone();
-        let target = Driver::object(&g, 3);
+        let target = g.obj(3);
         Driver::cast(&mut g, CardId(2));
         Driver::pick_object(&mut g, target);
-        let d = Driver::request(&mut g, u64::MAX);
-        g.respond(d.player, d.id, d.activate_mana(cantor)).unwrap();
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
+        g.reply(&d, d.activate_mana(cantor));
+        let d = g.req();
         assert!(matches!(d.reason, Reason::ManaColor { .. }));
-        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
         // CR 113.7a, 608.2h: the color choice names the sacrificed Cantor's
         // ability, read from the facts its paid receipt kept.
         let QueryResult::Complete(QueryValue::Observation(seen)) =
@@ -455,8 +443,8 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
         );
         assert_recoverable((&g).into());
         let black = d.pick_one(&Candidate::Color { color: Color::B }).unwrap();
-        g.respond(d.player, d.id, black).unwrap();
-        Driver::request(&mut g, u64::MAX);
+        g.reply(&d, black);
+        g.req();
         assert_eq!(
             g.state
                 .rules
@@ -476,9 +464,9 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
         assert_recoverable((&g).into());
 
         Driver::pay(&mut g, if complete { &[5, 6] } else { &[] });
-        settle(&mut g);
+        g.settle_and_recover();
         if complete {
-            assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
             assert_eq!(g.state.rules.tokens.len(), 1);
         } else {
             assert_eq!(g.current(cantor).unwrap(), &before);
@@ -500,23 +488,20 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
 #[test]
 fn reversed_mana_sacrifice_does_not_enable_morbid() {
     for earlier in [false, true] {
-        let mut b = board(&[(RAPACIOUS_DRAGON, None), (PRIEST, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-            .permanent_or_hand("Skirsdag High Priest", 0, 0, false)
-            .permanent_or_hand("Murder", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false);
-        for _ in 0..6 {
-            b = b.permanent_or_hand("Mountain", 0, 0, false);
-        }
-        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
-        let [priest, murder, theirs] = [1, 2, 3].map(|i| Driver::object(&g, i));
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[6, 7, 8, 9, 10]);
-        settle(&mut g);
+        let b = board(&[(RAPACIOUS_DRAGON, None), (PRIEST, Some(Tiers::EXECUTES))])
+            .hand(0, "Rapacious Dragon")
+            .battlefield(0, "Skirsdag High Priest")
+            .hand(0, "Murder")
+            .battlefield(1, "Grizzly Bears")
+            .hand(0, "Lightning Bolt")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield_n(0, "Mountain", 6);
+        let mut g = b.empty_libraries().game(TraceMode::Detailed);
+        let [priest, murder, theirs] = [1, 2, 3].map(|i| g.obj(i));
+        g.play_spell(0).pay(&[6, 7, 8, 9, 10]).to_priority();
+        g.settle_and_recover();
         if earlier {
-            let target = Driver::object(&g, 5);
+            let target = g.obj(5);
             cast_and_resolve(&mut g, 4, Some(target), &[11]);
         }
         let treasure = g

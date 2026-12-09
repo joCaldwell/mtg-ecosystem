@@ -32,10 +32,6 @@ fn prepared(step: TurnStep, cards: &[(&str, u8, bool)]) -> Prepared {
     board.libraries("Island", 6).prepare()
 }
 
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
 fn count(g: &Game, zone: Zone) -> usize {
     g.state
         .rules
@@ -49,12 +45,12 @@ fn count(g: &Game, zone: Zone) -> usize {
 /// the stack is empty.
 fn next_choice(g: &mut Game) -> Option<Decision<Rules>> {
     for _ in 0..16 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason != Reason::Priority {
             return Some(d);
         }
         if g.state.rules.stack.is_empty() {
-            checked(g);
+            assert_restorable(g);
             return None;
         }
         let pass = d
@@ -62,7 +58,7 @@ fn next_choice(g: &mut Game) -> Option<Decision<Rules>> {
                 action: Action::Pass,
             })
             .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
+        g.reply(&d, pass);
     }
     panic!("no boundary within 16 priority passes")
 }
@@ -97,16 +93,14 @@ fn careful_consideration_replaces_its_whole_sentence_in_the_main_phase() {
         );
         let hand = Zone::Hand { owner: PlayerId(1) };
         assert_eq!(count(&g, hand), 4);
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
-        g.respond(
-            d.player,
-            d.id,
+        g.reply(
+            &d,
             Answer::Pick {
                 picks: vec![(0..u32::try_from(discards).unwrap()).collect()],
             },
-        )
-        .unwrap();
+        );
         assert!(next_choice(&mut g).is_none(), "{step:?}");
         assert_eq!(count(&g, hand), 4 - discards, "{step:?}");
         assert_eq!(count(&g, Zone::Graveyard { owner: PlayerId(1) }), discards);
@@ -131,21 +125,18 @@ fn dark_temper_destroys_its_target_instead_with_a_black_permanent() {
             cards.push(("Typhoid Rats", 0, false));
         }
         let mut g = Game::new(prepared(TurnStep::PrecombatMain, &cards));
-        let nighthawk = Driver::object(&g, 4);
+        let nighthawk = g.obj(4);
         Driver::cast(&mut g, CardId(0));
         g.finish_pay()
             .targets(vec![TargetEntity::Object { object: nighthawk }])
             .to_priority();
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
         assert!(next_choice(&mut g).is_none());
         if black {
             // CR 400.7: the destroyed Nighthawk is a new object.
             assert_eq!(g.zone(nighthawk), None);
-            assert_eq!(
-                g.zone(Driver::object(&g, 4)),
-                Some(Zone::Graveyard { owner: PlayerId(1) })
-            );
+            assert_eq!(g.card_zone(4), Some(Zone::Graveyard { owner: PlayerId(1) }));
         } else {
             assert_eq!(g.zone(nighthawk), Some(Zone::Battlefield));
             assert_eq!(
@@ -157,16 +148,8 @@ fn dark_temper_destroys_its_target_instead_with_a_black_permanent() {
     }
 }
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("witness card failed to lower: {result:?}");
-    };
-    *definition
-}
-
 fn ether_well() -> Definition {
-    let well = lowered(ETHER_WELL);
+    let well = mtg_witness::lower(ETHER_WELL);
     assert_eq!(definition_tiers(&well).unwrap(), Tiers::EXECUTES);
     well
 }
@@ -175,7 +158,7 @@ fn ether_well() -> Definition {
 /// (card 5), whose library holds six Islands.
 fn cast_well(well: Definition, creature: &str) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in [well, lowered(GOBLIN_PIKER)] {
+    for definition in [well, mtg_witness::lower(GOBLIN_PIKER)] {
         catalog
             .definitions
             .retain(|d| d.oracle_id != definition.oracle_id);
@@ -184,20 +167,17 @@ fn cast_well(well: Definition, creature: &str) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "ether-well-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Ether Well", 0, 0, true);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Island", 0, 0, false);
-    }
-    let board = board.permanent_or_hand(creature, 1, 1, false);
+    let board = Board::from_catalog(catalog, "ether-well-witness")
+        .hand(0, "Ether Well")
+        .battlefield_n(0, "Island", 4);
+    let board = board.battlefield(1, creature);
     let mut g = Game::new(board.libraries("Island", 6).prepare());
-    let target = Driver::object(&g, 5);
+    let target = g.obj(5);
     Driver::cast(&mut g, CardId(0));
     g.finish_pay()
         .targets(vec![TargetEntity::Object { object: target }])
         .to_priority();
-    checked(&g);
+    assert_restorable(&g);
     assert_recoverable((&g).into());
     g
 }
@@ -228,15 +208,10 @@ fn ether_well_offers_the_bottom_only_for_a_red_target() {
                 (PlayerId(0), &Reason::OptionalEffect),
                 "{d:?}"
             );
-            checked(&g);
+            assert_restorable(&g);
             assert_recoverable((&g).into());
             let flag = if accept { Flag::Accept } else { Flag::Decline };
-            g.respond(
-                d.player,
-                d.id,
-                d.pick_one(&Candidate::Flag { flag }).unwrap(),
-            )
-            .unwrap();
+            g.reply(&d, d.pick_one(&Candidate::Flag { flag }).unwrap());
         }
         assert!(next_choice(&mut g).is_none(), "{creature} {accept:?}");
         assert_eq!(position(&g), Some(at), "{creature} {accept:?}");

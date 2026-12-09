@@ -26,19 +26,6 @@ const NOT_FORGOTTEN: &str = fixture!("e0fa6d08-1808-4a29-b1e4-5cec9d31d798");
 
 const QUANTA: [u64; 2] = [1, u64::MAX];
 
-fn board() -> Board {
-    mtg_witness::board_executes(&[
-        TOILS_OF_NIGHT_AND_DAY,
-        PESTERMITE,
-        NOT_FORGOTTEN,
-        TEARDROP_KAMI,
-    ])
-}
-
-fn checked(g: &Game) {
-    g.checked_recoverable();
-}
-
 /// Pass priority until the next decision that is not priority; `None` once
 /// the stack is empty.
 fn next_choice(g: &mut Game, quanta: u64) -> Option<Decision<Rules>> {
@@ -48,7 +35,7 @@ fn next_choice(g: &mut Game, quanta: u64) -> Option<Decision<Rules>> {
             return Some(d);
         }
         if g.state.rules.stack.is_empty() {
-            checked(g);
+            g.checked_recoverable();
             return None;
         }
         let pass = d
@@ -56,7 +43,7 @@ fn next_choice(g: &mut Game, quanta: u64) -> Option<Decision<Rules>> {
                 action: Action::Pass,
             })
             .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
+        g.reply(&d, pass);
     }
     panic!("no boundary within 16 priority passes")
 }
@@ -65,7 +52,7 @@ fn objects(g: &Game, cards: &[u32]) -> Vec<TargetEntity> {
     cards
         .iter()
         .map(|card| TargetEntity::Object {
-            object: Driver::object(g, *card),
+            object: g.obj(*card),
         })
         .collect()
 }
@@ -86,9 +73,9 @@ fn optional(g: &mut Game, quanta: u64, flag: Flag) {
         (PlayerId(0), &Reason::OptionalEffect),
         "{d:?}"
     );
-    checked(g);
+    g.checked_recoverable();
     let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 /// The instruction choice: the offered option indices and their labels.
@@ -104,7 +91,7 @@ fn options(g: &mut Game, quanta: u64) -> (Decision<Rules>, Vec<u8>, Vec<String>)
         ),
         "{d:?}"
     );
-    checked(g);
+    g.checked_recoverable();
     let indices = d
         .candidates
         .iter()
@@ -130,27 +117,33 @@ fn options(g: &mut Game, quanta: u64) -> (Decision<Rules>, Vec<u8>, Vec<String>)
 
 fn choose(g: &mut Game, d: &Decision<Rules>, index: u8) {
     let answer = d.pick_one(&Candidate::Instruction { index }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(d, answer);
 }
 
 fn tapped(g: &Game, card: u32) -> bool {
-    g.current(Driver::object(g, card)).unwrap().tapped
+    g.current(g.obj(card)).unwrap().tapped
 }
 
 /// Card 0 is Toils in seat 0's hand; cards 1-3 are seat 0's Islands, 4-6
 /// its Swamps and 7 its Murder; card 8 is seat 1's Sol Ring, 9 its
 /// Grizzly Bears and 10 its Forest.
 fn toils() -> Game {
-    let mut board = board().permanent_or_hand("Toils of Night and Day", 0, 0, true);
+    let mut board = mtg_witness::board_executes(&[
+        TOILS_OF_NIGHT_AND_DAY,
+        PESTERMITE,
+        NOT_FORGOTTEN,
+        TEARDROP_KAMI,
+    ])
+    .hand(0, "Toils of Night and Day");
     for land in ["Island", "Island", "Island", "Swamp", "Swamp", "Swamp"] {
-        board = board.permanent_or_hand(land, 0, 0, false);
+        board = board.battlefield(0, land);
     }
     Game::new(
         board
-            .permanent_or_hand("Murder", 0, 0, true)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Forest", 1, 1, false)
+            .hand(0, "Murder")
+            .battlefield(1, "Sol Ring")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(1, "Forest")
             .libraries("Island", 4)
             .prepare(),
     )
@@ -181,15 +174,20 @@ fn toils_untaps_a_tapped_land_and_taps_an_untapped_artifact() {
 /// Card 0 is Pestermite and 1 Pressure Point in seat 0's hand; cards 2-4
 /// are its Islands and 5-6 its Plains; card 7 is seat 1's Grizzly Bears.
 fn pestermite() -> Game {
-    let mut board = board()
-        .permanent_or_hand("Pestermite", 0, 0, true)
-        .permanent_or_hand("Pressure Point", 0, 0, true);
+    let mut board = mtg_witness::board_executes(&[
+        TOILS_OF_NIGHT_AND_DAY,
+        PESTERMITE,
+        NOT_FORGOTTEN,
+        TEARDROP_KAMI,
+    ])
+    .hand(0, "Pestermite")
+    .hand(0, "Pressure Point");
     for land in ["Island", "Island", "Island", "Plains", "Plains"] {
-        board = board.permanent_or_hand(land, 0, 0, false);
+        board = board.battlefield(0, land);
     }
     Game::new(
         board
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .battlefield(1, "Grizzly Bears")
             .libraries("Island", 4)
             .prepare(),
     )
@@ -207,9 +205,8 @@ fn pestermite_offers_what_the_target_allows_when_it_resolves() {
             Driver::pay(&mut g, &[2, 3, 4]);
             let d = next_choice(&mut g, quanta).expect("the entry trigger's target");
             assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            g.respond(d.player, d.id, d.entity_targets(objects(&g, &[7])))
-                .unwrap();
-            checked(&g);
+            g.reply(&d, d.entity_targets(objects(&g, &[7])));
+            g.checked_recoverable();
             if tapped_in_response {
                 cast(&mut g, 1, &[7], &[5, 6]);
                 // Every seat passes until Pressure Point resolves.
@@ -240,18 +237,17 @@ fn not_forgotten_puts_the_card_on_the_chosen_end_of_its_owners_library() {
     for quanta in QUANTA {
         for (index, top) in [(0u8, true), (1, false)] {
             let mut g = Game::new(
-                board()
-                    .permanent_or_hand("Not Forgotten", 0, 0, true)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .card(
-                        "Grizzly Bears",
-                        1,
-                        1,
-                        Zone::Graveyard { owner: PlayerId(1) },
-                    )
-                    .libraries("Island", 4)
-                    .prepare(),
+                mtg_witness::board_executes(&[
+                    TOILS_OF_NIGHT_AND_DAY,
+                    PESTERMITE,
+                    NOT_FORGOTTEN,
+                    TEARDROP_KAMI,
+                ])
+                .hand(0, "Not Forgotten")
+                .battlefield_n(0, "Plains", 2)
+                .graveyard(1, "Grizzly Bears")
+                .libraries("Island", 4)
+                .prepare(),
             );
             cast(&mut g, 0, &[3], &[1, 2]);
             let (d, offered, labels) = options(&mut g, quanta);

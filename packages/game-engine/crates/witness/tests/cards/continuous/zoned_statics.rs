@@ -30,11 +30,11 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn is(g: &Game, card: u32, kind: CardKind) -> bool {
-    g.characteristics(object(g, card)).unwrap().has_type(kind)
+    g.characteristics(g.obj(card)).unwrap().has_type(kind)
 }
 
 fn goblin(g: &Game, card: u32) -> bool {
-    g.characteristics(object(g, card))
+    g.characteristics(g.obj(card))
         .unwrap()
         .has_subtype("Goblin")
 }
@@ -47,7 +47,7 @@ fn goblin(g: &Game, card: u32) -> bool {
 /// spell and a nonland permanent card, not an instant or a land.
 #[test]
 fn zoned_statics_reach_spells_and_cards_off_the_battlefield() {
-    let setup = board(&[
+    let setup = mtg_witness::board_executes(&[
         BIOTRANSFERENCE,
         MASKWOOD_NEXUS,
         ETHERIUM_SCULPTOR,
@@ -89,11 +89,14 @@ fn zoned_statics_reach_spells_and_cards_off_the_battlefield() {
                 .any(|s| s == "Necron")
     }));
 
-    let biotransference = object(&g, 2);
-    cast_on(&mut g, 7, &[target(biotransference)], &[9, 10]);
+    let biotransference = g.obj(2);
+    g.play_spell(7)
+        .target_obj(biotransference)
+        .pay(&[9, 10])
+        .resolve_checked();
     assert!(!is(&g, 0, CardKind::Artifact) && goblin(&g, 0));
 
-    let setup = board(&[ENCROACHING_MYCOSYNTH]);
+    let setup = mtg_witness::board_executes(&[ENCROACHING_MYCOSYNTH]);
     let mut g = with(
         setup,
         &[

@@ -55,7 +55,7 @@ fn catalog() -> Catalog {
 }
 
 fn board() -> Board {
-    Board::new(catalog(), "r4-counter-regeneration").step(TurnStep::PrecombatMain)
+    Board::from_catalog(catalog(), "r4-counter-regeneration")
 }
 
 const Q: u64 = u64::MAX;
@@ -69,13 +69,7 @@ fn add(board: Board, name: &str, controller: PlayerId, hand: bool) -> Board {
 fn select(game: &mut Game, candidate: Candidate<Rules>) {
     let request = Driver::request(game, Q);
     let answer = request.pick_one(&candidate).unwrap();
-    game.respond(request.player, request.id, answer).unwrap();
-}
-
-fn cast_on(game: &mut Game, card: u32, land: &[u32], target: ObjectId) {
-    Driver::cast(game, CardId(card));
-    select(game, Candidate::Object { object: target });
-    Driver::pay(game, land);
+    game.reply(&request, answer);
 }
 
 fn counter(game: &mut Game, card: u32, land: &[u32]) -> StackId {
@@ -103,10 +97,6 @@ fn pass_round(game: &mut Game) {
 fn resolve(game: &mut Game) {
     pass_round(game);
     assert_eq!(Driver::request(game, Q).reason, Reason::Priority);
-}
-
-fn zone(game: &Game, card: u32) -> Zone {
-    game.current(Driver::object(game, card)).unwrap().zone
 }
 
 #[test]
@@ -153,14 +143,14 @@ fn counter_regeneration_spell_moves_to_graveyard_and_flashback_to_exile() {
         resolve(&mut game);
         assert!(game.state.rules.stack.is_empty());
         assert_eq!(
-            zone(&game, 0),
+            game.card_zone(0).unwrap(),
             if flashback {
                 Zone::Exile
             } else {
                 Zone::Graveyard { owner: P0 }
             }
         );
-        assert_eq!(zone(&game, 1), Zone::Graveyard { owner: P1 });
+        assert_eq!(game.card_zone(1).unwrap(), Zone::Graveyard { owner: P1 });
         assert_eq!(game.state.rules.libraries[&P0].len(), 4);
     }
 }
@@ -206,7 +196,7 @@ fn counter_regeneration_uncounterable_spell_is_legal_but_cannot_be_removed() {
     assert!(
         matches!(frame.outcomes.as_slice(), [InstructionOutcome::CounterPrevented { target: id }] if *id == target)
     );
-    assert_eq!(zone(&game, 0), Zone::Stack);
+    assert_eq!(game.card_zone(0).unwrap(), Zone::Stack);
     reject(
         &game,
         |rules| {
@@ -218,7 +208,7 @@ fn counter_regeneration_uncounterable_spell_is_legal_but_cannot_be_removed() {
     );
     Driver::request(&mut game, Q);
     resolve(&mut game);
-    assert_eq!(zone(&game, 0), Zone::Battlefield);
+    assert_eq!(game.card_zone(0).unwrap(), Zone::Battlefield);
 }
 
 #[test]
@@ -250,10 +240,10 @@ fn counter_regeneration_mana_leak_offers_the_spell_controller_live_payment() {
         }
         assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
         if pay {
-            assert_eq!(zone(&game, 0), Zone::Stack);
+            assert_eq!(game.card_zone(0).unwrap(), Zone::Stack);
             resolve(&mut game);
         }
-        assert_eq!(zone(&game, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(game.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
         assert_eq!(
             game.state.rules.libraries[&P0].len(),
             if pay { 3 } else { 4 }
@@ -284,7 +274,7 @@ fn counter_regeneration_ability_counter_removes_only_the_invocation() {
         .libraries("Forest", 4)
         .prepare(),
     );
-    let source = Driver::object(&game, 0);
+    let source = game.obj(0);
     Driver::action(
         &mut game,
         Action::ActivateAbility {
@@ -297,8 +287,8 @@ fn counter_regeneration_ability_counter_removes_only_the_invocation() {
     resolve(&mut game);
     assert!(game.state.rules.stack.is_empty());
     assert!(game.state.rules.effects.is_empty());
-    assert!(game.current(Driver::object(&game, 2)).unwrap().tapped);
-    assert_eq!(zone(&game, 0), Zone::Battlefield);
+    assert!(game.current(game.obj(2)).unwrap().tapped);
+    assert_eq!(game.card_zone(0).unwrap(), Zone::Battlefield);
 }
 
 #[test]
@@ -320,11 +310,17 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         board = add(board, name, P0, hand);
     }
     let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    let target = Driver::object(&game, 0);
-    cast_on(&mut game, 1, &[4], target);
+    let target = game.obj(0);
+    game.play_spell(1)
+        .target_obj(target)
+        .pay(&[4])
+        .to_priority();
     resolve(&mut game);
     assert_eq!(game.current(target).unwrap().marked_damage, 3.into());
-    cast_on(&mut game, 2, &[5], target);
+    game.play_spell(2)
+        .target_obj(target)
+        .pay(&[5])
+        .to_priority();
     resolve(&mut game);
     let restored = restore_snapshot(&game, &game.snapshot().unwrap());
     assert_eq!(
@@ -344,7 +340,7 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
     // After the invocation leaves, only replay can prove the original
     // selection against a forged recipient and its matching public handles.
     assert!(game.state.rules.stack.is_empty());
-    let other = Driver::object(&game, 9);
+    let other = game.obj(9);
     let handles: Vec<_> = (0..4)
         .map(|viewer| game.handle_for(PlayerId(viewer), other).unwrap())
         .collect();
@@ -357,12 +353,18 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         "snapshot is not reachable from this scenario's accepted inputs",
     );
     let shield = game.state.rules.effects[0].id;
-    cast_on(&mut game, 10, &[11], target);
+    game.play_spell(10)
+        .target_obj(target)
+        .pay(&[11])
+        .to_priority();
     resolve(&mut game);
     assert_eq!(game.state.rules.effects.len(), 2);
     let next_shield = game.state.rules.effects[1].id;
     game.actual_journal = Some(Box::default());
-    cast_on(&mut game, 3, &[6, 7, 8], target);
+    game.play_spell(3)
+        .target_obj(target)
+        .pay(&[6, 7, 8])
+        .to_priority();
     pass_round(&mut game);
     for _ in 0..32 {
         if matches!(game.state.rules.frame, Frame::SettleBatch { .. }) {
@@ -427,13 +429,19 @@ fn counter_regeneration_forbidden_destruction_and_zero_toughness_bypass_shields(
             board = add(board, name, P0, hand);
         }
         let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        let target = Driver::object(&game, 0);
-        cast_on(&mut game, 1, &[3], target);
+        let target = game.obj(0);
+        game.play_spell(1)
+            .target_obj(target)
+            .pay(&[3])
+            .to_priority();
         resolve(&mut game);
         assert_eq!(game.state.rules.effects.len(), 1);
-        cast_on(&mut game, 2, lands, target);
+        game.play_spell(2)
+            .target_obj(target)
+            .pay(lands)
+            .to_priority();
         resolve(&mut game);
-        assert_eq!(zone(&game, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(game.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
         assert!(!game.state.rules.effects.iter().any(|effect| {
             matches!(effect.kind, ResolvedEffectKind::RegenerationShield { .. })
         }));
@@ -481,7 +489,7 @@ fn priority_mana(game: &mut Game, card: u32) {
     Driver::action(
         game,
         Action::ActivateMana {
-            object: Driver::object(game, card),
+            object: game.obj(card),
         },
     );
 }
@@ -498,13 +506,12 @@ fn round_trip(game: &Game) -> Game {
 fn halfling_mana_pays_for_and_protects_only_a_legendary_spell() {
     use std::collections::BTreeMap;
     let board = board()
-        .permanent_or_hand("Delighted Halfling", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
-        .permanent_or_hand("Llanowar Elves", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Counterspell", 1, 1, true)
-        .permanent_or_hand("Island", 1, 1, false)
-        .permanent_or_hand("Island", 1, 1, false);
+        .battlefield(0, "Delighted Halfling")
+        .hand(0, "Isamaru, Hound of Konda")
+        .hand(0, "Llanowar Elves")
+        .battlefield(0, "Forest")
+        .hand(1, "Counterspell")
+        .battlefield_n(1, "Island", 2);
     let mut game = Game::new(board.libraries("Forest", 4).prepare());
     priority_mana(&mut game, 0);
     select(

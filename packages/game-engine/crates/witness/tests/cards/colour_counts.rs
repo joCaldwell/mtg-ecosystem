@@ -60,34 +60,25 @@ fn game_with(first: &str) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let board = Board::new(catalog, "colour-counts")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand(first, 0, 0, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Boros Recruit", 0, 0, true)
-        .permanent_or_hand("Sol Ring", 0, 0, true)
-        .permanent_or_hand("Heroes in a Half Shell", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Counterspell", 1, 1, true)
-        .permanent_or_hand("Island", 1, 1, false)
-        .permanent_or_hand("Island", 1, 1, false)
+    let board = Board::from_catalog(catalog, "colour-counts")
+        .battlefield(0, first)
+        .hand(0, "Lightning Bolt")
+        .hand(0, "Boros Recruit")
+        .hand(0, "Sol Ring")
+        .hand(0, "Heroes in a Half Shell")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Island")
+        .battlefield(0, "Swamp")
+        .battlefield(0, "Mountain")
+        .battlefield(0, "Forest")
+        .hand(1, "Counterspell")
+        .battlefield_n(1, "Island", 2)
         .libraries("Island", 6);
     Game::new(board.prepare())
 }
 
-fn counters(game: &Game) -> Quantity {
-    game.current(Driver::object(game, RAMOS_CARD))
-        .unwrap()
-        .plus_one_counters
-        .clone()
-}
-
 fn ramos_trigger_pending(game: &Game) -> bool {
-    let ramos = Driver::object(game, RAMOS_CARD);
+    let ramos = game.obj(RAMOS_CARD);
     game.state
         .rules
         .stack
@@ -108,7 +99,7 @@ fn cast(game: &mut Game, card: u32, lands: &[u32]) {
         _ => return Driver::pay(game, lands),
     };
     let answer = decision.pick_one(&pick).unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
+    game.reply(&decision, answer);
     Driver::pay(game, lands);
 }
 
@@ -122,7 +113,7 @@ fn resolve_trigger(game: &mut Game) {
             return;
         }
         let pass = default_answer(&decision);
-        game.respond(decision.player, decision.id, pass).unwrap();
+        game.reply(&decision, pass);
     }
     panic!("Ramos's trigger did not resolve");
 }
@@ -145,7 +136,14 @@ fn ramos_counts_each_colour_of_the_spell_on_the_stack() {
         cast(&mut game, card, lands);
         assert!(ramos_trigger_pending(&game), "{card}");
         resolve_trigger(&mut game);
-        assert_eq!(counters(&game), Quantity::from(colours), "{card}");
+        assert_eq!(
+            game.counters(
+                game.obj(RAMOS_CARD),
+                mtg_contracts::kir::CounterKind::PlusOnePlusOne
+            ),
+            Quantity::from(colours),
+            "{card}"
+        );
         // The spell is still on the stack below.
         assert_eq!(game.state.rules.stack.len(), 1, "{card}");
         assert_recoverable((&game).into());
@@ -158,7 +156,7 @@ fn ramos_counts_each_colour_of_the_spell_on_the_stack() {
 #[test]
 fn ramos_reads_a_countered_spell_as_it_last_existed_on_the_stack() {
     let mut game = game();
-    let bolt = Driver::object(&game, BOLT);
+    let bolt = game.obj(BOLT);
     cast(&mut game, BOLT, &[MOUNTAIN]);
     assert!(ramos_trigger_pending(&game));
     let spell = game
@@ -172,13 +170,13 @@ fn ramos_reads_a_countered_spell_as_it_last_existed_on_the_stack() {
     // Seat 0 passes with the trigger on top; seat 1 responds.
     let decision = Driver::request(&mut game, 1);
     let pass = default_answer(&decision);
-    game.respond(decision.player, decision.id, pass).unwrap();
+    game.reply(&decision, pass);
     Driver::cast(&mut game, CardId(COUNTER));
     let decision = Driver::request(&mut game, 1);
     let answer = decision
         .pick_one(&Candidate::Stack { stack: spell })
         .unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
+    game.reply(&decision, answer);
     Driver::pay(&mut game, &THEIR_ISLANDS);
     // Every seat passes and Counterspell resolves; the trigger stays.
     for _ in 0..8 {
@@ -187,7 +185,7 @@ fn ramos_reads_a_countered_spell_as_it_last_existed_on_the_stack() {
         }
         let decision = Driver::request(&mut game, 1);
         let pass = default_answer(&decision);
-        game.respond(decision.player, decision.id, pass).unwrap();
+        game.reply(&decision, pass);
     }
     assert!(game.current(bolt).is_err());
     assert!(ramos_trigger_pending(&game));
@@ -195,7 +193,13 @@ fn ramos_reads_a_countered_spell_as_it_last_existed_on_the_stack() {
     assert_recoverable_pending(&game);
     game = restore_snapshot(&game, &game.snapshot().unwrap());
     resolve_trigger(&mut game);
-    assert_eq!(counters(&game), Quantity::from(1));
+    assert_eq!(
+        game.counters(
+            game.obj(RAMOS_CARD),
+            mtg_contracts::kir::CounterKind::PlusOnePlusOne
+        ),
+        Quantity::from(1)
+    );
     assert!(game.state.rules.stack.is_empty());
     assert_recoverable((&game).into());
 }
@@ -229,44 +233,31 @@ fn soul_game(soul: Zone) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "soul-of-ravnica")
-        .step(TurnStep::PrecombatMain)
+    let mut board = Board::from_catalog(catalog, "soul-of-ravnica")
         .card("Soul of Ravnica", 0, 0, soul)
-        .permanent_or_hand("Storm Crow", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Kamahl, Pit Fighter", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false);
+        .battlefield(0, "Storm Crow")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Kamahl, Pit Fighter")
+        .battlefield(0, "Sol Ring")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Mountain");
     for _ in SOUL_ISLANDS {
-        board = board.permanent_or_hand("Island", 0, 0, false);
+        board = board.battlefield(0, "Island");
     }
     let board = board
-        .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
-        .permanent_or_hand("Typhoid Rats", 1, 1, false)
-        .permanent_or_hand("Glorious Anthem", 0, 0, false)
-        .permanent_or_hand("Luminollusk", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .battlefield(1, "Isamaru, Hound of Konda")
+        .battlefield(1, "Typhoid Rats")
+        .battlefield(0, "Glorious Anthem")
+        .hand(0, "Luminollusk")
+        .battlefield(0, "Forest")
         .libraries("Island", 6);
     Game::new(board.prepare())
 }
 
-fn hand(game: &Game, seat: u8) -> usize {
-    let hand = Zone::Hand {
-        owner: PlayerId(seat),
-    };
-    game.state
-        .rules
-        .objects
-        .values()
-        .filter(|object| object.zone == hand)
-        .count()
-}
-
 /// Seat 0 activates Soul's one ability its zone offers and pays {5}{U}{U}.
 fn activate_soul(game: &mut Game) {
-    let soul = Driver::object(game, SOUL_CARD);
-    let decision = Driver::request(game, u64::MAX);
+    let soul = game.obj(SOUL_CARD);
+    let decision = game.req();
     let offered: Vec<_> = decision
         .candidates
         .iter()
@@ -293,7 +284,7 @@ fn resolve_all(game: &mut Game) {
             return;
         }
         let pass = default_answer(&decision);
-        game.respond(decision.player, decision.id, pass).unwrap();
+        game.reply(&decision, pass);
     }
     panic!("the stack did not resolve");
 }
@@ -306,13 +297,13 @@ fn resolve_all(game: &mut Game) {
 #[test]
 fn soul_draws_for_each_colour_among_permanents_you_control() {
     let mut game = soul_game(Zone::Battlefield);
-    let before = hand(&game, 0);
+    let before = game.hand_cards(0).len();
     activate_soul(&mut game);
     assert_eq!(game.state.rules.stack.len(), 1);
     assert_recoverable_pending(&game);
     game = restore_snapshot(&game, &game.snapshot().unwrap());
     resolve_all(&mut game);
-    assert_eq!(hand(&game, 0), before + 4);
-    assert_eq!(hand(&game, 1), 0);
+    assert_eq!(game.hand_cards(0).len(), before + 4);
+    assert_eq!(game.hand_cards(1).len(), 0);
     assert_recoverable((&game).into());
 }

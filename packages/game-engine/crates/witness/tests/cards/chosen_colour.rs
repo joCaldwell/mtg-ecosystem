@@ -102,17 +102,8 @@ fn game() -> Game {
         .start()
 }
 
-fn object(g: &Game, card: u32) -> ObjectId {
-    g.obj(card)
-}
-
 fn colors(g: &Game, card: u32) -> Vec<Color> {
     g.characteristics(g.obj(card)).unwrap().colors
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable_pending(g);
 }
 
 /// Seat 0 activates `source`'s ability at `target`.
@@ -147,26 +138,7 @@ fn colour_ask(g: &mut Game, quantum: u64) -> Decision<Rules> {
 
 fn name(g: &mut Game, d: &Decision<Rules>, color: Color) {
     let answer = d.pick_one(&Candidate::Color { color }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-}
-
-/// Pass until the stack is empty, then prove recovery from the journal.
-fn settle(g: &mut Game) {
-    for _ in 0..12 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            assert_restorable(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("stack never emptied");
-}
-
-fn next_turn(g: &mut Game) {
-    g.next_turn();
+    g.reply(d, answer);
 }
 
 /// CR 608.2d: the colour is named as the ability resolves, after every
@@ -198,14 +170,15 @@ fn tidal_visionary_names_one_colour_as_it_resolves() {
         assert!(matches!(&d.shape, Shape::Pick { slots, .. }
             if matches!(slots.as_slice(), [slot] if (slot.min, slot.max) == (1, 1))));
         // A restore with the ask open.
-        checked(&g);
+        assert_restorable(&g);
+        assert_recoverable_pending(&g);
         name(&mut g, &d, Color::U);
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(colors(&g, YARGLE), [Color::U]);
         // Only the target changes.
         assert_eq!(colors(&g, BEARS), [Color::G]);
         assert_eq!(colors(&g, VISIONARY), [Color::U]);
-        next_turn(&mut g);
+        g.next_turn();
         assert_eq!(colors(&g, YARGLE), [Color::B, Color::G]);
         assert_restorable(&g);
     }
@@ -216,7 +189,7 @@ fn tidal_visionary_names_one_colour_as_it_resolves() {
 #[test]
 fn alchors_tomb_colour_lasts_indefinitely() {
     let mut g = game();
-    let tomb = object(&g, TOMB);
+    let tomb = g.obj(TOMB);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -224,21 +197,21 @@ fn alchors_tomb_colour_lasts_indefinitely() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     // Only a permanent seat 0 controls.
     assert!(!d.candidates.contains(&Candidate::Object {
-        object: object(&g, YARGLE)
+        object: g.obj(YARGLE)
     }));
-    let bears = object(&g, BEARS);
-    g.respond(d.player, d.id, d.targets(vec![bears])).unwrap();
+    let bears = g.obj(BEARS);
+    g.reply(&d, d.targets(vec![bears]));
     Driver::pay(&mut g, &SWAMPS);
     let d = colour_ask(&mut g, u64::MAX);
     name(&mut g, &d, Color::W);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(colors(&g, BEARS), [Color::W]);
-    next_turn(&mut g);
-    next_turn(&mut g);
+    g.next_turn();
+    g.next_turn();
     assert_eq!(colors(&g, BEARS), [Color::W]);
     assert_restorable(&g);
 }
@@ -249,9 +222,9 @@ fn alchors_tomb_colour_lasts_indefinitely() {
 #[test]
 fn a_colour_filter_sees_the_named_colour() {
     let mut g = game();
-    let yargle = object(&g, YARGLE);
+    let yargle = g.obj(YARGLE);
     Driver::cast(&mut g, CardId(TERROR_CARD));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     assert!(!d.candidates.contains(&Candidate::Object { object: yargle }));
     // Start over: name it blue first.
@@ -259,13 +232,13 @@ fn a_colour_filter_sees_the_named_colour() {
     activate(&mut g, VISIONARY, YARGLE);
     let d = colour_ask(&mut g, u64::MAX);
     name(&mut g, &d, Color::U);
-    settle(&mut g);
+    g.settle_and_recover();
     Driver::cast(&mut g, CardId(TERROR_CARD));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(d.candidates.contains(&Candidate::Object { object: yargle }));
-    g.respond(d.player, d.id, d.targets(vec![yargle])).unwrap();
+    g.reply(&d, d.targets(vec![yargle]));
     Driver::pay(&mut g, &SWAMPS);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(
         g.state.rules.objects[&CardId(YARGLE)].zone,
         Zone::Graveyard { owner: P1 }
@@ -295,26 +268,25 @@ fn sky_game(sky_in_hand: bool) -> Game {
         (YARGLE_AND_MULTANI, Tiers::ALL),
         (NATURALIZE, Tiers::EXECUTES),
     ]);
-    let mut board = Board::new(catalog, "cap54-shifting-sky")
-        .step(TurnStep::PrecombatMain)
+    let mut board = Board::from_catalog(catalog, "cap54-shifting-sky")
         .permanent_or_hand("Shifting Sky", 0, 0, sky_in_hand)
-        .permanent_or_hand("Yargle and Multani", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Distorting Lens", 0, 0, false)
-        .permanent_or_hand("Tidal Visionary", 0, 0, false);
+        .battlefield(1, "Yargle and Multani")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Distorting Lens")
+        .battlefield(0, "Tidal Visionary");
     for _ in SKY_ISLANDS {
-        board = board.permanent_or_hand("Island", 0, 0, false);
+        board = board.battlefield(0, "Island");
     }
-    board = board.permanent_or_hand("Grizzly Bears", 0, 0, true);
+    board = board.hand(0, "Grizzly Bears");
     for _ in FORESTS {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
+        board = board.battlefield(0, "Forest");
     }
-    let board = board.permanent_or_hand("Naturalize", 0, 0, true);
-    let mut g = Game::with_trace(
-        board.libraries("Island", 8).seed([54; 32]).prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::request(&mut g, u64::MAX);
+    let board = board.hand(0, "Naturalize");
+    let mut g = board
+        .libraries("Island", 8)
+        .seed([54; 32])
+        .game(TraceMode::Detailed);
+    g.req();
     g
 }
 
@@ -333,9 +305,10 @@ fn cast_naming(g: &mut Game, card: u32, lands: &[u32], color: Color, quantum: u6
         if d.candidates.contains(&Candidate::Color { color }) {
             // CR 105.1: the five colors, never colorless.
             assert!(!d.candidates.contains(&Candidate::Color { color: Color::C }));
-            checked(g);
+            assert_restorable(g);
+            assert_recoverable_pending(g);
             name(g, &d, color);
-            settle(g);
+            g.settle_and_recover();
             return;
         }
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
@@ -348,13 +321,13 @@ fn cast_naming(g: &mut Game, card: u32, lands: &[u32], color: Color, quantum: u6
 fn cast_from_hand(g: &mut Game, card: u32, target: Option<u32>, lands: &[u32]) {
     Driver::cast(g, CardId(card));
     if let Some(target) = target {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-        let target = object(g, target);
-        g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+        let target = g.obj(target);
+        g.reply(&d, d.targets(vec![target]));
     }
     Driver::pay(g, lands);
-    settle(g);
+    g.settle_and_recover();
 }
 
 /// CR 105.3, 613.1e: Shifting Sky makes every nonland permanent of every
@@ -395,7 +368,7 @@ fn the_later_of_the_static_and_a_resolved_change_decides() {
     activate(&mut g, SKY_VISIONARY, SKY_YARGLE);
     let d = colour_ask(&mut g, u64::MAX);
     name(&mut g, &d, Color::R);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(colors(&g, SKY_YARGLE), [Color::R]);
     assert_eq!(colors(&g, SKY_BEARS), [Color::U]);
 
@@ -403,7 +376,7 @@ fn the_later_of_the_static_and_a_resolved_change_decides() {
     activate(&mut g, SKY_VISIONARY, SKY_YARGLE);
     let d = colour_ask(&mut g, u64::MAX);
     name(&mut g, &d, Color::R);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(colors(&g, SKY_YARGLE), [Color::R]);
     cast_sky(&mut g, Color::W, u64::MAX);
     assert_eq!(colors(&g, SKY_YARGLE), [Color::W]);
@@ -416,12 +389,7 @@ fn the_later_of_the_static_and_a_resolved_change_decides() {
 #[test]
 fn shifting_sky_with_no_chosen_colour_changes_nothing() {
     let g = sky_game(false);
-    assert!(
-        g.current(object(&g, SKY))
-            .unwrap()
-            .entry_selection
-            .is_none()
-    );
+    assert!(g.current(g.obj(SKY)).unwrap().entry_selection.is_none());
     assert_eq!(colors(&g, SKY_YARGLE), [Color::B, Color::G]);
     assert_eq!(colors(&g, SKY_BEARS), [Color::G]);
     assert!(colors(&g, SKY_LENS).is_empty());
@@ -442,42 +410,32 @@ fn terror_destroys_what_shifting_sky_made_blue() {
         (TERROR, Tiers::EXECUTES),
     ]);
     // Ids: Shifting Sky 0, Yargle 1, Terror 2, Swamps 3 and 4, Islands 5-7.
-    let mut board = Board::new(catalog, "cap54-sky-terror")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Shifting Sky", 0, 0, true)
-        .permanent_or_hand("Yargle and Multani", 1, 1, false)
-        .permanent_or_hand("Terror", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false);
+    let mut board = Board::from_catalog(catalog, "cap54-sky-terror")
+        .hand(0, "Shifting Sky")
+        .battlefield(1, "Yargle and Multani")
+        .hand(0, "Terror")
+        .battlefield_n(0, "Swamp", 2);
     for _ in SKY_ISLANDS {
-        board = board.permanent_or_hand("Island", 0, 0, false);
+        board = board.battlefield(0, "Island");
     }
-    let mut g = Game::with_trace(
-        board.libraries("Island", 8).seed([54; 32]).prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::request(&mut g, u64::MAX);
-    let yargle = object(&g, SKY_YARGLE);
+    let mut g = board
+        .libraries("Island", 8)
+        .seed([54; 32])
+        .game(TraceMode::Detailed);
+    g.req();
+    let yargle = g.obj(SKY_YARGLE);
     cast_sky(&mut g, Color::U, u64::MAX);
     assert_eq!(colors(&g, SKY_YARGLE), [Color::U]);
     Driver::cast(&mut g, CardId(2));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(d.candidates.contains(&Candidate::Object { object: yargle }));
-    g.respond(d.player, d.id, d.targets(vec![yargle])).unwrap();
+    g.reply(&d, d.targets(vec![yargle]));
     Driver::pay(&mut g, &[3, 4]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(
         g.state.rules.objects[&CardId(SKY_YARGLE)].zone,
         Zone::Graveyard { owner: P1 }
     );
-}
-
-fn lowered(raw: &str) -> mtg_contracts::Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("did not lower: {result:?}")
-    };
-    *definition
 }
 
 /// Shifting Sky lowers its colour as the source's entry choice. Negative
@@ -485,7 +443,7 @@ fn lowered(raw: &str) -> mtg_contracts::Definition {
 /// resolving setter cannot read a source's entry choice (CR 607.2d).
 #[test]
 fn a_source_chosen_colour_needs_its_entry_choice_and_a_static() {
-    let sky = lowered(SHIFTING_SKY);
+    let sky = mtg_witness::lower(SHIFTING_SKY);
     let sets_chosen = |d: &mtg_contracts::Definition| {
         d.static_abilities.iter().any(|a| {
             matches!(&a.effect, StaticEffect::Continuous { changes, .. }
@@ -507,7 +465,7 @@ fn a_source_chosen_colour_needs_its_entry_choice_and_a_static() {
         "cell:static:continuous-change"
     );
 
-    let mut visionary = lowered(TIDAL_VISIONARY);
+    let mut visionary = mtg_witness::lower(TIDAL_VISIONARY);
     let program = serde_json::to_string(&visionary.activated[0]).unwrap();
     visionary.activated[0] = serde_json::from_str(&source_chosen(&program)).unwrap();
     assert!(
@@ -549,20 +507,18 @@ fn many_game() -> Game {
         (YARGLE_AND_MULTANI, Tiers::ALL),
         (DISTORTING_LENS, Tiers::EXECUTES),
     ]);
-    let board = Board::new(catalog, "cap54-chosen-colours")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Scuttlemutt", 0, 0, false)
-        .permanent_or_hand("Yargle and Multani", 1, 1, false)
-        .permanent_or_hand("Distorting Lens", 0, 0, false)
-        .permanent_or_hand("Quickchange", 0, 0, true)
-        .permanent_or_hand("Prismatic Lace", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false);
-    let mut g = Game::with_trace(
-        board.libraries("Island", 8).seed([54; 32]).prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::request(&mut g, u64::MAX);
+    let board = Board::from_catalog(catalog, "cap54-chosen-colours")
+        .battlefield(0, "Scuttlemutt")
+        .battlefield(1, "Yargle and Multani")
+        .battlefield(0, "Distorting Lens")
+        .hand(0, "Quickchange")
+        .hand(0, "Prismatic Lace")
+        .battlefield_n(0, "Island", 2);
+    let mut g = board
+        .libraries("Island", 8)
+        .seed([54; 32])
+        .game(TraceMode::Detailed);
+    g.req();
     g
 }
 
@@ -585,9 +541,9 @@ fn the_color_or_colors_of_your_choice() {
         Row {
             start: |g| {
                 Driver::cast(g, CardId(QUICKCHANGE_CARD));
-                let d = Driver::request(g, u64::MAX);
-                let target = object(g, MANY_YARGLE);
-                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+                let d = g.req();
+                let target = g.obj(MANY_YARGLE);
+                g.reply(&d, d.targets(vec![target]));
                 Driver::pay(g, &MANY_ISLANDS);
             },
             target: MANY_YARGLE,
@@ -597,7 +553,7 @@ fn the_color_or_colors_of_your_choice() {
         },
         Row {
             start: |g| {
-                let source = object(g, MUTT);
+                let source = g.obj(MUTT);
                 Driver::action(
                     g,
                     Action::ActivateAbility {
@@ -605,9 +561,9 @@ fn the_color_or_colors_of_your_choice() {
                         ability: ActivatedAbilityIdentity::Printed { index: 0 },
                     },
                 );
-                let d = Driver::request(g, u64::MAX);
-                let target = object(g, MANY_YARGLE);
-                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+                let d = g.req();
+                let target = g.obj(MANY_YARGLE);
+                g.reply(&d, d.targets(vec![target]));
             },
             target: MANY_YARGLE,
             chosen: &FIVE,
@@ -617,9 +573,9 @@ fn the_color_or_colors_of_your_choice() {
         Row {
             start: |g| {
                 Driver::cast(g, CardId(LACE));
-                let d = Driver::request(g, u64::MAX);
-                let target = object(g, MANY_LENS);
-                g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+                let d = g.req();
+                let target = g.obj(MANY_LENS);
+                g.reply(&d, d.targets(vec![target]));
                 Driver::pay(g, &MANY_ISLANDS[..1]);
             },
             target: MANY_LENS,
@@ -644,9 +600,10 @@ fn the_color_or_colors_of_your_choice() {
             ],
         };
         assert!(g.respond(d.player, d.id, pick(&[])).is_err());
-        checked(&g);
-        g.respond(d.player, d.id, pick(row.chosen)).unwrap();
-        settle(&mut g);
+        assert_restorable(&g);
+        assert_recoverable_pending(&g);
+        g.reply(&d, pick(row.chosen));
+        g.settle_and_recover();
         assert_eq!(colors(&g, row.target), row.chosen);
         let name = if row.target == MANY_LENS {
             "Distorting Lens"
@@ -671,7 +628,7 @@ fn the_color_or_colors_of_your_choice() {
                 "seat {seat:?}"
             );
         }
-        next_turn(&mut g);
+        g.next_turn();
         assert_eq!(colors(&g, row.target), row.after_turn);
     }
 }
@@ -698,25 +655,22 @@ fn painters_servant_adds_its_colour_everywhere() {
         (TIDAL_VISIONARY, Tiers::EXECUTES),
         (YARGLE_AND_MULTANI, Tiers::ALL),
     ]);
-    let board = Board::new(catalog, "cap61-painters-servant")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Painter's Servant", 0, 0, true)
-        .permanent_or_hand("Yargle and Multani", 1, 1, false)
-        .permanent_or_hand("Tidal Visionary", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+    let board = Board::from_catalog(catalog, "cap61-painters-servant")
+        .hand(0, "Painter's Servant")
+        .battlefield(1, "Yargle and Multani")
+        .battlefield(0, "Tidal Visionary")
+        .hand(0, "Grizzly Bears")
         .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Llawan, Cephalid Empress", 1, 1, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false);
-    let mut g = Game::with_trace(
-        board.libraries("Island", 8).seed([61; 32]).prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::request(&mut g, u64::MAX);
+        .battlefield_n(0, "Island", 2)
+        .battlefield_n(0, "Forest", 2)
+        .battlefield(1, "Llawan, Cephalid Empress")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Mountain");
+    let mut g = board
+        .libraries("Island", 8)
+        .seed([61; 32])
+        .game(TraceMode::Detailed);
+    g.req();
     cast_naming(&mut g, PAINTER, &ISLANDS, Color::U, u64::MAX);
     for (card, expected) in [
         (PAINTER, &[Color::U][..]),
@@ -737,27 +691,25 @@ fn painters_servant_adds_its_colour_everywhere() {
         o.zone != (Zone::Hand { owner: P0 }) || (o.characteristics.is_none() && o.names.is_none())
     }));
 
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let cast = |card| Candidate::Action {
-        action: Action::Cast {
-            card: object(&g, card),
-        },
+        action: Action::Cast { card: g.obj(card) },
     };
     assert!(d.candidates.contains(&cast(BOLT)));
     assert!(!d.candidates.contains(&cast(HAND_BEARS)));
 
     Driver::cast(&mut g, CardId(BOLT));
-    let d = Driver::request(&mut g, u64::MAX);
-    let target = object(&g, YARGLE);
-    g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+    let d = g.req();
+    let target = g.obj(YARGLE);
+    g.reply(&d, d.targets(vec![target]));
     Driver::pay(&mut g, &[MOUNTAIN]);
     assert_eq!(colors(&g, BOLT), [Color::U, Color::R]);
-    settle(&mut g);
+    g.settle_and_recover();
 
     activate(&mut g, VISIONARY, YARGLE);
     let d = colour_ask(&mut g, u64::MAX);
     name(&mut g, &d, Color::R);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(colors(&g, YARGLE), [Color::R]);
     assert_eq!(colors(&g, HAND_BEARS), [Color::U, Color::G]);
 }

@@ -16,10 +16,6 @@ const COLISEUM_BEHEMOTH: &str = record!("076cf4f1-b3d4-4175-b976-938ad851cc0e");
 const FEROCIFICATION: &str = record!("814e06c0-9b61-4a64-8c67-73a8eb00a768");
 const GLAMERMITE: &str = record!("a7b0d897-38c0-4f90-81e8-3c5b8d31a607");
 
-fn lowered(raw: &str) -> Definition {
-    mtg_witness::lower(raw)
-}
-
 /// A board at `step` whose catalog adds `definitions`, each with a
 /// modal ability and `Executes` only.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
@@ -36,11 +32,10 @@ fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
 }
 
 fn board(cards: &[&str], step: TurnStep) -> Board {
-    board_with(cards.iter().map(|raw| lowered(raw)).collect(), step)
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
+    board_with(
+        cards.iter().map(|raw| mtg_witness::lower(raw)).collect(),
+        step,
+    )
 }
 
 /// The offered mode masks of a mode decision, in offer order.
@@ -76,17 +71,13 @@ fn choose(g: &mut Game, d: &Decision<Rules>, mask: u8) {
     g.reply(d, d.pick_one(chosen).unwrap());
 }
 
-fn settle(g: &mut Game) {
-    g.settle_and_recover();
-}
-
 /// Pass until the active player's next step begins, then check the game.
 fn play_on(g: &mut Game) {
     let step = g.state.rules.turn.step;
     for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if g.state.rules.turn.step != step {
-            checked(g);
+            assert_restorable(g);
             assert_recoverable((&*g).into());
             return;
         }
@@ -94,23 +85,6 @@ fn play_on(g: &mut Game) {
         Driver::pass(g);
     }
     panic!("the game did not continue");
-}
-
-fn life(g: &Game, seat: usize) -> Quantity {
-    g.state.rules.players[seat].life.clone()
-}
-
-fn plus(q: &Quantity, n: i64) -> Quantity {
-    let mut q = q.clone();
-    q.add(&Quantity::from(n));
-    q
-}
-
-fn counters(g: &Game, card: u32) -> Quantity {
-    g.current(Driver::object(g, card))
-        .unwrap()
-        .plus_one_counters
-        .clone()
 }
 
 /// Trufflesnout: "When this creature enters, choose one — • Put a +1/+1
@@ -123,14 +97,12 @@ fn trufflesnout_chooses_its_mode_as_the_trigger_is_placed() {
     for mask in [0b01, 0b10] {
         let mut g = Game::new(
             board(&[TRUFFLESNOUT], TurnStep::PrecombatMain)
-                .permanent_or_hand("Trufflesnout", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
+                .hand(0, "Trufflesnout")
+                .battlefield_n(0, "Forest", 3)
                 .libraries("Island", 4)
                 .prepare(),
         );
-        let start = life(&g, 0);
+        let start = g.life(0);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3]);
         let d = until_modes(&mut g, 0);
@@ -145,11 +117,14 @@ fn trufflesnout_chooses_its_mode_as_the_trigger_is_placed() {
             assert!(bad.validate_state().is_err(), "mask {forged:#b}");
         }
         choose(&mut g, &d, mask);
-        checked(&g);
-        settle(&mut g);
+        assert_restorable(&g);
+        g.settle_and_recover();
         let (counter, gained) = if mask == 0b01 { (1, 0) } else { (0, 4) };
-        assert_eq!(counters(&g, 0), Quantity::from(counter));
-        assert_eq!(life(&g, 0), plus(&start, gained));
+        assert_eq!(
+            g.counters(g.obj(0), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::from(counter)
+        );
+        assert_eq!(g.life(0), mtg_core::testkit::plus(&start, gained));
         play_on(&mut g);
     }
 }
@@ -160,17 +135,11 @@ fn trufflesnout_chooses_its_mode_as_the_trigger_is_placed() {
 #[test]
 fn coliseum_behemoth_offers_only_modes_with_legal_targets() {
     let game = |ring: bool| {
-        let mut b = board(&[COLISEUM_BEHEMOTH], TurnStep::PrecombatMain).permanent_or_hand(
-            "Coliseum Behemoth",
-            0,
-            0,
-            true,
-        );
-        for _ in 0..7 {
-            b = b.permanent_or_hand("Forest", 0, 0, false);
-        }
+        let mut b =
+            board(&[COLISEUM_BEHEMOTH], TurnStep::PrecombatMain).hand(0, "Coliseum Behemoth");
+        b = b.battlefield_n(0, "Forest", 7);
         if ring {
-            b = b.permanent_or_hand("Sol Ring", 1, 1, false);
+            b = b.battlefield(1, "Sol Ring");
         }
         let mut g = Game::new(b.libraries("Island", 4).prepare());
         Driver::cast(&mut g, CardId(0));
@@ -181,17 +150,17 @@ fn coliseum_behemoth_offers_only_modes_with_legal_targets() {
     let d = until_modes(&mut g, 0);
     assert_eq!(offered(&d), [0b10]);
     choose(&mut g, &d, 0b10);
-    settle(&mut g);
+    g.settle_and_recover();
 
     let mut g = game(true);
     let d = until_modes(&mut g, 0);
     assert_eq!(offered(&d), [0b01, 0b10]);
     choose(&mut g, &d, 0b01);
-    let ring = Driver::object(&g, 8);
-    let d = Driver::request(&mut g, u64::MAX);
+    let ring = g.obj(8);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     assert_eq!(d.candidates, [Candidate::Object { object: ring }]);
-    checked(&g);
+    assert_restorable(&g);
     let QueryResult::Complete(QueryValue::Observation(o)) =
         g.observe(PlayerId(1), Budget::unlimited())
     else {
@@ -199,11 +168,8 @@ fn coliseum_behemoth_offers_only_modes_with_legal_targets() {
     };
     assert_eq!(o.view.stack.last().unwrap().mode_mask, Some(0b01));
     Driver::pick_object(&mut g, ring);
-    settle(&mut g);
-    assert_eq!(
-        g.zone(Driver::object(&g, 8)),
-        Some(Zone::Graveyard { owner: PlayerId(1) })
-    );
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(8), Some(Zone::Graveyard { owner: PlayerId(1) }));
     play_on(&mut g);
 }
 
@@ -213,16 +179,13 @@ fn coliseum_behemoth_offers_only_modes_with_legal_targets() {
 /// with one, the chosen pump applies.
 #[test]
 fn ferocification_with_no_choosable_mode_is_removed_from_the_stack() {
-    let mut g = Game::with_trace(
-        board(&[FEROCIFICATION], TurnStep::PrecombatMain)
-            .permanent_or_hand("Ferocification", 0, 0, false)
-            .libraries("Island", 4)
-            .prepare(),
-        TraceMode::Detailed,
-    );
+    let mut g = board(&[FEROCIFICATION], TurnStep::PrecombatMain)
+        .battlefield(0, "Ferocification")
+        .libraries("Island", 4)
+        .game(TraceMode::Detailed);
     play_on(&mut g);
     assert_eq!(g.state.rules.turn.step, TurnStep::BeginningCombat);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::Priority);
     assert!(g.state.rules.stack.is_empty());
     assert!(g.trace().diagnostics().any(|e| matches!(
@@ -232,23 +195,23 @@ fn ferocification_with_no_choosable_mode_is_removed_from_the_stack() {
             ..
         }
     )));
-    checked(&g);
+    assert_restorable(&g);
     assert_recoverable((&g).into());
 
     let mut g = Game::new(
         board(&[FEROCIFICATION], TurnStep::PrecombatMain)
-            .permanent_or_hand("Ferocification", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .battlefield(0, "Ferocification")
+            .battlefield(0, "Grizzly Bears")
             .libraries("Island", 4)
             .prepare(),
     );
-    let bears = Driver::object(&g, 1);
+    let bears = g.obj(1);
     let d = until_modes(&mut g, 0);
     assert_eq!(g.state.rules.turn.step, TurnStep::BeginningCombat);
     assert_eq!(offered(&d), [0b01, 0b10]);
     choose(&mut g, &d, 0b01);
     Driver::pick_object(&mut g, bears);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(
         g.characteristics(bears).unwrap().power,
         Some(Quantity::from(4))
@@ -266,7 +229,7 @@ mod every_offered_entry_mode_resolves {}
 /// chosen as it is activated, before its target and its mana (CR 602.2b,
 /// 601.2b-c).
 fn modal_activator() -> Definition {
-    let mut d = lowered(GLAMERMITE);
+    let mut d = mtg_witness::lower(GLAMERMITE);
     d.oracle_id = "ffffffff-ffff-4fff-8fff-00000000c002".into();
     d.name = "Private Modal Activator".into();
     d.characteristics.kind = CardKind::Artifact;
@@ -303,15 +266,15 @@ fn modal_activator() -> Definition {
 fn a_modal_activation_chooses_modes_before_its_target_and_mana() {
     let game = |bears: bool| {
         let mut b = board_with(vec![modal_activator()], TurnStep::PrecombatMain)
-            .permanent_or_hand("Private Modal Activator", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false);
+            .battlefield(0, "Private Modal Activator")
+            .battlefield(0, "Island");
         if bears {
-            b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
+            b = b.battlefield(1, "Grizzly Bears");
         }
         Game::new(b.libraries("Island", 4).prepare())
     };
     let mut g = game(true);
-    let (activator, bears) = (Driver::object(&g, 0), Driver::object(&g, 2));
+    let (activator, bears) = (g.obj(0), g.obj(2));
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -319,10 +282,10 @@ fn a_modal_activation_chooses_modes_before_its_target_and_mana() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::ChooseModes, "{d:?}");
     assert!(matches!(g.state.rules.frame, Frame::ChooseModes { .. }));
-    checked(&g);
+    assert_restorable(&g);
     // Both selections target a creature; untapping a creature is legal
     // whether or not it is tapped.
     assert_eq!(offered(&d), [0b01, 0b10]);
@@ -340,21 +303,21 @@ fn a_modal_activation_chooses_modes_before_its_target_and_mana() {
             .is_err_and(|e| e.contains("no offerable mode"))
     );
     choose(&mut g, &d, 0b01);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     assert_eq!(g.state.rules.stack.last().unwrap().mode_mask, Some(0b01));
-    checked(&g);
+    assert_restorable(&g);
     Driver::pick_object(&mut g, bears);
     Driver::pay(&mut g, &[1]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert!(g.current(bears).unwrap().tapped);
     play_on(&mut g);
 
     // With no creature at all, neither mode can be chosen, so the ability
     // cannot be activated (CR 700.2a).
     let mut g = game(false);
-    let d = Driver::request(&mut g, u64::MAX);
-    let activator = Driver::object(&g, 0);
+    let d = g.req();
+    let activator = g.obj(0);
     assert!(
         d.index(&Candidate::Action {
             action: Action::ActivateAbility {

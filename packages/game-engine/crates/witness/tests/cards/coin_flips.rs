@@ -46,27 +46,11 @@ fn board_with(seed: u8, uncalled: bool) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "coin-flips")
-        .step(TurnStep::PrecombatMain)
-        .seed([seed; 32])
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
-fn observation(g: &Game, seat: PlayerId) -> mtg_core::Observation {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        g.player_session(seat).observe(Budget::unlimited())
-    else {
-        panic!("expected permitted observation");
-    };
-    observation
+    Board::from_catalog(catalog, "coin-flips").seed([seed; 32])
 }
 
 fn outcomes(g: &Game, seat: PlayerId) -> Vec<RandomOutcome> {
-    observation(g, seat).view.random_outcomes
+    g.observe_seat(seat.0).view.random_outcomes
 }
 
 /// Pass priority, keeping no attackers or blockers, until `stop` holds.
@@ -82,7 +66,7 @@ fn drive(g: &mut Game, quantum: u64, mut stop: impl FnMut(&Game, &Decision<Rules
             Reason::Blockers => d.block(vec![]),
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, a).unwrap();
+        g.reply(&d, a);
     }
     panic!("the stop condition never held");
 }
@@ -102,14 +86,14 @@ fn boompile(seed: u8, quantum: u64) -> Game {
 
 fn boompile_with(seed: u8, quantum: u64, uncalled: bool) -> Game {
     let prepared = board_with(seed, uncalled)
-        .permanent_or_hand("Boompile", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .battlefield(0, "Boompile")
+        .battlefield(0, "Forest")
+        .battlefield(1, "Grizzly Bears")
         .libraries("Forest", 6)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::request(&mut g, quantum);
-    let object = Driver::object(&g, 0);
+    let object = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -175,13 +159,13 @@ fn boompile_destroys_nonland_permanents_only_when_the_flip_is_won() {
         assert_eq!(source.ability, Some(0));
         assert!(source.object.is_some());
         assert_eq!(source.gone, won);
-        let on_battlefield = |id| g.zone(Driver::object(&g, id)) == Some(Zone::Battlefield);
+        let on_battlefield = |id| g.card_zone(id) == Some(Zone::Battlefield);
         assert_eq!(on_battlefield(0), !won);
         assert!(on_battlefield(1));
         assert_eq!(on_battlefield(2), !won);
         seen[usize::from(won)] = true;
         if seen == [true; 2] {
-            checked(&g);
+            g.checked_recoverable();
             return;
         }
     }
@@ -198,11 +182,11 @@ fn an_uncalled_flip_publishes_no_call_and_no_winner() {
         let [entry] = outcomes(&g, P0).try_into().unwrap();
         let coin = the_coin(&entry);
         assert_eq!((coin.call, coin.won), (None, None));
-        let destroyed = g.zone(Driver::object(&g, 2)) != Some(Zone::Battlefield);
+        let destroyed = g.card_zone(2) != Some(Zone::Battlefield);
         assert_eq!(destroyed, coin.heads);
         seen[usize::from(coin.heads)] = true;
         if seen == [true; 2] {
-            checked(&g);
+            g.checked_recoverable();
             return;
         }
     }
@@ -214,7 +198,7 @@ fn an_uncalled_flip_publishes_no_call_and_no_winner() {
 /// lose the flip, this artifact deals 3 damage to you." resolves.
 fn mana_crypt(seed: u8, quantum: u64) -> Game {
     let prepared = board(seed)
-        .permanent_or_hand("Mana Crypt", 1, 1, false)
+        .battlefield(1, "Mana Crypt")
         .libraries("Forest", 12)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
@@ -260,7 +244,7 @@ fn mana_crypt_deals_damage_only_when_the_flip_is_lost() {
         assert_eq!(life, expected);
         seen[usize::from(won)] = true;
         if seen == [true; 2] {
-            checked(&g);
+            g.checked_recoverable();
             return;
         }
     }

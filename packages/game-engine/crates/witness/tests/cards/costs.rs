@@ -67,43 +67,11 @@ fn board_with_catalog(cards: &[(&str, Option<Tiers>)], mut catalog: Catalog) -> 
     Board::from_catalog(catalog, "r4-cost-witness")
 }
 
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-fn observation(g: &Game, seat: u8) -> Observation {
-    g.observe_seat(seat)
-}
-
-fn expect(g: &mut Game, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {
-    g.expect_decision(seat, reason)
-}
-
 /// Answer the pending one-slot pick with exactly `candidates`.
 fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<Rules>]) {
     let d = g.expect_decision(seat, reason);
     let picks = candidates.iter().map(|c| d.index(c).unwrap()).collect();
     g.reply(&d, Answer::Pick { picks: vec![picks] });
-}
-
-fn settle(g: &mut Game) {
-    g.settle_and_recover();
-}
-
-fn actions(g: &mut Game) -> Vec<Action<Rules>> {
-    g.priority_actions()
-}
-
-fn life(g: &Game, seat: usize) -> Quantity {
-    g.life(seat as u8)
-}
-
-fn zone(g: &Game, card: u32) -> Option<Zone> {
-    g.card_zone(card)
-}
-
-fn hand_size(g: &Game, seat: u8) -> usize {
-    g.hand_cards(seat).len()
 }
 
 /// Blaze: "Blaze deals X damage to any target." X is announced before
@@ -112,41 +80,36 @@ fn hand_size(g: &Game, seat: u8) -> usize {
 #[test]
 fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
     let prepared = board(&[(BLAZE, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Blaze", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .hand(0, "Blaze")
+        .battlefield_n(0, "Mountain", 3)
+        .battlefield(1, "Colossal Dreadmaw")
         .libraries("Island", 2)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let before = life(&g, 1);
+    let before = g.life(1);
     Driver::cast(&mut g, CardId(0));
-    let d = expect(&mut g, 0, Reason::AnnounceX);
+    let d = g.expect_decision(0, Reason::AnnounceX);
     assert!(matches!(d.shape, Shape::Number { .. }), "{d:?}");
-    g.respond(d.player, d.id, Answer::Number { value: 2.into() })
-        .unwrap();
-    let d = Driver::request(&mut g, u64::MAX);
+    g.reply(&d, Answer::Number { value: 2.into() });
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    checked(&g);
+    assert_restorable(&g);
     let player = d
         .candidates
         .iter()
         .position(|c| matches!(c, Candidate::Player { player } if *player == PlayerId(1)))
         .unwrap();
-    g.respond(
-        d.player,
-        d.id,
+    g.reply(
+        &d,
         Answer::Pick {
             picks: vec![vec![u32::try_from(player).unwrap()]],
         },
-    )
-    .unwrap();
+    );
     // CR 202.3e: X counts toward the mana value of the spell on the stack;
     // the total is locked as the mana window opens (CR 601.2f).
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
-    checked(&g);
+    assert_restorable(&g);
     let entry = g.state.rules.stack.last().unwrap();
     assert_eq!(entry.x, Some(2.into()));
     assert_eq!(
@@ -166,9 +129,9 @@ fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
             .contains("casting origin")
     );
     Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    assert_eq!(life(&g, 1), plus(&before, -2));
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    g.settle_and_recover();
+    assert_eq!(g.life(1), plus(&before, -2));
+    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
 }
 
 /// Boros Recruit ({R/W}) and Vault Skirge ({1}{B/P}): each hybrid symbol
@@ -182,13 +145,13 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
         (BOROS_RECRUIT, Some(Tiers::EXECUTES)),
         (VAULT_SKIRGE, Some(Tiers::EXECUTES)),
     ])
-    .permanent_or_hand("Boros Recruit", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
+    .hand(0, "Boros Recruit")
+    .battlefield(0, "Plains")
     .empty_libraries()
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
-    let d = expect(&mut g, 0, Reason::ManaCostChoices);
+    let d = g.expect_decision(0, Reason::ManaCostChoices);
     let offered: Vec<_> = d.candidates.clone();
     assert_eq!(
         offered,
@@ -210,8 +173,8 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
         }],
     );
     Driver::pay(&mut g, &[1]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Battlefield));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0), Some(Zone::Battlefield));
 
     for (start, payment, paid) in [
         (20, HybridPayment::PayTwoLife, true),
@@ -220,9 +183,8 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
         (1, HybridPayment::Mana(Color::B), true),
     ] {
         let prepared = board(&[(VAULT_SKIRGE, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Vault Skirge", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
+            .hand(0, "Vault Skirge")
+            .battlefield_n(0, "Swamp", 2)
             .life(PlayerId(0), start.into())
             .empty_libraries()
             .prepare();
@@ -240,26 +202,26 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
             &[1, 2]
         };
         Driver::pay(&mut g, lands);
-        let d = Driver::request(&mut g, u64::MAX);
-        checked(&g);
+        let d = g.req();
+        assert_restorable(&g);
         if paid {
             let life_paid = if payment == HybridPayment::PayTwoLife {
                 2
             } else {
                 0
             };
-            assert_eq!(life(&g, 0), plus(&start.into(), -life_paid));
+            assert_eq!(g.life(0), plus(&start.into(), -life_paid));
             if start - life_paid > 0 {
                 assert_eq!(d.reason, Reason::Priority);
-                settle(&mut g);
-                assert_eq!(zone(&g, 0), Some(Zone::Battlefield));
+                g.settle_and_recover();
+                assert_eq!(g.card_zone(0), Some(Zone::Battlefield));
             }
         } else {
             // CR 119.4: 1 life cannot pay 2 life; the cast is reversed.
             assert_eq!(d.reason, Reason::Priority);
             assert!(g.state.rules.stack.is_empty());
-            assert_eq!(life(&g, 0), Quantity::from(1));
-            assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+            assert_eq!(g.life(0), Quantity::from(1));
+            assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
             assert_recoverable((&g).into());
         }
     }
@@ -271,38 +233,37 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
 #[test]
 fn lay_waste_cycles_from_hand_and_draws_privately() {
     let prepared = board(&[(LAY_WASTE, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Lay Waste", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
+        .hand(0, "Lay Waste")
+        .battlefield_n(0, "Mountain", 2)
         .library_card("Storm Crow", 0)
         .library_card("Island", 1)
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let lay_waste = Driver::object(&g, 0);
+    let lay_waste = g.obj(0);
     let cycle = Action::ActivateAbility {
         object: lay_waste,
         ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
-    assert!(actions(&mut g).contains(&cycle));
+    assert!(g.priority_actions().contains(&cycle));
     Driver::action(&mut g, cycle);
-    checked(&g);
+    assert_restorable(&g);
     Driver::pay(&mut g, &[1, 2]);
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    settle(&mut g);
-    let crow = Driver::object(&g, 3);
+    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    g.settle_and_recover();
+    let crow = g.obj(3);
     assert_eq!(g.zone(crow), Some(Zone::Hand { owner: PlayerId(0) }));
-    assert_eq!(hand_size(&g, 0), 1);
+    assert_eq!(g.hand_cards(0).len(), 1);
     let storm_crow = oracle_id(FixtureCatalog::Witness.get(), "Storm Crow");
     assert!(
-        observation(&g, 0)
+        g.observe_seat(0)
             .view
             .objects
             .iter()
             .any(|o| o.oracle_id == storm_crow)
     );
     assert!(
-        observation(&g, 1)
+        g.observe_seat(1)
             .view
             .objects
             .iter()
@@ -318,26 +279,23 @@ fn lay_waste_cycles_from_hand_and_draws_privately() {
 fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
     for kicked in [false, true] {
         let prepared = board(&[(TOLARIAN_GEYSER, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Tolarian Geyser", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .hand(0, "Tolarian Geyser")
+            .battlefield_n(0, "Island", 3)
+            .battlefield(0, "Plains")
+            .battlefield(1, "Grizzly Bears")
             .libraries("Island", 2)
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let before = life(&g, 0);
+        let before = g.life(0);
         Driver::cast(&mut g, CardId(0));
-        let d = expect(&mut g, 0, Reason::AdditionalCosts);
+        let d = g.expect_decision(0, Reason::AdditionalCosts);
         assert_eq!(d.candidates.len(), 1);
         let picks = if kicked { vec![0] } else { vec![] };
-        g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-            .unwrap();
-        let bears = Driver::object(&g, 5);
+        g.reply(&d, Answer::Pick { picks: vec![picks] });
+        let bears = g.obj(5);
         Driver::pick_object(&mut g, bears);
-        Driver::request(&mut g, u64::MAX);
-        checked(&g);
+        g.req();
+        assert_restorable(&g);
         let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
         assert_eq!(
             cost.colored.len(),
@@ -346,10 +304,10 @@ fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
         );
         let lands: &[u32] = if kicked { &[1, 2, 3, 4] } else { &[1, 2, 3] };
         Driver::pay(&mut g, lands);
-        settle(&mut g);
-        assert_eq!(zone(&g, 5), Some(Zone::Hand { owner: PlayerId(1) }));
-        assert_eq!(hand_size(&g, 0), 1);
-        assert_eq!(life(&g, 0), plus(&before, if kicked { 3 } else { 0 }));
+        g.settle_and_recover();
+        assert_eq!(g.card_zone(5), Some(Zone::Hand { owner: PlayerId(1) }));
+        assert_eq!(g.hand_cards(0).len(), 1);
+        assert_eq!(g.life(0), plus(&before, if kicked { 3 } else { 0 }));
     }
 }
 
@@ -363,30 +321,23 @@ fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
 fn think_twice_flashes_back_from_the_graveyard_into_exile() {
     let prepared = board(&[(THINK_TWICE, Some(Tiers::EXECUTES)), (GUTTERSNIPE, None)])
         .graveyard(0, "Think Twice")
-        .card(
-            "Lightning Bolt",
-            0,
-            0,
-            Zone::Graveyard { owner: PlayerId(0) },
-        )
-        .permanent_or_hand("Guttersnipe", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
+        .graveyard(0, "Lightning Bolt")
+        .battlefield(0, "Guttersnipe")
+        .battlefield_n(0, "Island", 3)
         .libraries("Island", 2)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let think_twice = Driver::object(&g, 0);
-    let bolt = Driver::object(&g, 1);
-    let offered = actions(&mut g);
+    let think_twice = g.obj(0);
+    let bolt = g.obj(1);
+    let offered = g.priority_actions();
     assert!(offered.contains(&Action::Cast { card: think_twice }));
     assert!(!offered.contains(&Action::Cast { card: bolt }));
 
     // An unfinished payment reverses the cast to the graveyard.
     let mut abandoned = g.fork();
     Driver::cast(&mut abandoned, CardId(0));
-    Driver::request(&mut abandoned, u64::MAX);
-    checked(&abandoned);
+    abandoned.req();
+    assert_restorable(&abandoned);
     assert_eq!(
         abandoned.state.rules.stack.last().unwrap().total_cost,
         ManaCost {
@@ -395,25 +346,28 @@ fn think_twice_flashes_back_from_the_graveyard_into_exile() {
         }
     );
     Driver::pay(&mut abandoned, &[]);
-    checked(&abandoned);
+    assert_restorable(&abandoned);
     assert!(abandoned.state.rules.stack.is_empty());
     assert_eq!(
         abandoned.zone(think_twice),
         Some(Zone::Graveyard { owner: PlayerId(0) })
     );
 
-    let opponent = life(&g, 1);
+    let opponent = g.life(1);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[3, 4, 5]);
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Exile));
-    assert_eq!(hand_size(&g, 0), 1);
+    assert_restorable(&g);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0), Some(Zone::Exile));
+    assert_eq!(g.hand_cards(0).len(), 1);
     // Guttersnipe saw the graveyard cast.
-    assert_eq!(life(&g, 1), plus(&opponent, -2));
+    assert_eq!(g.life(1), plus(&opponent, -2));
     // The exiled card is not offered again.
-    let exiled = Driver::object(&g, 0);
-    assert!(!actions(&mut g).contains(&Action::Cast { card: exiled }));
+    let exiled = g.obj(0);
+    assert!(
+        !g.priority_actions()
+            .contains(&Action::Cast { card: exiled })
+    );
 }
 
 /// Bone Splinters: "As an additional cost to cast this spell, sacrifice a
@@ -423,29 +377,32 @@ fn think_twice_flashes_back_from_the_graveyard_into_exile() {
 #[test]
 fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
     let prepared = board(&[(BONE_SPLINTERS, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Bone Splinters", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .hand(0, "Bone Splinters")
+        .battlefield(0, "Swamp")
+        .battlefield(1, "Colossal Dreadmaw")
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let splinters = Driver::object(&g, 0);
-    assert!(!actions(&mut g).contains(&Action::Cast { card: splinters }));
+    let splinters = g.obj(0);
+    assert!(
+        !g.priority_actions()
+            .contains(&Action::Cast { card: splinters })
+    );
 
     let prepared = board(&[(BONE_SPLINTERS, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Bone Splinters", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .hand(0, "Bone Splinters")
+        .battlefield(0, "Swamp")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Colossal Dreadmaw")
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let bears = Driver::object(&g, 2);
-    let dreadmaw = Driver::object(&g, 3);
+    let bears = g.obj(2);
+    let dreadmaw = g.obj(3);
     Driver::cast(&mut g, CardId(0));
     Driver::pick_object(&mut g, dreadmaw);
     Driver::pay(&mut g, &[1]);
-    let d = expect(&mut g, 0, Reason::SacrificeCost);
+    let d = g.expect_decision(0, Reason::SacrificeCost);
     // Only a creature the caster controls can be sacrificed.
     assert_eq!(d.candidates, vec![Candidate::Object { object: bears }]);
     pick(
@@ -454,9 +411,9 @@ fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
         Reason::SacrificeCost,
         &[Candidate::Object { object: bears }],
     );
-    settle(&mut g);
-    assert_eq!(zone(&g, 2), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(zone(&g, 3), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(1) }));
 }
 
 /// Greed: "{B}, Pay 2 life: Draw a card." Life is paid with the mana; a
@@ -466,25 +423,25 @@ fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
 fn greed_pays_life_with_mana_and_is_not_offered_without_it() {
     for start in [20, 1] {
         let prepared = board(&[(GREED, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Greed", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
+            .battlefield(0, "Greed")
+            .battlefield(0, "Swamp")
             .life(PlayerId(0), start.into())
             .libraries("Island", 2)
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let greed = Action::ActivateAbility {
-            object: Driver::object(&g, 0),
+            object: g.obj(0),
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         };
         if start < 2 {
-            assert!(!actions(&mut g).contains(&greed));
+            assert!(!g.priority_actions().contains(&greed));
             continue;
         }
         Driver::action(&mut g, greed);
         Driver::pay(&mut g, &[1]);
-        assert_eq!(life(&g, 0), plus(&start.into(), -2));
-        settle(&mut g);
-        assert_eq!(hand_size(&g, 0), 1);
+        assert_eq!(g.life(0), plus(&start.into(), -2));
+        g.settle_and_recover();
+        assert_eq!(g.hand_cards(0).len(), 1);
     }
 }
 
@@ -494,17 +451,14 @@ fn greed_pays_life_with_mana_and_is_not_offered_without_it() {
 #[test]
 fn spike_feeder_removes_its_own_counters_as_a_cost() {
     let prepared = board(&[(SPIKE_FEEDER, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Spike Feeder", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .hand(0, "Spike Feeder")
+        .battlefield_n(0, "Forest", 3)
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    let feeder = Driver::object(&g, 0);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
+    g.settle_and_recover();
+    let feeder = g.obj(0);
     assert_eq!(
         g.current(feeder).unwrap().plus_one_counters,
         Quantity::from(2)
@@ -513,22 +467,22 @@ fn spike_feeder_removes_its_own_counters_as_a_cost() {
         object: feeder,
         ability: ActivatedAbilityIdentity::Printed { index: 1 },
     };
-    let before = life(&g, 0);
+    let before = g.life(0);
     Driver::action(&mut g, gain.clone());
-    Driver::request(&mut g, u64::MAX);
-    checked(&g);
+    g.req();
+    assert_restorable(&g);
     assert_eq!(
         g.current(feeder).unwrap().plus_one_counters,
         Quantity::from(1)
     );
-    settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&before, 2));
+    g.settle_and_recover();
+    assert_eq!(g.life(0), plus(&before, 2));
     // The last counter is paid too: the 0/0 creature dies to the state-based
     // action (CR 704.5f) and its paid ability still resolves (CR 113.7a).
     Driver::action(&mut g, gain.clone());
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(life(&g, 0), plus(&before, 4));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    assert_eq!(g.life(0), plus(&before, 4));
 }
 
 /// Corrosive Gale: the last opponents concede while the caster is still
@@ -539,9 +493,8 @@ fn spike_feeder_removes_its_own_counters_as_a_cost() {
 fn corrosive_gale_survives_a_concession_during_its_announcement() {
     for at_x in [false, true] {
         let prepared = board(&[(CORROSIVE_GALE, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Corrosive Gale", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .hand(0, "Corrosive Gale")
+            .battlefield_n(0, "Forest", 2)
             .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
@@ -555,9 +508,9 @@ fn corrosive_gale_survives_a_concession_during_its_announcement() {
                     payment: HybridPayment::Mana(Color::G),
                 }],
             );
-            expect(&mut g, 0, Reason::AnnounceX);
+            g.expect_decision(0, Reason::AnnounceX);
         } else {
-            expect(&mut g, 0, Reason::ManaCostChoices);
+            g.expect_decision(0, Reason::ManaCostChoices);
         }
         finish_by_concession(&mut g);
         let entry = g.state.rules.stack.last().unwrap();
@@ -607,7 +560,7 @@ fn finish_by_concession(g: &mut Game) {
         ),
         "{end:?}"
     );
-    checked(g);
+    assert_restorable(g);
     assert_recoverable((&*g).into());
 }
 
@@ -617,12 +570,6 @@ fn finish_by_concession(g: &mut Game) {
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const ASH_BARRENS: &str = record!("58257464-278e-45fa-8e0b-bcd9a7500bc1");
 const SHORELINE_RANGER: &str = record!("606fbf99-d3e3-4131-b991-3cb71c003834");
-
-fn next_choice(g: &mut Game) -> Decision<Rules> {
-    let d = g.next_choice();
-    assert_restorable(g);
-    d
-}
 
 fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
     d.candidates
@@ -658,9 +605,8 @@ fn typecycling_searches_only_its_land_type_and_always_shuffles() {
         for find in [true, false] {
             let prepared = board(&[(raw, Some(Tiers::EXECUTES))])
                 .seed([7; 32])
-                .permanent_or_hand(name, 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
+                .hand(0, name)
+                .battlefield_n(0, "Island", 2)
                 .library_card("Island", 0)
                 .library_card("Grizzly Bears", 0)
                 .library_card("Forest", 0)
@@ -668,37 +614,40 @@ fn typecycling_searches_only_its_land_type_and_always_shuffles() {
                 .empty_libraries()
                 .prepare();
             let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-            let source = Driver::object(&g, 0);
+            let source = g.obj(0);
             // Only the hand ability is offered; the land's mana ability is not
             // a hand activation.
-            assert!(actions(&mut g).contains(&activate(source, 0)));
+            assert!(g.priority_actions().contains(&activate(source, 0)));
             Driver::action(&mut g, activate(source, 0));
-            checked(&g);
+            assert_restorable(&g);
             Driver::pay(&mut g, cost);
-            assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
-            let d = next_choice(&mut g);
+            assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            let d = {
+                let decision = g.next_choice();
+                assert_restorable(&g);
+                decision
+            };
             assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
-            let lands: Vec<_> = expected.iter().map(|id| Driver::object(&g, *id)).collect();
+            let lands: Vec<_> = expected.iter().map(|id| g.obj(*id)).collect();
             assert_eq!(offered_objects(&d), lands, "{name}");
             let picks = if find {
                 vec![d.index(&Candidate::Object { object: lands[0] }).unwrap()]
             } else {
                 vec![]
             };
-            g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-                .unwrap();
-            settle(&mut g);
+            g.reply(&d, Answer::Pick { picks: vec![picks] });
+            g.settle_and_recover();
             assert_eq!(shuffles(&g, 0), 1);
             assert_eq!(shuffles(&g, 1), 0);
             assert_eq!(
-                zone(&g, 3),
+                g.card_zone(3),
                 Some(if find {
                     Zone::Hand { owner: PlayerId(0) }
                 } else {
                     Zone::Library { owner: PlayerId(0) }
                 })
             );
-            assert_eq!(hand_size(&g, 0), usize::from(find));
+            assert_eq!(g.hand_cards(0).len(), usize::from(find));
         }
     }
 }
@@ -709,45 +658,37 @@ fn typecycling_searches_only_its_land_type_and_always_shuffles() {
 fn whispers_of_the_muse_buyback_changes_successful_departure() {
     const WHISPERS: &str = record!("a4a8af4e-8686-45ba-94fd-ccf6cc8adaae");
     for (buyback, can_pay) in [(false, true), (true, true), (true, false)] {
-        let mut fixture = board(&[(WHISPERS, Some(Tiers::EXECUTES))]).permanent_or_hand(
-            "Whispers of the Muse",
-            0,
-            0,
-            true,
-        );
+        let mut fixture =
+            board(&[(WHISPERS, Some(Tiers::EXECUTES))]).hand(0, "Whispers of the Muse");
         let lands: Vec<u32> = (1..=if buyback && can_pay { 6 } else { 1 }).collect();
         for _ in &lands {
-            fixture = fixture.permanent_or_hand("Island", 0, 0, false);
+            fixture = fixture.battlefield(0, "Island");
         }
-        let mut g = Game::with_trace(
-            fixture.libraries("Island", 2).prepare(),
-            TraceMode::Detailed,
-        );
+        let mut g = fixture.libraries("Island", 2).game(TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
-        let d = expect(&mut g, 0, Reason::AdditionalCosts);
+        let d = g.expect_decision(0, Reason::AdditionalCosts);
         assert!(matches!(
             d.candidates.as_slice(),
             [Candidate::AdditionalCost { id, .. }] if id == mtg_contracts::BUYBACK_COST
         ));
         let picks = if buyback { vec![0] } else { vec![] };
-        g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-            .unwrap();
+        g.reply(&d, Answer::Pick { picks: vec![picks] });
         // Finish with insufficient mana through the normal announcement
         // reversal path. The draw and the buyback replacement never occur.
         Driver::pay(&mut g, &lands);
         if !can_pay {
-            expect(&mut g, 0, Reason::Priority);
-            settle(&mut g);
-            assert_eq!(hand_size(&g, 0), 1);
-            assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+            g.expect_decision(0, Reason::Priority);
+            g.settle_and_recover();
+            assert_eq!(g.hand_cards(0).len(), 1);
+            assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
             continue;
         }
-        expect(&mut g, 0, Reason::Priority);
-        settle(&mut g);
+        g.expect_decision(0, Reason::Priority);
+        g.settle_and_recover();
         let owner = PlayerId(0);
-        assert_eq!(hand_size(&g, 0), if buyback { 2 } else { 1 });
+        assert_eq!(g.hand_cards(0).len(), if buyback { 2 } else { 1 });
         assert_eq!(
-            zone(&g, 0),
+            g.card_zone(0),
             Some(if buyback {
                 Zone::Hand { owner }
             } else {
@@ -765,9 +706,9 @@ fn treasure_cruise_partial_delve_survives_restore() {
 
     const CRUISE: &str = record!("5b6bdf5a-2742-4851-92cd-a857a3852836");
     let mut setup = board(&[(CRUISE, None)])
-        .permanent_or_hand("Treasure Cruise", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .hand(0, "Treasure Cruise")
+        .battlefield(0, "Island")
+        .battlefield(0, "Forest")
         .graveyard(1, "Island");
     for _ in 0..6 {
         setup = setup.graveyard(0, "Forest");
@@ -777,8 +718,8 @@ fn treasure_cruise_partial_delve_survives_restore() {
     let mut strategy = Strategy::new(&catalog.catalog, Policy::Develop, [0; 4]);
     let mut saw_delve = false;
     for _ in 0..12 {
-        let decision = Driver::request(&mut game, u64::MAX);
-        let view = observation(&game, 0);
+        let decision = game.req();
+        let view = game.observe_seat(0);
         if saw_delve {
             assert!(
                 matches!(&decision.shape, Shape::Pay { cost, step: PayStep::Spend, .. }
@@ -787,8 +728,8 @@ fn treasure_cruise_partial_delve_survives_restore() {
             crate::payment_advice::assert_no_advice(&game, decision.player);
             game = Game::restore(catalog.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
             let answer = strategy.choose_with_game(&view, &game).unwrap();
-            game.respond(decision.player, decision.id, answer).unwrap();
-            Driver::request(&mut game, u64::MAX);
+            game.reply(&decision, answer);
+            game.req();
             assert_eq!(
                 game.state
                     .rules
@@ -802,7 +743,7 @@ fn treasure_cruise_partial_delve_survives_restore() {
                 game.state.rules.stack.last().unwrap().total_cost.generic,
                 7.into()
             );
-            checked(&game);
+            assert_restorable(&game);
             return;
         }
         if let Reason::ChosenObjectCost {
@@ -816,7 +757,7 @@ fn treasure_cruise_partial_delve_survives_restore() {
             saw_delve = true;
         }
         let answer = strategy.choose_with_game(&view, &game).unwrap();
-        game.respond(decision.player, decision.id, answer).unwrap();
+        game.reply(&decision, answer);
     }
     panic!("Treasure Cruise did not reach delve payment");
 }
@@ -829,28 +770,23 @@ fn hour_of_reckoning_convokes_white_and_generic() {
     const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
     const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
     let mut setup = board(&[(HOUR, Some(Tiers::EXECUTES)), (DRUM, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Hour of Reckoning", 0, 0, true)
-        .permanent_or_hand("Leonin Snarecaster", 1, 1, false)
-        .permanent_or_hand("Llanowar Elves", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true);
-    for _ in 0..2 {
-        setup = setup.permanent_or_hand("Leonin Snarecaster", 0, 0, false);
-    }
-    for _ in 0..3 {
-        setup = setup.permanent_or_hand("Grizzly Bears", 0, 0, false);
-    }
+        .hand(0, "Hour of Reckoning")
+        .battlefield(1, "Leonin Snarecaster")
+        .battlefield(0, "Llanowar Elves")
+        .hand(0, "Isamaru, Hound of Konda");
+    setup = setup.battlefield_n(0, "Leonin Snarecaster", 2);
+    setup = setup.battlefield_n(0, "Grizzly Bears", 3);
     let mut game = Game::new(
         setup
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Springleaf Drum", 0, 0, false)
+            .battlefield(0, "Plains")
+            .battlefield(0, "Springleaf Drum")
             .libraries("Island", 2)
             .prepare(),
     );
-    let elf = Driver::object(&game, 2);
-    let drum = Driver::object(&game, 10);
-    Driver::cast(&mut game, CardId(3));
-    Driver::pay(&mut game, &[9]);
-    settle(&mut game);
+    let elf = game.obj(2);
+    let drum = game.obj(10);
+    game.play_spell(3).pay(&[9]).to_priority();
+    game.settle_and_recover();
     assert!(!game.state.rules.objects[&CardId(3)].attack_ready);
     let catalog = game.prepared.clone();
     let mut strategy = Strategy::new(&catalog.catalog, Policy::Develop, [0; 4]);
@@ -876,8 +812,8 @@ fn hour_of_reckoning_convokes_white_and_generic() {
         .unwrap();
     Driver::answer(&mut game, 1, answer);
     for _ in 0..3 {
-        let decision = Driver::request(&mut game, u64::MAX);
-        let view = observation(&game, 0);
+        let decision = game.req();
+        let view = game.observe_seat(0);
         if let Shape::Pick { slots, .. } = &decision.shape {
             assert_eq!(slots.len(), 2);
             assert_eq!(slots[0].min, 3);
@@ -891,20 +827,17 @@ fn hour_of_reckoning_convokes_white_and_generic() {
                 decision.candidate(subject).unwrap(),
                 &Candidate::Color { color: Color::W }
             );
-            checked(&game);
+            assert_restorable(&game);
         }
         let answer = strategy.choose_with_game(&view, &game).unwrap();
-        game.respond(decision.player, decision.id, answer).unwrap();
+        game.reply(&decision, answer);
     }
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::Priority
-    );
+    assert_eq!(game.req().reason, Reason::Priority);
     for id in 2..9 {
         assert!(game.state.rules.objects[&CardId(id)].tapped);
     }
     assert!(!game.state.rules.objects[&CardId(1)].tapped);
-    checked(&game);
+    assert_restorable(&game);
 }
 
 /// CR 702.126: artifacts can pay only generic mana and must be controlled
@@ -914,22 +847,19 @@ fn organic_extinction_improvises_generic_only() {
     use mtg_sim::policy::{Policy, Strategy};
 
     const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
-    let mut setup = board(&[(ORGANIC, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Organic Extinction", 0, 0, true)
-        .permanent_or_hand("Darksteel Relic", 1, 1, false)
-        .permanent_or_hand("Leonin Snarecaster", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false);
-    for _ in 0..8 {
-        setup = setup.permanent_or_hand("Darksteel Relic", 0, 0, false);
-    }
+    let setup = board(&[(ORGANIC, Some(Tiers::EXECUTES))])
+        .hand(0, "Organic Extinction")
+        .battlefield(1, "Darksteel Relic")
+        .battlefield(0, "Leonin Snarecaster")
+        .battlefield_n(0, "Plains", 2)
+        .battlefield_n(0, "Darksteel Relic", 8);
     let mut game = Game::new(setup.libraries("Island", 2).prepare());
     let catalog = game.prepared.clone();
     let mut strategy = Strategy::new(&catalog.catalog, Policy::Develop, [0; 4]);
     Driver::cast(&mut game, CardId(0));
     let mut saw_improvise = false;
     for _ in 0..10 {
-        let decision = Driver::request(&mut game, u64::MAX);
+        let decision = game.req();
         if decision.reason == Reason::Priority {
             assert!(saw_improvise);
             assert!(!game.state.rules.objects[&CardId(1)].tapped);
@@ -937,7 +867,7 @@ fn organic_extinction_improvises_generic_only() {
             for id in 3..13 {
                 assert!(game.state.rules.objects[&CardId(id)].tapped);
             }
-            checked(&game);
+            assert_restorable(&game);
             return;
         }
         if let Shape::Pick { slots, .. } = &decision.shape {
@@ -956,12 +886,12 @@ fn organic_extinction_improvises_generic_only() {
             assert_eq!(cost.generic, 0.into());
             assert_eq!(cost.colored, [Color::W, Color::W]);
             crate::payment_advice::assert_no_advice(&game, decision.player);
-            checked(&game);
+            assert_restorable(&game);
         }
         let answer = strategy
-            .choose_with_game(&observation(&game, 0), &game)
+            .choose_with_game(&game.observe_seat(0), &game)
             .unwrap();
-        game.respond(decision.player, decision.id, answer).unwrap();
+        game.reply(&decision, answer);
     }
     panic!("Organic Extinction did not complete payment");
 }

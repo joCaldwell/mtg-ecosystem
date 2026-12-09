@@ -28,23 +28,6 @@ const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 
-/// Seat 0's turn at `step`. Each entry is (name, controller, in hand);
-/// object ids follow the order, libraries come after.
-fn game(step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = mtg_witness::board_executes(&CARDS).step(step);
-    for &(name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, seat, seat, hand);
-    }
-    board
-        .libraries("Island", 8)
-        .seed([35; 32])
-        .game(TraceMode::Detailed)
-}
-
-fn checked(g: &Game) {
-    g.checked_recoverable();
-}
-
 /// The stored detain halves: (combat-restricted objects, banned objects).
 fn detained(g: &Game) -> (Vec<ObjectId>, Vec<ObjectId>) {
     let mut combat = vec![];
@@ -86,7 +69,7 @@ fn until(
     stop: impl Fn(&Game, &Decision<Rules>) -> bool,
 ) -> Decision<Rules> {
     for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g, &d) {
             return d;
         }
@@ -97,7 +80,7 @@ fn until(
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("never stopped");
 }
@@ -111,7 +94,7 @@ fn main_phase(g: &mut Game, targets: &[ObjectId], seat: PlayerId) {
             && g.state.rules.turn.step == TurnStep::PrecombatMain
             && g.state.rules.stack.is_empty()
     });
-    checked(g);
+    g.checked_recoverable();
 }
 
 /// Until priority in live `seat`'s end step.
@@ -121,7 +104,7 @@ fn end_step(g: &mut Game, seat: PlayerId) {
             && g.state.rules.active == Some(seat)
             && g.state.rules.turn.step == TurnStep::End
     });
-    checked(g);
+    g.checked_recoverable();
 }
 
 /// Until the stack is empty and `seat` holds priority.
@@ -129,11 +112,7 @@ fn settled(g: &mut Game, targets: &[ObjectId], seat: PlayerId) {
     until(g, targets, &[], |g, d| {
         d.reason == Reason::Priority && d.player == seat && g.state.rules.stack.is_empty()
     });
-    checked(g);
-}
-
-fn actions(g: &mut Game) -> Vec<Action<Rules>> {
-    g.priority_actions()
+    g.checked_recoverable();
 }
 
 fn mana(object: ObjectId) -> Action<Rules> {
@@ -147,18 +126,10 @@ fn ability(object: ObjectId, index: u32) -> Action<Rules> {
     }
 }
 
-fn observe(g: &Game, seat: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    o
-}
-
 /// For `seat`: the published ban on each battlefield `name`, and how many
 /// visible detain bans until a turn name one of them now.
 fn published(g: &Game, seat: PlayerId, name: &str) -> (Vec<Option<ActivationBan>>, usize) {
-    let o = observe(g, seat);
+    let o = g.observe_seat(seat.0);
     let objects: Vec<_> = o
         .view
         .objects
@@ -202,7 +173,7 @@ fn declare(g: &mut Game, seat: PlayerId, banned: &[ObjectId], free: &[ObjectId])
     let d = until(g, &[], &[], |g, d| {
         d.reason == Reason::Attackers && g.state.rules.active == Some(seat)
     });
-    checked(g);
+    g.checked_recoverable();
     for &object in banned {
         assert!(
             !may_attack(&d, object),
@@ -212,13 +183,13 @@ fn declare(g: &mut Game, seat: PlayerId, banned: &[ObjectId], free: &[ObjectId])
     for &object in free {
         assert!(may_attack(&d, object), "{object:?} may not attack");
     }
-    g.respond(d.player, d.id, d.attack(vec![])).unwrap();
+    g.reply(&d, d.attack(vec![]));
 }
 
 /// Cast `card` from hand at `targets`, paying with `lands`.
 fn cast_at(g: &mut Game, card: u32, targets: Vec<ObjectId>, lands: &[u32]) {
     Driver::cast(g, CardId(card));
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{:?}", d.reason);
     // A counted occurrence is one slot holding every pick (CR 115.1d).
     let answer = match &d.shape {
@@ -232,7 +203,7 @@ fn cast_at(g: &mut Game, card: u32, targets: Vec<ObjectId>, lands: &[u32]) {
         },
         _ => d.targets(targets),
     };
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(g, lands);
 }
 
@@ -249,22 +220,19 @@ fn printed(index: u32) -> ActivatedAbilityIdentity<ObjectId, mtg_core::EffectKey
 /// Plains, 4-6 Mountains, 7 seat 0's Bears, 8 Seeker, 9 Elves.
 #[test]
 fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller() {
-    let mut g = game(
-        TurnStep::PrecombatMain,
-        &[
-            ("Azorius Arrester", 0, true),
-            ("Act of Treason", 0, true),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Seeker of Skybreak", 1, false),
-            ("Llanowar Elves", 1, false),
-        ],
-    );
-    let [bears, seeker, elves] = [7, 8, 9].map(|id| Driver::object(&g, id));
+    let mut g = mtg_witness::board_executes(&CARDS)
+        .step(TurnStep::PrecombatMain)
+        .hand(0, "Azorius Arrester")
+        .hand(0, "Act of Treason")
+        .battlefield_n(0, "Plains", 2)
+        .battlefield_n(0, "Mountain", 3)
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Seeker of Skybreak")
+        .battlefield(1, "Llanowar Elves")
+        .libraries("Island", 8)
+        .seed([35; 32])
+        .game(TraceMode::Detailed);
+    let [bears, seeker, elves] = [7, 8, 9].map(|id| g.obj(id));
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[2, 3]);
     settled(&mut g, &[seeker], P0);
@@ -281,13 +249,13 @@ fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller
     settled(&mut g, &[], P0);
     assert_eq!(g.current(seeker).unwrap().controller, P0);
     assert_detained(&g, &[seeker]);
-    assert!(!actions(&mut g).contains(&ability(seeker, 0)));
+    assert!(!g.priority_actions().contains(&ability(seeker, 0)));
     assert!(g.validate_activation(P0, seeker, printed(0)).is_err());
     declare(&mut g, P0, &[seeker], &[bears]);
 
     main_phase(&mut g, &[], P1);
     assert_eq!(g.current(seeker).unwrap().controller, P1);
-    let offered = actions(&mut g);
+    let offered = g.priority_actions();
     assert!(!offered.contains(&ability(seeker, 0)));
     assert!(offered.contains(&mana(elves)));
     assert!(g.validate_activation(P1, seeker, printed(0)).is_err());
@@ -300,7 +268,7 @@ fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller
     until(&mut g, &[], &[], |g, d| {
         d.reason == Reason::Priority && g.state.rules.active == Some(P0)
     });
-    checked(&g);
+    g.checked_recoverable();
     assert_detained(&g, &[]);
     assert_eq!(published(&g, P1, "Seeker of Skybreak"), (vec![None], 0));
     assert!(g.validate_activation(P1, seeker, printed(0)).is_ok());
@@ -314,24 +282,23 @@ fn azorius_arrester_detains_until_its_controllers_next_turn_under_any_controller
 /// Bears.
 #[test]
 fn a_detain_ends_where_its_departed_controllers_turn_would_have_begun() {
-    let mut g = game(
-        TurnStep::PrecombatMain,
-        &[
-            ("Azorius Arrester", 0, true),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Seeker of Skybreak", 1, false),
-            ("Grizzly Bears", 1, false),
-        ],
-    );
-    let [seeker, bears] = [3, 4].map(|id| Driver::object(&g, id));
+    let mut g = mtg_witness::board_executes(&CARDS)
+        .step(TurnStep::PrecombatMain)
+        .hand(0, "Azorius Arrester")
+        .battlefield_n(0, "Plains", 2)
+        .battlefield(1, "Seeker of Skybreak")
+        .battlefield(1, "Grizzly Bears")
+        .libraries("Island", 8)
+        .seed([35; 32])
+        .game(TraceMode::Detailed);
+    let [seeker, bears] = [3, 4].map(|id| g.obj(id));
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     settled(&mut g, &[seeker], P0);
     assert_detained(&g, &[seeker]);
     main_phase(&mut g, &[], P1);
     g.concede(P0).unwrap();
-    checked(&g);
+    g.checked_recoverable();
     assert_detained(&g, &[seeker]);
     declare(&mut g, P1, &[seeker], &[bears]);
     assert_ne!(g.state.rules.players[0].status, PlayerStatus::Live);
@@ -349,23 +316,22 @@ fn a_detain_ends_where_its_departed_controllers_turn_would_have_begun() {
 /// Cards: 0 Skyknight, 1 Plains, 2-3 Islands, 4 Jace.
 #[test]
 fn a_detained_planeswalker_offers_no_loyalty_ability() {
-    let mut g = game(
-        TurnStep::PrecombatMain,
-        &[
-            ("Lyev Skyknight", 0, true),
-            ("Plains", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Jace Beleren", 1, false),
-        ],
-    );
-    let jace = Driver::object(&g, 4);
+    let mut g = mtg_witness::board_executes(&CARDS)
+        .step(TurnStep::PrecombatMain)
+        .hand(0, "Lyev Skyknight")
+        .battlefield(0, "Plains")
+        .battlefield_n(0, "Island", 2)
+        .battlefield(1, "Jace Beleren")
+        .libraries("Island", 8)
+        .seed([35; 32])
+        .game(TraceMode::Detailed);
+    let jace = g.obj(4);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
     settled(&mut g, &[jace], P0);
     assert_detained(&g, &[jace]);
     main_phase(&mut g, &[], P1);
-    let offered = actions(&mut g);
+    let offered = g.priority_actions();
     for index in 0..3 {
         assert!(!offered.contains(&ability(jace, index)), "loyalty {index}");
     }

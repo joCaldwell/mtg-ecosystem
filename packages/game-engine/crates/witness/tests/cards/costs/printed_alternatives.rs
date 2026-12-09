@@ -97,9 +97,10 @@ impl Seats {
 
 /// Quote the printed alternative cost of seat 0's card in hand.
 fn quote(g: &mut Game, card: u32) -> Option<(String, ManaCost)> {
-    Driver::request(g, u64::MAX);
+    g.req();
     let oracle_id = g.definition(CardId(card)).unwrap().oracle_id.clone();
-    let handle = observation(g, 0)
+    let handle = g
+        .observe_seat(0)
         .view
         .objects
         .iter()
@@ -424,23 +425,21 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         if let Payer::Swamp(life) = payer {
             fixture = fixture.life(PlayerId(0), life.into());
         }
-        let mut g = Game::with_trace(
-            fixture.libraries("Island", 3).seed([59; 32]).prepare(),
-            TraceMode::Detailed,
-        );
-        let isamaru = isamaru.map(|card| Driver::object(&g, card));
+        let mut g = fixture
+            .libraries("Island", 3)
+            .seed([59; 32])
+            .game(TraceMode::Detailed);
+        let isamaru = isamaru.map(|card| g.obj(card));
         // Fierce Guardianship needs a noncreature spell to counter.
         let bolt_id = bolt.map(|bolt| {
             Driver::cast(&mut g, CardId(bolt));
             let d = Driver::request(&mut g, 1);
-            g.respond(
-                d.player,
-                d.id,
+            g.reply(
+                &d,
                 d.entity_targets(vec![TargetEntity::Player {
                     player: PlayerId(1),
                 }]),
-            )
-            .unwrap();
+            );
             let lands: Vec<u32> = mountain.into_iter().chain(thorn_mountain).collect();
             Driver::pay(&mut g, &lands);
             g.state.rules.stack.last().unwrap().id
@@ -454,7 +453,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         }
         Driver::cast(&mut g, CardId(card));
         if offered {
-            let d = expect(&mut g, 0, Reason::AdditionalCosts);
+            let d = g.expect_decision(0, Reason::AdditionalCosts);
             let [Candidate::AdditionalCost { id, .. }] = d.candidates.as_slice() else {
                 panic!("{row}: one printed alternative, got {d:?}");
             };
@@ -464,23 +463,22 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 Then::DeclineThenBounce | Then::DeclineSacrificingToTower
             );
             let picks = if take { vec![0] } else { vec![] };
-            g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-                .unwrap();
+            g.reply(&d, Answer::Pick { picks: vec![picks] });
         }
         if !offered {
             // Not offered: the paid cast announces no optional cost. Only
             // the offer is the claim; reverse the pending cast. A hand card
             // the cost would need is hidden, so the announcement still
             // opens, offering the caster nothing (CR 601.2h).
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             if matches!(payer, Payer::PlainsCard(false) | Payer::BlueCard(false)) {
                 assert_eq!(d.reason, Reason::AdditionalCosts, "{row}");
                 assert!(d.candidates.is_empty(), "{row}");
-                assert!(observation(&g, 1).decision.is_none(), "{row}");
+                assert!(g.observe_seat(1).decision.is_none(), "{row}");
             } else {
                 assert_ne!(d.reason, Reason::AdditionalCosts, "{row}");
             }
-            checked(&g);
+            assert_restorable(&g);
             continue;
         }
         let target = match spell {
@@ -488,18 +486,18 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 stack: bolt_id.unwrap(),
             }),
             "Deadly Rollick" => Some(Candidate::Object {
-                object: Driver::object(&g, bears),
+                object: g.obj(bears),
             }),
             "Mogg Salvage" | "Abolish" => Some(Candidate::Object {
-                object: Driver::object(&g, ring),
+                object: g.obj(ring),
             }),
             "Snuff Out" => Some(Candidate::Object {
-                object: Driver::object(&g, bears),
+                object: g.obj(bears),
             }),
             _ => None,
         };
         if let Some(target) = target {
-            let reason = Driver::request(&mut g, u64::MAX).reason;
+            let reason = g.req().reason;
             pick(&mut g, 0, reason, &[target]);
         }
         let entry = g
@@ -520,9 +518,9 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
         );
         if matches!(then, Then::TakeThenOwnerConcedes) {
             g.concede(PlayerId(2)).unwrap();
-            Driver::request(&mut g, u64::MAX);
+            g.req();
             assert!(g.current(isamaru.unwrap()).is_err());
-            checked(&g);
+            assert_restorable(&g);
         }
         match then {
             // Thorn of Amethyst's tax is the free cast's whole cost.
@@ -531,68 +529,62 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 // CR 601.2h: the chosen objects, chosen as the cost is paid.
                 let mut unpaid = paid_with.iter();
                 loop {
-                    let d = Driver::request(&mut g, u64::MAX);
+                    let d = g.req();
                     if !matches!(
                         d.reason,
                         Reason::SacrificeCost | Reason::ChosenObjectCost { .. }
                     ) {
                         break;
                     }
-                    checked(&g);
-                    let object = Driver::object(&g, *unpaid.next().unwrap());
+                    assert_restorable(&g);
+                    let object = g.obj(*unpaid.next().unwrap());
                     answer_candidate(&mut g, &d, Candidate::Object { object });
                 }
             }
             Then::TaxPaidWithLife => {
-                let confluence = Driver::object(&g, confluence.unwrap());
+                let confluence = g.obj(confluence.unwrap());
                 let payment = Driver::request(&mut g, 1);
                 let source = payment
                     .index(&Candidate::Action {
                         action: Action::ActivateMana { object: confluence },
                     })
                     .unwrap();
-                g.respond(
-                    payment.player,
-                    payment.id,
+                g.reply(
+                    &payment,
                     Answer::Pay {
                         pay: PayAnswer::Activate { source },
                     },
-                )
-                .unwrap();
+                );
                 let color = Driver::request(&mut g, 1);
                 assert!(matches!(color.reason, Reason::ManaColor { .. }), "{row}");
-                g.respond(
-                    color.player,
-                    color.id,
+                g.reply(
+                    &color,
                     Answer::Pick {
                         picks: vec![vec![0]],
                     },
-                )
-                .unwrap();
+                );
                 Driver::pay(&mut g, &[]);
                 // CR 119.4, 734.1: 3 life can't pay 4; the cast reverses.
-                assert_eq!(life(&g, 0), 3.into(), "{row}");
+                assert_eq!(g.life(0), 3.into(), "{row}");
                 assert_eq!(zone_of(&g, card), hand, "{row}");
-                checked(&g);
+                assert_restorable(&g);
                 continue;
             }
             Then::DeclineThenBounce => Driver::pay(&mut g, &islands[..3]),
             Then::DeclineSacrificingToTower => {
-                let tower = Driver::object(&g, tower.unwrap());
+                let tower = g.obj(tower.unwrap());
                 let payment = Driver::request(&mut g, 1);
                 let source = payment
                     .index(&Candidate::Action {
                         action: Action::ActivateMana { object: tower },
                     })
                     .unwrap();
-                g.respond(
-                    payment.player,
-                    payment.id,
+                g.reply(
+                    &payment,
                     Answer::Pay {
                         pay: PayAnswer::Activate { source },
                     },
-                )
-                .unwrap();
+                );
                 let ability = Driver::request(&mut g, 1);
                 answer_candidate(
                     &mut g,
@@ -601,7 +593,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                         ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
                     },
                 );
-                let cost = expect(&mut g, 0, Reason::SacrificeCost);
+                let cost = g.expect_decision(0, Reason::SacrificeCost);
                 answer_candidate(
                     &mut g,
                     &cost,
@@ -610,13 +602,13 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                     },
                 );
                 commander_to_command_zone(&mut g);
-                checked(&g);
+                assert_restorable(&g);
                 Driver::pay(&mut g, &islands[..1]);
             }
         }
         commander_to_command_zone(&mut g);
         // CR 601.2b: the spell, paid or free, is on the stack and restores.
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable_pending(&g);
         if let Payer::BorrowedIsland = payer {
             // CR 400.3: the returned Island is in its owner's hand.
@@ -640,7 +632,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                     Driver::pass(&mut g);
                 }
             }
-            checked(&g);
+            assert_restorable(&g);
         }
         if spell == "Flare of Cultivation" {
             // Find no basic land: "up to two" (CR 701.23d).
@@ -651,21 +643,19 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 }
                 Driver::pass(&mut g);
             };
-            g.respond(
-                search.player,
-                search.id,
+            g.reply(
+                &search,
                 Answer::Pick {
                     picks: vec![vec![]],
                 },
-            )
-            .unwrap();
+            );
         }
-        settle(&mut g);
+        g.settle_and_recover();
         match spell {
-            "Fierce Guardianship" => assert_eq!(life(&g, 1), 40.into(), "{row}"),
+            "Fierce Guardianship" => assert_eq!(g.life(1), 40.into(), "{row}"),
             "Force of Will" => {
-                assert_eq!(life(&g, 1), 40.into(), "{row}");
-                assert_eq!(life(&g, 0), 39.into(), "{row}");
+                assert_eq!(g.life(1), 40.into(), "{row}");
+                assert_eq!(g.life(0), 39.into(), "{row}");
                 assert_eq!(zone_of(&g, paid_with[0]), Zone::Exile, "{row}");
             }
             "Gush" => {
@@ -685,7 +675,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                     Zone::Graveyard { owner: PlayerId(1) },
                     "{row}"
                 );
-                assert_eq!(life(&g, 0), 36.into(), "{row}");
+                assert_eq!(g.life(0), 36.into(), "{row}");
             }
             _ => {}
         }
@@ -706,7 +696,7 @@ fn zone_of(g: &Game, card: u32) -> Zone {
 
 /// CR 903.9a: a commander leaving the battlefield may go to the command zone.
 fn commander_to_command_zone(g: &mut Game) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     if matches!(d.reason, Reason::CommanderReturn { .. }) {
         answer_candidate(
             g,

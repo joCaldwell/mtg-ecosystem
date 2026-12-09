@@ -28,23 +28,12 @@ const P0: PlayerId = PlayerId(0);
 /// Rakdos Guildmage's "{3}{R}: Create ..." activated ability.
 const GOBLIN: u32 = 1;
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("created-capture witness failed to lower: {result:?}");
-    };
-    *definition
-}
-
 fn board(definitions: Vec<Definition>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(definitions);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "s3d-d4-created-capture")
-        .step(TurnStep::PrecombatMain)
-        .seed([7; 32])
+    Board::from_catalog(
+        mtg_witness::catalog_defs(definitions),
+        "s3d-d4-created-capture",
+    )
+    .seed([7; 32])
 }
 
 /// Card 0 is `source` on seat 0's battlefield, then `extra` cards, then
@@ -55,31 +44,12 @@ fn game(
     extra: &[(&str, bool)],
     mountains: usize,
 ) -> Game {
-    let mut b = board(definitions).permanent_or_hand(source, 0, 0, false);
+    let mut b = board(definitions).battlefield(0, source);
     for (name, hand) in extra {
         b = b.permanent_or_hand(name, 0, 0, *hand);
     }
-    for _ in 0..mountains {
-        b = b.permanent_or_hand("Mountain", 0, 0, false);
-    }
+    b = b.battlefield_n(0, "Mountain", mountains);
     Game::new(b.libraries("Island", 8).prepare())
-}
-
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_recoverable(g.into());
-}
-
-/// Activate the Guildmage's token ability, paying with `lands`.
-fn activate(g: &mut Game, lands: &[u32]) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: Driver::object(g, 0),
-            ability: ActivatedAbilityIdentity::Printed { index: GOBLIN },
-        },
-    );
-    Driver::pay(g, lands);
 }
 
 /// Pass priority, declare no attackers or blockers, until `done` holds at a
@@ -94,7 +64,7 @@ fn run_until(g: &mut Game, quantum: u64, done: impl Fn(&Game, &Decision<Rules>) 
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("did not reach the expected priority at {:?}", g.turn());
 }
@@ -170,33 +140,43 @@ fn restore_rejection(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) -> Str
 #[test]
 fn rakdos_guildmage_exiles_each_token_at_its_next_end_step() {
     for quantum in [1, u64::MAX] {
-        let mut g = game(vec![lowered(RAKDOS_GUILDMAGE)], "Rakdos Guildmage", &[], 8);
+        let mut g = game(
+            vec![mtg_witness::lower(RAKDOS_GUILDMAGE)],
+            "Rakdos Guildmage",
+            &[],
+            8,
+        );
         let turn = g.state.rules.turn.number;
-        activate(&mut g, &[1, 2, 3, 4]);
+        g.play_ability(0, GOBLIN).pay(&[1, 2, 3, 4]).to_priority();
         run_until(&mut g, quantum, settled);
         let [first] = tokens(&g)[..] else {
             panic!("expected one Goblin: {:?}", tokens(&g));
         };
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
         run_until(&mut g, quantum, end_step_trigger(turn));
-        checked(&g);
-        activate(&mut g, &[5, 6, 7, 8]);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
+        g.play_ability(0, GOBLIN).pay(&[5, 6, 7, 8]).to_priority();
         run_until(&mut g, quantum, settled);
         let [second] = tokens(&g)[..] else {
             panic!("expected only the second Goblin: {:?}", tokens(&g));
         };
         assert_ne!(second.card, first.card);
         assert_eq!(exiled(&g), [first]);
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
         run_until(&mut g, quantum, |g, _| {
             g.state.rules.turn.number == turn + 1 && g.state.rules.turn.step == TurnStep::End
         });
         assert_eq!(tokens(&g), [second]);
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
         run_until(&mut g, quantum, end_step_done(turn + 1));
         assert!(tokens(&g).is_empty());
         assert_eq!(exiled(&g), [first, second]);
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
     }
 }
 
@@ -208,26 +188,32 @@ fn rakdos_guildmage_exiles_each_token_at_its_next_end_step() {
 fn doubling_season_goblins_are_both_exiled() {
     for quantum in [1, u64::MAX] {
         let mut g = game(
-            vec![lowered(RAKDOS_GUILDMAGE), lowered(DOUBLING_SEASON)],
+            vec![
+                mtg_witness::lower(RAKDOS_GUILDMAGE),
+                mtg_witness::lower(DOUBLING_SEASON),
+            ],
             "Rakdos Guildmage",
             &[("Doubling Season", false)],
             4,
         );
         let turn = g.state.rules.turn.number;
-        activate(&mut g, &[2, 3, 4, 5]);
+        g.play_ability(0, GOBLIN).pay(&[2, 3, 4, 5]).to_priority();
         run_until(&mut g, quantum, settled);
         let goblins = tokens(&g);
         assert_eq!(goblins.len(), 2);
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
         forged_captures_are_rejected(&g, &goblins);
         run_until(&mut g, quantum, end_step_trigger(turn));
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
         run_until(&mut g, quantum, end_step_done(turn));
         assert!(tokens(&g).is_empty());
         let mut moved = exiled(&g);
         moved.sort();
         assert_eq!(moved, goblins);
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
     }
 }
 
@@ -249,10 +235,10 @@ fn forged_captures_are_rejected(g: &Game, goblins: &[ObjectId]) {
     assert_eq!(forge(&|created| drop(created.pop())), invariant);
     assert_eq!(forge(&Vec::clear), invariant);
     // A member the creation did not make: a Mountain.
-    let mountain = serde_json::to_value(Driver::object(g, 2)).unwrap();
+    let mountain = serde_json::to_value(g.obj(2)).unwrap();
     assert_eq!(forge(&|created| created[1] = mountain.clone()), invariant);
     // The Guildmage itself, a nontoken.
-    let source = serde_json::to_value(Driver::object(g, 0)).unwrap();
+    let source = serde_json::to_value(g.obj(0)).unwrap();
     assert_eq!(forge(&|created| created[0] = source.clone()), invariant);
 }
 
@@ -264,20 +250,15 @@ fn tidal_wave_sacrifices_its_controlled_walls_after_the_spell_leaves() {
         for steal in [false, true] {
             let mut g = Game::new(
                 board(vec![
-                    lowered(TIDAL_WAVE),
-                    lowered(DOUBLING_SEASON),
-                    lowered(CONTROL_MAGIC),
+                    mtg_witness::lower(TIDAL_WAVE),
+                    mtg_witness::lower(DOUBLING_SEASON),
+                    mtg_witness::lower(CONTROL_MAGIC),
                 ])
-                .permanent_or_hand("Tidal Wave", 0, 0, true)
-                .permanent_or_hand("Doubling Season", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Control Magic", 1, 1, true)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
+                .hand(0, "Tidal Wave")
+                .battlefield(0, "Doubling Season")
+                .battlefield_n(0, "Island", 3)
+                .hand(1, "Control Magic")
+                .battlefield_n(1, "Island", 4)
                 .libraries("Island", 8)
                 .prepare(),
             );
@@ -293,9 +274,10 @@ fn tidal_wave_sacrifices_its_controlled_walls_after_the_spell_leaves() {
             let [first, second] = tokens(&g)[..] else {
                 panic!("expected two Walls")
             };
-            let spell = Driver::object(&g, 0);
+            let spell = g.obj(0);
             assert_eq!(g.zone(spell), Some(Zone::Graveyard { owner: P0 }));
-            checked(&g);
+            g.validate_state().unwrap();
+            assert_recoverable((&g).into());
             assert_eq!(
                 restore_rejection(&g, |state| {
                     let row = state["resolution_triggers"]
@@ -324,7 +306,8 @@ fn tidal_wave_sacrifices_its_controlled_walls_after_the_spell_leaves() {
             let source = trigger.source.unwrap();
             assert_eq!(source.card, spell.card);
             assert!(source.incarnation < spell.incarnation);
-            checked(&g);
+            g.validate_state().unwrap();
+            assert_recoverable((&g).into());
             run_until(&mut g, quantum, end_step_done(turn));
             let moves = sacrificed(&g);
             let batch = moves[0].0;
@@ -335,7 +318,8 @@ fn tidal_wave_sacrifices_its_controlled_walls_after_the_spell_leaves() {
                 assert_eq!(moves, [(batch, P0, first), (batch, P0, second)]);
                 assert!(tokens(&g).is_empty());
             }
-            checked(&g);
+            g.validate_state().unwrap();
+            assert_recoverable((&g).into());
         }
     }
 }

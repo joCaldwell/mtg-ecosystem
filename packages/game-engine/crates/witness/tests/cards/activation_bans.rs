@@ -3,7 +3,7 @@
 //! characteristics, control and attachment, covers granted and intrinsic
 //! mana abilities, and applies on the battlefield only (CR 109.2).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{ActivationBan, Tiers, definition_tiers};
+use mtg_contracts::kir::{ActivationBan, Tiers};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, plan_for};
 use mtg_core::testkit::*;
 
@@ -34,61 +34,28 @@ const OTHERS: [&str; 7] = [
 const P0: PlayerId = PlayerId(0);
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (raw, executes) in RULES
-        .iter()
-        .map(|raw| (raw, true))
-        .chain(OTHERS.iter().map(|raw| (raw, false)))
-    {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("activation-ban witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        if executes {
-            assert_eq!(
-                definition_tiers(&definition).unwrap(),
-                Tiers::EXECUTES,
-                "{}",
-                definition.name
-            );
-        }
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+    mtg_witness::catalog_defs(
+        RULES
+            .into_iter()
+            .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
+            .chain(OTHERS.into_iter().map(mtg_witness::lower)),
+    )
 }
 
 /// Seat 0's main phase; each entry is (name, controller, in hand).
 fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "activation-bans").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "activation-bans");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
     Game::new(board.libraries("Island", 4).prepare())
 }
 
-fn checked(g: &Game) {
+fn actions(g: &mut Game) -> Vec<Action<Rules>> {
+    let actions = g.priority_actions();
     assert_restorable(g);
     assert_recoverable_pending(g);
-}
-
-fn actions(g: &mut Game) -> Vec<Action<Rules>> {
-    let d = Driver::request(g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    checked(g);
-    d.candidates
-        .into_iter()
-        .filter_map(|c| match c {
-            Candidate::Action { action } => Some(action),
-            _ => None,
-        })
-        .collect()
+    actions
 }
 
 fn mana(object: ObjectId) -> Action<Rules> {
@@ -100,14 +67,6 @@ fn ability(object: ObjectId, index: u32) -> Action<Rules> {
         object,
         ability: ActivatedAbilityIdentity::Printed { index },
     }
-}
-
-fn observe(g: &Game, seat: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    o
 }
 
 fn visible<'a>(o: &'a Observation, name: &str) -> Vec<&'a VisibleObject> {
@@ -124,18 +83,9 @@ fn visible<'a>(o: &'a Observation, name: &str) -> Vec<&'a VisibleObject> {
         .collect()
 }
 
-fn pool(g: &Game) -> Vec<(Color, Quantity)> {
-    g.state.rules.players[0]
-        .mana
-        .iter()
-        .filter(|(_, n)| **n > Quantity::zero())
-        .map(|(c, n)| (*c, n.clone()))
-        .collect()
-}
-
 /// The planner's plan for `cost` from seat 0's view, as source names.
 fn planned(g: &Game, generic: u64, colored: Vec<Color>) -> Option<Vec<String>> {
-    let o = observe(g, P0);
+    let o = g.observe_seat(P0.0);
     let cost = mtg_contracts::ManaCost {
         generic: Quantity::from_u64(generic),
         colored,
@@ -155,15 +105,6 @@ fn planned(g: &Game, generic: u64, colored: Vec<Color>) -> Option<Vec<String>> {
     )
 }
 
-/// Cast a spell from hand at `target`, paying with untapped lands.
-fn cast_at(g: &mut Game, card: u32, target: ObjectId) {
-    Driver::cast(g, CardId(card));
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![target])).unwrap();
-    g.finish_pay().resolve();
-    checked(g);
-}
-
 /// Null Rod: "Activated abilities of artifacts can't be activated." Sol Ring
 /// is not offered at priority, is not a source while paying, and neither the
 /// live payment advice nor the planner names it. A basic land is not an
@@ -180,11 +121,11 @@ fn null_rod_stops_an_artifacts_mana_by_hand_in_advice_and_in_the_planner() {
             cards.push(("Null Rod", 1, false));
         }
         let mut g = game(&cards);
-        let (ring, forest) = (Driver::object(&g, 1), Driver::object(&g, 2));
+        let (ring, forest) = (g.obj(1), g.obj(2));
         let offered = actions(&mut g);
         assert_eq!(offered.contains(&mana(ring)), !rod);
         assert!(offered.contains(&mana(forest)));
-        let o = observe(&g, P0);
+        let o = g.observe_seat(P0.0);
         assert_eq!(
             visible(&o, "Sol Ring")[0].activation_ban,
             rod.then_some(ActivationBan::All)
@@ -200,7 +141,7 @@ fn null_rod_stops_an_artifacts_mana_by_hand_in_advice_and_in_the_planner() {
 
         // Paying for Grizzly Bears: Sol Ring is a source only without the Rod.
         Driver::cast(&mut g, CardId(0));
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let Shape::Pay {
             step: PayStep::Produce { sources },
             ..
@@ -212,8 +153,9 @@ fn null_rod_stops_an_artifacts_mana_by_hand_in_advice_and_in_the_planner() {
             .index(&Candidate::Action { action: mana(ring) })
             .is_some_and(|i| sources.contains(&i));
         assert_eq!(offered_ring, !rod);
-        checked(&g);
-        let o = observe(&g, P0);
+        assert_restorable(&g);
+        assert_recoverable_pending(&g);
+        let o = g.observe_seat(P0.0);
         let ring_handle = &visible(&o, "Sol Ring")[0].handle;
         match payment_advice(&g.prepared.catalog, &o) {
             Some(PaymentAdvice::Plan { activations, .. }) => {
@@ -244,13 +186,13 @@ fn damping_matrix_leaves_mana_abilities_and_stops_the_rest() {
             cards.push(("Damping Matrix", 1, false));
         }
         let mut g = game(&cards);
-        let [elves, kamahl, icy, ring] = [0, 1, 2, 3].map(|i| Driver::object(&g, i));
+        let [elves, kamahl, icy, ring] = [0, 1, 2, 3].map(|i| g.obj(i));
         let offered = actions(&mut g);
         assert!(offered.contains(&mana(elves)));
         assert!(offered.contains(&mana(ring)));
         assert_eq!(offered.contains(&ability(kamahl, 0)), !matrix);
         assert_eq!(offered.contains(&ability(icy, 0)), !matrix);
-        let o = observe(&g, P0);
+        let o = g.observe_seat(P0.0);
         for name in ["Llanowar Elves", "Kamahl, Pit Fighter", "Sol Ring"] {
             assert_eq!(
                 visible(&o, name)[0].activation_ban,
@@ -264,10 +206,14 @@ fn damping_matrix_leaves_mana_abilities_and_stops_the_rest() {
 
         let answer = g.next_test_decision().activate_mana(elves);
         Driver::answer(&mut g, u64::MAX, answer);
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.reason, Reason::Priority);
-        assert_eq!(pool(&g), vec![(Color::G, 1.into())]);
-        checked(&g);
+        assert_eq!(
+            g.mana_pool(0).into_iter().collect::<Vec<_>>(),
+            vec![(Color::G, 1.into())]
+        );
+        assert_restorable(&g);
+        assert_recoverable_pending(&g);
     }
 }
 
@@ -295,9 +241,9 @@ fn clarion_conqueror_forbids_loyalty_and_mana_abilities() {
         Driver::pay(&mut g, &[1, 2, 3]);
         while !g.state.rules.stack.is_empty() {
             Driver::pass(&mut g);
-            Driver::request(&mut g, u64::MAX);
+            g.req();
         }
-        let [jace, ring, elves] = [0, 4, 5].map(|i| Driver::object(&g, i));
+        let [jace, ring, elves] = [0, 4, 5].map(|i| g.obj(i));
         let offered = actions(&mut g);
         for index in [0, 1] {
             assert_eq!(
@@ -308,7 +254,7 @@ fn clarion_conqueror_forbids_loyalty_and_mana_abilities() {
         }
         assert_eq!(offered.contains(&mana(ring)), !conqueror);
         assert_eq!(offered.contains(&mana(elves)), !conqueror);
-        let o = observe(&g, P0);
+        let o = g.observe_seat(P0.0);
         for name in ["Jace Beleren", "Sol Ring", "Llanowar Elves"] {
             assert_eq!(
                 visible(&o, name)[0].activation_ban,
@@ -325,24 +271,28 @@ fn clarion_conqueror_forbids_loyalty_and_mana_abilities() {
 /// planner drops it; another Llanowar Elves is untouched.
 #[test]
 fn arrest_forbids_its_hosts_mana_ability() {
-    let mut g = game(&[
-        ("Arrest", 0, true),
-        ("Llanowar Elves", 0, false),
-        ("Llanowar Elves", 0, false),
-        ("Plains", 0, false),
-        ("Plains", 0, false),
-        ("Plains", 0, false),
-    ]);
-    let (arrested, free) = (Driver::object(&g, 1), Driver::object(&g, 2));
+    let mut g = Game::new(
+        Board::from_catalog(catalog(), "activation-bans")
+            .hand(0, "Arrest")
+            .battlefield_n(0, "Llanowar Elves", 2)
+            .battlefield_n(0, "Plains", 3)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    let (arrested, free) = (g.obj(1), g.obj(2));
     assert_eq!(
         planned(&g, 0, vec![Color::G, Color::G]).map(|plan| plan.len()),
         Some(2)
     );
-    cast_at(&mut g, 0, arrested);
+    {
+        g.play_spell(0).target_obj(arrested).resolve();
+        assert_restorable(&g);
+        assert_recoverable_pending(&g);
+    };
     let offered = actions(&mut g);
     assert!(!offered.contains(&mana(arrested)));
     assert!(offered.contains(&mana(free)));
-    let o = observe(&g, P0);
+    let o = g.observe_seat(P0.0);
     let mut bans: Vec<_> = visible(&o, "Llanowar Elves")
         .iter()
         .map(|elves| elves.activation_ban)

@@ -24,11 +24,6 @@ const SPHERE_OF_SAFETY: &str = fixture!("92f6c063-a740-4c3c-a60a-569fd298854d");
 /// An Aura, mana value 2.
 const SUN_CLASP: &str = fixture!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
 
-fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
-    let c = g.characteristics(object).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
-}
-
 fn creature(g: &Game, object: ObjectId) -> bool {
     g.characteristics(object)
         .unwrap()
@@ -45,7 +40,7 @@ fn sized(n: i64) -> (Quantity, Quantity) {
 #[test]
 fn opalescence_sizes_each_enchantment_by_its_mana_value() {
     let mut g = with(
-        board(&[OPALESCENCE, HARDENED_SCALES, SPHERE_OF_SAFETY, SUN_CLASP]),
+        mtg_witness::board_executes(&[OPALESCENCE, HARDENED_SCALES, SPHERE_OF_SAFETY, SUN_CLASP]),
         &[
             ("Opalescence", 0, false),
             ("Hardened Scales", 0, false),
@@ -57,21 +52,24 @@ fn opalescence_sizes_each_enchantment_by_its_mana_value() {
             ("Plains", 0, false),
         ],
     );
-    let bears = object(&g, 5);
-    cast_on(&mut g, 4, &[target(bears)], &[6, 7]);
+    let bears = g.obj(5);
+    g.play_spell(4)
+        .target_obj(bears)
+        .pay(&[6, 7])
+        .resolve_checked();
     for (index, size) in [(1, 1), (2, 3), (3, 5)] {
-        let enchantment = object(&g, index);
+        let enchantment = g.obj(index);
         assert!(creature(&g, enchantment), "{index}");
-        assert_eq!(pt(&g, enchantment), sized(size), "{index}");
+        assert_eq!(g.pt(enchantment), sized(size), "{index}");
     }
     for index in [0, 4] {
-        let card = object(&g, index);
+        let card = g.obj(index);
         assert!(!creature(&g, card), "{index}");
         assert!(matches!(g.current(card).unwrap().zone, Zone::Battlefield));
     }
     // Sun Clasp: "Enchanted creature gets +1/+3."
-    assert_eq!(pt(&g, bears), (3.into(), 5.into()));
-    checked(&g);
+    assert_eq!(g.pt(bears), (3.into(), 5.into()));
+    g.checked_recoverable();
 }
 
 /// Humility and Opalescence in both timestamp orders (CR 613.7a). Their
@@ -82,7 +80,7 @@ fn humility_and_opalescence_apply_in_timestamp_order() {
     // The second enchantment is cast, so it has the later timestamp.
     let order = |first: &str, second: &str| {
         let mut g = with(
-            board(&[OPALESCENCE, HUMILITY]),
+            mtg_witness::board_executes(&[OPALESCENCE, HUMILITY]),
             &[
                 (first, 0, false),
                 (second, 0, true),
@@ -94,31 +92,31 @@ fn humility_and_opalescence_apply_in_timestamp_order() {
                 ("Plains", 0, false),
             ],
         );
-        cast_on(&mut g, 1, &[], &[4, 5, 6, 7]);
+        g.play_spell(1).pay(&[4, 5, 6, 7]).resolve_checked();
         g
     };
     // Humility later: every creature, Humility included, is 1/1.
     let g = order("Opalescence", "Humility");
-    let humility = object(&g, 1);
+    let humility = g.obj(1);
     for index in [1, 2, 3] {
-        assert!(creature(&g, object(&g, index)), "{index}");
-        assert_eq!(pt(&g, object(&g, index)), sized(1), "{index}");
+        assert!(creature(&g, g.obj(index)), "{index}");
+        assert_eq!(g.pt(g.obj(index)), sized(1), "{index}");
     }
-    assert!(!creature(&g, object(&g, 0)));
+    assert!(!creature(&g, g.obj(0)));
     assert!(
         g.characteristics(humility)
             .unwrap()
             .has_type(CardKind::Enchantment)
     );
-    checked(&g);
+    g.checked_recoverable();
     // Opalescence later: each enchantment creature is sized by its mana
     // value over Humility's 1/1; other creatures stay 1/1.
     let g = order("Humility", "Opalescence");
-    assert_eq!(pt(&g, object(&g, 0)), sized(4));
-    assert_eq!(pt(&g, object(&g, 2)), sized(3));
-    assert_eq!(pt(&g, object(&g, 3)), sized(1));
-    assert!(!creature(&g, object(&g, 1)));
-    checked(&g);
+    assert_eq!(g.pt(g.obj(0)), sized(4));
+    assert_eq!(g.pt(g.obj(2)), sized(3));
+    assert_eq!(g.pt(g.obj(3)), sized(1));
+    assert!(!creature(&g, g.obj(1)));
+    g.checked_recoverable();
 }
 
 /// Starfield of Nyx's gate counts enchantments, Starfield included (CR
@@ -127,7 +125,7 @@ fn humility_and_opalescence_apply_in_timestamp_order() {
 #[test]
 fn starfield_animates_at_five_enchantments() {
     let mut g = with(
-        board(&[
+        mtg_witness::board_executes(&[
             STARFIELD_OF_NYX,
             HARDENED_SCALES,
             SPHERE_OF_SAFETY,
@@ -143,13 +141,13 @@ fn starfield_animates_at_five_enchantments() {
         ],
     );
     for index in 0..4 {
-        assert!(!creature(&g, object(&g, index)), "{index}");
+        assert!(!creature(&g, g.obj(index)), "{index}");
     }
-    cast_on(&mut g, 4, &[], &[5]);
+    g.play_spell(4).pay(&[5]).resolve_checked();
     for (index, size) in [(1, 3), (2, 5), (3, 1), (4, 1)] {
-        assert!(creature(&g, object(&g, index)), "{index}");
-        assert_eq!(pt(&g, object(&g, index)), sized(size), "{index}");
+        assert!(creature(&g, g.obj(index)), "{index}");
+        assert_eq!(g.pt(g.obj(index)), sized(size), "{index}");
     }
-    assert!(!creature(&g, object(&g, 0)));
-    checked(&g);
+    assert!(!creature(&g, g.obj(0)));
+    g.checked_recoverable();
 }

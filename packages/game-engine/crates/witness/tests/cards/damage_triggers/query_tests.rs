@@ -110,8 +110,8 @@ fn board() -> Board {
     };
     let mut game = Game::new(prepared);
     to_step(&mut game, 1, TurnStep::DeclareAttackers);
-    let attacker = game.object_id(card(0, DREADMAW)).unwrap();
-    let blocker = game.object_id(card(1, BEARS)).unwrap();
+    let attacker = game.obj(card(0, DREADMAW).0);
+    let blocker = game.obj(card(1, BEARS).0);
     {
         let selected_answer = game
             .next_test_decision()
@@ -147,8 +147,8 @@ fn board() -> Board {
     }
     // Status facts no archived card here supplies: tapped noncreatures, three
     // +1/+1 counters and a phased-out permanent.
-    let grown = game.object_id(card(2, BEARS)).unwrap();
-    let phased = game.object_id(card(3, CROW)).unwrap();
+    let grown = game.obj(card(2, BEARS).0);
+    let phased = game.obj(card(3, CROW).0);
     let objects = &mut game.state.rules.objects;
     objects.get_mut(&card(2, SOL_RING)).unwrap().tapped = true;
     objects.get_mut(&card(2, FOREST)).unwrap().tapped = true;
@@ -158,7 +158,7 @@ fn board() -> Board {
     });
     game.refresh_visibility().unwrap();
     Board {
-        creature_land: game.object_id(card(1, CREATURE_LAND)).unwrap(),
+        creature_land: game.obj(card(1, CREATURE_LAND).0),
         grown,
         phased,
         attacker,

@@ -15,14 +15,10 @@ fn spell_board(card: &str, name: &str, extra: &[&str]) -> Board {
     mtg_witness::board(&all).hand(0, name)
 }
 
-fn lands(board: Board, name: &str, seat: u8, count: usize) -> Board {
-    board.battlefield_n(seat, name, count)
-}
-
 fn mode_offer(game: &mut Game) -> Decision<Rules> {
     let decision = Driver::request(game, 1);
     assert_eq!(decision.reason, Reason::ChooseModes);
-    checked(game);
+    assert_restorable(game);
     decision
 }
 
@@ -52,18 +48,13 @@ fn choose_from(game: &mut Game, decision: &Decision<Rules>, mask: u8, commander:
 fn drown_targets(game: &mut Game, players: &[u8]) {
     let announce = Driver::request(game, 1);
     assert_eq!(announce.reason, Reason::AnnounceX);
-    game.respond(
-        announce.player,
-        announce.id,
-        Answer::Number { value: 2.into() },
-    )
-    .unwrap();
+    game.reply(&announce, Answer::Number { value: 2.into() });
     let decision = Driver::request(game, 1);
     assert!(
         matches!(decision.reason, Reason::Targets { .. }),
         "{decision:?}"
     );
-    checked(game);
+    assert_restorable(game);
     let picks = players
         .iter()
         .map(|&player| {
@@ -76,10 +67,9 @@ fn drown_targets(game: &mut Game, players: &[u8]) {
             ]
         })
         .collect();
-    game.respond(decision.player, decision.id, Answer::Pick { picks })
-        .unwrap();
+    game.reply(&decision, Answer::Pick { picks });
     Driver::request(game, 1);
-    checked(game);
+    assert_restorable(game);
 }
 
 fn graveyard_size(game: &Game, seat: u8) -> usize {
@@ -105,10 +95,11 @@ fn drown_resolves_one_or_both_modes_with_independent_player_targets() {
         (3, &[0, 1][..], 2, [1, 4]),
     ] {
         let board = spell_board(DROWN, "Drown in Dreams", &[])
-            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
+            .battlefield(0, "Isamaru, Hound of Konda")
             .commander(CardId(1));
         let mut game = Game::new(
-            lands(board, "Island", 0, 5)
+            board
+                .battlefield_n(0, "Island", 5)
                 .libraries("Island", 12)
                 .prepare(),
         );
@@ -116,30 +107,28 @@ fn drown_resolves_one_or_both_modes_with_independent_player_targets() {
         choose(&mut game, mask, true);
         drown_targets(&mut game, players);
         Driver::pay(&mut game, &[2, 3, 4, 5, 6]);
-        settle(&mut game);
-        assert_eq!(hand_size(&game, 0), draws);
+        game.settle_and_recover();
+        assert_eq!(game.hand_cards(0).len(), draws);
         assert_eq!([graveyard_size(&game, 0), graveyard_size(&game, 1)], mill);
     }
 }
 
 #[test]
 fn klauths_will_uses_announced_x_for_both_modes() {
-    let ornithopter = include_str!(
-        "../../../../../tests/fixtures/cards/a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba.json"
-    );
-    let propaganda = include_str!(
-        "../../../../../tests/fixtures/cards/ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd.json"
-    );
+    let ornithopter = mtg_witness::record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+    let propaganda = mtg_witness::record!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd");
     let board = spell_board(KLAUTH, "Klauth's Will", &[ornithopter, propaganda])
-        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
+        .battlefield(0, "Isamaru, Hound of Konda")
         .commander(CardId(1))
-        .permanent_or_hand("Glorious Anthem", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Ornithopter", 1, 1, false)
-        .permanent_or_hand("Sol Ring", 1, 1, false)
-        .permanent_or_hand("Propaganda", 1, 1, false);
+        .battlefield(0, "Glorious Anthem")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(1, "Ornithopter")
+        .battlefield(1, "Sol Ring")
+        .battlefield(1, "Propaganda");
     let mut game = Game::new(
-        lands(lands(board, "Mountain", 0, 4), "Forest", 0, 1)
+        board
+            .battlefield_n(0, "Mountain", 4)
+            .battlefield_n(0, "Forest", 1)
             .libraries("Forest", 6)
             .prepare(),
     );
@@ -147,12 +136,7 @@ fn klauths_will_uses_announced_x_for_both_modes() {
     choose(&mut game, 3, true);
     let announce = Driver::request(&mut game, 1);
     assert_eq!(announce.reason, Reason::AnnounceX);
-    game.respond(
-        announce.player,
-        announce.id,
-        Answer::Number { value: 2.into() },
-    )
-    .unwrap();
+    game.reply(&announce, Answer::Number { value: 2.into() });
 
     let targets = Driver::request(&mut game, 1);
     assert!(
@@ -164,7 +148,7 @@ fn klauths_will_uses_announced_x_for_both_modes() {
         "{targets:?}"
     );
     let candidate = |card| Candidate::Object {
-        object: Driver::object(&game, card),
+        object: game.obj(card),
     };
     assert!(targets.index(&candidate(4)).is_some());
     assert!(targets.index(&candidate(3)).is_none());
@@ -172,33 +156,18 @@ fn klauths_will_uses_announced_x_for_both_modes() {
         .into_iter()
         .map(|card| targets.index(&candidate(card)).unwrap())
         .collect();
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
-    game.respond(
-        targets.player,
-        targets.id,
-        Answer::Pick { picks: vec![picks] },
-    )
-    .unwrap();
+    game.reply(&targets, Answer::Pick { picks: vec![picks] });
     Driver::pay(&mut game, &[7, 8, 9, 10, 11]);
-    settle(&mut game);
+    game.settle_and_recover();
 
-    assert_eq!(
-        game.current(Driver::object(&game, 1))
-            .unwrap()
-            .marked_damage,
-        2.into()
-    );
-    assert_eq!(
-        game.current(Driver::object(&game, 4))
-            .unwrap()
-            .marked_damage,
-        0.into()
-    );
-    assert_eq!(zone(&game, 4), Some(Zone::Battlefield));
+    assert_eq!(game.current(game.obj(1)).unwrap().marked_damage, 2.into());
+    assert_eq!(game.current(game.obj(4)).unwrap().marked_damage, 0.into());
+    assert_eq!(game.card_zone(4), Some(Zone::Battlefield));
     for card in [3, 5, 6] {
         assert_eq!(
-            zone(&game, card),
+            game.card_zone(card),
             Some(Zone::Graveyard { owner: PlayerId(1) })
         );
     }
@@ -206,9 +175,7 @@ fn klauths_will_uses_announced_x_for_both_modes() {
 
 #[test]
 fn drown_mode_offer_reads_present_commanders_by_current_controller() {
-    let erebos = include_str!(
-        "../../../../../tests/fixtures/cards/1cfc7b12-a595-492d-81ee-bd100ba7de6a.json"
-    );
+    let erebos = mtg_witness::record!("1cfc7b12-a595-492d-81ee-bd100ba7de6a");
     for (name, commander, owner, controller, phased, expected) in [
         ("Isamaru, Hound of Konda", false, 0, 0, false, false),
         ("Isamaru, Hound of Konda", true, 0, 1, false, false),
@@ -221,23 +188,28 @@ fn drown_mode_offer_reads_present_commanders_by_current_controller() {
         } else {
             &[]
         };
-        let mut board = spell_board(DROWN, "Drown in Dreams", extra)
-            .permanent_or_hand(name, owner, controller, false);
+        let mut board = spell_board(DROWN, "Drown in Dreams", extra).card(
+            name,
+            owner,
+            controller,
+            Zone::Battlefield,
+        );
         if commander {
             board = board.commander(CardId(1));
         }
         let mut game = Game::new(
-            lands(board, "Island", 0, 5)
+            board
+                .battlefield_n(0, "Island", 5)
                 .libraries("Island", 8)
                 .prepare(),
         );
         if name == "Erebos, God of the Dead" {
-            let characteristics = game.characteristics(Driver::object(&game, 1)).unwrap();
+            let characteristics = game.characteristics(game.obj(1)).unwrap();
             assert!(characteristics.has_type(CardKind::Enchantment));
             assert!(!characteristics.has_type(CardKind::Creature));
         }
         if phased {
-            let object = Driver::object(&game, 1);
+            let object = game.obj(1);
             game.phase_out_permanents(&[object]).unwrap();
         }
         Driver::cast(&mut game, CardId(0));
@@ -264,15 +236,12 @@ fn copies_keep_the_cast_mask_without_the_casters_condition() {
     for caster_has_commander in [false, true] {
         let commander_seat = u8::from(!caster_has_commander);
         let board = spell_board(DROWN, "Drown in Dreams", &[TWINCAST])
-            .permanent_or_hand("Twincast", 1, 1, true)
-            .permanent_or_hand(
-                "Isamaru, Hound of Konda",
-                commander_seat,
-                commander_seat,
-                false,
-            )
+            .hand(1, "Twincast")
+            .battlefield(commander_seat, "Isamaru, Hound of Konda")
             .commander(CardId(2));
-        let board = lands(lands(board, "Island", 0, 5), "Island", 1, 2);
+        let board = board
+            .battlefield_n(0, "Island", 5)
+            .battlefield_n(1, "Island", 2);
         let mut game = Game::new(board.libraries("Island", 20).prepare());
         let (mask, players) = if caster_has_commander {
             (3, &[0, 1][..])
@@ -293,17 +262,15 @@ fn copies_keep_the_cast_mask_without_the_casters_condition() {
         for _ in players {
             let decision = Driver::request(&mut game, 1);
             assert_eq!(decision.reason, Reason::ResolveEntityChoice);
-            game.respond(
-                decision.player,
-                decision.id,
+            game.reply(
+                &decision,
                 Answer::Pick {
                     picks: vec![vec![]],
                 },
-            )
-            .unwrap();
+            );
         }
         assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-        checked(&game);
+        assert_restorable(&game);
         let [cast, copy] = game.state.rules.stack.as_slice() else {
             panic!("expected the original and copy");
         };
@@ -321,8 +288,8 @@ fn copies_keep_the_cast_mask_without_the_casters_condition() {
                 .err()
                 .is_some_and(|error| error.contains("mode condition receipt presence"))
         );
-        settle(&mut game);
-        assert_eq!(hand_size(&game, 0), 4);
+        game.settle_and_recover();
+        assert_eq!(game.hand_cards(0).len(), 4);
         assert_eq!(
             graveyard_size(&game, 1),
             if caster_has_commander { 9 } else { 1 }
@@ -346,45 +313,38 @@ fn forged_receipt(game: &Game, index: usize, receipt: Option<serde_json::Value>)
 #[test]
 fn akromas_protection_changes_targets_damage_and_attachments_for_the_locked_set() {
     use mtg_contracts::KeywordAbility as K;
-    let aura = include_str!(
-        "../../../../../tests/fixtures/cards/8603bf74-faab-4910-8e45-0f2e3b318efb.json"
-    );
-    let fury = include_str!(
-        "../../../../../tests/fixtures/cards/eeb6f5eb-0e16-468e-9dfe-6ec8d8172f86.json"
-    );
-    let ferry = include_str!(
-        "../../../../../tests/fixtures/cards/09726c3d-f700-4bf4-a9e7-326fe41b0a4a.json"
-    );
+    let aura = mtg_witness::record!("8603bf74-faab-4910-8e45-0f2e3b318efb");
+    let fury = mtg_witness::record!("eeb6f5eb-0e16-468e-9dfe-6ec8d8172f86");
+    let ferry = mtg_witness::record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a");
     let board = spell_board(WILL, "Akroma's Will", &[aura, fury, ferry])
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Firebreathing", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Storm's Wrath", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Skybox Ferry", 0, 0, false);
-    let board = lands(
-        lands(lands(board, "Plains", 0, 4), "Mountain", 0, 5),
-        "Forest",
-        0,
-        2,
-    );
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .hand(0, "Firebreathing")
+        .hand(0, "Lightning Bolt")
+        .hand(0, "Storm's Wrath")
+        .hand(0, "Grizzly Bears")
+        .battlefield(0, "Skybox Ferry");
+    let board = board
+        .battlefield_n(0, "Plains", 4)
+        .battlefield_n(0, "Mountain", 5)
+        .battlefield_n(0, "Forest", 2);
     let mut game = Game::new(board.libraries("Island", 6).prepare());
-    let ours = Driver::object(&game, 1);
-    let theirs = Driver::object(&game, 2);
-    Driver::cast(&mut game, CardId(3));
-    Driver::pick_object(&mut game, ours);
-    Driver::pay(&mut game, &[12]);
-    settle(&mut game);
-    let aura = Driver::object(&game, 3);
+    let ours = game.obj(1);
+    let theirs = game.obj(2);
+    game.play_spell(3).target_obj(ours).pay(&[12]).to_priority();
+    game.settle_and_recover();
+    let aura = game.obj(3);
     assert_eq!(game.current(aura).unwrap().zone, Zone::Battlefield);
 
     Driver::cast(&mut game, CardId(0));
     choose(&mut game, 2, false);
     Driver::pay(&mut game, &[8, 9, 10, 11]);
-    settle(&mut game);
+    game.settle_and_recover();
     assert!(game.current(aura).is_err());
-    assert_eq!(zone(&game, 3), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    assert_eq!(
+        game.card_zone(3),
+        Some(Zone::Graveyard { owner: PlayerId(0) })
+    );
 
     let mut target_probe = restore_snapshot(&game, &game.snapshot().unwrap());
     Driver::cast(&mut target_probe, CardId(4));
@@ -396,18 +356,16 @@ fn akromas_protection_changes_targets_damage_and_attachments_for_the_locked_set(
     );
     assert!(target.index(&Candidate::Object { object: ours }).is_none());
 
-    Driver::cast(&mut game, CardId(5));
-    Driver::pay(&mut game, &[13, 14, 15, 16]);
-    settle(&mut game);
+    game.play_spell(5).pay(&[13, 14, 15, 16]).to_priority();
+    game.settle_and_recover();
     assert!(game.current(theirs).is_err());
     assert_eq!(game.current(ours).unwrap().marked_damage, 0.into());
 
-    Driver::cast(&mut game, CardId(6));
-    Driver::pay(&mut game, &[17, 18]);
-    settle(&mut game);
-    let late = Driver::object(&game, 6);
+    game.play_spell(6).pay(&[17, 18]).to_priority();
+    game.settle_and_recover();
+    let late = game.obj(6);
     assert!(!game.current_keywords(late).contains(&K::ProtectionFromRed));
-    let vehicle = Driver::object(&game, 7);
+    let vehicle = game.obj(7);
     Driver::action(
         &mut game,
         Action::ActivateAbility {
@@ -417,15 +375,13 @@ fn akromas_protection_changes_targets_damage_and_attachments_for_the_locked_set(
     );
     Driver::pick_object(&mut game, late);
     let choice = Driver::request(&mut game, 1);
-    game.respond(
-        choice.player,
-        choice.id,
+    game.reply(
+        &choice,
         Answer::Pick {
             picks: vec![vec![]],
         },
-    )
-    .unwrap();
-    settle(&mut game);
+    );
+    game.settle_and_recover();
     assert!(
         game.characteristics(vehicle)
             .unwrap()

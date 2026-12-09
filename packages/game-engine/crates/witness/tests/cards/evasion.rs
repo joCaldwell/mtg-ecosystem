@@ -1,7 +1,9 @@
 //! Evasion keywords and block restrictions from exact current-cut source.
 //! Pinned CR 509.1a-c, 702.13b, 702.14c, 702.28b, 702.31b, 702.36b, 702.111b,
 //! 702.118b: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+pub(super) use mtg_core::testkit::assert_restorable as checked;
 use mtg_core::testkit::*;
+pub(super) use mtg_witness::lower as lowered;
 use mtg_witness::record;
 use std::collections::BTreeMap;
 
@@ -21,10 +23,6 @@ const KEYWORD_SOURCES: &[&str] = &[
     FURTIVE_HOMUNCULUS,
 ];
 
-pub(super) fn lowered(raw: &str) -> Definition {
-    mtg_witness::lower(raw)
-}
-
 /// A board at seat 0's first main phase. `cards` are
 /// (name, controller, zone) and every object is owned by its controller.
 pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
@@ -33,10 +31,6 @@ pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
         board = board.card(name, controller, controller, zone);
     }
     board.libraries("Island", 8).game(TraceMode::Detailed)
-}
-
-pub(super) fn checked(g: &Game) {
-    assert_restorable(g);
 }
 
 /// Pass priority until a decision with `reason` is requested.
@@ -76,7 +70,7 @@ pub(super) fn offered(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, Vec<u32>> 
             panic!("blocks name objects")
         };
         (0..64)
-            .find(|i| Driver::object(g, *i) == *object)
+            .find(|i| g.obj(*i) == *object)
             .expect("board object")
     };
     slots
@@ -96,10 +90,7 @@ pub(super) fn offered(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, Vec<u32>> 
 /// The declaration by board ids is rejected without changing the game.
 pub(super) fn refuses(g: &mut Game, d: &Decision<Rules>, blocks: &[(u32, u32)]) {
     let before = g.snapshot().unwrap();
-    let blocks = blocks
-        .iter()
-        .map(|(b, a)| (Driver::object(g, *b), Driver::object(g, *a)))
-        .collect();
+    let blocks = blocks.iter().map(|(b, a)| (g.obj(*b), g.obj(*a))).collect();
     let answer = forged_block(d, blocks);
     assert!(g.respond(d.player, d.id, answer).is_err());
     assert_eq!(g.snapshot().unwrap(), before);
@@ -107,11 +98,8 @@ pub(super) fn refuses(g: &mut Game, d: &Decision<Rules>, blocks: &[(u32, u32)]) 
 
 /// The declaration by board ids is accepted.
 pub(super) fn accepts(g: &mut Game, d: &Decision<Rules>, blocks: &[(u32, u32)]) {
-    let blocks = blocks
-        .iter()
-        .map(|(b, a)| (Driver::object(g, *b), Driver::object(g, *a)))
-        .collect();
-    g.respond(d.player, d.id, d.block(blocks)).unwrap();
+    let blocks = blocks.iter().map(|(b, a)| (g.obj(*b), g.obj(*a))).collect();
+    g.reply(d, d.block(blocks));
     checked(g);
 }
 

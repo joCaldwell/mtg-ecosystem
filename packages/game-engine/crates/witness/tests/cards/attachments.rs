@@ -11,14 +11,14 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
 fn game_with(cards: &[(&str, u8, bool)], adapt: impl FnOnce(&mut Catalog)) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
-        include_str!("../../../../tests/fixtures/cards/2a9054ce-7276-4030-901a-cf6aa18f2b62.json"),
-        include_str!("../../../../tests/fixtures/cards/c6c2f370-fc33-4907-975c-a07af3dc664d.json"),
-        include_str!("../../../../tests/fixtures/cards/c1624d10-8838-4af8-aea1-a96c0fe6fd6b.json"),
-        include_str!("../../../../tests/fixtures/cards/65986c1b-8e51-4604-b685-d82fa7d1263a.json"),
-        include_str!("../../../../tests/fixtures/cards/5f5e0b10-c8cf-450c-bfd3-bcb0528ec330.json"),
-        include_str!("../../../../tests/fixtures/cards/c8b143ad-43ec-4e0d-a440-e348daa31391.json"),
-        include_str!("../../../../tests/fixtures/cards/ca204b66-8d0c-431a-8d34-282f7c2d17da.json"),
-        include_str!("../../../../tests/fixtures/cards/4eb24ae3-da1a-4565-934f-e25f56036d71.json"),
+        mtg_witness::record!("2a9054ce-7276-4030-901a-cf6aa18f2b62"),
+        mtg_witness::record!("c6c2f370-fc33-4907-975c-a07af3dc664d"),
+        mtg_witness::record!("c1624d10-8838-4af8-aea1-a96c0fe6fd6b"),
+        mtg_witness::record!("65986c1b-8e51-4604-b685-d82fa7d1263a"),
+        mtg_witness::record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"),
+        mtg_witness::record!("c8b143ad-43ec-4e0d-a440-e348daa31391"),
+        mtg_witness::record!("ca204b66-8d0c-431a-8d34-282f7c2d17da"),
+        mtg_witness::record!("4eb24ae3-da1a-4565-934f-e25f56036d71"),
     ] {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -33,16 +33,11 @@ fn game_with(cards: &[(&str, u8, bool)], adapt: impl FnOnce(&mut Catalog)) -> Ga
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     adapt(&mut catalog);
-    let mut board = Board::new(catalog, "attachment-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "attachment-witness");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
     Game::new(board.libraries("Forest", 4).prepare())
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
 }
 
 fn equip(g: &mut Game, gear: ObjectId, host: ObjectId) {
@@ -53,10 +48,10 @@ fn equip(g: &mut Game, gear: ObjectId, host: ObjectId) {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![host]));
     g.finish_pay().resolve();
-    checked(g);
+    g.checked_recoverable();
 }
 
 #[test]
@@ -69,7 +64,7 @@ fn equipment_timestamps_and_targeting() {
         ("Forest", 0, false),
         ("Forest", 0, false),
     ]);
-    let [greaves, boots, a, b] = [0, 1, 2, 3].map(|i| Driver::object(&g, i));
+    let [greaves, boots, a, b] = [0, 1, 2, 3].map(|i| g.obj(i));
     equip(&mut g, boots, a);
     assert!(g.targetable_by(a, PlayerId(0)));
     assert!(!g.targetable_by(a, PlayerId(1)));
@@ -94,16 +89,16 @@ fn equipment_timestamps_and_targeting() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     assert!(r.index(&Candidate::Object { object: a }).is_none());
-    g.respond(r.player, r.id, r.targets(vec![b])).unwrap();
+    g.reply(&r, r.targets(vec![b]));
     g.finish_pay().resolve();
     assert_eq!(
         g.current(greaves).unwrap().attached_to,
         Some(AttachmentHost::Object(b))
     );
     assert!(g.current(greaves).unwrap().attachment_timestamp > old_timestamp);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 #[test]
@@ -113,7 +108,7 @@ fn dying_host_triggers_skullclamp_before_equipment_detaches() {
         ("Typhoid Rats", 0, false),
         ("Forest", 0, false),
     ]);
-    let [gear, host] = [0, 1].map(|i| Driver::object(&g, i));
+    let [gear, host] = [0, 1].map(|i| g.obj(i));
     equip(&mut g, gear, host);
     assert_eq!(g.current(gear).unwrap().attached_to, None);
     assert_eq!(g.current(gear).unwrap().zone, Zone::Battlefield);
@@ -164,10 +159,10 @@ fn gaining_protection_removes_aura_and_detaches_equipment() {
             grants.capabilities = grants.requirements();
         },
     );
-    let [host, boots, greaves] = [1, 2, 3].map(|id| Driver::object(&g, id));
+    let [host, boots, greaves] = [1, 2, 3].map(|id| g.obj(id));
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![host]));
     g.finish_pay().to_priority();
     assert!(
         g.validate_activation(
@@ -183,7 +178,7 @@ fn gaining_protection_removes_aura_and_detaches_equipment() {
     assert_eq!(g.current(boots).unwrap().attached_to, None);
     assert_eq!(g.current(boots).unwrap().zone, Zone::Battlefield);
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().zone,
+        g.current(g.obj(0)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
     assert_eq!(
@@ -205,7 +200,7 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
         ("Forest", 0, false),
         ("Forest", 0, false),
     ]);
-    let [boots, first, next] = [0, 1, 2].map(|i| Driver::object(&g, i));
+    let [boots, first, next] = [0, 1, 2].map(|i| g.obj(i));
     equip(&mut g, boots, first);
     let timestamp = g.current(boots).unwrap().attachment_timestamp;
     Driver::action(
@@ -215,8 +210,8 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![next])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![next]));
     g.finish_pay().to_priority();
     let grants = [first, next].map(|host| g.force_control_grant(host, PlayerId(1)));
     g.reconcile_controllers().unwrap();

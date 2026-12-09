@@ -72,9 +72,7 @@ fn catalog() -> Catalog {
 /// on the battlefield); object ids follow the order. Seat 1's library has
 /// `top` above eight Islands, as every other seat's has.
 fn game(cards: &[(&str, u8, bool)], top: Option<&str>) -> Game {
-    let mut board = Board::new(catalog(), "cast-prohibitions")
-        .step(TurnStep::PrecombatMain)
-        .seed([49; 32]);
+    let mut board = Board::from_catalog(catalog(), "cast-prohibitions").seed([49; 32]);
     for &(name, seat, battlefield) in cards {
         board = board.permanent_or_hand(name, seat, seat, !battlefield);
     }
@@ -82,34 +80,24 @@ fn game(cards: &[(&str, u8, bool)], top: Option<&str>) -> Game {
         board = board.library_card(top, 1);
     }
     let mut g = Game::new(board.libraries("Island", 8).prepare());
-    Driver::request(&mut g, u64::MAX);
-    checked(&g);
+    g.req();
+    g.checked_recoverable();
     g
 }
 
-/// Every step leaves a restorable, recoverable state.
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
 fn object(g: &Game, id: u32) -> TargetEntity {
-    TargetEntity::Object {
-        object: Driver::object(g, id),
-    }
+    TargetEntity::Object { object: g.obj(id) }
 }
 
 fn cast_of(g: &Game, id: u32) -> Candidate<Rules> {
     Candidate::Action {
-        action: Action::Cast {
-            card: Driver::object(g, id),
-        },
+        action: Action::Cast { card: g.obj(id) },
     }
 }
 
 /// The next priority decision, which belongs to `seat`.
 fn priority(g: &mut Game, seat: PlayerId) -> Decision<Rules> {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert_eq!((d.reason.clone(), d.player), (Reason::Priority, seat));
     d
 }
@@ -152,14 +140,14 @@ fn restricted_to(g: &Game, spells: Pred) -> Vec<bool> {
 /// `holder` holds priority on an empty stack in `owner`'s `step`.
 fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
     for _ in 0..512 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority
             && d.player == holder
             && g.state.rules.turn_owner == owner
             && g.state.rules.turn.step == step
             && g.state.rules.stack.is_empty()
         {
-            checked(g);
+            g.checked_recoverable();
             return;
         }
         let answer = match d.reason {
@@ -168,27 +156,9 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("never reached {owner:?} {step:?}");
-}
-
-/// Pass priority until the stack is empty.
-fn settle(g: &mut Game) {
-    for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("the stack never emptied");
-}
-
-fn zone(g: &Game, id: u32) -> Zone {
-    g.zone(Driver::object(g, id)).unwrap()
 }
 
 /// Dromoka: in seat 0's turn no opponent is offered a cast, even with
@@ -218,10 +188,10 @@ fn dromoka_stops_opponents_casting_in_your_turn_until_it_leaves() {
     assert_eq!(restricted(&g), [false, true, true, true]);
     assert!(offered(&mut g, P0, BOLT));
     g.play_spell(BOLT).target_player(P1.0).to_priority();
-    checked(&g);
+    g.checked_recoverable();
     Driver::pass(&mut g);
     assert!(!offered(&mut g, P1, THEIR_BOLT));
-    let nighthawk = Driver::object(&g, NIGHTHAWK);
+    let nighthawk = g.obj(NIGHTHAWK);
     let activate = Candidate::Action {
         action: Action::ActivateAbility {
             object: nighthawk,
@@ -229,12 +199,12 @@ fn dromoka_stops_opponents_casting_in_your_turn_until_it_leaves() {
         },
     };
     assert!(priority(&mut g, P1).candidates.contains(&activate));
-    settle(&mut g);
+    g.settle_and_recover();
 
     let target = object(&g, DROMOKA);
     g.play_spell(SWORDS).targets(vec![target]).resolve();
-    checked(&g);
-    assert_eq!(zone(&g, DROMOKA), Zone::Exile);
+    g.checked_recoverable();
+    assert_eq!(g.card_zone(DROMOKA).unwrap(), Zone::Exile);
     assert_eq!(restricted(&g), [false; 4]);
     Driver::pass(&mut g);
     assert!(offered(&mut g, P1, THEIR_BOLT));
@@ -268,7 +238,7 @@ fn barracuda_grants_flash_but_not_in_your_turn() {
     let d = priority(&mut g, P1);
     let face_down = Candidate::Action {
         action: Action::CastFaceDown {
-            card: Driver::object(&g, MAULER),
+            card: g.obj(MAULER),
         },
     };
     assert!(!d.candidates.contains(&cast_of(&g, THEIR_BEARS)));
@@ -279,8 +249,8 @@ fn barracuda_grants_flash_but_not_in_your_turn() {
     assert_eq!(restricted(&g), [false; 4]);
     assert!(offered(&mut g, P1, THEIR_BEARS));
     g.play_spell(THEIR_BEARS).resolve();
-    checked(&g);
-    assert_eq!(zone(&g, THEIR_BEARS), Zone::Battlefield);
+    g.checked_recoverable();
+    assert_eq!(g.card_zone(THEIR_BEARS).unwrap(), Zone::Battlefield);
     at(&mut g, P0, P1, TurnStep::Upkeep);
     assert!(offered(&mut g, P0, BEARS));
 }
@@ -337,10 +307,10 @@ fn silence_stops_every_opponent_for_the_rest_of_the_turn() {
         Driver::pass(&mut g);
     }
     priority(&mut g, P0);
-    assert_eq!(zone(&g, SILENCE), Zone::Graveyard { owner: P0 });
+    assert_eq!(g.card_zone(SILENCE).unwrap(), Zone::Graveyard { owner: P0 });
     assert_eq!(g.state.rules.stack.len(), 1, "seat 1's Bolt is still there");
     assert_eq!(restricted(&g), [false, true, true, true]);
-    checked(&g);
+    g.checked_recoverable();
 
     offered_then_pass(&mut g, P0, BOLT, true);
     offered_then_pass(&mut g, P1, THEIR_SECOND_BOLT, false);
@@ -349,7 +319,10 @@ fn silence_stops_every_opponent_for_the_rest_of_the_turn() {
     priority(&mut g, P0);
     assert!(g.state.rules.stack.is_empty());
     assert_eq!(g.state.rules.players[0].life, Quantity::from(37));
-    assert_eq!(zone(&g, THEIR_BOLT), Zone::Graveyard { owner: P1 });
+    assert_eq!(
+        g.card_zone(THEIR_BOLT).unwrap(),
+        Zone::Graveyard { owner: P1 }
+    );
 
     at(&mut g, P1, P1, TurnStep::Upkeep);
     assert_eq!(restricted(&g), [false; 4]);
@@ -406,29 +379,19 @@ fn steel_golem_stops_its_controller_casting_creature_spells() {
         [true, false, false, false]
     );
     let d = priority(&mut g, P0);
-    let twins = Driver::object(&g, TWINS);
-    let florahedron = Driver::object(&g, FLORAHEDRON);
+    let twins = g.obj(TWINS);
+    let florahedron = g.obj(FLORAHEDRON);
     for (action, expected) in [
-        (
-            Action::Cast {
-                card: Driver::object(&g, BEARS),
-            },
-            false,
-        ),
+        (Action::Cast { card: g.obj(BEARS) }, false),
         (Action::Cast { card: twins }, false),
         (Action::Cast { card: florahedron }, false),
         (
             Action::CastFaceDown {
-                card: Driver::object(&g, MAULER),
+                card: g.obj(MAULER),
             },
             false,
         ),
-        (
-            Action::Cast {
-                card: Driver::object(&g, BOLT),
-            },
-            true,
-        ),
+        (Action::Cast { card: g.obj(BOLT) }, true),
         (Action::CastBackFace { card: twins }, true),
         (
             Action::PlayLandBackFace {
@@ -448,16 +411,16 @@ fn steel_golem_stops_its_controller_casting_creature_spells() {
         },
     );
     priority(&mut g, P0);
-    checked(&g);
-    assert_eq!(zone(&g, FLORAHEDRON), Zone::Battlefield);
+    g.checked_recoverable();
+    assert_eq!(g.card_zone(FLORAHEDRON).unwrap(), Zone::Battlefield);
 
     let target = object(&g, GOLEM);
     Driver::action(&mut g, Action::CastBackFace { card: twins });
     g.finish_pay().targets(vec![target]).to_priority();
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(zone(&g, GOLEM), Zone::Exile);
-    assert_eq!(zone(&g, TWINS), Zone::Exile);
+    g.checked_recoverable();
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(GOLEM).unwrap(), Zone::Exile);
+    assert_eq!(g.card_zone(TWINS).unwrap(), Zone::Exile);
     assert_eq!(restricted(&g), [false; 4]);
     assert!(offered(&mut g, P0, BEARS));
 }
@@ -505,18 +468,18 @@ fn llawan_stops_opponents_casting_blue_creature_spells() {
 
     at(&mut g, P1, P1, TurnStep::PrecombatMain);
     let d = priority(&mut g, P1);
-    let borrower = Driver::object(&g, BORROWER);
+    let borrower = g.obj(BORROWER);
     for (action, expected) in [
         (
             Action::Cast {
-                card: Driver::object(&g, THEIR_CROW),
+                card: g.obj(THEIR_CROW),
             },
             false,
         ),
         (Action::Cast { card: borrower }, false),
         (
             Action::Cast {
-                card: Driver::object(&g, THEIR_BEARS),
+                card: g.obj(THEIR_BEARS),
             },
             true,
         ),
@@ -529,9 +492,9 @@ fn llawan_stops_opponents_casting_blue_creature_spells() {
     let target = object(&g, LLAWAN);
     Driver::action(&mut g, Action::CastBackFace { card: borrower });
     g.finish_pay().targets(vec![target]).to_priority();
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(zone(&g, LLAWAN), Zone::Hand { owner: P0 });
+    g.checked_recoverable();
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(LLAWAN).unwrap(), Zone::Hand { owner: P0 });
     assert_eq!(restricted(&g), [false; 4]);
     assert!(offered(&mut g, P1, THEIR_CROW));
 }

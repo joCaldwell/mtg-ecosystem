@@ -38,9 +38,7 @@ fn board(records: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-keyword-actions")
-        .step(TurnStep::PrecombatMain)
-        .libraries("Forest", 20)
+    Board::from_catalog(catalog, "r4-keyword-actions").libraries("Forest", 20)
 }
 
 fn add(board: Board, name: &str, player: u8, hand: bool) -> Board {
@@ -133,12 +131,7 @@ fn pick(game: &mut Game, decision: &Decision<Rules>, candidates: &[Candidate<Rul
             .map(|c| decision.index(c).unwrap())
             .collect(),
     ];
-    game.respond(decision.player, decision.id, Answer::Pick { picks })
-        .unwrap();
-}
-
-fn checked(game: &Game) {
-    assert_restorable(game);
+    game.reply(decision, Answer::Pick { picks });
 }
 
 fn reject(game: &Game, tamper: impl FnOnce(&mut serde_json::Value), expected: &str) {
@@ -193,14 +186,12 @@ fn announce_fight(game: &mut Game, spell: &str) -> (ObjectId, ObjectId) {
             })
             .is_err()
     );
-    game.respond(
-        decision.player,
-        decision.id,
+    game.reply(
+        &decision,
         Answer::Pick {
             picks: vec![vec![own], vec![opposing]],
         },
-    )
-    .unwrap();
+    );
     (mine, theirs)
 }
 
@@ -216,7 +207,7 @@ fn fight_both_creatures_deal_damage_and_both_die() {
             Zone::Graveyard { .. }
         ));
     }
-    checked(&game);
+    assert_restorable(&game);
 }
 
 #[test]
@@ -236,7 +227,7 @@ fn fight_does_nothing_if_one_participant_changes_zone() {
         game.state.rules.objects[&theirs.card].zone,
         Zone::Hand { owner: PlayerId(1) }
     );
-    checked(&game);
+    assert_restorable(&game);
 }
 
 #[test]
@@ -267,7 +258,7 @@ fn investigate_clue_activation_sacrifices_the_artifact_and_draws() {
         game.state.rules.libraries[&PlayerId(0)].len(),
         library_before - 1
     );
-    checked(&game);
+    assert_restorable(&game);
 }
 
 #[test]
@@ -299,7 +290,7 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
         panic!("expected only the newly created Bird: {decision:?}");
     };
     let first = *first;
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
     pick(&mut game, &decision, &[Candidate::Object { object: first }]);
     empty_stack(&mut game);
@@ -325,7 +316,7 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
         game.current_keywords(copied)
             .contains(&KeywordAbility::Flying)
     );
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
 
     reject(
@@ -383,7 +374,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
         scenario = add(scenario, "Island", 0, false);
         scenario = add(scenario, "Forest", 0, false);
     }
-    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+    let mut game = scenario.game(TraceMode::Detailed);
     cast(&mut game, "Prologue to Phyresis", 0);
     pay(&mut game, 0, &["Island", "Island"]);
     Driver::pass(&mut game);
@@ -438,7 +429,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
     );
     assert_eq!(game.state.rules.libraries[&PlayerId(0)].len(), draw_before);
     // Restored while the player pick is pending.
-    checked(&game);
+    assert_restorable(&game);
     reject(
         &game,
         |state| {
@@ -456,7 +447,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
             player: PlayerId(1),
         }],
     );
-    checked(&game);
+    assert_restorable(&game);
     empty_stack(&mut game);
     assert_eq!(
         game.state.rules.objects[&permanent.card].plus_one_counters,
@@ -486,7 +477,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
         game.state.rules.libraries[&PlayerId(0)].len(),
         draw_before - 1
     );
-    checked(&game);
+    assert_restorable(&game);
     reject(
         &game,
         |state| {
@@ -534,7 +525,7 @@ fn proliferating_the_tenth_poison_counter_causes_a_state_based_loss() {
         vec![PlayerId(0), PlayerId(2), PlayerId(3)]
     );
     assert_eq!(game.state.rules.players[2].poison_counters, 9.into());
-    checked(&game);
+    assert_restorable(&game);
 }
 
 fn battlefield(game: &Game, name: &str, player: u8) -> Vec<ObjectId> {
@@ -589,7 +580,7 @@ fn contagion_engine_proliferates_twice_each_pass_whole() {
     for _ in 0..4 {
         scenario = add(scenario, "Forest", 0, false);
     }
-    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+    let mut game = scenario.game(TraceMode::Detailed);
     cast(&mut game, "Prologue to Phyresis", 0);
     pay(&mut game, 0, &["Island", "Island"]);
     empty_stack(&mut game);
@@ -648,7 +639,7 @@ fn contagion_engine_proliferates_twice_each_pass_whole() {
     );
     // Between the passes: the first gave its counters, the second has not
     // yet asked anything, and no state-based action has run.
-    let pending = Driver::request(&mut game, u64::MAX);
+    let pending = game.req();
     assert_eq!(pending.reason, Reason::OptionalEffect, "{pending:?}");
     assert!(!game.state.rules.stack.is_empty());
     assert_eq!(counters(&game, both), (2.into(), 0.into()));
@@ -660,7 +651,7 @@ fn contagion_engine_proliferates_twice_each_pass_whole() {
         Some(0.into())
     );
     assert_eq!(game.state.rules.players[1].poison_counters, 2.into());
-    checked(&game);
+    assert_restorable(&game);
     // The second pass offers the same holders, the 0-toughness Bears among
     // them, and chooses anew.
     crate::proliferate(
@@ -684,7 +675,7 @@ fn contagion_engine_proliferates_twice_each_pass_whole() {
     assert_eq!(game.state.rules.players[2].poison_counters, 1.into());
     assert_eq!(game.state.rules.players[3].poison_counters, 1.into());
     assert_recoverable((&game).into());
-    checked(&game);
+    assert_restorable(&game);
 }
 
 /// The tokens on the battlefield, in creation order.
@@ -753,7 +744,7 @@ fn populate_copies_a_transformed_token_back_face_up_with_both_faces() {
     for _ in 0..3 {
         scenario = add(scenario, "Swamp", 0, false);
     }
-    let mut game = Game::with_trace(scenario.prepare(), TraceMode::Detailed);
+    let mut game = scenario.game(TraceMode::Detailed);
     let (gargoyle, stonewing) = (
         "Thraben Gargoyle".to_string(),
         Some("Stonewing Antagonizer".to_string()),
@@ -821,7 +812,7 @@ fn populate_copies_a_transformed_token_back_face_up_with_both_faces() {
         game.characteristics(back_copy).unwrap().power,
         Some(4.into())
     );
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
 
     // CR 707.2-3: a copy of that copy is the same, back face up.
@@ -843,6 +834,6 @@ fn populate_copies_a_transformed_token_back_face_up_with_both_faces() {
     empty_stack(&mut game);
     assert!(game.object_id(first.card).is_none());
     assert_eq!(faces(&game, back_copy).0, CardFace::Back);
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
 }

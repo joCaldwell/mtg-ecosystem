@@ -17,10 +17,6 @@ const SYNCHRONIZED_STRIKE: &str = fixture!("59d9070c-dc60-420e-aa0e-32cfb97dfe88
 /// Untap them. They gain haste until end of turn."
 const BROADCAST_TAKEOVER: &str = fixture!("e0d221da-16cd-4399-830f-eecc9a0912eb");
 
-fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
-    g.pt(object)
-}
-
 /// The captured sets of the resolved continuous effects, each sorted.
 fn captured(g: &Game) -> Vec<Vec<ObjectId>> {
     g.state
@@ -44,7 +40,7 @@ fn captured(g: &Game) -> Vec<Vec<ObjectId>> {
 #[test]
 fn rallying_roar_untaps_the_creatures_it_pumped() {
     let mut g = with(
-        board(&[RALLYING_ROAR]),
+        mtg_witness::board_executes(&[RALLYING_ROAR]),
         &[
             ("Rallying Roar", 0, true),
             ("Grizzly Bears", 0, false),
@@ -55,20 +51,19 @@ fn rallying_roar_untaps_the_creatures_it_pumped() {
             ("Plains", 0, false),
         ],
     );
-    let [attacker, home, theirs] = [1, 2, 3].map(|id| object(&g, id));
+    let [attacker, home, theirs] = [1, 2, 3].map(|id| g.obj(id));
     let r = attackers(&mut g);
-    g.respond(r.player, r.id, r.attack(vec![(attacker, PlayerId(1))]))
-        .unwrap();
-    Driver::request(&mut g, u64::MAX);
+    g.reply(&r, r.attack(vec![(attacker, PlayerId(1))]));
+    g.req();
     assert!(g.current(attacker).unwrap().tapped);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[4, 5, 6]);
     settle(&mut g, &[]);
     for bear in [attacker, home] {
         assert!(!g.current(bear).unwrap().tapped);
-        assert_eq!(pt(&g, bear), (3.into(), 3.into()));
+        assert_eq!(g.pt(bear), (3.into(), 3.into()));
     }
-    assert_eq!(pt(&g, theirs), (2.into(), 2.into()));
+    assert_eq!(g.pt(theirs), (2.into(), 2.into()));
     let mut ours = vec![attacker, home];
     ours.sort();
     assert_eq!(captured(&g), vec![ours]);
@@ -79,7 +74,7 @@ fn rallying_roar_untaps_the_creatures_it_pumped() {
 #[test]
 fn synchronized_strike_affects_its_still_legal_target() {
     let mut g = with(
-        board(&[SYNCHRONIZED_STRIKE]),
+        mtg_witness::board_executes(&[SYNCHRONIZED_STRIKE]),
         &[
             ("Synchronized Strike", 0, true),
             ("Unsummon", 0, true),
@@ -91,12 +86,12 @@ fn synchronized_strike_affects_its_still_legal_target() {
             ("Island", 0, false),
         ],
     );
-    let [kept, bounced] = [2, 3].map(|id| object(&g, id));
+    let [kept, bounced] = [2, 3].map(|id| g.obj(id));
     let r = attackers(&mut g);
     let attack = r.attack(vec![(kept, PlayerId(1)), (bounced, PlayerId(1))]);
-    g.respond(r.player, r.id, attack).unwrap();
+    g.reply(&r, attack);
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     let Shape::Pick { slots, .. } = &r.shape else {
         panic!("expected target pick: {r:?}");
     };
@@ -107,18 +102,15 @@ fn synchronized_strike_affects_its_still_legal_target() {
         .iter()
         .map(|slot| rows.by_ref().take(slot.max as usize).collect())
         .collect();
-    g.respond(r.player, r.id, Answer::Pick { picks }).unwrap();
+    g.reply(&r, Answer::Pick { picks });
     Driver::pay(&mut g, &[4, 5, 6]);
     Driver::cast(&mut g, CardId(1));
     Driver::pick_object(&mut g, bounced);
     Driver::pay(&mut g, &[7]);
     settle(&mut g, &[]);
     assert!(!g.current(kept).unwrap().tapped);
-    assert_eq!(pt(&g, kept), (4.into(), 4.into()));
-    assert_eq!(
-        g.zone(object(&g, 3)),
-        Some(Zone::Hand { owner: PlayerId(0) })
-    );
+    assert_eq!(g.pt(kept), (4.into(), 4.into()));
+    assert_eq!(g.card_zone(3), Some(Zone::Hand { owner: PlayerId(0) }));
     assert_eq!(captured(&g), vec![vec![kept]]);
 }
 
@@ -131,7 +123,7 @@ fn synchronized_strike_affects_its_still_legal_target() {
 #[test]
 fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
     let mut g = with(
-        board(&[BROADCAST_TAKEOVER]),
+        mtg_witness::board_executes(&[BROADCAST_TAKEOVER]),
         &[
             ("Broadcast Takeover", 0, true),
             ("Darksteel Myr", 1, false),
@@ -144,10 +136,10 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
             ("Mountain", 0, false),
         ],
     );
-    let [myr, bears, ring] = [1, 2, 3].map(|id| object(&g, id));
+    let [myr, bears, ring] = [1, 2, 3].map(|id| g.obj(id));
     let turn = g.state.rules.turn.number;
     loop {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let rules = &g.state.rules;
         if rules.turn.number > turn
             && rules.active == Some(PlayerId(0))
@@ -163,7 +155,7 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
             Reason::Blockers => d.block(vec![]),
             ref other => panic!("{other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     assert!(g.current(myr).unwrap().tapped);
     Driver::cast(&mut g, CardId(0));

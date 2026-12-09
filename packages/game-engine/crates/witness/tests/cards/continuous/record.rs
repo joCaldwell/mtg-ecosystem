@@ -27,18 +27,18 @@ fn pt(power: i64, toughness: i64) -> (Option<Quantity>, Option<Quantity>) {
 /// and stop on an empty stack.
 fn settle_choosing(g: &mut Game) {
     for _ in 0..60 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         let answer = match &r.reason {
             Reason::Priority
                 if g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty() =>
             {
-                return checked(g);
+                return g.checked_recoverable();
             }
             Reason::Priority => default_answer(&r),
             Reason::ResolveObjectChoice => r.pick_object(r.objects_offered()[0]),
             x => panic!("settle {x:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("stack did not settle");
 }
@@ -48,7 +48,7 @@ fn settle_choosing(g: &mut Game) {
 #[test]
 fn turn_to_frog_removes_abilities_and_sets_frog_until_cleanup() {
     let mut g = with(
-        board(&[TURN_TO_FROG]),
+        mtg_witness::board_executes(&[TURN_TO_FROG]),
         &[
             ("Turn to Frog", 0, true),
             ("Vampire Nighthawk", 1, false),
@@ -56,8 +56,11 @@ fn turn_to_frog_removes_abilities_and_sets_frog_until_cleanup() {
             ("Island", 0, false),
         ],
     );
-    let hawk = object(&g, 1);
-    cast_on(&mut g, 0, &[target(hawk)], &[2, 3]);
+    let hawk = g.obj(1);
+    g.play_spell(0)
+        .target_obj(hawk)
+        .pay(&[2, 3])
+        .resolve_checked();
     let frog = g.characteristics(hawk).unwrap();
     assert_eq!(frog.colors, [Color::U]);
     assert_eq!(frog.subtypes, ["Frog"]);
@@ -73,14 +76,14 @@ fn turn_to_frog_removes_abilities_and_sets_frog_until_cleanup() {
     };
     *except_own_grants = true;
     assert!(forged.validate_state().is_err());
-    next_turn(&mut g);
+    g.next_turn();
     let hawk_again = g.characteristics(hawk).unwrap();
     assert_eq!(hawk_again.colors, [Color::B]);
     assert!(hawk_again.has_subtype("Vampire") && !hawk_again.has_subtype("Frog"));
     assert_eq!(stats(&g, hawk), pt(2, 3));
     assert!(keywords(&g, hawk).contains(&KeywordAbility::Flying));
     assert!(g.state.rules.effects.is_empty());
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 113.10, 603.3d: "It" is the tapped target; it loses all abilities until
@@ -90,7 +93,7 @@ fn turn_to_frog_removes_abilities_and_sets_frog_until_cleanup() {
 #[test]
 fn sarumans_trickery_makes_an_existing_army_an_orc_beyond_cleanup() {
     let mut g = with(
-        board(&[SARUMANS_TRICKERY, LAZOTEP_REAVER]),
+        mtg_witness::board_executes(&[SARUMANS_TRICKERY, LAZOTEP_REAVER]),
         &[
             ("Lazotep Reaver", 0, true),
             ("Saruman's Trickery", 0, true),
@@ -119,22 +122,22 @@ fn sarumans_trickery_makes_an_existing_army_an_orc_beyond_cleanup() {
     assert!(zombie.has_subtype("Army") && !zombie.has_subtype("Orc"));
     Driver::cast(&mut g, CardId(2));
     Driver::pay(&mut g, &[5, 6]);
-    assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
+    assert_eq!(g.req().reason, Reason::Priority);
     let bears = g.state.rules.stack.first().unwrap().id;
     Driver::cast(&mut g, CardId(1));
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     let answer = r.pick_one(&Candidate::Stack { stack: bears }).unwrap();
-    g.respond(r.player, r.id, answer).unwrap();
+    g.reply(&r, answer);
     Driver::pay(&mut g, &[7, 8, 9]);
     settle_choosing(&mut g);
     let orc = g.characteristics(army).unwrap();
     assert!(orc.has_subtype("Zombie") && orc.has_subtype("Orc"));
     assert_eq!(orc.power, Some(2.into()));
-    next_turn(&mut g);
+    g.next_turn();
     let orc = g.characteristics(army).unwrap();
     assert!(orc.has_subtype("Zombie") && orc.has_subtype("Army") && orc.has_subtype("Orc"));
     assert_eq!(g.state.rules.effects.len(), 1);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 302.6, 613.1b/f: Hijack's haste applies to a stolen noncreature
@@ -143,13 +146,12 @@ fn sarumans_trickery_makes_an_existing_army_an_orc_beyond_cleanup() {
 #[test]
 fn singing_tree_sets_only_the_attackers_base_power() {
     let mut g = with(
-        board(&[SINGING_TREE]),
+        mtg_witness::board_executes(&[SINGING_TREE]),
         &[("Singing Tree", 0, false), ("Grizzly Bears", 0, false)],
     );
-    let [tree, bears] = [0, 1].map(|card| object(&g, card));
+    let [tree, bears] = [0, 1].map(|card| g.obj(card));
     let r = attackers(&mut g);
-    g.respond(r.player, r.id, r.attack(vec![(bears, PlayerId(1))]))
-        .unwrap();
+    g.reply(&r, r.attack(vec![(bears, PlayerId(1))]));
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -157,21 +159,20 @@ fn singing_tree_sets_only_the_attackers_base_power() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.entity_targets(vec![target(bears)]))
-        .unwrap();
+    let r = g.req();
+    g.reply(&r, r.entity_targets(vec![target(bears)]));
     settle(&mut g, &[]);
     assert_eq!(stats(&g, bears), pt(0, 2));
-    let mut r = Driver::request(&mut g, u64::MAX);
+    let mut r = g.req();
     while r.reason == Reason::Priority {
-        g.respond(r.player, r.id, default_answer(&r)).unwrap();
-        r = Driver::request(&mut g, u64::MAX);
+        g.reply(&r, default_answer(&r));
+        r = g.req();
     }
     assert_eq!(r.reason, Reason::Blockers);
-    g.respond(r.player, r.id, r.block(vec![])).unwrap();
-    next_turn(&mut g);
+    g.reply(&r, r.block(vec![]));
+    g.next_turn();
     assert_eq!(stats(&g, bears), pt(2, 2));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 613.4b-c, 613.7: Chariot's base toughness 1 applies in 7b, then a later
@@ -189,7 +190,7 @@ fn singing_tree_sets_only_the_attackers_base_power() {
 #[test]
 fn vedalken_humiliator_locks_its_set_at_resolution() {
     let mut g = with(
-        board(&[VEDALKEN_HUMILIATOR, AMBUSH_VIPER]),
+        mtg_witness::board_executes(&[VEDALKEN_HUMILIATOR, AMBUSH_VIPER]),
         &[
             ("Vedalken Humiliator", 0, false),
             ("Sol Ring", 0, false),
@@ -201,17 +202,16 @@ fn vedalken_humiliator_locks_its_set_at_resolution() {
             ("Forest", 1, false),
         ],
     );
-    let [humiliator, hawk] = [0, 4].map(|card| object(&g, card));
+    let [humiliator, hawk] = [0, 4].map(|card| g.obj(card));
     let r = attackers(&mut g);
-    g.respond(r.player, r.id, r.attack(vec![(humiliator, PlayerId(1))]))
-        .unwrap();
+    g.reply(&r, r.attack(vec![(humiliator, PlayerId(1))]));
     for _ in 0..20 {
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         assert_eq!(r.reason, Reason::Priority);
         if g.state.rules.stack.is_empty() && r.player == PlayerId(1) {
             break;
         }
-        g.respond(r.player, r.id, default_answer(&r)).unwrap();
+        g.reply(&r, default_answer(&r));
     }
     assert_eq!(stats(&g, hawk), pt(1, 1));
     assert!(keywords(&g, hawk).is_empty());
@@ -223,7 +223,7 @@ fn vedalken_humiliator_locks_its_set_at_resolution() {
     assert_eq!(stats(&g, viper), pt(2, 1));
     assert!(keywords(&g, viper).contains(&KeywordAbility::Deathtouch));
     assert_eq!(stats(&g, hawk), pt(1, 1));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 205.1a, 613.1d-e, 613.4b-c, 613.7: "becomes a blue Serpent with base

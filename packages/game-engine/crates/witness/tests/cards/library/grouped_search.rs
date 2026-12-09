@@ -9,7 +9,7 @@ const KROSAN_VERGE: &str = records!("d9a10971-f32b-4978-952d-fed0a5bc9e36");
 const LOTUSLIGHT_DANCERS: &str = records!("83c8f1ca-194e-4cb6-9d5f-029133c1edbc");
 
 fn grouped_board(raw: &str, companions: &[&str]) -> Board {
-    let mut catalog = catalog(companions);
+    let mut catalog = mtg_witness::catalog_executes(companions);
     let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("grouped search did not lower: {result:?}");
@@ -19,14 +19,12 @@ fn grouped_board(raw: &str, companions: &[&str]) -> Board {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "grouped-search")
-        .step(TurnStep::PrecombatMain)
-        .seed(SEED)
+    Board::from_catalog(catalog, "grouped-search").seed(SEED)
 }
 
 fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
     let request = loop {
-        let request = Driver::request(game, u64::MAX);
+        let request = game.req();
         if request.reason != Reason::Priority {
             break request;
         }
@@ -35,7 +33,7 @@ fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
                 action: Action::Pass,
             })
             .unwrap();
-        game.respond(request.player, request.id, pass).unwrap();
+        game.reply(&request, pass);
     };
     assert_eq!(
         (request.player, &request.reason),
@@ -68,23 +66,18 @@ fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
         .map(|id| {
             request
                 .index(&Candidate::Object {
-                    object: Driver::object(game, id),
+                    object: game.obj(id),
                 })
                 .unwrap()
         })
         .collect();
-    game.respond(
-        request.player,
-        request.id,
-        Answer::Pick { picks: vec![picks] },
-    )
-    .unwrap();
+    game.reply(&request, Answer::Pick { picks: vec![picks] });
     assert_recoverable_pending(game);
 }
 
 fn finish(game: &mut Game) {
     for _ in 0..16 {
-        let request = Driver::request(game, u64::MAX);
+        let request = game.req();
         assert_eq!(request.reason, Reason::Priority, "{request:?}");
         if game.state.rules.stack.is_empty() {
             assert_recoverable((&*game).into());
@@ -97,7 +90,7 @@ fn finish(game: &mut Game) {
                 action: Action::Pass,
             })
             .unwrap();
-        game.respond(request.player, request.id, pass).unwrap();
+        game.reply(&request, pass);
     }
     panic!("search did not finish");
 }
@@ -111,9 +104,8 @@ fn finish(game: &mut Game) {
 #[test]
 fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
     let prepared = grouped_board(KROSAN_VERGE, &[])
-        .permanent_or_hand("Krosan Verge", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .battlefield(0, "Krosan Verge")
+        .battlefield_n(0, "Forest", 2)
         .library_card("Forest", 0)
         .library_card("Forest", 0)
         .library_card("Plains", 0)
@@ -122,8 +114,8 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
         .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
-    let verge = Driver::object(&game, 0);
-    let request = Driver::request(&mut game, u64::MAX);
+    let verge = game.obj(0);
+    let request = game.req();
     let abilities: Vec<_> = request
         .candidates
         .iter()
@@ -145,16 +137,15 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
     search(&mut game, &[5], Some(5));
     finish(&mut game);
     for card in [3, 5] {
-        let land = game.current(Driver::object(&game, card)).unwrap();
+        let land = game.current(game.obj(card)).unwrap();
         assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
     }
     assert_eq!(library(&game, 0).len(), 2);
     assert!(library(&game, 0).contains(&CardId(4)));
 
-    let mut board =
-        grouped_board(LOTUSLIGHT_DANCERS, &[]).permanent_or_hand("Lotuslight Dancers", 0, 0, true);
+    let mut board = grouped_board(LOTUSLIGHT_DANCERS, &[]).hand(0, "Lotuslight Dancers");
     for land in ["Swamp", "Forest", "Island", "Forest", "Forest"] {
-        board = board.permanent_or_hand(land, 0, 0, false);
+        board = board.battlefield(0, land);
     }
     let prepared = board
         .library_card("Yargle and Multani", 0)
@@ -174,7 +165,7 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
     finish(&mut game);
     for card in [6, 7, 9] {
         assert_eq!(
-            game.zone(Driver::object(&game, card)),
+            game.card_zone(card),
             Some(Zone::Graveyard { owner: PlayerId(0) })
         );
     }
@@ -183,8 +174,7 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
     assert_eq!(rest, [CardId(8), CardId(10)]);
 }
 
-const MYRIAD_LANDSCAPE: &str =
-    include_str!("../../../../../tests/fixtures/cards/2549bc57-9ffb-4053-9f10-f2a5f792b845.json");
+const MYRIAD_LANDSCAPE: &str = mtg_witness::record!("2549bc57-9ffb-4053-9f10-f2a5f792b845");
 const R7: &str = mtg_witness::CURRENT_MANIFEST;
 
 /// Myriad Landscape: "{2}, {T}, Sacrifice this land: Search your library for
@@ -199,18 +189,16 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
         panic!("frozen Myriad Landscape witness failed: {result:?}");
     };
     assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    let mut catalog = catalog(&[]);
+    let mut catalog = mtg_witness::catalog_executes(&[]);
     catalog.definitions.push(*definition);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     for first in [3, 4] {
-        let prepared = Board::new(catalog.clone(), "grouped-search")
-            .step(TurnStep::PrecombatMain)
+        let prepared = Board::from_catalog(catalog.clone(), "grouped-search")
             .seed(SEED)
-            .permanent_or_hand("Myriad Landscape", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
+            .battlefield(0, "Myriad Landscape")
+            .battlefield_n(0, "Plains", 2)
             .library_card("Forest", 0)
             .library_card("Island", 0)
             .library_card("Forest", 0)
@@ -219,7 +207,7 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
             .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
-        let landscape = Driver::object(&game, 0);
+        let landscape = game.obj(0);
         Driver::action(
             &mut game,
             Action::ActivateAbility {
@@ -229,7 +217,7 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
         );
         Driver::pay(&mut game, &[1, 2]);
         assert_eq!(
-            game.zone(Driver::object(&game, 0)),
+            game.card_zone(0),
             Some(Zone::Graveyard { owner: PlayerId(0) })
         );
         search(&mut game, &[3, 4, 5], Some(first));
@@ -243,7 +231,7 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
         };
         finish(&mut game);
         for id in found {
-            let land = game.current(Driver::object(&game, *id)).unwrap();
+            let land = game.current(game.obj(*id)).unwrap();
             assert_eq!(
                 (land.zone, land.tapped, land.controller),
                 (Zone::Battlefield, true, PlayerId(0))

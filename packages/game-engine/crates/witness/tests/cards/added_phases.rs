@@ -25,10 +25,6 @@ fn game(cards: &[(&str, bool)]) -> Game {
     board.libraries("Island", 8).start()
 }
 
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.life(seat.0)
-}
-
 /// The kinds of this turn's phases so far, `true` for an added one.
 fn phases(g: &Game) -> Vec<(Phase, bool)> {
     let schedule = &g.state.rules.turn.schedule;
@@ -69,7 +65,7 @@ fn play(g: &mut Game, attackers: &[u32], pays: &mut Vec<bool>, stop: impl Fn(&Ga
             Reason::Attackers => d.attack(
                 attackers
                     .iter()
-                    .map(|id| Driver::object(g, *id))
+                    .map(|id| g.obj(*id))
                     .filter(|object| {
                         g.zone(*object) == Some(Zone::Battlefield)
                             && !g.state.rules.objects[&object.card].tapped
@@ -94,7 +90,7 @@ fn play(g: &mut Game, attackers: &[u32], pays: &mut Vec<bool>, stop: impl Fn(&Ga
             }
             _ => default_answer(&d),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the turn never reached the stop");
 }
@@ -124,14 +120,14 @@ fn added_phases_are_whole_phases() {
     cards.extend(mountains(10));
     cards.push(("Mountain", true));
     let mut g = game(&cards);
-    let (start, foe) = (life(&g, P0), life(&g, P1));
+    let (start, foe) = (g.life(P0.0), g.life(P1.0));
     assault(&mut g, 0);
     play(&mut g, &[1], &mut vec![], |g| {
-        at(TurnStep::PostcombatMain, 2)(g) && life(g, P0) == plus(&start, 2)
+        at(TurnStep::PostcombatMain, 2)(g) && g.life(P0.0) == plus(&start, 2)
     });
-    let land = Driver::object(&g, 12);
+    let land = g.obj(12);
     Driver::action(&mut g, Action::PlayLand { object: land });
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     assert_eq!(g.state.rules.turn.lands_played, 1);
     assault(&mut g, 0);
     play(&mut g, &[1], &mut vec![], |g| {
@@ -151,17 +147,17 @@ fn added_phases_are_whole_phases() {
             (E, false)
         ]
     );
-    assert_eq!(life(&g, P0), plus(&start, 2));
-    assert!(life(&g, P1) < foe);
+    assert_eq!(g.life(P0.0), plus(&start, 2));
+    assert!(g.life(P1.0) < foe);
 
     // Assault in the postcombat main: that main was the second; its added
     // main is the third and gains nothing.
     let mut cards = vec![("Aggravated Assault", false), ("Cautious Survivor", false)];
     cards.extend(mountains(5));
     let mut g = game(&cards);
-    let start = life(&g, P0);
+    let start = g.life(P0.0);
     play(&mut g, &[1], &mut vec![], |g| {
-        at(TurnStep::PostcombatMain, 2)(g) && life(g, P0) == plus(&start, 2)
+        at(TurnStep::PostcombatMain, 2)(g) && g.life(P0.0) == plus(&start, 2)
     });
     assault(&mut g, 0);
     play(&mut g, &[1], &mut vec![], |g| {
@@ -179,7 +175,7 @@ fn added_phases_are_whole_phases() {
             (E, false)
         ]
     );
-    assert_eq!(life(&g, P0), plus(&start, 2));
+    assert_eq!(g.life(P0.0), plus(&start, 2));
 
     // Hellkite Charger: paid, it untaps and attacks again in an added
     // combat; unpaid, the turn has one combat. Crumbling Colossus's delayed
@@ -190,7 +186,7 @@ fn added_phases_are_whole_phases() {
         let mut cards = vec![("Hellkite Charger", false), ("Crumbling Colossus", false)];
         cards.extend(mountains(7));
         let mut g = game(&cards);
-        let foe = life(&g, P1);
+        let foe = g.life(P1.0);
         play(&mut g, &[0, 1], &mut vec![paid], |g| {
             g.state.rules.turn.step == TurnStep::End
         });
@@ -204,7 +200,7 @@ fn added_phases_are_whole_phases() {
         expected.extend([(M, false), (E, false)]);
         assert_eq!(phases(&g), expected, "paid {paid}");
         assert_eq!(
-            life(&g, P1),
+            g.life(P1.0),
             plus(&foe, if paid { -17 } else { -12 }),
             "paid {paid}"
         );

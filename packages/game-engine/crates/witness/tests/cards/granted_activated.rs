@@ -15,118 +15,79 @@ use mtg_core::{ActivatedAbilityIdentity, GrantedAbilityId};
 /// "Enchanted creature can't attack or block and has \"{7}: Hold for
 /// Ransom's controller sacrifices it and draws a card. Activate only as a
 /// sorcery.\""
-const HOLD_FOR_RANSOM: &str =
-    include_str!("../../../../tests/fixtures/cards/0c9336c0-c0ec-4fb4-af7c-a7766265e927.json");
+const HOLD_FOR_RANSOM: &str = mtg_witness::record!("0c9336c0-c0ec-4fb4-af7c-a7766265e927");
 /// "Enchanted land has \"{T}: Create a 5/5 green Beast creature token with
 /// trample.\""
-const SPAWNING_GROUNDS: &str =
-    include_str!("../../../../tests/fixtures/cards/1961dd92-db0b-4f02-b9c8-08f760f4051b.json");
+const SPAWNING_GROUNDS: &str = mtg_witness::record!("1961dd92-db0b-4f02-b9c8-08f760f4051b");
 /// "Enchanted creature has \"{T}: This creature deals 1 damage to any
 /// target.\""
-const HERMETIC_STUDY: &str =
-    include_str!("../../../../tests/fixtures/cards/792d7818-ee5c-4254-b969-7b50f475c629.json");
+const HERMETIC_STUDY: &str = mtg_witness::record!("792d7818-ee5c-4254-b969-7b50f475c629");
 /// "Enchanted creature can't attack or block. Enchanted creature has \"{2},
 /// Sacrifice this creature: You gain 2 life.\""
-const COMPULSORY_REST: &str =
-    include_str!("../../../../tests/fixtures/cards/020225db-5623-49c2-8cdf-1ec2a05b8b0a.json");
+const COMPULSORY_REST: &str = mtg_witness::record!("020225db-5623-49c2-8cdf-1ec2a05b8b0a");
 /// "Enchanted creature has \"{T}: This creature deals X damage to target
 /// attacking or blocking creature, where X is the number of arrow counters on
 /// Archery Training.\""
-const ARCHERY_TRAINING: &str =
-    include_str!("../../../../tests/fixtures/cards/acab4fa9-d9ab-4a89-a50f-0cee9d7ca0c3.json");
+const ARCHERY_TRAINING: &str = mtg_witness::record!("acab4fa9-d9ab-4a89-a50f-0cee9d7ca0c3");
 /// "All Forests are 1/1 creatures that are still lands."
-const LIVING_LANDS: &str =
-    include_str!("../../../../tests/fixtures/cards/8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d.json");
+const LIVING_LANDS: &str = mtg_witness::record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 /// "Whenever an Equipment you control enters, you may draw a card. /
 /// Metalcraft — Equipment you control have equip {0} as long as you
 /// control three or more artifacts."
-const PURESTEEL_PALADIN: &str =
-    include_str!("../../../../tests/fixtures/cards/74a62c7b-4753-4af2-b7a1-9a4ae8988801.json");
+const PURESTEEL_PALADIN: &str = mtg_witness::record!("74a62c7b-4753-4af2-b7a1-9a4ae8988801");
 /// "Vehicles you control have crew 2. / At the beginning of combat on your
 /// turn, target artifact creature you control gains lifelink and vigilance
 /// until end of turn."
-const KOTORI: &str =
-    include_str!("../../../../tests/fixtures/cards/0659a5b0-9807-4e4c-8af3-b6e233051ad6.json");
+const KOTORI: &str = mtg_witness::record!("0659a5b0-9807-4e4c-8af3-b6e233051ad6");
 /// "Equipped creature has flying and ward {4}. / Equip {1}"
-const WINGED_BOOTS: &str =
-    include_str!("../../../../tests/fixtures/cards/a178a789-1f5f-46ca-a90b-574bd236a671.json");
+const WINGED_BOOTS: &str = mtg_witness::record!("a178a789-1f5f-46ca-a90b-574bd236a671");
 /// "Flying"
-const ORNITHOPTER: &str =
-    include_str!("../../../../tests/fixtures/cards/a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba.json");
+const ORNITHOPTER: &str = mtg_witness::record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 /// "Crew 2" Vehicle.
-const SKYBOX_FERRY: &str =
-    include_str!("../../../../tests/fixtures/cards/09726c3d-f700-4bf4-a9e7-326fe41b0a4a.json");
+const SKYBOX_FERRY: &str = mtg_witness::record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a");
 /// "Destroy target artifact or enchantment."
-const DISENCHANT: &str =
-    include_str!("../../../../tests/fixtures/cards/a7e97fa9-4b72-4548-b854-5be5f18a6f1a.json");
+const DISENCHANT: &str = mtg_witness::record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 /// "{T}: Add one mana of any color. Spend this mana only to cast a creature
 /// spell. / {T}: Until end of turn, target creature you control with power
 /// 4 or greater gains trample and \"Whenever this creature deals combat
 /// damage to a player, draw a card.\""
-const HERD_HEIRLOOM: &str =
-    include_str!("../../../../tests/fixtures/cards/78b6dd40-c182-4037-a4d3-9fd012b2c584.json");
+const HERD_HEIRLOOM: &str = mtg_witness::record!("78b6dd40-c182-4037-a4d3-9fd012b2c584");
 /// "Until end of turn, creatures you control gain \"{T}: This creature
 /// deals 1 damage to any target.\""
-const LIGHTNING_VOLLEY: &str =
-    include_str!("../../../../tests/fixtures/cards/93b6083b-f49a-4641-b76f-8ccbec22f91d.json");
+const LIGHTNING_VOLLEY: &str = mtg_witness::record!("93b6083b-f49a-4641-b76f-8ccbec22f91d");
 /// "Until end of turn, target creature loses all abilities and becomes a
 /// blue Frog with base power and toughness 1/1."
-const TURN_TO_FROG: &str =
-    include_str!("../../../../tests/fixtures/cards/74c4c1e2-c50d-4c8f-889a-0d5674dc6d67.json");
-
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen granted-activation witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
+const TURN_TO_FROG: &str = mtg_witness::record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(
-        [
-            HOLD_FOR_RANSOM,
-            SPAWNING_GROUNDS,
-            HERMETIC_STUDY,
-            COMPULSORY_REST,
-            ARCHERY_TRAINING,
-            LIVING_LANDS,
-            DISENCHANT,
-            PURESTEEL_PALADIN,
-            KOTORI,
-            WINGED_BOOTS,
-            ORNITHOPTER,
-            SKYBOX_FERRY,
-            HERD_HEIRLOOM,
-            LIGHTNING_VOLLEY,
-            TURN_TO_FROG,
-        ]
-        .map(lowered),
-    );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    catalog
+    mtg_witness::catalog(&[
+        HOLD_FOR_RANSOM,
+        SPAWNING_GROUNDS,
+        HERMETIC_STUDY,
+        COMPULSORY_REST,
+        ARCHERY_TRAINING,
+        LIVING_LANDS,
+        DISENCHANT,
+        PURESTEEL_PALADIN,
+        KOTORI,
+        WINGED_BOOTS,
+        ORNITHOPTER,
+        SKYBOX_FERRY,
+        HERD_HEIRLOOM,
+        LIGHTNING_VOLLEY,
+        TURN_TO_FROG,
+    ])
 }
 
 /// Cards are numbered in order: `(name, controller, in hand)`.
 fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut board =
-        Board::new(catalog(), "granted-activated-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "granted-activated-witness");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
-    let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
+    let mut g = board.libraries("Forest", 6).game(TraceMode::Detailed);
+    g.req();
     g
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
 }
 
 /// The grant of card `grantor`'s quoted ability (CR 113.10a, 613.1f).
@@ -145,7 +106,7 @@ fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::Effe
         })
         .expect("a quoted grant");
     GrantedAbilityId::Static {
-        grantor: Driver::object(g, grantor),
+        grantor: g.obj(grantor),
         static_ability,
         change,
     }
@@ -163,7 +124,7 @@ fn activate(
 
 /// The granted activations offered to the player with priority now.
 fn offered(g: &mut Game) -> Vec<Action<Rules>> {
-    let r = Driver::request(g, u64::MAX);
+    let r = g.req();
     assert_eq!(r.reason, Reason::Priority);
     r.candidates
         .into_iter()
@@ -186,7 +147,7 @@ fn offered(g: &mut Game) -> Vec<Action<Rules>> {
 /// Answer targets with `target`, pass priority and stop on an empty stack.
 fn settle_on(g: &mut Game, target: Option<TargetEntity>) {
     for _ in 0..40 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         let answer = match &r.reason {
             Reason::Targets { .. } => r.entity_targets(vec![target.expect("a target")]),
             Reason::Priority
@@ -197,7 +158,7 @@ fn settle_on(g: &mut Game, target: Option<TargetEntity>) {
             Reason::Priority => default_answer(&r),
             x => panic!("settle {x:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("stack did not settle");
 }
@@ -205,7 +166,7 @@ fn settle_on(g: &mut Game, target: Option<TargetEntity>) {
 /// Pass until `seat` holds priority in its precombat main phase.
 fn main_phase_of(g: &mut Game, seat: PlayerId) {
     for _ in 0..200 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         if r.player == seat
             && g.state.rules.active == Some(seat)
             && g.state.rules.turn.step == TurnStep::PrecombatMain
@@ -219,23 +180,9 @@ fn main_phase_of(g: &mut Game, seat: PlayerId) {
             Reason::OptionalEffect => r.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("no main phase for {seat:?}");
-}
-
-fn hand(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == Zone::Hand {
-                    owner: PlayerId(seat),
-                }
-        })
-        .count()
 }
 
 /// Seat 0 enchants seat 1's Grizzly Bears with Hold for Ransom; seat 1
@@ -250,14 +197,14 @@ fn ransomed(extra: &[(&str, u8, bool)]) -> (Game, ObjectId) {
     cards.extend(std::iter::repeat_n(("Forest", 1, false), 7));
     cards.extend_from_slice(extra);
     let mut g = game(&cards);
-    let bears = Driver::object(&g, 3);
+    let bears = g.obj(3);
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![bears]));
     Driver::pay(&mut g, &[1, 2]);
     settle_on(&mut g, None);
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().attached_to,
+        g.current(g.obj(0)).unwrap().attached_to,
         Some(AttachmentHost::Object(bears))
     );
     // CR 602.1a: the Aura's controller does not control the recipient.
@@ -274,22 +221,25 @@ fn hold_for_ransom_controller_sacrifices_the_aura_and_draws() {
     let aura = *grant.grantor().unwrap();
     main_phase_of(&mut g, PlayerId(1));
     assert_eq!(offered(&mut g), vec![activate(bears, grant)]);
-    let (zero, one) = (hand(&g, 0), hand(&g, 1));
+    let (zero, one) = (g.hand_cards(0).len(), g.hand_cards(1).len());
     Driver::action(&mut g, activate(bears, grant));
     Driver::pay(&mut g, &[4, 5, 6, 7, 8, 9, 10]);
     let entry = g.state.rules.stack.last().unwrap();
     assert_eq!(entry.controller, PlayerId(1));
-    checked(&g);
+    g.checked_recoverable();
     settle_on(&mut g, None);
     assert_eq!(g.current(bears).unwrap().zone, Zone::Battlefield);
     assert!(g.current(aura).is_err());
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().zone,
+        g.current(g.obj(0)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
-    assert_eq!((hand(&g, 0), hand(&g, 1)), (zero + 1, one));
+    assert_eq!(
+        (g.hand_cards(0).len(), g.hand_cards(1).len()),
+        (zero + 1, one)
+    );
     assert!(offered(&mut g).is_empty());
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// CR 113.10a, 613.1f: the ability exists only while Hermetic Study grants
@@ -297,35 +247,32 @@ fn hold_for_ransom_controller_sacrifices_the_aura_and_draws() {
 /// saved stack entry must keep its grantor record.
 #[test]
 fn hermetic_study_grant_ends_with_the_aura_and_restores_exactly() {
-    let mut g = game(&[
-        ("Hermetic Study", 0, true),
-        ("Grizzly Bears", 0, false),
-        ("Island", 0, false),
-        ("Island", 0, false),
-        ("Grizzly Bears", 1, false),
-        ("Disenchant", 0, true),
-        ("Plains", 0, false),
-        ("Plains", 0, false),
-    ]);
-    let bears = Driver::object(&g, 1);
-    let theirs = Driver::object(&g, 4);
+    let mut g = Board::from_catalog(catalog(), "granted-activated-witness")
+        .hand(0, "Hermetic Study")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield_n(0, "Island", 2)
+        .battlefield(1, "Grizzly Bears")
+        .hand(0, "Disenchant")
+        .battlefield_n(0, "Plains", 2)
+        .libraries("Forest", 6)
+        .start();
+    let bears = g.obj(1);
+    let theirs = g.obj(4);
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![bears]));
     Driver::pay(&mut g, &[2, 3]);
     settle_on(&mut g, None);
     let grant = grant_of(&g, 0);
     assert_eq!(offered(&mut g), vec![activate(bears, grant)]);
     Driver::action(&mut g, activate(bears, grant));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(
-        r.player,
-        r.id,
+    let r = g.req();
+    g.reply(
+        &r,
         r.entity_targets(vec![TargetEntity::Object { object: theirs }]),
-    )
-    .unwrap();
-    Driver::request(&mut g, u64::MAX);
-    checked(&g);
+    );
+    g.req();
+    g.checked_recoverable();
     let forge = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
         edit(&mut forged["state"]["stack"][0]["kind"]);
@@ -342,14 +289,13 @@ fn hermetic_study_grant_ends_with_the_aura_and_restores_exactly() {
     settle_on(&mut g, None);
     assert_eq!(g.current(theirs).unwrap().marked_damage, 1.into());
     Driver::cast(&mut g, CardId(5));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![*grant.grantor().unwrap()]))
-        .unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![*grant.grantor().unwrap()]));
     Driver::pay(&mut g, &[6, 7]);
     settle_on(&mut g, None);
     assert_eq!(g.granted_activated_abilities(bears), vec![]);
     assert!(offered(&mut g).is_empty());
-    checked(&g);
+    g.checked_recoverable();
 }
 
 fn arrows(g: &Game, object: ObjectId) -> Quantity {
@@ -369,20 +315,20 @@ fn arrows(g: &Game, object: ObjectId) -> Quantity {
 /// on the Bears; with `disenchant`, the Aura is destroyed in response and X
 /// is read from its last-known counters.
 fn archery_training_shot(disenchant: bool) {
-    let mut g = game(&[
-        ("Archery Training", 0, true),
-        ("Plains", 0, false),
-        ("Grizzly Bears", 0, false),
-        ("Colossal Dreadmaw", 1, false),
-        ("Disenchant", 0, true),
-        ("Plains", 0, false),
-        ("Plains", 0, false),
-    ]);
-    let bears = Driver::object(&g, 2);
-    let dreadmaw = Driver::object(&g, 3);
+    let mut g = Board::from_catalog(catalog(), "granted-activated-witness")
+        .hand(0, "Archery Training")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Colossal Dreadmaw")
+        .hand(0, "Disenchant")
+        .battlefield_n(0, "Plains", 2)
+        .libraries("Forest", 6)
+        .start();
+    let bears = g.obj(2);
+    let dreadmaw = g.obj(3);
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![bears]));
     Driver::pay(&mut g, &[1]);
     settle_on(&mut g, None);
     let grant = grant_of(&g, 0);
@@ -396,7 +342,7 @@ fn archery_training_shot(disenchant: bool) {
     // Seat 1 attacks; seat 0 gets priority in the declare attackers step.
     let mut attacked = false;
     loop {
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         if attacked && r.player == PlayerId(0) && r.reason == Reason::Priority {
             break;
         }
@@ -409,41 +355,39 @@ fn archery_training_shot(disenchant: bool) {
             Reason::Priority => default_answer(&r),
             ref reason => panic!("unexpected boundary {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     Driver::action(&mut g, activate(bears, grant));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(
-        r.player,
-        r.id,
+    let r = g.req();
+    g.reply(
+        &r,
         r.entity_targets(vec![TargetEntity::Object { object: dreadmaw }]),
-    )
-    .unwrap();
+    );
     if disenchant {
         Driver::cast(&mut g, CardId(4));
-        let r = Driver::request(&mut g, u64::MAX);
-        g.respond(r.player, r.id, r.targets(vec![aura])).unwrap();
+        let r = g.req();
+        g.reply(&r, r.targets(vec![aura]));
         Driver::pay(&mut g, &[5, 6]);
         for _ in 0..8 {
-            let r = Driver::request(&mut g, u64::MAX);
+            let r = g.req();
             if g.state.rules.stack.len() == 1 {
                 break;
             }
-            g.respond(r.player, r.id, default_answer(&r)).unwrap();
+            g.reply(&r, default_answer(&r));
         }
         assert!(g.current(aura).is_err());
-        checked(&g);
+        g.checked_recoverable();
     }
     for _ in 0..8 {
         if g.state.rules.stack.is_empty() {
             break;
         }
-        let r = Driver::request(&mut g, u64::MAX);
-        g.respond(r.player, r.id, default_answer(&r)).unwrap();
+        let r = g.req();
+        g.reply(&r, default_answer(&r));
     }
     assert!(g.state.rules.stack.is_empty());
     assert_eq!(g.current(dreadmaw).unwrap().marked_damage, 2.into());
-    checked(&g);
+    g.checked_recoverable();
 }
 
 #[test]
@@ -460,31 +404,27 @@ fn archery_training_counts_the_departed_auras_last_known_arrows() {
 /// the crew on the stack still animates the Ferry after Kotori dies.
 #[test]
 fn granted_equip_and_crew_resolve_once_announced() {
-    let mut g = game(&[
-        ("Puresteel Paladin", 0, false),
-        ("Winged Boots", 0, false),
-        ("Ornithopter", 0, false),
-        ("Sol Ring", 0, false),
-        ("Disenchant", 0, true),
-        ("Plains", 0, false),
-        ("Plains", 0, false),
-    ]);
-    let (boots, thopter, ring) = (
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-        Driver::object(&g, 3),
-    );
+    let mut g = Board::from_catalog(catalog(), "granted-activated-witness")
+        .battlefield(0, "Puresteel Paladin")
+        .battlefield(0, "Winged Boots")
+        .battlefield(0, "Ornithopter")
+        .battlefield(0, "Sol Ring")
+        .hand(0, "Disenchant")
+        .battlefield_n(0, "Plains", 2)
+        .libraries("Forest", 6)
+        .start();
+    let (boots, thopter, ring) = (g.obj(1), g.obj(2), g.obj(3));
     let equip = activate(boots, grant_of(&g, 0));
     assert_eq!(offered(&mut g), vec![equip.clone()]);
     Driver::action(&mut g, equip.clone());
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![thopter])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![thopter]));
     Driver::cast(&mut g, CardId(4));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![ring])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![ring]));
     Driver::pay(&mut g, &[5, 6]);
     assert_eq!(g.state.rules.stack.len(), 2);
-    checked(&g);
+    g.checked_recoverable();
     settle_on(&mut g, None);
     assert!(g.current(ring).is_err());
     assert_eq!(
@@ -493,38 +433,31 @@ fn granted_equip_and_crew_resolve_once_announced() {
     );
     assert!(offered(&mut g).is_empty());
 
-    let mut g = game(&[
-        ("Kotori, Pilot Prodigy", 0, false),
-        ("Skybox Ferry", 0, false),
-        ("Grizzly Bears", 0, false),
-        ("Murder", 0, true),
-        ("Swamp", 0, false),
-        ("Swamp", 0, false),
-        ("Swamp", 0, false),
-    ]);
-    let (kotori, ferry, bears) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
+    let mut g = Board::from_catalog(catalog(), "granted-activated-witness")
+        .battlefield(0, "Kotori, Pilot Prodigy")
+        .battlefield(0, "Skybox Ferry")
+        .battlefield(0, "Grizzly Bears")
+        .hand(0, "Murder")
+        .battlefield_n(0, "Swamp", 3)
+        .libraries("Forest", 6)
+        .start();
+    let (kotori, ferry, bears) = (g.obj(0), g.obj(1), g.obj(2));
     let crew = activate(ferry, grant_of(&g, 0));
     assert_eq!(offered(&mut g), vec![crew.clone()]);
     Driver::action(&mut g, crew);
     Driver::pick_object(&mut g, bears);
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(
-        r.player,
-        r.id,
+    let r = g.req();
+    g.reply(
+        &r,
         Answer::Pick {
             picks: vec![vec![]],
         },
-    )
-    .unwrap();
-    assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
+    );
+    assert_eq!(g.req().reason, Reason::Priority);
     assert!(g.current(bears).unwrap().tapped);
     Driver::cast(&mut g, CardId(3));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![kotori])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![kotori]));
     Driver::pay(&mut g, &[4, 5, 6]);
     settle_on(&mut g, None);
     assert!(g.current(kotori).is_err());
@@ -559,10 +492,10 @@ fn effect_triggers(g: &Game) -> usize {
 fn swing(g: &mut Game, attacker: ObjectId) -> bool {
     let (mut attacked, mut triggered) = (false, false);
     for _ in 0..80 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         if effect_triggers(g) > 0 && !triggered {
             triggered = true;
-            checked(g);
+            g.checked_recoverable();
         }
         if attacked
             && r.reason == Reason::Priority
@@ -580,7 +513,7 @@ fn swing(g: &mut Game, attacker: ObjectId) -> bool {
             Reason::Priority => default_answer(&r),
             ref reason => panic!("unexpected combat decision {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("combat did not end");
 }
@@ -588,14 +521,15 @@ fn swing(g: &mut Game, attacker: ObjectId) -> bool {
 /// Herd Heirloom's ability targets Yargle and Multani (18/6, no
 /// keywords); seat 0 also holds `spell` and the two `lands` that pay for it.
 fn heirloomed(spell: &str, lands: [&str; 2]) -> (Game, ObjectId, ObjectId) {
-    let mut g = game(&[
-        ("Herd Heirloom", 0, false),
-        ("Yargle and Multani", 0, false),
-        (spell, 0, true),
-        (lands[0], 0, false),
-        (lands[1], 0, false),
-    ]);
-    let (heirloom, yargle) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    let mut g = Board::from_catalog(catalog(), "granted-activated-witness")
+        .battlefield(0, "Herd Heirloom")
+        .battlefield(0, "Yargle and Multani")
+        .hand(0, spell)
+        .battlefield(0, lands[0])
+        .battlefield(0, lands[1])
+        .libraries("Forest", 6)
+        .start();
+    let (heirloom, yargle) = (g.obj(0), g.obj(1));
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -603,8 +537,8 @@ fn heirloomed(spell: &str, lands: [&str; 2]) -> (Game, ObjectId, ObjectId) {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![yargle])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![yargle]));
     settle_on(&mut g, None);
     assert!(
         g.current_keywords(yargle)
@@ -628,9 +562,8 @@ fn heirloomed(spell: &str, lands: [&str; 2]) -> (Game, ObjectId, ObjectId) {
 fn resolved_grants_outlive_their_source_and_end_with_their_effect() {
     let (mut g, heirloom, yargle) = heirloomed("Disenchant", ["Plains", "Plains"]);
     Driver::cast(&mut g, CardId(2));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![heirloom]))
-        .unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![heirloom]));
     Driver::pay(&mut g, &[3, 4]);
     settle_on(&mut g, None);
     assert!(g.current(heirloom).is_err());
@@ -638,49 +571,41 @@ fn resolved_grants_outlive_their_source_and_end_with_their_effect() {
         g.current_keywords(yargle)
             .contains(&KeywordAbility::Trample)
     );
-    let drawn = hand(&g, 0);
+    let drawn = g.hand_cards(0).len();
     assert!(swing(&mut g, yargle));
-    assert_eq!(hand(&g, 0), drawn + 1);
+    assert_eq!(g.hand_cards(0).len(), drawn + 1);
     main_phase_of(&mut g, PlayerId(1));
     assert!(
         !g.current_keywords(yargle)
             .contains(&KeywordAbility::Trample)
     );
     assert!(g.state.rules.effects.is_empty());
-    checked(&g);
+    g.checked_recoverable();
 
     let (mut g, _, yargle) = heirloomed("Turn to Frog", ["Island", "Island"]);
     Driver::cast(&mut g, CardId(2));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![yargle])).unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![yargle]));
     Driver::pay(&mut g, &[3, 4]);
     settle_on(&mut g, None);
     assert!(
         !g.current_keywords(yargle)
             .contains(&KeywordAbility::Trample)
     );
-    let drawn = hand(&g, 0);
+    let drawn = g.hand_cards(0).len();
     assert!(!swing(&mut g, yargle));
-    assert_eq!(hand(&g, 0), drawn);
+    assert_eq!(g.hand_cards(0).len(), drawn);
 
-    let mut g = game(&[
-        ("Lightning Volley", 0, true),
-        ("Mountain", 0, false),
-        ("Mountain", 0, false),
-        ("Mountain", 0, false),
-        ("Mountain", 0, false),
-        ("Llanowar Elves", 0, false),
-        ("Llanowar Elves", 0, false),
-        ("Llanowar Elves", 0, true),
-        ("Forest", 0, false),
-        ("Grizzly Bears", 1, false),
-    ]);
-    let (first, second, later, bears) = (
-        Driver::object(&g, 5),
-        Driver::object(&g, 6),
-        Driver::object(&g, 7),
-        Driver::object(&g, 9),
-    );
+    let mut g = Board::from_catalog(catalog(), "granted-activated-witness")
+        .hand(0, "Lightning Volley")
+        .battlefield_n(0, "Mountain", 4)
+        .battlefield_n(0, "Llanowar Elves", 2)
+        .hand(0, "Llanowar Elves")
+        .battlefield(0, "Forest")
+        .battlefield(1, "Grizzly Bears")
+        .libraries("Forest", 6)
+        .start();
+    let (first, second, later, bears) = (g.obj(5), g.obj(6), g.obj(7), g.obj(9));
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
     settle_on(&mut g, None);
@@ -696,23 +621,21 @@ fn resolved_grants_outlive_their_source_and_end_with_their_effect() {
     assert_eq!(g.granted_activated_abilities(later), vec![]);
     assert_eq!(g.granted_activated_abilities(bears), vec![]);
     Driver::action(&mut g, shot);
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     let seat = TargetEntity::Player {
         player: PlayerId(1),
     };
-    g.respond(r.player, r.id, r.entity_targets(vec![seat]))
-        .unwrap();
+    g.reply(&r, r.entity_targets(vec![seat]));
     Driver::action(&mut g, ping);
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     let elf = TargetEntity::Object { object: first };
-    g.respond(r.player, r.id, r.entity_targets(vec![elf]))
-        .unwrap();
-    Driver::request(&mut g, u64::MAX);
-    checked(&g);
+    g.reply(&r, r.entity_targets(vec![elf]));
+    g.req();
+    g.checked_recoverable();
     settle_on(&mut g, None);
     assert!(g.current(first).is_err());
     assert_eq!(g.state.rules.players[1].life, Quantity::from(39));
     main_phase_of(&mut g, PlayerId(1));
     assert_eq!(g.granted_activated_abilities(second), vec![]);
-    checked(&g);
+    g.checked_recoverable();
 }

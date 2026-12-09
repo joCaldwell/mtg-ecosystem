@@ -46,7 +46,8 @@ fn revealed_count(raw: &str) -> u32 {
 /// CR 701.20a-b: the revealed library cards `seat` knows, top first, with
 /// their positions.
 fn known_prefix(g: &Game, seat: u8) -> Vec<(u32, String)> {
-    let mut known: Vec<_> = observation(g, seat)
+    let mut known: Vec<_> = g
+        .observe_seat(seat)
         .view
         .known_library_positions
         .into_iter()
@@ -69,12 +70,12 @@ fn public_choice(g: &mut Game, revealed: &[&str], take: Option<usize>) -> usize 
         .collect();
     let mut offers = 0;
     loop {
-        let d = next_choice(g);
+        let d = g.next_choice();
         if d.reason != Reason::OptionalEffect {
             panic!("{d:?}");
         }
         assert_eq!(d.player, PlayerId(0));
-        checked(g);
+        assert_restorable(g);
         assert_recoverable((&*g).into());
         for seat in 0..2 {
             assert_eq!(
@@ -82,18 +83,13 @@ fn public_choice(g: &mut Game, revealed: &[&str], take: Option<usize>) -> usize 
                 prefix,
                 "seat {seat} sees exactly the revealed cards"
             );
-            assert_eq!(observation(g, seat).decision.is_some(), seat == 0);
+            assert_eq!(g.observe_seat(seat).decision.is_some(), seat == 0);
         }
         let accept = take == Some(offers);
         offers += 1;
         let flag = if accept { Flag::Accept } else { Flag::Decline };
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Flag { flag }).unwrap(),
-        )
-        .unwrap();
-        if accept || Driver::request(g, u64::MAX).reason == Reason::Priority {
+        g.reply(&d, d.pick_one(&Candidate::Flag { flag }).unwrap());
+        if accept || g.req().reason == Reason::Priority {
             return offers;
         }
     }
@@ -114,9 +110,9 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
         ("Lightning Bolt", false),
     ] {
         let prepared = board(&[GRISLY_SALVAGE])
-            .permanent_or_hand("Grisly Salvage", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .hand(0, "Grisly Salvage")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Forest")
             .library_card("Grizzly Bears", 0)
             .library_card("Island", 0)
             .library_card("Lightning Bolt", 0)
@@ -141,12 +137,12 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
         ];
         let offers = public_choice(&mut g, &revealed, take.then_some(0));
         assert_eq!(offers, if take { 1 } else { 3 });
-        waits.push((observation(&g, 0), observation(&g, 1)));
-        settle(&mut g);
+        waits.push((g.observe_seat(0), g.observe_seat(1)));
+        g.settle_and_recover();
         let in_zone = |zone: Zone| {
             original[..5]
                 .iter()
-                .filter(|c| g.zone(Driver::object(&g, c.0)) == Some(zone))
+                .filter(|c| g.card_zone(c.0) == Some(zone))
                 .count()
         };
         assert_eq!(
@@ -159,7 +155,7 @@ fn grisly_salvage_reveals_publicly_and_mills_the_rest() {
         );
         if take {
             assert_eq!(
-                g.zone(Driver::object(&g, original[0].0)),
+                g.zone(g.obj(original[0].0)),
                 Some(Zone::Hand { owner: PlayerId(0) })
             );
         }
@@ -180,7 +176,7 @@ const NEUROK_FAMILIAR: &str = include_str!(concat!(
 /// Coiling Oracle and Neurok Familiar in hand, a Forest and an Island to
 /// cast either, and `top` alone in P0's library (nothing when `None`).
 fn otherwise_game(creature: &str, top: Option<&str>) -> Game {
-    let mut catalog = catalog(&[COILING_ORACLE]);
+    let mut catalog = mtg_witness::catalog_executes(&[COILING_ORACLE]);
     let result = mtg_witness::compile_pinned(NEUROK_FAMILIAR);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("Neurok Familiar failed to lower: {result:?}");
@@ -190,19 +186,18 @@ fn otherwise_game(creature: &str, top: Option<&str>) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "top-card-otherwise")
-        .step(TurnStep::PrecombatMain)
+    let mut board = Board::from_catalog(catalog, "top-card-otherwise")
         .seed(SEED)
-        .permanent_or_hand(creature, 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false);
+        .hand(0, creature)
+        .battlefield(0, "Forest")
+        .battlefield(0, "Island");
     if let Some(top) = top {
         board = board.library_card(top, 0);
     }
-    let mut g = Game::with_trace(
-        board.library_card("Forest", 1).empty_libraries().prepare(),
-        TraceMode::Detailed,
-    );
+    let mut g = board
+        .library_card("Forest", 1)
+        .empty_libraries()
+        .game(TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
     g
@@ -214,9 +209,9 @@ fn revealed_goes_to(creature: &str, top: &str) -> Option<Zone> {
     let [revealed] = library(&g, 0)[..] else {
         panic!("one library card");
     };
-    settle(&mut g);
+    g.settle_and_recover();
     assert!(library(&g, 0).is_empty());
-    g.zone(Driver::object(&g, revealed.0))
+    g.card_zone(revealed.0)
 }
 
 /// CR 608.2c, 701.20a: Coiling Oracle puts a revealed land onto the
@@ -241,11 +236,11 @@ fn coiling_oracle_puts_a_revealed_land_and_otherwise_hands_the_card() {
 #[test]
 fn an_empty_library_reveals_nothing_and_moves_nothing() {
     let mut g = otherwise_game("Coiling Oracle", None);
-    settle(&mut g);
+    g.settle_and_recover();
     // The creature and both lands stay on the battlefield, and P1's only
     // card stays in P1's library.
     for card in 0..3 {
-        assert_eq!(g.zone(Driver::object(&g, card)), Some(Zone::Battlefield));
+        assert_eq!(g.card_zone(card), Some(Zone::Battlefield));
     }
     assert!(library(&g, 0).is_empty());
     assert_eq!(library(&g, 1).len(), 1);

@@ -14,11 +14,6 @@ const CARDS: [&str; 5] = [
     record!("9d8fe3f8-5027-4f9e-999e-e277caa96478"), // Disperse
 ];
 
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable_pending(g);
-}
-
 /// Seat 0 casts board id `spell`; its target decision offers board id
 /// `land`, and the spell resolves at board id `target`.
 fn cast_offering(g: &mut Game, spell: u32, land: u32, target: u32) {
@@ -70,7 +65,8 @@ fn an_artifact_land_is_played_and_meets_artifact_and_land_filters() {
         g.req();
         assert_eq!(g.state.rules.turn.lands_played, 1, "{name}");
         assert_eq!(g.card_zone(0), Some(Zone::Battlefield), "{name}");
-        checked(&g);
+        assert_restorable(&g);
+        assert_recoverable_pending(&g);
 
         // CR 205.2b: "nonland permanent" matches nothing here, so Disperse
         // has no target and is not offered.
@@ -90,6 +86,7 @@ fn an_artifact_land_is_played_and_meets_artifact_and_land_filters() {
             Zone::Graveyard { owner: PlayerId(0) }
         };
         assert_eq!(g.card_zone(0), Some(zone), "{name}");
-        checked(&g);
+        assert_restorable(&g);
+        assert_recoverable_pending(&g);
     }
 }

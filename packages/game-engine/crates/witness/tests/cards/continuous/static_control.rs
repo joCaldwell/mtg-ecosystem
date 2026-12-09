@@ -31,7 +31,7 @@ fn unstarted(cards: &[(&str, u8, u8, bool)], attached: &[(u32, u32)]) -> Game {
         DISENCHANT,
         KEIGA,
     ] {
-        let d = lowered(raw);
+        let d = mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
         if !catalog
             .definitions
             .iter()
@@ -44,13 +44,13 @@ fn unstarted(cards: &[(&str, u8, u8, bool)], attached: &[(u32, u32)]) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "r4-continuous-effects").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "r4-continuous-effects");
     for &(name, owner, controller, hand) in cards {
         board = board.permanent_or_hand(name, owner, controller, hand);
     }
-    let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
+    let mut g = board.libraries("Forest", 6).game(TraceMode::Detailed);
     for &(aura, host) in attached {
-        let host = object(&g, host);
+        let host = g.obj(host);
         let o = g.state.rules.objects.get_mut(&CardId(aura)).unwrap();
         o.attached_to = Some(AttachmentHost::Object(host));
         o.attachment_timestamp = Some(1);
@@ -61,7 +61,7 @@ fn unstarted(cards: &[(&str, u8, u8, bool)], attached: &[(u32, u32)]) -> Game {
 fn game(cards: &[(&str, u8, u8, bool)], attached: &[(u32, u32)]) -> Game {
     let mut g = unstarted(cards, attached);
     g.reconcile_controllers().unwrap();
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     valid(&g);
     g
 }
@@ -73,11 +73,11 @@ fn valid(g: &Game) {
 }
 
 fn controller(g: &Game, id: u32) -> PlayerId {
-    g.current(object(g, id)).unwrap().controller
+    g.current(g.obj(id)).unwrap().controller
 }
 
 fn on_battlefield(g: &Game, id: u32) -> bool {
-    g.current(object(g, id))
+    g.current(g.obj(id))
         .is_ok_and(|o| o.present_on_battlefield())
 }
 
@@ -100,14 +100,20 @@ fn mind_control_takes_its_host_until_it_leaves() {
         ],
         &[],
     );
-    let t = target(object(&g, 1));
-    cast_on(&mut g, 0, &[t], &[2, 3, 4, 5, 6]);
+    let t = target(g.obj(1));
+    g.play_spell(0)
+        .targets([t].to_vec())
+        .pay(&[2, 3, 4, 5, 6])
+        .resolve_checked();
     assert_eq!(controller(&g, 1), PlayerId(0));
-    let t = target(object(&g, 0));
-    cast_on(&mut g, 7, &[t], &[8, 9]);
+    let t = target(g.obj(0));
+    g.play_spell(7)
+        .targets([t].to_vec())
+        .pay(&[8, 9])
+        .resolve_checked();
     assert!(!on_battlefield(&g, 0));
     assert_eq!(controller(&g, 1), PlayerId(1));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// CR 613.7a, 613.7b, 514.2: a later resolved grant beats Control Magic
@@ -129,19 +135,25 @@ fn a_later_resolved_grant_overrides_control_magic_until_cleanup() {
         ],
         &[],
     );
-    let t = target(object(&g, 1));
-    cast_on(&mut g, 0, &[t], &[6, 7, 8, 9]);
+    let t = target(g.obj(1));
+    g.play_spell(0)
+        .targets([t].to_vec())
+        .pay(&[6, 7, 8, 9])
+        .resolve_checked();
     assert_eq!(controller(&g, 1), PlayerId(0));
-    next_turn(&mut g);
+    g.next_turn();
     while g.state.rules.turn.step != TurnStep::PrecombatMain {
         Driver::pass(&mut g);
-        Driver::request(&mut g, u64::MAX);
+        g.req();
     }
-    cast_on(&mut g, 2, &[t], &[3, 4, 5]);
+    g.play_spell(2)
+        .targets([t].to_vec())
+        .pay(&[3, 4, 5])
+        .resolve_checked();
     assert_eq!(controller(&g, 1), PlayerId(1));
-    next_turn(&mut g);
+    g.next_turn();
     assert_eq!(controller(&g, 1), PlayerId(0));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// CR 613.8a: Confiscate on Mind Control changes who Mind Control gives its
@@ -191,13 +203,19 @@ fn imprisoned_in_the_moon_ends_mind_control() {
     ];
     cards.extend([("Island", 0, 0, false); 8]);
     let mut g = game(&cards, &[]);
-    let t = target(object(&g, 1));
-    cast_on(&mut g, 0, &[t], &[3, 4, 5, 6, 7]);
+    let t = target(g.obj(1));
+    g.play_spell(0)
+        .targets([t].to_vec())
+        .pay(&[3, 4, 5, 6, 7])
+        .resolve_checked();
     assert_eq!(controller(&g, 1), PlayerId(0));
-    cast_on(&mut g, 2, &[t], &[8, 9, 10]);
+    g.play_spell(2)
+        .targets([t].to_vec())
+        .pay(&[8, 9, 10])
+        .resolve_checked();
     assert!(!on_battlefield(&g, 0));
     assert_eq!(controller(&g, 1), PlayerId(1));
-    let bears = object(&g, 1);
+    let bears = g.obj(1);
     assert!(g.characteristics(bears).unwrap().has_type(CardKind::Land));
-    checked(&g);
+    g.checked_recoverable();
 }

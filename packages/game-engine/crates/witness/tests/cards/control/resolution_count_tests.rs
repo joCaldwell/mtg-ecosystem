@@ -15,16 +15,6 @@ const CHAIN_REACTION: &str = record!("086b2564-9114-4ba2-94fd-b490f98f38a7");
 const OVERWHELMING_STAMPEDE: &str = record!("e1e96802-fd0c-41f1-aa21-3287d75a0e88");
 const SANGUIMANCY: &str = record!("f0a85525-b174-41d9-8871-870af29d3480");
 
-const P0: PlayerId = PlayerId(0);
-
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen resolution-count witness failed: {result:?}");
-    };
-    *definition
-}
-
 /// Seat 0 holds `card` (card 0) and then `hand`; it controls `lands` basic
 /// lands of `land` (cards 1..=lands after the hand) and `mine`; seat 1
 /// controls `theirs`.
@@ -38,7 +28,7 @@ struct Setup<'a> {
 
 /// The game and the ids of the lands that pay for card 0.
 fn game(setup: Setup<'_>) -> (Game, Vec<u32>) {
-    game_with(lowered(setup.card), setup)
+    game_with(mtg_witness::lower(setup.card), setup)
 }
 
 fn game_with(definition: Definition, setup: Setup<'_>) -> (Game, Vec<u32>) {
@@ -50,45 +40,22 @@ fn game_with(definition: Definition, setup: Setup<'_>) -> (Game, Vec<u32>) {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut b = Board::new(catalog, "r5-resolution-count-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand(&name, 0, 0, true);
+    let mut b = Board::from_catalog(catalog, "r5-resolution-count-witness").hand(0, &name);
     for card in setup.hand {
-        b = b.permanent_or_hand(card, 0, 0, true);
+        b = b.hand(0, card);
     }
-    for _ in 0..lands {
-        b = b.permanent_or_hand(setup.land, 0, 0, false);
-    }
+    b = b.battlefield_n(0, setup.land, lands);
     for card in setup.mine {
-        b = b.permanent_or_hand(card, 0, 0, false);
+        b = b.battlefield(0, card);
     }
     for card in setup.theirs {
-        b = b.permanent_or_hand(card, 1, 1, false);
+        b = b.battlefield(1, card);
     }
     let first = 1 + setup.hand.len() as u32;
     (
         Game::new(b.libraries("Island", 6).seed([5; 32]).prepare()),
         (first..first + lands as u32).collect(),
     )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Pass priority until the stack is empty, then check and replay.
-fn resolve(g: &mut Game) {
-    for _ in 0..16 {
-        let d = Driver::request(g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            break;
-        }
-        Driver::pass(g);
-    }
-    assert!(g.state.rules.stack.is_empty());
-    checked(g);
-    assert_recoverable((&*g).into());
 }
 
 fn cast(g: &mut Game, lands: &[u32], target: Option<ObjectId>) {
@@ -99,17 +66,8 @@ fn cast(g: &mut Game, lands: &[u32], target: Option<ObjectId>) {
     Driver::pay(g, lands);
 }
 
-fn hand(g: &Game) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == (Zone::Hand { owner: P0 }))
-        .count()
-}
-
 fn stats(g: &Game, card: u32) -> (Quantity, Quantity) {
-    let c = g.characteristics(Driver::object(g, card)).unwrap();
+    let c = g.characteristics(g.obj(card)).unwrap();
     (c.power.unwrap(), c.toughness.unwrap())
 }
 
@@ -133,15 +91,15 @@ fn chain_reaction_counts_creatures_as_it_resolves_not_as_it_is_cast() {
     let (bolt_land, dreadmaw, bear) = (6, 7, 8);
     cast(&mut g, &lands, None);
     Driver::cast(&mut g, CardId(1));
-    let bear = Driver::object(&g, bear);
+    let bear = g.obj(bear);
     Driver::pick_object(&mut g, bear);
     Driver::pay(&mut g, &[bolt_land]);
-    resolve(&mut g);
-    let dreadmaw = g.current(Driver::object(&g, dreadmaw)).unwrap();
+    g.settle_and_recover();
+    let dreadmaw = g.current(g.obj(dreadmaw)).unwrap();
     assert_eq!(dreadmaw.zone, Zone::Battlefield);
     assert_eq!(dreadmaw.marked_damage, 3.into());
     for bear in 8..11 {
-        let zone = g.current(Driver::object(&g, bear)).unwrap().zone;
+        let zone = g.current(g.obj(bear)).unwrap().zone;
         assert_eq!(zone, Zone::Graveyard { owner: PlayerId(1) });
     }
 }
@@ -159,7 +117,7 @@ fn overwhelming_stampede_reads_the_greatest_power_once() {
         theirs: &["Colossal Dreadmaw", "Grizzly Bears"],
     });
     assert!(crate::has_verb(
-        &lowered(OVERWHELMING_STAMPEDE),
+        &mtg_witness::lower(OVERWHELMING_STAMPEDE),
         |verb| matches!(
             verb,
             Verb::Continuous { changes, .. }
@@ -171,7 +129,7 @@ fn overwhelming_stampede_reads_the_greatest_power_once() {
         )
     ));
     cast(&mut g, &lands, None);
-    resolve(&mut g);
+    g.settle_and_recover();
     assert_eq!(stats(&g, 6), pt(8, 8));
     assert_eq!(stats(&g, 7), pt(12, 12));
     assert_eq!(stats(&g, 8), pt(6, 6));
@@ -193,7 +151,7 @@ fn sanguimancy_draws_and_loses_its_devotion() {
     let mut life = g.state.rules.players[0].life.clone();
     life.subtract(&Quantity::from(3));
     cast(&mut g, &lands, None);
-    resolve(&mut g);
-    assert_eq!(hand(&g), 3);
+    g.settle_and_recover();
+    assert_eq!(g.hand_cards(0).len(), 3);
     assert_eq!(g.state.rules.players[0].life, life);
 }

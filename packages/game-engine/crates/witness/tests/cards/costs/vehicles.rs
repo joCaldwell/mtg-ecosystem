@@ -3,8 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-const FERRY: &str =
-    include_str!("../../../../../tests/fixtures/cards/09726c3d-f700-4bf4-a9e7-326fe41b0a4a.json");
+const FERRY: &str = mtg_witness::record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a");
 
 #[test]
 fn crew_checks_total_power_and_uses_the_stack() {
@@ -24,12 +23,10 @@ fn crew_checks_total_power_and_uses_the_stack() {
                 sick_vehicle,
             );
             for name in crew {
-                b = b.permanent_or_hand(name, 0, 0, true);
+                b = b.hand(0, name);
             }
             let lands = crew.len() as u32 + 1;
-            for _ in 0..7 {
-                b = b.permanent_or_hand("Forest", 0, 0, false);
-            }
+            b = b.battlefield_n(0, "Forest", 7);
             let mut g = Game::new(b.libraries("Island", 8).prepare());
             let mut next_land = lands;
             let members: Vec<_> = crew
@@ -38,42 +35,41 @@ fn crew_checks_total_power_and_uses_the_stack() {
                 .map(|(index, name)| {
                     let card = index as u32 + 1;
                     let cost = if *name == "Grizzly Bears" { 2 } else { 1 };
-                    let d = Driver::request(&mut g, u64::MAX);
+                    let d = g.req();
                     assert!(
                         d.candidates.contains(&Candidate::Action {
-                            action: Action::Cast {
-                                card: Driver::object(&g, card)
-                            }
+                            action: Action::Cast { card: g.obj(card) }
                         }),
                         "{name} {card}: {d:?}"
                     );
                     Driver::cast(&mut g, CardId(card));
                     Driver::pay(&mut g, &(next_land..next_land + cost).collect::<Vec<_>>());
                     next_land += cost;
-                    settle(&mut g);
-                    let member = Driver::object(&g, card);
+                    g.settle_and_recover();
+                    let member = g.obj(card);
                     assert!(!g.current(member).unwrap().attack_ready);
                     member
                 })
                 .collect();
             if sick_vehicle {
-                let printed = g.characteristics(Driver::object(&g, 0)).unwrap();
+                let printed = g.characteristics(g.obj(0)).unwrap();
                 assert_eq!(
                     (printed.power, printed.toughness),
                     (Some(4.into()), Some(4.into()))
                 );
-                Driver::cast(&mut g, CardId(0));
-                Driver::pay(&mut g, &(next_land..next_land + 5).collect::<Vec<_>>());
-                settle(&mut g);
+                g.play_spell(0)
+                    .pay(&(next_land..next_land + 5).collect::<Vec<_>>())
+                    .to_priority();
+                g.settle_and_recover();
             }
-            let vehicle = Driver::object(&g, 0);
+            let vehicle = g.obj(0);
             let uncrewed = g.characteristics(vehicle).unwrap();
             assert_eq!((uncrewed.power, uncrewed.toughness), (None, None));
             let activation = Action::ActivateAbility {
                 object: vehicle,
                 ability: ActivatedAbilityIdentity::Printed { index: 0 },
             };
-            let offered = actions(&mut g);
+            let offered = g.priority_actions();
             if crew == ["Llanowar Elves"] {
                 assert!(!offered.contains(&activation));
                 continue;
@@ -81,7 +77,7 @@ fn crew_checks_total_power_and_uses_the_stack() {
             assert!(offered.contains(&activation));
             Driver::action(&mut g, activation);
             for (index, &object) in members.iter().rev().enumerate() {
-                let decision = expect(&mut g, 0, reason.clone());
+                let decision = g.expect_decision(0, reason.clone());
                 assert_eq!(decision.objects_offered(), members[..members.len() - index]);
                 assert!(
                     g.respond(
@@ -96,16 +92,16 @@ fn crew_checks_total_power_and_uses_the_stack() {
                 Driver::pick_object(&mut g, object);
             }
             pick(&mut g, 0, reason.clone(), &[]);
-            expect(&mut g, 0, Reason::Priority);
+            g.expect_decision(0, Reason::Priority);
             assert!(members.iter().all(|id| g.current(*id).unwrap().tapped));
             assert_eq!(g.characteristics(vehicle).unwrap().power, None);
-            settle(&mut g);
+            g.settle_and_recover();
             let c = g.characteristics(vehicle).unwrap();
             assert!(c.has_type(CardKind::Creature) && c.has_type(CardKind::Artifact));
             assert_eq!((c.power, c.toughness), (Some(4.into()), Some(4.into())));
 
             for _ in 0..64 {
-                let d = Driver::request(&mut g, u64::MAX);
+                let d = g.req();
                 if g.state.rules.turn.number > 1 {
                     break;
                 }
@@ -123,17 +119,14 @@ fn crew_checks_total_power_and_uses_the_stack() {
                     Reason::Blockers => d.block(vec![]),
                     other => panic!("unexpected decision {other:?}"),
                 };
-                g.respond(d.player, d.id, answer).unwrap();
+                g.reply(&d, answer);
             }
             assert!(g.state.rules.turn.number > 1);
-            assert_eq!(
-                life(&g, 1),
-                if sick_vehicle { 40.into() } else { 36.into() }
-            );
+            assert_eq!(g.life(1), if sick_vehicle { 40.into() } else { 36.into() });
             let c = g.characteristics(vehicle).unwrap();
             assert!(!c.has_type(CardKind::Creature));
             assert_eq!((c.power, c.toughness), (None, None));
-            checked(&g);
+            assert_restorable(&g);
         }
     }
 }

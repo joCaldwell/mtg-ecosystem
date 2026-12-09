@@ -39,10 +39,6 @@ fn fixture(records: &[&str]) -> Board {
     board_with_catalog(&[], catalog)
 }
 
-fn lands(board: Board, name: &str, count: usize) -> Board {
-    (0..count).fold(board, |b, _| b.permanent_or_hand(name, 0, 0, false))
-}
-
 fn zone(game: &Game, card: u32) -> Option<Zone> {
     game.object_id(CardId(card))
         .and_then(|object| game.zone(object))
@@ -54,20 +50,14 @@ fn yard(owner: u8) -> Zone {
     }
 }
 
-fn hand(owner: u8) -> Zone {
-    Zone::Hand {
-        owner: PlayerId(owner),
-    }
-}
-
 fn pending_cast_handle(game: &mut Game) -> mtg_core::ObjectHandle {
-    Driver::request(game, u64::MAX);
-    observation(game, 0)
+    game.req();
+    game.observe_seat(0)
         .view
         .objects
         .iter()
         .find(|o| {
-            o.zone == hand(0)
+            o.zone == Zone::Hand { owner: PlayerId(0) }
                 && !o
                     .characteristics
                     .as_ref()
@@ -80,7 +70,7 @@ fn pending_cast_handle(game: &mut Game) -> mtg_core::ObjectHandle {
 }
 
 fn choose_modes(game: &mut Game, mask: u8, expected: &[u8]) {
-    let d = expect(game, 0, Reason::ChooseModes);
+    let d = game.expect_decision(0, Reason::ChooseModes);
     let masks: Vec<_> = d
         .candidates
         .iter()
@@ -96,14 +86,13 @@ fn choose_modes(game: &mut Game, mask: u8, expected: &[u8]) {
         .iter()
         .find(|c| matches!(c, Candidate::Modes { mask: offered, .. } if *offered == mask))
         .unwrap();
-    game.respond(d.player, d.id, d.pick_one(chosen).unwrap())
-        .unwrap();
+    game.reply(&d, d.pick_one(chosen).unwrap());
 }
 
 fn target_objects(game: &mut Game, cards: &[u32]) {
-    let d = Driver::request(game, u64::MAX);
-    let objects = cards.iter().map(|&id| Driver::object(game, id)).collect();
-    game.respond(d.player, d.id, d.targets(objects)).unwrap();
+    let d = game.req();
+    let objects = cards.iter().map(|&id| game.obj(id)).collect();
+    game.reply(&d, d.targets(objects));
 }
 
 fn check_paid(game: &Game, generic: i64, colored: &[Color], mv: i64) {
@@ -115,27 +104,25 @@ fn check_paid(game: &Game, generic: i64, colored: &[Color], mv: i64) {
 }
 
 fn produce(game: &mut Game, card: u32) {
-    let object = Driver::object(game, card);
-    let d = Driver::request(game, u64::MAX);
+    let object = game.obj(card);
+    let d = game.req();
     let source = d
         .index(&Candidate::Action {
             action: Action::ActivateMana { object },
         })
         .unwrap();
-    game.respond(
-        d.player,
-        d.id,
+    game.reply(
+        &d,
         Answer::Pay {
             pay: PayAnswer::Activate { source },
         },
-    )
-    .unwrap();
+    );
 }
 
 fn assert_paid_modes_decline_advice(game: &mut Game) {
-    let d = Driver::request(game, u64::MAX);
+    let d = game.req();
     assert!(matches!(d.reason, Reason::Mana { source: None }));
-    let view = observation(game, 0);
+    let view = game.observe_seat(0);
     assert!(mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &view).is_none());
     assert_recoverable((&*game).into());
 }
@@ -143,43 +130,41 @@ fn assert_paid_modes_decline_advice(game: &mut Game) {
 #[test]
 fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
     let board = fixture(&[EFFORT])
-        .permanent_or_hand("Collective Effort", 0, 0, true)
-        .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
-        .permanent_or_hand("Llanowar Elves", 0, 0, false)
-        .permanent_or_hand("Glorious Anthem", 1, 1, false);
-    let board = lands(lands(board, "Plains", 3), "Forest", 6);
+        .hand(0, "Collective Effort")
+        .hand(0, "Colossal Dreadmaw")
+        .battlefield(0, "Llanowar Elves")
+        .battlefield(1, "Glorious Anthem");
+    let board = board
+        .battlefield_n(0, "Plains", 3)
+        .battlefield_n(0, "Forest", 6);
     let mut start = Game::new(board.libraries("Forest", 4).prepare());
-    Driver::cast(&mut start, CardId(1));
-    Driver::pay(&mut start, &[7, 8, 9, 10, 11, 12]);
-    settle(&mut start);
-    assert!(
-        !start
-            .current(Driver::object(&start, 1))
-            .unwrap()
-            .attack_ready
-    );
+    start
+        .play_spell(1)
+        .pay(&[7, 8, 9, 10, 11, 12])
+        .to_priority();
+    start.settle_and_recover();
+    assert!(!start.current(start.obj(1)).unwrap().attack_ready);
 
     for (mask, count) in [(1, 0), (3, 1), (7, 2)] {
         let mut game = start.fork();
         Driver::cast(&mut game, CardId(0));
         choose_modes(&mut game, mask, &[1, 2, 3, 4, 5, 6, 7]);
         if mask == 7 {
-            let d = Driver::request(&mut game, u64::MAX);
+            let d = game.req();
             let targets = vec![
                 TargetEntity::Object {
-                    object: Driver::object(&game, 1),
+                    object: game.obj(1),
                 },
                 TargetEntity::Object {
-                    object: Driver::object(&game, 3),
+                    object: game.obj(3),
                 },
                 TargetEntity::Player {
                     player: PlayerId(0),
                 },
             ];
-            game.respond(d.player, d.id, d.entity_targets(targets))
-                .unwrap();
-            let d = Driver::request(&mut game, u64::MAX);
-            let object = Driver::object(&game, 2);
+            game.reply(&d, d.entity_targets(targets));
+            let d = game.req();
+            let object = game.obj(2);
             assert!(
                 d.index(&Candidate::Action {
                     action: Action::ActivateMana { object }
@@ -198,14 +183,9 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
                     },
                 },
             );
-            expect(&mut abandoned, 0, Reason::Priority);
-            assert_eq!(zone(&abandoned, 0), Some(hand(0)));
-            assert!(
-                !abandoned
-                    .current(Driver::object(&abandoned, 4))
-                    .unwrap()
-                    .tapped
-            );
+            abandoned.expect_decision(0, Reason::Priority);
+            assert_eq!(zone(&abandoned, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+            assert!(!abandoned.current(abandoned.obj(4)).unwrap().tapped);
             assert_recoverable((&abandoned).into());
         } else {
             let targets: &[u32] = if mask == 1 { &[1] } else { &[1, 3] };
@@ -219,8 +199,7 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
         }
         Driver::pay(&mut game, &[]);
         for card in 1..=count {
-            let d = expect(
-                &mut game,
+            let d = game.expect_decision(
                 0,
                 Reason::ChosenObjectCost {
                     action: CostChoiceAction::Tap,
@@ -228,21 +207,18 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
             );
             assert_recoverable((&game).into());
             if card == 2 {
-                let previous = Driver::object(&game, 1);
+                let previous = game.obj(1);
                 assert!(d.index(&Candidate::Object { object: previous }).is_none());
             }
-            let object = Driver::object(&game, card);
+            let object = game.obj(card);
             Driver::pick_object(&mut game, object);
         }
-        expect(&mut game, 0, Reason::Priority);
+        game.expect_decision(0, Reason::Priority);
         for card in [1, 2] {
-            assert_eq!(
-                game.current(Driver::object(&game, card)).unwrap().tapped,
-                card <= count
-            );
+            assert_eq!(game.current(game.obj(card)).unwrap().tapped, card <= count);
         }
         assert_recoverable((&game).into());
-        settle(&mut game);
+        game.settle_and_recover();
         assert_eq!(zone(&game, 1), Some(yard(0)));
         assert_eq!(
             zone(&game, 3),
@@ -258,9 +234,10 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
 #[test]
 fn entwine_selects_all_modes_and_adds_its_colored_cost_once() {
     for (mask, mana, tokens) in [(1, 6, 1), (3, 9, 6)] {
-        let board = fixture(&[DOZEN_EYES]).permanent_or_hand("One Dozen Eyes", 0, 0, true);
+        let board = fixture(&[DOZEN_EYES]).hand(0, "One Dozen Eyes");
         let mut game = Game::new(
-            lands(board, "Forest", mana)
+            board
+                .battlefield_n(0, "Forest", mana)
                 .libraries("Forest", 4)
                 .prepare(),
         );
@@ -268,7 +245,7 @@ fn entwine_selects_all_modes_and_adds_its_colored_cost_once() {
         choose_modes(&mut game, mask, &[1, 2, 3]);
         Driver::pay(&mut game, &(1..=mana as u32).collect::<Vec<_>>());
         check_paid(&game, 5, &vec![Color::G; mana - 5], 6);
-        settle(&mut game);
+        game.settle_and_recover();
         assert_eq!(game.state.rules.tokens.len(), tokens);
     }
 }
@@ -278,13 +255,15 @@ fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
     // CR 700.2, 702.42, 707.10: choose targets for both copied modes. The
     // original controller paid for both modes, while the copy pays nothing.
     let board = fixture(&[RAIN, TWINCAST])
-        .permanent_or_hand("Rain of Rust", 0, 0, true)
-        .permanent_or_hand("Twincast", 0, 0, true)
-        .permanent_or_hand("Sol Ring", 1, 1, false)
-        .permanent_or_hand("Forest", 1, 1, false)
-        .permanent_or_hand("Sol Ring", 1, 1, false)
-        .permanent_or_hand("Forest", 1, 1, false);
-    let board = lands(lands(board, "Mountain", 9), "Island", 2);
+        .hand(0, "Rain of Rust")
+        .hand(0, "Twincast")
+        .battlefield(1, "Sol Ring")
+        .battlefield(1, "Forest")
+        .battlefield(1, "Sol Ring")
+        .battlefield(1, "Forest");
+    let board = board
+        .battlefield_n(0, "Mountain", 9)
+        .battlefield_n(0, "Island", 2);
     let mut game = Game::new(board.libraries("Forest", 4).prepare());
     Driver::cast(&mut game, CardId(0));
     choose_modes(&mut game, 3, &[1, 2, 3]);
@@ -302,7 +281,7 @@ fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
     for card in [4, 5] {
         let decision = Driver::request(&mut game, 1);
         assert_eq!(decision.reason, Reason::ResolveEntityChoice);
-        let target = Driver::object(&game, card);
+        let target = game.obj(card);
         answer_candidate(&mut game, &decision, Candidate::Object { object: target });
     }
     assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
@@ -311,7 +290,7 @@ fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
     assert_eq!(copy.mode_mask, Some(3));
     assert!(copy.paid.is_none());
     assert_recoverable((&game).into());
-    settle(&mut game);
+    game.settle_and_recover();
     for card in 2..=5 {
         assert_eq!(zone(&game, card), Some(yard(1)));
     }
@@ -321,17 +300,22 @@ fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
 fn escalate_charges_for_each_mode_beyond_the_first() {
     for (mask, cards, extra) in [(1, &[1][..], 0), (7, &[1, 2, 3][..], 2)] {
         let board = fixture(&[RESISTANCE])
-            .permanent_or_hand("Collective Resistance", 0, 0, true)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Glorious Anthem", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false);
-        let mut game = Game::new(lands(board, "Forest", 4).libraries("Forest", 4).prepare());
+            .hand(0, "Collective Resistance")
+            .battlefield(1, "Sol Ring")
+            .battlefield(1, "Glorious Anthem")
+            .battlefield(0, "Grizzly Bears");
+        let mut game = Game::new(
+            board
+                .battlefield_n(0, "Forest", 4)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
         Driver::cast(&mut game, CardId(0));
         choose_modes(&mut game, mask, &[1, 2, 3, 4, 5, 6, 7]);
         target_objects(&mut game, cards);
         Driver::pay(&mut game, &(4..(6 + extra as u32)).collect::<Vec<_>>());
         check_paid(&game, 1, &vec![Color::G; 1 + extra], 2);
-        settle(&mut game);
+        game.settle_and_recover();
         assert_eq!(zone(&game, 1), Some(yard(1)));
         assert_eq!(
             zone(&game, 2),
@@ -345,7 +329,7 @@ fn escalate_charges_for_each_mode_beyond_the_first() {
 }
 
 fn choose_overload(game: &mut Game, pay: bool, required: bool) {
-    let d = expect(game, 0, Reason::AdditionalCosts);
+    let d = game.expect_decision(0, Reason::AdditionalCosts);
     let Shape::Pick { slots, .. } = &d.shape else {
         panic!("missing cost slots")
     };
@@ -365,30 +349,33 @@ fn choose_overload(game: &mut Game, pay: bool, required: bool) {
         );
     }
     assert_recoverable((&*game).into());
-    game.respond(
-        d.player,
-        d.id,
+    game.reply(
+        &d,
         Answer::Pick {
             picks: vec![if pay { vec![0] } else { vec![] }],
         },
-    )
-    .unwrap();
+    );
 }
 
 #[test]
 fn overloaded_rift_uses_current_control_to_return_cards_to_their_owners() {
     let board = fixture(&[RIFT])
-        .permanent_or_hand("Cyclonic Rift", 0, 0, true)
-        .permanent_or_hand("Sol Ring", 0, 1, false)
-        .permanent_or_hand("Grizzly Bears", 1, 0, false)
-        .permanent_or_hand("Forest", 1, 1, false);
-    let mut game = Game::new(lands(board, "Island", 7).libraries("Forest", 4).prepare());
+        .hand(0, "Cyclonic Rift")
+        .card("Sol Ring", 0, 1, Zone::Battlefield)
+        .card("Grizzly Bears", 1, 0, Zone::Battlefield)
+        .battlefield(1, "Forest");
+    let mut game = Game::new(
+        board
+            .battlefield_n(0, "Island", 7)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
     Driver::cast(&mut game, CardId(0));
     choose_overload(&mut game, true, false);
     Driver::pay(&mut game, &(4..=10).collect::<Vec<_>>());
     check_paid(&game, 6, &[Color::U], 2);
-    settle(&mut game);
-    assert_eq!(zone(&game, 1), Some(hand(0)));
+    game.settle_and_recover();
+    assert_eq!(zone(&game, 1), Some(Zone::Hand { owner: PlayerId(0) }));
     assert_eq!(zone(&game, 2), Some(Zone::Battlefield));
     assert_eq!(zone(&game, 3), Some(Zone::Battlefield));
 }
@@ -399,10 +386,11 @@ fn devoid_preserves_identity_and_qualifies_for_colorless_spell_reduction() {
     assert!(herald.characteristics.colors.is_empty());
     assert_eq!(herald.characteristics.color_identity, [Color::R, Color::U]);
     let board = fixture(&[HERALD, HEMORRHAGE])
-        .permanent_or_hand("Reality Hemorrhage", 0, 0, true)
-        .permanent_or_hand("Herald of Kozilek", 0, 0, false);
+        .hand(0, "Reality Hemorrhage")
+        .battlefield(0, "Herald of Kozilek");
     let mut game = Game::new(
-        lands(board, "Mountain", 1)
+        board
+            .battlefield_n(0, "Mountain", 1)
             .life(PlayerId(1), 40.into())
             .libraries("Forest", 4)
             .prepare(),
@@ -412,14 +400,14 @@ fn devoid_preserves_identity_and_qualifies_for_colorless_spell_reduction() {
     assert_eq!(quote.generic, 0.into());
     assert_eq!(quote.colored, [Color::R]);
     Driver::cast(&mut game, CardId(0));
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     let target = d.entity_targets(vec![TargetEntity::Player {
         player: PlayerId(1),
     }]);
-    game.respond(d.player, d.id, target).unwrap();
+    game.reply(&d, target);
     Driver::pay(&mut game, &[2]);
     check_paid(&game, 0, &[Color::R], 2);
-    settle(&mut game);
+    game.settle_and_recover();
     assert_eq!(game.state.rules.players[1].life, 38.into());
 }
 
@@ -431,17 +419,21 @@ fn compound_escape_exiles_only_other_cards_from_the_casters_graveyard() {
     ] {
         let board = fixture(&[record])
             .card(name, 0, 0, yard(0))
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .battlefield(0, "Grizzly Bears")
             .card("Forest", 0, 0, yard(0))
             .card("Island", 0, 0, yard(0))
             .card("Forest", 1, 1, yard(1));
-        let mut game = Game::new(lands(board, land, 2).libraries("Forest", 4).prepare());
+        let mut game = Game::new(
+            board
+                .battlefield_n(0, land, 2)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
         Driver::cast(&mut game, CardId(0));
         target_objects(&mut game, &[1]);
         Driver::pay(&mut game, mana);
         for card in [2, 3] {
-            let d = expect(
-                &mut game,
+            let d = game.expect_decision(
                 0,
                 Reason::ChosenObjectCost {
                     action: CostChoiceAction::Exile {
@@ -452,14 +444,14 @@ fn compound_escape_exiles_only_other_cards_from_the_casters_graveyard() {
             assert_eq!(d.candidates.len(), 1);
             assert!(
                 d.index(&Candidate::Object {
-                    object: Driver::object(&game, 4)
+                    object: game.obj(4)
                 })
                 .is_none()
             );
-            let object = Driver::object(&game, card);
+            let object = game.obj(card);
             Driver::pick_object(&mut game, object);
         }
-        settle(&mut game);
+        game.settle_and_recover();
         assert_eq!(zone(&game, 0), Some(Zone::Battlefield));
         assert_eq!(
             (zone(&game, 2), zone(&game, 3)),

@@ -61,23 +61,19 @@ fn game() -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "copy-effects").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "copy-effects");
     for name in ["Mirage Mirror", "Mirage Mirror", "Grizzly Bears"] {
-        board = board.permanent_or_hand(name, 0, 0, false);
+        board = board.battlefield(0, name);
     }
-    for _ in 0..7 {
-        board = board.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    board = board.permanent_or_hand("Forest", 0, 0, true);
+    board = board.battlefield_n(0, "Mountain", 7);
+    board = board.hand(0, "Forest");
     for name in ["Levitation", "Pegasus Refuge"] {
-        board = board.permanent_or_hand(name, 1, 1, false);
+        board = board.battlefield(1, name);
     }
-    board = board.permanent_or_hand("Thespian's Stage", 0, 0, false);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Island", 0, 0, false);
-    }
-    board = board.permanent_or_hand("Relm's Sketching", 0, 0, true);
-    Game::with_trace(board.libraries("Forest", 20).prepare(), TraceMode::Detailed)
+    board = board.battlefield(0, "Thespian's Stage");
+    board = board.battlefield_n(0, "Island", 4);
+    board = board.hand(0, "Relm's Sketching");
+    board.libraries("Forest", 20).game(TraceMode::Detailed)
 }
 
 /// Pass priority, answer targets with `targets` and declare `attackers`
@@ -89,7 +85,7 @@ fn until(
     stop: impl Fn(&Game, &Decision<Rules>) -> bool,
 ) -> Decision<Rules> {
     for _ in 0..512 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g, &d) {
             return d;
         }
@@ -101,7 +97,7 @@ fn until(
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("never stopped");
 }
@@ -162,7 +158,7 @@ fn row(g: &Game, oracle_id: &str, copied: Option<&str>) -> VisibleObject {
 fn mirage_mirror_becomes_a_copy_until_end_of_turn() {
     let mut g = game();
     let [mirror, other, bears, forest, levitation, refuge] =
-        [0, 1, 2, 10, 11, 12].map(|card| Driver::object(&g, card));
+        [0, 1, 2, 10, 11, 12].map(|card| g.obj(card));
     let mirror_oracle = "6a84eda1-7e72-4b5a-849f-b6e177565aeb";
     settled(&mut g, &[], TurnStep::PrecombatMain);
 
@@ -218,7 +214,7 @@ fn mirage_mirror_becomes_a_copy_until_end_of_turn() {
 #[test]
 fn thespians_stage_becomes_a_copy_except_it_has_this_ability() {
     let mut g = game();
-    let [mirror, mountain, stage, island] = [0, 3, 13, 14].map(|card| Driver::object(&g, card));
+    let [mirror, mountain, stage, island] = [0, 3, 13, 14].map(|card| g.obj(card));
     let oracle = |name: &str| {
         g.prepared
             .catalog
@@ -269,7 +265,7 @@ fn thespians_stage_becomes_a_copy_except_it_has_this_ability() {
     let token = g.state.rules.tokens.keys().next().unwrap();
     let token = g.state.rules.objects[token].id;
     Driver::action(&mut g, Action::ActivateMana { object: token });
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     let pool: Vec<_> = g.state.rules.players[0]
         .mana
         .iter()

@@ -25,14 +25,6 @@ fn board(cards: &[&str]) -> Board {
     }))
 }
 
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-fn expect(g: &mut Game, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {
-    g.expect_decision(seat, reason)
-}
-
 /// The offered mode masks of the pending mode decision, in offer order.
 fn offered(d: &Decision<Rules>) -> Vec<u8> {
     d.candidates
@@ -59,47 +51,36 @@ fn cast_modes(g: &mut Game, masks: &[u8], mask: u8) {
     g.reply(&d, d.pick_one(chosen).unwrap());
 }
 
-fn settle(g: &mut Game) {
-    g.settle_and_recover();
-}
-
-fn zone(g: &Game, card: u32) -> Option<Zone> {
-    g.card_zone(card)
-}
-
-fn graveyard(seat: u8) -> Option<Zone> {
-    Some(Zone::Graveyard {
-        owner: PlayerId(seat),
-    })
-}
-
-fn hand_size(g: &Game, seat: u8) -> usize {
-    g.hand_cards(seat).len()
-}
-
 /// Cleansing Nova: "Choose one — • Destroy all creatures. • Destroy all
 /// artifacts and enchantments." Only the chosen mode is performed.
 #[test]
 fn cleansing_nova_performs_only_the_chosen_mode() {
     for (mask, bears, ring) in [
-        (0b01, graveyard(1), Some(Zone::Battlefield)),
-        (0b10, Some(Zone::Battlefield), graveyard(1)),
+        (
+            0b01,
+            Some(Zone::Graveyard { owner: PlayerId(1) }),
+            Some(Zone::Battlefield),
+        ),
+        (
+            0b10,
+            Some(Zone::Battlefield),
+            Some(Zone::Graveyard { owner: PlayerId(1) }),
+        ),
     ] {
-        let mut b = board(&[CLEANSING_NOVA]).permanent_or_hand("Cleansing Nova", 0, 0, true);
-        for _ in 0..5 {
-            b = b.permanent_or_hand("Plains", 0, 0, false);
-        }
+        let b = board(&[CLEANSING_NOVA])
+            .hand(0, "Cleansing Nova")
+            .battlefield_n(0, "Plains", 5);
         let mut g = Game::new(
-            b.permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Sol Ring", 1, 1, false)
+            b.battlefield(1, "Grizzly Bears")
+                .battlefield(1, "Sol Ring")
                 .libraries("Island", 2)
                 .prepare(),
         );
         cast_modes(&mut g, &[0b01, 0b10], mask);
         Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-        settle(&mut g);
-        assert_eq!((zone(&g, 6), zone(&g, 7)), (bears, ring));
-        assert_eq!(zone(&g, 0), graveyard(0));
+        g.settle_and_recover();
+        assert_eq!((g.card_zone(6), g.card_zone(7)), (bears, ring));
+        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
     }
 }
 
@@ -107,15 +88,14 @@ fn cleansing_nova_performs_only_the_chosen_mode() {
 /// (CR 700.2d) and performs both chosen modes.
 #[test]
 fn austere_command_offers_each_distinct_pair_and_performs_both() {
-    let mut b = board(&[AUSTERE_COMMAND]).permanent_or_hand("Austere Command", 0, 0, true);
-    for _ in 0..6 {
-        b = b.permanent_or_hand("Plains", 0, 0, false);
-    }
+    let b = board(&[AUSTERE_COMMAND])
+        .hand(0, "Austere Command")
+        .battlefield_n(0, "Plains", 6);
     let mut g = Game::new(
-        b.permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Glorious Anthem", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        b.battlefield(1, "Sol Ring")
+            .battlefield(1, "Glorious Anthem")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(1, "Colossal Dreadmaw")
             .libraries("Island", 2)
             .prepare(),
     );
@@ -126,13 +106,13 @@ fn austere_command_offers_each_distinct_pair_and_performs_both() {
         0b0101,
     );
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(
-        [7, 8, 9, 10].map(|card| zone(&g, card)),
+        [7, 8, 9, 10].map(|card| g.card_zone(card)),
         [
-            graveyard(1),
+            Some(Zone::Graveyard { owner: PlayerId(1) }),
             Some(Zone::Battlefield),
-            graveyard(1),
+            Some(Zone::Graveyard { owner: PlayerId(1) }),
             Some(Zone::Battlefield)
         ]
     );
@@ -144,10 +124,10 @@ fn austere_command_offers_each_distinct_pair_and_performs_both() {
 #[test]
 fn grixis_charm_offers_only_targetable_modes_and_targets_after_them() {
     let lands = |b: Board| {
-        b.permanent_or_hand("Grixis Charm", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
+        b.hand(0, "Grixis Charm")
+            .battlefield(0, "Island")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Mountain")
     };
     // No creature: only the permanent bounce and the anthem remain.
     let mut g = Game::new(
@@ -156,20 +136,20 @@ fn grixis_charm_offers_only_targetable_modes_and_targets_after_them() {
             .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
-    let d = expect(&mut g, 0, Reason::ChooseModes);
+    let d = g.expect_decision(0, Reason::ChooseModes);
     assert_eq!(offered(&d), [0b001, 0b100]);
 
     let mut g = Game::new(
         lands(board(&[GRIXIS_CHARM]))
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .battlefield(1, "Grizzly Bears")
             .libraries("Island", 2)
             .prepare(),
     );
     cast_modes(&mut g, &[0b001, 0b010, 0b100], 0b010);
-    let bears = Driver::object(&g, 4);
-    let d = Driver::request(&mut g, u64::MAX);
+    let bears = g.obj(4);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    checked(&g);
+    assert_restorable(&g);
     assert_eq!(g.state.rules.stack.last().unwrap().mode_mask, Some(0b010));
     let QueryResult::Complete(QueryValue::Observation(o)) =
         g.observe(PlayerId(1), Budget::unlimited())
@@ -178,43 +158,35 @@ fn grixis_charm_offers_only_targetable_modes_and_targets_after_them() {
     };
     assert_eq!(o.view.stack.last().unwrap().mode_mask, Some(0b010));
     assert_eq!(d.candidates, [Candidate::Object { object: bears }], "{d:?}");
-    g.respond(
-        d.player,
-        d.id,
+    g.reply(
+        &d,
         d.pick_one(&Candidate::Object { object: bears }).unwrap(),
-    )
-    .unwrap();
+    );
     Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 4), graveyard(1));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(4), Some(Zone::Graveyard { owner: PlayerId(1) }));
 }
 
 /// Farewell: "Choose one or more —" offers every nonempty set of its four
 /// modes, and performs exactly the chosen ones.
 #[test]
 fn farewell_offers_every_nonempty_set_of_modes() {
-    let mut b = board(&[FAREWELL]).permanent_or_hand("Farewell", 0, 0, true);
-    for _ in 0..6 {
-        b = b.permanent_or_hand("Plains", 0, 0, false);
-    }
+    let b = board(&[FAREWELL])
+        .hand(0, "Farewell")
+        .battlefield_n(0, "Plains", 6);
     let mut g = Game::new(
-        b.permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .card(
-                "Lightning Bolt",
-                1,
-                1,
-                Zone::Graveyard { owner: PlayerId(1) },
-            )
+        b.battlefield(1, "Grizzly Bears")
+            .battlefield(1, "Sol Ring")
+            .graveyard(1, "Lightning Bolt")
             .libraries("Island", 2)
             .prepare(),
     );
     // Creatures and graveyards.
     cast_modes(&mut g, &(1..16).collect::<Vec<u8>>(), 0b1010);
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(
-        [7, 8, 9].map(|card| zone(&g, card)),
+        [7, 8, 9].map(|card| g.card_zone(card)),
         [
             Some(Zone::Exile),
             Some(Zone::Battlefield),
@@ -230,36 +202,32 @@ fn invoke_the_firemind_announces_modes_before_x() {
     for mask in [0b01, 0b10] {
         let mut g = Game::new(
             board(&[INVOKE_THE_FIREMIND])
-                .permanent_or_hand("Invoke the Firemind", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
+                .hand(0, "Invoke the Firemind")
+                .battlefield_n(0, "Island", 2)
+                .battlefield_n(0, "Mountain", 3)
                 .libraries("Island", 4)
                 .prepare(),
         );
-        let (hand, life) = (hand_size(&g, 0), g.state.rules.players[1].life.clone());
+        let (hand, life) = (g.hand_cards(0).len(), g.state.rules.players[1].life.clone());
         cast_modes(&mut g, &[0b01, 0b10], mask);
-        let d = expect(&mut g, 0, Reason::AnnounceX);
-        g.respond(d.player, d.id, Answer::Number { value: 2.into() })
-            .unwrap();
+        let d = g.expect_decision(0, Reason::AnnounceX);
+        g.reply(&d, Answer::Number { value: 2.into() });
         if mask == 0b10 {
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
             let player = d
                 .pick_one(&Candidate::Player {
                     player: PlayerId(1),
                 })
                 .unwrap();
-            g.respond(d.player, d.id, player).unwrap();
+            g.reply(&d, player);
         }
         Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-        settle(&mut g);
+        g.settle_and_recover();
         let mut damaged = life.clone();
         damaged.add(&Quantity::from(-2));
         assert_eq!(
-            (hand_size(&g, 0), g.state.rules.players[1].life.clone()),
+            (g.hand_cards(0).len(), g.state.rules.players[1].life.clone()),
             if mask == 0b01 {
                 (hand + 1, life)
             } else {

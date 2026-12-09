@@ -21,16 +21,11 @@ const FLOODWATER_DAM: &str = record!("a3947473-0f57-4937-bb1c-f20969144415");
 const LIBRARY: usize = 92;
 
 fn catalog(rows: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in rows {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("entry X witness did not lower: {result:?}");
-        };
+    mtg_witness::catalog_defs(rows.iter().map(|raw| {
+        let definition = mtg_witness::lower(raw);
         definition_tiers(&definition).unwrap();
-        catalog.definitions.push(*definition);
-    }
-    catalog
+        definition
+    }))
 }
 
 fn game(catalog: Catalog, cards: impl FnOnce(Board) -> Board) -> Game {
@@ -38,15 +33,8 @@ fn game(catalog: Catalog, cards: impl FnOnce(Board) -> Board) -> Game {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let board = Board::new(catalog, "entry-x-witness").step(TurnStep::PrecombatMain);
+    let board = Board::from_catalog(catalog, "entry-x-witness");
     Game::new(cards(board).libraries("Island", LIBRARY).prepare())
-}
-
-fn lands(mut board: Board, name: &str, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(name, 0, 0, false);
-    }
-    board
 }
 
 fn draws(game: &Game) -> usize {
@@ -112,11 +100,10 @@ fn carriers(game: &Game) -> Vec<Option<(StackId, Quantity)>> {
 fn cast_gadwick(x: i64, sampled: bool) -> (Game, StackId) {
     let lands_needed = usize::try_from(x).unwrap() + 3;
     let mut game = game(catalog(&[GADWICK]), |board| {
-        let mut board = lands(
-            board.permanent_or_hand("Gadwick, the Wizened", 0, 0, true),
-            "Island",
-            lands_needed,
-        );
+        let mut board =
+            board
+                .hand(0, "Gadwick, the Wizened")
+                .battlefield_n(0, "Island", lands_needed);
         // A scenario keeps no own-draw memory, so search capture reads the
         // drawing seat's library after the draws as its opening library.
         for _ in 0..if sampled { x } else { 0 } {
@@ -174,7 +161,7 @@ fn gadwick_draws_the_x_of_the_spell_that_became_it() {
     pass_until(&mut game, stack_empty);
     assert_eq!(draws(&game), 3);
     // CR 107.3m: the permanent's own X is 0.
-    let gadwick = Driver::object(&game, 0);
+    let gadwick = game.obj(0);
     assert_eq!(game.zone(gadwick), Some(Zone::Battlefield));
     assert_recoverable((&game).into());
 }
@@ -188,13 +175,10 @@ fn a_copy_of_gadwick_draws_the_copied_x() {
     let mut catalog = catalog(&[GADWICK]);
     catalog.definitions.push(permanent_spell_copier());
     let mut game = game(catalog, |board| {
-        lands(
-            board
-                .permanent_or_hand("Gadwick, the Wizened", 0, 0, true)
-                .permanent_or_hand("Synthetic Permanent Spell Copier", 0, 0, true),
-            "Island",
-            7,
-        )
+        board
+            .hand(0, "Gadwick, the Wizened")
+            .hand(0, "Synthetic Permanent Spell Copier")
+            .battlefield_n(0, "Island", 7)
     });
     Driver::cast(&mut game, CardId(0));
     choose_x(&mut game, 2);
@@ -206,7 +190,7 @@ fn a_copy_of_gadwick_draws_the_copied_x() {
     let answer = decision
         .pick_one(&Candidate::Stack { stack: original })
         .unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
+    game.reply(&decision, answer);
     Driver::pay(&mut game, &[7, 8]);
     pass_until(&mut game, entry_trigger_on_top);
     let [Some((copy, x))] = &carriers(&game)[..] else {
@@ -246,16 +230,11 @@ pub(super) fn permanent_spell_copier() -> Definition {
 fn a_reanimated_gadwick_draws_nothing() {
     let mut game = game(catalog(&[GADWICK, REANIMATE]), |board| {
         board
-            .card(
-                "Gadwick, the Wizened",
-                0,
-                0,
-                Zone::Graveyard { owner: PlayerId(0) },
-            )
-            .permanent_or_hand("Reanimate", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
+            .graveyard(0, "Gadwick, the Wizened")
+            .hand(0, "Reanimate")
+            .battlefield(0, "Swamp")
     });
-    let gadwick = Driver::object(&game, 0);
+    let gadwick = game.obj(0);
     Driver::cast(&mut game, CardId(1));
     Driver::pick_object(&mut game, gadwick);
     Driver::pay(&mut game, &[2]);
@@ -273,15 +252,15 @@ fn a_reanimated_gadwick_draws_nothing() {
 #[test]
 fn each_x_symbol_counts_the_announced_x() {
     let mut game = game(catalog(&[WALKING_BALLISTA, FLOODWATER_DAM]), |board| {
-        let board = board.permanent_or_hand("Walking Ballista", 0, 0, true);
-        let board = lands(board, "Island", 4);
-        let board = board.permanent_or_hand("Floodwater Dam", 0, 0, false);
-        let board = lands(board, "Island", 5);
-        lands(board, "Forest", 2)
+        let board = board.hand(0, "Walking Ballista");
+        let board = board.battlefield_n(0, "Island", 4);
+        let board = board.battlefield(0, "Floodwater Dam");
+        let board = board.battlefield_n(0, "Island", 5);
+        board.battlefield_n(0, "Forest", 2)
     });
     Driver::cast(&mut game, CardId(0));
     choose_x(&mut game, 2);
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
     let spell = game.state.rules.stack.last().unwrap();
     assert_eq!(spell.total_cost.generic, 4.into());
@@ -293,7 +272,7 @@ fn each_x_symbol_counts_the_announced_x() {
     assert_eq!(view.view.stack[0].mana_value, Some(4.into()));
     Driver::pay(&mut game, &[1, 2, 3, 4]);
     pass_until(&mut game, stack_empty);
-    let ballista = game.current(Driver::object(&game, 0)).unwrap();
+    let ballista = game.current(game.obj(0)).unwrap();
     assert_eq!(ballista.plus_one_counters, 2.into());
     assert_eq!(
         game.definition(ballista.id.card)
@@ -303,7 +282,7 @@ fn each_x_symbol_counts_the_announced_x() {
         0.into()
     );
 
-    let dam = Driver::object(&game, 5);
+    let dam = game.obj(5);
     Driver::action(
         &mut game,
         Action::ActivateAbility {
@@ -312,16 +291,15 @@ fn each_x_symbol_counts_the_announced_x() {
         },
     );
     choose_x(&mut game, 2);
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let forests = [Driver::object(&game, 11), Driver::object(&game, 12)];
+    let forests = [game.obj(11), game.obj(12)];
     let picks = forests
         .iter()
         .map(|object| d.index(&Candidate::Object { object: *object }).unwrap())
         .collect();
-    game.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
-    let d = Driver::request(&mut game, u64::MAX);
+    game.reply(&d, Answer::Pick { picks: vec![picks] });
+    let d = game.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
     assert_eq!(
         game.state.rules.stack.last().unwrap().total_cost.generic,

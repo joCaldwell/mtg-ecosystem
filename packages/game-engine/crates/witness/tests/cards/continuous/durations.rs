@@ -21,7 +21,7 @@ fn controller(g: &Game, object: ObjectId) -> PlayerId {
 
 /// Validation, journal recovery and an exact snapshot round trip.
 fn restored(g: &Game) {
-    checked(g);
+    g.checked_recoverable();
     let snapshot = g.snapshot().unwrap();
     let restored = restore_snapshot(g, &snapshot);
     assert_eq!(restored.snapshot().unwrap(), snapshot);
@@ -38,10 +38,10 @@ fn as_long_as(g: &Game) -> Vec<&ResolvedEffect> {
 
 /// Pass priority to seat 1's precombat main phase.
 fn to_next_main(g: &mut Game) {
-    next_turn(g);
+    g.next_turn();
     while g.state.rules.turn.step != TurnStep::PrecombatMain {
         Driver::pass(g);
-        Driver::request(g, u64::MAX);
+        g.req();
     }
 }
 
@@ -60,13 +60,13 @@ fn lose_then_regain(raw: &str, stealer: &str, stolen: &str, lands: &[&str]) {
         ("Mountain", 1, false),
     ];
     cards.extend(lands.iter().map(|&land| (land, 0, false)));
-    let mut g = with(board(&[raw, ACT_OF_TREASON]), &cards);
+    let mut g = with(mtg_witness::board_executes(&[raw, ACT_OF_TREASON]), &cards);
     let paid: Vec<u32> = (6..6 + lands.len() as u32).collect();
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &paid);
-    let target_object = object(&g, 1);
+    let target_object = g.obj(1);
     settle(&mut g, &[target(target_object)]);
-    let (source, taken) = (object(&g, 0), object(&g, 1));
+    let (source, taken) = (g.obj(0), g.obj(1));
     assert_eq!(controller(&g, taken), PlayerId(0));
     assert_eq!(as_long_as(&g).len(), 1);
     let visible = g.visible_effects(PlayerId(3)).unwrap();
@@ -81,7 +81,10 @@ fn lose_then_regain(raw: &str, stealer: &str, stolen: &str, lands: &[&str]) {
     let ended = as_long_as(&g)[0].clone();
 
     to_next_main(&mut g);
-    cast_on(&mut g, 2, &[target(source)], &[3, 4, 5]);
+    g.play_spell(2)
+        .target_obj(source)
+        .pay(&[3, 4, 5])
+        .resolve_checked();
     assert_eq!(controller(&g, source), PlayerId(1));
     assert_eq!(controller(&g, taken), PlayerId(2));
     assert_eq!(g.current(source).unwrap().zone, Zone::Battlefield);
@@ -118,7 +121,7 @@ fn lose_then_regain(raw: &str, stealer: &str, stolen: &str, lands: &[&str]) {
         "pending duration invariant"
     );
 
-    next_turn(&mut g);
+    g.next_turn();
     assert_eq!(controller(&g, source), PlayerId(0));
     assert_eq!(controller(&g, taken), PlayerId(2));
     assert!(g.state.rules.effects.is_empty());
@@ -144,7 +147,7 @@ fn master_thief_returns_the_artifact_when_its_controller_loses_it() {
 #[test]
 fn master_thief_phasing_out_ends_the_duration() {
     let mut g = with(
-        board(&[MASTER_THIEF]),
+        mtg_witness::board_executes(&[MASTER_THIEF]),
         &[
             ("Master Thief", 0, true),
             ("Sol Ring", 2, false),
@@ -156,16 +159,16 @@ fn master_thief_phasing_out_ends_the_duration() {
     );
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[2, 3, 4, 5]);
-    let ring = object(&g, 1);
+    let ring = g.obj(1);
     settle(&mut g, &[target(ring)]);
     assert_eq!(controller(&g, ring), PlayerId(0));
-    let thief = object(&g, 0);
+    let thief = g.obj(0);
     g.phase_out_permanents(&[thief]).unwrap();
     assert_eq!(controller(&g, ring), PlayerId(2));
     assert!(g.state.rules.effects.is_empty());
     g.validate_state().unwrap();
     for _ in 0..4 {
-        next_turn(&mut g);
+        g.next_turn();
     }
     assert!(g.current(thief).unwrap().phased_out.is_none());
     assert_eq!(controller(&g, ring), PlayerId(2));
@@ -181,7 +184,7 @@ fn master_thief_phasing_out_ends_the_duration() {
 fn cast_aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
     Driver::cast(g, CardId(card));
     loop {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         let answer = match d.reason {
             Reason::ManaCostChoices => {
                 let Shape::Pick { slots, .. } = &d.shape else {
@@ -199,7 +202,7 @@ fn cast_aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
             Reason::Targets { .. } => d.entity_targets(vec![target(object)]),
             _ => break,
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     Driver::pay(g, lands);
 }
@@ -208,8 +211,8 @@ fn cast_aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
 /// stack, answering its targets with `targets`.
 fn respond_to_trigger(g: &mut Game, targets: &[TargetEntity]) {
     for _ in 0..20 {
-        let r = Driver::request(g, u64::MAX);
-        let source = object(g, 0);
+        let r = g.req();
+        let source = g.obj(0);
         let waiting =
             g.current(source).unwrap().zone == Zone::Battlefield && !g.state.rules.stack.is_empty();
         let answer = match r.reason {
@@ -218,7 +221,7 @@ fn respond_to_trigger(g: &mut Game, targets: &[TargetEntity]) {
             Reason::Priority => default_answer(&r),
             ref x => panic!("trigger {x:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("no response window");
 }
@@ -230,7 +233,7 @@ fn respond_to_trigger(g: &mut Game, targets: &[TargetEntity]) {
 /// of this permanent": a synthetic program from lowered faces whose bound
 /// starts false and becomes true within one resolution.
 fn warden() -> Definition {
-    let mut warden = lowered(THRULL_CHAMPION);
+    let mut warden = mtg_witness::lower_tiers(THRULL_CHAMPION, Tiers::EXECUTES);
     warden.name = "Synthetic Thrull Warden".into();
     warden.oracle_id = "0d3f0c1e-5b8a-4f43-9d6b-2b2f7f0a6c11".into();
     let program = &mut warden.activated[0].program;
@@ -270,15 +273,15 @@ fn warden() -> Definition {
 fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog.definitions.extend([
-        lowered(THRULL_CHAMPION),
-        lowered(ACT_OF_AGGRESSION),
+        mtg_witness::lower_tiers(THRULL_CHAMPION, Tiers::EXECUTES),
+        mtg_witness::lower_tiers(ACT_OF_AGGRESSION, Tiers::EXECUTES),
         warden(),
     ]);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let board = Board::new(catalog, "r4-continuous-effects").step(TurnStep::PrecombatMain);
+    let board = Board::from_catalog(catalog, "r4-continuous-effects");
     let mut g = with(
         board,
         &[
@@ -292,7 +295,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
             ("Mountain", 1, false),
         ],
     );
-    let (warden, thrull) = (object(&g, 0), object(&g, 1));
+    let (warden, thrull) = (g.obj(0), g.obj(1));
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -303,12 +306,12 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     respond_to_trigger(&mut g, &[target(thrull)]);
     cast_aggression(&mut g, 2, warden, &[3, 4, 5, 6, 7]);
     let choice = loop {
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         if r.reason == Reason::OptionalEffect {
             break r;
         }
         assert_eq!(r.reason, Reason::Priority);
-        g.respond(r.player, r.id, default_answer(&r)).unwrap();
+        g.reply(&r, default_answer(&r));
     };
     assert_eq!(controller(&g, warden), PlayerId(1));
     assert_eq!(controller(&g, thrull), PlayerId(2));
@@ -330,11 +333,11 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     let accept = choice
         .pick_one(&Candidate::Flag { flag: Flag::Accept })
         .unwrap();
-    g.respond(choice.player, choice.id, accept.clone()).unwrap();
+    g.reply(&choice, accept.clone());
     settle(&mut g, &[]);
-    let r = Driver::request(&mut resumed, u64::MAX);
+    let r = resumed.req();
     assert_eq!(r.id, choice.id);
-    resumed.respond(r.player, r.id, accept).unwrap();
+    resumed.reply(&r, accept);
     settle(&mut resumed, &[]);
     assert_eq!(resumed.snapshot().unwrap(), g.snapshot().unwrap());
 
@@ -346,7 +349,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
     assert_eq!(as_long_as(&g).len(), 1);
     restored(&g);
 
-    next_turn(&mut g);
+    g.next_turn();
     assert_eq!(controller(&g, warden), PlayerId(0));
     assert_eq!(controller(&g, thrull), PlayerId(0));
     restored(&g);
@@ -370,7 +373,7 @@ fn activate(g: &mut Game, source: ObjectId, host: ObjectId) {
 #[test]
 fn rootwater_keeps_control_while_any_aura_remains() {
     let mut g = with(
-        board(&[ROOTWATER_MATRIARCH, PACIFISM, DISENCHANT]),
+        mtg_witness::board_executes(&[ROOTWATER_MATRIARCH, PACIFISM, DISENCHANT]),
         &[
             ("Rootwater Matriarch", 0, false),
             ("Grizzly Bears", 1, false),
@@ -391,28 +394,43 @@ fn rootwater_keeps_control_while_any_aura_remains() {
             ("Plains", 0, false),
         ],
     );
-    let (matriarch, bears) = (object(&g, 0), object(&g, 1));
-    cast_on(&mut g, 2, &[target(bears)], &[7, 8]);
-    cast_on(&mut g, 3, &[target(bears)], &[9, 10]);
+    let (matriarch, bears) = (g.obj(0), g.obj(1));
+    g.play_spell(2)
+        .target_obj(bears)
+        .pay(&[7, 8])
+        .resolve_checked();
+    g.play_spell(3)
+        .target_obj(bears)
+        .pay(&[9, 10])
+        .resolve_checked();
     activate(&mut g, matriarch, bears);
     assert_eq!(controller(&g, bears), PlayerId(0));
     assert_eq!(as_long_as(&g).len(), 1);
     restored(&g);
 
-    let [first, second] = [2, 3].map(|card| object(&g, card));
-    cast_on(&mut g, 4, &[target(first)], &[11, 12]);
+    let [first, second] = [2, 3].map(|card| g.obj(card));
+    g.play_spell(4)
+        .target_obj(first)
+        .pay(&[11, 12])
+        .resolve_checked();
     assert_eq!(controller(&g, bears), PlayerId(0));
     assert_eq!(as_long_as(&g).len(), 1);
     restored(&g);
 
-    cast_on(&mut g, 5, &[target(second)], &[13, 14]);
+    g.play_spell(5)
+        .target_obj(second)
+        .pay(&[13, 14])
+        .resolve_checked();
     assert_eq!(controller(&g, bears), PlayerId(1));
     assert!(as_long_as(&g).is_empty());
     restored(&g);
 
-    cast_on(&mut g, 6, &[target(bears)], &[15, 16]);
+    g.play_spell(6)
+        .target_obj(bears)
+        .pay(&[15, 16])
+        .resolve_checked();
     assert_eq!(
-        g.current(object(&g, 6)).unwrap().attached_to,
+        g.current(g.obj(6)).unwrap().attached_to,
         Some(AttachmentHost::Object(bears))
     );
     assert_eq!(controller(&g, bears), PlayerId(1));

@@ -96,12 +96,7 @@ fn blocker_counts_bound_the_whole_declaration() {
     let Shape::Pick { rules, .. } = &d.shape else {
         panic!("blocks are picks")
     };
-    let index = |id| {
-        d.index(&Candidate::Object {
-            object: Driver::object(&g, id),
-        })
-        .unwrap()
-    };
+    let index = |id| d.index(&Candidate::Object { object: g.obj(id) }).unwrap();
     assert_eq!(
         rules,
         &vec![
@@ -148,7 +143,7 @@ fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, u32)> 
             let Candidate::Object { object } = &d.candidates[s.subject.unwrap() as usize] else {
                 panic!("attackers are objects")
             };
-            let id = (0..16).find(|i| Driver::object(g, *i) == *object).unwrap();
+            let id = (0..16).find(|i| g.obj(*i) == *object).unwrap();
             let mut players: Vec<_> = s
                 .allowed
                 .iter()
@@ -176,20 +171,6 @@ const TURN_SOURCES: &[&str] = &[
     RETURNED_PHALANX,
 ];
 
-/// Activate the board object's first ability, paying and resolving it.
-fn activate(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
-    let object = Driver::object(g, id);
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    g.finish_pay().targets(targets).resolve();
-    checked(g);
-}
-
 /// CR 508.1d, 611.2c: "Target creature attacks this turn if able" makes
 /// the announced creature's slot required for this turn only.
 #[test]
@@ -205,8 +186,13 @@ fn attacks_this_turn_if_able_requires_the_target() {
             ("Mountain", 0, B),
         ],
     );
-    let bears = Driver::object(&g, 1);
-    activate(&mut g, 0, vec![TargetEntity::Object { object: bears }]);
+    let bears = g.obj(1);
+    {
+        g.play_ability(0, 0)
+            .targets(vec![TargetEntity::Object { object: bears }])
+            .resolve();
+        assert_restorable(&g);
+    };
     let d = until(&mut g, &Reason::Attackers);
     let offer = attack_offer(&g, &d);
     assert_eq!(offer[&1], (vec![1, 2, 3], 1));
@@ -214,8 +200,7 @@ fn attacks_this_turn_if_able_requires_the_target() {
     let before = g.snapshot().unwrap();
     assert!(g.respond(d.player, d.id, d.attack(vec![])).is_err());
     assert_eq!(g.snapshot().unwrap(), before);
-    g.respond(d.player, d.id, d.attack(vec![(bears, PlayerId(2))]))
-        .unwrap();
+    g.reply(&d, d.attack(vec![(bears, PlayerId(2))]));
     checked(&g);
 }
 
@@ -233,7 +218,7 @@ fn combat_damage_assignment_uses_toughness_for_attackers_and_blockers() {
     );
     let d = attack(&mut g, &[0]);
     accepts(&mut g, &d, &[(1, 0), (2, 0)]);
-    let source = Driver::object(&g, 0);
+    let source = g.obj(0);
     let d = until(
         &mut g,
         &Reason::CombatDamage {
@@ -246,8 +231,8 @@ fn combat_damage_assignment_uses_toughness_for_attackers_and_blockers() {
     };
     assert_eq!(*total, 5.into());
     checked(&g);
-    let crow = Driver::object(&g, 1);
-    let bears = Driver::object(&g, 2);
+    let crow = g.obj(1);
+    let bears = g.obj(2);
     let before = g.snapshot().unwrap();
     assert!(
         g.respond(
@@ -258,12 +243,7 @@ fn combat_damage_assignment_uses_toughness_for_attackers_and_blockers() {
         .is_err()
     );
     assert_eq!(g.snapshot().unwrap(), before);
-    g.respond(
-        d.player,
-        d.id,
-        d.damage_to(vec![(crow, 2.into()), (bears, 3.into())]),
-    )
-    .unwrap();
+    g.reply(&d, d.damage_to(vec![(crow, 2.into()), (bears, 3.into())]));
     let _ = until(&mut g, &Reason::Priority);
     let doran = g
         .state
@@ -298,7 +278,7 @@ fn unlimited_blocking_allows_joint_lethal_assignments_from_two_tramplers() {
     // Leave the Bears unblocked so only the two chosen sources contribute
     // to the shared blocker. Joint assignments can divide lethal 2 + 2.
     accepts(&mut g, &d, &[(3, 0), (3, 1)]);
-    let source = Driver::object(&g, 0);
+    let source = g.obj(0);
     let d = until(
         &mut g,
         &Reason::CombatDamage {
@@ -341,8 +321,8 @@ fn unlimited_blocking_allows_joint_lethal_assignments_from_two_tramplers() {
         amounts: amounts.into_iter().map(Quantity::from).collect(),
     };
     assert!(g.respond(d.player, d.id, answer([1, 5, 2, 4])).is_err());
-    g.respond(d.player, d.id, answer([2, 4, 2, 4])).unwrap();
-    let source = Driver::object(&g, 3);
+    g.reply(&d, answer([2, 4, 2, 4]));
+    let source = g.obj(3);
     let d = until(
         &mut g,
         &Reason::CombatDamage {
@@ -350,13 +330,11 @@ fn unlimited_blocking_allows_joint_lethal_assignments_from_two_tramplers() {
             power: 1.into(),
         },
     );
-    let targets = [Driver::object(&g, 0), Driver::object(&g, 1)];
-    g.respond(
-        d.player,
-        d.id,
+    let targets = [g.obj(0), g.obj(1)];
+    g.reply(
+        &d,
         d.damage_to(vec![(targets[0], 0.into()), (targets[1], 1.into())]),
-    )
-    .unwrap();
+    );
     let _ = until(&mut g, &Reason::Priority);
     assert_eq!(g.state.rules.players[1].life, 30.into());
     checked(&g);
@@ -458,9 +436,9 @@ fn a_combat_rule_reads_each_creature_as_it_is_declared() {
             Declared::Blocks(attackers, expected) => {
                 let attacks = attackers
                     .iter()
-                    .map(|id| (Driver::object(&g, *id), PlayerId(1)))
+                    .map(|id| (g.obj(*id), PlayerId(1)))
                     .collect();
-                g.respond(d.player, d.id, d.attack(attacks)).unwrap();
+                g.reply(&d, d.attack(attacks));
                 let d = until(&mut g, &Reason::Blockers);
                 let mut offer = offered(&g, &d);
                 offer.retain(|_, attackers| !attackers.is_empty());
@@ -577,8 +555,13 @@ fn a_declaration_limit_counts_the_whole_declaration() {
             cards,
         );
         if cards[0].0 == "Heckling Fiends" {
-            let bears = Driver::object(&g, 2);
-            activate(&mut g, 0, vec![TargetEntity::Object { object: bears }]);
+            let bears = g.obj(2);
+            {
+                g.play_ability(0, 0)
+                    .targets(vec![TargetEntity::Object { object: bears }])
+                    .resolve();
+                assert_restorable(&g);
+            };
         }
         let mut d = until(&mut g, &Reason::Attackers);
         let mut attacked = false;
@@ -588,7 +571,7 @@ fn a_declaration_limit_counts_the_whole_declaration() {
                     d.attack(
                         attacks
                             .iter()
-                            .map(|(id, seat)| (Driver::object(&g, *id), PlayerId(*seat)))
+                            .map(|(id, seat)| (g.obj(*id), PlayerId(*seat)))
                             .collect(),
                     ),
                     stands,
@@ -597,16 +580,13 @@ fn a_declaration_limit_counts_the_whole_declaration() {
                     if !attacked {
                         let attacks = attackers
                             .iter()
-                            .map(|id| (Driver::object(&g, *id), PlayerId(1)))
+                            .map(|id| (g.obj(*id), PlayerId(1)))
                             .collect();
-                        g.respond(d.player, d.id, d.attack(attacks)).unwrap();
+                        g.reply(&d, d.attack(attacks));
                         d = until(&mut g, &Reason::Blockers);
                         attacked = true;
                     }
-                    let blocks = blocks
-                        .iter()
-                        .map(|(b, a)| (Driver::object(&g, *b), Driver::object(&g, *a)))
-                        .collect();
+                    let blocks = blocks.iter().map(|(b, a)| (g.obj(*b), g.obj(*a))).collect();
                     (d.block(blocks), stands)
                 }
             };

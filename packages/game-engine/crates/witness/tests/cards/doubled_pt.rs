@@ -20,34 +20,24 @@ const CHOOSE_YOUR_WEAPON: &str = record!("a3acb58d-3fb1-4602-8575-d78b716b0ea5")
 /// "Defender" (0/3).
 const WALL_OF_WOOD: &str = record!("aa5e6894-8c97-46f8-a0fd-07c6db51e9a7");
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen doubling witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 /// Seat 0's main phase with `cards` (name, in hand) in order, so card `i`
 /// is `CardId(i)`.
 fn game(records: &[&str], cards: &[(&str, bool)]) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog
         .definitions
-        .extend(records.iter().map(|raw| lowered(raw)));
+        .extend(records.iter().map(|raw| mtg_witness::lower(raw)));
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut b = Board::new(catalog, "cap74-doubled-pt").step(TurnStep::PrecombatMain);
+    let mut b = Board::from_catalog(catalog, "cap74-doubled-pt");
     for (name, in_hand) in cards {
         b = b.permanent_or_hand(name, 0, 0, *in_hand);
     }
-    Game::with_trace(
-        b.libraries("Island", 8).seed([74; 32]).prepare(),
-        TraceMode::Detailed,
-    )
+    b.libraries("Island", 8)
+        .seed([74; 32])
+        .game(TraceMode::Detailed)
 }
 
 fn checked(g: &Game) {
@@ -91,24 +81,6 @@ fn checked(g: &Game) {
     }
 }
 
-/// Pass priority until the stack is empty.
-fn resolve(g: &mut Game) {
-    for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
-        if g.state.rules.stack.is_empty() && d.reason == Reason::Priority {
-            break;
-        }
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        Driver::pass(g);
-    }
-    assert!(g.state.rules.stack.is_empty());
-}
-
-fn pt(g: &Game, card: u32) -> (Quantity, Quantity) {
-    let c = g.characteristics(Driver::object(g, card)).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
-}
-
 /// One step of a row.
 #[derive(Clone, Copy)]
 enum Step {
@@ -133,7 +105,7 @@ fn perform(g: &mut Game, step: Step) {
             lands,
         } => {
             Driver::cast(g, CardId(spell));
-            let mut d = Driver::request(g, u64::MAX);
+            let mut d = g.req();
             if let Some(mask) = mode {
                 let modes = d
                     .candidates
@@ -141,30 +113,28 @@ fn perform(g: &mut Game, step: Step) {
                     .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
                     .unwrap();
                 let pick = d.index(modes).unwrap();
-                g.respond(
-                    d.player,
-                    d.id,
+                g.reply(
+                    &d,
                     Answer::Pick {
                         picks: vec![vec![pick]],
                     },
-                )
-                .unwrap();
-                d = Driver::request(g, u64::MAX);
+                );
+                d = g.req();
             }
             assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            let answer = d.targets(vec![Driver::object(g, target)]);
-            g.respond(d.player, d.id, answer).unwrap();
+            let answer = d.targets(vec![g.obj(target)]);
+            g.reply(&d, answer);
             Driver::pay(g, lands);
         }
         Step::Combat => {
             while g.state.rules.turn.step != TurnStep::BeginningCombat {
-                let d = Driver::request(g, u64::MAX);
+                let d = g.req();
                 assert_eq!(d.reason, Reason::Priority, "{d:?}");
                 Driver::pass(g);
             }
         }
     }
-    resolve(g);
+    g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
     checked(g);
 }
 
@@ -275,7 +245,7 @@ fn doubling_reads_each_creatures_own_value() {
             perform(&mut g, *step);
             for (card, power, toughness) in *expected {
                 assert_eq!(
-                    pt(&g, *card),
+                    g.pt(g.obj(*card)),
                     p(*power, *toughness),
                     "{cards:?} card {card}"
                 );

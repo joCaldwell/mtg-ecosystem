@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-fn prepared(rows: &[(&str, bool)]) -> Prepared {
+fn board() -> Board {
     let mut c = FixtureCatalog::Witness.get().clone();
     for raw in [
         mtg_witness::record!("f90fe86c-5cca-483b-93c2-6e856fa01c88"),
@@ -23,27 +23,18 @@ fn prepared(rows: &[(&str, bool)]) -> Prepared {
     }
     c.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     c.validate().unwrap();
-    let mut board = Board::from_catalog(c, "intrinsic-indestructible-private");
-    for &(name, hand) in rows {
-        board = board.permanent_or_hand(name, 0, 0, hand);
-    }
-    board.libraries("Forest", 6).prepare()
+    Board::from_catalog(c, "intrinsic-indestructible-private")
 }
 
 #[test]
 fn indestructible_paid_myr_and_zero_relic_survive_damage_cleanup() {
-    let mut g = Game::with_trace(
-        prepared(&[
-            ("Darksteel Myr", true),
-            ("Darksteel Relic", true),
-            ("Lightning Bolt", true),
-            ("Mountain", false),
-            ("Mountain", false),
-            ("Mountain", false),
-            ("Mountain", false),
-        ]),
-        TraceMode::Detailed,
-    );
+    let mut g = board()
+        .hand(0, "Darksteel Myr")
+        .hand(0, "Darksteel Relic")
+        .hand(0, "Lightning Bolt")
+        .battlefield_n(0, "Mountain", 4)
+        .libraries("Forest", 6)
+        .start();
     let r = g.req();
     let before = g.snapshot().unwrap();
     assert!(
@@ -54,8 +45,8 @@ fn indestructible_paid_myr_and_zero_relic_survive_damage_cleanup() {
     g.play_spell(0).resolve();
     g.play_spell(1).resolve();
     let (myr, relic) = (g.obj(0), g.obj(1));
-    assert_eq!(g.current(myr).unwrap().zone, Zone::Battlefield);
-    assert_eq!(g.current(relic).unwrap().zone, Zone::Battlefield);
+    assert_eq!(g.card_zone(0), Some(Zone::Battlefield));
+    assert_eq!(g.card_zone(1), Some(Zone::Battlefield));
     assert_eq!(
         g.state.rules.objects.values().filter(|o| o.tapped).count(),
         3
@@ -85,15 +76,12 @@ fn indestructible_paid_myr_and_zero_relic_survive_damage_cleanup() {
 
 #[test]
 fn indestructible_zero_toughness_dies() {
-    let mut g = Game::with_trace(
-        prepared(&[
-            ("Darksteel Myr", false),
-            ("Disfigure", true),
-            ("Swamp", false),
-        ]),
-        TraceMode::Detailed,
-    );
-    g.req();
+    let mut g = board()
+        .battlefield(0, "Darksteel Myr")
+        .hand(0, "Disfigure")
+        .battlefield(0, "Swamp")
+        .libraries("Forest", 6)
+        .start();
     let myr = g.obj(0);
     g.play_spell(1).target_obj(myr).resolve();
     assert!(matches!(g.card_zone(0), Some(Zone::Graveyard { .. })));
