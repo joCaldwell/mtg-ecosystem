@@ -421,55 +421,55 @@ fn malanthrope_counts_the_creature_cards_exiled_this_way() {
 /// Wrath ruling, 2019-01-25); a stolen one counts for its controller.
 #[test]
 fn event_results_count_what_happened() {
-    let bears = |b: Board, owner, controller| {
-        b.permanent_or_hand("Grizzly Bears", owner, controller, false)
-    };
-    let wrath = board_of(vec![], &[KAYAS_WRATH, REST_IN_PEACE]).permanent_or_hand(
+    let (bears, swamp, plains) = ("Grizzly Bears", "Swamp", "Plains");
+    // Seat 1 owns cards 2-3 and seat 0 controls card 2 (stolen).
+    let wrath = [
         "Kaya's Wrath",
-        0,
-        0,
-        true,
-    );
-    let wrath = bears(bears(bears(wrath, 0, 0), 1, 0), 1, 1).permanent_or_hand(
+        bears,
+        bears,
+        bears,
+        plains,
+        plains,
+        swamp,
+        swamp,
         "Rest in Peace",
-        1,
-        1,
-        false,
-    );
-    let syphon = board_of(vec![], &[SYPHON_FLESH]).permanent_or_hand("Syphon Flesh", 0, 0, true);
-    let syphon = bears(bears(syphon, 1, 1), 0, 0);
-    let observe = |g: &Game| {
-        (
-            g.state.rules.players[0].life.clone(),
-            g.state.rules.tokens.len(),
-        )
-    };
-    for (board, first, lands, gained, tokens) in [
-        (wrath, 5, &["Plains", "Plains", "Swamp", "Swamp"][..], 2, 0),
-        (syphon, 3, &["Swamp"; 5][..], 0, 1),
-    ] {
-        let board = lands
+    ];
+    let syphon = [
+        "Syphon Flesh",
+        bears,
+        bears,
+        bears,
+        swamp,
+        swamp,
+        swamp,
+        swamp,
+        swamp,
+    ];
+    let rows: [(&[&str], _, i64, usize); 2] = [
+        (&[KAYAS_WRATH, REST_IN_PEACE], wrath, 2, 0),
+        (&[SYPHON_FLESH], syphon, 0, 1),
+    ];
+    for (records, cards, gained, tokens) in rows {
+        let board = cards
             .iter()
-            .fold(board, |b, land| b.permanent_or_hand(land, 0, 0, false));
+            .enumerate()
+            .fold(board_of(vec![], records), |b, (i, name)| {
+                let owner = u8::from((2..4).contains(&i));
+                b.permanent_or_hand(name, owner, owner * u8::from(i != 2), i == 0)
+            });
         let mut g = Game::new(board.empty_libraries().prepare());
-        let (mut life, before) = observe(&g);
+        let mut life = g.state.rules.players[0].life.clone();
         life.add(&Quantity::from(gained));
         Driver::cast(&mut g, CardId(0));
-        Driver::pay(
-            &mut g,
-            &(first..first + lands.len() as u32).collect::<Vec<_>>(),
+        let lands = (0..9).filter(|&i| [swamp, plains].contains(&cards[i as usize]));
+        Driver::pay(&mut g, &lands.collect::<Vec<_>>());
+        settle(&mut g);
+        assert_eq!(
+            (
+                g.state.rules.players[0].life.clone(),
+                g.state.rules.tokens.len()
+            ),
+            (life, tokens)
         );
-        // Each player's one sacrifice choice, then priority until it settles.
-        while !matches!(&g.state.rules.frame, Frame::Priority) || !g.state.rules.stack.is_empty() {
-            let d = Driver::request(&mut g, u64::MAX);
-            match d.reason {
-                Reason::Priority => Driver::pass(&mut g),
-                _ => g
-                    .respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
-                    .unwrap(),
-            }
-        }
-        checked(&g);
-        assert_eq!(observe(&g), (life, before + tokens));
     }
 }
