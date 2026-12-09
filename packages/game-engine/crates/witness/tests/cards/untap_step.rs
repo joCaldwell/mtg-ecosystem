@@ -1,422 +1,113 @@
-//! Statics that change what untaps in an untap step (CR 502.3): the step
-//! leaves out each tapped permanent a "doesn't untap" rule covers, read once
-//! from current control and characteristics; an untap by an ability is
-//! another path and still untaps. "Untap … during each other player's untap
-//! step" adds permanents to another player's step. "Players can't untap
-//! more than N" limits what the active player picks (CR 101.2). Pinned
-//! CR 101.2, 502.3, 502.4:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::CounterKind;
-use mtg_core::ActivatedAbilityIdentity;
+//! Untap step statics (doesn't untap, Seedborn Muse join, Static Orb + Winter Moon limits,
+//! and one-step vs as-long-as-controlled untap skips). CR 101.2, 502.3-4.
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, setup};
 use std::collections::BTreeSet;
 
-use mtg_witness::record;
-
-/// "Enchant creature / When this Aura enters, tap enchanted creature. /
-/// Enchanted creature doesn't untap during its controller's untap step."
 const CLAUSTROPHOBIA: &str = record!("62d8c8c8-bc24-42f2-9e2e-9efd08e47bb1");
-/// "This artifact doesn't untap during your untap step. / {T}: Add {C}{C}{C}.
-/// / {3}: Untap this artifact."
 const BASALT_MONOLITH: &str = record!("6b8cf2a0-b045-4d91-9d91-c602d40c6237");
-/// "Creatures with power 3 or greater don't untap during their controllers'
-/// untap steps."
 const MEEKSTONE: &str = record!("5ba73182-30a7-4bad-9cb6-c0feecc2db33");
-/// A vanilla 3/3.
-const CENTAUR_COURSER: &str = record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
-/// "Untap all permanents you control during each other player's untap step."
 const SEEDBORN_MUSE: &str = record!("463865bc-087e-477b-9e86-84e77f1ad931");
-/// "This spell can't be countered. … Tap up to two target creatures and put a
-/// stun counter on each of them. Investigate."
 const OUT_COLD: &str = record!("2d16d51b-47e0-4cdc-83dd-a805ba50bd83");
-/// "As long as this artifact is untapped, players can't untap more than two
-/// permanents during their untap steps."
 const STATIC_ORB: &str = record!("0004ebd0-dfd6-4276-b4a6-de0003e94237");
-/// "Players can't untap more than one nonbasic land during their untap
-/// steps."
 const WINTER_MOON: &str = record!("b922f057-1c91-43eb-b74a-8a933b1be2d2");
-/// "{T}: Add {C}. / {G}, {T}: Untap target Elf."
-const WIREWOOD_LODGE: &str = record!("1275653f-de4e-4fe9-aad8-88555fa11680");
-/// "{T}: Add {C}. / {T}: This land deals 1 damage to target attacking
-/// creature. …"
-const DESERT: &str = record!("195107ad-879d-4b02-a44a-a3ba70fedf88");
-/// "Trample / If you tap a land for mana, add an additional one mana of any
-/// type that land produced. / Whenever an opponent taps a land for mana, that
-/// land doesn't untap during its controller's next untap step."
 const VORINCLEX: &str = record!("dbf0ad03-ab31-49d2-89b1-05b45948a61f");
-/// "When this creature enters, tap target red or green creature an opponent
-/// controls. That creature doesn't untap during its controller's untap step
-/// for as long as you control this creature."
 const TIDEBINDER_MAGE: &str = record!("f881378b-b539-4ea8-981d-e01ee82af105");
-/// "Tap target creature. It doesn't untap during its controller's next untap
-/// step. / Draw a card."
 const CRIPPLING_CHILL: &str = record!("4459117a-d11c-44f4-9aac-caefc5b2d6f2");
-/// "Enchant creature / You control enchanted creature."
 const CONTROL_MAGIC: &str = record!("cd0d7141-46d2-4aa3-bc77-6b3b4513803e");
 
-fn catalog() -> Catalog {
-    mtg_witness::catalog_defs(
-        [
-            CLAUSTROPHOBIA,
-            BASALT_MONOLITH,
-            MEEKSTONE,
-            CENTAUR_COURSER,
-            SEEDBORN_MUSE,
-            OUT_COLD,
-            STATIC_ORB,
-            WINTER_MOON,
-            WIREWOOD_LODGE,
-            DESERT,
-            VORINCLEX,
-            TIDEBINDER_MAGE,
-            CRIPPLING_CHILL,
-            CONTROL_MAGIC,
-        ]
-        .map(mtg_witness::lower),
-    )
-}
-
-/// Pass until `seat` holds priority in its precombat main phase.
-fn main_phase_of(g: &mut Game, seat: PlayerId) {
-    for _ in 0..200 {
-        let r = g.req();
-        if r.player == seat
-            && g.state.rules.active == Some(seat)
-            && g.state.rules.turn.step == TurnStep::PrecombatMain
-            && g.state.rules.stack.is_empty()
-        {
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => default_answer(&r),
-            Reason::Attackers => r.attack(vec![]),
-            Reason::Blockers => r.block(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.reply(&r, answer);
-    }
-    panic!("no main phase for {seat:?}");
-}
-
-fn tapped(g: &Game, card: u32) -> bool {
-    g.state.rules.objects[&CardId(card)].tapped
-}
-
-/// Seat 0 casts Claustrophobia on its own Grizzly Bears, paying with Basalt
-/// Monolith's {C}{C}{C}, and attacks with a 3/3 and a 2/2 while seat 1's
-/// Meekstone is out. In seat 0's next untap step the enchanted Bears, the
-/// Monolith and the 3/3 stay tapped; the 2/2 and the Islands untap. The
-/// Monolith's own "{3}: Untap" still untaps it.
-#[test]
-fn statics_keep_permanents_tapped_in_their_controllers_untap_step() {
-    let rows = [
-        ("Claustrophobia", 0, true),   // 0
-        ("Grizzly Bears", 0, false),   // 1: enchanted
-        ("Basalt Monolith", 0, false), // 2
-        ("Centaur Courser", 0, false), // 3: power 3
-        ("Grizzly Bears", 0, false),   // 4: power 2
-        ("Meekstone", 1, false),       // 5
-        ("Island", 0, false),          // 6
-        ("Island", 0, false),          // 7
-        ("Island", 0, false),          // 8
-    ];
-    let mut board = Board::from_catalog(catalog(), "untap-step-witness");
-    for (name, seat, hand) in rows {
-        board = board.permanent_or_hand(name, seat, seat, hand);
-    }
-    let mut g = Game::new(board.libraries("Forest", 6).prepare());
-    let object = |g: &Game, card| g.obj(card);
-
-    Driver::cast(&mut g, CardId(0));
-    let r = g.req();
-    let bears = r
-        .index(&Candidate::Object {
-            object: object(&g, 1),
-        })
-        .unwrap();
-    Driver::answer(
-        &mut g,
-        u64::MAX,
-        Answer::Pick {
-            picks: vec![vec![bears]],
-        },
-    );
-    Driver::pay(&mut g, &[2, 6, 7]);
-    g.settle_stack();
-    assert!(
-        tapped(&g, 1),
-        "Claustrophobia taps the creature it enters on"
-    );
-    for _ in 0..16 {
-        let r = g.req();
-        if r.reason == Reason::Attackers {
-            let attackers = [3, 4].map(|card| (object(&g, card), PlayerId(1)));
-            g.respond(r.player, r.id, r.attack(attackers.into()))
-                .unwrap();
-            break;
-        }
-        g.respond(r.player, r.id, default_answer(&r)).unwrap();
-    }
-
-    main_phase_of(&mut g, PlayerId(1));
-    main_phase_of(&mut g, PlayerId(0));
-    let kept = [1, 2, 3].map(|card| tapped(&g, card));
-    let untapped = [4, 6, 7].map(|card| !tapped(&g, card));
-    assert_eq!((kept, untapped), ([true; 3], [true; 3]));
-    assert_recoverable((&g).into());
-
-    let monolith = object(&g, 2);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: monolith,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut g, &[6, 7, 8]);
-    g.settle_stack();
-    assert!(!tapped(&g, 2), "an ability's untap is not the untap step's");
-}
-
-/// Seat 0 controls Seedborn Muse, casts Claustrophobia on one of its Bears
-/// and Out Cold on the other, tapping all seven Islands. In seat 1's untap
-/// step seat 0's permanents untap too: the Islands, and the Claustrophobia
-/// Bears, since that step isn't its controller's. The stunned Bears loses its
-/// stun counter instead.
-#[test]
-fn seedborn_muse_untaps_its_controllers_permanents_in_other_players_steps() {
-    let mut board = Board::from_catalog(catalog(), "untap-step-join-witness");
-    for (name, hand) in [
-        ("Seedborn Muse", false), // 0
-        ("Grizzly Bears", false), // 1: Claustrophobia
-        ("Grizzly Bears", false), // 2: Out Cold
-        ("Claustrophobia", true), // 3
-        ("Out Cold", true),       // 4
-    ] {
-        board = board.permanent_or_hand(name, 0, 0, hand);
-    }
-    for _ in 0..7 {
-        board = board.battlefield(0, "Island"); // 5..=11
-    }
-    let mut g = Game::new(board.libraries("Forest", 6).prepare());
-    let pick = |g: &mut Game, card| {
-        let object = g.obj(card);
-        let r = g.req();
-        let index = r.index(&Candidate::Object { object }).unwrap();
-        Driver::answer(
-            g,
-            u64::MAX,
-            Answer::Pick {
-                picks: vec![vec![index]],
-            },
-        );
-    };
-
-    Driver::cast(&mut g, CardId(3));
-    pick(&mut g, 1);
-    Driver::pay(&mut g, &[5, 6, 7]);
-    g.settle_stack();
-    Driver::cast(&mut g, CardId(4));
-    pick(&mut g, 2);
-    Driver::pay(&mut g, &[8, 9, 10, 11]);
-    g.settle_stack();
-    let stunned = g.obj(2);
-    let stun = |g: &Game| {
-        g.current(stunned)
-            .unwrap()
-            .counter_count(&CounterKind::Stun)
-    };
-    assert!((5..=11).chain([1, 2]).all(|card| tapped(&g, card)));
-    assert_eq!(stun(&g), Quantity::from(1));
-
-    main_phase_of(&mut g, PlayerId(1));
-    assert!((5..=11).chain([1]).all(|card| !tapped(&g, card)));
-    assert_eq!((tapped(&g, 2), stun(&g)), (true, Quantity::from(0)));
-    assert_recoverable((&g).into());
-}
-
-/// Passes until seat 0's untap step asks what untaps, or until seat 0's next
-/// main phase when it asks nothing; returns the offered permanents, if asked.
 fn untap_question(g: &mut Game) -> Option<BTreeSet<ObjectId>> {
     let mut left = false;
-    for _ in 0..200 {
-        let r = g.req();
+    loop {
+        let d = g.req();
         let main = g.state.rules.active == Some(PlayerId(0))
             && g.state.rules.turn.step == TurnStep::PrecombatMain;
         left |= !main;
-        let answer = match r.reason {
+        match d.reason {
             Reason::UntapStep { .. } => {
-                assert_eq!(r.player, PlayerId(0));
-                return Some(
-                    r.candidates
-                        .iter()
-                        .map(|c| match c {
-                            Candidate::Object { object } => *object,
-                            other => panic!("untap candidate {other:?}"),
-                        })
-                        .collect(),
-                );
+                assert_eq!(d.player, PlayerId(0));
+                return Some(d.objects_offered().into_iter().collect());
             }
-            Reason::Priority if left && main && r.player == PlayerId(0) => return None,
-            Reason::Priority => default_answer(&r),
-            Reason::Attackers => r.attack(vec![]),
-            Reason::Blockers => r.block(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.reply(&r, answer);
+            Reason::Priority if left && main && d.player == PlayerId(0) => return None,
+            Reason::Priority => Driver::pass(g),
+            Reason::Attackers => g.reply(&d, d.attack(vec![])),
+            Reason::Blockers => g.reply(&d, d.block(vec![])),
+            ref r => panic!("unexpected untap boundary {r:?}"),
+        }
     }
-    panic!("no untap step for seat 0");
 }
 
-/// Seat 0 controls Static Orb and Winter Moon and taps Wirewood Lodge,
-/// Desert and Sol Ring for mana. In its next untap step at most two
-/// permanents and one nonbasic land untap, so {Lodge, Ring} and {Desert, Ring}
-/// are the full sets: it picks Ring, is asked again between Lodge and Desert,
-/// picks Lodge, and Desert stays tapped. Then Icy Manipulator taps the Orb:
-/// with the Orb tapped only Winter Moon limits, so Ring, Icy, the Orb and the
-/// Island all untap and only the two nonbasic lands are offered.
 #[test]
-fn untap_limits_bind_together() {
-    let mut board = Board::from_catalog(catalog(), "untap-step-limit-witness");
-    for name in [
-        "Static Orb",      // 0
-        "Winter Moon",     // 1
-        "Wirewood Lodge",  // 2
-        "Desert",          // 3
-        "Sol Ring",        // 4
-        "Icy Manipulator", // 5
-        "Island",          // 6
-    ] {
-        board = board.battlefield(0, name);
-    }
-    let mut g = Game::new(board.libraries("Forest", 6).prepare());
-    let object = |g: &Game, card| g.obj(card);
-    let set =
-        |g: &Game, cards: &[u32]| cards.iter().map(|c| object(g, *c)).collect::<BTreeSet<_>>();
-    let pick = |g: &mut Game, card| {
-        let picked = object(g, card);
-        Driver::pick_object(g, picked);
-    };
-    let tap = |g: &mut Game, card| {
-        let object = g.obj(card);
-        Driver::action(g, Action::ActivateMana { object });
-    };
-    for card in [2, 3, 4] {
-        tap(&mut g, card);
-    }
-    g.req();
-    assert!([2, 3, 4].iter().all(|card| tapped(&g, *card)));
-
-    assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3, 4])));
-    pick(&mut g, 4);
-    assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3])));
-    assert_recoverable((&g).into());
-    pick(&mut g, 2);
-    assert_eq!(untap_question(&mut g), None);
-    assert_eq!([2, 3, 4].map(|card| tapped(&g, card)), [false, true, false]);
-
-    tap(&mut g, 2);
-    let (icy, orb) = (object(&g, 5), object(&g, 0));
-    let activate = g.next_test_decision().select(Candidate::Action {
-        action: Action::ActivateAbility {
-            object: icy,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    });
-    Driver::answer(&mut g, u64::MAX, activate);
-    let targets = g.next_test_decision().targets(vec![orb]);
-    Driver::answer(&mut g, u64::MAX, targets);
-    Driver::pay(&mut g, &[6]);
-    g.settle_stack();
-    assert!([0, 2, 3, 5, 6].iter().all(|card| tapped(&g, *card)));
-
-    assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3])));
-    pick(&mut g, 3);
-    assert_eq!(untap_question(&mut g), None);
-    assert_eq!(
-        [0, 2, 3, 5, 6].map(|card| tapped(&g, card)),
-        [false, true, false, false, false]
+fn untap_step_statics_join_limits_and_skips() {
+    // Claustrophobia + Basalt Monolith + Meekstone (Dreadmaw 6/6 stays tapped, Bears 2/2 untaps);
+    // Monolith's own {3} untap ability still untaps it.
+    let mut g = setup(
+        &[CLAUSTROPHOBIA, BASALT_MONOLITH, MEEKSTONE],
+        "any; 0H Claustrophobia; 0B Grizzly Bears; 0B Basalt Monolith; 0B Colossal Dreadmaw; \
+         0B Grizzly Bears; 1B Meekstone; 0B Island*3; libs Forest*6",
     );
-}
+    exec(&mut g, "play 0 t=1 pay=2,6,7; settle_stack");
+    check(&g, "tap 1=y");
+    exec(&mut g, "atk 3->1,4->1; to_main 1; to_main 0; recover");
+    check(&g, "tap 1=y; tap 2=y; tap 3=y; tap 4=n; tap 6=n; tap 7=n");
+    exec(&mut g, "use 2 pay=6,7,8; settle_stack");
+    check(&g, "tap 2=n");
 
-/// Resolves the stack, answering each target request with `pick`.
-fn settle_picking(g: &mut Game, pick: ObjectId) {
-    for _ in 0..32 {
-        let r = g.req();
-        if g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty() {
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => default_answer(&r),
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
-            },
-            _ => r.entity_targets(vec![TargetEntity::Object { object: pick }]),
-        };
-        g.reply(&r, answer);
-    }
-    panic!("the stack never settled");
-}
+    // Seedborn Muse untaps Islands + Claustrophobia'd Bears in seat 1's step; Out Cold spends stun counter.
+    let mut g = setup(
+        &[SEEDBORN_MUSE, CLAUSTROPHOBIA, OUT_COLD],
+        "any; 0B Seedborn Muse; 0B Grizzly Bears*2; 0H Claustrophobia; 0H Out Cold; \
+         0B Island*7; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "play 3 t=1 pay=5,6,7; settle_stack; play 4 t=2 pay=8,9,10,11; settle_stack",
+    );
+    check(&g, "tap 1=y; tap 2=y; ctr 2:stun=1; tap 5=y; tap 11=y");
+    exec(&mut g, "to_main 1; recover");
+    check(&g, "tap 1=n; tap 5=n; tap 11=n; tap 2=y; ctr 2:stun=0");
 
-/// Seat 1 controls Vorinclex, so each land seat 0 taps for mana skips seat
-/// 0's next untap step. Seat 0 casts Crippling Chill on seat 1's Courser,
-/// takes it with Control Magic, then casts Tidebinder Mage, which taps seat
-/// 1's Bears for as long as seat 0 controls the Mage. Seat 1's step untaps
-/// nothing: the Courser is seat 0's by then. Seat 0's step keeps the Islands
-/// and the Courser tapped and uses up both "next" rules. Murder on the Mage
-/// frees the Bears in seat 1's following step; seat 0's following step
-/// untaps the Islands and the Courser, and keeps the Swamps Murder tapped.
-#[test]
-fn untap_skips_last_one_step_or_as_long_as_the_source_stays() {
-    let mut board = Board::from_catalog(catalog(), "untap-skip-witness");
-    for (name, hand) in [
-        ("Tidebinder Mage", true), // 0
-        ("Crippling Chill", true), // 1
-        ("Control Magic", true),   // 2
-        ("Murder", true),          // 3
-    ] {
-        board = board.permanent_or_hand(name, 0, 0, hand);
-    }
-    for name in ["Island"; 9].into_iter().chain(["Swamp"; 3]) {
-        board = board.battlefield(0, name); // 4..=12, 13..=15
-    }
-    for name in [
-        "Vorinclex, Voice of Hunger",
-        "Grizzly Bears",
-        "Centaur Courser",
-    ] {
-        board = board.battlefield(1, name); // 16, 17, 18
-    }
-    let mut g = Game::new(board.libraries("Forest", 6).prepare());
-    let object = |g: &Game, card| g.obj(card);
-    let (bears, courser) = (object(&g, 17), object(&g, 18));
-    let cast = |g: &mut Game, card, pick, lands: &[u32]| {
-        Driver::cast(g, CardId(card));
-        if let Some(pick) = pick {
-            let targets = g.next_test_decision().targets(vec![pick]);
-            Driver::answer(g, u64::MAX, targets);
-        }
-        Driver::pay(g, lands);
-        settle_picking(g, bears);
-    };
-    cast(&mut g, 1, Some(courser), &[4, 5, 6]);
-    cast(&mut g, 2, Some(courser), &[7, 8, 9, 10]);
-    cast(&mut g, 0, None, &[11, 12]);
-    let islands = 4..=12;
-    assert!(islands.clone().chain([17, 18]).all(|card| tapped(&g, card)));
-    assert_eq!(g.current(courser).unwrap().controller, PlayerId(0));
+    // Static Orb (max 2 permanents) + Winter Moon (max 1 nonbasic land) bind together, then Icy taps Orb.
+    let mut g = setup(
+        &[STATIC_ORB, WINTER_MOON],
+        "any; 0B Static Orb; 0B Winter Moon; 0B Crumbling Necropolis*2; 0B Sol Ring; \
+         0B Icy Manipulator; 0B Island; libs Forest*6",
+    );
+    let set = |g: &Game, cs: &[u32]| cs.iter().map(|&c| g.obj(c)).collect::<BTreeSet<_>>();
+    exec(&mut g, "mana 2; col U; mana 3; col U; mana 4; req");
+    check(&g, "tap 2=y; tap 3=y; tap 4=y");
+    assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3, 4])));
+    exec(&mut g, "pickc 4");
+    assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3])));
+    exec(&mut g, "recover; pickc 2");
+    assert_eq!(untap_question(&mut g), None);
+    check(&g, "tap 2=n; tap 3=y; tap 4=n");
 
-    main_phase_of(&mut g, PlayerId(1));
-    assert!(islands.clone().chain([17, 18]).all(|card| tapped(&g, card)));
-    main_phase_of(&mut g, PlayerId(0));
-    assert!(islands.clone().chain([17, 18]).all(|card| tapped(&g, card)));
-    assert_recoverable((&g).into());
+    exec(&mut g, "mana 2; col U; use 5 t=0 pay=6; settle_stack");
+    check(&g, "tap 0=y; tap 2=y; tap 3=y; tap 5=y; tap 6=y");
+    assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3])));
+    exec(&mut g, "pickc 3");
+    assert_eq!(untap_question(&mut g), None);
+    check(&g, "tap 0=n; tap 2=y; tap 3=n; tap 5=n; tap 6=n");
 
-    let mage = object(&g, 0);
-    cast(&mut g, 3, Some(mage), &[13, 14, 15]);
-    main_phase_of(&mut g, PlayerId(1));
-    assert!(!tapped(&g, 17), "the Mage's rule ends when it leaves");
-    main_phase_of(&mut g, PlayerId(0));
-    assert!(islands.clone().chain([18]).all(|card| !tapped(&g, card)));
-    assert!((13..=15).all(|card| tapped(&g, card)));
+    // Vorinclex + Crippling Chill + Control Magic + Tidebinder Mage: one-step skips vs as-long-as-controlled.
+    let mut g = setup(
+        &[VORINCLEX, TIDEBINDER_MAGE, CRIPPLING_CHILL, CONTROL_MAGIC],
+        "any; 0H Tidebinder Mage; 0H Crippling Chill; 0H Control Magic; 0H Murder; \
+         0B Island*9; 0B Swamp*3; 1B Vorinclex, Voice of Hunger; 1B Grizzly Bears; 1B Colossal Dreadmaw; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "cast 1; t 18; pay 4,5,6; settle_order; cast 2; t 18; pay 7,8,9,10; settle_order; \
+         cast 0; pay 11,12; order 0,1; choice; t 17; settle_order",
+    );
+    check(&g, "ctrl 18=0; tap 4=y; tap 12=y; tap 17=y; tap 18=y");
+    exec(&mut g, "to_main 1");
+    check(&g, "tap 4=y; tap 12=y; tap 17=y; tap 18=y");
+    exec(&mut g, "to_main 0; recover");
+    check(&g, "tap 4=y; tap 12=y; tap 17=y; tap 18=y");
+    exec(&mut g, "cast 3; t 0; pay 13,14,15; settle_order; to_main 1");
+    check(&g, "tap 17=n");
+    exec(&mut g, "to_main 0");
+    check(&g, "tap 4=n; tap 12=n; tap 18=n; tap 13=y; tap 15=y");
 }

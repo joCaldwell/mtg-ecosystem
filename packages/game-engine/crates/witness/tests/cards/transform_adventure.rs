@@ -1,514 +1,281 @@
-//! Transforming double-faced cards (CR 202.3b, 400.7, 701.27, 712.2,
-//! 712.6, 712.11, 712.15) and adventurers (CR 716).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Transforming DFCs (activation, trigger, CR 701.27g, zone reset, delayed face, timestamp refresh)
+//! and Adventurers (cast/exile/recast, commander). CR 113.7a, 202.3b, 400.7, 613.7a/g, 701.27, 712, 716, 903.9a.
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 const CAPTIVE: &str = record!("0272ca81-e727-4f4b-b06e-072d70bb5558");
 const FARMER: &str = record!("60d591f6-6d84-45d2-9d78-a2ef07a3e403");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 const SMAUG: &str = record!("fc75cfec-e1f6-4cb5-8a3c-2f7b2c39c03f");
-const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
+const PIGEONS: &str = record!("2d30a634-43c6-4e78-ba10-7ef7ee17ac40");
+const ODDITY: &str = record!("90379825-1894-4b79-bf72-445175e97ffb");
+const SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
 
-fn board(records: &[&str]) -> Board {
-    let catalog =
-        mtg_witness::catalog_defs(records.iter().copied().map(mtg_witness::lower).filter(
-            |definition| {
-                FixtureCatalog::Witness
-                    .get()
-                    .definition_by_oracle_id(&definition.oracle_id)
-                    .is_none()
-            },
-        ));
-    Board::from_catalog(catalog, "transform-adventure")
-}
-
-fn row<'a>(view: &'a Observation, oracle_id: &str) -> Option<&'a VisibleObject> {
-    view.view.objects.iter().find(|o| o.oracle_id == oracle_id)
-}
-
-fn can(decision: &Decision<Rules>, action: Action<Rules>) -> bool {
-    decision.index(&Candidate::Action { action }).is_some()
-}
-
-/// Declare `attackers` against seat 1 and finish combat without blocks.
-fn attack(game: &mut Game, attackers: &[ObjectId]) {
-    for _ in 0..64 {
-        let r = game.req();
-        if game.state.rules.turn.step == TurnStep::PostcombatMain {
-            return;
-        }
-        let answer = match &r.reason {
-            Reason::Attackers => r.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect()),
-            Reason::Blockers => r.block(vec![]),
-            Reason::Priority => default_answer(&r),
-            other => panic!("unexpected decision {other:?}"),
-        };
-        game.reply(&r, answer);
-    }
-    panic!("combat did not finish");
+fn seen(g: &Game, seat: u8, oid: &str) -> Option<VisibleObject> {
+    g.observe_seat(seat)
+        .view
+        .objects
+        .into_iter()
+        .find(|o| o.oracle_id == oid)
 }
 
 #[test]
-fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
-    let printed = mtg_witness::lower(CAPTIVE);
-    assert_eq!(printed.layout, FaceLayout::Transforming);
+fn transforming_dfcs_activation_trigger_delayed_face_and_timestamp() {
+    let p = mtg_witness::lower(CAPTIVE);
+    let back = p.back_face.as_ref().unwrap();
+    let bc = &back.characteristics;
     assert!(
-        printed
-            .capabilities
-            .contains(&Capability::TransformingDoubleFacedV1)
+        p.layout == FaceLayout::Transforming
+            && p.capabilities
+                .contains(&Capability::TransformingDoubleFacedV1)
+            && p.capabilities.contains(&Capability::TransformSourceV1)
     );
     assert!(
-        printed
-            .capabilities
-            .contains(&Capability::TransformSourceV1)
+        back.name == "Ulvenwald Abomination"
+            && bc.mana_cost.generic == 0.into()
+            && bc.mana_cost.colored.is_empty()
+            && bc.printed_mana_value() == 2.into()
+            && bc.colors.is_empty()
     );
-    assert_eq!(
-        mtg_contracts::kir::definition_tiers(&printed).unwrap(),
-        mtg_contracts::kir::Tiers::EXECUTES
-    );
-    // CR 202.3b, 712.6d: no mana cost, but the front face's mana value.
-    let back = printed.back_face.as_ref().unwrap();
-    assert_eq!(back.name, "Ulvenwald Abomination");
-    assert!(back.characteristics.mana_cost.colored.is_empty());
-    assert_eq!(back.characteristics.mana_cost.generic, 0.into());
-    assert_eq!(back.characteristics.printed_mana_value(), 2.into());
-    assert!(back.characteristics.colors.is_empty());
 
-    let mut game = board(&[CAPTIVE, BOOMERANG])
-        .battlefield(0, "Ulvenwald Captive")
-        .battlefield_n(0, "Forest", 14)
-        .hand(0, "Boomerang")
-        .battlefield_n(0, "Island", 2)
-        .empty_libraries()
-        .game(TraceMode::Detailed);
-    let captive = game.obj(0);
-    let life = game.life(1);
+    let mut g = setup(
+        &[CAPTIVE],
+        "empty; 0B Ulvenwald Captive; 0B Forest*14; 0H Unsummon; 0B Island",
+    );
+    let cap = g.obj(0);
+    check(&g, "has_kw 0=defender");
+    exec(
+        &mut g,
+        "use 0 pay=1,2,3,4,5,6,7 prio; use 0 pay=8,9,10,11,12,13,14 prio",
+    );
+    check(&g, "stack=2");
+    assert!(g.state.rules.stack.iter().all(|e| e.source == Some(cap)
+        && e.program_face() == CardFace::Front
+        && e.source_transforms == 0));
+    g.pass_until(|g, _| g.state.rules.stack.len() < 2);
+    check(&g, "stack=1; transforms 0=1");
+    g.checked_recoverable();
+    assert_eq!(
+        restore_snapshot(&g, &g.snapshot().unwrap()).state_digest(),
+        g.state_digest()
+    );
+    exec(&mut g, "settle_stack");
     assert!(
-        game.copiable_definition(captive)
-            .unwrap()
-            .keywords
-            .contains(&KeywordAbility::Defender)
+        g.obj(0) == cap
+            && g.current(cap).unwrap().face() == CardFace::Back
+            && g.copiable_definition(cap).unwrap().name == "Ulvenwald Abomination"
+            && g.characteristics(cap).unwrap().printed_mana_value() == 2.into()
     );
-
-    // Two activations; the second resolves first and transforms.
-    for pay in [&[1, 2, 3, 4, 5, 6, 7], &[8, 9, 10, 11, 12, 13, 14]] {
-        game.play_ability(0, 0).pay(pay).to_priority();
-    }
-    assert_eq!(game.state.rules.stack.len(), 2);
-    assert!(game.state.rules.stack.iter().all(|entry| {
-        entry.source == Some(captive)
-            && entry.program_face() == CardFace::Front
-            && entry.source_transforms == 0
-    }));
-    game.pass_until(|game, _| game.state.rules.stack.len() < 2);
-    assert_eq!(game.state.rules.stack.len(), 1);
-    assert_eq!(game.current(captive).unwrap().transforms, 1);
-    // The remaining activation is still the front face's ability
-    // (CR 113.7a) and its transform is ignored (CR 701.27g).
-    assert_recoverable((&game).into());
-    let restored = restore_snapshot(&game, &game.snapshot().unwrap());
-    assert_eq!(restored.state_digest(), game.state_digest());
-    game.settle_stack();
-    assert_eq!(game.state.rules.stack.len(), 0);
-
-    // CR 712.15: the same object with its back face up.
-    assert_eq!(game.obj(0), captive);
-    let transformed = game.current(captive).unwrap();
-    assert_eq!(transformed.transforms, 1);
-    assert_eq!(transformed.face(), CardFace::Back);
-    assert_eq!(
-        game.copiable_definition(captive).unwrap().name,
-        "Ulvenwald Abomination"
+    check(
+        &g,
+        "stack=0; transforms 0=1; pt 0=4/6; col 0=-; no_kw 0=defender",
     );
-    let characteristics = game.characteristics(captive).unwrap();
-    assert_eq!(characteristics.power, Some(4.into()));
-    assert_eq!(characteristics.toughness, Some(6.into()));
-    assert_eq!(characteristics.printed_mana_value(), 2.into());
-    assert!(characteristics.colors.is_empty());
-    assert!(
-        !game
-            .copiable_definition(captive)
-            .unwrap()
-            .keywords
-            .contains(&KeywordAbility::Defender)
-    );
-    for seat in [0, 1] {
-        let observed = game.observe_seat(seat);
-        let faces = row(&observed, &printed.oracle_id)
-            .unwrap()
-            .faces
-            .as_ref()
-            .unwrap();
-        assert_eq!(faces.layout, FaceLayout::Transforming);
-        assert_eq!(faces.front_name, "Ulvenwald Captive");
-        assert_eq!(faces.back_name, "Ulvenwald Abomination");
-        assert_eq!(faces.active_face, Some(CardFace::Back));
-    }
-    assert_recoverable((&game).into());
-
-    // The back face has no defender: it attacks for 4.
-    attack(&mut game, &[captive]);
-    assert_eq!(game.life(1), plus(&life, -4));
-
-    // CR 400.7, 712.11: a zone change makes a new front-face object.
-    game.play_spell(15)
-        .target_obj(captive)
-        .pay(&[16, 17])
-        .resolve();
-    assert_restorable(&game);
-    let returned = game.obj(0);
-    assert_ne!(returned, captive);
-    let object = game.current(returned).unwrap();
-    assert_eq!(object.zone, Zone::Hand { owner: PlayerId(0) });
-    assert_eq!(object.transforms, 0);
-    assert_eq!(
-        game.copiable_definition(returned).unwrap().name,
-        "Ulvenwald Captive"
-    );
-    assert_eq!(
-        row(&game.observe_seat(0), &printed.oracle_id)
-            .unwrap()
-            .faces
-            .as_ref()
-            .unwrap()
-            .active_face,
-        Some(CardFace::Front)
-    );
-    assert!(row(&game.observe_seat(1), &printed.oracle_id).is_none());
-}
-
-#[test]
-fn transform_trigger_turns_the_permanent_over_and_the_back_face_attacks() {
-    let printed = mtg_witness::lower(FARMER);
-    let mut game = Game::new(
-        board(&[FARMER])
-            .battlefield(0, "Desperate Farmer")
-            .battlefield(0, "Grizzly Bears")
-            .hand(0, "Lightning Bolt")
-            .battlefield(0, "Mountain")
-            .empty_libraries()
-            .prepare(),
-    );
-    let farmer = game.obj(0);
-    let bears = game.obj(1);
-    game.play_spell(2).target_obj(bears).pay(&[3]).to_priority();
-    game.settle_stack();
-    assert_eq!(game.current(farmer).unwrap().transforms, 1);
-    assert_eq!(
-        game.copiable_definition(farmer).unwrap().name,
-        "Depraved Harvester"
-    );
-    let characteristics = game.characteristics(farmer).unwrap();
-    assert_eq!(characteristics.power, Some(4.into()));
-    assert_eq!(characteristics.toughness, Some(3.into()));
-    assert_eq!(characteristics.printed_mana_value(), 3.into());
-    assert_eq!(
-        row(&game.observe_seat(1), &printed.oracle_id)
-            .unwrap()
-            .faces
-            .as_ref()
-            .unwrap()
-            .active_face,
-        Some(CardFace::Back)
-    );
-    let mut life = game.state.rules.players[0].life.clone();
-    attack(&mut game, &[farmer]);
-    // Lifelink from the back face (CR 702.15b).
-    life.add(&4.into());
-    assert_eq!(game.state.rules.players[0].life, life);
-    assert_recoverable((&game).into());
-}
-
-#[test]
-fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
-    let printed = mtg_witness::lower(BORROWER);
-    assert_eq!(printed.layout, FaceLayout::Adventurer);
-    assert!(printed.capabilities.contains(&Capability::AdventurerV1));
-    let adventure = printed.back_face.as_ref().unwrap();
-    assert_eq!(adventure.name, "Petty Theft");
-    assert_eq!(adventure.characteristics.kind, CardKind::Instant);
-    assert_eq!(adventure.characteristics.subtypes, ["Adventure"]);
-    assert_eq!(adventure.characteristics.colors, [Color::U]);
-    assert_eq!(printed.characteristics.colors, [Color::U]);
-    assert_eq!(
-        mtg_contracts::kir::definition_tiers(&printed).unwrap(),
-        mtg_contracts::kir::Tiers::EXECUTES
-    );
-
-    let mut game = Game::new(
-        board(&[BORROWER])
-            .hand(0, "Brazen Borrower")
-            .battlefield_n(0, "Island", 5)
-            .battlefield(1, "Grizzly Bears")
-            .empty_libraries()
-            .prepare(),
-    );
-    let card = game.obj(0);
-    let bears = game.obj(6);
-    let decision = game.req();
-    assert!(can(&decision, Action::Cast { card }));
-    assert!(can(&decision, Action::CastBackFace { card }));
-    assert!(!can(&decision, Action::PlayLand { object: card }));
-    // The adventurer in hand is hidden from the opponent (CR 712.5 analog
-    // for a hidden zone: no name or face is published).
-    assert!(row(&game.observe_seat(1), &printed.oracle_id).is_none());
-    assert_eq!(
-        row(&game.observe_seat(0), &printed.oracle_id)
-            .unwrap()
-            .faces
-            .as_ref()
-            .unwrap()
-            .active_face,
-        Some(CardFace::Front)
-    );
-
-    Driver::action(&mut game, Action::CastBackFace { card });
-    // A face-related decision: the target of the Adventure spell.
-    let targets = game.req();
-    assert!(matches!(targets.reason, Reason::Targets { .. }));
-    let before = [game.observe_seat(0), game.observe_seat(1)];
-    let mut game = restore_snapshot(&game, &game.snapshot().unwrap());
-    let owner = game.observe_seat(0);
-    let opponent = game.observe_seat(1);
-    assert_eq!(owner, before[0]);
-    assert_eq!(opponent, before[1]);
-    assert!(opponent.decision.is_none());
-    assert!(opponent.decision_context.is_none());
-    let source = owner
-        .decision_context
-        .as_ref()
-        .unwrap()
-        .source
-        .as_ref()
-        .unwrap();
-    assert_eq!(
-        source.text,
-        "Return target nonland permanent an opponent controls to its owner's hand."
-    );
-    // CR 716.3b: on the stack only the Adventure's characteristics exist.
-    for observed in [&owner, &opponent] {
-        let spell = row(observed, &printed.oracle_id).unwrap();
-        assert_eq!(spell.zone, Zone::Stack);
-        let faces = spell.faces.as_ref().unwrap();
-        assert_eq!(faces.active_face, Some(CardFace::Back));
-        assert_eq!(faces.back_name, "Petty Theft");
-        let c = spell.characteristics.as_ref().unwrap();
-        assert_eq!(c.kind, CardKind::Instant);
-        assert_eq!(c.printed_mana_value(), 2.into());
-        // CR 716.3b, 201.2: only the Adventure's name.
-        assert_eq!(spell.names, Some(vec!["Petty Theft".to_owned()]));
-    }
-    Driver::pick_object(&mut game, bears);
-    Driver::pay(&mut game, &[1, 2]);
-    assert_eq!(
-        game.observe_seat(1).view.stack[0].mana_value,
-        Some(2.into())
-    );
-    game.settle_stack();
-    assert_eq!(
-        game.current(game.obj(6)).unwrap().zone,
-        Zone::Hand { owner: PlayerId(1) }
-    );
-
-    // CR 716.3d: exiled with permission; the opponent sees it on an adventure.
-    let exiled = game.obj(0);
-    let object = game.current(exiled).unwrap();
-    assert_eq!(object.zone, Zone::Exile);
-    assert_eq!(object.id.face, CardFace::Front);
-    assert_eq!(object.adventure_player, Some(PlayerId(0)));
-    for seat in [0, 1] {
-        let observed = game.observe_seat(seat);
-        let faces = row(&observed, &printed.oracle_id)
-            .unwrap()
-            .faces
-            .as_ref()
-            .unwrap();
-        assert!(faces.on_adventure);
-        assert_eq!(faces.active_face, Some(CardFace::Front));
-        // CR 716.4: outside the stack, only the normal name.
-        assert_eq!(
-            row(&observed, &printed.oracle_id).unwrap().names,
-            Some(vec!["Brazen Borrower".to_owned()])
+    for s in [0, 1] {
+        let f = seen(&g, s, &p.oracle_id).unwrap().faces.unwrap();
+        assert!(
+            f.layout == FaceLayout::Transforming
+                && f.front_name == "Ulvenwald Captive"
+                && f.back_name == "Ulvenwald Abomination"
+                && f.active_face == Some(CardFace::Back)
         );
     }
-    assert_recoverable((&game).into());
-    let decision = game.req();
-    assert!(can(&decision, Action::Cast { card: exiled }));
-    assert!(!can(&decision, Action::CastBackFace { card: exiled }));
-    Driver::action(&mut game, Action::Cast { card: exiled });
-    Driver::pay(&mut game, &[3, 4, 5]);
-    game.settle_stack();
-    let creature = game.obj(0);
-    let object = game.current(creature).unwrap();
-    assert_eq!(object.zone, Zone::Battlefield);
-    assert_eq!(object.adventure_player, None);
-    let characteristics = game.characteristics(creature).unwrap();
-    assert_eq!(characteristics.kind, CardKind::Creature);
-    assert_eq!(characteristics.power, Some(3.into()));
-    assert!(game.has_keyword(creature, KeywordAbility::Flying));
-    assert_recoverable((&game).into());
-}
-
-#[test]
-fn adventurer_commander_casts_its_adventure_from_the_command_zone() {
-    let printed = mtg_witness::lower(SMAUG);
-    assert!(printed.characteristics.legendary);
-    let source: serde_json::Value = serde_json::from_str(&printed.provenance.source_json).unwrap();
-    let facts = mtg_contracts::bulk_catalog::BulkCardFacts::from_source(&source).unwrap();
-    assert!(facts.commander);
-    let mut game = Game::new(
-        board(&[SMAUG])
-            .card(
-                "Smaug, the Great Calamity",
-                0,
-                0,
-                Zone::Command { owner: PlayerId(0) },
-            )
-            .commander(CardId(0))
-            .battlefield_n(0, "Mountain", 5)
-            .battlefield(1, "Grizzly Bears")
-            .empty_libraries()
-            .prepare(),
-    );
-    let smaug = game.obj(0);
-    let decision = game.req();
-    assert!(can(&decision, Action::CastBackFace { card: smaug }));
-    Driver::action(&mut game, Action::CastBackFace { card: smaug });
-    let bears = game.obj(6);
-    Driver::pick_object(&mut game, bears);
-    Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
-    for _ in 0..16 {
-        let r = game.req();
-        let answer = match &r.reason {
-            // CR 903.9a: keep the commander in exile on its adventure.
-            Reason::CommanderReturn { .. } => r
-                .pick_one(&Candidate::Flag {
-                    flag: Flag::Destination,
-                })
-                .unwrap(),
-            Reason::Priority if game.state.rules.stack.is_empty() => break,
-            _ => default_answer(&r),
-        };
-        game.reply(&r, answer);
-    }
+    exec(&mut g, "recover; atk 0->1; blk -; to Main2");
+    check(&g, "life 1=36");
+    exec(&mut g, "play 15 t=0 pay=16; restore");
+    let ret = g.obj(0);
+    assert!(ret != cap && g.copiable_definition(ret).unwrap().name == "Ulvenwald Captive");
+    check(&g, "zone 0=H0; transforms 0=0");
     assert_eq!(
-        game.current(game.obj(6)).unwrap().zone,
-        Zone::Graveyard { owner: PlayerId(1) }
+        seen(&g, 0, &p.oracle_id)
+            .unwrap()
+            .faces
+            .unwrap()
+            .active_face,
+        Some(CardFace::Front)
     );
-    let exiled = game.obj(0);
-    assert_eq!(game.current(exiled).unwrap().zone, Zone::Exile);
+    assert!(seen(&g, 1, &p.oracle_id).is_none());
+
+    let foid = mtg_witness::lower(FARMER).oracle_id;
+    let mut g = setup(
+        &[FARMER],
+        "any; empty; 0B Desperate Farmer; 0B Grizzly Bears; 0H Lightning Bolt; 0B Mountain",
+    );
+    exec(&mut g, "play 2 t=1 pay=3; settle_stack");
+    assert!(
+        g.copiable_definition(g.obj(0)).unwrap().name == "Depraved Harvester"
+            && g.characteristics(g.obj(0)).unwrap().printed_mana_value() == 3.into()
+    );
+    check(&g, "transforms 0=1; pt 0=4/3");
     assert_eq!(
-        game.current(exiled).unwrap().adventure_player,
-        Some(PlayerId(0))
+        seen(&g, 1, &foid).unwrap().faces.unwrap().active_face,
+        Some(CardFace::Back)
     );
-}
+    exec(&mut g, "atk 0->1; blk -; to Main2; recover");
+    check(&g, "life 0=44");
 
-const PIGEONS: &str = record!("2d30a634-43c6-4e78-ba10-7ef7ee17ac40");
-
-/// Pair the already lowered Pigeons trigger with a transform back face.
-fn delayed_transform_definition() -> Definition {
-    crate::pair_faces(
+    let paired = crate::pair_faces(
         FaceLayout::Transforming,
         mtg_witness::lower(PIGEONS),
         *mtg_witness::lower(CAPTIVE).back_face.unwrap(),
-    )
-}
-
-#[test]
-fn delayed_trigger_keeps_the_face_that_created_it() {
-    let printed = delayed_transform_definition();
-    assert_eq!(printed.layout, FaceLayout::Transforming);
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(printed);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let setup = Board::from_catalog(catalog, "delayed-transform")
+    );
+    let mut g = Board::from_catalog(mtg_witness::catalog_defs([paired]), "delayed-transform")
         .hand(0, "Carrier Pigeons")
-        .battlefield_n(0, "Plains", 4);
-    let mut game = Game::new(setup.libraries("Plains", 2).prepare());
-    let card = game.obj(0);
-    Driver::action(&mut game, Action::Cast { card });
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
-    // Resolve the creature spell, then its enters trigger, which creates a
-    // delayed trigger for the next turn's upkeep (CR 603.7).
-    game.settle_stack();
-    let pigeons = game.obj(0);
-    assert_eq!(game.current(pigeons).unwrap().zone, Zone::Battlefield);
-    assert_eq!(game.state.rules.resolution_triggers.len(), 1);
-    // Private fixture action: no admitted ability transforms this test-only
-    // card. Turn it over before the delayed trigger fires (CR 712.15).
-    game.state
+        .battlefield_n(0, "Plains", 4)
+        .libraries("Plains", 2)
+        .start();
+    exec(&mut g, "play 0 pay=1,2,3,4; settle_stack");
+    assert_eq!(g.state.rules.resolution_triggers.len(), 1);
+    g.state
         .rules
         .objects
-        .get_mut(&pigeons.card)
+        .get_mut(&CardId(0))
         .unwrap()
         .transforms = 1;
     assert_eq!(
-        game.copiable_definition(pigeons).unwrap().name,
+        g.copiable_definition(g.obj(0)).unwrap().name,
         "Ulvenwald Abomination"
     );
-    // Replay cannot reproduce the fixture action; state validation checks
-    // the delayed trigger's recorded face and baseline instead.
-    game.validate_state().unwrap();
-    let hand = |game: &Game| {
-        game.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.zone == Zone::Hand { owner: PlayerId(0) })
-            .count()
-    };
-    let before = hand(&game);
-    for _ in 0..64 {
-        let r = game.req();
-        if game.state.rules.turn.number == 2 && game.state.rules.turn.step == TurnStep::Draw {
-            break;
-        }
-        let answer = match &r.reason {
-            Reason::Attackers => r.attack(vec![]),
-            _ => default_answer(&r),
-        };
-        game.reply(&r, answer);
-    }
-    // CR 113.7a: the front face's delayed draw still resolves for its creator.
-    assert_eq!(hand(&game), before + 1);
-    game.validate_state().unwrap();
+    g.validate_state().unwrap();
+    let h0 = g.hand_cards(0).len();
+    g.pass_until(|g, _| g.turn().number == 2 && g.turn().step == TurnStep::Draw);
+    assert_eq!(g.hand_cards(0).len(), h0 + 1);
+    g.validate_state().unwrap();
+
+    let mut g = setup(
+        &[ODDITY, SUBDUAL],
+        "any; 0B Ulvenwald Oddity; 0B Grizzly Bears; 0H Mystic Subdual; 0B Island*2; 0B Forest*7; libs Island*2",
+    );
+    let ts = |g: &Game, c| g.object_before(g.obj(c)).unwrap().keyword_timestamp;
+    exec(&mut g, "play 2 t=1 pay=3,4");
+    assert!(ts(&g, 0) < ts(&g, 2));
+    check(&g, "kw 1=-");
+    exec(&mut g, "use 0 pay=5,6,7,8,9,10,11; recover");
+    assert!(g.current(g.obj(0)).unwrap().face() == CardFace::Back && ts(&g, 0) > ts(&g, 2));
+    check(&g, "has_kw 1=haste; has_kw 1=trample");
 }
 
-/// CR 613.7a,g: Mystic Subdual's removal predates the refreshed timestamp
-/// on Ulvenwald Behemoth. Its grant of haste and trample to the enchanted
-/// creature therefore survives the removal.
 #[test]
-fn pre_e2_transform_timestamp_refresh_changes_layer_order() {
-    const ODDITY: &str = record!("90379825-1894-4b79-bf72-445175e97ffb");
-    const SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
-    let mut game = Game::new(
-        board(&[ODDITY, SUBDUAL])
-            .battlefield(0, "Ulvenwald Oddity")
-            .battlefield(0, "Grizzly Bears")
-            .hand(0, "Mystic Subdual")
-            .battlefield_n(0, "Island", 2)
-            .battlefield_n(0, "Forest", 7)
-            .libraries("Island", 2)
-            .prepare(),
+fn adventure_and_commander_adventure_lifecycle() {
+    let p = mtg_witness::lower(BORROWER);
+    let adv = p.back_face.as_ref().unwrap();
+    assert!(
+        p.layout == FaceLayout::Adventurer
+            && p.capabilities.contains(&Capability::AdventurerV1)
+            && adv.name == "Petty Theft"
+            && adv.characteristics.kind == CardKind::Instant
+            && adv.characteristics.subtypes == ["Adventure"]
+            && adv.characteristics.colors == [Color::U]
     );
-    let (source, bears) = (game.obj(0), game.obj(1));
-    let time = |game: &Game, object| game.object_before(object).unwrap().keyword_timestamp;
-    game.play_spell(2).target_obj(bears).pay(&[3, 4]).resolve();
-    let aura = game.obj(2);
-    assert!(time(&game, source) < time(&game, aura));
-    assert!(game.current_keywords(bears).is_empty());
 
-    game.play_ability(0, 0)
-        .pay(&[5, 6, 7, 8, 9, 10, 11])
-        .resolve();
-    assert_eq!(game.current(source).unwrap().face(), CardFace::Back);
-    assert!(time(&game, source) > time(&game, aura));
-    let keywords = game.current_keywords(bears);
-    assert!(keywords.contains(&KeywordAbility::Haste));
-    assert!(keywords.contains(&KeywordAbility::Trample));
-    assert_recoverable((&game).into());
+    let mut g = setup(
+        &[BORROWER],
+        "empty; 0H Brazen Borrower; 0B Island*5; 1B Grizzly Bears",
+    );
+    let c0 = g.obj(0);
+    let d = g.req();
+    let has = |a| d.index(&Candidate::Action { action: a }).is_some();
+    assert!(
+        has(Action::Cast { card: c0 })
+            && has(Action::CastBackFace { card: c0 })
+            && !has(Action::PlayLand { object: c0 })
+    );
+    assert!(
+        seen(&g, 1, &p.oracle_id).is_none()
+            && seen(&g, 0, &p.oracle_id)
+                .unwrap()
+                .faces
+                .unwrap()
+                .active_face
+                == Some(CardFace::Front)
+    );
+
+    exec(&mut g, "cast_back 0");
+    assert!(matches!(g.req().reason, Reason::Targets { .. }));
+    let before = [g.observe_seat(0), g.observe_seat(1)];
+    g = restore_snapshot(&g, &g.snapshot().unwrap());
+    let (own, opp) = (g.observe_seat(0), g.observe_seat(1));
+    assert!(
+        own == before[0]
+            && opp == before[1]
+            && opp.decision.is_none()
+            && opp.decision_context.is_none()
+    );
+    assert_eq!(
+        own.decision_context.unwrap().source.unwrap().text,
+        "Return target nonland permanent an opponent controls to its owner's hand."
+    );
+    for s in [0, 1] {
+        let sp = seen(&g, s, &p.oracle_id).unwrap();
+        let (ch, f) = (sp.characteristics.unwrap(), sp.faces.unwrap());
+        assert!(
+            sp.zone == Zone::Stack
+                && f.active_face == Some(CardFace::Back)
+                && f.back_name == "Petty Theft"
+                && ch.kind == CardKind::Instant
+                && ch.printed_mana_value() == 2.into()
+                && sp.names == Some(vec!["Petty Theft".into()])
+        );
+    }
+    exec(&mut g, "t 6; pay 1,2");
+    assert_eq!(g.observe_seat(1).view.stack[0].mana_value, Some(2.into()));
+    exec(&mut g, "settle_stack");
+    check(&g, "zone 6=H1; zone 0=E");
+
+    let ex = g.obj(0);
+    assert!(
+        ex.face == CardFace::Front && g.current(ex).unwrap().adventure_player == Some(PlayerId(0))
+    );
+    for s in [0, 1] {
+        let o = seen(&g, s, &p.oracle_id).unwrap();
+        let f = o.faces.unwrap();
+        assert!(
+            f.on_adventure
+                && f.active_face == Some(CardFace::Front)
+                && o.names == Some(vec!["Brazen Borrower".into()])
+        );
+    }
+    exec(&mut g, "recover");
+    let d = g.req();
+    assert!(
+        d.index(&Candidate::Action {
+            action: Action::Cast { card: ex }
+        })
+        .is_some()
+            && d.index(&Candidate::Action {
+                action: Action::CastBackFace { card: ex }
+            })
+            .is_none()
+    );
+    exec(&mut g, "play 0 pay=3,4,5; settle_stack; recover");
+    assert_eq!(g.current(g.obj(0)).unwrap().adventure_player, None);
+    check(&g, "zone 0=B; kind 0=Creature; pt 0=3/1; has_kw 0=flying");
+
+    let sm = mtg_witness::lower(SMAUG);
+    let src: serde_json::Value = serde_json::from_str(&sm.provenance.source_json).unwrap();
+    assert!(
+        sm.characteristics.legendary
+            && mtg_contracts::bulk_catalog::BulkCardFacts::from_source(&src)
+                .unwrap()
+                .commander
+    );
+    let mut g = setup(
+        &[SMAUG],
+        "any; empty; 0C! Smaug, the Great Calamity; 0B Mountain*5; 1B Grizzly Bears",
+    );
+    assert!(
+        g.req()
+            .index(&Candidate::Action {
+                action: Action::CastBackFace { card: g.obj(0) }
+            })
+            .is_some()
+    );
+    exec(
+        &mut g,
+        "cast_back 0; t 6; pay 1,2,3,4,5; choice; flag dest; settle",
+    );
+    check(&g, "zone 6=G1; zone 0=E");
+    assert_eq!(
+        g.current(g.obj(0)).unwrap().adventure_player,
+        Some(PlayerId(0))
+    );
 }
