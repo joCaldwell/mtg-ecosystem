@@ -123,13 +123,11 @@ impl Game {
     pub fn priority_actions(&mut self) -> Vec<Action<Rules>> {
         let d = self.req();
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        d.candidates
-            .into_iter()
-            .filter_map(|c| match c {
-                Candidate::Action { action } => Some(action),
-                _ => None,
-            })
-            .collect()
+        let pick = |c| match c {
+            Candidate::Action { action } => Some(action),
+            _ => None,
+        };
+        d.candidates.into_iter().filter_map(pick).collect()
     }
     /// Answer the pending `Reason::OptionalEffect` decision with Accept or Decline.
     #[track_caller]
@@ -338,14 +336,17 @@ impl<'a> ActionDriver<'a> {
             };
             self.game.reply(&d, answer);
         }
-        let (mut paid, mut targeted) = (0usize, false);
+        let (mut paid, mut saw_mana, mut targeted) = (0usize, false, false);
         for _ in 0..64 {
             let r = Driver::request(self.game, self.quantum);
             let response = match (&r.reason, &r.shape) {
                 (Reason::Priority, _) => {
                     assert!(self.x.is_none(), "configured .x(...) was never requested");
                     assert!(self.targets.is_empty() || targeted, "targets not requested");
-                    assert!(self.lands.is_none_or(|l| paid == l.len()), "unused lands");
+                    assert!(
+                        self.lands.is_none_or(|l| saw_mana && paid == l.len()),
+                        "unpaid"
+                    );
                     return;
                 }
                 (Reason::AnnounceX, _) => Answer::Number {
@@ -356,6 +357,7 @@ impl<'a> ActionDriver<'a> {
                     r.entity_targets(self.targets.clone())
                 }
                 (Reason::Mana { .. }, Shape::Pay { cost, .. }) => {
+                    saw_mana = true;
                     self.mana_step(&r, cost, &mut paid)
                 }
                 (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) => {
@@ -382,8 +384,8 @@ impl<'a> ActionDriver<'a> {
     }
 
     fn mana_step(&self, r: &Decision<Rules>, cost: &ManaCost, paid: &mut usize) -> Answer {
-        let finish = |undo_on_failure| Answer::Pay {
-            pay: PayAnswer::Finish { undo_on_failure },
+        let finish = |u| Answer::Pay {
+            pay: PayAnswer::Finish { undo_on_failure: u },
         };
         if let Some(lands) = self.lands {
             return match lands.get(*paid) {

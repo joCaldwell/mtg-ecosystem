@@ -50,6 +50,14 @@ CALLER_SCOPES: dict[Path, list[Path]] = {
     CRATES / "witness/src/lib.rs": [CRATES / "witness/tests"],
 }
 
+FREE_FN_QUALIFIERS: dict[Path, tuple[str, ...]] = {
+    CRATES / "core/src/testkit/board.rs": ("testkit", "mtg_core"),
+    CRATES / "core/src/testkit/driver.rs": ("testkit", "mtg_core"),
+    CRATES / "core/src/testkit/play.rs": ("testkit", "mtg_core"),
+    CRATES / "core/tests/support/mod.rs": ("support",),
+    CRATES / "witness/src/lib.rs": ("mtg_witness",),
+}
+
 MIN_CALLER_FILES = 2
 
 RUST_NOISE = re.compile(
@@ -157,16 +165,18 @@ def collect_callables(lines: list[str]) -> list[tuple[int, str, str, str | None]
     return callables
 
 
-def file_calls(code: str, name: str, kind: str, owner: str | None) -> bool:
+def file_calls(
+    code: str, name: str, kind: str, owner: str | None, qualifiers: tuple[str, ...]
+) -> bool:
     esc = re.escape(name)
+    qual_pat = "|".join(re.escape(q) for q in qualifiers)
     if kind == "macro":
-        if re.search(rf"::\s*{esc}\s*!", code):
+        if re.search(rf"\b(?:{qual_pat})::\s*{esc}\s*!", code):
             return True
         if re.search(rf"\bmacro_rules!\s+{esc}\b", code):
             return False
-        if re.search(rf"\buse\s+[^;]*\b{esc}\s+as\s+(\w+)\s*;", code):
-            alias = re.search(rf"\buse\s+[^;]*\b{esc}\s+as\s+(\w+)\s*;", code).group(1)
-            if re.search(rf"\b{re.escape(alias)}\s*!", code):
+        if m := re.search(rf"\buse\s+[^;]*\b{esc}\s+as\s+(\w+)\s*;", code):
+            if re.search(rf"\b{re.escape(m.group(1))}\s*!", code):
                 return True
         return bool(re.search(rf"\b{esc}\s*!", code))
 
@@ -180,11 +190,17 @@ def file_calls(code: str, name: str, kind: str, owner: str | None) -> bool:
         owner_esc = re.escape(owner or "")
         return bool(re.search(rf"\b{owner_esc}(?:::<[^>]*>)?::{esc}\s*(?:::<[^>]*>)?\s*\(", code))
 
-    # Free function: qualified call always counts; unqualified call counts only
-    # when the file does not shadow `name` with a local `fn name`.
-    if re.search(rf"::\s*{esc}\s*(?:::<[^>]*>)?\s*\(", code):
+    # Free function: only match calls qualified by the helper's module/crate, or
+    # unqualified calls in files that import from that helper (or `use super::*`)
+    # and do not shadow `name` with a local `fn name`.
+    if re.search(rf"\b(?:{qual_pat})::\s*{esc}\s*(?:::<[^>]*>)?\s*\(", code):
         return True
     if re.search(rf"\bfn\s+{esc}\b", code):
+        return False
+    imports_helper = bool(re.search(rf"\b(?:{qual_pat})\b", code)) or (
+        "testkit" in qualifiers and bool(re.search(r"\buse\s+super::\*", code))
+    )
+    if not imports_helper:
         return False
     return bool(re.search(rf"(?<![.\w:])\b{esc}\s*(?:::<[^>]*>)?\s*\(", code))
 
@@ -244,9 +260,12 @@ def main() -> int:
                     if path != helper:
                         candidate_files.append(path)
 
+        qualifiers = FREE_FN_QUALIFIERS[helper]
         for line_no, name, kind, owner in callables:
             callers = sum(
-                1 for path in candidate_files if file_calls(get_stripped(path), name, kind, owner)
+                1
+                for path in candidate_files
+                if file_calls(get_stripped(path), name, kind, owner, qualifiers)
             )
             if callers < MIN_CALLER_FILES:
                 label = (

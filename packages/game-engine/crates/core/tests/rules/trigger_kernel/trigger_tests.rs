@@ -28,7 +28,10 @@ fn grave(g: &Game, card: u32) -> ProposedEvent {
 fn visionary_placement() -> Game {
     let mut g = game();
     g.play_spell(4).pay(&[8, 9]).to_priority();
-    assert_eq!(g.next_choice().reason, Reason::OrderTriggers);
+    for _ in 0..4 {
+        Driver::pass(&mut g);
+    }
+    assert_eq!(g.req().reason, Reason::OrderTriggers);
     assert_eq!(g.state.rules.pending_triggers.len(), 4);
     g
 }

@@ -50,7 +50,9 @@ fn target_player(game: &mut Game, seat: u8) {
 }
 
 fn pass_until(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
-    game.pass_until(|_, d| d.reason == reason)
+    let d = game.next_choice();
+    assert_eq!(d.reason, reason, "{d:?}");
+    d
 }
 
 fn life(game: &Game, player: u8) -> Quantity {
