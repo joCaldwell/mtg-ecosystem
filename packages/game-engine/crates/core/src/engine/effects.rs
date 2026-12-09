@@ -20,6 +20,7 @@ use mtg_contracts::kir::{
     Cond, Destination, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
     Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
+pub(in crate::engine) use statics::Holder;
 use std::borrow::Cow;
 
 macro_rules! effect_id {

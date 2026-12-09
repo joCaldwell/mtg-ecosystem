@@ -2474,8 +2474,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                     target: set @ SetExpr::Targets { .. },
                 } => self.set(set),
                 CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
-                CombatProhibitionScope::Creatures {}
-                | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
+                // Its filter binds only "you" (`audit_combat_prohibition`).
+                CombatProhibitionScope::Matching { .. } => Ok(()),
             },
             Verb::Continuous { what, changes, .. } => {
                 // CR 109.2b: a change can name a spell or permanent; the

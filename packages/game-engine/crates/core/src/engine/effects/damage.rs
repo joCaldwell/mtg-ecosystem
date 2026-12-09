@@ -790,9 +790,7 @@ fn apply_effect_event(
                     }
                 }
                 ResolvedEffectKind::CombatProhibition {
-                    affects:
-                        CombatProhibitionScope::Creatures {}
-                        | CombatProhibitionScope::CreaturesWithoutFlying {},
+                    affects: CombatProhibitionScope::Matching { .. },
                     ..
                 }
                 | ResolvedEffectKind::AdditionalLandPlays { .. }
