@@ -34,13 +34,6 @@ fn storm_disturb_chain_of_smog_and_dualcaster_scenarios() {
             "life 0=52",
         ),
         (
-            "chain of smog copies back and forth then declines",
-            &[CHAIN],
-            "any; profile=r4-cost-witness; 0H Chain of Smog; 0B Swamp*2; libs Island*3",
-            "cast 0; t p1; pay 1,2; choice; chk reason=1:OptionalEffect; opt y; choice; chk reason=1:ResolveEntityChoice; recover; pickp 0; req; chk stack=1; choice; chk reason=0:OptionalEffect; opt y; choice; chk reason=0:ResolveEntityChoice; recover; pickp 1; req; chk stack=1; choice; chk reason=1:OptionalEffect; opt n; settle",
-            "stack=0",
-        ),
-        (
             "dualcaster copies live bolt",
             &[DUALCASTER, COUNTER],
             "any; profile=r4-cost-witness; 0H Lightning Bolt; 0H Dualcaster Mage; 0H Counterspell; 0B Mountain*4; 0B Island*2; libs Island*3",
@@ -55,6 +48,30 @@ fn storm_disturb_chain_of_smog_and_dualcaster_scenarios() {
             "life 1=40",
         ),
     ]);
+
+    // Chain of Smog: targeted player controls each copy and retargets back and forth.
+    let mut g = setup(
+        &[CHAIN],
+        "any; profile=r4-cost-witness; 0H Chain of Smog; 0B Swamp*2; libs Island*3",
+    );
+    exec(&mut g, "cast 0; t p1; pay 1,2");
+    let mut prev = g.state.rules.stack.last().unwrap().id;
+    for (copier, target) in [(1u8, 0u8), (0, 1)] {
+        exec(
+            &mut g,
+            &format!(
+                "choice; chk reason={copier}:OptionalEffect; opt y; choice; chk reason={copier}:ResolveEntityChoice; recover; pickp {target}; req; chk reason=Priority; chk stack=1; restore"
+            ),
+        );
+        let copy = g.state.rules.stack.last().unwrap();
+        assert!(copy.id > prev && copy.controller == PlayerId(copier));
+        assert_eq!(copy.player_targets, [PlayerId(target)]);
+        prev = copy.id;
+    }
+    exec(
+        &mut g,
+        "choice; chk reason=1:OptionalEffect; opt n; settle; chk stack=0",
+    );
 
     // Disturb permanent & Aura enter transformed back-face up and exile front-face up on departure.
     let mut g = setup(

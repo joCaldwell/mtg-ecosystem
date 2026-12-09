@@ -185,9 +185,19 @@ fn pyrrhic_strike_season_reversal_and_puncture_bolt_ordering() {
                 mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0))
                     .is_none()
             );
+            exec(&mut g, "pay 1..=3");
+            g.expect_decision(
+                0,
+                Reason::ChosenObjectCost {
+                    action: CostChoiceAction::PlaceCounters {
+                        counter: CounterKind::MinusOneMinusOne,
+                        amount: 2.into(),
+                    },
+                },
+            );
             exec(
                 &mut g,
-                "pay 1..=3; req; chk reason=0:ChosenObjectCost; recover; pickc 4; req; chk reason=0:Priority; chk ctr 4:-1=2",
+                "recover; pickc 4; req; chk reason=0:Priority; chk ctr 4:-1=2",
             );
             let apps = &g.trace().occurrences().find(|r| matches!(r.proposed, ProposedEvent::PayCounterCost { object, .. } if object == dreadmaw)).unwrap().quantities;
             if vizier {
