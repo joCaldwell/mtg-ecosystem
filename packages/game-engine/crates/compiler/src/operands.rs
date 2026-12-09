@@ -3328,7 +3328,40 @@ pub(crate) fn lower_x_binding(
             }))
         }
         ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
+        // CR 208.3, 202.3: the source's own power, toughness or mana value
+        // as the reading step is performed.
+        ast::Amount::Attribute(attribute)
+            if matches!(
+                *attribute.of,
+                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            ) =>
+        {
+            use ast::PropertyConstraintProperty as Property;
+            let stat = match attribute.attribute {
+                Property::Power => kir::Stat::Power,
+                Property::Toughness => kir::Stat::Toughness,
+                Property::ManaValue => kir::Stat::ManaValue,
+                _ => return Err(operand("bindings", "attribute")),
+            };
+            Ok(Some(Amount::StatOf {
+                object: Ref::Source,
+                stat,
+            }))
+        }
+        amount @ (ast::Amount::CastCount(_)
+        | ast::Amount::LifeChange(_)
+        | ast::Amount::ManaSpent(_)) => lower_history_amount(amount, "bindings").map(Some),
         other => Err(operand("bindings", variant(other))),
+    }
+}
+
+/// CR 119.3, 601.2h, 903.8: a number read from committed history
+/// ([`crate::compose::history_amount`]), or its refusal under `kind`.
+pub(crate) fn lower_history_amount(amount: &ast::Amount, kind: &str) -> Result<Amount, Failure> {
+    match crate::compose::history_amount(amount) {
+        Ok(Some(query)) => Ok(query.amount()),
+        Ok(None) => Err(operand(kind, variant(amount))),
+        Err(reason) => Err(operand(kind, reason)),
     }
 }
 

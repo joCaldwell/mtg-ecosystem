@@ -813,7 +813,10 @@ fn validate_target_bindings(
                         && !matches!(node, kir::Node::Do(verb)
                             if verb.sole_counter_part().is_some_and(|part| part.on == kir::SetExpr::target(slot)))
                         && !matches!(node, kir::Node::Do(verb)
-                            if verb.temporary_modification().is_some_and(|(what, _)| *what == kir::SetExpr::target(slot)))
+                            if verb.temporary_modification().is_some_and(|(what, _)| *what == kir::SetExpr::target(slot))
+                                // CR 611.2c: changes that read no target
+                                // apply to the chosen object, or to none.
+                                || verb.uniform_continuous() == Some(&kir::SetExpr::target(slot)))
                         && !(optional == 0 && skips_on_absent_target(node))
                         && !matches!(node, kir::Node::If { then, otherwise: None, .. }
                             if matches!(optional_action(then).verb(), Some(kir::Verb::Move { what, .. })
