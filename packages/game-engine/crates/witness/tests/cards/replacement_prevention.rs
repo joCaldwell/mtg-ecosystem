@@ -297,7 +297,7 @@ fn replacement_prevention_shield_depletes_across_simultaneous_events() {
                     .visible_damage_effect_candidate(
                         P1,
                         &DamageEffectCandidate {
-                            effect: effect.clone(),
+                            effect: *effect,
                             damage: *damage,
                         },
                     )

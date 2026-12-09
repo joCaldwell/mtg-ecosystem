@@ -52,7 +52,7 @@ pub enum CompileResult {
     Invalid { path: String, reason: String },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Failure {
     unsupported: bool,
     path: String,

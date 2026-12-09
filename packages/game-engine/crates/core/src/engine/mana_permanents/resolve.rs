@@ -58,7 +58,7 @@ impl RulesTxn {
         cause: BatchCause,
         units: Vec<(Color, Quantity)>,
         activation: Option<(
-            ManaAbilityIdentity<ObjectId>,
+            ManaAbilityIdentity<ObjectId, crate::EffectKey>,
             Option<&ManaActivationReceipt>,
         )>,
     ) -> Result<Option<OccurrenceResult>, String> {
@@ -341,7 +341,7 @@ fn credit_mana_production(
     cause: BatchCause,
     units: Vec<(Color, Quantity)>,
     activation: Option<(
-        ManaAbilityIdentity<ObjectId>,
+        ManaAbilityIdentity<ObjectId, crate::EffectKey>,
         Option<&ManaActivationReceipt>,
     )>,
 ) -> Result<Option<OccurrenceResult>, String> {

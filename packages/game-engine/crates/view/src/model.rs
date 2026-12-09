@@ -100,7 +100,7 @@ pub enum Candidate<S: Space> {
         symbols: Vec<Color>,
     },
     ManaAbility {
-        ability: ManaAbilityIdentity<S::Object>,
+        ability: ManaAbilityIdentity<S::Object, S::Effect>,
     },
     AdditionalCost {
         id: String,
@@ -168,7 +168,7 @@ pub enum Flag {
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema")]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema")]
 pub enum Action<S: Space> {
     Pass,
     PlayLand {
@@ -202,7 +202,7 @@ pub enum Action<S: Space> {
     },
     ActivateAbility {
         object: S::Object,
-        ability: ActivatedAbilityIdentity<S::Object>,
+        ability: ActivatedAbilityIdentity<S::Object, S::Effect>,
     },
 }
 

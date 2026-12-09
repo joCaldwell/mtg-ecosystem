@@ -354,7 +354,7 @@ test('priority moments read the top object, its key, targets and attacks from th
     combat: [{ attacker: 'a1', defender: 2 }, { attacker: 'a2', defender: 3, planeswalker: 'p0' }],
     stack: [{ handle: 'h1', controller: 1 }, { spell: 'sp', controller: 0 },
       { handle: 'h3', controller: 1, targets: [{ announced: 'p0', current: 'p0' }], player_targets: [],
-        triggered: { oracle_id: 'o-x', ability: { origin: 'granted', grant: { grantor: 'g1', static_ability: 2, change: 0 } } } }],
+        triggered: { oracle_id: 'o-x', ability: { origin: 'granted', grant: { grant: 'static', grantor: 'g1', static_ability: 2, change: 0 } } } }],
   } as unknown as Parameters<typeof priorityMoment>[0];
   const moment = priorityMoment(view, { token: 'd7', candidates: [{ candidate: 'action', action: { action: 'pass' } }, { candidate: 'mana_ability' }] } as never);
   assert.deepEqual(moment, {

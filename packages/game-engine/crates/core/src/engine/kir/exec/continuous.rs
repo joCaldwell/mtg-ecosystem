@@ -43,6 +43,18 @@ impl RulesTxn {
         reads_announced_x(change)
     }
 
+    /// CR 611.2c, 113.10a: the position of the executing grant step `verb`
+    /// in the stack item's face's `Definition::grant_steps`. Equal steps
+    /// grant equal abilities, so the first equal one names it.
+    #[inline]
+    pub(in crate::engine) fn grant_step(
+        &self,
+        stack_id: StackId,
+        verb: &Verb,
+    ) -> Result<u32, String> {
+        grant_step(self, stack_id, verb)
+    }
+
     /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
     /// `original`'s copiable values as they are now; an original no longer
     /// on the battlefield is not copied.
@@ -141,6 +153,20 @@ fn fixed_resolved_change(
             return Err("resolving continuous change has no audited executor".into());
         }
     }))
+}
+fn grant_step(txn: &RulesTxn, stack_id: StackId, verb: &Verb) -> Result<u32, String> {
+    let entry = txn.entry(stack_id)?;
+    let face = match entry.kind.grantor_key() {
+        Some(key) => key,
+        None => entry.program_key()?,
+    };
+    let step = txn
+        .face_definition(face)?
+        .grant_steps()
+        .into_iter()
+        .position(|(_, step)| step == verb)
+        .ok_or("resolving grant step is not on its face")?;
+    u32::try_from(step).map_err(|_| "grant step limit".into())
 }
 fn reads_announced_x(change: &Change) -> bool {
     fn reads(amount: &Amount) -> bool {
@@ -312,6 +338,11 @@ fn continuous_kind(
                     toughness: stat(toughness)?,
                 }
             }
+            // CR 113.10a, 611.2c: the grant names its step; the ability
+            // stays in the face's KIR.
+            Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
+                step: txn.grant_step(frame.stack_id, verb)?,
+            },
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("unexpected continuous change operand")?,
         });

@@ -553,20 +553,27 @@ impl RootHandleMap {
             let mut grants = std::mem::take(&mut object.granted_abilities)
                 .into_iter()
                 .map(|mut offered| {
-                    let grantor = game
-                        .resolve_handle(viewer, &offered.id.grantor)
-                        .map_err(invariant)?;
-                    offered.id.grantor = rename(&offered.id.grantor)?;
-                    let grant = ability_layers::GrantKey {
+                    // A captured root has no resolved effect (`capture`).
+                    let mtg_view::GrantedAbilityId::Static {
+                        grantor: handle,
+                        static_ability,
+                        change,
+                    } = &mut offered.id
+                    else {
+                        return Err(invariant("sample root effect grant"));
+                    };
+                    let grantor = game.resolve_handle(viewer, handle).map_err(invariant)?;
+                    *handle = rename(handle)?;
+                    let grant = ability_layers::GrantKey::Static {
                         grantor,
-                        static_ability: offered.id.static_ability,
-                        change: offered.id.change,
+                        static_ability: *static_ability,
+                        change: *change,
                     };
                     Ok((grant, offered))
                 })
                 .collect::<Result<Vec<_>, SearchRejection>>()?;
             ability_layers::order_grant_offers(game, &mut grants, |(grant, offered)| {
-                Some((*grant, offered.id.grantor.clone()))
+                Some((*grant, offered.id.grantor().cloned()))
             });
             object.granted_abilities = grants.into_iter().map(|(_, offered)| offered).collect();
         }
@@ -635,9 +642,10 @@ impl RootHandleMap {
                     ability,
                 } => Action::ActivateAbility {
                     object: object(id)?,
-                    ability: ability
-                        .clone()
-                        .try_map_handles(|grantor| map.object(&grantor).map_err(invariant))?,
+                    ability: ability.clone().try_map_handles(
+                        |grantor| map.object(&grantor).map_err(invariant),
+                        |_| Err(invariant("sample root effect grant")),
+                    )?,
                 },
             };
             let index = sampled
