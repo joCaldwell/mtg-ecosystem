@@ -4,7 +4,6 @@
 //! (CR 701.20a, 401.4, 608.2c), from pinned Oracle text. Every finished
 //! resolution replays in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 use mtg_witness::record as r7;
@@ -16,50 +15,9 @@ const ATLA_PALANI: &str = r7!("b56cebe0-3752-4ce5-afbd-911543784015");
 const P0: PlayerId = PlayerId(0);
 
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [CLIFFTOP_LOOKOUT, EVOLUTIONARY_LEAP, ATLA_PALANI] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("reveal witness failed to lower: {result:?}");
-        };
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "reveal-until")
-        .step(TurnStep::PrecombatMain)
-        .seed([13; 32])
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Resolve to an empty stack, then prove replay from the journal.
-fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
+    let catalog =
+        mtg_witness::catalog_executes(&[CLIFFTOP_LOOKOUT, EVOLUTIONARY_LEAP, ATLA_PALANI]);
+    Board::from_catalog(catalog, "reveal-until").seed([13; 32])
 }
 
 fn library(g: &Game) -> Vec<CardId> {
@@ -77,7 +35,7 @@ fn bottom(g: &Game, n: usize) -> Vec<CardId> {
 /// Activate `source`'s first ability, paying `lands` and sacrificing
 /// `sacrifice` (CR 602.2b, 701.21a).
 fn activate_sacrificing(g: &mut Game, source: u32, lands: &[u32], sacrifice: ObjectId) {
-    let object = Driver::object(g, source);
+    let object = g.obj(source);
     Driver::action(
         g,
         Action::ActivateAbility {
@@ -86,7 +44,7 @@ fn activate_sacrificing(g: &mut Game, source: u32, lands: &[u32], sacrifice: Obj
         },
     );
     Driver::pay(g, lands);
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::SacrificeCost, "{d:?}");
     let pick = d.index(&Candidate::Object { object: sacrifice }).unwrap();
     g.respond(
@@ -105,10 +63,9 @@ fn activate_sacrificing(g: &mut Game, source: u32, lands: &[u32], sacrifice: Obj
 fn clifftop_lookout_puts_the_land_onto_the_battlefield_tapped() {
     // Cards: 0 Clifftop Lookout, 1-3 Forest, then P0's library 4-5 Grizzly
     // Bears, 6 Forest, 7 Grizzly Bears, then each seat's Islands.
-    let mut b = board().permanent_or_hand("Clifftop Lookout", 0, 0, true);
-    for _ in 0..3 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
+    let b = board()
+        .hand(0, "Clifftop Lookout")
+        .battlefield_n(0, "Forest", 3);
     let b = b
         .library_card("Grizzly Bears", 0)
         .library_card("Grizzly Bears", 0)
@@ -116,19 +73,18 @@ fn clifftop_lookout_puts_the_land_onto_the_battlefield_tapped() {
         .library_card("Grizzly Bears", 0)
         .libraries("Island", 4);
     let mut g = Game::new(b.prepare());
-    let rest = [Driver::object(&g, 4), Driver::object(&g, 5)];
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
-    assert!(g.current(Driver::object(&g, 6)).unwrap().tapped);
+    let rest = [g.obj(4), g.obj(5)];
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Battlefield);
+    assert!(g.current(g.obj(6)).unwrap().tapped);
     assert_eq!(library(&g)[0], CardId(7));
     assert_eq!(bottom(&g, 2), vec![CardId(4), CardId(5)]);
     assert_eq!(library(&g).len(), 7);
     // CR 400.7, 401.4: the rest never leave the library, so they stay the
     // same objects and move in one random bottom placement, with no zone
     // change of their own.
-    assert_eq!([Driver::object(&g, 4), Driver::object(&g, 5)], rest);
+    assert_eq!([g.obj(4), g.obj(5)], rest);
     let mut placed = Vec::new();
     for event in g.trace().occurrences() {
         match &event.proposed {
@@ -161,21 +117,21 @@ fn evolutionary_leap_finds_a_creature_or_reveals_the_whole_library() {
         // Cards: 0 Evolutionary Leap, 1 Forest, 2 Grizzly Bears, then P0's
         // library: 3 Island, 4 Grizzly Bears (when found), Islands.
         let mut b = board()
-            .permanent_or_hand("Evolutionary Leap", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .battlefield(0, "Evolutionary Leap")
+            .battlefield(0, "Forest")
+            .battlefield(0, "Grizzly Bears")
             .library_card("Island", 0);
         if found {
             b = b.library_card("Grizzly Bears", 0);
         }
         let mut g = Game::new(b.libraries("Island", 3).prepare());
         let size = library(&g).len();
-        let bears = Driver::object(&g, 2);
+        let bears = g.obj(2);
         activate_sacrificing(&mut g, 0, &[1], bears);
-        settle(&mut g);
-        assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
+        g.settle_and_recover();
+        assert_eq!(g.card_zone(2).unwrap(), Zone::Graveyard { owner: P0 });
         if found {
-            assert_eq!(zone(&g, 4), Zone::Hand { owner: P0 });
+            assert_eq!(g.card_zone(4).unwrap(), Zone::Hand { owner: P0 });
             assert_eq!(library(&g).len(), size - 1);
             assert_eq!(library(&g).last(), Some(&CardId(3)));
             assert_eq!(library(&g)[0], CardId(5));

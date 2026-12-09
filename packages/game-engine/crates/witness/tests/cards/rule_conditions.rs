@@ -24,52 +24,17 @@ const BONE_PICKER: &str = record!("2edf106d-f504-430e-ad9c-50fc95b0ad9c");
 /// "Sacrifice a creature: Add {C}{C}."
 const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen rule-condition witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 /// Seat 0's main phase with `cards` (name, in hand) in order, so card `i`
 /// is `CardId(i)`.
 fn game(records: &[&str], cards: &[(&str, bool)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend(records.iter().map(|raw| lowered(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut b = Board::new(catalog, "cap69-rule-condition").step(TurnStep::PrecombatMain);
+    let catalog = mtg_witness::catalog_defs(records.iter().map(|raw| mtg_witness::lower(raw)));
+    let mut b = Board::from_catalog(catalog, "cap69-rule-condition");
     for (name, in_hand) in cards {
         b = b.permanent_or_hand(name, 0, 0, *in_hand);
     }
-    Game::with_trace(
-        b.libraries("Island", 8).seed([29; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
-/// Pass priority until the stack is empty.
-fn resolve(g: &mut Game) {
-    for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
-        if g.state.rules.stack.is_empty() && d.reason == Reason::Priority {
-            break;
-        }
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        Driver::pass(g);
-    }
-    assert!(g.state.rules.stack.is_empty());
+    b.libraries("Island", 8)
+        .seed([29; 32])
+        .game(TraceMode::Detailed)
 }
 
 fn mana(generic: i64, colored: &[Color]) -> ManaCost {
@@ -97,10 +62,10 @@ enum Read {
 
 fn cast(g: &mut Game, (spell, target, lands): Cast) {
     Driver::cast(g, CardId(spell));
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let answer = d.targets(vec![Driver::object(g, target)]);
-    g.respond(d.player, d.id, answer).unwrap();
+    let answer = d.targets(vec![g.obj(target)]);
+    g.reply(&d, answer);
     Driver::pay(g, lands);
 }
 
@@ -115,7 +80,7 @@ fn read(g: &mut Game, read: Read) -> Value {
         Read::Cost { oracle_id, stack } => {
             if let Some(spell) = stack {
                 cast(g, spell);
-                checked(g);
+                g.checked_recoverable();
             }
             let QueryResult::Complete(QueryValue::Observation(view)) =
                 g.observe(PlayerId(0), Budget::unlimited())
@@ -131,11 +96,11 @@ fn read(g: &mut Game, read: Read) -> Value {
             Value::Cost(g.quote_cast_cost(PlayerId(0), &card.handle, None).unwrap())
         }
         Read::Attacks { card } => {
-            let object = Driver::object(g, card);
+            let object = g.obj(card);
             for _ in 0..16 {
-                let d = Driver::request(g, u64::MAX);
+                let d = g.req();
                 if d.reason == Reason::Attackers {
-                    checked(g);
+                    g.checked_recoverable();
                     let Shape::Pick { slots, .. } = &d.shape else {
                         panic!("expected an attackers pick, got {:?}", d.shape);
                     };
@@ -237,9 +202,9 @@ fn a_static_rule_reads_the_current_game() {
             let mut g = game(&[record], cards);
             if changed {
                 cast(&mut g, change);
-                resolve(&mut g);
+                g.settle_stack();
             }
-            checked(&g);
+            g.checked_recoverable();
             assert_eq!(read(&mut g, probe), value, "{cards:?} changed: {changed}");
         }
     }
@@ -255,10 +220,10 @@ fn a_static_rule_reads_the_current_game() {
         ],
     );
     Driver::cast(&mut g, CardId(0));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let locked = mana(1, &[U]);
     assert_eq!(g.state.rules.stack.last().unwrap().total_cost, locked);
-    let altar = Driver::object(&g, 2);
+    let altar = g.obj(2);
     let source = d
         .index(&Candidate::Action {
             action: Action::ActivateMana { object: altar },
@@ -271,17 +236,14 @@ fn a_static_rule_reads_the_current_game() {
             pay: PayAnswer::Activate { source },
         },
     );
-    assert_eq!(
-        Driver::request(&mut g, u64::MAX).reason,
-        Reason::SacrificeCost
-    );
-    let crow = Driver::object(&g, 1);
+    assert_eq!(g.req().reason, Reason::SacrificeCost);
+    let crow = g.obj(1);
     Driver::pick_object(&mut g, crow);
-    checked(&g);
+    g.checked_recoverable();
     Driver::pay(&mut g, &[3]);
     let entry = g.state.rules.stack.last().unwrap();
     assert_eq!(entry.total_cost, locked);
     assert_eq!(entry.paid, Some(locked));
-    resolve(&mut g);
-    checked(&g);
+    g.settle_stack();
+    g.checked_recoverable();
 }

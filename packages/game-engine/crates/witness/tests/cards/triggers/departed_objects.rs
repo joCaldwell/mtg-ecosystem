@@ -16,10 +16,6 @@ const UNHOLY_INDENTURE: &str = record!("df8fe368-00eb-42fa-89d6-794fc61f8f8c");
 const SAFEHOLD_ELITE: &str = record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca");
 const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
 
-fn zone(g: &Game, card: u32) -> Zone {
-    g.current(Driver::object(g, card)).unwrap().zone
-}
-
 fn counters(g: &Game, object: ObjectId) -> Quantity {
     let mut total = Quantity::from(0);
     for stack in &g.current(object).unwrap().counters {
@@ -42,35 +38,30 @@ fn library(g: &Game, seat: u8) -> usize {
         .count()
 }
 
-/// Cast `card` at `target`, paying with `lands`.
-fn cast_at(g: &mut Game, card: u32, target: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    Driver::pick_object(g, target);
-    Driver::pay(g, lands);
-}
-
 /// Michelangelo dies to Murder; its trigger returns the card to its
 /// owner's hand.
 #[test]
 fn a_dead_creature_returns_its_own_card() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MICHELANGELO], TurnStep::PrecombatMain)
-                .permanent_or_hand("Michelangelo, On the Scene", 0, 0, false)
-                .permanent_or_hand("Murder", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let michelangelo = Driver::object(&g, 0);
-    cast_at(&mut g, 1, michelangelo, &[2, 3, 4]);
+    let mut g = mtg_witness::board_executes(&[MICHELANGELO])
+        .battlefield(0, "Michelangelo, On the Scene")
+        .hand(0, "Murder")
+        .battlefield_n(0, "Swamp", 2)
+        .battlefield(0, "Swamp")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let michelangelo = g.obj(0);
+    g.play_spell(1)
+        .target_obj(michelangelo)
+        .pay(&[2, 3, 4])
+        .to_priority();
     drive(&mut g, &[], triggered);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
-    checked(&g);
+    assert_eq!(
+        g.card_zone(0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_restorable(&g);
     settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Hand { owner: PlayerId(0) });
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Hand { owner: PlayerId(0) });
     assert_recoverable((&g).into());
 }
 
@@ -79,26 +70,26 @@ fn a_dead_creature_returns_its_own_card() {
 /// its owner's hand.
 #[test]
 fn an_aura_returns_its_dead_hosts_card_to_its_owner() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[DEMONIC_VIGOR], TurnStep::PrecombatMain)
-                .permanent_or_hand("Demonic Vigor", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let bears = Driver::object(&g, 1);
-    cast_at(&mut g, 0, bears, &[3]);
+    let mut g = mtg_witness::board_executes(&[DEMONIC_VIGOR])
+        .hand(0, "Demonic Vigor")
+        .battlefield(1, "Grizzly Bears")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Swamp")
+        .battlefield(0, "Mountain")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let bears = g.obj(1);
+    g.play_spell(0).target_obj(bears).pay(&[3]).to_priority();
     settle(&mut g);
-    cast_at(&mut g, 2, bears, &[4]);
+    g.play_spell(2).target_obj(bears).pay(&[4]).to_priority();
     drive(&mut g, &[], triggered);
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
-    assert_eq!(zone(&g, 1), Zone::Hand { owner: PlayerId(1) });
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
+    assert_eq!(g.card_zone(1).unwrap(), Zone::Hand { owner: PlayerId(1) });
+    assert_eq!(
+        g.card_zone(0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
     assert_recoverable((&g).into());
 }
 
@@ -107,29 +98,30 @@ fn an_aura_returns_its_dead_hosts_card_to_its_owner() {
 /// object again and does nothing (CR 400.7).
 #[test]
 fn two_triggers_move_one_card_once() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MICHELANGELO, DEMONIC_VIGOR], TurnStep::PrecombatMain)
-                .permanent_or_hand("Michelangelo, On the Scene", 0, 0, false)
-                .permanent_or_hand("Demonic Vigor", 0, 0, true)
-                .permanent_or_hand("Murder", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let michelangelo = Driver::object(&g, 0);
-    cast_at(&mut g, 1, michelangelo, &[3]);
+    let mut g = mtg_witness::board_executes(&[MICHELANGELO, DEMONIC_VIGOR])
+        .battlefield(0, "Michelangelo, On the Scene")
+        .hand(0, "Demonic Vigor")
+        .hand(0, "Murder")
+        .battlefield_n(0, "Swamp", 3)
+        .battlefield(0, "Swamp")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let michelangelo = g.obj(0);
+    g.play_spell(1)
+        .target_obj(michelangelo)
+        .pay(&[3])
+        .to_priority();
     settle(&mut g);
-    cast_at(&mut g, 2, michelangelo, &[4, 5, 6]);
+    g.play_spell(2)
+        .target_obj(michelangelo)
+        .pay(&[4, 5, 6])
+        .to_priority();
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 2);
-    checked(&g);
-    let hand_before = hand(&g, 0);
+    assert_restorable(&g);
+    let hand_before = g.hand_cards(0).len();
     settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Hand { owner: PlayerId(0) });
-    assert_eq!(hand(&g, 0), hand_before + 1);
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Hand { owner: PlayerId(0) });
+    assert_eq!(g.hand_cards(0).len(), hand_before + 1);
     assert_recoverable((&g).into());
 }
 
@@ -153,12 +145,12 @@ enum Return {
 /// zone (CR 903.9a).
 fn settle_to_command_zone(g: &mut Game) {
     for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if g.state.rules.stack.is_empty()
             && g.state.rules.pending_triggers.is_empty()
             && matches!(g.state.rules.frame, Frame::Priority)
         {
-            return checked(g);
+            return assert_restorable(g);
         }
         let answer = match &d.reason {
             Reason::Priority => default_answer(&d),
@@ -172,7 +164,7 @@ fn settle_to_command_zone(g: &mut Game) {
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the board never settled");
 }
@@ -199,33 +191,36 @@ fn a_dead_creature_returns_to_the_battlefield() {
                 .into_iter()
                 .chain(["Island"; 5])
                 .chain(["Plains", "Plains", "Mountain"])
-                .fold(b, |b, land| b.permanent_or_hand(land, 0, 0, false))
+                .fold(b, |b, land| b.battlefield(0, land))
         };
         // Cards 0-4 are in seat 0's hand, 5-17 are its lands, 18 is the host.
-        let hand = board_with(records, TurnStep::PrecombatMain)
-            .permanent_or_hand("Act of Treason", 0, 0, true)
-            .permanent_or_hand("Fungal Fortitude", 0, 0, true)
-            .permanent_or_hand("Fool's Demise", 0, 0, true)
-            .permanent_or_hand("Raise the Alarm", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true);
+        let hand = mtg_witness::board_defs(records)
+            .step(TurnStep::PrecombatMain)
+            .hand(0, "Act of Treason")
+            .hand(0, "Fungal Fortitude")
+            .hand(0, "Fool's Demise")
+            .hand(0, "Raise the Alarm")
+            .hand(0, "Lightning Bolt");
         let host = match row {
             Return::Commander => lands(hand)
-                .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
+                .battlefield(1, "Isamaru, Hound of Konda")
                 .commander(CardId(18)),
             Return::Token => lands(hand),
-            _ => lands(hand).permanent_or_hand("Grizzly Bears", 1, 1, false),
+            _ => lands(hand).battlefield(1, "Grizzly Bears"),
         };
-        let mut g = Game::with_trace(prepare(host), TraceMode::Detailed);
+        let mut g = host.libraries("Island", 6).game(TraceMode::Detailed);
         let mut host = 18;
         if let Return::Token = row {
-            Driver::cast(&mut g, CardId(3));
-            Driver::pay(&mut g, &[15, 16]);
+            g.play_spell(3).pay(&[15, 16]).to_priority();
             settle(&mut g);
             host = g.state.rules.tokens.keys().next().unwrap().0;
         }
-        let before = Driver::object(&g, host);
+        let before = g.obj(host);
         if let Return::StolenToOwner = row {
-            cast_at(&mut g, 0, before, &[5, 6, 7]);
+            g.play_spell(0)
+                .target_obj(before)
+                .pay(&[5, 6, 7])
+                .to_priority();
             settle(&mut g);
             assert_eq!(
                 g.current(before).unwrap().controller,
@@ -234,16 +229,24 @@ fn a_dead_creature_returns_to_the_battlefield() {
             );
         }
         match row {
-            Return::StolenToOwner | Return::Commander => cast_at(&mut g, 1, before, &[8, 9]),
-            _ => cast_at(&mut g, 2, before, &[10, 11, 12, 13, 14]),
+            Return::StolenToOwner | Return::Commander => g
+                .play_spell(1)
+                .target_obj(before)
+                .pay(&[8, 9])
+                .to_priority(),
+            _ => g
+                .play_spell(2)
+                .target_obj(before)
+                .pay(&[10, 11, 12, 13, 14])
+                .to_priority(),
         }
         settle(&mut g);
-        cast_at(&mut g, 4, before, &[17]);
+        g.play_spell(4).target_obj(before).pay(&[17]).to_priority();
         if let Return::Commander = row {
             settle_to_command_zone(&mut g);
         } else {
             drive(&mut g, &[], triggered);
-            checked(&g);
+            assert_restorable(&g);
             if let Return::OwnerConcedes = row {
                 g.concede(PlayerId(1)).unwrap();
             }
@@ -278,38 +281,36 @@ fn a_dead_creature_returns_to_the_battlefield() {
 #[test]
 fn a_departed_event_object_is_read_from_last_known_information() {
     let mut g = surrakar_board(true);
-    let surrakar = Driver::object(&g, 0);
+    let surrakar = g.obj(0);
     charge_and_connect(&mut g, surrakar);
     drive(&mut g, &[], |g| g.state.rules.priority == PlayerId(1));
-    cast_at(&mut g, 6, surrakar, &[7]);
-    checked(&g);
+    g.play_spell(6).target_obj(surrakar).pay(&[7]).to_priority();
+    assert_restorable(&g);
     let cards = library(&g, 0);
     settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Hand { owner: PlayerId(0) });
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Hand { owner: PlayerId(0) });
     assert_eq!(library(&g, 0), cards - 1);
     assert_recoverable((&g).into());
 }
 
 fn surrakar_board(opponent_unsummon: bool) -> Game {
-    let mut board = board(&[SURRAKAR_SPELLBLADE], TurnStep::PrecombatMain)
-        .permanent_or_hand("Surrakar Spellblade", 0, 0, false)
-        .permanent_or_hand("Giant Growth", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Unsummon", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false);
+    let mut board = mtg_witness::board_executes(&[SURRAKAR_SPELLBLADE])
+        .battlefield(0, "Surrakar Spellblade")
+        .hand(0, "Giant Growth")
+        .battlefield(0, "Forest")
+        .hand(0, "Unsummon")
+        .battlefield(0, "Island")
+        .battlefield(0, "Grizzly Bears");
     if opponent_unsummon {
-        board = board
-            .permanent_or_hand("Unsummon", 1, 1, true)
-            .permanent_or_hand("Island", 1, 1, false);
+        board = board.hand(1, "Unsummon").battlefield(1, "Island");
     }
-    Game::with_trace(prepare(board), TraceMode::Detailed)
+    board.libraries("Island", 6).game(TraceMode::Detailed)
 }
 
 /// Giant Growth on Surrakar adds a charge counter; it then attacks
 /// unblocked and its combat damage trigger waits on the stack.
 fn charge_and_connect(g: &mut Game, surrakar: ObjectId) {
-    cast_at(g, 1, surrakar, &[2]);
+    g.play_spell(1).target_obj(surrakar).pay(&[2]).to_priority();
     settle(g);
     assert_eq!(counters(g, surrakar), 1.into());
     drive(g, &[surrakar], |g| {
@@ -333,35 +334,39 @@ fn a_dead_creature_returns_with_a_counter() {
     ] {
         let records = compiled(&[UNHOLY_INDENTURE, SAFEHOLD_ELITE, YOUNG_WOLF], true);
         // Card 0 is the creature, 1-2 are Bolts, 3 is the Aura, 4-8 are lands.
-        let mut board = board_with(records, TurnStep::PrecombatMain)
-            .permanent_or_hand(name, seat, seat, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Unholy Indenture", 0, 0, true);
+        let mut board = mtg_witness::board_defs(records)
+            .step(TurnStep::PrecombatMain)
+            .battlefield(seat, name)
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Unholy Indenture");
         for land in ["Mountain", "Mountain", "Swamp", "Swamp", "Swamp"] {
-            board = board.permanent_or_hand(land, 0, 0, false);
+            board = board.battlefield(0, land);
         }
-        let mut g = Game::with_trace(prepare(board), TraceMode::Detailed);
-        let first = Driver::object(&g, 0);
+        let mut g = board.libraries("Island", 6).game(TraceMode::Detailed);
+        let first = g.obj(0);
         if seat == 1 {
-            cast_at(&mut g, 3, first, &[6, 7, 8]);
+            g.play_spell(3)
+                .target_obj(first)
+                .pay(&[6, 7, 8])
+                .to_priority();
             settle(&mut g);
         }
-        cast_at(&mut g, 1, first, &[4]);
+        g.play_spell(1).target_obj(first).pay(&[4]).to_priority();
         drive(&mut g, &[], triggered);
-        checked(&g);
+        assert_restorable(&g);
         settle(&mut g);
-        let second = Driver::object(&g, 0);
+        let second = g.obj(0);
         let returned = g.current(second).unwrap();
         assert_ne!(second, first, "{name}");
         assert_eq!(returned.zone, Zone::Battlefield, "{name}");
         assert_eq!(returned.controller, PlayerId(0), "{name}");
         assert_eq!(returned.counter_count(&kind), Quantity::from(1), "{name}");
         if seat == 0 {
-            cast_at(&mut g, 2, second, &[5]);
+            g.play_spell(2).target_obj(second).pay(&[5]).to_priority();
             settle(&mut g);
             assert_eq!(
-                zone(&g, 0),
+                g.card_zone(0).unwrap(),
                 Zone::Graveyard { owner: PlayerId(0) },
                 "{name}"
             );

@@ -1,8 +1,7 @@
 //! The ability's source and the permanent it is attached to, as mentions.
 //! CR 113.7a, 301.5f, 303.4m, 400.7, 608.2h, 611.2c, 704.5m.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_compiler::CompileResult;
-use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement, Tiers, definition_tiers};
+use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement, Tiers};
 use mtg_core::testkit::*;
 
 use mtg_witness::record as frozen;
@@ -13,66 +12,32 @@ const HEARTFIRE_IMMOLATOR: &str = frozen!("1e414a4f-6e76-4cbe-9c69-d52852cd5bc0"
 const MANACLES_OF_DECAY: &str = frozen!("69095c25-6ae6-42f5-9c3d-1d8f86f03fae");
 const KELDON_MANTLE: &str = frozen!("170cc0c4-0fba-4751-8613-e934b0438364");
 
-fn lowered(name: &str, raw: &str) -> Box<mtg_contracts::Definition> {
-    let result = mtg_witness::compile_pinned(raw);
-    let CompileResult::Lowered { definition } = result else {
-        panic!("{name} must lower: {result:?}");
-    };
-    assert_eq!(definition.name, name);
-    definition.validate().unwrap();
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    definition
-}
-
 fn game(extra: &[(&str, &str)], cards: &[(&str, u8, bool)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (name, raw) in extra {
-        catalog.definitions.push(*lowered(name, raw));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "source-host-witness").step(TurnStep::PrecombatMain);
+    let catalog = mtg_witness::catalog_defs(extra.iter().map(|(name, raw)| {
+        let definition = mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
+        assert_eq!(definition.name, *name);
+        definition
+    }));
+    let mut board = Board::from_catalog(catalog, "source-host-witness");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
     Game::new(board.libraries("Forest", 4).prepare())
 }
 
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
 fn enchant(g: &mut Game, aura: u32, host: ObjectId) {
     Driver::cast(g, CardId(aura));
-    let r = Driver::request(g, u64::MAX);
+    let r = g.req();
     g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
     g.finish_pay().resolve();
     assert_eq!(
-        g.current(Driver::object(g, aura)).unwrap().attached_to,
+        g.current(g.obj(aura)).unwrap().attached_to,
         Some(AttachmentHost::Object(host))
     );
 }
 
-fn activate(g: &mut Game, card: u32, ability: u32, targets: Vec<TargetEntity>) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: Driver::object(g, card),
-            ability: ActivatedAbilityIdentity::Printed { index: ability },
-        },
-    );
-    g.finish_pay().targets(targets).to_priority();
-}
-
 fn resolve_all(g: &mut Game) {
     g.finish_pay().resolve();
-}
-
-fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
-    let c = g.characteristics(object).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
 }
 
 /// Crown of Flames returns to hand in response to its own pump: the pump
@@ -89,18 +54,18 @@ fn a_departed_aura_pumps_its_last_known_host() {
             ("Mountain", 0, false),
         ],
     );
-    let bears = Driver::object(&g, 1);
+    let bears = g.obj(1);
     enchant(&mut g, 0, bears);
-    activate(&mut g, 0, 0, vec![]);
-    activate(&mut g, 0, 1, vec![]);
-    checked(&g);
+    g.play_ability(0, 0).to_priority();
+    g.play_ability(0, 1).to_priority();
+    g.checked_recoverable();
     resolve_all(&mut g);
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().zone,
+        g.current(g.obj(0)).unwrap().zone,
         Zone::Hand { owner: PlayerId(0) }
     );
-    assert_eq!(pt(&g, bears), (Quantity::from(3), Quantity::from(2)));
-    checked(&g);
+    assert_eq!(g.pt(bears), (Quantity::from(3), Quantity::from(2)));
+    g.checked_recoverable();
 }
 
 /// Heartfire Immolator is sacrificed as a cost; its damage uses its last
@@ -115,19 +80,21 @@ fn a_sacrificed_source_deals_damage_from_last_known_power() {
             ("Mountain", 0, false),
         ],
     );
-    let bears = Driver::object(&g, 1);
-    activate(&mut g, 0, 0, vec![TargetEntity::Object { object: bears }]);
-    checked(&g);
+    let bears = g.obj(1);
+    g.play_ability(0, 0)
+        .targets(vec![TargetEntity::Object { object: bears }])
+        .to_priority();
+    g.checked_recoverable();
     resolve_all(&mut g);
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().zone,
+        g.current(g.obj(0)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
     assert_eq!(
-        g.current(Driver::object(&g, 1)).unwrap().zone,
+        g.current(g.obj(1)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(1) }
     );
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// Manacles of Decay stops the creature it enchants from blocking this turn
@@ -144,10 +111,10 @@ fn a_host_combat_restriction_applies_to_the_enchanted_creature() {
             ("Mountain", 0, false),
         ],
     );
-    let bears = Driver::object(&g, 1);
+    let bears = g.obj(1);
     enchant(&mut g, 0, bears);
     let ability = g.definition(CardId(0)).unwrap().activated.len() as u32 - 1;
-    activate(&mut g, 0, ability, vec![]);
+    g.play_ability(0, ability).to_priority();
     resolve_all(&mut g);
     assert!(g.state.rules.effects.iter().any(|effect| matches!(
         &effect.kind,
@@ -156,7 +123,7 @@ fn a_host_combat_restriction_applies_to_the_enchanted_creature() {
             restriction: CombatRequirement::CantBlock,
         } if *target == bears
     )));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// Keldon Mantle regenerates its host, which then survives Lightning Bolt
@@ -175,11 +142,11 @@ fn a_regenerated_host_survives_lethal_damage() {
             ("Mountain", 0, false),
         ],
     );
-    let bears = Driver::object(&g, 1);
+    let bears = g.obj(1);
     enchant(&mut g, 0, bears);
-    activate(&mut g, 0, 0, vec![]);
+    g.play_ability(0, 0).to_priority();
     resolve_all(&mut g);
-    checked(&g);
+    g.checked_recoverable();
     Driver::cast(&mut g, CardId(2));
     g.finish_pay()
         .targets(vec![TargetEntity::Object { object: bears }])
@@ -188,10 +155,10 @@ fn a_regenerated_host_survives_lethal_damage() {
     assert_eq!(host.zone, Zone::Battlefield);
     assert!(host.tapped);
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().attached_to,
+        g.current(g.obj(0)).unwrap().attached_to,
         Some(AttachmentHost::Object(bears))
     );
-    checked(&g);
+    g.checked_recoverable();
 }
 
 const NATURALIZE: &str = frozen!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
@@ -225,9 +192,9 @@ fn this_equipment_sacrifices_the_activated_equipment() {
                 ("Mountain", 0, false),
             ],
         );
-        let bears = Driver::object(&g, 2);
+        let bears = g.obj(2);
         let ability = sacrifice_ability(&g, 1);
-        let object = Driver::object(&g, 1);
+        let object = g.obj(1);
         Driver::action(
             &mut g,
             Action::ActivateAbility {
@@ -239,13 +206,13 @@ fn this_equipment_sacrifices_the_activated_equipment() {
             .quantum(quantum)
             .targets(vec![TargetEntity::Object { object: bears }])
             .to_priority();
-        checked(&g);
+        g.checked_recoverable();
         g.finish_pay().quantum(quantum).resolve();
-        let zone = |g: &Game, card| g.current(Driver::object(g, card)).unwrap().zone;
+        let zone = |g: &Game, card| g.current(g.obj(card)).unwrap().zone;
         assert_eq!(zone(&g, 0), Zone::Battlefield);
         assert_eq!(zone(&g, 1), Zone::Graveyard { owner: PlayerId(0) });
         assert_eq!(zone(&g, 2), Zone::Graveyard { owner: PlayerId(1) });
-        checked(&g);
+        g.checked_recoverable();
     }
 }
 
@@ -256,7 +223,7 @@ const CLOUDSHIFT: &str = frozen!("6879f5ce-7a1b-4606-bad1-885779b0d456");
 /// attacking or blocking.
 fn to_own_upkeep_trigger(g: &mut Game) {
     for _ in 0..512 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         let rules = &g.state.rules;
         if d.reason == Reason::Priority
             && rules.turn.step == TurnStep::Upkeep
@@ -271,16 +238,9 @@ fn to_own_upkeep_trigger(g: &mut Game) {
             Reason::Blockers => d.block(vec![]),
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("P0's upkeep trigger never arrived");
-}
-
-fn cast_on(g: &mut Game, card: u32, target: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![target])).unwrap();
-    Driver::pay(g, lands);
 }
 
 /// COR-16: Mark of Eviction, "At the beginning of your upkeep, return
@@ -319,23 +279,23 @@ fn cor16_mark_of_eviction_reads_its_last_known_host_and_its_auras() {
                 ("Plains", 0, false),
             ],
         );
-        let (bears, other) = (Driver::object(&g, 2), Driver::object(&g, 3));
-        cast_on(&mut g, 0, bears, &[6]);
+        let (bears, other) = (g.obj(2), g.obj(3));
+        g.play_spell(0).target_obj(bears).pay(&[6]).to_priority();
         resolve_all(&mut g);
-        cast_on(&mut g, 1, bears, &[7]);
+        g.play_spell(1).target_obj(bears).pay(&[7]).to_priority();
         resolve_all(&mut g);
-        let mark = Driver::object(&g, 0);
+        let mark = g.obj(0);
         for aura in [0, 1] {
             assert_eq!(
-                g.current(Driver::object(&g, aura)).unwrap().attached_to,
+                g.current(g.obj(aura)).unwrap().attached_to,
                 Some(AttachmentHost::Object(bears))
             );
         }
         to_own_upkeep_trigger(&mut g);
         assert_eq!(g.state.rules.stack.len(), 1, "the Mark's trigger");
-        checked(&g);
+        g.checked_recoverable();
         match case {
-            "destroyed" => cast_on(&mut g, 4, mark, &[8, 9]),
+            "destroyed" => g.play_spell(4).target_obj(mark).pay(&[8, 9]).to_priority(),
             "moved" => {
                 // No admitted card moves an Aura, so the attachment is
                 // forged on a fork (CR 701.3a). A forged state is not
@@ -350,9 +310,9 @@ fn cor16_mark_of_eviction_reads_its_last_known_host_and_its_auras() {
                     .unwrap()
                     .attached_to = Some(AttachmentHost::Object(other));
                 g = forged;
-                cast_on(&mut g, 4, mark, &[8, 9]);
+                g.play_spell(4).target_obj(mark).pay(&[8, 9]).to_priority();
             }
-            _ => cast_on(&mut g, 5, bears, &[10]),
+            _ => g.play_spell(5).target_obj(bears).pay(&[10]).to_priority(),
         }
         resolve_all(&mut g);
         let at = |g: &Game, id: u32| g.state.rules.objects[&CardId(id)].zone;
@@ -368,12 +328,12 @@ fn cor16_mark_of_eviction_reads_its_last_known_host_and_its_auras() {
         );
         if case == "moved" {
             assert_eq!(
-                g.current(Driver::object(&g, 1)).unwrap().attached_to,
+                g.current(g.obj(1)).unwrap().attached_to,
                 Some(AttachmentHost::Object(bears))
             );
         }
         if case == "flickered" {
-            assert_ne!(Driver::object(&g, 2), bears, "a new object (CR 400.7)");
+            assert_ne!(g.obj(2), bears, "a new object (CR 400.7)");
         }
         if case != "moved" {
             assert_restorable(&g);

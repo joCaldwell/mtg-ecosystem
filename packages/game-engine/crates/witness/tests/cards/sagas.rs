@@ -43,28 +43,10 @@ fn catalog(extra: impl IntoIterator<Item = Definition>) -> Catalog {
     catalog
 }
 
-fn board(catalog: Catalog, name: &str) -> Board {
-    Board::new(catalog, name).step(TurnStep::PrecombatMain)
-}
-
-fn game(board: Board) -> Game {
-    Game::with_trace(board.libraries("Plains", 4).prepare(), TraceMode::Detailed)
-}
-
-fn valid(g: &Game) {
-    assert_restorable(g);
-}
-
 /// A checkpoint inside the scenario; see `assert_recoverable_pending`.
 fn checked(g: &Game) {
-    valid(g);
+    assert_restorable(g);
     assert_recoverable_pending(g);
-}
-
-/// The scenario's end, whose recovery is always proven.
-fn ended(g: &Game) {
-    valid(g);
-    assert_recoverable(g.into());
 }
 
 fn priority(g: &mut Game) {
@@ -82,7 +64,7 @@ fn pass_until(g: &mut Game, predicate: impl Fn(&Game) -> bool) {
             Reason::Blockers => d.block(vec![]),
             _ => panic!("unexpected decision while passing: {d:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!(
         "did not reach expected priority at {:?} (active {:?}, {:?})",
@@ -93,7 +75,7 @@ fn pass_until(g: &mut Game, predicate: impl Fn(&Game) -> bool) {
 }
 
 fn lore(g: &Game, card: u32) -> Quantity {
-    g.current(Driver::object(g, card))
+    g.current(g.obj(card))
         .unwrap()
         .counter_count(&CounterKind::Lore)
 }
@@ -124,19 +106,10 @@ fn sacrifice_recorded(g: &Game, saga: ObjectId) -> bool {
     })
 }
 
-fn observe(g: &Game, player: PlayerId) -> mtg_core::Observation {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        g.observe(player, Budget::unlimited())
-    else {
-        panic!("missing observation");
-    };
-    observation
-}
-
 fn policy_answer(g: &mut Game, strategy: &mut Strategy<'_>, reason: Reason<Rules>) {
     let d = Driver::request(g, 1);
     assert_eq!(d.reason, reason);
-    let observation = observe(g, d.player);
+    let observation = g.observe_seat(d.player.0);
     let answer = strategy.choose_with_game(&observation, g).unwrap();
     let token = observation.decision.unwrap().id;
     let QueryResult::Complete(QueryValue::Validated(receipt)) =
@@ -152,29 +125,24 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     let history = lower(HISTORY);
     assert_eq!(definition_tiers(&history).unwrap(), Tiers::EXECUTES);
     let oracle_id = history.oracle_id.clone();
-    let mut g = game(
-        board(
-            catalog([history, lower(BASTION), lower(AVACYN)]),
-            "saga-turn",
-        )
-        .permanent_or_hand("History of Benalia", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Karn's Bastion", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Avacyn, Angel of Hope", 0, 0, false)
-        .permanent_or_hand("History of Benalia", 1, 1, false),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    pass_until(&mut g, |g| {
-        g.zone(Driver::object(g, 0)) == Some(Zone::Battlefield)
-    });
-    let saga = Driver::object(&g, 0);
+    let mut g = Board::from_catalog(
+        catalog([history, lower(BASTION), lower(AVACYN)]),
+        "saga-turn",
+    )
+    .hand(0, "History of Benalia")
+    .battlefield_n(0, "Plains", 3)
+    .battlefield(0, "Karn's Bastion")
+    .battlefield(0, "Plains")
+    .battlefield(0, "Avacyn, Angel of Hope")
+    .battlefield(1, "History of Benalia")
+    .libraries("Plains", 4)
+    .game(TraceMode::Detailed);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
+    pass_until(&mut g, |g| g.zone(g.obj(0)) == Some(Zone::Battlefield));
+    let saga = g.obj(0);
     assert_eq!(lore(&g, 0), 1.into());
     chapter(&g, saga, 0, 0, 1);
-    let view = observe(&g, PlayerId(1)).view;
+    let view = g.observe_seat(1).view;
     let visible = view
         .objects
         .iter()
@@ -194,7 +162,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
         g.turn().step == TurnStep::PrecombatMain && g.state.rules.active == Some(PlayerId(1))
     });
     assert_eq!(lore(&g, 0), 1.into());
-    let other = Driver::object(&g, 7);
+    let other = g.obj(7);
     assert_eq!(lore(&g, 7), 1.into());
     chapter(&g, other, 0, 0, 1);
     pass_until(&mut g, |g| {
@@ -206,7 +174,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     chapter(&g, saga, 1, 1, 2);
     pass_until(&mut g, |g| g.state.rules.stack.is_empty());
 
-    let bastion = Driver::object(&g, 4);
+    let bastion = g.obj(4);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -232,7 +200,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     pass_until(&mut g, |g| g.state.rules.stack.is_empty());
     assert!(sacrifice_recorded(&g, saga));
     assert_eq!(lore(&g, 0), 0.into());
-    ended(&g);
+    g.checked_recoverable();
 }
 
 // Keldon Warcaller's frozen target and placement program, with an exact
@@ -270,18 +238,18 @@ fn warcaller(amount: i64) -> Definition {
 }
 
 fn attack(g: &mut Game, attacker: u32, saga: ObjectId) {
-    let attacker = Driver::object(g, attacker);
+    let attacker = g.obj(attacker);
     for _ in 0..18 {
         let d = Driver::request(g, 1);
         match d.reason {
             Reason::Priority => Driver::pass(g),
             Reason::Attackers => {
                 let answer = d.attack(vec![(attacker, PlayerId(1))]);
-                g.respond(d.player, d.id, answer).unwrap();
+                g.reply(&d, answer);
             }
             Reason::Targets { .. } => {
                 let answer = d.entity_targets(vec![TargetEntity::Object { object: saga }]);
-                g.respond(d.player, d.id, answer).unwrap();
+                g.reply(&d, answer);
                 return;
             }
             _ => panic!("unexpected attack decision: {d:?}"),
@@ -293,13 +261,13 @@ fn attack(g: &mut Game, attacker: u32, saga: ObjectId) {
 #[test]
 fn saga_crosses_multiple_chapters_and_simulator_orders_them() {
     let catalog = catalog([lower(HISTORY), warcaller(3)]);
-    let mut g = game(
-        board(catalog.clone(), "saga-multiple-crossings")
-            .step(TurnStep::BeginningCombat)
-            .permanent_or_hand("History of Benalia", 0, 0, false)
-            .permanent_or_hand("Keldon Warcaller", 0, 0, false),
-    );
-    let saga = Driver::object(&g, 0);
+    let mut g = Board::from_catalog(catalog.clone(), "saga-multiple-crossings")
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "History of Benalia")
+        .battlefield(0, "Keldon Warcaller")
+        .libraries("Plains", 4)
+        .game(TraceMode::Detailed);
+    let saga = g.obj(0);
     assert_eq!(lore(&g, 0), 0.into());
     attack(&mut g, 1, saga);
     let d = (0..8)
@@ -331,36 +299,31 @@ fn saga_crosses_multiple_chapters_and_simulator_orders_them() {
     pass_until(&mut g, |g| g.state.rules.stack.is_empty());
     assert!(sacrifice_recorded(&g, saga));
     assert_eq!(g.state.rules.tokens.len(), 2);
-    ended(&g);
+    g.checked_recoverable();
 }
 
 #[test]
 fn saga_chapter_remains_on_the_stack_after_its_source_leaves() {
-    let mut g = game(
-        board(
-            catalog([lower(HISTORY), lower(NATURALIZE)]),
-            "saga-source-lki",
-        )
-        .permanent_or_hand("History of Benalia", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Naturalize", 1, 1, true)
-        .permanent_or_hand("Forest", 1, 1, false)
-        .permanent_or_hand("Forest", 1, 1, false),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    pass_until(&mut g, |g| {
-        g.zone(Driver::object(g, 0)) == Some(Zone::Battlefield)
-    });
-    let saga = Driver::object(&g, 0);
+    let mut g = Board::from_catalog(
+        catalog([lower(HISTORY), lower(NATURALIZE)]),
+        "saga-source-lki",
+    )
+    .hand(0, "History of Benalia")
+    .battlefield_n(0, "Plains", 3)
+    .hand(1, "Naturalize")
+    .battlefield(1, "Forest")
+    .battlefield(1, "Forest")
+    .libraries("Plains", 4)
+    .game(TraceMode::Detailed);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
+    pass_until(&mut g, |g| g.zone(g.obj(0)) == Some(Zone::Battlefield));
+    let saga = g.obj(0);
     chapter(&g, saga, 0, 0, 1);
     Driver::pass(&mut g);
     Driver::cast(&mut g, CardId(4));
     let d = Driver::request(&mut g, 1);
     let answer = d.entity_targets(vec![TargetEntity::Object { object: saga }]);
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(&mut g, &[5, 6]);
 
     pass_until(&mut g, |g| g.zone(saga).is_none());
@@ -368,5 +331,5 @@ fn saga_chapter_remains_on_the_stack_after_its_source_leaves() {
     checked(&g);
     pass_until(&mut g, |g| !g.state.rules.tokens.is_empty());
     assert_eq!(g.state.rules.tokens.len(), 1);
-    ended(&g);
+    g.checked_recoverable();
 }

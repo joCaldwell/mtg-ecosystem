@@ -7,16 +7,7 @@ const FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
 const AFFLICTION: &str = record!("411ba1a2-30bb-4618-b874-6be0d996f07d");
 
 fn board_with_replacements(definitions: Vec<Definition>, step: TurnStep) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in definitions {
-        catalog
-            .definitions
-            .retain(|entry| entry.oracle_id != definition.oracle_id);
-        catalog.definitions.push(definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let catalog = mtg_witness::catalog_defs(definitions);
     Board::new(catalog, "trigger-occurrence-witness").step(step)
 }
 
@@ -33,22 +24,20 @@ fn witnessed_gain(witness: &TriggerEventWitness) -> (Quantity, &mtg_core::EventI
 fn simultaneous_occurrences_lifelink_keeps_both_triggers() {
     let opponent = PlayerId(1);
     for (second, second_power) in [("Vampire Nighthawk", 2), ("Speaker of the Heavens", 1)] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[VITO, SPEAKER], TurnStep::BeginningCombat)
-                    .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
-                    .permanent_or_hand(second, 0, 0, false)
-                    .permanent_or_hand("Vito, Thorn of the Dusk Rose", 0, 0, false),
-            ),
-            TraceMode::Detailed,
-        );
-        let attackers = [0, 1].map(|card| Driver::object(&g, card));
-        let opening_life = life(&g, 1);
-        let starting_life = life(&g, 0);
+        let mut g = mtg_witness::board_executes(&[VITO, SPEAKER])
+            .step(TurnStep::BeginningCombat)
+            .battlefield(0, "Speaker of the Heavens")
+            .battlefield(0, second)
+            .battlefield(0, "Vito, Thorn of the Dusk Rose")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let attackers = [0, 1].map(|card| g.obj(card));
+        let opening_life = g.life(1);
+        let starting_life = g.life(0);
         drive(&mut g, &attackers, |game| {
             matches!(game.state.rules.frame, Frame::TriggerOrder { .. })
         });
-        let order = Driver::request(&mut g, u64::MAX);
+        let order = g.req();
         assert_eq!(order.reason, Reason::OrderTriggers);
         assert_eq!(order.candidates.len(), 2);
         let [first, second] = g.state.rules.pending_triggers.as_slice() else {
@@ -62,22 +51,22 @@ fn simultaneous_occurrences_lifelink_keeps_both_triggers() {
         let mut gains = [first_gain, second_gain];
         gains.sort();
         assert_eq!(gains, [1.into(), second_power.into()]);
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable_pending(&g);
 
         let combat_damage = 1 + second_power;
-        assert_eq!(life(&g, 0), plus(&starting_life, combat_damage));
-        assert_eq!(life(&g, 1), plus(&opening_life, -combat_damage));
+        assert_eq!(g.life(0), plus(&starting_life, combat_damage));
+        assert_eq!(g.life(1), plus(&opening_life, -combat_damage));
         g.respond(order.player, order.id, Answer::Order { order: vec![0, 1] })
             .unwrap();
         for _ in 0..2 {
-            let target = Driver::request(&mut g, u64::MAX);
+            let target = g.req();
             let answer = target
                 .pick_one(&Candidate::Player { player: opponent })
                 .unwrap();
-            g.respond(target.player, target.id, answer).unwrap();
+            g.reply(&target, answer);
         }
-        assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
+        assert_eq!(g.req().reason, Reason::Priority);
         let [first, second] = g.state.rules.stack.as_slice() else {
             panic!("both Vito triggers should be stacked");
         };
@@ -87,7 +76,7 @@ fn simultaneous_occurrences_lifelink_keeps_both_triggers() {
             };
             assert_eq!(witnessed_gain(witness).1, expected_member);
         }
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable_pending(&g);
 
         for (unknown_member, error) in [
@@ -116,8 +105,8 @@ fn simultaneous_occurrences_lifelink_keeps_both_triggers() {
         }
 
         settle(&mut g);
-        assert_eq!(life(&g, 0), plus(&starting_life, combat_damage));
-        assert_eq!(life(&g, 1), plus(&opening_life, -2 * combat_damage));
+        assert_eq!(g.life(0), plus(&starting_life, combat_damage));
+        assert_eq!(g.life(1), plus(&opening_life, -2 * combat_damage));
         assert_recoverable((&g).into());
     }
 }
@@ -164,23 +153,24 @@ fn check_damage_groups(granted: bool) {
     grantor.source_labels = None;
     grantor.capabilities = grantor.requirements();
     assert_eq!(definition_tiers(grantor).unwrap(), Tiers::EXECUTES);
-    let mut g = Game::new(prepare(
-        board_with_replacements(definitions, TurnStep::BeginningCombat)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Dormant Sliver", 1, 1, false),
-    ));
-    let attackers = [0, 1].map(|n| Driver::object(&g, n));
+    let mut g = Game::new(
+        (board_with_replacements(definitions, TurnStep::BeginningCombat)
+            .battlefield_n(0, "Grizzly Bears", 2)
+            .battlefield(1, "Dormant Sliver"))
+        .libraries("Island", 6)
+        .prepare(),
+    );
+    let attackers = [0, 1].map(|n| g.obj(n));
     drive(&mut g, &attackers, |g| {
         matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
     });
 
-    let order = Driver::request(&mut g, u64::MAX);
+    let order = g.req();
     assert_eq!(order.reason, Reason::OrderTriggers);
     assert_eq!(order.candidates.len(), 2);
     assert_recoverable_pending(&g);
 
-    let hand_before = hand(&g, 1);
+    let hand_before = g.hand_cards(1).len();
     g.respond(order.player, order.id, Answer::Order { order: vec![0, 1] })
         .unwrap();
     assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
@@ -240,7 +230,7 @@ fn check_damage_groups(granted: bool) {
     assert_forgery_rejected(&g, forged, "duplicate committed trigger member");
 
     settle(&mut g);
-    assert_eq!(hand(&g, 1), hand_before + 2);
+    assert_eq!(g.hand_cards(1).len(), hand_before + 2);
 }
 
 fn duplicate_first_trigger(g: &Game) -> Snapshot {
@@ -283,20 +273,18 @@ fn alternative(first: EventPattern, second: EventPattern) -> EventPattern {
 fn counter_observer_game(pattern: EventPattern, observes_entry: bool) -> Game {
     let mut definitions = compiled(&[IMPACT_TREMORS, FEEDER, AFFLICTION], false);
     checked_observer(&mut definitions[0], pattern);
-    let mut g = Game::new(prepare(
-        board_with_replacements(definitions, TurnStep::PrecombatMain)
-            .permanent_or_hand("Spike Feeder", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grim Affliction", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
+    let mut g = Game::new(
+        (board_with_replacements(definitions, TurnStep::PrecombatMain)
+            .hand(0, "Spike Feeder")
+            .battlefield_n(0, "Forest", 3)
+            .hand(0, "Grim Affliction")
+            .battlefield_n(0, "Swamp", 3)
             .permanent_or_hand("Impact Tremors", 0, 0, !observes_entry)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
-    ));
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Mountain"))
+        .libraries("Island", 6)
+        .prepare(),
+    );
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
     g
@@ -429,16 +417,17 @@ fn cor14_private_library_amounts_order_public_trigger_options() {
         ("Grizzly Bears", "Pristine Talisman"),
         ("Pristine Talisman", "Grizzly Bears"),
     ] {
-        let mut g = Game::new(prepare(
-            board_with_replacements(definitions.clone(), TurnStep::PrecombatMain)
-                .permanent_or_hand("Nourish", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Vito, Thorn of the Dusk Rose", 1, 1, false)
+        let mut g = Game::new(
+            (board_with_replacements(definitions.clone(), TurnStep::PrecombatMain)
+                .hand(0, "Nourish")
+                .battlefield_n(0, "Forest", 2)
+                .battlefield(1, "Vito, Thorn of the Dusk Rose")
                 .library_card(top, 0)
-                .library_card(next, 0),
-        ));
-        let before = life(&g, 0);
+                .library_card(next, 0))
+            .libraries("Island", 6)
+            .prepare(),
+        );
+        let before = g.life(0);
         let mut observations = Vec::new();
         let mut observe = |g: &mut Game| {
             let QueryResult::Complete(QueryValue::Observation(obs)) =
@@ -464,7 +453,7 @@ fn cor14_private_library_amounts_order_public_trigger_options() {
         };
         assert_eq!(request.player, chooser);
         assert_eq!(request.candidates.len(), 2);
-        assert_eq!(life(&g, 0), plus(&before, 5));
+        assert_eq!(g.life(0), plus(&before, 5));
         let amounts = request
             .candidates
             .iter()
@@ -495,7 +484,7 @@ fn cor14_private_library_amounts_order_public_trigger_options() {
             }));
         }
         assert_recoverable_pending(&g);
-        let before_losses = [life(&g, 0), life(&g, 2)];
+        let before_losses = [g.life(0), g.life(2)];
         g.respond(
             request.player,
             request.id,
@@ -506,7 +495,7 @@ fn cor14_private_library_amounts_order_public_trigger_options() {
             let d = Driver::request(&mut g, 1);
             observe(&mut g);
             let answer = d.pick_one(&Candidate::Player { player: opponent }).unwrap();
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
         }
         loop {
             let d = Driver::request(&mut g, 1);
@@ -517,7 +506,7 @@ fn cor14_private_library_amounts_order_public_trigger_options() {
             }
             Driver::pass(&mut g);
         }
-        let losses = [life(&g, 0), life(&g, 2)];
+        let losses = [g.life(0), g.life(2)];
         assert_eq!(
             losses,
             [plus(&before_losses[0], -2), plus(&before_losses[1], -3)]

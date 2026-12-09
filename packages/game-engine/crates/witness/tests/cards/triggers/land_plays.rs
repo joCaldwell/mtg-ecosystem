@@ -20,7 +20,7 @@ const ISOCHRON_SCEPTER: &str = record!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
 /// choice.
 fn resolve(g: &mut Game, pick: ObjectId) {
     for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if g.state.rules.stack.is_empty()
             && g.state.rules.pending_triggers.is_empty()
             && matches!(g.state.rules.frame, Frame::Priority)
@@ -40,7 +40,7 @@ fn resolve(g: &mut Game, pick: ObjectId) {
                 None => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             },
             Reason::OrderTriggers => {
-                checked(g);
+                assert_restorable(g);
                 Answer::Order {
                     order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
                 }
@@ -60,7 +60,7 @@ fn resolve(g: &mut Game, pick: ObjectId) {
             },
             _ => d.pick_one(&Candidate::Object { object: pick }).unwrap(),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the stack never emptied");
 }
@@ -72,28 +72,24 @@ fn resolve(g: &mut Game, pick: ObjectId) {
 /// Horn nor seat 0's Wurm sees as played.
 #[test]
 fn a_land_play_triggers_but_a_land_put_onto_the_battlefield_does_not() {
-    let mut g = Game::new(prepare(
-        board(
-            &[HORN_OF_GREED, DIRTCOWL_WURM, BURGEONING, CITY_OF_TRAITORS],
-            TurnStep::PrecombatMain,
-        )
-        .permanent_or_hand("Horn of Greed", 1, 1, false)
-        .permanent_or_hand("Dirtcowl Wurm", 1, 1, false)
-        .permanent_or_hand("Dirtcowl Wurm", 0, 0, false)
-        .permanent_or_hand("Burgeoning", 1, 1, false)
-        .permanent_or_hand("City of Traitors", 0, 0, true)
-        .permanent_or_hand("Forest", 1, 1, true)
-        .permanent_or_hand("City of Traitors", 0, 0, false),
-    ));
-    let (theirs, ours) = (Driver::object(&g, 1), Driver::object(&g, 2));
-    let (played, put, city) = (
-        Driver::object(&g, 4),
-        Driver::object(&g, 5),
-        Driver::object(&g, 6),
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[HORN_OF_GREED, DIRTCOWL_WURM, BURGEONING, CITY_OF_TRAITORS])
+            .step(TurnStep::PrecombatMain)
+            .battlefield(1, "Horn of Greed")
+            .battlefield(1, "Dirtcowl Wurm")
+            .battlefield(0, "Dirtcowl Wurm")
+            .battlefield(1, "Burgeoning")
+            .hand(0, "City of Traitors")
+            .hand(1, "Forest")
+            .battlefield(0, "City of Traitors")
+            .libraries("Island", 6)
+            .prepare(),
     );
+    let (theirs, ours) = (g.obj(1), g.obj(2));
+    let (played, put, city) = (g.obj(4), g.obj(5), g.obj(6));
     Driver::action(&mut g, Action::PlayLand { object: played });
     resolve(&mut g, put);
-    checked(&g);
+    assert_restorable(&g);
     let on_battlefield = |g: &Game, card| {
         g.state
             .rules
@@ -103,7 +99,7 @@ fn a_land_play_triggers_but_a_land_put_onto_the_battlefield_does_not() {
     };
     assert!(on_battlefield(&g, played.card) && on_battlefield(&g, put.card));
     assert!(!on_battlefield(&g, city.card));
-    assert_eq!((hand(&g, 0), hand(&g, 1)), (1, 0));
+    assert_eq!((g.hand_cards(0).len(), g.hand_cards(1).len()), (1, 0));
     assert_eq!(g.current(theirs).unwrap().plus_one_counters, 1.into());
     assert_eq!(g.current(ours).unwrap().plus_one_counters, 0.into());
 }
@@ -118,22 +114,18 @@ fn a_land_play_triggers_but_a_land_put_onto_the_battlefield_does_not() {
 fn a_card_played_from_exile_triggers_but_a_cast_copy_is_not_a_card() {
     // 0 Prosper, 1 Pia, 2 Reckless Impulse, 3 Isochron Scepter, 4 Lightning
     // Bolt, 5-11 Mountain, 12 Forest (top), 13 Lightning Bolt.
-    let mut b = board(
-        &[PROSPER, PIA_NALAAR, RECKLESS_IMPULSE, ISOCHRON_SCEPTER],
-        TurnStep::PrecombatMain,
-    )
-    .permanent_or_hand("Prosper, Tome-Bound", 0, 0, false)
-    .permanent_or_hand("Pia Nalaar, Consul of Revival", 0, 0, false)
-    .permanent_or_hand("Reckless Impulse", 0, 0, true)
-    .permanent_or_hand("Isochron Scepter", 0, 0, true)
-    .permanent_or_hand("Lightning Bolt", 0, 0, true);
-    for _ in 0..7 {
-        b = b.permanent_or_hand("Mountain", 0, 0, false);
-    }
+    let mut b =
+        mtg_witness::board_executes(&[PROSPER, PIA_NALAAR, RECKLESS_IMPULSE, ISOCHRON_SCEPTER])
+            .battlefield(0, "Prosper, Tome-Bound")
+            .battlefield(0, "Pia Nalaar, Consul of Revival")
+            .hand(0, "Reckless Impulse")
+            .hand(0, "Isochron Scepter")
+            .hand(0, "Lightning Bolt");
+    b = b.battlefield_n(0, "Mountain", 7);
     let b = b
         .library_card("Forest", 0)
         .library_card("Lightning Bolt", 0);
-    let mut g = Game::new(prepare(b));
+    let mut g = Game::new(b.libraries("Island", 6).prepare());
     let made = |g: &Game| {
         let count = |name: &str| {
             g.state
@@ -149,29 +141,27 @@ fn a_card_played_from_exile_triggers_but_a_cast_copy_is_not_a_card() {
         };
         (count("Treasure Token"), count("Thopter Token"))
     };
-    let imprint = Driver::object(&g, 4);
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[5, 6]);
+    let imprint = g.obj(4);
+    g.play_spell(2).pay(&[5, 6]).to_priority();
     resolve(&mut g, imprint);
     assert_eq!(made(&g), (0, 0));
 
-    let forest = Driver::object(&g, 12);
+    let forest = g.obj(12);
     Driver::action(&mut g, Action::PlayLand { object: forest });
     resolve(&mut g, imprint);
     Driver::cast(&mut g, CardId(13));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let answer = d.entity_targets(vec![TargetEntity::Player {
         player: PlayerId(1),
     }]);
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(&mut g, &[7]);
     resolve(&mut g, imprint);
     assert_eq!(made(&g), (2, 2));
 
-    Driver::cast(&mut g, CardId(3));
-    Driver::pay(&mut g, &[8, 9]);
+    g.play_spell(3).pay(&[8, 9]).to_priority();
     resolve(&mut g, imprint);
-    let scepter = Driver::object(&g, 3);
+    let scepter = g.obj(3);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -181,6 +171,6 @@ fn a_card_played_from_exile_triggers_but_a_cast_copy_is_not_a_card() {
     );
     Driver::pay(&mut g, &[10, 11]);
     resolve(&mut g, imprint);
-    checked(&g);
+    assert_restorable(&g);
     assert_eq!(made(&g), (2, 3));
 }

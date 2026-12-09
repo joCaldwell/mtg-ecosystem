@@ -40,10 +40,6 @@ const SHATTERED_ANGEL: &str = record!("e339c6cb-c75d-4dd4-8c1a-78f844983242");
 const IMPACT_TREMORS: &str = record!("9242cd3e-1a71-4700-8182-9c1005616033");
 const ICHOR_WELLSPRING: &str = record!("5b5ef43b-13fd-4461-8d2d-18be65e9a790");
 
-fn board(cards: &[&str], step: TurnStep) -> Board {
-    mtg_witness::board_executes(cards).step(step)
-}
-
 /// The frozen `cards`, each `Executes` only when `executes_only`.
 fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
     cards
@@ -55,24 +51,6 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
             def
         })
         .collect()
-}
-
-fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
-    mtg_witness::board_defs(definitions).step(step)
-}
-
-fn catalog_with(definitions: Vec<Definition>) -> Catalog {
-    mtg_witness::catalog_defs(definitions)
-}
-
-/// Prepare a board after its permanents and hands, so their card IDs come
-/// first, with six Islands in each library.
-fn prepare(board: Board) -> Prepared {
-    board.libraries("Island", 6).prepare()
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
 }
 
 /// Answer every decision with the default (pass, no attack unless listed,
@@ -116,15 +94,7 @@ fn settle(g: &mut Game) {
             && g.state.rules.pending_triggers.is_empty()
             && matches!(g.state.rules.frame, Frame::Priority)
     });
-    checked(g);
-}
-
-fn hand(g: &Game, seat: u8) -> usize {
-    g.hand_cards(seat).len()
-}
-
-fn life(g: &Game, seat: usize) -> Quantity {
-    g.life(seat as u8)
+    assert_restorable(g);
 }
 
 /// The intervening checks recorded for `source`, in order, as passed flags.
@@ -153,13 +123,14 @@ fn intervening(g: &Game, source: ObjectId) -> Vec<(bool, bool)> {
 /// nonactive player's resolves first. Both draws go to the active player.
 #[test]
 fn howling_mines_trigger_in_apnap_order_for_the_active_player() {
-    let prepared = prepare(
-        board(&[HOWLING_MINE], TurnStep::Upkeep)
-            .permanent_or_hand("Howling Mine", 0, 0, false)
-            .permanent_or_hand("Howling Mine", 1, 1, false),
-    );
+    let prepared = mtg_witness::board_executes(&[HOWLING_MINE])
+        .step(TurnStep::Upkeep)
+        .battlefield(0, "Howling Mine")
+        .battlefield(1, "Howling Mine")
+        .libraries("Island", 6)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let mines = [Driver::object(&g, 0), Driver::object(&g, 1)];
+    let mines = [g.obj(0), g.obj(1)];
     assert!(matches!(
         g.definition(CardId(0)).unwrap().triggered[0]
             .condition
@@ -179,10 +150,10 @@ fn howling_mines_trigger_in_apnap_order_for_the_active_player() {
             .collect::<Vec<_>>(),
         mines
     );
-    checked(&g);
-    assert_eq!(hand(&g, 0), 1, "the draw step's own draw");
+    assert_restorable(&g);
+    assert_eq!(g.hand_cards(0).len(), 1, "the draw step's own draw");
     settle(&mut g);
-    assert_eq!((hand(&g, 0), hand(&g, 1)), (3, 0));
+    assert_eq!((g.hand_cards(0).len(), g.hand_cards(1).len()), (3, 0));
     for mine in mines {
         assert_eq!(intervening(&g, mine), [(true, true), (false, true)]);
     }
@@ -211,15 +182,16 @@ fn icy(g: &mut Game, icy: ObjectId, target: ObjectId, land: u32) {
 #[test]
 fn howling_mine_rechecks_its_intervening_if_on_resolution() {
     for tap_before in [true, false] {
-        let prepared = prepare(
-            board(&[HOWLING_MINE], TurnStep::Upkeep)
-                .permanent_or_hand("Howling Mine", 0, 0, false)
-                .permanent_or_hand("Icy Manipulator", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false),
-        );
+        let prepared = mtg_witness::board_executes(&[HOWLING_MINE])
+            .step(TurnStep::Upkeep)
+            .battlefield(0, "Howling Mine")
+            .battlefield(0, "Icy Manipulator")
+            .battlefield(0, "Plains")
+            .libraries("Island", 6)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let (mine, manipulator) = (Driver::object(&g, 0), Driver::object(&g, 1));
-        Driver::request(&mut g, u64::MAX);
+        let (mine, manipulator) = (g.obj(0), g.obj(1));
+        g.req();
         if tap_before {
             icy(&mut g, manipulator, mine, 2);
             settle(&mut g);
@@ -234,12 +206,12 @@ fn howling_mine_rechecks_its_intervening_if_on_resolution() {
             assert_eq!(intervening(&g, mine), [(true, false)]);
         } else {
             assert_eq!(g.state.rules.stack.len(), 1);
-            checked(&g);
+            assert_restorable(&g);
             icy(&mut g, manipulator, mine, 2);
             settle(&mut g);
             assert_eq!(intervening(&g, mine), [(true, true), (false, false)]);
         }
-        assert_eq!(hand(&g, 0), 1, "only the draw step's own draw");
+        assert_eq!(g.hand_cards(0).len(), 1, "only the draw step's own draw");
         assert_recoverable((&g).into());
     }
 }
@@ -250,22 +222,18 @@ fn howling_mine_rechecks_its_intervening_if_on_resolution() {
 /// an opponent's 6/6 does not trigger it.
 #[test]
 fn elemental_bond_reads_the_entering_creature_on_the_battlefield() {
-    let mut board = board(&[ELEMENTAL_BOND], TurnStep::PrecombatMain)
-        .permanent_or_hand("Elemental Bond", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, true);
-    for _ in 0..8 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let mut g = Game::with_trace(prepare(board), TraceMode::Detailed);
-    let before = hand(&g, 0);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[4, 5]);
+    let board = mtg_witness::board_executes(&[ELEMENTAL_BOND])
+        .battlefield(0, "Elemental Bond")
+        .hand(0, "Grizzly Bears")
+        .hand(0, "Colossal Dreadmaw")
+        .hand(1, "Colossal Dreadmaw")
+        .battlefield_n(0, "Forest", 8);
+    let mut g = board.libraries("Island", 6).game(TraceMode::Detailed);
+    let before = g.hand_cards(0).len();
+    g.play_spell(1).pay(&[4, 5]).to_priority();
     settle(&mut g);
-    assert_eq!(hand(&g, 0), before - 1, "a 2/2 draws nothing");
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[6, 7, 8, 9, 10, 11]);
+    assert_eq!(g.hand_cards(0).len(), before - 1, "a 2/2 draws nothing");
+    g.play_spell(2).pay(&[6, 7, 8, 9, 10, 11]).to_priority();
     drive(&mut g, &[], triggered);
     let [entry] = g.state.rules.stack.as_slice() else {
         panic!("one entry trigger");
@@ -278,17 +246,17 @@ fn elemental_bond_reads_the_entering_creature_on_the_battlefield() {
         matches!(witness, TriggerEventWitness::Entered { entrant, .. }
         if entrant.object == dreadmaw && entrant.characteristics.power == Some(6.into()))
     );
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
     assert_eq!(
-        hand(&g, 0),
+        g.hand_cards(0).len(),
         before - 1,
         "the Dreadmaw left the hand, its trigger drew"
     );
     assert_recoverable((&g).into());
     // CR 109.5: an opponent's 6/6 is not a creature "you control".
     let entry = ProposedEvent::Move {
-        object: Driver::object(&g, 3),
+        object: g.obj(3),
         destination: Zone::Battlefield,
     };
     g.commit(entry, BatchCause::Fixture).unwrap();
@@ -303,25 +271,25 @@ fn elemental_bond_reads_the_entering_creature_on_the_battlefield() {
 /// trigger, none for the Bears.
 #[test]
 fn undead_augurs_dying_together_see_each_other() {
-    let prepared = prepare(
-        board(&[UNDEAD_AUGUR], TurnStep::PrecombatMain)
-            .permanent_or_hand("Undead Augur", 0, 0, false)
-            .permanent_or_hand("Undead Augur", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Infest", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    );
+    let prepared = mtg_witness::board_executes(&[UNDEAD_AUGUR])
+        .battlefield_n(0, "Undead Augur", 2)
+        .battlefield(0, "Grizzly Bears")
+        .hand(0, "Infest")
+        .battlefield_n(0, "Swamp", 2)
+        .battlefield(0, "Swamp")
+        .libraries("Island", 6)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(3));
-    Driver::pay(&mut g, &[4, 5, 6]);
+    g.play_spell(3).pay(&[4, 5, 6]).to_priority();
     drive(&mut g, &[], |g| g.state.rules.pending_triggers.len() == 4);
-    checked(&g);
-    let start = life(&g, 0);
-    let before = hand(&g, 0);
+    assert_restorable(&g);
+    let start = g.life(0);
+    let before = g.hand_cards(0).len();
     settle(&mut g);
-    assert_eq!((hand(&g, 0), life(&g, 0)), (before + 4, plus(&start, -4)));
+    assert_eq!(
+        (g.hand_cards(0).len(), g.life(0)),
+        (before + 4, plus(&start, -4))
+    );
     assert_recoverable((&g).into());
 }
 
@@ -330,16 +298,17 @@ fn undead_augurs_dying_together_see_each_other() {
 /// as it attacks (CR 508.3a); a Bears attacking beside it is not.
 #[test]
 fn utvara_hellkite_triggers_once_per_attacking_dragon() {
-    let prepared = prepare(
-        board(&[UTVARA_HELLKITE], TurnStep::BeginningCombat)
-            .permanent_or_hand("Utvara Hellkite", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false),
-    );
+    let prepared = mtg_witness::board_executes(&[UTVARA_HELLKITE])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Utvara Hellkite")
+        .battlefield(0, "Grizzly Bears")
+        .libraries("Island", 6)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let attackers = [Driver::object(&g, 0), Driver::object(&g, 1)];
+    let attackers = [g.obj(0), g.obj(1)];
     drive(&mut g, &attackers, |g| !g.state.rules.stack.is_empty());
     assert_eq!(g.state.rules.stack.len(), 1);
-    checked(&g);
+    assert_restorable(&g);
     let tokens = g.state.rules.tokens.len();
     settle(&mut g);
     assert_eq!(g.state.rules.tokens.len(), tokens + 1);
@@ -353,14 +322,15 @@ fn utvara_hellkite_triggers_once_per_attacking_dragon() {
 /// replay keep the trigger, and it resolves for its surviving controller.
 #[test]
 fn shattered_angel_keeps_its_trigger_when_the_lands_controller_concedes() {
-    let prepared = prepare(
-        board(&[SHATTERED_ANGEL], TurnStep::PostcombatMain)
-            .permanent_or_hand("Shattered Angel", 0, 0, false)
-            .permanent_or_hand("Forest", 1, 1, true),
-    );
+    let prepared = mtg_witness::board_executes(&[SHATTERED_ANGEL])
+        .step(TurnStep::PostcombatMain)
+        .battlefield(0, "Shattered Angel")
+        .hand(1, "Forest")
+        .libraries("Island", 6)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let forest = Driver::object(&g, 1);
-    let start = life(&g, 0);
+    let forest = g.obj(1);
+    let start = g.life(0);
     drive(&mut g, &[], |g| {
         g.state.rules.turn_owner == PlayerId(1)
             && g.state.rules.turn.step == TurnStep::PrecombatMain
@@ -375,9 +345,9 @@ fn shattered_angel_keeps_its_trigger_when_the_lands_controller_concedes() {
             ..
         }
     ));
-    checked(&g);
+    assert_restorable(&g);
     g.concede(PlayerId(1)).unwrap();
-    checked(&g);
+    assert_restorable(&g);
     // The departed player is still a seat of this game; a seat that never
     // existed is not.
     let mut forged = g.fork();
@@ -391,7 +361,7 @@ fn shattered_angel_keeps_its_trigger_when_the_lands_controller_concedes() {
     entrant.controller = PlayerId(255);
     assert!(forged.validate_state().is_err());
     settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&start, 3));
+    assert_eq!(g.life(0), plus(&start, 3));
     assert_recoverable((&g).into());
 }
 
@@ -399,15 +369,13 @@ fn shattered_angel_keeps_its_trigger_when_the_lands_controller_concedes() {
 /// ability, each on the source's own incarnation.
 #[test]
 fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
-    let prepared = prepare(
-        board(&[ICHOR_WELLSPRING], TurnStep::PrecombatMain)
-            .permanent_or_hand("Ichor Wellspring", 0, 0, true)
-            .permanent_or_hand("Shatter", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
-    );
+    let prepared = mtg_witness::board_executes(&[ICHOR_WELLSPRING])
+        .hand(0, "Ichor Wellspring")
+        .hand(0, "Shatter")
+        .battlefield_n(0, "Island", 3)
+        .battlefield(0, "Mountain")
+        .libraries("Island", 6)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let definition = g.definition(CardId(0)).unwrap();
     let [ability] = definition.triggered.as_slice() else {
@@ -418,10 +386,9 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
         EventPattern::AnyOf { .. }
     ));
 
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3]);
+    g.play_spell(0).pay(&[2, 3]).to_priority();
     drive(&mut g, &[], triggered);
-    let source = Driver::object(&g, 0);
+    let source = g.obj(0);
     assert_eq!(g.state.rules.stack.len(), 1);
     assert!(matches!(
         &g.state.rules.stack[0].kind,
@@ -431,13 +398,14 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
             ..
         } if movement.successor == source && movement.destination == Zone::Battlefield
     ));
-    checked(&g);
-    assert_eq!(hand(&g, 0), 1);
+    assert_restorable(&g);
+    assert_eq!(g.hand_cards(0).len(), 1);
 
     // The death and entry triggers for this incarnation can coexist.
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, source);
-    Driver::pay(&mut g, &[4, 5]);
+    g.play_spell(1)
+        .target_obj(source)
+        .pay(&[4, 5])
+        .to_priority();
     drive(&mut g, &[], |g| {
         triggered(g) && g.state.rules.stack.len() == 2
     });
@@ -453,7 +421,7 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
     };
     assert_eq!(movement.previous, source);
     assert_eq!(movement.destination, Zone::Graveyard { owner: PlayerId(0) });
-    checked(&g);
+    assert_restorable(&g);
     let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
     let StackKind::Triggered { witness, .. } = &mut forged.state.rules.stack[1].kind else {
         unreachable!()
@@ -504,7 +472,7 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
     }
 
     settle(&mut g);
-    assert_eq!(hand(&g, 0), 2);
+    assert_eq!(g.hand_cards(0).len(), 2);
     assert_recoverable((&g).into());
 }
 

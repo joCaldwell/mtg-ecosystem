@@ -26,21 +26,14 @@ fn collected(g: &Game, source: ObjectId) -> usize {
 #[test]
 fn discard_events_cycling_triggers_cycle_observers_once() {
     crate::account_rejects(HORROR, "account:other:context");
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[FLOURISHING_FOX, STOIC_CHAMPION], TurnStep::PrecombatMain)
-                .permanent_or_hand("Flourishing Fox", 0, 0, false)
-                .permanent_or_hand("Stoic Champion", 1, 1, false)
-                .permanent_or_hand("Flourishing Fox", 0, 0, true)
-                .permanent_or_hand("Plains", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (fox, champion, cycled) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
+    let mut g = mtg_witness::board_executes(&[FLOURISHING_FOX, STOIC_CHAMPION])
+        .battlefield(0, "Flourishing Fox")
+        .battlefield(1, "Stoic Champion")
+        .hand(0, "Flourishing Fox")
+        .battlefield(0, "Plains")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let (fox, champion, cycled) = (g.obj(0), g.obj(1), g.obj(2));
     assert!(matches!(
         g.definition(CardId(0)).unwrap().triggered[0]
             .condition
@@ -57,7 +50,7 @@ fn discard_events_cycling_triggers_cycle_observers_once() {
     );
     Driver::pay(&mut g, &[3]);
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 3);
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
     assert_eq!(g.current(fox).unwrap().plus_one_counters, 1.into());
     assert_eq!([fox, champion].map(|o| collected(&g, o)), [1, 1]);
@@ -98,14 +91,15 @@ fn discard_events_cycling_triggers_cycle_observers_once() {
 #[test]
 fn discard_events_filtered_discard_reads_the_discarded_card() {
     crate::account_rejects(HORROR, "account:other:context");
-    let mut setup = board(&[FLOURISHING_FOX, GREEN_GOBLIN], TurnStep::End)
-        .permanent_or_hand("Flourishing Fox", 0, 0, false)
-        .permanent_or_hand("Green Goblin, Nemesis", 0, 0, false);
+    let mut setup = mtg_witness::board_executes(&[FLOURISHING_FOX, GREEN_GOBLIN])
+        .step(TurnStep::End)
+        .battlefield(0, "Flourishing Fox")
+        .battlefield(0, "Green Goblin, Nemesis");
     for _ in 0..8 {
-        setup = setup.permanent_or_hand("Island", 0, 0, true);
+        setup = setup.hand(0, "Island");
     }
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let (fox, goblin) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+    let (fox, goblin) = (g.obj(0), g.obj(1));
     assert!(matches!(
         g.definition(CardId(1)).unwrap().triggered[1].condition.pattern(),
         EventPattern::Discards { card, .. } if card.reads_characteristics()
@@ -113,13 +107,13 @@ fn discard_events_filtered_discard_reads_the_discarded_card() {
     for _ in g.live_players() {
         Driver::pass(&mut g);
     }
-    let discard = Driver::request(&mut g, u64::MAX);
+    let discard = g.req();
     assert_eq!(discard.reason, Reason::Discard);
-    let island = Driver::object(&g, 2);
+    let island = g.obj(2);
     Driver::pick_object(&mut g, island);
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 1);
     // The pending land trigger retains the discarded card's facts.
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
     assert_eq!([fox, goblin].map(|o| collected(&g, o)), [0, 1]);
     let treasures = g
@@ -143,18 +137,15 @@ const VALIANT_RESCUER: &str = record!("c9de9f0b-bf07-4171-b54d-69033424a212");
 /// (CR 603.2, 702.29a).
 #[test]
 fn discard_events_first_cycle_each_turn_triggers_once() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[VALIANT_RESCUER, FLOURISHING_FOX], TurnStep::PrecombatMain)
-                .permanent_or_hand("Valiant Rescuer", 0, 0, false)
-                .permanent_or_hand("Flourishing Fox", 0, 0, true)
-                .permanent_or_hand("Flourishing Fox", 0, 0, true)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let rescuer = Driver::object(&g, 0);
+    let mut g = mtg_witness::board_executes(&[VALIANT_RESCUER, FLOURISHING_FOX])
+        .battlefield(0, "Valiant Rescuer")
+        .hand(0, "Flourishing Fox")
+        .hand(0, "Flourishing Fox")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Plains")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let rescuer = g.obj(0);
     let condition = &g.definition(CardId(0)).unwrap().triggered[0].condition;
     assert!(matches!(
         condition.pattern(),
@@ -168,7 +159,7 @@ fn discard_events_first_cycle_each_turn_triggers_once() {
     .compare(mtg_contracts::kir::Cmp::Exactly, 1.into());
     assert_eq!(condition.match_if(), Some(&expected));
     for (card, land) in [(1, 3), (2, 4)] {
-        let object = Driver::object(&g, card);
+        let object = g.obj(card);
         Driver::action(
             &mut g,
             Action::ActivateAbility {
@@ -177,7 +168,7 @@ fn discard_events_first_cycle_each_turn_triggers_once() {
             },
         );
         Driver::pay(&mut g, &[land]);
-        checked(&g);
+        assert_restorable(&g);
         settle(&mut g);
     }
     assert_eq!(

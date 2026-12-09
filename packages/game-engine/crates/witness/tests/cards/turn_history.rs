@@ -1,6 +1,5 @@
 //! Frozen witnesses for settled turn history at CR 602.5 and 603.4.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::{HistoryFact, testkit::*};
 
@@ -17,23 +16,18 @@ const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
 const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
 
 fn board(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &card in cards {
-        let result = mtg_witness::compile_pinned(card);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("frozen turn-history witness did not lower: {result:?}");
-        };
+    let catalog = mtg_witness::catalog_defs(cards.iter().copied().map(|raw| {
+        let definition = mtg_witness::lower(raw);
         assert!(
             definition_tiers(&definition)
                 .unwrap()
-                .admits(ExecutionTier::Executes)
+                .admits(ExecutionTier::Executes),
+            "{}",
+            definition.name
         );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "turn-history").step(TurnStep::PrecombatMain)
+        definition
+    }));
+    Board::from_catalog(catalog, "turn-history")
 }
 
 fn pass_until(game: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) {
@@ -48,7 +42,7 @@ fn pass_until(game: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) {
             Reason::Blockers => decision.block(vec![]),
             _ => panic!("unexpected decision: {decision:?} at {:?}", game.turn()),
         };
-        game.respond(decision.player, decision.id, answer).unwrap();
+        game.reply(&decision, answer);
     }
     panic!("expected decision was not reached");
 }
@@ -70,11 +64,11 @@ fn settle(game: &mut Game) {
 fn target(game: &mut Game, entity: TargetEntity) {
     let decision = Driver::request(game, 1);
     let answer = decision.entity_targets(vec![entity]);
-    game.respond(decision.player, decision.id, answer).unwrap();
+    game.reply(&decision, answer);
 }
 
 fn cast(game: &mut Game, card: u32, entity: Option<TargetEntity>, mana: &[u32]) {
-    let object = Driver::object(game, card);
+    let object = game.obj(card);
     let decision = Driver::request(game, 1);
     assert!(
         decision
@@ -95,20 +89,13 @@ fn cast(game: &mut Game, card: u32, entity: Option<TargetEntity>, mana: &[u32]) 
 
 fn activation(game: &Game, card: u32, index: u32) -> Action<Rules> {
     Action::ActivateAbility {
-        object: Driver::object(game, card),
+        object: game.obj(card),
         ability: ActivatedAbilityIdentity::Printed { index },
     }
 }
 
-fn counters(game: &Game, card: u32) -> Quantity {
-    game.current(Driver::object(game, card))
-        .unwrap()
-        .plus_one_counters
-        .clone()
-}
-
 fn checkpoint(game: &mut Game, card: u32, triggers: bool) {
-    let source = Driver::object(game, card);
+    let source = game.obj(card);
     assert_eq!(
         game.state
             .rules
@@ -161,16 +148,16 @@ fn opponent_life_loss_intervenes_and_permits_activation() {
     ] {
         let mut game = Game::new(
             board(&[VULTURE, CLAW, SALVE, GREED])
-                .permanent_or_hand("Lion Vulture", 0, 0, false)
-                .permanent_or_hand("Hired Claw", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Healing Salve", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Greed", 1, 1, false)
-                .permanent_or_hand("Swamp", 1, 1, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .battlefield(0, "Lion Vulture")
+                .battlefield(0, "Hired Claw")
+                .hand(0, "Lightning Bolt")
+                .hand(0, "Healing Salve")
+                .battlefield(0, "Mountain")
+                .battlefield(0, "Plains")
+                .battlefield(1, "Greed")
+                .battlefield(1, "Swamp")
+                .battlefield(0, "Mountain")
+                .battlefield(0, "Sol Ring")
                 .libraries("Island", 6)
                 .prepare(),
         );
@@ -214,7 +201,10 @@ fn opponent_life_loss_intervenes_and_permits_activation() {
         step(&mut game, 1, TurnStep::End);
         checkpoint(&mut game, 0, triggers);
         settle(&mut game);
-        assert_eq!(counters(&game, 0), i64::from(triggers).into());
+        assert_eq!(
+            game.counters(game.obj(0), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            i64::from(triggers).into()
+        );
         assert_eq!(
             turn_history(&game, 0)
                 .filter(|fact| matches!(fact, HistoryFact::Drew {}))
@@ -229,11 +219,11 @@ fn opponent_life_loss_intervenes_and_permits_activation() {
 fn last_turn_is_the_previous_table_turn_and_ages_out() {
     let mut game = Game::new(
         board(&[RESPONSE])
-            .permanent_or_hand("First Response", 0, 0, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 1, 1, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
+            .battlefield(0, "First Response")
+            .hand(0, "Lightning Bolt")
+            .hand(1, "Lightning Bolt")
+            .battlefield(0, "Mountain")
+            .battlefield(1, "Mountain")
             .libraries("Island", 6)
             .prepare(),
     );
@@ -276,11 +266,11 @@ fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
         for discarded in [false, true] {
             let mut game = Game::new(
                 board(&[record, PROWLER, NEONATE])
-                    .permanent_or_hand(source, 0, 0, false)
-                    .permanent_or_hand("Gilt-Blade Prowler", 0, 0, false)
-                    .permanent_or_hand("Insolent Neonate", 0, 0, false)
-                    .permanent_or_hand("Mountain", 0, 0, true)
-                    .permanent_or_hand("Swamp", 0, 0, false)
+                    .battlefield(0, source)
+                    .battlefield(0, "Gilt-Blade Prowler")
+                    .battlefield(0, "Insolent Neonate")
+                    .hand(0, "Mountain")
+                    .battlefield(0, "Swamp")
                     .libraries("Forest", 6)
                     .prepare(),
             );
@@ -288,7 +278,7 @@ fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
                 action: activation(&game, 1, 0),
             };
             assert!(Driver::request(&mut game, 1).index(&prowler).is_none());
-            let from_hand = Driver::object(&game, 3);
+            let from_hand = game.obj(3);
             if discarded {
                 let neonate = activation(&game, 2, 0);
                 Driver::action(&mut game, neonate);
@@ -298,7 +288,7 @@ fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
                 let answer = order
                     .pick_one(&Candidate::CostTerm { order: vec![0, 1] })
                     .unwrap();
-                game.respond(order.player, order.id, answer).unwrap();
+                game.reply(&order, answer);
                 settle(&mut game);
             } else {
                 Driver::action(&mut game, Action::PlayLand { object: from_hand });
@@ -312,7 +302,7 @@ fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
             settle(&mut game);
             if source == "Ragged Recluse" {
                 assert_eq!(
-                    game.current(Driver::object(&game, 0)).unwrap().face(),
+                    game.current(game.obj(0)).unwrap().face(),
                     if discarded {
                         CardFace::Back
                     } else {

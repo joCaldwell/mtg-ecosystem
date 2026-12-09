@@ -19,50 +19,29 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen ward witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend([TOMAKUL_HONOR_GUARD, OWLIN_SHIELDMAGE].map(lowered));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "r5-ward-witness").step(TurnStep::PrecombatMain)
+    let catalog = mtg_witness::catalog(&[TOMAKUL_HONOR_GUARD, OWLIN_SHIELDMAGE]);
+    Board::from_catalog(catalog, "r5-ward-witness")
 }
 
 fn game(b: Board) -> Game {
-    Game::with_trace(
-        b.libraries("Island", 6).seed([31; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
+    b.libraries("Island", 6)
+        .seed([31; 32])
+        .game(TraceMode::Detailed)
 }
 
 fn pick(g: &mut Game, candidate: Candidate<Rules>) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let answer = d
         .pick_one(&candidate)
         .unwrap_or_else(|e| panic!("{e:?}: {d:?}"));
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 /// Pass priority until a decision other than priority, or an empty stack.
 fn next_choice(g: &mut Game) -> Option<Decision<Rules>> {
     for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason != Reason::Priority {
             return Some(d);
         }
@@ -82,7 +61,7 @@ fn answer_ward(g: &mut Game, payer: PlayerId, pay: Option<&[u32]>) {
         (payer, &Reason::OptionalEffect),
         "{d:?}"
     );
-    checked(g);
+    assert_restorable(g);
     let flag = if pay.is_some() {
         Flag::Accept
     } else {
@@ -101,17 +80,12 @@ fn answer_ward(g: &mut Game, payer: PlayerId, pay: Option<&[u32]>) {
 
 fn settle(g: &mut Game) {
     assert!(next_choice(g).is_none(), "an unexpected decision remains");
-    checked(g);
-    assert_recoverable((&*g).into());
-}
-
-fn zone(g: &Game, id: u32) -> Zone {
-    g.state.rules.objects[&CardId(id)].zone
+    g.checked_recoverable();
 }
 
 fn cast_on(g: &mut Game, card: u32, target: u32, lands: &[u32]) {
     Driver::cast(g, CardId(card));
-    let object = Driver::object(g, target);
+    let object = g.obj(target);
     pick(g, Candidate::Object { object });
     Driver::pay(g, lands);
 }
@@ -124,11 +98,9 @@ fn ward_counters_an_opponents_spell_unless_its_controller_pays() {
     for pay in [false, true] {
         let mut g = game(
             board()
-                .permanent_or_hand("Unsummon", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Tomakul Honor Guard", 1, 1, false),
+                .hand(0, "Unsummon")
+                .battlefield_n(0, "Island", 3)
+                .battlefield(1, "Tomakul Honor Guard"),
         );
         cast_on(&mut g, 0, 4, &[1]);
         // The ward trigger is above Unsummon, controlled by its permanent's
@@ -138,11 +110,11 @@ fn ward_counters_an_opponents_spell_unless_its_controller_pays() {
         answer_ward(&mut g, P0, pay.then_some(&[2, 3][..]));
         settle(&mut g);
         if pay {
-            assert_eq!(zone(&g, 4), Zone::Hand { owner: P1 });
+            assert_eq!(g.card_zone(4).unwrap(), Zone::Hand { owner: P1 });
         } else {
-            assert_eq!(zone(&g, 4), Zone::Battlefield);
+            assert_eq!(g.card_zone(4).unwrap(), Zone::Battlefield);
         }
-        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
     }
 }
 
@@ -155,11 +127,11 @@ fn ward_counters_an_activated_ability_unless_life_is_paid() {
     for pay in [false, true] {
         let mut g = game(
             board()
-                .permanent_or_hand("Icy Manipulator", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Owlin Shieldmage", 1, 1, false),
+                .battlefield(0, "Icy Manipulator")
+                .battlefield(0, "Island")
+                .battlefield(1, "Owlin Shieldmage"),
         );
-        let (icy, shieldmage) = (Driver::object(&g, 0), Driver::object(&g, 2));
+        let (icy, shieldmage) = (g.obj(0), g.obj(2));
         Driver::action(
             &mut g,
             Action::ActivateAbility {
@@ -195,14 +167,14 @@ fn each_ward_instance_triggers_separately() {
             .cloned()
             .unwrap()
     };
-    let mut guard = lowered(TOMAKUL_HONOR_GUARD);
+    let mut guard = mtg_witness::lower(TOMAKUL_HONOR_GUARD);
     let [Instruction::Kernel { source_block, .. }] = ward_of(&guard).program.instructions[..]
     else {
         panic!("one ward kernel instruction");
     };
     // The added instance keeps its node and cites the Honor Guard's own
     // ward block and label, so its provenance names this definition's text.
-    let mut life_ward = ward_of(&lowered(OWLIN_SHIELDMAGE));
+    let mut life_ward = ward_of(&mtg_witness::lower(OWLIN_SHIELDMAGE));
     for Instruction::Kernel {
         source_block: block,
         ..
@@ -227,26 +199,23 @@ fn each_ward_instance_triggers_separately() {
     catalog.validate().unwrap();
     for pay_all in [true, false] {
         let mut g = game(
-            Board::new(catalog.clone(), "r5-double-ward-witness")
-                .step(TurnStep::PrecombatMain)
-                .permanent_or_hand("Unsummon", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Tomakul Honor Guard", 1, 1, false),
+            Board::from_catalog(catalog.clone(), "r5-double-ward-witness")
+                .hand(0, "Unsummon")
+                .battlefield_n(0, "Island", 3)
+                .battlefield(1, "Tomakul Honor Guard"),
         );
         Driver::cast(&mut g, CardId(0));
-        let object = Driver::object(&g, 4);
+        let object = g.obj(4);
         pick(&mut g, Candidate::Object { object });
         Driver::pay(&mut g, &[1]);
         // Both triggers wait for their controller to order them.
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         assert_eq!((d.player, &d.reason), (P1, &Reason::OrderTriggers), "{d:?}");
         assert_eq!(d.candidates.len(), 2);
-        checked(&g);
+        assert_restorable(&g);
         g.respond(d.player, d.id, Answer::Order { order: vec![0, 1] })
             .unwrap();
-        assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
+        assert_eq!(g.req().reason, Reason::Priority);
         assert_eq!(g.state.rules.stack.len(), 3);
         assert!(g.state.rules.stack[1..].iter().all(|e| e.controller == P1));
         // Each trigger asks the Unsummon's controller in turn: the accepted
@@ -261,7 +230,7 @@ fn each_ward_instance_triggers_separately() {
             }
             let before = life(&g);
             answer_ward(&mut g, P0, Some(&[]));
-            if Driver::request(&mut g, u64::MAX).reason == (Reason::Mana { source: None }) {
+            if g.req().reason == (Reason::Mana { source: None }) {
                 Driver::pay(&mut g, &[2, 3]);
                 paid.push("mana");
             } else {
@@ -276,12 +245,12 @@ fn each_ward_instance_triggers_separately() {
             assert_eq!(paid, ["life", "mana"]);
         }
         settle(&mut g);
-        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
         if pay_all {
-            assert_eq!(zone(&g, 4), Zone::Hand { owner: P1 });
+            assert_eq!(g.card_zone(4).unwrap(), Zone::Hand { owner: P1 });
             assert_eq!(life(&g), Quantity::from(37));
         } else {
-            assert_eq!(zone(&g, 4), Zone::Battlefield);
+            assert_eq!(g.card_zone(4).unwrap(), Zone::Battlefield);
         }
     }
 }
@@ -298,7 +267,7 @@ fn cor14_ward_distinguishes_genuine_storm_copies() {
         record!("4457ed35-7c10-48c8-9776-456485fdf070"),
         record!("ebd2d760-5ad8-4027-b124-171822f3edfe"),
     ] {
-        let definition = lowered(raw);
+        let definition = mtg_witness::lower(raw);
         catalog
             .definitions
             .retain(|d| d.oracle_id != definition.oracle_id);
@@ -308,18 +277,13 @@ fn cor14_ward_distinguishes_genuine_storm_copies() {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut g = game(
-        Board::new(catalog, "cor14-ward-storm")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Grapeshot", 0, 0, true)
-            .permanent_or_hand("Tomakul Honor Guard", 1, 1, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
+        Board::from_catalog(catalog, "cor14-ward-storm")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Grapeshot")
+            .battlefield(1, "Tomakul Honor Guard")
+            .battlefield_n(0, "Mountain", 5)
+            .battlefield(0, "Mountain"),
     );
     for (card, lands) in [(0, &[4][..]), (1, &[5][..]), (2, &[6, 7][..])] {
         Driver::cast(&mut g, CardId(card));
@@ -329,14 +293,14 @@ fn cor14_ward_distinguishes_genuine_storm_copies() {
             settle(&mut g);
         }
     }
-    let guard = Driver::object(&g, 3);
+    let guard = g.obj(3);
     for _ in 0..2 {
         let target = next_choice(&mut g).unwrap();
         assert_eq!(target.reason, Reason::ResolveEntityChoice);
         let answer = target
             .pick_one(&Candidate::Object { object: guard })
             .unwrap();
-        g.respond(target.player, target.id, answer).unwrap();
+        g.reply(&target, answer);
     }
     let d = next_choice(&mut g).unwrap();
     assert_eq!((d.player, d.reason), (P1, Reason::OrderTriggers));
@@ -389,5 +353,5 @@ fn cor14_ward_distinguishes_genuine_storm_copies() {
     };
     assert_eq!(copy.handle.as_ref(), Some(&handles[0]));
     settle(&mut g);
-    assert_eq!(zone(&g, 3), Zone::Graveyard { owner: P1 });
+    assert_eq!(g.card_zone(3).unwrap(), Zone::Graveyard { owner: P1 });
 }

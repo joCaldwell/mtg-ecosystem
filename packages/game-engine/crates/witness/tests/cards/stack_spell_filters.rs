@@ -10,8 +10,7 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
+    mtg_witness::catalog(&[
         record!("5115eb6b-efae-4561-912a-f7909cc75775"), // Gainsay
         record!("3bdc96d9-7272-4e38-b81a-ec928dd49eaa"), // Douse
         record!("65e1558c-6b09-4ddc-b520-f19f4fb972af"), // Blue Elemental Blast
@@ -30,22 +29,12 @@ fn catalog() -> Catalog {
         record!("b3b00911-ece7-4484-bc36-f211ce72b6cc"), // Stifle
         record!("10777360-c046-43e3-ab44-9d0b926fbbf8"), // Peter Parker's Camera
         record!("edad60c6-80de-4033-af1b-a703ac332983"), // Goblin Bombardment
-    ] {
-        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
-        else {
-            panic!("stack spell filter witness must lower")
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+    ])
 }
 
 /// Cards are numbered in the order they are added.
 fn game(cards: &[(&str, PlayerId, bool)]) -> Game {
-    let board = Board::new(catalog(), "cap57-stack-spell-filters").step(TurnStep::PrecombatMain);
+    let board = Board::from_catalog(catalog(), "cap57-stack-spell-filters");
     let board = cards.iter().fold(board, |board, (name, seat, hand)| {
         board.permanent_or_hand(name, seat.0, seat.0, *hand)
     });
@@ -53,9 +42,9 @@ fn game(cards: &[(&str, PlayerId, bool)]) -> Game {
 }
 
 fn select(game: &mut Game, candidate: Candidate<Rules>) {
-    let request = Driver::request(game, u64::MAX);
+    let request = game.req();
     let answer = request.pick_one(&candidate).unwrap();
-    game.respond(request.player, request.id, answer).unwrap();
+    game.reply(&request, answer);
 }
 
 fn cast(game: &mut Game, card: u32, target: Option<Candidate<Rules>>, lands: &[u32]) {
@@ -64,17 +53,6 @@ fn cast(game: &mut Game, card: u32, target: Option<Candidate<Rules>>, lands: &[u
         select(game, target);
     }
     Driver::pay(game, lands);
-}
-
-fn activate(game: &mut Game, card: u32, index: u32) {
-    let object = Driver::object(game, card);
-    Driver::action(
-        game,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index },
-        },
-    );
 }
 
 /// The offered stack targets are `expected`, the same in the permitted view.
@@ -99,7 +77,7 @@ fn assert_stack_targets(game: &Game, expected: &[StackId], name: &str) {
 }
 
 fn offered_modes(game: &mut Game) -> Vec<u8> {
-    let request = Driver::request(game, u64::MAX);
+    let request = game.req();
     assert_eq!(request.reason, Reason::ChooseModes);
     request
         .candidates
@@ -112,7 +90,7 @@ fn offered_modes(game: &mut Game) -> Vec<u8> {
 }
 
 fn choose_mode(game: &mut Game, mask: u8) {
-    let request = Driver::request(game, u64::MAX);
+    let request = game.req();
     let candidate = request
         .candidates
         .iter()
@@ -120,7 +98,7 @@ fn choose_mode(game: &mut Game, mask: u8) {
         .unwrap()
         .clone();
     let answer = request.pick_one(&candidate).unwrap();
-    game.respond(request.player, request.id, answer).unwrap();
+    game.reply(&request, answer);
 }
 
 /// Pass priority until the top stack object has resolved.
@@ -129,7 +107,7 @@ fn resolve_top(game: &mut Game) {
     let resolving = top(game);
     for _ in 0..=game.live_players().len() {
         Driver::pass(game);
-        Driver::request(game, u64::MAX);
+        game.req();
         if top(game) != resolving {
             return;
         }
@@ -138,9 +116,7 @@ fn resolve_top(game: &mut Game) {
 }
 
 fn offered(game: &mut Game, action: Action<Rules>) -> bool {
-    Driver::request(game, u64::MAX)
-        .index(&Candidate::Action { action })
-        .is_some()
+    game.req().index(&Candidate::Action { action }).is_some()
 }
 
 /// Each row: a producer, how it is put on the stack, the mode masks it
@@ -204,11 +180,11 @@ fn spell_targets_read_colour_on_the_stack() {
         ("Island", P1, false),
         ("Island", P1, false),
     ]);
-    let hermit = Driver::object(&hidden, 1);
+    let hermit = hidden.obj(1);
     Driver::action(&mut hidden, Action::CastFaceDown { card: hermit });
     Driver::pay(&mut hidden, &[2, 3, 4]);
     Driver::pass(&mut hidden);
-    let gainsay = Driver::object(&hidden, 5);
+    let gainsay = hidden.obj(5);
     assert!(!offered(&mut hidden, Action::Cast { card: gainsay }));
 
     // (row, game, producer card, activated ability, offered modes,
@@ -245,7 +221,7 @@ fn spell_targets_read_colour_on_the_stack() {
     ] {
         let mut game = game.fork();
         if let Some(index) = ability {
-            activate(&mut game, card, index);
+            game.activate(card, index);
         } else {
             Driver::cast(&mut game, CardId(card));
         }
@@ -259,7 +235,7 @@ fn spell_targets_read_colour_on_the_stack() {
         assert_stack_targets(&game, targets, name);
     }
 
-    activate(&mut open, 17, 1);
+    open.activate(17, 1);
     select(&mut open, Candidate::Stack { stack: own_opt });
     Driver::pay(&mut open, &[14, 16, 25]);
     resolve_top(&mut open);
@@ -298,7 +274,7 @@ fn filtered_counters_resolve_on_their_targets() {
     Driver::pass(&mut game);
     for (index, lands) in [(1, [11, 12]), (0, [13, 14])] {
         let stack = game.state.rules.stack[index].id;
-        activate(&mut game, 10, 0);
+        game.activate(10, 0);
         select(&mut game, Candidate::Stack { stack });
         Driver::pay(&mut game, &lands);
     }
@@ -307,7 +283,7 @@ fn filtered_counters_resolve_on_their_targets() {
     assert!(game.state.rules.stack.is_empty());
     for card in [0, 1] {
         assert_eq!(
-            game.current(Driver::object(&game, card)).unwrap().zone,
+            game.current(game.obj(card)).unwrap().zone,
             Zone::Graveyard { owner: P0 }
         );
     }
@@ -375,22 +351,22 @@ fn abilities_copy_on_the_stack() {
             resolve_top(&mut game);
         }
         if original == 5 {
-            let land = Driver::object(&game, 5);
+            let land = game.obj(5);
             Driver::action(&mut game, Action::PlayLand { object: land });
             select(&mut game, Candidate::Player { player: P1 });
         } else {
-            activate(&mut game, original, 0);
+            game.activate(original, 0);
             select(&mut game, Candidate::Player { player: P1 });
-            let bears = Driver::object(&game, 2);
+            let bears = game.obj(2);
             Driver::pick_object(&mut game, bears);
         }
         let original = game.state.rules.stack[0].id;
-        activate(&mut game, card, 0);
+        game.activate(card, 0);
         assert_stack_targets(&game, &[original], name);
         select(&mut game, Candidate::Stack { stack: original });
         if card == 1 {
             for creature in [1, 2] {
-                let creature = Driver::object(&game, creature);
+                let creature = game.obj(creature);
                 Driver::pick_object(&mut game, creature);
             }
         } else {
@@ -398,7 +374,7 @@ fn abilities_copy_on_the_stack() {
         }
         // Every seat passes; the copy's controller may choose new targets.
         let request = loop {
-            let request = Driver::request(&mut game, u64::MAX);
+            let request = game.req();
             if request.reason != Reason::Priority {
                 break request;
             }
@@ -412,7 +388,7 @@ fn abilities_copy_on_the_stack() {
         };
         assert_eq!(request.player, P0, "{name}");
         Driver::answer(&mut game, u64::MAX, answer);
-        Driver::request(&mut game, u64::MAX);
+        game.req();
         let stack = &game.state.rules.stack;
         let copy = stack.last().unwrap();
         assert_eq!(copy.controller, P0, "{name}");

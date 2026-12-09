@@ -1,6 +1,5 @@
 //! CR 106.4, 605.1, 608.2h: fixed and counted production while resolving.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_compiler::CompileResult;
 use mtg_core::testkit::*;
 
 use mtg_witness::record;
@@ -16,32 +15,6 @@ const NYXBLOOM_ANCIENT: &str = record!("8b610f8f-c8dd-4eeb-bc6e-3bc706d5f63e");
 
 const P0: PlayerId = PlayerId(0);
 const Q: u64 = u64::MAX;
-
-fn board(raw: &str, name: &str) -> Board {
-    board_with(&[raw]).permanent_or_hand(name, 0, 0, true)
-}
-
-fn board_with(records: &[&str]) -> Board {
-    Board::new(catalog_with(records), "mana-production").step(TurnStep::PrecombatMain)
-}
-
-fn catalog_with(records: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        let result = mtg_witness::compile_pinned(raw);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("frozen mana-production witness did not lower: {result:?}");
-        };
-        catalog
-            .definitions
-            .retain(|candidate| candidate.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
 
 fn pass_round(game: &mut Game) {
     for _ in game.live_players() {
@@ -70,7 +43,7 @@ fn advance_round(game: &mut Game, current: u64) {
             Reason::Discard => decision.pick_one(&decision.candidates[0]).unwrap(),
             other => panic!("unexpected decision advancing round: {other:?}"),
         };
-        game.respond(decision.player, decision.id, answer).unwrap();
+        game.reply(&decision, answer);
     }
     panic!("did not reach seat zero's next main phase");
 }
@@ -104,13 +77,13 @@ fn spells_credit_the_printed_fixed_bundle() {
             ],
         ),
     ] {
-        let mut prepared = board(raw, name);
-        for _ in 0..lands {
-            prepared = prepared.permanent_or_hand(land, 0, 0, false);
-        }
+        let mut prepared =
+            Board::from_catalog(mtg_witness::catalog(&[raw]), "mana-production").hand(0, name);
+        prepared = prepared.battlefield_n(0, land, lands as usize);
         let mut game = Game::new(prepared.libraries("Forest", 4).prepare());
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &(1..=lands).collect::<Vec<_>>());
+        game.play_spell(0)
+            .pay(&(1..=lands).collect::<Vec<_>>())
+            .to_priority();
         assert_eq!(game.state.rules.stack.len(), 1);
         for &(color, _) in expected {
             assert_eq!(mana(&game, color), Quantity::zero());
@@ -139,23 +112,24 @@ fn spells_credit_the_printed_fixed_bundle() {
 fn battle_hymn_reads_the_creature_count_on_resolution() {
     for destroy in [false, true] {
         let mut game = Game::new(
-            board(BATTLE_HYMN, "Battle Hymn")
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Llanowar Elves", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 1, 1, true)
-                .permanent_or_hand("Mountain", 1, 1, false)
+            Board::from_catalog(mtg_witness::catalog(&[BATTLE_HYMN]), "mana-production")
+                .hand(0, "Battle Hymn")
+                .battlefield(0, "Mountain")
+                .battlefield(0, "Forest")
+                .battlefield(0, "Llanowar Elves")
+                .hand(1, "Lightning Bolt")
+                .battlefield(1, "Mountain")
                 .libraries("Forest", 4)
                 .prepare(),
         );
-        let creature = Driver::object(&game, 3);
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &[1, 2]);
+        let creature = game.obj(3);
+        game.play_spell(0).pay(&[1, 2]).to_priority();
         if destroy {
             Driver::pass(&mut game);
-            Driver::cast(&mut game, CardId(4));
-            Driver::pick_object(&mut game, creature);
-            Driver::pay(&mut game, &[5]);
+            game.play_spell(4)
+                .target_obj(creature)
+                .pay(&[5])
+                .to_priority();
             pass_round(&mut game);
             assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
             assert!(game.zone(creature).is_none());
@@ -175,23 +149,25 @@ const SIMIC_GROWTH_CHAMBER: &str = record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a
 pub(super) const MANA_FLARE: &str = record!("97159138-c34b-416e-b079-5c952383a243");
 
 fn activate_mana(game: &mut Game, q: u64, card: u32) {
-    let object = Driver::object(game, card);
+    let object = game.obj(card);
     let decision = Driver::request(game, q);
     let answer = decision.activate_mana(object);
-    game.respond(decision.player, decision.id, answer).unwrap();
+    game.reply(&decision, answer);
 }
 
 fn pick_color(game: &mut Game, q: u64, color: Color) {
     let decision = Driver::request(game, q);
     assert!(matches!(decision.reason, Reason::ManaColor { .. }));
     let answer = decision.pick_one(&Candidate::Color { color }).unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
+    game.reply(&decision, answer);
 }
 
 fn put_aura_on_land(game: &mut Game, aura: u32, land: u32, payment: &[u32]) {
-    Driver::cast(game, CardId(aura));
-    Driver::pick_object(game, Driver::object(game, land));
-    Driver::pay(game, payment);
+    let land = game.obj(land);
+    game.play_spell(aura)
+        .target_obj(land)
+        .pay(payment)
+        .to_priority();
     pass_round(game);
     assert_eq!(Driver::request(game, Q).reason, Reason::Priority);
 }
@@ -210,27 +186,27 @@ fn mana_flare_restores_the_frozen_choice_and_reverses_abandoned_payment() {
     const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
     for q in [1, Q] {
         for (color, keep) in [(Color::U, true), (Color::G, false)] {
-            let mut game = Game::with_trace(
-                board_with(&[
+            let mut game = Board::from_catalog(
+                mtg_witness::catalog(&[
                     MANA_FLARE,
                     MANA_REFLECTION,
                     SIMIC_GROWTH_CHAMBER,
                     MANABARBS,
                     BURST_OF_ENERGY,
-                ])
-                .permanent_or_hand("Simic Growth Chamber", 0, 0, false)
-                .permanent_or_hand("Mana Flare", 1, 1, false)
-                .permanent_or_hand("Mana Reflection", 0, 0, false)
-                .permanent_or_hand("Manabarbs", 1, 1, false)
-                .permanent_or_hand("Sol Ring", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, true)
-                .permanent_or_hand("Burst of Energy", 0, 0, true)
-                .libraries("Forest", 4)
-                .prepare(),
-                TraceMode::Detailed,
-            );
-            let chamber = Driver::object(&game, 0);
-            let flare = Driver::object(&game, 1);
+                ]),
+                "mana-production",
+            )
+            .battlefield(0, "Simic Growth Chamber")
+            .battlefield(1, "Mana Flare")
+            .battlefield(0, "Mana Reflection")
+            .battlefield(1, "Manabarbs")
+            .battlefield(0, "Sol Ring")
+            .hand(0, "Grizzly Bears")
+            .hand(0, "Burst of Energy")
+            .libraries("Forest", 4)
+            .game(TraceMode::Detailed);
+            let chamber = game.obj(0);
+            let flare = game.obj(1);
             activate_mana(&mut game, q, 4);
             assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
             let before = game.state.rules.players[0].mana.clone();
@@ -334,21 +310,21 @@ fn mana_flare_restores_the_frozen_choice_and_reverses_abandoned_payment() {
 #[test]
 fn mana_events_multiply_a_bundle_with_both_replacements() {
     for q in [1, Q] {
-        let mut game = Game::with_trace(
-            board_with(&[
+        let mut game = Board::from_catalog(
+            mtg_witness::catalog(&[
                 MANA_REFLECTION,
                 NYXBLOOM_ANCIENT,
                 SIMIC_GROWTH_CHAMBER,
                 MANABARBS,
-            ])
-            .permanent_or_hand("Simic Growth Chamber", 0, 0, false)
-            .permanent_or_hand("Mana Reflection", 0, 0, false)
-            .permanent_or_hand("Nyxbloom Ancient", 0, 0, false)
-            .permanent_or_hand("Manabarbs", 1, 1, false)
-            .libraries("Forest", 4)
-            .prepare(),
-            TraceMode::Detailed,
-        );
+            ]),
+            "mana-production",
+        )
+        .battlefield(0, "Simic Growth Chamber")
+        .battlefield(0, "Mana Reflection")
+        .battlefield(0, "Nyxbloom Ancient")
+        .battlefield(1, "Manabarbs")
+        .libraries("Forest", 4)
+        .game(TraceMode::Detailed);
         activate_mana(&mut game, q, 0);
         assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
         assert_eq!(mana(&game, Color::G), 6.into());
@@ -387,7 +363,8 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
     for q in [1, Q] {
         for kept in [false, true] {
             let burst = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
-            let mut catalog = catalog_with(&[WILD_GROWTH, MANABARBS, MANA_REFLECTION, burst]);
+            let mut catalog =
+                mtg_witness::catalog(&[WILD_GROWTH, MANABARBS, MANA_REFLECTION, burst]);
             let signet = catalog
                 .definitions
                 .iter_mut()
@@ -420,23 +397,18 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             }
             signet.source_labels = None;
             signet.capabilities = signet.requirements();
-            let mut game = Game::with_trace(
-                Board::new(catalog, "mana-production-reversal")
-                    .step(TurnStep::PrecombatMain)
-                    .permanent_or_hand("Wild Growth", 0, 0, true)
-                    .permanent_or_hand("Forest", 0, 0, false)
-                    .permanent_or_hand("Forest", 0, 0, false)
-                    .permanent_or_hand("Izzet Signet", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 0, 0, true)
-                    .permanent_or_hand("Sol Ring", 0, 0, false)
-                    .permanent_or_hand("Manabarbs", 1, 1, false)
-                    .permanent_or_hand("Burst of Energy", 0, 0, true)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Mana Reflection", 0, 0, false)
-                    .libraries("Forest", 4)
-                    .prepare(),
-                TraceMode::Detailed,
-            );
+            let mut game = Board::from_catalog(catalog, "mana-production-reversal")
+                .hand(0, "Wild Growth")
+                .battlefield_n(0, "Forest", 2)
+                .battlefield(0, "Izzet Signet")
+                .hand(0, "Grizzly Bears")
+                .battlefield(0, "Sol Ring")
+                .battlefield(1, "Manabarbs")
+                .hand(0, "Burst of Energy")
+                .battlefield(0, "Plains")
+                .battlefield(0, "Mana Reflection")
+                .libraries("Forest", 4)
+                .game(TraceMode::Detailed);
             put_aura_on_land(&mut game, 0, 1, &[2]);
             pass_round(&mut game);
             // Leave the main phase where Wild Growth was paid for, so the
@@ -452,7 +424,7 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
                     Reason::Attackers => decision.attack(vec![]),
                     other => panic!("advance to main phase: {other:?}"),
                 };
-                game.respond(decision.player, decision.id, answer).unwrap();
+                game.reply(&decision, answer);
             }
             assert_eq!(game.state.rules.turn.step, TurnStep::PostcombatMain);
 
@@ -469,7 +441,7 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             assert_eq!(Driver::request(&mut game, q).player, P0);
             assert_eq!(mana(&game, Color::G), 0.into());
             assert_eq!(mana(&game, Color::U), 2.into());
-            assert!(game.mana_ability_used(Driver::object(&game, 3)));
+            assert!(game.mana_ability_used(game.obj(3)));
             assert_recoverable((&game).into());
 
             // The spell still needs green.
@@ -483,9 +455,9 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
                 assert!(!pool.contains_key(&Color::U));
             }
             assert_eq!(mana(&game, Color::C), 4.into());
-            assert_eq!(game.current(Driver::object(&game, 1)).unwrap().tapped, kept);
-            assert_eq!(game.current(Driver::object(&game, 3)).unwrap().tapped, kept);
-            assert_eq!(game.mana_ability_used(Driver::object(&game, 3)), kept);
+            assert_eq!(game.current(game.obj(1)).unwrap().tapped, kept);
+            assert_eq!(game.current(game.obj(3)).unwrap().tapped, kept);
+            assert_eq!(game.mana_ability_used(game.obj(3)), kept);
             assert_eq!(game.state.rules.stack.len(), usize::from(kept));
             if kept {
                 assert!(matches!(
@@ -495,11 +467,12 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             }
             assert_recoverable((&game).into());
 
-            let signet = Driver::object(&game, 3);
+            let signet = game.obj(3);
             if kept {
-                Driver::cast(&mut game, CardId(7));
-                Driver::pick_object(&mut game, signet);
-                Driver::pay(&mut game, &[8]);
+                game.play_spell(7)
+                    .target_obj(signet)
+                    .pay(&[8])
+                    .to_priority();
                 while !game.state.rules.stack.is_empty() {
                     pass_round(&mut game);
                     assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
@@ -541,11 +514,11 @@ fn kinnan_adds_a_type_only_nonland_permanents_produced() {
     const KINNAN: &str = record!("8d11aa49-d4cd-48b1-aa0f-8548fa733416");
     for q in [1, Q] {
         let mut game = Game::new(
-            board_with(&[KINNAN])
-                .permanent_or_hand("Kinnan, Bonder Prodigy", 0, 0, false)
-                .permanent_or_hand("Sol Ring", 0, 0, false)
-                .permanent_or_hand("Llanowar Elves", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
+            Board::from_catalog(mtg_witness::catalog(&[KINNAN]), "mana-production")
+                .battlefield(0, "Kinnan, Bonder Prodigy")
+                .battlefield(0, "Sol Ring")
+                .battlefield(0, "Llanowar Elves")
+                .battlefield(0, "Forest")
                 .libraries("Forest", 4)
                 .prepare(),
         );

@@ -5,7 +5,7 @@
 //! text. Every finished resolution replays in
 //! all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_contracts::kir::Tiers;
 use mtg_core::testkit::*;
 
 use mtg_witness::record as r7;
@@ -17,15 +17,13 @@ const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const MIND_SPRING: &str = r7!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68");
 const ISOCHRON_SCEPTER: &str = r7!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
 const MNEMONIC_DELUGE: &str = r7!("56de4cdc-4db0-48ec-8a16-f66086507233");
-const ASSAULT_BATTERY: &str =
-    include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
+const ASSAULT_BATTERY: &str = mtg_witness::record!("fcdeb83f-531c-4087-9254-7f19eb065f00");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
+    let definitions = [
         RISHKARS_EXPERTISE,
         GOBLIN_DARK_DWELLERS,
         TORRENTIAL_GEARHULK,
@@ -33,35 +31,14 @@ fn board() -> Board {
         MIND_SPRING,
         ISOCHRON_SCEPTER,
         MNEMONIC_DELUGE,
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("resolution cast witness failed to lower: {result:?}");
-        };
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    let result = mtg_witness::compile_pinned(ASSAULT_BATTERY);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("split witness failed to lower: {result:?}");
-    };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "resolution-cast")
-        .step(TurnStep::PrecombatMain)
-        .seed([13; 32])
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
+    ]
+    .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES));
+    let catalog = mtg_witness::catalog_defs(
+        definitions
+            .into_iter()
+            .chain([mtg_witness::lower(ASSAULT_BATTERY)]),
+    );
+    Board::from_catalog(catalog, "resolution-cast").seed([13; 32])
 }
 
 /// Pass priority until a choice other than priority is asked.
@@ -69,7 +46,7 @@ fn next_choice(g: &mut Game) -> Decision<Rules> {
     for _ in 0..24 {
         let d = Driver::request(g, 1);
         if d.reason != Reason::Priority {
-            checked(g);
+            assert_restorable(g);
             return d;
         }
         assert!(
@@ -79,21 +56,6 @@ fn next_choice(g: &mut Game) -> Decision<Rules> {
         Driver::pass(g);
     }
     panic!("no resolution choice");
-}
-
-/// Resolve to an empty stack, then prove replay from the journal.
-fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
 }
 
 /// The front faces offered for casting.
@@ -119,19 +81,6 @@ fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
         .collect()
 }
 
-fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
-}
-
-fn hand(g: &Game, player: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: player })
-        .count()
-}
-
 fn life_after(g: &Game, player: PlayerId, damage: i64) -> Quantity {
     let mut expected = g.state.rules.players[player.0 as usize].life.clone();
     expected.subtract(&damage.into());
@@ -149,10 +98,7 @@ fn offer(g: &mut Game, offered: &[u32]) -> Decision<Rules> {
     assert!(d.candidates.contains(&Candidate::Flag {
         flag: Flag::Decline
     }));
-    let expected: Vec<_> = offered
-        .iter()
-        .map(|&card| Driver::object(g, card))
-        .collect();
+    let expected: Vec<_> = offered.iter().map(|&card| g.obj(card)).collect();
     assert_eq!(casts(&d), expected);
     d
 }
@@ -161,7 +107,7 @@ fn bolt_player(g: &mut Game, player: PlayerId) {
     let d = next_choice(g);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     let answer = d.entity_targets(vec![TargetEntity::Player { player }]);
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     free(g);
 }
 
@@ -182,17 +128,15 @@ fn free(g: &mut Game) {
 /// Cards 0 Rishkar's Expertise, 1-6 Forest, 7 Grizzly Bears, then `hand`
 /// from card 8, then four Islands in each library.
 fn expertise(hand: &[&str]) -> Game {
-    let mut b = board().permanent_or_hand("Rishkar's Expertise", 0, 0, true);
-    for _ in 0..6 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
-    b = b.permanent_or_hand("Grizzly Bears", 0, 0, false);
+    let mut b = board()
+        .hand(0, "Rishkar's Expertise")
+        .battlefield_n(0, "Forest", 6);
+    b = b.battlefield(0, "Grizzly Bears");
     for name in hand {
-        b = b.permanent_or_hand(name, 0, 0, true);
+        b = b.hand(0, name);
     }
     let mut g = Game::new(b.libraries("Island", 4).prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
+    g.play_spell(0).pay(&[1, 2, 3, 4, 5, 6]).to_priority();
     g
 }
 
@@ -205,8 +149,8 @@ fn rishkars_expertise_casts_one_hand_spell_without_paying() {
     let mut g = expertise(&["Lightning Bolt", "Colossal Dreadmaw"]);
     let expected = life_after(&g, P1, 3);
     let d = offer(&mut g, &[8]);
-    assert_eq!(hand(&g, P0), 4);
-    let bolt = Driver::object(&g, 8);
+    assert_eq!(g.hand_cards(P0.0).len(), 4);
+    let bolt = g.obj(8);
     g.respond(
         d.player,
         d.id,
@@ -224,11 +168,11 @@ fn rishkars_expertise_casts_one_hand_spell_without_paying() {
         1,
         "only Bolt remains on the stack"
     );
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-    settle(&mut g);
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
+    g.settle_and_recover();
     assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 8), Zone::Graveyard { owner: P0 });
-    assert_eq!(zone(&g, 9), Zone::Hand { owner: P0 });
+    assert_eq!(g.card_zone(8).unwrap(), Zone::Graveyard { owner: P0 });
+    assert_eq!(g.card_zone(9).unwrap(), Zone::Hand { owner: P0 });
 }
 
 /// Each half of Assault // Battery is a spell with mana value 5 or less,
@@ -247,7 +191,7 @@ fn rishkars_expertise_offers_each_half_of_a_split_card() {
     };
     let before = battlefield(&g);
     let d = offer(&mut g, &[8]);
-    let card = Driver::object(&g, 8);
+    let card = g.obj(8);
     let back = Candidate::Action {
         action: Action::CastBackFace { card },
     };
@@ -255,8 +199,8 @@ fn rishkars_expertise_offers_each_half_of_a_split_card() {
     g.respond(d.player, d.id, d.pick_one(&back).unwrap())
         .unwrap();
     free(&mut g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 8), Zone::Graveyard { owner: P0 });
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(8).unwrap(), Zone::Graveyard { owner: P0 });
     assert_eq!(battlefield(&g), before + 1);
 }
 
@@ -266,7 +210,7 @@ fn rishkars_expertise_offers_each_half_of_a_split_card() {
 fn a_free_x_spell_has_x_zero() {
     let mut g = expertise(&["Mind Spring"]);
     let d = offer(&mut g, &[8]);
-    let spring = Driver::object(&g, 8);
+    let spring = g.obj(8);
     g.respond(
         d.player,
         d.id,
@@ -277,10 +221,10 @@ fn a_free_x_spell_has_x_zero() {
     )
     .unwrap();
     free(&mut g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 8), Zone::Graveyard { owner: P0 });
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(8).unwrap(), Zone::Graveyard { owner: P0 });
     assert_eq!(
-        hand(&g, P0),
+        g.hand_cards(P0.0).len(),
         2,
         "the two Islands drawn by the Expertise only"
     );
@@ -290,19 +234,17 @@ fn a_free_x_spell_has_x_zero() {
 /// the next id, then a Grizzly Bears for the opponent and four Islands in
 /// each library.
 fn enters(creature: &str, land: &str, lands: u32, graveyard: &[&str]) -> Game {
-    let mut b = board().permanent_or_hand(creature, 0, 0, true);
-    for _ in 0..lands {
-        b = b.permanent_or_hand(land, 0, 0, false);
-    }
+    let mut b = board()
+        .hand(0, creature)
+        .battlefield_n(0, land, lands as usize);
     for name in graveyard {
         b = b.card(name, 0, 0, Zone::Graveyard { owner: P0 });
     }
-    let b = b
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .libraries("Island", 4);
+    let b = b.battlefield(1, "Grizzly Bears").libraries("Island", 4);
     let mut g = Game::new(b.prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
+    g.play_spell(0)
+        .pay(&(1..=lands).collect::<Vec<_>>())
+        .to_priority();
     g
 }
 
@@ -311,9 +253,9 @@ fn enters(creature: &str, land: &str, lands: u32, graveyard: &[&str]) -> Game {
 fn announce_graveyard_target(g: &mut Game, legal: &[u32], pick: u32) -> ObjectId {
     let d = next_choice(g);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let expected: Vec<_> = legal.iter().map(|&card| Driver::object(g, card)).collect();
+    let expected: Vec<_> = legal.iter().map(|&card| g.obj(card)).collect();
     assert_eq!(objects(&d), expected);
-    let target = Driver::object(g, pick);
+    let target = g.obj(pick);
     Driver::pick_object(g, target);
     target
 }
@@ -343,10 +285,10 @@ fn goblin_dark_dwellers_casts_a_graveyard_spell_and_exiles_it() {
     )
     .unwrap();
     bolt_player(&mut g, P1);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 6), Zone::Exile);
-    assert_eq!(zone(&g, 7), Zone::Graveyard { owner: P0 });
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Exile);
+    assert_eq!(g.card_zone(7).unwrap(), Zone::Graveyard { owner: P0 });
 }
 
 /// Cards 0 Etali, Primal Storm, 1 Grizzly Bears for the opponent, then the
@@ -355,19 +297,19 @@ fn goblin_dark_dwellers_casts_a_graveyard_spell_and_exiles_it() {
 fn etali(yours: &str, theirs: &str) -> Game {
     let b = board()
         .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("Etali, Primal Storm", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .battlefield(0, "Etali, Primal Storm")
+        .battlefield(1, "Grizzly Bears")
         .library_card(yours, 0)
         .library_card(theirs, 1)
         .libraries("Island", 4);
     let mut g = Game::new(b.prepare());
-    let etali = Driver::object(&g, 0);
+    let etali = g.obj(0);
     for _ in 0..16 {
         let d = Driver::request(&mut g, 1);
         match d.reason {
             Reason::Attackers => {
                 let answer = d.attack(vec![(etali, P1)]);
-                g.respond(d.player, d.id, answer).unwrap();
+                g.reply(&d, answer);
                 return g;
             }
             Reason::Priority => Driver::pass(&mut g),
@@ -378,13 +320,13 @@ fn etali(yours: &str, theirs: &str) -> Game {
 }
 
 fn pick(g: &mut Game, d: &Decision<Rules>, card: u32) {
-    let object = Driver::object(g, card);
+    let object = g.obj(card);
     let answer = d
         .pick_one(&Candidate::Action {
             action: Action::Cast { card: object },
         })
         .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(d, answer);
 }
 
 /// Etali exiles Lightning Bolt from your library and the opponent's Grizzly
@@ -396,18 +338,18 @@ fn etali_casts_spells_from_every_players_library() {
     let mut g = etali("Lightning Bolt", "Grizzly Bears");
     let expected = life_after(&g, P1, 3);
     let d = offer(&mut g, &[2, 3]);
-    assert_eq!(zone(&g, 2), Zone::Exile);
-    assert_eq!(zone(&g, 3), Zone::Exile);
+    assert_eq!(g.card_zone(2).unwrap(), Zone::Exile);
+    assert_eq!(g.card_zone(3).unwrap(), Zone::Exile);
     pick(&mut g, &d, 3);
     free(&mut g);
     let d = offer(&mut g, &[2]);
     pick(&mut g, &d, 2);
     bolt_player(&mut g, P1);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
-    assert_eq!(zone(&g, 3), Zone::Battlefield);
-    assert_eq!(g.current(Driver::object(&g, 3)).unwrap().controller, P0);
+    assert_eq!(g.card_zone(2).unwrap(), Zone::Graveyard { owner: P0 });
+    assert_eq!(g.card_zone(3).unwrap(), Zone::Battlefield);
+    assert_eq!(g.current(g.obj(3)).unwrap().controller, P0);
 }
 
 fn exiled(g: &Game) -> usize {
@@ -421,7 +363,7 @@ fn exiled(g: &Game) -> usize {
 
 fn flag(g: &mut Game, d: &Decision<Rules>, flag: Flag) {
     let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(d, answer);
 }
 
 /// CR 707.12, 704.5e: a copy of a card is made in exile and may be cast
@@ -435,26 +377,23 @@ fn flag(g: &mut Game, d: &Decision<Rules>, flag: Flag) {
 #[test]
 fn copies_of_cards_are_cast_from_exile_and_cease_uncast() {
     // 0 Isochron Scepter, 1 Lightning Bolt, 2-5 Island.
-    let mut b = board()
-        .permanent_or_hand("Isochron Scepter", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true);
-    for _ in 0..4 {
-        b = b.permanent_or_hand("Island", 0, 0, false);
-    }
+    let b = board()
+        .hand(0, "Isochron Scepter")
+        .hand(0, "Lightning Bolt")
+        .battlefield_n(0, "Island", 4);
     let mut g = Game::new(b.libraries("Island", 4).prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3]);
+    g.play_spell(0).pay(&[2, 3]).to_priority();
     let d = next_choice(&mut g);
-    let bolt = Driver::object(&g, 1);
+    let bolt = g.obj(1);
     g.respond(
         d.player,
         d.id,
         d.pick_one(&Candidate::Object { object: bolt }).unwrap(),
     )
     .unwrap();
-    settle(&mut g);
-    assert_eq!(zone(&g, 1), Zone::Exile);
-    let scepter = Driver::object(&g, 0);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(1).unwrap(), Zone::Exile);
+    let scepter = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -472,31 +411,30 @@ fn copies_of_cards_are_cast_from_exile_and_cease_uncast() {
     };
     assert_ne!(copy.card, CardId(1));
     flag(&mut g, &d, Flag::Decline);
-    settle(&mut g);
+    g.settle_and_recover();
     assert!(
         !g.state.rules.objects.contains_key(&copy.card),
         "the uncast copy ceased"
     );
-    assert_eq!((zone(&g, 1), exiled(&g)), (Zone::Exile, 1));
+    assert_eq!((g.card_zone(1).unwrap(), exiled(&g)), (Zone::Exile, 1));
 
     // 0 Mnemonic Deluge, 1-9 Island, 10 the opponent's Lightning Bolt.
-    let mut b = board().permanent_or_hand("Mnemonic Deluge", 0, 0, true);
-    for _ in 0..9 {
-        b = b.permanent_or_hand("Island", 0, 0, false);
-    }
+    let b = board()
+        .hand(0, "Mnemonic Deluge")
+        .battlefield_n(0, "Island", 9);
     let b = b
         .card("Lightning Bolt", 1, 1, Zone::Graveyard { owner: P1 })
         .libraries("Island", 4);
     let mut g = Game::new(b.prepare());
     let expected = life_after(&g, P1, 3);
     Driver::cast(&mut g, CardId(0));
-    let graveyard_bolt = Driver::object(&g, 10);
+    let graveyard_bolt = g.obj(10);
     Driver::pick_object(&mut g, graveyard_bolt);
     Driver::pay(&mut g, &(1..=9).collect::<Vec<_>>());
     let d = next_choice(&mut g);
     assert_eq!(d.reason, Reason::OptionalEffect, "{d:?}");
     let copies = casts(&d);
-    assert_eq!((copies.len(), zone(&g, 10)), (3, Zone::Exile));
+    assert_eq!((copies.len(), g.card_zone(10).unwrap()), (3, Zone::Exile));
     g.respond(
         d.player,
         d.id,
@@ -510,7 +448,7 @@ fn copies_of_cards_are_cast_from_exile_and_cease_uncast() {
     let d = next_choice(&mut g);
     assert_eq!(casts(&d), copies[1..]);
     flag(&mut g, &d, Flag::Decline);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(g.state.rules.players[1].life, expected);
     assert!(
         copies
@@ -518,7 +456,11 @@ fn copies_of_cards_are_cast_from_exile_and_cease_uncast() {
             .all(|copy| !g.state.rules.objects.contains_key(&copy.card))
     );
     assert_eq!(
-        (zone(&g, 0), zone(&g, 10), exiled(&g)),
+        (
+            g.card_zone(0).unwrap(),
+            g.card_zone(10).unwrap(),
+            exiled(&g)
+        ),
         (Zone::Exile, Zone::Exile, 2)
     );
 }

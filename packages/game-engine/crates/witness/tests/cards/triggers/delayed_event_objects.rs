@@ -17,7 +17,7 @@ fn block(g: &mut Game, attacker: ObjectId, blocker: ObjectId) {
     drive(g, &[attacker], |g| {
         g.next_test_decision().reason == Reason::Blockers
     });
-    let decision = Driver::request(g, u64::MAX);
+    let decision = g.req();
     g.respond(
         decision.player,
         decision.id,
@@ -211,13 +211,16 @@ fn delayed_event_control_uses_the_captured_blocker_and_the_normal_control_audit(
 #[test]
 fn medusa_captures_the_other_creature_in_both_block_orientations() {
     for seat in [0, 1] {
-        let mut g = Game::new(prepare(
-            board_with(compiled(&[MEDUSA, OX], false), TurnStep::PrecombatMain)
-                .permanent_or_hand("Infernal Medusa", seat, seat, false)
-                .permanent_or_hand("Yoked Ox", 1 - seat, 1 - seat, false),
-        ));
-        let medusa = Driver::object(&g, 0);
-        let ox = Driver::object(&g, 1);
+        let mut g = Game::new(
+            mtg_witness::board_defs(compiled(&[MEDUSA, OX], false))
+                .step(TurnStep::PrecombatMain)
+                .battlefield(seat, "Infernal Medusa")
+                .battlefield(1 - seat, "Yoked Ox")
+                .libraries("Island", 6)
+                .prepare(),
+        );
+        let medusa = g.obj(0);
+        let ox = g.obj(1);
         if seat == 0 {
             block(&mut g, medusa, ox);
         } else {
@@ -230,7 +233,7 @@ fn medusa_captures_the_other_creature_in_both_block_orientations() {
         settle(&mut g);
         assert_eq!(g.zone(medusa), Some(Zone::Battlefield));
         assert_eq!(
-            g.zone(Driver::object(&g, 1)),
+            g.zone(g.obj(1)),
             Some(Zone::Graveyard {
                 owner: PlayerId(1 - seat)
             })
@@ -241,13 +244,15 @@ fn medusa_captures_the_other_creature_in_both_block_orientations() {
 
 #[test]
 fn a_phased_out_capture_is_skipped_when_the_delayed_trigger_resolves() {
-    let mut g = Game::new(prepare(
-        board(&[MEDUSA], TurnStep::PrecombatMain)
-            .permanent_or_hand("Infernal Medusa", 1, 1, false)
-            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false),
-    ));
-    let medusa = Driver::object(&g, 0);
-    let attacker = Driver::object(&g, 1);
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[MEDUSA])
+            .battlefield(1, "Infernal Medusa")
+            .battlefield(0, "Colossal Dreadmaw")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let medusa = g.obj(0);
+    let attacker = g.obj(1);
     block(&mut g, attacker, medusa);
     settle(&mut g);
     assert_eq!(captured(&g), [attacker]);

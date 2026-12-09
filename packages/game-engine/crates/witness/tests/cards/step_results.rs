@@ -35,25 +35,9 @@ const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 
 const P0: PlayerId = PlayerId(0);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("step-result witness failed to lower: {result:?}");
-    };
-    *definition
-}
-
 fn board(records: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        catalog.definitions.push(lowered(raw));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "s1d2-step-results")
-        .step(TurnStep::PrecombatMain)
-        .seed([7; 32])
+    let catalog = mtg_witness::catalog(records);
+    Board::from_catalog(catalog, "s1d2-step-results").seed([7; 32])
 }
 
 /// Pass priority at `quantum` until the stack is empty.
@@ -94,7 +78,7 @@ fn pick(d: &Decision<Rules>, candidates: &[Candidate<Rules>]) -> Answer {
 fn cast(g: &mut Game, card: u32, x: Option<i64>, targets: &[ObjectId], lands: &[u32]) {
     Driver::cast(g, CardId(card));
     loop {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         let answer = match d.reason {
             Reason::ManaCostChoices => {
                 let Shape::Pick { slots, .. } = &d.shape else {
@@ -117,7 +101,7 @@ fn cast(g: &mut Game, card: u32, x: Option<i64>, targets: &[ObjectId], lands: &[
             ),
             _ => break,
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     Driver::pay(g, lands);
 }
@@ -138,22 +122,16 @@ fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
         .collect()
 }
 
-fn counters(g: &Game, object: ObjectId, kind: CounterKind) -> Quantity {
-    g.current(object).unwrap().counter_count(&kind)
-}
-
 /// Fractal Summoning with X = 2 under Doubling Season: the replacement
 /// makes two tokens (CR 614.1), "it" names both, and each gets twice two
 /// +1/+1 counters (CR 111.1, 122.6, 608.2c).
 #[test]
 fn fractal_summoning_counters_every_token_a_replacement_made() {
     for quantum in [1, u64::MAX] {
-        let mut b = board(&[FRACTAL_SUMMONING, DOUBLING_SEASON])
-            .permanent_or_hand("Fractal Summoning", 0, 0, true)
-            .permanent_or_hand("Doubling Season", 0, 0, false);
-        for _ in 0..4 {
-            b = b.permanent_or_hand("Forest", 0, 0, false);
-        }
+        let b = board(&[FRACTAL_SUMMONING, DOUBLING_SEASON])
+            .hand(0, "Fractal Summoning")
+            .battlefield(0, "Doubling Season")
+            .battlefield_n(0, "Forest", 4);
         let mut g = Game::new(b.libraries("Island", 4).prepare());
         cast(&mut g, 0, Some(2), &[], &[2, 3, 4, 5]);
         settle(&mut g, quantum);
@@ -161,7 +139,7 @@ fn fractal_summoning_counters_every_token_a_replacement_made() {
         assert_eq!(fractals.len(), 2);
         for fractal in &fractals {
             assert_eq!(
-                counters(&g, fractal.id, CounterKind::PlusOnePlusOne),
+                g.counters(fractal.id, CounterKind::PlusOnePlusOne),
                 Quantity::from(4)
             );
         }
@@ -175,15 +153,14 @@ fn fractal_summoning_counters_every_token_a_replacement_made() {
 fn involuntary_cooldown_counters_a_tapped_noncreature_artifact() {
     for quantum in [1, u64::MAX] {
         let b = board(&[INVOLUNTARY_COOLDOWN, BURST_OF_ENERGY])
-            .permanent_or_hand("Involuntary Cooldown", 0, 0, true)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Burst of Energy", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false);
+            .hand(0, "Involuntary Cooldown")
+            .battlefield(0, "Sol Ring")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield_n(0, "Island", 2)
+            .hand(0, "Burst of Energy")
+            .battlefield(0, "Plains");
         let mut g = Game::new(b.libraries("Island", 4).prepare());
-        let [ring, bears] = [1, 2].map(|card| Driver::object(&g, card));
+        let [ring, bears] = [1, 2].map(|card| g.obj(card));
         let ring_types = g.characteristics(ring).unwrap();
         assert!(ring_types.has_type(CardKind::Artifact));
         assert!(!ring_types.has_type(CardKind::Creature));
@@ -204,7 +181,7 @@ fn involuntary_cooldown_counters_a_tapped_noncreature_artifact() {
                 Candidate::Object { object: bears },
             ],
         );
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
         Driver::pay(&mut g, &[3, 4]);
         settle(&mut g, quantum);
         checked(&g);
@@ -212,12 +189,12 @@ fn involuntary_cooldown_counters_a_tapped_noncreature_artifact() {
         let mut g = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
         for object in [ring, bears] {
             assert!(g.current(object).unwrap().tapped);
-            assert_eq!(counters(&g, object, CounterKind::Stun), Quantity::from(2));
+            assert_eq!(g.counters(object, CounterKind::Stun), Quantity::from(2));
         }
         cast(&mut g, 5, None, &[ring], &[6]);
         settle(&mut g, quantum);
         assert!(g.current(ring).unwrap().tapped);
-        assert_eq!(counters(&g, ring, CounterKind::Stun), Quantity::from(1));
+        assert_eq!(g.counters(ring, CounterKind::Stun), Quantity::from(1));
         checked(&g);
     }
 }
@@ -230,12 +207,12 @@ fn smile_at_death_counters_each_returned_creature() {
     for quantum in [1, u64::MAX] {
         let graveyard = Zone::Graveyard { owner: P0 };
         let b = board(&[SMILE_AT_DEATH])
-            .permanent_or_hand("Smile at Death", 0, 0, false)
+            .battlefield(0, "Smile at Death")
             .card("Grizzly Bears", 0, 0, graveyard)
             .card("Grizzly Bears", 0, 0, graveyard)
             .card("Grizzly Bears", 0, 0, graveyard);
         let mut g = Game::new(b.libraries("Island", 8).prepare());
-        let cards = [1, 2, 3].map(|card| Driver::object(&g, card));
+        let cards = [1, 2, 3].map(|card| g.obj(card));
         let turn = g.state.rules.turn.number;
         let mut chose = false;
         for _ in 0..400 {
@@ -260,7 +237,7 @@ fn smile_at_death_counters_each_returned_creature() {
                 Reason::Attackers => r.attack(vec![]),
                 ref reason => panic!("unexpected decision {reason:?}"),
             };
-            g.respond(r.player, r.id, answer).unwrap();
+            g.reply(&r, answer);
         }
         assert!(chose);
         let returned: Vec<&Object> = g
