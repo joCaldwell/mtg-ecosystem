@@ -5,11 +5,10 @@
   padding-block: var(--s-3) var(--s-7);
 }
 
-.deck { min-inline-size: 0; --art-feature-height: 17rem; --art-feature-position: center 14%; }
+.deck { min-inline-size: 0; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); }
-.format { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); margin: 0; color: var(--muted); }
+.format { margin: 0; color: var(--muted); }
 .format strong { color: var(--text); }
-.format span::before { content: "·"; margin-inline-end: var(--s-2); }
 .deck + section { margin-block-start: var(--s-4); }
 .selector {
   display: grid;
@@ -24,38 +23,39 @@
 .blocked { color: var(--muted); font-size: var(--text-sm); }
 .dot { width: 8px; height: 8px; }
 
-.lobbyArt, .deckCaption {
+.lobbyArt { min-block-size: 12rem; display: grid; place-items: center; }
+/* The deck as Home shows it: the plate at its own size beside the name. */
+.hero {
   display: grid;
-  align-content: end;
-  padding: var(--s-7);
-}
-.lobbyArt { min-block-size: var(--art-feature-height); }
-.deckCaption {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+  gap: var(--s-8);
   align-items: end;
-  gap: var(--s-5);
+  margin-block-end: var(--s-6);
 }
+.deckName { display: grid; gap: var(--s-2); justify-items: start; min-inline-size: 0; }
 .deckName h2 {
   margin: 0;
-  font-size: clamp(1.4rem, 1.1rem + 1.5vw, 2.25rem);
-  font-weight: 650;
-  letter-spacing: -.035em;
+  font-family: var(--font-heading);
+  font-size: var(--text-display);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--leading-display);
   overflow-wrap: anywhere;
 }
-.deckName p { margin: var(--s-2) 0 0; color: var(--text-soft); }
+.deckName p { margin: 0; color: var(--text-soft); font-size: var(--text-lg); }
 .deckDetails { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
 .metadata { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); color: var(--text-soft); }
 
 @media (max-width: 959px) {
   .setup { gap: var(--s-7); }
-  .deckCaption { grid-template-columns: minmax(0, 1fr); }
+  .hero { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--s-6); }
 }
 
 @media (max-width: 719px) {
   .selector { grid-template-columns: minmax(0, 1fr); inline-size: 100%; }
   .selector > :last-child { inline-size: 100%; }
-  .deck { --art-feature-height: 14rem; --art-feature-position: center 36%; }
-  .lobbyArt, .deckCaption { padding: var(--s-5); }
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .deckName h2 { font-size: var(--text-2xl); }
   .setup :is(button, a) { min-block-size: var(--tap); }
 }
 

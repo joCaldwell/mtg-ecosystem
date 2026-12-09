@@ -7,12 +7,10 @@
 .table th {
   padding: var(--s-3) var(--s-5);
   border-bottom: 1px solid var(--line);
-  color: var(--faint);
-  font-size: var(--text-xs);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: 0.05em;
   text-align: left;
-  text-transform: uppercase;
 }
 
 .table td {

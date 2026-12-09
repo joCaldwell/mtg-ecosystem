@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { api, errorWords, type Settings } from "../../api/client.ts";
 import { ago, parseServerTime } from "../../domain/time.ts";
+import { usePreferences } from "../../app/Preferences.tsx";
+import { href } from "../../app/routes.ts";
 import { Button, Icon, ConfirmDialog, ErrorLine, Field, KeyValue, Row, Select, Stack, Text, TextField } from "../../ui/index.ts";
 import styles from "./AgentConnectionCard.module.css";
 import { clientConfigs, type ClientId, type Part } from "./clients.tsx";
@@ -14,6 +16,8 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
   const [disconnecting,setDisconnecting] = useState<string|null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { hasMemories, hasAgentActivity } = usePreferences();
+  const connected = agent.tokens.some(t => !t.revoked_at) || !!agent.oauth_clients?.length;
   const [clientId, setClientId] = useState<ClientId>("claude-code");
   const clients = clientConfigs(agent.url, secret ?? "<your agent token>", agent.stdio_command);
   const client = clients.find(c => c.id === clientId) ?? clients[0];
@@ -45,6 +49,11 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     <KeyValue items={[
       ["Endpoint", <Row key="url" gap={4}><Text className={styles.value}>{agent.url}</Text><CopyButton text={agent.url} label="endpoint" /></Row>],
       ["Reachable from", agent.mode === "local" ? "This computer only" : "Your hosted address"],
+      // Memories and Activity leave the sidebar until an agent is connected or they hold something; they stay reachable here.
+      ...(connected || hasMemories || hasAgentActivity ? [["Agent work", <Row key="kept" gap={5}>
+        {(connected || hasMemories) && <a href={href({ page: "memories" })}>Memories</a>}
+        {(connected || hasAgentActivity) && <a href={href({ page: "activity" })}>Activity</a>}
+      </Row>] satisfies [string, unknown]] : []),
     ]} />
     <div className={styles.columns}><Stack gap={5}>
     <Text as="h3" weight="bold">Agent tokens</Text>
@@ -60,7 +69,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
       <Row gap={4}><CopyButton text={secret} label="new token" /><Button size="sm" onClick={() => setSecret(null)}>I saved it</Button></Row>
     </Stack>}
     {agent.tokens.map(token => <Row key={token.id} gap={4} justify="between">
-      <Stack gap={1} className={styles.value}><Text weight="medium">{token.label}</Text><Text tone="muted" size="sm">{token.prefix}… · {token.revoked_at ? "Revoked" : token.last_used_at ? `Last used ${ago(token.last_used_at)}` : "Never used"}</Text></Stack>
+      <Stack gap={1} className={styles.value}><Text weight="medium">{token.label}</Text><Text tone="muted" size="sm">{token.prefix}…, {token.revoked_at ? "revoked" : token.last_used_at ? `last used ${ago(token.last_used_at)}` : "never used"}</Text></Stack>
       {!token.revoked_at && <Button size="sm" tone="cut" icon={<Icon name="close" />} disabled={busy} onClick={() => { setError(null); setRevoking(token.id); }}>Revoke</Button>}
     </Row>)}
     {!agent.tokens.length && <Text tone="muted" size="sm">No agent tokens yet.</Text>}

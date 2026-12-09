@@ -87,7 +87,7 @@ export function AboutYouCard() {
       {!empty && !editing && <Text tone="faint" size="sm">Saved {ago(saved.updated_at)}</Text>}
     </>}
     {pending.length > 0 && <Stack gap={4} aria-label="Proposed edits to About you">
-      <Text as="h3" weight="medium">Proposed edits · {pending.length}</Text>
+      <Text as="h3" weight="medium">Proposed edits {pending.length}</Text>
       {pending.map((edit) => <DocumentEditCard key={edit.id} edit={edit} onRuled={(r) => { inbox.apply(r.inbox); profile.reload(); }} />)}
     </Stack>}
   </Stack></section>;

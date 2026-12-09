@@ -4,7 +4,7 @@ import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { href, navigate } from "../../app/routes.ts";
-import { DeckArt } from "../../mtg/index.ts";
+import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, EmptyState, ErrorPanel, Icon, Loading, Page, PageHeader, Text, useToast } from "../../ui/index.ts";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
 import styles from "./Playgroups.module.css";
@@ -25,13 +25,10 @@ export function PlaygroupsPage() {
         {data.playgroups.length === 0
           ? <EmptyState icon="people" title="You're not in a playgroup yet" action={<Button variant="primary" onClick={() => setCreating(true)}>New playgroup</Button>} />
           : <ul className={styles.list}>{data.playgroups.map(g => <li key={g.id}>
-            <a className={styles.groupCard} href={href({ page: "playgroup", id: g.id })}>
-              <DeckArt cards={g.banner ? [g.banner] : null} variant="feature">
-                <div className={styles.groupCaption}>
-                  <h2>{g.name}</h2>
-                  <Text tone="soft" size="sm">{g.members === 1 ? "1 member" : `${g.members} members`}{g.is_owner && " · yours"}</Text>
-                </div>
-              </DeckArt>
+            <a className={styles.group} href={href({ page: "playgroup", id: g.id })}>
+              <DeckThumbnail cards={g.banner ? [g.banner] : null} className={styles.groupArt} />
+              <span className={styles.groupName}>{g.name}</span>
+              <span className={styles.groupMeta}>{g.members === 1 ? "1 member" : `${g.members} members`}{g.is_owner && ", yours"}</span>
             </a>
           </li>)}</ul>}
       </>}
@@ -56,7 +53,7 @@ export function InviteRow({ invite }: { invite: PlaygroupInvite }) {
   }
   return <li className={styles.invite}>
     <div><b>{invite.invited_by}</b> invited you to <b>{invite.playgroup}</b>
-      <Text as="p" size="xs" tone="faint">{invite.members === 1 ? "1 member" : `${invite.members} members`} · Members see your playgroup decks and when you're online.</Text></div>
+      <Text as="p" size="xs" tone="faint">{invite.members === 1 ? "1 member" : `${invite.members} members`}. Members see your playgroup decks and when you're online.</Text></div>
     <Button size={size} variant="primary" disabled={busy} onClick={() => void answer(true)}>Join</Button>
     <Button size={size} variant="ghost" disabled={busy} onClick={() => void answer(false)}>Decline</Button>
   </li>;

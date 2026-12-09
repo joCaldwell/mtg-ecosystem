@@ -64,4 +64,7 @@ Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank arti
 - **Tiles** (`DeckCard` in `DeckGrid`, three columns, two on narrower screens): plate, name, commander, one meta row (identity, owner or facts, a number at the end). No agent state or badges.
 - **Public deck page**: a side column of plate, name, "Rowan Ellis's deck", one facts line (identity, cards, bracket, price), thesis and actions, beside the list grouped by type. On a phone the list follows the lead and long groups fold to their first rows.
 - **Deck editor**: the header keeps the editor's structure (title row, add bar and filters, list, tabbed panel) with a plate beside the serif name, the commander, one facts line (identity, price, power) and a count box of cards and checks; it folds to one sans line as the list scrolls. The phone deck uses the same plate head.
+- **Plate heads** (profile, playgroup, join link, Play's chosen deck): the plate (at most 440px, 320px on a tablet, full width on a phone) beside a serif name, one facts line in commas, then actions. Without a banner the name stands alone.
+- **Playgroups**: the list is rows between rules (thumbnail, name, facts). The feed, composer and members sit open between rules; the composer is one growing field with Post beside it.
+- **Settings**: sections between rules under sentence-case heads; Connections links Memories and Activity under "Agent work" whenever the rail would show them.
 - `DeckArt` keeps the bands behind content: feature, backdrop and strip.

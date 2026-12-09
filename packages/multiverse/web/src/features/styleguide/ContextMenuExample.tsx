@@ -4,7 +4,7 @@ import { Button, ContextMenu, Section, type ContextMenuTarget } from "../../ui/i
 export function ContextMenuExample() {
   const [target, setTarget] = useState<ContextMenuTarget | null>(null);
   const [result, setResult] = useState("No action selected");
-  return <Section title="ContextMenu" aside="Right-click or Shift+F10 · arrows navigate · Esc closes">
+  return <Section title="ContextMenu" aside="Right-click or Shift+F10, arrows navigate, Esc closes">
     <Button
       onContextMenu={(e) => {
         e.preventDefault();

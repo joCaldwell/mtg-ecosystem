@@ -33,7 +33,7 @@ export function ModerationPage() {
   const [acting, setActing] = useState<{ target: Target; action: ModerationAction } | null>(null);
   const queue = query.data;
   return (
-    <Page width="md" header={<PageHeader title="Reports" meta={queue ? `${queue.targets.length} open · ${queue.threshold} reporters hide a target until you review it` : undefined} />}>
+    <Page width="md" header={<PageHeader title="Reports" meta={queue ? `${queue.targets.length ? `${queue.targets.length} open. ` : ""}${queue.threshold} reporters hide a target until you review it.` : undefined} />}>
       {query.error && !queue && <ErrorPanel title="Couldn't load the reports" onRetry={query.reload}>{query.error}</ErrorPanel>}
       {query.loading && !queue && <Loading />}
       {queue && queue.targets.length === 0 && <EmptyState icon="check" title="No open reports" />}
@@ -46,7 +46,7 @@ export function ModerationPage() {
             {t.owner.standing !== "active" && <Chip tone="cut">{t.owner.standing === "banned" ? "Banned" : "Suspended"}</Chip>}
           </Row>
           <Text tone="muted" as="p">
-            {t.kind === "deck" ? <>By {t.owner.display_name} @{t.owner.handle}{t.deck?.slug && <> · <a href={href({ page: "shared", slug: t.deck.slug })}>Open deck</a></>}</>
+            {t.kind === "deck" ? <>By {t.owner.display_name} @{t.owner.handle}{t.deck?.slug && <>, <a href={href({ page: "shared", slug: t.deck.slug })}>Open deck</a></>}</>
               : t.kind === "post" ? <>In {t.post?.playgroup ?? "a deleted playgroup"}</>
               : t.kind === "comment" ? <>On {t.comment?.deck ?? "a deleted deck"}</>
               : t.kind === "playgroup" ? <>Owner {t.owner.display_name} @{t.owner.handle}</>
@@ -56,7 +56,7 @@ export function ModerationPage() {
           {t.post && <blockquote className={styles.quote}>{t.post.body}</blockquote>}
           {t.comment && <blockquote className={styles.quote}>{t.comment.body}</blockquote>}
           <ul className={styles.reports}>
-            {t.reports.map((r, i) => <li key={i}><Text>{REASON_WORDS[r.reason] ?? r.reason}</Text> <Text tone="faint" size="sm">· {r.reporter} · {r.created_at}</Text>
+            {t.reports.map((r, i) => <li key={i}><Text>{REASON_WORDS[r.reason] ?? r.reason}</Text> <Text tone="faint" size="sm">{r.reporter}, {r.created_at}</Text>
               {r.note && <Text as="p" tone="muted" size="sm">{r.note}</Text>}</li>)}
           </ul>
           <Row gap={3} wrap>

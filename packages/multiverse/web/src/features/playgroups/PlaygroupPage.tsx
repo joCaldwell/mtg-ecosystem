@@ -5,8 +5,8 @@ import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
-import { DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Eyebrow, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, TextArea, useToast } from "../../ui/index.ts";
+import { DeckCard, DeckGrid, DeckPlate } from "../../mtg/index.ts";
+import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, TextArea, useToast } from "../../ui/index.ts";
 import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
@@ -63,25 +63,22 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
   ];
   const others = group.members.length - 1;
   return <>
-    <section className={styles.hero} aria-labelledby="playgroup-title">
-      <DeckArt cards={group.banner ? [group.banner] : null} variant="feature" priority="high">
-        <div className={styles.heroContent}>
-          <div>
-            <Eyebrow>Playgroup · {group.members.length === 1 ? "1 member" : `${group.members.length} members`}</Eyebrow>
-            <h1 id="playgroup-title">{group.name}</h1>
-          </div>
-          <div className={styles.acts}>
-            {/* Play seats one person against bots; it can't seat the group yet, so the label says so. */}
-            <ButtonLink size={size} variant="primary" href={href({ page: "play" })}>Play vs bots</ButtonLink>
-            <Button size={size} variant="glass" onClick={() => setOpen("invite")}>Invite</Button>
-            <Menu icon="more" label="More" variant="glass" size={size} align="end" items={menu} />
-          </div>
+    <section className={`${styles.hero} ${group.banner ? "" : styles.plain}`} aria-labelledby="playgroup-title">
+      {group.banner && <DeckPlate cards={[group.banner]} identity="" priority="high" named />}
+      <div className={styles.who}>
+        <h1 id="playgroup-title">{group.name}</h1>
+        <p className={styles.meta}>{group.members.length === 1 ? "1 member" : `${group.members.length} members`}, {group.is_owner ? "yours" : `run by ${group.owner}`}</p>
+        <div className={styles.acts}>
+          {/* Play seats one person against bots; it can't seat the group yet, so the label says so. */}
+          <ButtonLink size={size} variant="primary" href={href({ page: "play" })}>Play vs bots</ButtonLink>
+          <Button size={size} onClick={() => setOpen("invite")}>Invite</Button>
+          <Menu icon="more" label="More" size={size} align="end" items={menu} />
         </div>
-      </DeckArt>
+      </div>
     </section>
     <div className={styles.body}>
       <div>
-        <Tabs className={styles.tabs} value={tab} onChange={setTab} tabs={[{ id: "feed", label: "Feed" }, { id: "decks", label: `Decks · ${group.decks.length}` }]} />
+        <Tabs className={styles.tabs} value={tab} onChange={setTab} tabs={[{ id: "feed", label: "Feed" }, { id: "decks", label: group.decks.length ? `Decks ${group.decks.length}` : "Decks" }]} />
         {tab === "feed" ? <>
           {others > 0 && <Composer group={group} onPosted={reload} />}
           {group.feed.length === 0
@@ -92,16 +89,17 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
               you={group.members.find(m => m.you)?.handle} />)}</ul>}
         </> : group.decks.length === 0
           ? <EmptyState icon="decks" title="No playgroup decks yet" />
-          : <ul className={styles.deckGrid}>{group.decks.map(d => <li key={d.slug}>
-            <DeckTile href={href({ page: "shared", slug: d.slug })} name={d.name} art={d.commander_art} meta={<>{d.owner} · {d.card_count} cards</>} />
-          </li>)}</ul>}
+          : <DeckGrid>{group.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
+            art={d.commander_art} identity={d.color_identity} commanders={d.commander_art.map(c => c.name).join(" + ") || <Text tone="faint">No commander yet</Text>}>
+            <span data-end>{d.owner}</span>
+          </DeckCard>)}</DeckGrid>}
       </div>
-      <aside className={styles.side} aria-label="Members">
-        <h2>Members</h2>
+      <aside className={styles.side} aria-labelledby="members-title">
+        <h2 id="members-title">Members</h2>
         <ul className={styles.members}>{group.members.map(m => <li key={m.handle} className={styles.member}>
           <Avatar art={m.avatar} online={m.online} />
-          <span className={styles.memberName}><a className={styles.who} href={href({ page: "user", handle: m.handle })}>{m.you ? "you" : m.handle}</a>{m.owner && <span className={styles.small}> · owner</span>}</span>
-          {m.online && <span className={styles.small}>online</span>}
+          <a className={styles.person} href={href({ page: "user", handle: m.handle })}>{m.you ? "you" : m.handle}</a>
+          {(m.owner || m.online) && <span className={styles.small}>{m.owner ? "owner" : "online"}</span>}
           {group.is_owner && !m.you && <Menu icon="more" label={`More for ${m.handle}`} variant="ghost" size="sm" align="end"
             items={[{ id: "remove", label: "Remove from playgroup…", tone: "cut", onSelect: () => setOpen({ remove: m.handle }) }]} />}
         </li>)}</ul>
@@ -145,12 +143,12 @@ function Composer({ group, onPosted }: { group: Playgroup; onPosted: () => void 
     setBusy(false);
   }
   return <form className={styles.composer} method="post" onSubmit={post}>
-    <TextArea rows={2} maxLength={POST_LENGTH} value={body} disabled={busy} placeholder="Post to the playgroup…" aria-label="Post to the playgroup"
-      onChange={e => setBody(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void post(e); }} />
     <div className={styles.composerRow}>
-      <Text size="xs" tone="faint">{body.length > POST_LENGTH - 100 ? `${POST_LENGTH - body.length} characters left` : "Plain text. @handle mentions a member."}</Text>
-      <Button size={phone ? "touch" : "sm"} variant="primary" type="submit" disabled={busy || !text}>{busy ? "Posting…" : "Post"}</Button>
+      <TextArea autosize rows={1} maxLength={POST_LENGTH} value={body} disabled={busy} placeholder="Post to the playgroup…" aria-label="Post to the playgroup"
+        onChange={e => setBody(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void post(e); }} />
+      <Button size={phone ? "touch" : "md"} variant="primary" type="submit" disabled={busy || !text}>{busy ? "Posting…" : "Post"}</Button>
     </div>
+    {body.length > POST_LENGTH - 100 && <Text size="xs" tone="faint">{POST_LENGTH - body.length} characters left</Text>}
     {error && <ErrorLine>{error}</ErrorLine>}
   </form>;
 }
@@ -166,7 +164,7 @@ function Item({ item, you, onDelete, onReport }: { item: FeedItem; you?: string;
     <Avatar art={item.person.avatar} />
     <div>
       {item.kind === "post" ? <>
-        <p className={styles.line}>{who}{item.hidden && <Text tone="warn"> · hidden by an admin</Text>}</p>
+        <p className={styles.line}>{who}{item.hidden && <Text tone="warn"> (hidden by an admin)</Text>}</p>
         <p className={styles.quote}><PostBody body={item.body} /></p>
       </> : item.kind === "joined" ? <p className={styles.line}>{who} joined the playgroup</p>
         : item.kind === "shared" ? <>
@@ -190,8 +188,8 @@ function Item({ item, you, onDelete, onReport }: { item: FeedItem; you?: string;
 const DIFF_SHOWN = 10;
 function Diff({ added, cut }: { added: string[]; cut: string[] }) {
   const all = [...added.map(n => ({ n, add: true })), ...cut.map(n => ({ n, add: false }))];
-  return <p className={styles.diff}>
-    {all.slice(0, DIFF_SHOWN).flatMap((c, i) => [i ? " · " : null, <span key={`${c.add}${c.n}`} className={c.add ? styles.add : styles.cut}>{c.add ? "+" : "−"} {c.n}</span>])}
-    {all.length > DIFF_SHOWN && ` · ${all.length - DIFF_SHOWN} more`}
-  </p>;
+  return <ul className={styles.diff}>
+    {all.slice(0, DIFF_SHOWN).map(c => <li key={`${c.add}${c.n}`} className={c.add ? styles.add : styles.cut}>{c.add ? "+" : "−"} {c.n}</li>)}
+    {all.length > DIFF_SHOWN && <li>{all.length - DIFF_SHOWN} more</li>}
+  </ul>;
 }
