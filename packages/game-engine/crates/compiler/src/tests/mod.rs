@@ -26,6 +26,16 @@ fn single_record_compile_requires_the_current_cut() {
     let current = compile(CURRENT, raw);
     assert!(matches!(current, CompileResult::Lowered { .. }));
     assert_eq!(current, compile_frozen_witness(CURRENT, raw));
+
+    let witness = fixture!("cards/416c70ab-f136-43e0-b5d5-9af8d4211c01.json");
+    assert!(matches!(
+        compile(CURRENT, witness),
+        CompileResult::Invalid { path, .. } if path == "record"
+    ));
+    assert!(matches!(
+        compile_frozen_witness(CURRENT, witness),
+        CompileResult::Lowered { .. }
+    ));
 }
 
 #[test]

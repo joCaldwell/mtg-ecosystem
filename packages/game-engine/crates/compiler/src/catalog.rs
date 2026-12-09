@@ -186,14 +186,25 @@ pub(crate) fn lower_archive_fixture(
     crate::compose::lower(archive, &verified)
 }
 
-/// Reproduce a pinned R7 compiler witness from its registered header.
+/// Reproduce a pinned R7 compiler witness, including records registered only for tests.
 #[cfg(any(test, feature = "frozen-witness"))]
 pub fn compile_frozen_witness(header: &str, raw: &str) -> CompileResult {
-    compile_result(
-        accepted_manifest(header)
-            .map_err(|e| crate::invalid("manifest", e))
-            .and_then(|archive| lower_archive_fixture(archive, raw)),
-    )
+    compile_result((|| {
+        let archive = accepted_manifest(header).map_err(|e| crate::invalid("manifest", e))?;
+        let digest = sha256(raw.strip_suffix('\n').unwrap_or(raw).as_bytes());
+        if archive.record_sha256.contains(&digest) {
+            return lower_archive_fixture(archive, raw);
+        }
+        let witnesses = origin_registry(
+            include_str!("../../../tests/fixtures/witness-only/accepted-archives.json"),
+            std::slice::from_ref(archive),
+        )
+        .map_err(|e| crate::invalid("manifest", e))?;
+        let [witness_archive] = witnesses.as_slice() else {
+            return Err(crate::invalid("manifest", "expected one witness archive"));
+        };
+        lower_archive_fixture(witness_archive, raw)
+    })())
 }
 
 fn compiled(file: &str, archive: &AcceptedArchive, raw: &str) -> Result<Definition, CatalogError> {
