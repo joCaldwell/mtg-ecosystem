@@ -7,7 +7,9 @@ use mtg_core::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::support::catalog;
+use crate::support::{
+    Fixture, fixture_catalog, observe, pass_default, request, settle_budget, submit as submit_only,
+};
 
 // The view's public turn and an engine registration's private turn share a
 // field name. Bind the public DTO type explicitly at this boundary.
@@ -20,54 +22,14 @@ fn source_config(index: u16) -> MatchConfig {
     let bytes = std::array::from_fn(|i| u8::from_str_radix(&seed[2 * i..2 * i + 2], 16).unwrap());
     MatchConfig::for_profile("commander-foundations-v1", bytes, PlayerId(0)).unwrap()
 }
-fn finish_query(g: &Game, mut q: QueryResult) -> QueryValue {
-    for _ in 0..100_000 {
-        match q {
-            QueryResult::Complete(v) => return v,
-            QueryResult::Incomplete { work, .. } => q = g.resume_work(work, Budget::new(16)),
-            QueryResult::Rejected(e) => panic!("query rejected {e:?}"),
-        }
-    }
-    panic!("query bound")
-}
-fn observe(g: &Game, p: PlayerId) -> Observation {
-    let QueryValue::Observation(o) = finish_query(g, g.observe(p, Budget::new(100_000))) else {
-        panic!("observation")
-    };
-    o
-}
-fn request(g: &Game) -> (PlayerId, Decision<Viewer>) {
-    for p in g.live_players() {
-        let QueryValue::Decision(r) =
-            finish_query(g, g.player_decision_for(p, Budget::new(100_000)))
-        else {
-            panic!("decision")
-        };
-        if let Some(r) = r {
-            return (p, r);
-        }
-    }
-    panic!("no player request")
-}
 fn settle(g: &mut Game) {
-    for _ in 0..100_000 {
-        match g.advance(Budget::new(1024)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(_) => return,
-            _ => panic!("root preparation terminated"),
-        }
-    }
-    panic!("advance bound")
+    assert!(matches!(
+        settle_budget(g, 1024),
+        Advance::AwaitingDecision(_)
+    ));
 }
 fn submit(g: &mut Game, response: Answer) {
-    let (p, r) = request(g);
-    let QueryValue::Validated(receipt) = finish_query(
-        g,
-        g.check_player_response(p, r.id.clone(), response, Budget::new(100_000)),
-    ) else {
-        panic!("receipt")
-    };
-    g.submit(receipt).unwrap();
+    submit_only(g, response);
     settle(g);
 }
 fn root(
@@ -76,7 +38,7 @@ fn root(
     own_turn: usize,
     departures: &[PlayerId],
 ) -> (Prepared, Game) {
-    let p = Prepared::admit_pod(catalog().clone(), config).unwrap();
+    let p = Prepared::admit_pod(fixture_catalog(Fixture::Match).clone(), config).unwrap();
     let mut g = Game::with_trace(p.clone(), TraceMode::Off);
     for player in departures {
         g.concede(*player).unwrap();
@@ -155,21 +117,9 @@ fn root(
                 }
             }
             Decision {
-                reason: Reason::Attackers,
+                reason: Reason::Attackers | Reason::Blockers | Reason::Discard,
                 ..
-            } => r.attack(vec![]),
-            Decision {
-                reason: Reason::Blockers,
-                ..
-            } => r.block(vec![]),
-            found @ Decision {
-                reason: Reason::Discard,
-                ..
-            } => {
-                let count = found.required_count();
-                let candidates = found.objects_offered();
-                r.pick_objects(candidates.into_iter().take(count).collect())
-            }
+            } => pass_default(&r),
             _ => panic!("unexpected root preparation request"),
         };
         submit(&mut g, response);
@@ -285,7 +235,12 @@ pub(crate) fn build(
     p: WorldProposal,
     quantum: u64,
 ) -> (SampledGame, RootHandleMap) {
-    let mut result = SampledGame::build(catalog().clone(), c, p, Budget::new(quantum));
+    let mut result = SampledGame::build(
+        fixture_catalog(Fixture::Match).clone(),
+        c,
+        p,
+        Budget::new(quantum),
+    );
     for _ in 0..1_000_000 {
         match result {
             SampleBuildOutcome::Complete { game, root_map } => return (game, root_map),

@@ -1,8 +1,7 @@
 use super::*;
 
 fn prepared(config: ScenarioConfig) -> Prepared {
-    let source = include_str!("../../../../../tests/fixtures/expected-action-ir.json");
-    Prepared::admit(Catalog::read(source).unwrap(), config).unwrap()
+    FixtureCatalog::Action.admit(config)
 }
 fn answer(g: &mut Game, response: Answer) {
     let finish = matches!(
@@ -11,95 +10,36 @@ fn answer(g: &mut Game, response: Answer) {
             pay: PayAnswer::Finish { .. }
         }
     );
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, response).unwrap();
+    let r = g.req();
+    g.reply(&r, response);
     if finish {
         g.complete_test_mana();
     }
 }
 fn view(g: &Game, player: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        g.observe(PlayerId(player), Budget::unlimited())
-    else {
-        panic!("observation")
-    };
-    observation
-}
-fn passive(request: Decision<Rules>) -> Answer {
-    match request.clone() {
-        Decision {
-            reason: Reason::Priority,
-            ..
-        } => Answer::Pick {
-            picks: vec![vec![0]],
-        },
-        Decision {
-            reason: Reason::Attackers,
-            ..
-        } => request.attack(vec![]),
-        Decision {
-            reason: Reason::Blockers,
-            ..
-        } => request.block(vec![]),
-        found @ Decision {
-            reason: Reason::Discard,
-            ..
-        } => {
-            let count = found.required_count();
-            let candidates = found.objects_offered();
-            request.pick_objects(candidates.into_iter().take(count).collect())
-        }
-        other => panic!("unexpected {other:?}"),
-    }
+    g.observe_seat(player)
 }
 fn tuck_choice(g: &mut Game, target: u32) {
-    answer(g, g.next_test_decision().cast(CardId(0)));
-    answer(
-        g,
-        g.next_test_decision()
-            .targets(vec![g.object_id(CardId(target)).unwrap()]),
-    );
-    for land in 1..=3 {
-        answer(
-            g,
-            g.next_test_decision()
-                .activate_mana(g.object_id(CardId(land)).unwrap()),
-        );
-    }
-    answer(
-        g,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    for _ in 0..4 {
-        answer(
-            g,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
-    }
-    Driver::request(g, u64::MAX);
+    let target = g.obj(target);
+    g.play_spell(0)
+        .target_obj(target)
+        .pay(&[1, 2, 3])
+        .to_priority();
+    g.next_choice();
 }
 fn reach_draw_choice(g: &mut Game) {
     for _ in 0..1000 {
-        let request = Driver::request(g, u64::MAX);
+        let request = g.req();
         if matches!(
-            request,
-            Decision {
-                reason: Reason::CommanderReturn {
-                    destination: Zone::Hand { .. },
-                    ..
-                },
+            request.reason,
+            Reason::CommanderReturn {
+                destination: Zone::Hand { .. },
                 ..
             }
         ) {
             return;
         }
-        answer(g, passive(request));
+        g.reply(&request, default_answer(&request));
     }
     panic!("no draw choice")
 }
@@ -145,7 +85,7 @@ fn natural_commander_damage_counts_actual_hits_and_loses_at_next_sba() {
                     g.next_test_decision()
                         .attack(vec![(g.object_id(CardId(0)).unwrap(), PlayerId(2))])
                 } else {
-                    passive(request.clone())
+                    default_answer(&request)
                 };
                 g.respond(request.player, request.id, response).unwrap();
             } else {

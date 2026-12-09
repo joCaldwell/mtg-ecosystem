@@ -11,11 +11,7 @@ use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const MOGG: &str = record!("088a63d4-22d2-4061-8aef-2aa3fc348639");
 const WAVECRASHER: &str = record!("30868d69-2ba3-4373-9d47-4bc8978f35d1");

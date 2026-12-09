@@ -2,16 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as r7;
 
 const INSIGNIA: &str = r7!("979a5d92-1c67-4fa4-b932-638b0cc1adcd");
 const FONT: &str = r7!("755230c3-0b89-4123-bed4-2f7729daa859");
@@ -401,7 +392,7 @@ fn linked_abilities_read_only_their_own_object_exiles() {
                     ability,
                 },
             );
-            mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+            g.finish_pay().targets(targets).to_priority();
             settle(g);
         };
         for id in 1..=exiles {

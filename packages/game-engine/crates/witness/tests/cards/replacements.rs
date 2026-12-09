@@ -92,7 +92,7 @@ fn draw_instruction_settles_before_individual_draw_attempts() {
                 object: Driver::object(&game, 3),
             }
         };
-        mtg_witness::equipped::cast(&mut game, u64::MAX, 0, vec![target]);
+        game.play_spell(0).targets(vec![target]).resolve();
         let journal = game.actual_journal.take().unwrap();
         let draws: Vec<_> = journal
             .actuals
@@ -212,11 +212,7 @@ fn life_gain_quantity_replacement_settles_mana_ability_gain_once() {
     }
 }
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "If an effect would create one or more tokens under your control, it
 /// creates twice that many of those tokens instead. / If an effect would put

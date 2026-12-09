@@ -6,11 +6,7 @@ use mtg_core::testkit::*;
 
 mod batch_two;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 fn board(cards: &[&str]) -> Board {
     board_with(cards, None)
@@ -65,7 +61,7 @@ fn advance_until(game: &mut Game, stop: impl Fn(&Frame) -> bool) {
         match game.advance(Budget::new(1)) {
             Advance::Suspended { .. } => {}
             Advance::AwaitingDecision(request) if request.reason == Reason::Priority => {
-                let answer = mtg_witness::temporary::pass(&request);
+                let answer = default_answer(&request);
                 game.respond(request.player, request.id, answer).unwrap();
             }
             other => panic!("unexpected resolution boundary {other:?}"),
@@ -185,7 +181,7 @@ fn verb_operands_heroic_intervention_captures_permanents_and_expires() {
             game.validate_state().unwrap();
             return;
         }
-        let answer = mtg_witness::temporary::pass(&request);
+        let answer = default_answer(&request);
         game.respond(request.player, request.id, answer).unwrap();
     }
     panic!("grant did not expire at cleanup");

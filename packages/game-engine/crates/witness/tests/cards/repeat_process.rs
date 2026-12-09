@@ -8,11 +8,7 @@
 //! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 const PRIMAL_SURGE: &str = record!("44b12ccc-81cb-4ec1-891e-4bf706e53aa4");
 const ZIMONE_AND_DINA: &str = record!("5bc66b18-22ac-4138-b527-fa711116e298");
 const FORCE_AWAY: &str = record!("4770ec88-bc7b-457e-8f67-ae46e2cf4caa");

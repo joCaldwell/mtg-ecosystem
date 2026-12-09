@@ -4,17 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const KENRITHS_TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
 const DARKSTEEL_MUTATION: &str = record!("05a4f8ff-49da-42af-add5-6248c4b0644b");
@@ -97,13 +87,9 @@ const ALL: &[&str] = &[
 ];
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen witness failed: {result:?}");
-    };
-    definition.validate().unwrap();
-    definition_tiers(&definition).unwrap();
-    *definition
+    let def = mtg_witness::lower(raw);
+    definition_tiers(&def).unwrap();
+    def
 }
 
 fn unstarted(cards: &[(&str, u8, Zone)]) -> Game {
@@ -111,23 +97,10 @@ fn unstarted(cards: &[(&str, u8, Zone)]) -> Game {
 }
 
 fn unstarted_with(cards: &[(&str, u8, Zone)], edit: impl FnOnce(&mut Catalog)) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in ALL {
-        let d = lowered(raw);
-        if !catalog
-            .definitions
-            .iter()
-            .any(|x| x.oracle_id == d.oracle_id)
-        {
-            catalog.definitions.push(d);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut catalog = mtg_witness::catalog_defs(ALL.iter().map(|raw| lowered(raw)));
     edit(&mut catalog);
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "ability-loss-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "ability-loss-witness");
     for &(name, seat, zone) in cards {
         let zone = match zone {
             Zone::Hand { .. } => Zone::Hand {
@@ -140,12 +113,12 @@ fn unstarted_with(cards: &[(&str, u8, Zone)], edit: impl FnOnce(&mut Catalog)) -
         };
         board = board.card(name, seat, seat, zone);
     }
-    Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed)
+    board.libraries("Forest", 6).game(TraceMode::Detailed)
 }
 
 fn game(cards: &[(&str, u8, Zone)]) -> Game {
     let mut game = unstarted(cards);
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     game
 }
 
@@ -154,57 +127,35 @@ const H: Zone = Zone::Hand { owner: PlayerId(0) };
 const G: Zone = Zone::Graveyard { owner: PlayerId(0) };
 
 fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    g.checked_recoverable();
 }
 
 /// Answer targets with `targets`, pass priority and stop on an empty stack.
 fn settle(g: &mut Game, targets: &[ObjectId]) {
-    for _ in 0..64 {
-        let r = Driver::request(g, u64::MAX);
-        let answer = match &r.reason {
-            Reason::Targets { .. } => r.entity_targets(
-                targets
-                    .iter()
-                    .map(|object| TargetEntity::Object { object: *object })
-                    .collect(),
-            ),
-            Reason::Priority
-                if g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty() =>
-            {
-                return checked(g);
-            }
-            Reason::Priority => mtg_witness::temporary::pass(&r),
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
-            },
-            x => panic!("settle {x:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("stack did not settle");
+    g.resolve_with(|_, r| match &r.reason {
+        Reason::Targets { .. } => r.entity_targets(
+            targets
+                .iter()
+                .map(|object| TargetEntity::Object { object: *object })
+                .collect(),
+        ),
+        Reason::OrderTriggers => default_answer(r),
+        x => panic!("settle {x:?}"),
+    });
+    g.checked_recoverable();
 }
 
 /// Cast card `spell` on `targets`, paying with the lands `mana`, and
 /// resolve it.
 fn cast_on(g: &mut Game, spell: u32, targets: &[ObjectId], mana: &[u32]) {
-    Driver::cast(g, CardId(spell));
-    if !targets.is_empty() {
-        let r = Driver::request(g, u64::MAX);
-        g.respond(
-            r.player,
-            r.id,
-            r.entity_targets(
-                targets
-                    .iter()
-                    .map(|object| TargetEntity::Object { object: *object })
-                    .collect(),
-            ),
-        )
-        .unwrap();
-    }
-    Driver::pay(g, mana);
-    settle(g, &[]);
+    let entities = targets
+        .iter()
+        .map(|&object| TargetEntity::Object { object })
+        .collect();
+    g.play_spell(spell)
+        .targets(entities)
+        .pay(mana)
+        .resolve_checked();
 }
 
 fn object(g: &Game, id: u32) -> ObjectId {
@@ -636,7 +587,7 @@ fn simultaneous_timestamps_follow_apnap_or_reject() {
         let Advance::AwaitingDecision(r) = &result else {
             break;
         };
-        let answer = mtg_witness::temporary::pass(r);
+        let answer = default_answer(r);
         g.respond(r.player, r.id, answer).unwrap();
         result = Driver::settle(&mut g, u64::MAX);
     }

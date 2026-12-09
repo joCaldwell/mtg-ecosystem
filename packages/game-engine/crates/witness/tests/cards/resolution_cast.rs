@@ -8,11 +8,7 @@
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const RISHKARS_EXPERTISE: &str = r7!("97407cd0-2bd2-4074-94d3-4ec3d243fa78");
 const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");

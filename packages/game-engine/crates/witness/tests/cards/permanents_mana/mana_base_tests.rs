@@ -6,20 +6,21 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::ManaAbilityIdentity;
+use mtg_witness::record;
 
 const MANIFEST: &str = mtg_witness::CURRENT_MANIFEST;
 const SOURCES: [&str; 11] = [
-    include_str!("../../../../../tests/fixtures/cards/14d2979d-5728-42d7-a027-0eb1f754655d.json"),
-    include_str!("../../../../../tests/fixtures/cards/40b36bc6-c185-4bda-99e7-0118953c2c97.json"),
-    include_str!("../../../../../tests/fixtures/cards/27b047e3-0d41-45e2-98e9-9391d7923a1e.json"),
-    include_str!("../../../../../tests/fixtures/cards/67f43ac6-2a58-4b53-b5d7-0330e2a252e2.json"),
-    include_str!("../../../../../tests/fixtures/cards/9a02a9a7-39d9-4763-85d3-747a0540b60b.json"),
-    include_str!("../../../../../tests/fixtures/cards/2fda4fe7-8b0c-489c-a000-6d358e614e34.json"),
-    include_str!("../../../../../tests/fixtures/cards/d0ee5bdc-2b69-4b73-9a20-ffcc18783b29.json"),
-    include_str!("../../../../../tests/fixtures/cards/1b3d7fce-e9fe-4176-9d9a-472415826cdd.json"),
-    include_str!("../../../../../tests/fixtures/cards/7190debf-708b-4f41-9714-0d0a5bd5a74e.json"),
-    include_str!("../../../../../tests/fixtures/cards/2cc8c24f-cca8-462c-a5ad-1f8662e69a8a.json"),
-    include_str!("../../../../../tests/fixtures/cards/0895c9b7-ae7d-4bb3-af17-3b75deb50a25.json"),
+    record!("14d2979d-5728-42d7-a027-0eb1f754655d"),
+    record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
+    record!("27b047e3-0d41-45e2-98e9-9391d7923a1e"),
+    record!("67f43ac6-2a58-4b53-b5d7-0330e2a252e2"),
+    record!("9a02a9a7-39d9-4763-85d3-747a0540b60b"),
+    record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+    record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29"),
+    record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
+    record!("7190debf-708b-4f41-9714-0d0a5bd5a74e"),
+    record!("2cc8c24f-cca8-462c-a5ad-1f8662e69a8a"),
+    record!("0895c9b7-ae7d-4bb3-af17-3b75deb50a25"),
 ];
 const LIFE: i64 = 20;
 
@@ -61,16 +62,11 @@ fn prepared_with(life: i64, cards: &[(&str, u8, bool)]) -> Prepared {
 }
 
 fn life(g: &Game, seat: u8) -> Quantity {
-    g.state.rules.players[usize::from(seat)].life.clone()
+    g.life(seat)
 }
 
 fn pool(g: &Game, seat: u8) -> BTreeMap<Color, Quantity> {
-    g.state.rules.players[usize::from(seat)]
-        .mana
-        .iter()
-        .filter(|(_, n)| **n > Quantity::zero())
-        .map(|(c, n)| (*c, n.clone()))
-        .collect()
+    g.mana_pool(seat)
 }
 
 /// State validation and an exact snapshot round trip at a boundary.

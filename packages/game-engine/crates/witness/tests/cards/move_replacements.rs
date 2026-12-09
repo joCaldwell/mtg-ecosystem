@@ -2,11 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 pub(super) const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const CAPSIZE: &str = record!("77637eff-2963-4402-88f3-ca346f762fc8");
@@ -41,7 +37,7 @@ fn next(g: &mut Game, quantum: u64, leave_stack: bool) -> Decision<Rules> {
         if d.reason != Reason::Priority || (!leave_stack && g.state.rules.stack.is_empty()) {
             return d;
         }
-        let pass = mtg_witness::temporary::pass(&d);
+        let pass = default_answer(&d);
         g.respond(d.player, d.id, pass).unwrap();
     }
     panic!("missing resolution decision")

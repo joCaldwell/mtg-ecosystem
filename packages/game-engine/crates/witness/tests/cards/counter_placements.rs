@@ -292,9 +292,9 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                     settle(&mut g);
                     return;
                 }
-                mtg_witness::temporary::pass(&d)
+                default_answer(&d)
             }
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::OrderTriggers => Answer::Order { order: vec![0, 1] },
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),

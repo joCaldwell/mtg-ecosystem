@@ -10,11 +10,7 @@ const LIFE: i64 = 20;
 
 /// Cards are numbered in order: `(name, controller, in hand)`.
 fn prepared(cards: &[(&str, u8, bool)]) -> Prepared {
-    let mut board = Board::new(
-        FixtureCatalog::Witness.get().clone(),
-        "w5-control-private-witness",
-    )
-    .step(TurnStep::PrecombatMain);
+    let mut board = Board::witness("w5-control-private-witness");
     for seat in 0..2 {
         board = board.life(PlayerId(seat), LIFE.into());
     }
@@ -24,83 +20,41 @@ fn prepared(cards: &[(&str, u8, bool)]) -> Prepared {
     board.libraries("Forest", 4).prepare()
 }
 
-/// State validation and an exact snapshot round trip at a boundary.
 fn checked(g: &Game) {
     assert_restorable(g);
 }
 
 fn hand(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == (Zone::Hand {
-                    owner: PlayerId(seat),
-                })
-        })
-        .count()
+    g.hand_cards(seat).len()
 }
 
 fn life(g: &Game, seat: u8) -> Quantity {
-    g.state.rules.players[usize::from(seat)].life.clone()
+    g.life(seat)
 }
 
-/// Pass priority until the next decision that is not priority.
 fn next_choice(g: &mut Game) -> Decision<Rules> {
-    for _ in 0..16 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason != Reason::Priority {
-            return d;
-        }
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("no choice within 16 priority passes")
+    g.next_choice()
 }
 
 /// The pending decision is `player`'s optional effect; answer it.
 fn choose(g: &mut Game, player: u8, accept: bool) {
-    let d = next_choice(g);
+    let d = g.next_choice();
     assert_eq!(
         (d.player, &d.reason),
         (PlayerId(player), &Reason::OptionalEffect),
         "{d:?}"
     );
-    checked(g);
-    let flag = if accept { Flag::Accept } else { Flag::Decline };
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Flag { flag }).unwrap(),
-    )
-    .unwrap();
+    assert_restorable(g);
+    g.answer_optional(accept);
 }
 
 /// Seat 0 casts Grizzly Bears (card 0) with its two Forests (cards 1-2).
 fn cast_bears(g: &mut Game) {
-    Driver::cast(g, CardId(0));
-    Driver::pay(g, &[1, 2]);
+    g.play_spell(0).pay(&[1, 2]).to_priority();
 }
 
-/// Resolve the stack to an empty main phase, passing every priority.
 fn settle(g: &mut Game) {
-    while !g.state.rules.stack.is_empty() {
-        let d = Driver::request(g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    checked(g);
+    g.settle_stack();
 }
 
 /// Rhystic Study: "Whenever an opponent casts a spell, you may draw a card

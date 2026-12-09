@@ -14,11 +14,7 @@
 use mtg_core::testkit::*;
 use serde_json::{Value, json};
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 /// "Target creature you control deals damage equal to its power to target
 /// creature you don't control."
@@ -128,11 +124,10 @@ fn activate_on(g: &mut Game, quantum: u64, target: ObjectId) {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    mtg_witness::equipped::pay_to_priority(
-        g,
-        quantum,
-        vec![TargetEntity::Object { object: target }],
-    );
+    g.finish_pay()
+        .quantum(quantum)
+        .targets(vec![TargetEntity::Object { object: target }])
+        .to_priority();
 }
 
 fn resolve_stack(g: &mut Game, quantum: u64) {

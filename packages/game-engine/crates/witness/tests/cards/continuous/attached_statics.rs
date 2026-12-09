@@ -6,16 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 const PATRIOT: &str = fixture!("6c44d62f-52de-446c-9824-6b474534a612");
 const ENCHANTMENTIZE: &str = fixture!("c1ad6624-ec54-48ce-b874-528a62e593a9");
@@ -65,7 +56,7 @@ pub(super) fn equip_with(g: &mut Game, gear: ObjectId, index: u32, creature: Obj
     let r = Driver::request(g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![creature]))
         .unwrap();
-    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     checked(g);
 }
 

@@ -307,15 +307,7 @@ fn forged_relic_receipts_reject(game: &Game, helper: ObjectId) {
     assert_eq!(err, "mana receipt ability evidence");
 }
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as frozen;
 
 const HERITAGE: &str = frozen!("0b7f9c71-6f3c-4056-9bed-04b9f2296f3b");
 const BAYLEN: &str = frozen!("73dc28a7-37ac-4b16-aa00-967c9c44d979");

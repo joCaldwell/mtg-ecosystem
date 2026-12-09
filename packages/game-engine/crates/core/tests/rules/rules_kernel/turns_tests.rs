@@ -45,20 +45,7 @@ fn pass(game: &mut Game) {
 }
 
 fn until(game: &mut Game, number: u64, step: TurnStep) {
-    for _ in 0..180 {
-        let result = Driver::settle(game, u64::MAX);
-        assert!(matches!(result, Advance::AwaitingDecision(_)), "{result:?}");
-        if game.state.rules.turn.number == number && game.state.rules.turn.step == step {
-            return;
-        }
-        input(
-            game,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
-    }
-    panic!("did not reach turn {number}, {step:?}")
+    game.pass_until(|g, _| g.state.rules.turn.number == number && g.state.rules.turn.step == step);
 }
 
 fn play(game: &mut Game, card: u32) {
@@ -70,34 +57,7 @@ fn play(game: &mut Game, card: u32) {
 }
 
 fn cast_bears(game: &mut Game) {
-    input(game, game.next_test_decision().cast(CardId(2)));
-    assert!(matches!(
-        Driver::settle(game, u64::MAX),
-        Advance::AwaitingDecision(Decision {
-            player: PlayerId(0),
-            reason: Reason::Mana { .. },
-            ..
-        })
-    ));
-    for card in [0, 1] {
-        input(
-            game,
-            game.next_test_decision()
-                .activate_mana(game.object_id(CardId(card)).unwrap()),
-        );
-    }
-    input(
-        game,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    assert!(matches!(
-        Driver::settle(game, u64::MAX),
-        Advance::AwaitingDecision(_)
-    ));
+    game.play_spell(2).pay(&[0, 1]).to_priority();
     assert_eq!(game.state.rules.stack.len(), 1);
     assert!(game.state.rules.stack[0].targets.is_empty());
     assert!(game.state.rules.stack[0].paid.is_some());

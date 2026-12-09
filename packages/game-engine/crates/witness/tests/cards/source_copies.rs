@@ -12,11 +12,7 @@
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "{3}, {T}: Create a token that's a copy of this creature."
 const MYR_PROPAGATOR: &str = record!("d071e2fc-3be8-4168-afa9-ba34edad18b9");
@@ -133,7 +129,7 @@ fn resolve(g: &mut Game, mut answer: impl FnMut(&Game, &Decision<Rules>) -> Answ
         let d = Driver::request(g, u64::MAX);
         let reply = match d.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => return,
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             _ => {
                 checked(g);
                 assert_recoverable_pending(g);
@@ -259,7 +255,7 @@ fn walk(g: &mut Game, mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),

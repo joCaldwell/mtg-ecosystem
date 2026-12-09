@@ -80,7 +80,7 @@ fn pass_to_main(g: &mut Game, seat: PlayerId) {
             return;
         }
         let answer = match decision.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&decision),
+            Reason::Priority => default_answer(&decision),
             Reason::Attackers => decision.attack(vec![]),
             Reason::Blockers => decision.block(vec![]),
             other => panic!("unexpected turn decision: {other:?}"),
@@ -106,12 +106,8 @@ fn pass_until_cast(g: &mut Game, card: u32) {
         if decision.index(&action).is_some() {
             return;
         }
-        g.respond(
-            decision.player,
-            decision.id,
-            mtg_witness::temporary::pass(&decision),
-        )
-        .unwrap();
+        g.respond(decision.player, decision.id, default_answer(&decision))
+            .unwrap();
     }
     panic!("card {card} is unavailable");
 }
@@ -182,7 +178,7 @@ fn attack_at_quantum(
                 checked(g);
                 return (choices, draws);
             }
-            Reason::Priority => mtg_witness::temporary::pass(&decision),
+            Reason::Priority => default_answer(&decision),
             reason => panic!("unexpected combat decision: {reason:?}"),
         };
         g.respond(decision.player, decision.id, answer).unwrap();

@@ -3,16 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const MUSCLE_SLIVER: &str = record!("06e0459f-d691-4470-884a-27c09b6612d2");
 const RUNED_STALACTITE: &str = record!("1c169307-71f5-4679-8b5a-d60c1109b9db");
@@ -63,7 +54,7 @@ fn settle(g: &mut Game) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::OptionalEffect => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
@@ -154,7 +145,7 @@ fn equipment_makes_the_equipped_creature_every_creature_type() {
     );
     let r = Driver::request(&mut g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
-    mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     checked(&g);
     let c = g.characteristics(bears).unwrap();
     assert!(c.all_creature_types && c.has_subtype("Sliver") && c.has_subtype("Bear"));

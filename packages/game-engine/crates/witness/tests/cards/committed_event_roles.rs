@@ -7,11 +7,7 @@ use mtg_contracts::kir::{
 use mtg_core::testkit::triggers::GroupMember;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const THRULL: &str = record!("0406a534-c69c-40bb-801f-228a662ac1a2");
 const PREDATION: &str = record!("120446cc-f55b-40db-915d-2669c1083e56");
@@ -105,7 +101,7 @@ fn combat(
                     placed(g);
                     checked(g);
                 }
-                mtg_witness::temporary::pass(&d)
+                default_answer(&d)
             }
             other => panic!("unexpected combat request {other:?}"),
         };
@@ -156,9 +152,12 @@ fn split_damage_board(source: Definition, prevention: Prevention) -> Game {
     }
     let mut g = game(b);
     let source = Driver::object(&g, 0);
-    mtg_witness::equipped::cast(&mut g, 1, 3, vec![TargetEntity::Object { object: source }]);
+    g.play_spell(3)
+        .quantum(1)
+        .targets(vec![TargetEntity::Object { object: source }])
+        .resolve();
     if matches!(prevention, Prevention::All) {
-        mtg_witness::equipped::cast(&mut g, 1, 6, vec![]);
+        g.play_spell(6).quantum(1).resolve();
     }
     g
 }
@@ -321,7 +320,10 @@ fn commander_entry_uses_designation_even_when_an_opponent_controls_it() {
             .card("Swamp", 0, 0, Zone::Battlefield),
     );
     let object = Driver::object(&g, 0);
-    mtg_witness::equipped::cast(&mut g, 1, 3, vec![TargetEntity::Object { object }]);
+    g.play_spell(3)
+        .quantum(1)
+        .targets(vec![TargetEntity::Object { object }])
+        .resolve();
     let entered = Driver::object(&g, 0);
     assert_ne!(entered, object);
     assert_eq!(g.current(entered).unwrap().controller, P0);

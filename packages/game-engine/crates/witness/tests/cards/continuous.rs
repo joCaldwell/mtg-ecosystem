@@ -4,12 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const FALTER: &str = record!("d4b50749-a016-4aff-8d70-a1707cabf57b");
 const COSMOTRONIC_WAVE: &str = record!("079ac521-9414-46c1-acd9-2ff2ff047d22");
@@ -42,98 +37,46 @@ mod static_control;
 mod zoned_statics;
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen witness failed: {result:?}");
-    };
-    definition.validate().unwrap();
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    *definition
+    mtg_witness::lower_tiers(raw, Tiers::EXECUTES)
 }
 
 fn board(raws: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend(raws.iter().map(|raw| lowered(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "r4-continuous-effects").step(TurnStep::PrecombatMain)
+    mtg_witness::board_executes(raws)
 }
 
-fn with(board: Board, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = board;
+fn with(mut board: Board, cards: &[(&str, u8, bool)]) -> Game {
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
-    let mut game = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
-    Driver::request(&mut game, u64::MAX);
-    game
+    board.libraries("Forest", 6).start()
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_recoverable(g.into());
+    g.checked_recoverable();
 }
 
 /// Answer targets with `targets`, pass priority and stop on an empty stack.
 fn settle(g: &mut Game, targets: &[TargetEntity]) {
-    for _ in 0..40 {
-        let r = Driver::request(g, u64::MAX);
-        let answer = match &r.reason {
-            Reason::Targets { .. } => r.entity_targets(targets.to_vec()),
-            Reason::Priority if g.state.rules.stack.is_empty() => return checked(g),
-            Reason::Priority => mtg_witness::temporary::pass(&r),
-            x => panic!("settle {x:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("stack did not settle");
+    g.resolve_with(|_, r| match &r.reason {
+        Reason::Targets { .. } => r.entity_targets(targets.to_vec()),
+        x => panic!("settle {x:?}"),
+    });
+    g.checked_recoverable();
 }
 
 fn pay(g: &mut Game) {
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, vec![]);
+    g.finish_pay().to_priority();
 }
 
 /// Pass priority to the attack declaration, declare `attackers` at seat 1,
 /// then return seat 1's block declaration.
 fn blockers(g: &mut Game, attackers: &[ObjectId]) -> Decision<Rules> {
-    for _ in 0..40 {
-        let r = Driver::request(g, u64::MAX);
-        let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
-            Reason::Attackers => {
-                for a in attackers {
-                    assert!(r.index(&Candidate::Object { object: *a }).is_some());
-                }
-                r.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect())
-            }
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..r.candidates.len() as u32).collect(),
-            },
-            Reason::Blockers => return r,
-            ref x => panic!("combat {x:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("no block declaration");
+    let pairs: Vec<_> = attackers.iter().map(|a| (*a, PlayerId(1))).collect();
+    g.to_blockers(&pairs)
 }
 
 fn attackers(g: &mut Game) -> Decision<Rules> {
-    for _ in 0..40 {
-        let r = Driver::request(g, u64::MAX);
-        match r.reason {
-            Reason::Priority => {
-                let answer = mtg_witness::temporary::pass(&r);
-                g.respond(r.player, r.id, answer).unwrap();
-            }
-            Reason::Attackers => return r,
-            ref x => panic!("combat {x:?}"),
-        }
-    }
-    panic!("no attack declaration");
+    g.pass_until(|_, r| r.reason == Reason::Attackers)
 }
 
 /// Whether `blocker` may block `attacker` in this declaration.
@@ -153,7 +96,7 @@ fn may_block(r: &Decision<Rules>, blocker: ObjectId, attacker: ObjectId) -> bool
 }
 
 fn object(g: &Game, id: u32) -> ObjectId {
-    Driver::object(g, id)
+    g.obj(id)
 }
 
 fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
@@ -168,14 +111,10 @@ fn target(object: ObjectId) -> TargetEntity {
 }
 
 fn cast_on(g: &mut Game, spell: u32, targets: &[TargetEntity], mana: &[u32]) {
-    Driver::cast(g, CardId(spell));
-    if !targets.is_empty() {
-        let r = Driver::request(g, u64::MAX);
-        g.respond(r.player, r.id, r.entity_targets(targets.to_vec()))
-            .unwrap();
-    }
-    Driver::pay(g, mana);
-    settle(g, &[]);
+    g.play_spell(spell)
+        .targets(targets.to_vec())
+        .pay(mana)
+        .resolve_checked();
 }
 
 #[test]
@@ -206,17 +145,10 @@ fn lane4_later_base_setter_keeps_the_locked_pump() {
     let entrant = object(&g, 3);
     assert_eq!(g.characteristics(entrant).unwrap().power, Some(2.into()));
 
-    let entity = object(&g, 1);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: entity,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::answer(&mut g, u64::MAX, Answer::Number { value: 3.into() });
-    Driver::pay(&mut g, &[10, 11, 12]);
-    settle(&mut g, &[]);
+    g.play_ability(1, 0)
+        .x(3)
+        .pay(&[10, 11, 12])
+        .resolve_checked();
     assert_eq!(g.characteristics(bears).unwrap().power, Some(4.into()));
     assert_eq!(g.characteristics(entrant).unwrap().power, Some(3.into()));
     assert!(g.characteristics(bears).unwrap().all_creature_types);
@@ -330,7 +262,7 @@ fn next_turn(g: &mut Game) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
         };
@@ -588,7 +520,7 @@ fn a_class_of_creatures_cant_block_this_turn() {
                 break;
             }
             let r = Driver::request(&mut g, u64::MAX);
-            let answer = mtg_witness::temporary::pass(&r);
+            let answer = default_answer(&r);
             g.respond(r.player, r.id, answer).unwrap();
         }
         assert_ne!(g.state.rules.turn.number, turn);

@@ -104,7 +104,7 @@ fn bushido_pumps_when_the_creature_becomes_blocked() {
                 break;
             }
             let answer = match &d.reason {
-                Reason::Priority => mtg_witness::temporary::pass(&d),
+                Reason::Priority => default_answer(&d),
                 Reason::Attackers => d.attack(vec![(avenger, PlayerId(1))]),
                 Reason::Blockers => d.block(if blocked {
                     vec![(bears, avenger)]

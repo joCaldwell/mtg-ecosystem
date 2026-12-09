@@ -3,15 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as frozen;
 
 fn scenario(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();

@@ -7,16 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 /// "Creatures you control get +1/+1 until end of turn. Untap them."
 const RALLYING_ROAR: &str = fixture!("40ee79dd-cf53-415c-8e3c-d1a125a735db");
@@ -167,7 +158,7 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
             break;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers if d.player == PlayerId(1) => d.attack(vec![(myr, PlayerId(0))]),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),

@@ -4,11 +4,7 @@ use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::{HistoryFact, testkit::*};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const VULTURE: &str = record!("169d24f3-a308-4a2e-ae25-85dae448994e");
 const CLAW: &str = record!("031cfc7d-8bda-454b-b88a-15d3f5fe47e2");
@@ -47,7 +43,7 @@ fn pass_until(game: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) {
             return;
         }
         let answer = match decision.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&decision),
+            Reason::Priority => default_answer(&decision),
             Reason::Attackers => decision.attack(vec![]),
             Reason::Blockers => decision.block(vec![]),
             _ => panic!("unexpected decision: {decision:?} at {:?}", game.turn()),

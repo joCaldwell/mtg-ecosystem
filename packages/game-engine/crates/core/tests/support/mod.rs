@@ -1,22 +1,98 @@
-//! Drive adversarial witnesses through public player projections and validated receipts.
+//! Drive public-API adversarial witnesses through player projections and validated receipts.
+#![allow(dead_code)]
 use mtg_contracts::{Catalog, Quantity};
 use mtg_core::{
-    Advance, Answer, Budget, Decision, DecisionToken, Game, ManaPool, Observation, PayAnswer,
-    PlayerId, Prepared, QueryResult, QueryValue, Reason, ScenarioConfig, Shape, ValidatedResponse,
-    Viewer,
+    Advance, Answer, Budget, Candidate, Decision, DecisionToken, Flag, Game, ManaPool, Observation,
+    PayAnswer, PlayerId, Prepared, QueryResult, QueryValue, Reason, ScenarioConfig, Shape,
+    TraceMode, ValidatedResponse, Viewer, VisibleObject,
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-mod shared;
-pub use shared::catalog;
-
-pub fn visible_controller(object: &mtg_core::VisibleObject) -> mtg_core::PlayerId {
-    let mtg_core::VisibleObject { controller, .. } = object;
+/// Read the controller field of a public `VisibleObject`.
+pub fn visible_controller(object: &VisibleObject) -> PlayerId {
+    let VisibleObject { controller, .. } = object;
     *controller
 }
 
-pub fn complete_mana(game: &mut Game) {
+/// Embedded frozen fixture catalogs for public-API tests.
+#[derive(Clone, Copy)]
+pub enum Fixture {
+    Base,
+    Action,
+    Match,
+}
+
+/// Borrow a lazily parsed frozen fixture catalog.
+pub fn fixture_catalog(kind: Fixture) -> &'static Catalog {
+    macro_rules! load {
+        ($file:literal) => {{
+            static CATALOG: OnceLock<Catalog> = OnceLock::new();
+            CATALOG.get_or_init(|| {
+                Catalog::read(include_str!(concat!("../../../../tests/fixtures/", $file))).unwrap()
+            })
+        }};
+    }
+    match kind {
+        Fixture::Base => load!("expected-ir.json"),
+        Fixture::Action => load!("expected-action-ir.json"),
+        Fixture::Match => load!("expected-match-ir.json"),
+    }
+}
+
+/// Admit `config` against the frozen action fixture catalog.
+pub fn action_scenario(config: ScenarioConfig) -> Prepared {
+    Prepared::admit(fixture_catalog(Fixture::Action).clone(), config).unwrap()
+}
+
+/// Drive an incremental public query to completion.
+pub fn complete(game: &Game, mut result: QueryResult) -> QueryValue {
+    for _ in 0..100_000 {
+        match result {
+            QueryResult::Complete(value) => return value,
+            QueryResult::Incomplete { work, .. } => {
+                result = game.resume_work(work, Budget::new(16));
+            }
+            QueryResult::Rejected(reason) => panic!("query rejected {reason:?}"),
+        }
+    }
+    panic!("query did not complete")
+}
+
+/// Find the acting seat and its current public viewer decision.
+pub fn request(game: &Game) -> (PlayerId, Decision<Viewer>) {
+    game.live_players()
+        .into_iter()
+        .find_map(
+            |player| match complete(game, game.player_decision_for(player, Budget::new(0))) {
+                QueryValue::Decision(Some(req)) => Some((player, req)),
+                QueryValue::Decision(None) => None,
+                _ => panic!("decision"),
+            },
+        )
+        .expect("missing decision")
+}
+
+/// Read `player`'s permitted observation through the incremental public query.
+pub fn observe(game: &Game, player: PlayerId) -> Observation {
+    let QueryValue::Observation(view) = complete(game, game.observe(player, Budget::new(0))) else {
+        panic!("observation")
+    };
+    view
+}
+
+fn receipt(game: &Game, response: Answer) -> ValidatedResponse {
+    let (actor, req) = request(game);
+    let QueryValue::Validated(receipt) = complete(
+        game,
+        game.check_player_response(actor, req.id.clone(), response, Budget::new(0)),
+    ) else {
+        panic!("validated")
+    };
+    receipt
+}
+
+fn complete_mana(game: &mut Game) {
     let Advance::AwaitingDecision(r) = game.advance(Budget::unlimited()) else {
         return;
     };
@@ -68,54 +144,31 @@ pub fn complete_mana(game: &mut Game) {
     game.submit(receipt).unwrap();
 }
 
-pub fn complete(game: &Game, mut result: QueryResult) -> QueryValue {
-    for _ in 0..2000 {
-        match result {
-            QueryResult::Complete(value) => return value,
-            QueryResult::Incomplete { work, .. } => result = game.resume_work(work, Budget::new(1)),
-            QueryResult::Rejected(reason) => panic!("query rejected {reason:?}"),
-        }
-    }
-    panic!("query did not complete")
-}
-pub fn request(game: &Game) -> (PlayerId, Decision<Viewer>) {
-    game.live_players()
-        .into_iter()
-        .find_map(
-            |player| match complete(game, game.player_decision_for(player, Budget::new(0))) {
-                QueryValue::Decision(Some(req)) => Some((player, req)),
-                QueryValue::Decision(None) => None,
-                _ => panic!("decision"),
-            },
-        )
-        .expect("missing decision")
-}
-pub fn observe(game: &Game, player: PlayerId) -> Observation {
-    let QueryValue::Observation(view) = complete(game, game.observe(player, Budget::new(0))) else {
-        panic!("observation")
-    };
-    view
-}
-pub fn receipt(game: &Game, response: Answer) -> ValidatedResponse {
-    let (actor, req) = request(game);
-    let QueryValue::Validated(receipt) = complete(
-        game,
-        game.check_player_response(actor, req.id.clone(), response, Budget::new(0)),
-    ) else {
-        panic!("validated")
-    };
-    receipt
-}
-
+/// Validate and submit `response` for the current acting seat without advancing.
 pub fn submit(game: &mut Game, response: Answer) {
     let checked = receipt(game, response);
     game.submit(checked).unwrap();
 }
 
+/// Advance `game` to a boundary with unlimited budget.
 pub fn settle(game: &mut Game) -> Advance {
     game.advance(Budget::unlimited())
 }
 
+/// Advance `game` in `units`-sized budget steps until a non-suspended boundary.
+pub fn settle_budget(game: &mut Game, units: u64) -> Advance {
+    for _ in 0..100_000 {
+        let result = game.advance(Budget::new(units));
+        match result {
+            Advance::Suspended { .. } => {}
+            Advance::Fault(ref reason) => panic!("unexpected engine fault: {reason}"),
+            _ => return result,
+        }
+    }
+    panic!("automatic work failed to settle")
+}
+
+/// Submit `response` (auto-completing mana spend on `Finish`) and settle to the next decision.
 pub fn input(game: &mut Game, response: Answer) {
     let finish = matches!(
         response,
@@ -130,11 +183,35 @@ pub fn input(game: &mut Game, response: Answer) {
     assert!(matches!(settle(game), Advance::AwaitingDecision(_)));
 }
 
+/// Default passive answer for routine opening, priority, combat, and discard decisions.
+pub fn pass_default(req: &Decision<Viewer>) -> Answer {
+    match req.reason {
+        Reason::OpeningHandAction => Answer::Pick {
+            picks: vec![vec![]],
+        },
+        Reason::OpeningHand { .. } => req.select(Candidate::Flag { flag: Flag::Keep }),
+        Reason::Priority => Answer::Pick {
+            picks: vec![vec![0]],
+        },
+        Reason::Attackers => req.attack(vec![]),
+        Reason::Blockers => req.block(vec![]),
+        Reason::Discard => {
+            let count = req.required_count();
+            let candidates = req.objects_offered();
+            req.pick_objects(candidates.into_iter().take(count).collect())
+        }
+        _ => panic!("unexpected passive viewer request: {:?}", req.reason),
+    }
+}
+
+/// Assert replaying `game`'s journal from `prepared` produces the same state digest.
 pub fn replay_equal(game: &Game, prepared: &Prepared) {
-    let replay = Game::replay(prepared.clone(), &game.replay_journal()).unwrap();
+    let replay =
+        Game::replay_with_trace(prepared.clone(), &game.replay_journal(), TraceMode::Off).unwrap();
     assert_eq!(replay.state_digest().unwrap(), game.state_digest().unwrap());
 }
 
+/// Assert `check_player_response` rejects `response` without mutating `game`.
 pub fn reject(game: &Game, actor: PlayerId, token: DecisionToken, response: Answer) {
     let before = game.snapshot().unwrap();
     let mut result = game.check_player_response(actor, token, response, Budget::new(0));
@@ -149,29 +226,4 @@ pub fn reject(game: &Game, actor: PlayerId, token: DecisionToken, response: Answ
         }
     }
     panic!("rejection did not finish")
-}
-
-pub fn base_catalog() -> Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG
-        .get_or_init(|| {
-            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap()
-        })
-        .clone()
-}
-
-pub fn action_catalog() -> Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG
-        .get_or_init(|| {
-            Catalog::read(include_str!(
-                "../../../../tests/fixtures/expected-action-ir.json"
-            ))
-            .unwrap()
-        })
-        .clone()
-}
-
-pub fn action_scenario(config: ScenarioConfig) -> Prepared {
-    Prepared::admit(action_catalog(), config).unwrap()
 }

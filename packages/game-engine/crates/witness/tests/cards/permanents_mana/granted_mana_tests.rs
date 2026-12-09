@@ -7,78 +7,49 @@
 use super::*;
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
 use mtg_core::{GrantedAbilityId, ManaAbilityIdentity};
+use mtg_witness::record;
 
-const LANTERN: &str =
-    include_str!("../../../../../tests/fixtures/cards/539f5396-d99a-417d-a84c-dff7930b5900.json");
-const GEMHIDE: &str =
-    include_str!("../../../../../tests/fixtures/cards/2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc.json");
-const GROWTH: &str =
-    include_str!("../../../../../tests/fixtures/cards/947a2665-2f4d-4193-8768-118f85334549.json");
-
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen granted-mana witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
+const LANTERN: &str = record!("539f5396-d99a-417d-a84c-dff7930b5900");
+const GEMHIDE: &str = record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc");
+const GROWTH: &str = record!("947a2665-2f4d-4193-8768-118f85334549");
 /// "Creatures you control have \"{T}: Add one mana of any color.\""
-const CRYPTOLITH_RITE: &str =
-    include_str!("../../../../../tests/fixtures/cards/043f869d-b11c-4c0d-9591-2bf0df7bde55.json");
+const CRYPTOLITH_RITE: &str = record!("043f869d-b11c-4c0d-9591-2bf0df7bde55");
 /// "Whenever you cast an artifact, instant, or sorcery spell, copy that
 /// spell. ... This ability triggers only once each turn. (A copy of a
 /// permanent spell becomes a token.)"
-const JIN_GITAXIAS: &str =
-    include_str!("../../../../../tests/fixtures/cards/f5daadc1-98ff-480a-82bb-fe7bfaa7b60e.json");
+const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 /// "Destroy target artifact or enchantment."
-const DISENCHANT: &str =
-    include_str!("../../../../../tests/fixtures/cards/a7e97fa9-4b72-4548-b854-5be5f18a6f1a.json");
+const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 /// "All creatures lose all abilities and have base power and toughness 1/1."
-const HUMILITY: &str =
-    include_str!("../../../../../tests/fixtures/cards/ed7bdb3e-5c51-4547-9266-76a791e0b2b0.json");
+const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 /// "When this creature enters, tap target creature an opponent controls. It
 /// loses all abilities until end of turn."
-const MERFOLK_TRICKSTER: &str =
-    include_str!("../../../../../tests/fixtures/cards/f712aed5-d6e0-45d3-ae20-518b765ce9da.json");
+const MERFOLK_TRICKSTER: &str = record!("f712aed5-d6e0-45d3-ae20-518b765ce9da");
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(
-        [
-            LANTERN,
-            GEMHIDE,
-            GROWTH,
-            CRYPTOLITH_RITE,
-            DISENCHANT,
-            JIN_GITAXIAS,
-            HUMILITY,
-            MERFOLK_TRICKSTER,
-        ]
-        .map(lowered),
-    );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    catalog
+    mtg_witness::catalog(&[
+        LANTERN,
+        GEMHIDE,
+        GROWTH,
+        CRYPTOLITH_RITE,
+        DISENCHANT,
+        JIN_GITAXIAS,
+        HUMILITY,
+        MERFOLK_TRICKSTER,
+    ])
 }
 
 /// Cards are numbered in order: `(name, controller, in hand)`.
 fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "granted-mana-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "granted-mana-witness");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
-    let mut g = Game::with_trace(board.libraries("Forest", 4).prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
-    g
+    board.libraries("Forest", 4).start()
 }
 
 fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    g.checked_recoverable();
 }
 
 /// The grant of card `grantor`'s printed mana-granting static (CR 113.10a,
@@ -127,12 +98,7 @@ fn pick(g: &mut Game, expected: &[Candidate<Rules>], choice: Candidate<Rules>) {
 }
 
 fn pool(g: &Game, seat: usize) -> BTreeMap<Color, Quantity> {
-    g.state.rules.players[seat]
-        .mana
-        .iter()
-        .filter(|(_, n)| **n > Quantity::zero())
-        .map(|(c, n)| (*c, n.clone()))
-        .collect()
+    g.mana_pool(seat as u8)
 }
 
 /// CR 113.10a, 605.3a, 106.7: the Forest chooses between its intrinsic {G}

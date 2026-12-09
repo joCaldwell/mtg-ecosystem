@@ -9,15 +9,7 @@
 use super::*;
 use mtg_contracts::kir::{Change, Verb};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const CHAIN_REACTION: &str = record!("086b2564-9114-4ba2-94fd-b490f98f38a7");
 const OVERWHELMING_STAMPEDE: &str = record!("e1e96802-fd0c-41f1-aa21-3287d75a0e88");

@@ -11,11 +11,7 @@ use mtg_contracts::kir::ValueKind;
 use mtg_core::testkit::*;
 use mtg_core::{Ballot, DecisionSourceKind, Vote};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 const ORCHARD_ELEMENTAL: &str = record!("189b7c2b-81df-41c3-94ae-6b32dbd48cec");
 const TYRANTS_CHOICE: &str = record!("ee7d2c2f-e32f-4be6-82ac-ff1e32055376");
 

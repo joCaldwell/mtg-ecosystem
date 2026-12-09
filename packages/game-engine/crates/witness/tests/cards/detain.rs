@@ -6,16 +6,9 @@
 //! and end as the detaining player's next turn begins, or would have begun
 //! once they have left the game (CR 800.4m).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{
-    ActivationBan, CombatProhibitionScope, CombatRequirement, Tiers, Until, definition_tiers,
-};
+use mtg_contracts::kir::{ActivationBan, CombatProhibitionScope, CombatRequirement, Until};
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// The detain producers and their neighbours, each executable.
 const CARDS: [&str; 9] = [
@@ -35,48 +28,21 @@ const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 
-fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in CARDS {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("detain witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
 /// Seat 0's turn at `step`. Each entry is (name, controller, in hand);
 /// object ids follow the order, libraries come after.
 fn game(step: TurnStep, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "cap26-detain").step(step);
+    let mut board = mtg_witness::board_executes(&CARDS).step(step);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
-    Game::with_trace(
-        board.libraries("Island", 8).seed([35; 32]).prepare(),
-        TraceMode::Detailed,
-    )
+    board
+        .libraries("Island", 8)
+        .seed([35; 32])
+        .game(TraceMode::Detailed)
 }
 
-/// Every step leaves a restorable, recoverable state.
 fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    g.checked_recoverable();
 }
 
 /// The stored detain halves: (combat-restricted objects, banned objects).
@@ -125,7 +91,7 @@ fn until(
             return d;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Targets { .. } => d.targets(targets.to_vec()),
             Reason::Attackers => d.attack(attackers.to_vec()),
             Reason::Blockers => d.block(vec![]),
@@ -166,17 +132,8 @@ fn settled(g: &mut Game, targets: &[ObjectId], seat: PlayerId) {
     checked(g);
 }
 
-/// The actions offered to the player holding priority.
 fn actions(g: &mut Game) -> Vec<Action<Rules>> {
-    let d = Driver::request(g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    d.candidates
-        .into_iter()
-        .filter_map(|c| match c {
-            Candidate::Action { action } => Some(action),
-            _ => None,
-        })
-        .collect()
+    g.priority_actions()
 }
 
 fn mana(object: ObjectId) -> Action<Rules> {

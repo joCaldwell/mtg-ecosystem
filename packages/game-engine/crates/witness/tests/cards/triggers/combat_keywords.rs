@@ -36,7 +36,7 @@ fn declare(g: &mut Game, attacks: &[(ObjectId, PlayerId)]) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => {
                 declared = true;
                 d.attack(attacks.to_vec())
@@ -136,7 +136,7 @@ fn combat(
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(attacks.to_vec()),
             Reason::Blockers => d.block(vec![]),
             Reason::Targets { .. } => d.pick_one(&d.candidates[0].clone()).unwrap(),
@@ -356,7 +356,7 @@ fn blocked_combat(g: &mut Game, attacks: &[(ObjectId, PlayerId)], blocks: &[(Obj
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(attacks.to_vec()),
             Reason::Blockers => d.block(
                 blocks

@@ -11,11 +11,7 @@
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "{2}: This artifact becomes a copy of target artifact, creature,
 /// enchantment, or land until end of turn."
@@ -98,7 +94,7 @@ fn until(
             return d;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Targets { .. } => d.targets(targets.to_vec()),
             Reason::Attackers if d.player == P0 => d.attack(attackers.to_vec()),
             Reason::Attackers => d.attack(vec![]),

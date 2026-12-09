@@ -36,11 +36,9 @@ fn announce(g: &mut Game, seat: u8, card: u32, target: ObjectId) {
             .unwrap();
         g.respond(d.player, d.id, red).unwrap();
     }
-    mtg_witness::equipped::pay_to_priority(
-        g,
-        u64::MAX,
-        vec![TargetEntity::Object { object: target }],
-    );
+    g.finish_pay()
+        .targets(vec![TargetEntity::Object { object: target }])
+        .to_priority();
 }
 
 fn source_death_firing(g: &Game, source: u32, subject: ObjectId, controller: PlayerId) {

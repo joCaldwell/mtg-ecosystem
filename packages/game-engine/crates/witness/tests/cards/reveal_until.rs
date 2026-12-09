@@ -7,11 +7,7 @@
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const CLIFFTOP_LOOKOUT: &str = r7!("446db5a4-21b0-44c1-b12b-d365313dd67a");
 const EVOLUTIONARY_LEAP: &str = r7!("44cf5ef4-2b0f-4d9d-bf87-8835424721d0");

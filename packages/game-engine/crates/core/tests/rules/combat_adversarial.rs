@@ -1,43 +1,20 @@
 //! Independent black-box checks for the frozen G/I configurations. Decisions use
 //! player projections; physical IDs are used only by trusted test assertions.
-use crate::support::visible_controller;
-use crate::support::{input, observe, request, submit};
+use crate::support::{
+    Fixture, fixture_catalog, input, observe, pass_default, reject, request, settle_budget, submit,
+    visible_controller,
+};
 use mtg_core::*;
 
 fn prepared(config: ScenarioConfig) -> Prepared {
-    Prepared::admit(crate::support::base_catalog(), config).unwrap()
-}
-fn settle(game: &mut Game, units: u64) -> Advance {
-    for _ in 0..100 {
-        let result = game.advance(Budget::new(units));
-        match result {
-            Advance::Suspended { .. } => {}
-            Advance::Fault(ref reason) => panic!("unexpected engine fault: {reason}"),
-            _ => return result,
-        }
-    }
-    panic!("automatic work failed to settle")
-}
-fn reject(game: &Game, actor: PlayerId, token: DecisionToken, response: Answer) {
-    let before = game.snapshot().unwrap();
-    let mut result = game.check_player_response(actor, token, response, Budget::new(0));
-    for _ in 0..200 {
-        match result {
-            QueryResult::Rejected(_) => {
-                assert_eq!(before, game.snapshot().unwrap());
-                return;
-            }
-            QueryResult::Incomplete { work, .. } => {
-                result = game.resume_work(work, Budget::new(1));
-            }
-            QueryResult::Complete(_) => panic!("illegal player response accepted"),
-        }
-    }
-    panic!("illegal-response query failed to finish")
+    Prepared::admit(fixture_catalog(Fixture::Base).clone(), config).unwrap()
 }
 fn priority_to_attackers(game: &mut Game) -> Vec<ObjectHandle> {
     for _ in 0..30 {
-        assert!(matches!(settle(game, 1), Advance::AwaitingDecision(_)));
+        assert!(matches!(
+            settle_budget(game, 1),
+            Advance::AwaitingDecision(_)
+        ));
         match request(game).1 {
             found @ Decision {
                 reason: Reason::Attackers,
@@ -187,41 +164,16 @@ fn complete_declarations_reject_duplicates_foreign_defenders_and_stale_tokens() 
     assert_eq!(request(&game).0, PlayerId(2), "no intervening priority");
 }
 
-fn passive(req: Decision<Viewer>) -> Answer {
-    match req.clone() {
-        Decision {
-            reason: Reason::Priority,
-            ..
-        } => Answer::Pick {
-            picks: vec![vec![0]],
-        },
-        Decision {
-            reason: Reason::Attackers,
-            ..
-        } => req.attack(vec![]),
-        Decision {
-            reason: Reason::Blockers,
-            ..
-        } => req.block(vec![]),
-        found @ Decision {
-            reason: Reason::Discard,
-            ..
-        } => {
-            let count = found.required_count();
-            let candidates = found.objects_offered();
-            req.pick_objects(candidates.into_iter().take(count).collect())
-        }
-        other => panic!("passive policy cannot handle {other:?}"),
-    }
-}
-
 #[test]
 fn ordered_draws_and_cleanup_discard_preserve_hidden_information() {
     let prepared = prepared(ScenarioConfig::combat_game());
     let mut game = Game::new(prepared.clone());
     let mut discarded = false;
     for _ in 0..350 {
-        assert!(matches!(settle(&mut game, 1), Advance::AwaitingDecision(_)));
+        assert!(matches!(
+            settle_budget(&mut game, 1),
+            Advance::AwaitingDecision(_)
+        ));
         let (actor, req) = request(&game);
         for viewer in game.live_players() {
             let observation = observe(&game, viewer);
@@ -291,7 +243,7 @@ fn ordered_draws_and_cleanup_discard_preserve_hidden_information() {
 
             return;
         }
-        submit(&mut game, passive(req));
+        submit(&mut game, pass_default(&req));
     }
     panic!("passive policy failed to reach next P0 main phase")
 }

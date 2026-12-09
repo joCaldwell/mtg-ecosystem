@@ -3,15 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! records {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as records;
 
 const KROSAN_VERGE: &str = records!("d9a10971-f32b-4978-952d-fed0a5bc9e36");
 const LOTUSLIGHT_DANCERS: &str = records!("83c8f1ca-194e-4cb6-9d5f-029133c1edbc");

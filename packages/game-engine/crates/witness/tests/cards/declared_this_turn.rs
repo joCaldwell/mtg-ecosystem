@@ -4,13 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
-use mtg_witness::equipped::pay_and_resolve;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const CARDS: [&str; 4] = [
     record!("dc1c0e8c-d0c1-445c-968f-7dec91e5d5fc"), // Relentless Assault
@@ -23,35 +17,21 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in CARDS {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("declaration witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        definition_tiers(&definition).unwrap();
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+    mtg_witness::catalog_defs(CARDS.into_iter().map(|raw| {
+        let def = mtg_witness::lower(raw);
+        definition_tiers(&def).unwrap();
+        def
+    }))
 }
 
 /// Seat 0's precombat main phase. Each entry is (name, seat, in hand);
 /// object ids follow the order.
 fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "declared-this-turn").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "declared-this-turn");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
-    let mut g = Game::with_trace(board.libraries("Island", 8).prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
-    g
+    board.libraries("Island", 8).start()
 }
 
 /// Pass to seat 0's priority in `step` with an empty stack. Seat 0 attacks
@@ -80,7 +60,7 @@ fn to(g: &mut Game, step: TurnStep, attackers: &[u32], blocks: &[(u32, u32)]) {
                     .map(|(b, a)| (Driver::object(g, *b), Driver::object(g, *a)))
                     .collect(),
             ),
-            _ => mtg_witness::temporary::pass(&d),
+            _ => default_answer(&d),
         };
         g.respond(d.player, d.id, answer).unwrap();
     }
@@ -102,11 +82,8 @@ fn cast(g: &mut Game, spell: u32) -> Decision<Rules> {
 
 /// Seat 0 casts board id `spell` at board id `target` and it resolves.
 fn cast_at(g: &mut Game, spell: u32, target: u32) {
-    let d = cast(g, spell);
-    let target = Driver::object(g, target);
-    g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
-    pay_and_resolve(g, u64::MAX, vec![]);
-    Driver::request(g, u64::MAX);
+    let target = g.obj(target);
+    g.play_spell(spell).target_obj(target).resolve();
 }
 
 fn tapped(g: &Game, id: u32) -> bool {
@@ -137,10 +114,7 @@ fn a_filter_reads_whether_the_creature_itself_attacked_or_blocked_this_turn() {
     cast_at(&mut g, 4, 1);
     cast_at(&mut g, 5, 2);
     assert!(tapped(&g, 0) && tapped(&g, 1) && tapped(&g, 2));
-    let assault = Driver::object(&g, 6);
-    Driver::action(&mut g, Action::Cast { card: assault });
-    pay_and_resolve(&mut g, u64::MAX, vec![]);
-    Driver::request(&mut g, u64::MAX);
+    g.play_spell(6).resolve();
     assert!(g.state.rules.stack.is_empty());
     assert_eq!(
         (tapped(&g, 0), tapped(&g, 1), tapped(&g, 2)),
@@ -169,10 +143,9 @@ fn a_filter_reads_whether_the_creature_itself_attacked_or_blocked_this_turn() {
     };
     assert!(offered(4).is_some(), "{d:?}");
     assert!(offered(5).is_none() && offered(0).is_none(), "{d:?}");
-    let blocker = Driver::object(&g, 4);
-    g.respond(d.player, d.id, d.targets(vec![blocker])).unwrap();
-    pay_and_resolve(&mut g, u64::MAX, vec![]);
-    Driver::request(&mut g, u64::MAX);
+    let blocker = g.obj(4);
+    g.reply(&d, d.targets(vec![blocker]));
+    g.finish_pay().resolve();
     assert_eq!(
         g.zone(Driver::object(&g, 4)),
         Some(Zone::Graveyard { owner: P1 })

@@ -2,15 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as r7;
 
 const HUSK: &str = r7!("5cfdfcac-57fb-4507-a97a-cccbac2d1327");
 const SKINWING: &str = r7!("100c877d-4cce-4b96-8f21-a4f8a43e7d84");

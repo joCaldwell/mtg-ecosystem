@@ -2,15 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as r7;
 
 const BLACKBLADE: &str = r7!("dca51281-fb21-45b6-beb4-1f13397caee2");
 const ARMOR: &str = r7!("abc3f55e-5fc6-44b3-a2f5-b8f49d93249f");

@@ -7,16 +7,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 const GRIPTIDE: &str = record!("5a6bbc45-6cb8-40ff-9f7c-7b2c5713dd78");
@@ -37,33 +27,8 @@ fn evoke_candidate(d: &Decision<Rules>) -> bool {
     )
 }
 
-/// Pass priority and order triggers as offered until the stack is empty,
-/// then check state and prove replay from the journal.
 fn resolve_all(g: &mut Game) {
-    for _ in 0..48 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason == Reason::Priority && g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        let answer = match &d.reason {
-            Reason::Priority => d
-                .pick_one(&Candidate::Action {
-                    action: Action::Pass,
-                })
-                .unwrap(),
-            Reason::OrderTriggers => {
-                checked(g);
-                Answer::Order {
-                    order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-                }
-            }
-            other => panic!("unexpected decision {other:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    panic!("the stack never emptied");
+    g.settle_and_recover();
 }
 
 /// Mulldrifter: "When this creature enters, draw two cards. Evoke {2}{U}."

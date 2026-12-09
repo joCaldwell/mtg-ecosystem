@@ -34,7 +34,7 @@ fn resolve(g: &mut Game, pick: ObjectId) {
             _ => None,
         });
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::OptionalEffect => match cast {
                 Some(action) => d.pick_one(&Candidate::Action { action }).unwrap(),
                 None => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),

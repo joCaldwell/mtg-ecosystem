@@ -3,47 +3,20 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-const DROWN: &str =
-    include_str!("../../../../../tests/fixtures/cards/d3cec4b5-bc93-44a2-a29d-3478f0a5dac6.json");
-const WILL: &str =
-    include_str!("../../../../../tests/fixtures/cards/fd949f82-fc10-4e37-8aa9-6c7569fe3c55.json");
-const KLAUTH: &str =
-    include_str!("../../../../../tests/fixtures/cards/639926c1-c4b4-4a49-b125-0e1b584c5bb8.json");
-const ISAMARU: &str =
-    include_str!("../../../../../tests/fixtures/cards/cfb756dd-6fe1-430a-8f04-8b10cac62a86.json");
-const TWINCAST: &str =
-    include_str!("../../../../../tests/fixtures/cards/8f878efc-850f-43d2-a6fe-5ea8d1dd5afb.json");
+const DROWN: &str = record!("d3cec4b5-bc93-44a2-a29d-3478f0a5dac6");
+const WILL: &str = record!("fd949f82-fc10-4e37-8aa9-6c7569fe3c55");
+const KLAUTH: &str = record!("639926c1-c4b4-4a49-b125-0e1b584c5bb8");
+const ISAMARU: &str = record!("cfb756dd-6fe1-430a-8f04-8b10cac62a86");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
 fn spell_board(card: &str, name: &str, extra: &[&str]) -> Board {
-    let catalog = add_records(
-        FixtureCatalog::Witness.get().clone(),
-        [card, ISAMARU].into_iter().chain(extra.iter().copied()),
-    );
-    board_with_catalog(&[], catalog).permanent_or_hand(name, 0, 0, true)
-}
-
-fn add_records<'a>(mut catalog: Catalog, records: impl IntoIterator<Item = &'a str>) -> Catalog {
-    for record in records {
-        let mtg_compiler::CompileResult::Lowered { definition } =
-            mtg_witness::compile_pinned(record)
-        else {
-            panic!("modal witness fixture must lower: {record}");
-        };
-        if !catalog
-            .definitions
-            .iter()
-            .any(|existing| existing.oracle_id == definition.oracle_id)
-        {
-            catalog.definitions.push(*definition);
-        }
-    }
-    catalog
+    let mut all = vec![card, ISAMARU];
+    all.extend_from_slice(extra);
+    mtg_witness::board(&all).hand(0, name)
 }
 
 fn lands(board: Board, name: &str, seat: u8, count: usize) -> Board {
-    (0..count).fold(board, |board, _| {
-        board.permanent_or_hand(name, seat, seat, false)
-    })
+    board.battlefield_n(seat, name, count)
 }
 
 fn mode_offer(game: &mut Game) -> Decision<Rules> {

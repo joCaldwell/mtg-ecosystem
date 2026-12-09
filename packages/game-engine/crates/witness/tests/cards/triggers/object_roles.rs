@@ -28,7 +28,7 @@ fn block(g: &mut Game, attackers: &[ObjectId], blocks: &[(ObjectId, ObjectId)]) 
         let d = Driver::request(g, 1);
         let answer = match d.reason {
             Reason::Priority if g.state.rules.turn.step == TurnStep::DeclareBlockers => return,
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect()),
             Reason::Blockers => d.block(
                 blocks

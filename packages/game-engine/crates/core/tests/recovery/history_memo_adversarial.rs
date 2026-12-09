@@ -1,100 +1,31 @@
 //! Independent public-API oracle for immutable history-byte memoization.
 //! The oracle serializes the entire State, without using the digest writer.
-use mtg_contracts::{Catalog, canonical, sha256};
+use crate::support::{
+    Fixture, complete, fixture_catalog, pass_default, request, settle_budget, submit,
+};
+use mtg_contracts::{canonical, sha256};
 use mtg_core::*;
 use serde_json::Value;
 
 fn prepared() -> Prepared {
-    let catalog = Catalog::read(include_str!(
-        "../../../../tests/fixtures/expected-match-ir.json"
-    ))
-    .unwrap();
     let mut config =
         MatchConfig::for_profile("commander-foundations-v1", [201; 32], PlayerId(0)).unwrap();
     config.decks = std::array::from_fn(|_| {
         match_profile("commander-foundations-v1").unwrap().decks[0].clone()
     });
-    Prepared::admit_pod(catalog, config).unwrap()
-}
-
-fn complete(game: &Game, mut result: QueryResult) -> QueryValue {
-    for _ in 0..100_000 {
-        match result {
-            QueryResult::Complete(value) => return value,
-            QueryResult::Incomplete { work, .. } => {
-                result = game.resume_work(work, Budget::new(64));
-            }
-            QueryResult::Rejected(error) => panic!("unexpected query rejection: {error:?}"),
-        }
-    }
-    panic!("query work bound")
+    Prepared::admit_pod(fixture_catalog(Fixture::Match).clone(), config).unwrap()
 }
 
 fn settle(game: &mut Game, budget: u64) {
-    for _ in 0..20_000 {
-        match game.advance(Budget::new(budget)) {
-            Advance::Suspended { .. } => (),
-            Advance::AwaitingDecision(_) => return,
-            other => panic!("unexpected finite-prefix boundary: {other:?}"),
-        }
-    }
-    panic!("automatic work bound")
+    assert!(matches!(
+        settle_budget(game, budget),
+        Advance::AwaitingDecision(_)
+    ));
 }
 
 fn pass_draw(game: &mut Game, budget: u64) {
-    let (player, request) = game
-        .live_players()
-        .into_iter()
-        .find_map(|player| {
-            match complete(game, game.player_decision_for(player, Budget::new(64))) {
-                QueryValue::Decision(Some(request)) => Some((player, request)),
-                QueryValue::Decision(None) => None,
-                _ => panic!("decision result"),
-            }
-        })
-        .expect("offered decision");
-    let response = match &request {
-        Decision {
-            reason: Reason::OpeningHandAction,
-            ..
-        } => Answer::Pick {
-            picks: vec![vec![]],
-        },
-        Decision {
-            reason: Reason::OpeningHand { .. },
-            ..
-        } => request.select(Candidate::Flag { flag: Flag::Keep }),
-        Decision {
-            reason: Reason::Priority,
-            ..
-        } => Answer::Pick {
-            picks: vec![vec![0]],
-        },
-        Decision {
-            reason: Reason::Attackers,
-            ..
-        } => request.attack(vec![]),
-        Decision {
-            reason: Reason::Blockers,
-            ..
-        } => request.block(vec![]),
-        found @ Decision {
-            reason: Reason::Discard,
-            ..
-        } => {
-            let count = &found.required_count();
-            let candidates = found.objects_offered();
-            request.pick_objects(candidates[..*count].to_vec())
-        }
-        _ => panic!("request outside finite pass/draw prefix"),
-    };
-    let QueryValue::Validated(receipt) = complete(
-        game,
-        game.check_player_response(player, request.id.clone(), response, Budget::new(64)),
-    ) else {
-        panic!("response validation")
-    };
-    game.submit(receipt).unwrap();
+    let (_, req) = request(game);
+    submit(game, pass_default(&req));
     settle(game, budget);
 }
 

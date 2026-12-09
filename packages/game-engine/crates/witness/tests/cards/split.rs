@@ -3,11 +3,7 @@
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 const ASSAULT: &str = record!("fcdeb83f-531c-4087-9254-7f19eb065f00");
 const WARRANT: &str = record!("19053c47-97ce-4a25-a92c-1f4061e85bf3");
 

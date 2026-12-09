@@ -6,16 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 const TURN_TO_FROG: &str = fixture!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 const SARUMANS_TRICKERY: &str = fixture!("1b415806-a3e3-4d87-b4c1-ccd11a8ee589");
@@ -43,7 +34,7 @@ fn settle_choosing(g: &mut Game) {
             {
                 return checked(g);
             }
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::ResolveObjectChoice => r.pick_object(r.objects_offered()[0]),
             x => panic!("settle {x:?}"),
         };
@@ -173,8 +164,7 @@ fn singing_tree_sets_only_the_attackers_base_power() {
     assert_eq!(stats(&g, bears), pt(0, 2));
     let mut r = Driver::request(&mut g, u64::MAX);
     while r.reason == Reason::Priority {
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
         r = Driver::request(&mut g, u64::MAX);
     }
     assert_eq!(r.reason, Reason::Blockers);
@@ -221,8 +211,7 @@ fn vedalken_humiliator_locks_its_set_at_resolution() {
         if g.state.rules.stack.is_empty() && r.player == PlayerId(1) {
             break;
         }
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
     assert_eq!(stats(&g, hawk), pt(1, 1));
     assert!(keywords(&g, hawk).is_empty());

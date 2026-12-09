@@ -7,16 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as frozen;
 
 /// "Destroy two target nonblack creatures. You lose 5 life."
 const WICKED_PACT: &str = frozen!("39e21a5a-b278-478a-854c-17695c0f6246");

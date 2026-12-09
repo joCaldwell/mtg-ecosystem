@@ -11,11 +11,7 @@ use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::testkit::*;
 use std::collections::BTreeSet;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Enchant creature / When this Aura enters, tap enchanted creature. /
 /// Enchanted creature doesn't untap during its controller's untap step."
@@ -107,7 +103,7 @@ fn main_phase_of(g: &mut Game, seat: PlayerId) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::Blockers => r.block(vec![]),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
@@ -129,8 +125,7 @@ fn settle(g: &mut Game) {
             return;
         }
         assert_eq!(r.reason, Reason::Priority, "unexpected request {r:?}");
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
     panic!("the stack never settled");
 }
@@ -188,8 +183,7 @@ fn statics_keep_permanents_tapped_in_their_controllers_untap_step() {
                 .unwrap();
             break;
         }
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
 
     main_phase_of(&mut g, PlayerId(1));
@@ -292,7 +286,7 @@ fn untap_question(g: &mut Game) -> Option<BTreeSet<ObjectId>> {
                 );
             }
             Reason::Priority if left && main && r.player == PlayerId(0) => return None,
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::Blockers => r.block(vec![]),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
@@ -381,7 +375,7 @@ fn settle_picking(g: &mut Game, pick: ObjectId) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
             },

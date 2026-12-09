@@ -5,15 +5,7 @@ use mtg_contracts::PredefinedToken;
 use mtg_core::HistoryFact;
 use std::collections::BTreeSet;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
 const SERVITOR: &str = record!("5a3f9c4d-20a8-46aa-9cf3-3916f56a7906");

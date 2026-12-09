@@ -1,51 +1,19 @@
 //! CR 614.15, 605.3b, 106.6–7: self-replacement of mana production.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_compiler::CompileResult;
+use mtg_witness::record;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
 const RAUCOUS: &str = record!("5be6f245-31cf-4294-ace0-ca6ce3463fed");
 const ILYSIAN: &str = record!("5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0");
 const RIVER: &str = record!("8a83d284-75a0-4901-b7d9-c4b7586ee327");
-macro_rules! batch_r7_1 {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-const TOWER: &str = batch_r7_1!("32fbb638-ab14-4e8b-a07a-d4c44e3496f2");
-const MINE: &str = batch_r7_1!("33e85a8a-86df-4cdc-a9cc-8cbabe92c3c0");
-const POWER_PLANT: &str = batch_r7_1!("e11966cd-2ee3-4df4-b099-abf42dcdf0db");
+const TOWER: &str = record!("32fbb638-ab14-4e8b-a07a-d4c44e3496f2");
+const MINE: &str = record!("33e85a8a-86df-4cdc-a9cc-8cbabe92c3c0");
+const POWER_PLANT: &str = record!("e11966cd-2ee3-4df4-b099-abf42dcdf0db");
 
-/// A main-phase board whose catalog adds every `record`, each compiled under
-/// the registered header that pins it, and the added card names.
 fn catalog_board(records: &[&str]) -> (Board, Vec<String>) {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let mut names = vec![];
-    for record in records {
-        let result = mtg_witness::compile_pinned(record);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("complete conditional production rejected: {result:?}");
-        };
-        names.push(definition.name.clone());
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let board = Board::new(catalog, "conditional-mana-witness").step(TurnStep::PrecombatMain);
-    (board, names)
+    let defs: Vec<_> = records.iter().map(|r| mtg_witness::lower(r)).collect();
+    let names = defs.iter().map(|d| d.name.clone()).collect();
+    (mtg_witness::board_defs(defs), names)
 }
 
 fn board(record: &str, controller: u8) -> Board {

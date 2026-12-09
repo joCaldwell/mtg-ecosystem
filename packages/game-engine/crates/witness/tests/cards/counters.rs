@@ -9,11 +9,7 @@ use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const BLACK_SUNS_ZENITH: &str = record!("038c0165-32b6-4e81-8180-604b49905207");
 const SCAR: &str = record!("4eafe158-abff-43e9-aeae-596430c5ce21");
@@ -270,7 +266,7 @@ fn next_turn(g: &mut Game) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
         };
@@ -418,7 +414,7 @@ fn next_own_turn(g: &mut Game) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::OptionalEffect => {
                 checked(g);

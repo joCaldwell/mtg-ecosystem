@@ -7,11 +7,7 @@
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const RECKLESS_IMPULSE: &str = r7!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
 const ABBOT: &str = r7!("09be0f69-9c7f-491f-964d-bfbbc2d4251f");
@@ -109,7 +105,7 @@ fn next_turn_of(g: &mut Game, seat: PlayerId) -> Decision<Rules> {
         }
         let answer = match &d.reason {
             Reason::Attackers => d.attack(vec![]),
-            _ => mtg_witness::temporary::pass(&d),
+            _ => default_answer(&d),
         };
         g.respond(d.player, d.id, answer).unwrap();
     }

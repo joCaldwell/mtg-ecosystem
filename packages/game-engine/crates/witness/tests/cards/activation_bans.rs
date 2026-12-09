@@ -7,11 +7,7 @@ use mtg_contracts::kir::{ActivationBan, Tiers, definition_tiers};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, plan_for};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// The rule sources and their consumers, each executable.
 const RULES: [&str; 7] = [
@@ -164,7 +160,7 @@ fn cast_at(g: &mut Game, card: u32, target: ObjectId) {
     Driver::cast(g, CardId(card));
     let r = Driver::request(g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![target])).unwrap();
-    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     checked(g);
 }
 

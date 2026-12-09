@@ -11,11 +11,7 @@ use mtg_contracts::kir::{
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const AEGIS_ANGEL: &str = record!("5902e074-7154-4fc7-8776-b87e8b1925e7");
 const KYODAI: &str = record!("d89bd776-8489-4c34-94ea-db1b088d9379");
@@ -100,7 +96,7 @@ fn until(
             return d;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Targets { .. } => d.targets(targets.to_vec()),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),

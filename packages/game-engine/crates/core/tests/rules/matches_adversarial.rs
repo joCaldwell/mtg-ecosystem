@@ -4,10 +4,12 @@ use mtg_core::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::support::catalog;
+use crate::support::{
+    Fixture, fixture_catalog, observe, reject, replay_equal, request, settle_budget, submit,
+};
 
 fn oracle(name: &str) -> String {
-    catalog()
+    fixture_catalog(Fixture::Match)
         .definitions
         .iter()
         .find(|d| d.name == name)
@@ -21,7 +23,7 @@ fn config() -> MatchConfig {
 
 #[test]
 fn pod_normalization_constructs_exact_four_hundred_cards_without_scenario_overrides() {
-    let cat = catalog().clone();
+    let cat = fixture_catalog(Fixture::Match).clone();
     let original = config();
     let p = validate_pod(&cat, &original).unwrap();
     let mut permuted = original.clone();
@@ -90,97 +92,30 @@ fn pod_normalization_constructs_exact_four_hundred_cards_without_scenario_overri
 }
 
 fn prepared_match(c: MatchConfig) -> Prepared {
-    Prepared::admit_pod(catalog().clone(), c).unwrap()
-}
-fn finish_query(g: &Game, mut result: QueryResult) -> QueryValue {
-    for _ in 0..100000 {
-        match result {
-            QueryResult::Complete(value) => return value,
-            QueryResult::Incomplete { work, .. } => result = g.resume_work(work, Budget::new(16)),
-            QueryResult::Rejected(e) => panic!("query rejected {e:?}"),
-        }
-    }
-    panic!("query work bound")
-}
-fn settle_match(g: &mut Game, budget: u64) -> Advance {
-    for _ in 0..20000 {
-        let a = g.advance(Budget::new(budget));
-        if !matches!(a, Advance::Suspended { .. }) {
-            return a;
-        }
-    }
-    panic!("automatic work bound")
-}
-fn observation(g: &Game, player: PlayerId) -> Observation {
-    let QueryValue::Observation(o) = finish_query(g, g.observe(player, Budget::new(100000))) else {
-        panic!("observation")
-    };
-    o
-}
-fn request(g: &Game) -> (PlayerId, Decision<Viewer>) {
-    let p = g
-        .live_players()
-        .into_iter()
-        .find(|p| g.decision_for(*p).unwrap().is_some())
-        .expect("acting player");
-    let QueryValue::Decision(Some(r)) =
-        finish_query(g, g.player_decision_for(p, Budget::new(100000)))
-    else {
-        panic!("request")
-    };
-    (p, r)
-}
-fn submit_match(g: &mut Game, response: Answer) {
-    let (p, r) = request(g);
-    let QueryValue::Validated(receipt) = finish_query(
-        g,
-        g.check_player_response(p, r.id.clone(), response, Budget::new(100000)),
-    ) else {
-        panic!("receipt")
-    };
-    g.submit(receipt).unwrap();
+    Prepared::admit_pod(fixture_catalog(Fixture::Match).clone(), c).unwrap()
 }
 fn input_match(g: &mut Game, response: Answer) {
-    submit_match(g, response);
-    assert!(matches!(settle_match(g, 1), Advance::AwaitingDecision(_)));
+    submit(g, response);
+    assert!(matches!(settle_budget(g, 1), Advance::AwaitingDecision(_)));
 }
 fn assert_restore(g: &Game, p: &Prepared) {
     let restored = Game::restore(p.clone(), &g.snapshot().unwrap()).unwrap();
     assert_eq!(restored.state_digest().unwrap(), g.state_digest().unwrap());
 }
-fn assert_replay(g: &Game, p: &Prepared) {
-    let replay = Game::replay_with_trace(p.clone(), &g.replay_journal(), TraceMode::Off).unwrap();
-    assert_eq!(replay.state_digest().unwrap(), g.state_digest().unwrap());
-}
 fn state(g: &Game) -> Value {
     serde_json::from_str::<Value>(&g.snapshot().unwrap()).unwrap()["state"].clone()
-}
-fn reject_input(g: &Game, p: PlayerId, token: DecisionToken, response: Answer) {
-    let before = g.snapshot().unwrap();
-    let mut r = g.check_player_response(p, token, response, Budget::new(0));
-    for _ in 0..10000 {
-        match r {
-            QueryResult::Rejected(_) => {
-                assert_eq!(before, g.snapshot().unwrap());
-                return;
-            }
-            QueryResult::Incomplete { work, .. } => r = g.resume_work(work, Budget::new(16)),
-            _ => panic!("illegal response accepted"),
-        }
-    }
-    panic!("rejection work bound")
 }
 fn initial_match(c: MatchConfig, budget: u64) -> (Prepared, Game) {
     let p = prepared_match(c);
     let mut g = Game::with_trace(p.clone(), TraceMode::Off);
     assert!(matches!(
-        settle_match(&mut g, budget),
+        settle_budget(&mut g, budget),
         Advance::AwaitingDecision(_)
     ));
     (p, g)
 }
 fn hand_count(g: &Game, player: PlayerId) -> u32 {
-    observation(g, player)
+    observe(g, player)
         .view
         .players
         .into_iter()
@@ -202,20 +137,20 @@ fn seed_shuffle_budget_partition_and_private_setup_views_are_deterministic() {
         QueryResult::Rejected(QueryRejection::UnavailableDuringSetup)
     ));
     assert!(matches!(
-        settle_match(&mut a, 1),
+        settle_budget(&mut a, 1),
         Advance::AwaitingDecision(_)
     ));
     let mut b = Game::with_trace(p.clone(), TraceMode::Off);
     assert!(matches!(
-        settle_match(&mut b, 4096),
+        settle_budget(&mut b, 4096),
         Advance::AwaitingDecision(_)
     ));
     assert_eq!(a.state_digest().unwrap(), b.state_digest().unwrap());
     assert_eq!(request(&a).0, PlayerId(2));
     assert_restore(&a, &p);
-    assert_replay(&a, &p);
+    replay_equal(&a, &p);
     for seat in 0..4 {
-        let view = observation(&a, PlayerId(seat));
+        let view = observe(&a, PlayerId(seat));
         assert_eq!(
             view.observation_version,
             mtg_core::formats::OBSERVATION_VERSION
@@ -300,14 +235,14 @@ fn multiplayer_free_paid_mulligans_and_explicit_bottom_order_survive_restore() {
     assert_eq!(actor, PlayerId(2));
     assert_eq!(*count, 1);
     assert_eq!(candidates.len(), 7);
-    reject_input(
+    reject(
         &g,
         PlayerId(3),
         req.id.clone(),
         g.next_test_viewer_decision()
             .order_objects(vec![candidates[0].clone()]),
     );
-    reject_input(
+    reject(
         &g,
         actor,
         req.id.clone(),
@@ -382,8 +317,8 @@ fn multiplayer_free_paid_mulligans_and_explicit_bottom_order_survive_restore() {
             .select(Candidate::Flag { flag: Flag::Keep });
         input_match(&mut b, selected_answer)
     };
-    assert_replay(&a, &p);
-    assert_replay(&b, &p);
+    replay_equal(&a, &p);
+    replay_equal(&b, &p);
 }
 
 #[test]
@@ -396,7 +331,7 @@ fn setup_restore_rejects_rehashed_random_order_and_declaration_forgery() {
     ));
     assert_restore(&g, &p);
     assert!(matches!(
-        settle_match(&mut g, 4096),
+        settle_budget(&mut g, 4096),
         Advance::AwaitingDecision(_)
     ));
     let original: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
@@ -420,5 +355,5 @@ fn setup_restore_rejects_rehashed_random_order_and_declaration_forgery() {
         );
     }
     assert_restore(&g, &p);
-    assert_replay(&g, &p);
+    replay_equal(&g, &p);
 }

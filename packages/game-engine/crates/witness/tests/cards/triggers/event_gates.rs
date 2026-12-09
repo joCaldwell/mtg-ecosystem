@@ -160,7 +160,7 @@ fn burning_sun_cavalry_reads_its_gate_as_it_blocks() {
             let answer = match &d.reason {
                 Reason::Attackers => d.attack(vec![(bears, PlayerId(1))]),
                 Reason::Blockers => d.block(vec![(cavalry, bears)]),
-                Reason::Priority => mtg_witness::temporary::pass(&d),
+                Reason::Priority => default_answer(&d),
                 other => panic!("unexpected decision {other:?}"),
             };
             g.respond(d.player, d.id, answer).unwrap();
@@ -193,7 +193,7 @@ fn drive_attacks(g: &mut Game, attacks: &[(ObjectId, u8)], stop: impl Fn(&Game) 
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(
                 attacks
                     .iter()

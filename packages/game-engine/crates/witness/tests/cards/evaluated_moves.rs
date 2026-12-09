@@ -4,11 +4,7 @@
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");

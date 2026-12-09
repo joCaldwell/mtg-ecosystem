@@ -7,16 +7,7 @@ use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 mod redirection;
 
@@ -119,7 +110,7 @@ fn zone(g: &Game, id: u32) -> Zone {
 /// Cast board card `id` with `targets`, pay and resolve it.
 fn cast(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
     Driver::cast(g, CardId(id));
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+    g.finish_pay().targets(targets).to_priority();
     resolve(g, None);
 }
 
@@ -131,7 +122,7 @@ fn resolve(g: &mut Game, mut trigger_target: Option<ObjectId>) {
                 assert!(trigger_target.is_none());
                 return checked(g);
             }
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Targets { .. } => r.entity_targets(vec![TargetEntity::Object {
                 object: trigger_target.take().expect("trigger target"),
             }]),
@@ -173,7 +164,7 @@ fn combat(
                 checked(g);
                 return choices;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             other => panic!("combat {other:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();
@@ -256,8 +247,7 @@ fn replacement_prevention_fog_prevents_combat_damage_this_turn() {
             break;
         }
         let r = Driver::request(&mut g, u64::MAX);
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
     assert!(g.state.rules.effects.is_empty());
     checked(&g);
@@ -507,7 +497,7 @@ fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
                 r.select(r.candidates[0].clone())
             }
             Reason::Priority if g.state.rules.turn.step == TurnStep::PostcombatMain => break,
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             other => panic!("combat {other:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();

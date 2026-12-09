@@ -16,16 +16,7 @@ use mtg_core::testkit::*;
 
 use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 /// "Enchanted creature gets +2/+0 and has \"When this creature dies, draw
 /// a card.\""
@@ -213,7 +204,7 @@ fn drive(
             return d;
         }
         let a = answer(g, &d).unwrap_or_else(|| match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             Reason::OrderTriggers => Answer::Order {

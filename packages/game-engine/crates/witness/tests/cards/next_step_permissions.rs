@@ -11,11 +11,7 @@ use mtg_contracts::kir::{Tiers, Until, definition_tiers};
 use mtg_contracts::{BeginningStep, Definition};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const ELKIN_BOTTLE: &str = record!("1e381361-7404-4654-bfb4-5ea65f6e4dce");
 const QUESTING_DRUID: &str = record!("555df32f-f8e9-49af-bc4a-1194ea325a97");
@@ -89,7 +85,7 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
             return;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
@@ -107,7 +103,7 @@ fn settle(g: &mut Game) {
             return;
         }
         assert_eq!(d.reason, Reason::Priority, "unexpected decision");
-        let answer = mtg_witness::temporary::pass(&d);
+        let answer = default_answer(&d);
         g.respond(d.player, d.id, answer).unwrap();
     }
     panic!("the stack never emptied");

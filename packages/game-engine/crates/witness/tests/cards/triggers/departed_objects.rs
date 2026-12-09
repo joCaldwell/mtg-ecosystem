@@ -161,7 +161,7 @@ fn settle_to_command_zone(g: &mut Game) {
             return checked(g);
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::CommanderReturn { .. } => d
                 .pick_one(&Candidate::Flag {
                     flag: Flag::CommandZone,

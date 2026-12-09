@@ -3,11 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const CAPTIVE: &str = record!("0272ca81-e727-4f4b-b06e-072d70bb5558");
 const FARMER: &str = record!("60d591f6-6d84-45d2-9d78-a2ef07a3e403");
@@ -85,7 +81,7 @@ fn attack(game: &mut Game, attackers: &[ObjectId]) {
         let answer = match &r.reason {
             Reason::Attackers => r.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect()),
             Reason::Blockers => r.block(vec![]),
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             other => panic!("unexpected decision {other:?}"),
         };
         game.respond(r.player, r.id, answer).unwrap();
@@ -455,7 +451,7 @@ fn adventurer_commander_casts_its_adventure_from_the_command_zone() {
                 })
                 .unwrap(),
             Reason::Priority if game.state.rules.stack.is_empty() => break,
-            _ => mtg_witness::temporary::pass(&r),
+            _ => default_answer(&r),
         };
         game.respond(r.player, r.id, answer).unwrap();
     }
@@ -538,7 +534,7 @@ fn delayed_trigger_keeps_the_face_that_created_it() {
         }
         let answer = match &r.reason {
             Reason::Attackers => r.attack(vec![]),
-            _ => mtg_witness::temporary::pass(&r),
+            _ => default_answer(&r),
         };
         game.respond(r.player, r.id, answer).unwrap();
     }

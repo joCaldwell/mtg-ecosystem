@@ -3,20 +3,9 @@
 //! as its counter count (CR 701.47a); "unless that player pays {X}" reads it
 //! as the payment's generic mana (CR 118.12a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{Amount, Node, Ref, ResolutionCost, Stat};
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const INVADE_THE_CITY: &str = record!("583a4744-89fb-4bd6-8d4c-c3d845e2e19c");
 const ESPER_SENTINEL: &str = record!("5def9f38-0a0b-4e8d-9f9d-29dcb46520b4");
@@ -29,69 +18,38 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let CompileResult::Lowered { definition } = result else {
-        panic!("frozen where-X witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
+    mtg_witness::lower(raw)
 }
 
 fn board(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend(cards.iter().map(|raw| lowered(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "where-x-witness").step(TurnStep::PrecombatMain)
+    mtg_witness::board(cards)
 }
 
 fn game(b: Board) -> Game {
-    Game::with_trace(
-        b.libraries("Island", 6).seed([37; 32]).prepare(),
-        TraceMode::Detailed,
-    )
+    b.libraries("Island", 6)
+        .seed([37; 32])
+        .game(TraceMode::Detailed)
 }
 
 fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
-/// Pass priority until a decision other than priority, or an empty stack.
-fn next_choice(g: &mut Game) -> Option<Decision<Rules>> {
-    for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason != Reason::Priority {
-            return Some(d);
-        }
-        if g.state.rules.stack.is_empty() {
-            return None;
-        }
-        Driver::pass(g);
-    }
-    panic!("no decision within 32 passes");
+    g.checked_recoverable();
 }
 
 /// Resolve the stack, choosing the one Army amass offers (CR 701.47a).
 fn resolve(g: &mut Game) {
-    while let Some(d) = next_choice(g) {
+    g.resolve_with(|g, d| {
         assert_eq!(d.reason, Reason::ResolveObjectChoice, "{d:?}");
         let offered = d.objects_offered();
         assert_eq!(offered.len(), 1, "one Army is offered");
         checked(g);
-        let answer = d.pick_object(offered[0]);
-        g.respond(d.player, d.id, answer).unwrap();
-    }
+        d.pick_object(offered[0])
+    });
     checked(g);
 }
 
 /// The generic mana the pending payment asks for.
 fn offered_generic(g: &mut Game) -> Quantity {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let Shape::Pay { cost, .. } = &d.shape else {
         panic!("a payment: {d:?}");
     };
@@ -100,12 +58,7 @@ fn offered_generic(g: &mut Game) -> Quantity {
 }
 
 fn hand_size(g: &Game, player: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: player })
-        .count()
+    g.hand_cards(player.0).len()
 }
 
 fn zone(g: &Game, id: u32) -> Zone {
@@ -230,7 +183,7 @@ fn esper_sentinel_reads_last_known_power_after_it_leaves() {
     Driver::pick_object(&mut g, sentinel);
     Driver::pay(&mut g, &[4]);
     assert_eq!(g.state.rules.stack.len(), 3);
-    let d = next_choice(&mut g).expect("the trigger offers its payment");
+    let d = g.next_choice();
     assert_eq!(
         (d.player, &d.reason),
         (P0, &Reason::OptionalEffect),
@@ -247,7 +200,8 @@ fn esper_sentinel_reads_last_known_power_after_it_leaves() {
     .unwrap();
     assert_eq!(offered_generic(&mut g), Quantity::from(1));
     Driver::pay(&mut g, &[5]);
-    assert!(next_choice(&mut g).is_none());
+    let after = g.pass_until(|g, d| d.reason != Reason::Priority || g.state.rules.stack.is_empty());
+    assert_eq!(after.reason, Reason::Priority, "{after:?}");
     checked(&g);
     assert_eq!(hand_size(&g, P1), hand, "P0 paid, so P1 does not draw");
 }
@@ -268,7 +222,7 @@ fn settle_in(g: &mut Game, target: ObjectId, step: TurnStep) {
             Reason::Targets { .. } => {
                 d.entity_targets(vec![TargetEntity::Object { object: target }])
             }
-            _ => mtg_witness::temporary::pass(&d),
+            _ => default_answer(&d),
         };
         g.respond(d.player, d.id, answer).unwrap();
     }

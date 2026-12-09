@@ -8,15 +8,10 @@
 //! into your hand if you don't cast it. Every finished resolution replays in
 //! all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_contracts::kir::Tiers;
 use mtg_core::testkit::*;
+use mtg_witness::record as r7;
 use std::collections::BTreeSet;
-
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 const BLOODBRAID_ELF: &str = r7!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e");
 const BITUMINOUS_BLAST: &str = r7!("d291d8f7-bb67-470c-8794-cd553c91e5cc");
@@ -24,86 +19,49 @@ const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const DARING_DISCOVERY: &str = r7!("a9564593-b5a6-4a83-be1e-2af8caf647d7");
 const PRIMORDIAL_GNAWER: &str = r7!("80ca6596-9763-4310-b30b-7153ade9f567");
 const HIDDEN_NURSERY: &str = r7!("1a26e2d6-6bfc-4cdc-9bd6-8b37a9be2961");
-const BRAZEN_BORROWER: &str =
-    include_str!("../../../../tests/fixtures/cards/c7b044c3-3cfa-407e-bf20-2875e8e04b7b.json");
-const ASSAULT_BATTERY: &str =
-    include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
+const BRAZEN_BORROWER: &str = r7!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
+const ASSAULT_BATTERY: &str = r7!("fcdeb83f-531c-4087-9254-7f19eb065f00");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
+    let defs = [
         BLOODBRAID_ELF,
         BITUMINOUS_BLAST,
         ETALI_PRIMAL_STORM,
         DARING_DISCOVERY,
         PRIMORDIAL_GNAWER,
         HIDDEN_NURSERY,
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("cascade witness failed to lower: {result:?}");
-        };
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    for raw in [BRAZEN_BORROWER, ASSAULT_BATTERY] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("two-face witness failed to lower: {result:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "cascade")
-        .step(TurnStep::PrecombatMain)
-        .seed([17; 32])
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
+    ]
+    .into_iter()
+    .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
+    .chain(
+        [BRAZEN_BORROWER, ASSAULT_BATTERY]
+            .into_iter()
+            .map(mtg_witness::lower),
+    );
+    mtg_witness::board_defs(defs).seed([17; 32])
 }
 
 /// Pass priority until a choice other than priority is asked.
 fn next_choice(g: &mut Game) -> Decision<Rules> {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
+    let d = g.pass_until(|g, d| {
         if d.reason != Reason::Priority {
-            checked(g);
-            return d;
+            return true;
         }
         assert!(
             !g.state.rules.stack.is_empty(),
             "stack emptied before a choice"
         );
-        Driver::pass(g);
-    }
-    panic!("no resolution choice");
+        false
+    });
+    assert_restorable(g);
+    d
 }
 
-/// Resolve to an empty stack, then prove replay from the journal.
 fn settle(g: &mut Game) {
-    for _ in 0..32 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
+    g.settle_and_recover();
 }
 
 fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
@@ -119,7 +77,7 @@ fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
 }
 
 fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
+    g.card_zone(card).unwrap()
 }
 
 fn life_after(g: &Game, player: PlayerId, damage: i64) -> Quantity {

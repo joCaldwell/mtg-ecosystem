@@ -14,14 +14,8 @@
 //! first precombat main phase unless a witness says otherwise, and each
 //! question is checked for restore and recovery.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::Definition;
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Create a token that's a copy of target artifact, creature, or land."
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
@@ -80,17 +74,8 @@ const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 const P0: PlayerId = PlayerId(0);
 const P2: PlayerId = PlayerId(2);
 
-fn lowered(raw: &str) -> Definition {
-    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
-    else {
-        panic!("permanent copy witness card did not lower");
-    };
-    *definition
-}
-
 fn board(life: i64) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
+    mtg_witness::board(&[
         RELMS_SKETCHING,
         CACKLING_COUNTERPART,
         BREEDING_POOL,
@@ -111,28 +96,13 @@ fn board(life: i64) -> Board {
         PHYREXIAN_METAMORPH,
         VESUVA,
         JACE_BELEREN,
-    ] {
-        let definition = lowered(raw);
-        if !catalog
-            .definitions
-            .iter()
-            .any(|d| d.oracle_id == definition.oracle_id)
-        {
-            catalog.definitions.push(definition);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "permanent-copies")
-        .step(TurnStep::PrecombatMain)
-        .life(P0, life.into())
+    ])
+    .life(P0, life.into())
 }
 
 /// Seat 0's first precombat main phase with `cards`, in `mode`.
 fn game_in(mode: TraceMode, life: i64, cards: impl FnOnce(Board) -> Board) -> Game {
-    let mut g = Game::with_trace(cards(board(life)).libraries("Forest", 20).prepare(), mode);
+    let mut g = cards(board(life)).libraries("Forest", 20).game(mode);
     Driver::settle(&mut g, u64::MAX);
     assert_eq!(g.state.rules.turn.number, 1);
     assert_eq!(g.active_player(), Some(P0));
@@ -143,36 +113,21 @@ fn game(cards: impl FnOnce(Board) -> Board) -> Game {
     game_in(TraceMode::Detailed, 40, cards)
 }
 
-/// `count` untapped `land`s for `seat`.
-fn lands(mut board: Board, land: &str, seat: u8, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(land, seat, seat, false);
-    }
-    board
+fn lands(board: Board, land: &str, seat: u8, count: usize) -> Board {
+    board.battlefield_n(seat, land, count)
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
     assert_restorable(g);
 }
 
 /// Every decision until the stack is empty: priority passes, and `answer`
 /// answers the rest, each checked for restore and recovery first.
 fn resolve(g: &mut Game, mut answer: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
-    for _ in 0..60 {
-        let d = Driver::request(g, u64::MAX);
-        let reply = match d.reason {
-            Reason::Priority if g.state.rules.stack.is_empty() => return,
-            Reason::Priority => mtg_witness::temporary::pass(&d),
-            _ => {
-                checked(g);
-                assert_recoverable_pending(g);
-                answer(g, &d)
-            }
-        };
-        g.respond(d.player, d.id, reply).unwrap();
-    }
-    panic!("stack did not resolve");
+    g.resolve_with(|g, d| {
+        assert_recoverable_pending(g);
+        answer(g, d)
+    });
 }
 
 fn unexpected(_: &Game, d: &Decision<Rules>) -> Answer {

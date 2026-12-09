@@ -8,16 +8,6 @@
 use super::*;
 use mtg_core::HistoryFact;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 /// "Target player reveals their hand. You choose a nonland card from it.
 /// That player discards that card." (a sorcery, {B}{B})
 const DISTRESS: &str = record!("7bb1b48b-aa6b-4064-9355-c43b0f509388");
