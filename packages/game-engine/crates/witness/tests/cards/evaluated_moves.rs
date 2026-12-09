@@ -421,37 +421,25 @@ fn malanthrope_counts_the_creature_cards_exiled_this_way() {
 /// Wrath ruling, 2019-01-25); a stolen one counts for its controller.
 #[test]
 fn event_results_count_what_happened() {
-    let (bears, swamp, plains) = ("Grizzly Bears", "Swamp", "Plains");
-    // Seat 1 owns cards 2-3 and seat 0 controls card 2 (stolen).
-    let wrath = [
-        "Kaya's Wrath",
-        bears,
-        bears,
-        bears,
-        plains,
-        plains,
-        swamp,
-        swamp,
-        "Rest in Peace",
+    let (wrath, syphon) = (["Plains", "Plains", "Swamp", "Swamp"], ["Swamp"; 5]);
+    let rows: [(&[&str], &str, &str, &[&str], i64, usize); 2] = [
+        (
+            &[KAYAS_WRATH, REST_IN_PEACE],
+            "Kaya's Wrath",
+            "Rest in Peace",
+            &wrath,
+            2,
+            0,
+        ),
+        (&[SYPHON_FLESH], "Syphon Flesh", "Swamp", &syphon, 0, 1),
     ];
-    let syphon = [
-        "Syphon Flesh",
-        bears,
-        bears,
-        bears,
-        swamp,
-        swamp,
-        swamp,
-        swamp,
-        swamp,
-    ];
-    let rows: [(&[&str], _, i64, usize); 2] = [
-        (&[KAYAS_WRATH, REST_IN_PEACE], wrath, 2, 0),
-        (&[SYPHON_FLESH], syphon, 0, 1),
-    ];
-    for (records, cards, gained, tokens) in rows {
+    for (records, spell, extra, lands, gained, tokens) in rows {
+        // Seat 1 owns cards 2-3, and seat 0 controls card 2 (stolen).
+        let bears = "Grizzly Bears";
+        let cards = [spell, bears, bears, bears, extra]
+            .into_iter()
+            .chain(lands.iter().copied());
         let board = cards
-            .iter()
             .enumerate()
             .fold(board_of(vec![], records), |b, (i, name)| {
                 let owner = u8::from((2..4).contains(&i));
@@ -461,15 +449,14 @@ fn event_results_count_what_happened() {
         let mut life = g.state.rules.players[0].life.clone();
         life.add(&Quantity::from(gained));
         Driver::cast(&mut g, CardId(0));
-        let lands = (0..9).filter(|&i| [swamp, plains].contains(&cards[i as usize]));
-        Driver::pay(&mut g, &lands.collect::<Vec<_>>());
+        Driver::pay(&mut g, &(5..5 + lands.len() as u32).collect::<Vec<_>>());
+        if tokens > 0 {
+            let d = next_choice(&mut g); // seat 1's forced sacrifice
+            g.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
+                .unwrap();
+        }
         settle(&mut g);
-        assert_eq!(
-            (
-                g.state.rules.players[0].life.clone(),
-                g.state.rules.tokens.len()
-            ),
-            (life, tokens)
-        );
+        let life_now = g.state.rules.players[0].life.clone();
+        assert_eq!((life_now, g.state.rules.tokens.len()), (life, tokens));
     }
 }
