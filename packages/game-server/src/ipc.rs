@@ -330,7 +330,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 Err(reason) => failure(&reason),
             }
         }
-        WorkerCommand::Advance => match worker.advance(Instant::now()) {
+        WorkerCommand::Advance => match worker.step(Instant::now(), Worker::advance) {
             Ok(status) => WorkerReply::Advanced {
                 status,
                 heads: worker.host_state().viewer_cursors,
@@ -363,7 +363,9 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 },
             }
         }
-        WorkerCommand::Clock { control } => match worker.clock(control, Instant::now()) {
+        WorkerCommand::Clock { control } => match worker.step(Instant::now(), |worker, now| {
+            worker.clock(control, now)
+        }) {
             Ok(status) => WorkerReply::Clocked {
                 status,
                 heads: worker.host_state().viewer_cursors,
@@ -394,6 +396,7 @@ pub fn run_child(
     directory: &Path,
     catalog_path: &Path,
     match_id: &str,
+    automation: crate::policy::Automation,
     config_path: Option<&Path>,
 ) -> Result<(), String> {
     // Check actual kernel files before allocating a catalog, checkpoint or Game.
@@ -420,6 +423,9 @@ pub fn run_child(
     } else {
         Worker::recover(directory, catalog, match_id, Instant::now())?
     };
+    if automation.seats.iter().any(|seat| *seat) {
+        worker.set_automation(crate::policy::Seats::scripted(automation));
+    }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     write_frame(

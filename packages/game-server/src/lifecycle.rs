@@ -49,6 +49,8 @@ struct Status<'a> {
     human_decision_token: Option<&'a str>,
     /// The human seat's native clock ran out; the game cannot resume.
     human_clock_expired: bool,
+    /// An automated seat could not answer; the game cannot resume.
+    automation_failed: bool,
     outcome: &'a Option<RulesResult>,
 }
 fn err(e: impl std::fmt::Display) -> String {
@@ -456,19 +458,14 @@ pub async fn run(root: &Path) -> Result<(), String> {
             .collect::<String>()
     ));
     private_dir(&epoch)?;
-    for seat in 0..4 {
-        registry.export_seat(
-            &binding.id,
-            seat,
-            if seat == 0 {
-                &binding.human_origin
-            } else {
-                &native_origin
-            },
-            &root.join("operator.json"),
-            &epoch.join(format!("seat-{seat}.json")),
-        )?;
-    }
+    // Seats 1-3 are automated inside the worker; only the human seat is exported.
+    registry.export_seat(
+        &binding.id,
+        0,
+        &binding.human_origin,
+        &root.join("operator.json"),
+        &epoch.join("seat-0.json"),
+    )?;
     let spawn = crate::process::SpawnConfig {
         expected_identity: crate::worker::WorkerIdentity {
             match_id: binding.id.clone(),
@@ -481,6 +478,16 @@ pub async fn run(root: &Path) -> Result<(), String> {
         directory: item.worker_directory.clone(),
         catalog: registry.match_path(&binding.id)?.join("catalog.json"),
         config: None,
+        automation: crate::policy::Automation {
+            seats: [false, true, true, true],
+            pace: std::time::Duration::from_millis(
+                std::env::var("MULTIVERSE_BOT_PACE_MS")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0)
+                    .min(10_000),
+            ),
+        },
     };
     let auth = registry
         .snapshot_auth()?
@@ -547,8 +554,8 @@ pub async fn run(root: &Path) -> Result<(), String> {
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
             if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; save(&root.join("wait.json"), &waiting)?; }
-            let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.clock_expired(0).await.map_err(|_| "native clock unavailable")?;
-            save(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, outcome: &resume.outcome })?;
+            let pause = if matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) { broker.head_pause(0).await.map_err(|_| "native clock unavailable")? } else { Default::default() };
+            save(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired: pause.clock_expired, automation_failed: pause.automation_failed, outcome: &resume.outcome })?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?}));
                 std::io::stdout().flush().map_err(err)?;

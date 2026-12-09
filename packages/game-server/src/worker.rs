@@ -26,6 +26,9 @@ use std::{
 
 const VERSION: u32 = 3;
 const QUANTUM: u64 = 64;
+/// Automated decisions per broker step; the broker interleaves queued
+/// commands and clock ticks between steps.
+const AUTOMATED_STEPS: usize = 64;
 const QUERY_LIMIT: u64 = 100_000;
 const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
 /// Each new decision gets this budget; it matches the site's think time.
@@ -58,6 +61,8 @@ pub enum PauseReason {
     ClockExpired,
     QueryLimit,
     PublicationLimit,
+    /// An automated seat's policy and its scripted fallback both failed.
+    AutomationFailed,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,6 +272,8 @@ pub struct Worker {
     recent: Recent,
     last_sample: Option<Instant>,
     halted: bool,
+    automation: Option<crate::policy::Seats>,
+    last_automated: Option<Instant>,
 }
 
 fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
@@ -348,15 +355,29 @@ fn debit(host: &mut HostState, elapsed: u64) {
 }
 /// Whether a committed worker record paused the game because `seat`'s own
 /// clock ran out while it held a decision. Resume cannot refill that clock.
-pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<bool, String> {
+/// Why a committed head paused, as the lifecycle reports it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HeadPause {
+    /// Paused on `seat`'s exhausted clock.
+    pub clock_expired: bool,
+    /// Paused because an automated seat could not answer.
+    pub automation_failed: bool,
+}
+pub(crate) fn head_pause(record: &serde_json::Value, seat: usize) -> Result<HeadPause, String> {
     let record: WorkerRecord = strict_read(&canonical(record)?)?;
     let host = record.after_host;
-    Ok(host.phase
-        == (WorkerPhase::Paused {
-            reason: PauseReason::ClockExpired,
-        })
-        && host.ready.get(seat) == Some(&true)
-        && host.remaining_ns.get(seat) == Some(&0))
+    Ok(HeadPause {
+        clock_expired: host.phase
+            == (WorkerPhase::Paused {
+                reason: PauseReason::ClockExpired,
+            })
+            && host.ready.get(seat) == Some(&true)
+            && host.remaining_ns.get(seat) == Some(&0),
+        automation_failed: host.phase
+            == (WorkerPhase::Paused {
+                reason: PauseReason::AutomationFailed,
+            }),
+    })
 }
 fn publications(
     game: &Game,
@@ -558,6 +579,8 @@ impl Worker {
                 now.checked_add(busy.elapsed())
                     .ok_or("clock anchor overflow")?,
             ),
+            automation: None,
+            last_automated: None,
             halted: false,
         })
     }
@@ -705,6 +728,8 @@ impl Worker {
             recent: cursor.recent,
             last_sample,
             halted: false,
+            automation: None,
+            last_automated: None,
         })
     }
     /// Pure worker-owned query. No durable writes, publication or action-clock charge.
@@ -1140,6 +1165,119 @@ impl Worker {
         )?;
         Ok(self.host.phase.execution_status())
     }
+    /// The seats this worker plays itself. Host configuration, set at start.
+    pub fn set_automation(&mut self, seats: crate::policy::Seats) {
+        self.automation = Some(seats);
+    }
+    /// One broker step (an advance or a clock control), then every automated
+    /// decision it exposes. Commits inside the step sync once, before the reply.
+    pub fn step(
+        &mut self,
+        now: Instant,
+        operation: impl FnOnce(&mut Self, Instant) -> Result<ExecutionStatus, String>,
+    ) -> Result<ExecutionStatus, String> {
+        self.store.begin_batch();
+        let result = operation(self, now).and_then(|_| self.automate());
+        let synced = self.store.end_batch();
+        result?;
+        synced?;
+        // An automated seat still ready (step bound or pacing) reports Running
+        // so the broker steps again instead of waiting for a clock tick.
+        let pending = matches!(self.host.phase, WorkerPhase::Waiting)
+            && self.automation.as_ref().is_some_and(|seats| {
+                (0..4u8).any(|s| seats.automated(s) && self.host.ready[usize::from(s)])
+            });
+        Ok(if pending {
+            ExecutionStatus::Running
+        } else {
+            self.host.phase.execution_status()
+        })
+    }
+    /// Answers pending automated-seat decisions, advancing between them, until
+    /// another seat must act, the game stops or the step bound is reached.
+    /// Each answer is the seat's own submission: same decoder, revision check
+    /// and core validation as a human command.
+    fn automate(&mut self) -> Result<(), String> {
+        let Some(mut seats) = self.automation.take() else {
+            return Ok(());
+        };
+        let result = self.automate_with(&mut seats);
+        self.automation = Some(seats);
+        result
+    }
+    fn automate_with(&mut self, seats: &mut crate::policy::Seats) -> Result<(), String> {
+        let pace = seats.automation.pace;
+        let (mut answered, mut advances) = (0, 0);
+        while answered < AUTOMATED_STEPS && advances < 4 * AUTOMATED_STEPS && !self.halted {
+            match self.host.phase {
+                WorkerPhase::Running => {
+                    self.advance(Instant::now())?;
+                    advances += 1;
+                    continue;
+                }
+                WorkerPhase::Waiting => {}
+                _ => break,
+            }
+            let Some(seat) = (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
+            else {
+                break;
+            };
+            if !pace.is_zero() {
+                // Paced: one decision per step, so each one is published.
+                if answered > 0 {
+                    break;
+                }
+                if let Some(last) = self.last_automated {
+                    std::thread::sleep((last + pace).saturating_duration_since(Instant::now()));
+                }
+            }
+            let observation = observe(&self.game, seat)?;
+            let token = observation
+                .decision
+                .as_ref()
+                .ok_or("automated seat lost its decision")?
+                .id
+                .clone();
+            // Command ID and policy seed derive from the public decision
+            // token, never from the match's private seed.
+            let key = sha256(
+                format!(
+                    "mtg-server automated seat\0{}\0{seat}\0{}",
+                    self.identity.match_id,
+                    canonical(&token)?
+                )
+                .as_bytes(),
+            );
+            let seed = u64::from_str_radix(&key[32..48], 16).map_err(|e| e.to_string())?;
+            let accepted = match seats.decide(seat, &observation, seed) {
+                Ok(answer) => {
+                    let request = CommandEnvelope {
+                        protocol_version: crate::protocol::PROTOCOL_VERSION,
+                        command_id: key[..32].into(),
+                        expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
+                        command: CommandBody::Decision { token, answer },
+                    };
+                    matches!(
+                        self.submit(seat, request, Instant::now())?,
+                        SubmissionResult::Accepted { .. }
+                    )
+                }
+                Err(_) => false,
+            };
+            self.last_automated = Some(Instant::now());
+            answered += 1;
+            if !accepted {
+                self.clock(
+                    ClockControl::ResourcePause {
+                        reason: PauseReason::AutomationFailed,
+                    },
+                    Instant::now(),
+                )?;
+                break;
+            }
+        }
+        Ok(())
+    }
     pub fn clock(
         &mut self,
         control: ClockControl,
@@ -1358,7 +1496,9 @@ fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), Stri
         ClockControl::ResourcePause { reason } => {
             if !matches!(
                 reason,
-                PauseReason::QueryLimit | PauseReason::PublicationLimit
+                PauseReason::QueryLimit
+                    | PauseReason::PublicationLimit
+                    | PauseReason::AutomationFailed
             ) {
                 return Err("invalid resource pause cause".into());
             }
@@ -1722,6 +1862,54 @@ mod tests {
         .unwrap();
     }
     #[test]
+    fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
+        use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats, Threaded};
+        struct Slow;
+        impl SeatPolicy for Slow {
+            fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
+                std::thread::sleep(Duration::from_millis(30));
+                Scripted.decide(input)
+            }
+        }
+        struct Broken;
+        impl SeatPolicy for Broken {
+            fn decide(&mut self, _: &PolicyInput<'_>) -> Result<Answer, String> {
+                Err("broken".into())
+            }
+        }
+        let (temp, mut worker) = create();
+        let automation = Automation { seats: [false, true, true, true], pace: Duration::ZERO };
+        worker.set_automation(
+            Seats::scripted(automation)
+                .with_policy(1, Box::new(Threaded::spawn(Slow)), Duration::from_millis(2))
+                .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
+        );
+        let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
+        for id in 0..60 {
+            while matches!(status, ExecutionStatus::Running) {
+                status = worker.step(Instant::now(), Worker::advance).unwrap();
+            }
+            // Only the human seat is ever left to act.
+            assert!(matches!(status, ExecutionStatus::Waiting));
+            assert_eq!(worker.host.ready, [true, false, false, false]);
+            let observation = observe(&worker.game, 0).unwrap();
+            let token = observation.decision.as_ref().unwrap().id.clone();
+            let input = PolicyInput { seat: 0, observation: &observation, seed: 0, deadline: Instant::now() };
+            let answer = Scripted.decide(&input).unwrap();
+            let request = request(&worker, 0, id, CommandBody::Decision { token, answer });
+            assert!(matches!(
+                worker.submit(0, request, Instant::now()).unwrap(),
+                SubmissionResult::Accepted { .. }
+            ));
+            status = ExecutionStatus::Running;
+        }
+        // Automated answers are ordinary durable records.
+        let head = worker.head.clone();
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+    }
+    #[test]
     fn seat_resume_is_committed_pure_private_and_survives_recovery() {
         use crate::protocol::{ResumeState, resume_schema};
         let (temp, mut worker) = create();
@@ -1911,8 +2099,8 @@ mod tests {
         // The lifecycle reads the expired seat from the committed head.
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         let record = crate::store::head_record(&db).unwrap().unwrap();
-        assert!(clock_expired(&record, index).unwrap());
-        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
+        assert!(head_pause(&record, index).unwrap().clock_expired);
+        assert!(!head_pause(&record, (index + 1) % 4).unwrap().clock_expired);
         drop(db);
         for seat in 0..4u8 {
             assert!(

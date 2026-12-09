@@ -164,9 +164,12 @@ impl Broker {
             .await
     }
 
-    pub(crate) async fn clock_expired(&self, seat: u8) -> Result<bool, BrokerError> {
+    pub(crate) async fn head_pause(
+        &self,
+        seat: u8,
+    ) -> Result<crate::worker::HeadPause, BrokerError> {
         self.read_committed(&self.reader_admission, move |reader| {
-            reader.clock_expired(seat)
+            reader.head_pause(seat)
         })
         .await
     }

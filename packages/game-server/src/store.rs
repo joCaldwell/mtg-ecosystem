@@ -186,6 +186,10 @@ pub(crate) fn resume_publications(
 
 pub struct MatchStore {
     connection: Connection,
+    wal: std::path::PathBuf,
+    /// Inside a batch, observable commits skip fsync; `end_batch` syncs once.
+    batch: bool,
+    unsynced: bool,
     // Drop the SQLite connection before releasing ownership.
     _owner_lock: FileLock,
     generation: u64,
@@ -422,6 +426,9 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             .map_err(error)?;
         Ok(Self {
             connection,
+            wal: directory.join("match.sqlite3-wal"),
+            batch: false,
+            unsynced: false,
             _owner_lock: owner_lock,
             generation,
         })
@@ -489,6 +496,22 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             )
             .map_err(error)?;
         u64::try_from(cursor).map_err(error)
+    }
+    /// Group commit: until `end_batch`, observable commits are written to the
+    /// WAL without fsync. The caller replies to no one before `end_batch`.
+    pub fn begin_batch(&mut self) {
+        self.batch = true;
+    }
+    /// Syncs the WAL once for every observable commit since `begin_batch`.
+    /// https://www.sqlite.org/wal.html: committed frames live in the WAL file.
+    pub fn end_batch(&mut self) -> Result<(), String> {
+        self.batch = false;
+        if std::mem::take(&mut self.unsynced) {
+            File::open(&self.wal)
+                .and_then(|file| file.sync_data())
+                .map_err(error)?;
+        }
+        Ok(())
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -576,12 +599,10 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
         let observable = command.is_some()
             || !transition.execution_updates.is_empty()
             || transition.publications.iter().any(|row| !row.is_empty());
+        let full = observable && !self.batch;
+        self.unsynced |= observable && self.batch;
         self.connection
-            .pragma_update(
-                None,
-                "synchronous",
-                if observable { "FULL" } else { "NORMAL" },
-            )
+            .pragma_update(None, "synchronous", if full { "FULL" } else { "NORMAL" })
             .map_err(error)?;
         let tx = self
             .connection

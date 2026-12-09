@@ -30,13 +30,20 @@ Kind: Contract.
 - The worker pages each seat's last 64 entries from memory; an older cursor gets the latest publication of each kind and skips forward.
 - Stale payment advice returns `409`.
 
+## Automated seats
+
+- `mtg-server --worker DIR CATALOG ID AUTOMATION [CONFIG]`: `AUTOMATION` is `SEATS@PACE_MS`, e.g. `123@0` or `none@0`. The lifecycle automates seats 1-3; `MULTIVERSE_BOT_PACE_MS` (default 0, at most 10,000) spaces their answers.
+- The worker answers an automated seat's decision right after publishing it, inside the same broker step, up to 64 answers per step; no HTTP or process hop.
+- Seat boundary: a policy gets only that seat's permitted `Observation` (with its `Decision`) and returns an `Answer`. The worker submits it as that seat's `Decision` command (same decoder, revision check and core validation as a human), with `command_id` and policy seed derived from the public decision token. Answers are ordinary durable records, so recovery replays them and policies need not be deterministic.
+- Seam: [`policy::SeatPolicy`](../packages/game-server/src/policy.rs) `decide(PolicyInput{seat, observation, seed, deadline}) -> Answer`. `Scripted` is the default (pass priority, keep, commander to command zone, otherwise the minimum pick). A model plugs in through `Seats::with_policy(seat, policy, budget)`: in-process directly, or a blocking or out-of-process client through `Threaded`, which drops answers after the deadline. A late, invalid or failed answer falls back to `Scripted`; if that fails too, the game pauses with `automation_failed`, reported as failed `consumers`.
+
 ## Durable ownership and retries
 
 - Command idempotency keys on `(match, seat, command_id)`.
 - Registry and worker directories are `0700`; private ledgers and credential files are `0600`.
 - Seat capabilities are stored only as verifier hashes.
 - Durable state: bootstrap, operation records with publication hashes, command and execution rows, viewer heads, and each seat's latest publication per kind.
-- SQLite runs WAL; a commit carrying a command result, execution status or publication syncs fully, so power loss never takes back what a client saw.
+- SQLite runs WAL; a commit carrying a command result, execution status or publication syncs fully, so power loss never takes back what a client saw. Exception: inside one broker step (an advance or clock control plus the automated answers it triggers) commits sync once, before the worker replies; power loss can take back that step's unsynced tail even if a reader saw it.
 - A tick that changes no phase writes nothing; the next commit or a planned stop records the elapsed time, and a crash before that refunds it.
 
 ## Exact recovery and history costs
