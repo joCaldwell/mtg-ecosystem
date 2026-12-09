@@ -36,7 +36,7 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "two return triggers move one card once",
             &[MICHELANGELO, DEMONIC_VIGOR],
             "0B Michelangelo, On the Scene; 0H Demonic Vigor; 0H Murder; 0B Swamp*4; libs Island*6",
-            "play 1 t=0 pay=3 check; play 2 t=0 pay=4,5,6 prio; settle_order",
+            "play 1 t=0 pay=3 check; play 2 t=0 pay=4,5,6 prio; choice; chk reason=0:OrderTriggers; chk offer_count=2; order 0,1; req; chk stack=2; restore; settle",
             "zone 0=H0; hand 0=1",
         ),
         (

@@ -103,6 +103,13 @@ fn conditional_entry_counters_shockland_and_hand_reveals() {
             &["Plains", "Island"][..],
             false,
         ),
+        (
+            PORT_TOWN,
+            "Port Town",
+            &["Plains", "Island"][..],
+            &["Plains", "Island"][..],
+            true,
+        ),
         (PORT_TOWN, "Port Town", &["Forest"][..], &[][..], false),
         (
             GILT_LEAF_PALACE,

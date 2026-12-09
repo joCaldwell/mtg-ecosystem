@@ -83,12 +83,12 @@ fn token_copies_entry_payments_morph_privacy_commander_and_saga() {
         (
             40,
             true,
-            "play 4 t=5 pay=0,1,2,3 prio; choice; restore; flag accept; settle",
+            "play 4 t=5 pay=0,1,2,3 prio; choice; chk reason=0:OptionalEffect; restore; flag accept; settle",
         ),
         (
             40,
             false,
-            "play 4 t=5 pay=0,1,2,3 prio; choice; restore; flag decline; settle",
+            "play 4 t=5 pay=0,1,2,3 prio; choice; chk reason=0:OptionalEffect; restore; flag decline; settle",
         ),
         (1, false, "play 4 t=5 pay=0,1,2,3 check"),
     ] {

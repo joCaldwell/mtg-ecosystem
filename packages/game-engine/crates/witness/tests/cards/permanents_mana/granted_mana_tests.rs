@@ -129,9 +129,16 @@ fn static_granted_mana_abilities_timestamps_and_departed_grantor() {
             .filter_map(|a| a.id.grantor())
             .collect();
         assert_eq!(grantors, hs.iter().collect::<Vec<_>>());
-        assert!(o.granted_abilities.iter().all(
-            |a| a.ability == GrantedAbility::Mana(g.granted_mana_abilities(mine)[0].1.clone())
-        ));
+        for a in &o.granted_abilities {
+            assert_eq!(
+                a.ability,
+                GrantedAbility::Mana(g.granted_mana_abilities(mine)[0].1.clone())
+            );
+            assert_eq!(
+                a.id.clone().map_handles(|_| (), |_| ()),
+                grant_of(&g, 0).map_handles(|_| (), |_| ())
+            );
+        }
     }
     let mut sick = g.fork();
     sick.state

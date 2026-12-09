@@ -19,6 +19,7 @@ const ASH_ZEALOT: &str = record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee");
 const FLARING_PAIN: &str = record!("cad19ad2-3ea9-43f5-bb5a-b0793402fab0");
 const TACKLE_ARTIST: &str = record!("2e80d632-cf84-4562-8c93-5850cceb5bec");
 const MUSE_SEEKER: &str = record!("31f3d37f-e613-427f-b34c-cc87611ea078");
+const EXHIBITION_TIDECALLER: &str = record!("d32c9439-4c97-412b-83cc-6d9acb48be3c");
 const EXPRESSIVE_FIREDANCER: &str = record!("f1812d69-c016-4bc3-b899-ed47f5e893e5");
 const ARCHMAGE_EMERITUS: &str = record!("8305d576-21d8-4ce7-8eda-a7cd9793aca5");
 const MAGE_HUNTER: &str = record!("e3d2df4d-8c79-4391-bc4e-69325958a5be");
@@ -41,6 +42,9 @@ fn step_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
         }
         let ans = match &d.reason {
             Reason::Priority => default_answer(&d),
+            Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Player {
+                player: PlayerId(1),
+            }]),
             Reason::ResolveDiscard => d
                 .pick_one(&Candidate::Object {
                     object: d.allowed_objects()[0],
@@ -135,6 +139,12 @@ fn opus_magecraft_and_cast_from_zone_triggers() {
     for (raw, name, h_chk, fb_chk) in [
         (TACKLE_ARTIST, "Tackle Artist", "pt 0=5/4", "pt 0=7/6"),
         (MUSE_SEEKER, "Muse Seeker", "hand 0=0", "hand 0=1"),
+        (
+            EXHIBITION_TIDECALLER,
+            "Exhibition Tidecaller",
+            "lib 1=17",
+            "lib 1=7",
+        ),
         (
             EXPRESSIVE_FIREDANCER,
             "Expressive Firedancer",
