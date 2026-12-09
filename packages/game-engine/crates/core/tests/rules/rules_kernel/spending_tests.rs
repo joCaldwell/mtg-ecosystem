@@ -9,32 +9,22 @@ fn selection(black: i64, green: i64) -> BTreeMap<Color, Quantity> {
 }
 fn spending_game() -> Game {
     let mut g = game();
-    {
-        let selected_answer = g.next_test_decision().cast(CardId(0));
-        Driver::answer(&mut g, u64::MAX, selected_answer)
-    };
+    let d = g.req();
+    g.reply(&d, d.cast(CardId(0)));
     for card in 1..=9 {
-        let object = g.object_id(CardId(card)).unwrap();
-        {
-            let selected_answer = g.next_test_decision().activate_mana(object);
-            Driver::answer(&mut g, u64::MAX, selected_answer)
-        };
+        let d = g.req();
+        g.reply(&d, d.activate_mana(g.obj(card)));
     }
-    {
-        let selected_answer = Answer::Pay {
+    let d = g.req();
+    g.reply(
+        &d,
+        Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
             },
-        };
-        Driver::answer(&mut g, u64::MAX, selected_answer)
-    };
-    assert!(matches!(
-        Driver::request(&mut g, u64::MAX),
-        Decision {
-            reason: Reason::SpendMana { .. },
-            ..
-        }
-    ));
+        },
+    );
+    assert!(matches!(g.req().reason, Reason::SpendMana { .. }));
     g
 }
 
@@ -43,32 +33,19 @@ fn player_selects_generic_colors_and_both_branches_recover_exactly() {
     let g = spending_game();
     for (spending, remaining_b, remaining_g) in [(selection(2, 4), 2, 1), (selection(4, 2), 0, 3)] {
         let mut branch = g.fork();
-        {
-            let selected_answer = Answer::Pay {
+        let d = branch.req();
+        branch.reply(
+            &d,
+            Answer::Pay {
                 pay: PayAnswer::Spend {
                     unrestricted: spending.clone(),
                 },
-            };
-            Driver::answer(&mut branch, u64::MAX, selected_answer)
-        };
-        Driver::request(&mut branch, u64::MAX);
+            },
+        );
+        branch.req();
         assert_eq!(branch.mana(PlayerId(0), Color::B), Some(remaining_b.into()));
         assert_eq!(branch.mana(PlayerId(0), Color::G), Some(remaining_g.into()));
-        let restored = Game::restore(
-            branch.prepared.as_ref().clone(),
-            &branch.snapshot().unwrap(),
-        )
-        .unwrap();
-        let replay =
-            Game::replay(branch.prepared.as_ref().clone(), &branch.replay_journal()).unwrap();
-        assert_eq!(
-            branch.state_digest().unwrap(),
-            restored.state_digest().unwrap()
-        );
-        assert_eq!(
-            branch.state_digest().unwrap(),
-            replay.state_digest().unwrap()
-        );
+        branch.checked_recoverable();
         assert!(branch.trace().occurrences().any(|event| matches!(event,
             OccurrenceResult { actual: EventFacts { mana: Some(ManaChange { spending: actual, .. }), .. }, .. } if actual == &spending
         )));
@@ -147,15 +124,8 @@ fn invalid_selections_do_not_mutate_state_receipts_or_history() {
     Driver::request(&mut g, u64::MAX);
 }
 
-fn query(game: &Game, mut result: QueryResult) -> QueryValue {
-    for _ in 0..200 {
-        match result {
-            QueryResult::Complete(value) => return value,
-            QueryResult::Incomplete { work, .. } => result = game.resume_work(work, Budget::new(1)),
-            QueryResult::Rejected(reason) => panic!("query rejected: {reason:?}"),
-        }
-    }
-    panic!("query budget exhausted")
+fn query(game: &Game, result: QueryResult) -> QueryValue {
+    crate::support::complete(game, result)
 }
 
 #[test]

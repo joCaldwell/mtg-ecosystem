@@ -3,16 +3,11 @@
 //! checks. Each case has a neighbour with the opposite outcome. CR 110.1, 201.5, 400.7, 608.2b-c, 608.2h, 700.2,
 //! 700.7. Player anaphors: CR 118.12, 603.2, 608.2c.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::tests::card_fixture as record;
 use super::*;
 use crate::compile_frozen_witness as compile;
 use crate::reference_trace::{Bound, Resolved, traced};
 use crate::resolution::{RefEntry, ResolvedRef, ResolvedRefTarget};
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 const FABLED_HERO: &str = record!("f9fd9b1c-4c00-4db7-bbfe-7fd5d8bb9258");
 const BLOODCRAZED_HOPLITE: &str = record!("b1f441ce-7619-4ab5-ab36-724ed0a76728");

@@ -1,6 +1,6 @@
 use super::*;
 use mtg_compiler::compile_frozen_witness as compile_fixture;
-use mtg_core::{Budget, Game, MatchConfig, Prepared, QueryResult, QueryValue};
+use mtg_core::{Budget, Game, QueryResult, QueryValue};
 #[cfg(test)]
 mod reactive_tests {}
 
@@ -8,60 +8,10 @@ mod reactive_tests {}
 mod board {
     use super::*;
     pub(super) fn view() -> PermittedView {
-        let p = Prepared::admit_pod(
-            mtg_compiler::catalog::embedded_catalog("match").unwrap(),
-            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(3)).unwrap(),
-        )
-        .unwrap();
-        let mut g = Game::new(p);
-        g.advance(Budget::unlimited());
-        let QueryResult::Complete(QueryValue::Observation(o)) =
-            g.observe(PlayerId(3), Budget::unlimited())
-        else {
-            panic!("view")
-        };
-        let mut v = o.view;
-        v.objects.clear();
-        v.stack.clear();
-        v.commanders.clear();
-        v
+        crate::policy::empty_policy_view()
     }
     pub(super) fn card(c: &Catalog, name: &str, owner: u8, zone: Zone) -> VisibleObject {
-        let d = c.definitions.iter().find(|d| d.name == name).unwrap();
-        VisibleObject {
-            entry_selection: None,
-            faces: None,
-            face_down: false,
-            exiled_by: None,
-            phased_out: false,
-            entered_this_turn: false,
-            mana_ability_used: None,
-            attached_to: None,
-            attached_player: None,
-            attachments: vec![],
-            keywords: d.keywords.clone(),
-            granted_abilities: vec![],
-            gained_abilities: vec![],
-            copy_exceptions: vec![],
-            restrictions: vec![],
-            activation_ban: None,
-            token: None,
-            loyalty_counters: 0.into(),
-            loyalty_used_this_turn: false,
-            plus_one_counters: 0.into(),
-            counters: vec![],
-            characteristics: Some(d.characteristics.clone()),
-            names: Some(vec![d.name.clone()]),
-            marked_damage: 0.into(),
-            attack_ready: true,
-            handle: ObjectHandle(name.into()),
-            oracle_id: d.oracle_id.clone(),
-            copied_oracle_id: None,
-            owner: PlayerId(owner),
-            controller: PlayerId(owner),
-            zone,
-            tapped: false,
-        }
+        crate::policy::visible_card(c, name, owner, zone)
     }
 }
 

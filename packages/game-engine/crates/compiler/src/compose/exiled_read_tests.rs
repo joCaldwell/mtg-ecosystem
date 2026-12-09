@@ -2,17 +2,11 @@
 //! step's result (CR 608.2h): exact frozen rows, each guard pinned by a
 //! neighbour that fails it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::tests::{EditedSource, Fixture, changed, composed};
+use super::tests::{EditedSource, Fixture, card_fixture as record, changed, composed};
 use super::*;
 use crate::tests::CURRENT;
 use kir::Node;
 use serde_json::json;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 const NEGATIVE_ZONE_PORTAL: &str = record!("8430ae03-2d4c-4031-aa29-4d53815ded78");
 const SCRIB_NIBBLERS: &str = record!("458800d3-47b7-4f28-8371-25c8d1e60011");

@@ -5,77 +5,10 @@ fn root() -> Game {
     root_with_mulligans(2)
 }
 fn root_with_mulligans(mulligans: u8) -> Game {
-    let catalog = FixtureCatalog::Match.get().clone();
-    let mut g = Game::with_trace(
-        Prepared::admit_pod(
-            catalog,
-            MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap(),
-        )
-        .unwrap(),
-        TraceMode::Off,
-    );
-    for _ in 0..100 {
-        let Advance::AwaitingDecision(r) = g.advance(Budget::unlimited()) else {
-            panic!("opening")
-        };
-        if matches!(
-            r,
-            Decision {
-                player: PlayerId(0),
-                reason: Reason::Priority,
-                ..
-            }
-        ) && g.turn().step == TurnStep::PrecombatMain
-            && g.state.rules.passes.is_empty()
-        {
-            return g;
-        }
-        let response = match &r {
-            Decision {
-                reason: Reason::OpeningHandAction,
-                ..
-            } => Answer::Pick {
-                picks: vec![vec![]],
-            },
-            Decision {
-                player,
-                reason:
-                    Reason::OpeningHand {
-                        mulligans_taken, ..
-                    },
-                ..
-            } => r.select(Candidate::Flag {
-                flag: if player.0 == 0 && *mulligans_taken < mulligans {
-                    Flag::Mulligan
-                } else {
-                    Flag::Keep
-                },
-            }),
-            found @ Decision {
-                reason: Reason::BottomOpening,
-                ..
-            } => {
-                let count = &found.required_count();
-                let candidates = found.objects_offered();
-                r.order_objects(candidates.iter().rev().take(*count).copied().collect())
-            }
-            Decision {
-                reason: Reason::Priority,
-                ..
-            } => Answer::Pick {
-                picks: vec![vec![0]],
-            },
-            _ => panic!("unexpected opening {r:?}"),
-        };
-        g.respond(r.player, r.id, response).unwrap();
-    }
-    panic!("root cap")
+    super::tests::opening_root(mulligans, true)
 }
 fn complete(g: &Game) -> SearchCapture {
-    match g.capture_search(PlayerId(0), Budget::unlimited()) {
-        CaptureOutcome::Complete(c) => c,
-        _ => panic!("supported capture"),
-    }
+    super::tests::capture(g)
 }
 fn old_history(c: &SearchCapture) -> Vec<PermittedView> {
     c.data()

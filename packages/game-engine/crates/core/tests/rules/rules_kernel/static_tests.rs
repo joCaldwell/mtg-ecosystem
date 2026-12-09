@@ -21,13 +21,7 @@ fn board(abilities: Vec<(&str, StaticEffect)>) -> Board {
         });
         definition.capabilities = definition.requirements();
     }
-    Board::new(catalog, "static-rules")
-}
-
-fn hand(owner: u8) -> Zone {
-    Zone::Hand {
-        owner: PlayerId(owner),
-    }
+    Board::from_catalog(catalog, "static-rules")
 }
 
 fn creatures() -> Scope {
@@ -35,14 +29,14 @@ fn creatures() -> Scope {
 }
 
 fn characteristics(game: &Game, card: u32) -> Characteristics {
-    game.characteristics(Driver::object(game, card)).unwrap()
+    game.characteristics(game.obj(card)).unwrap()
 }
 
 fn pass_round(game: &mut Game) {
     for _ in 0..4 {
         Driver::pass(game);
     }
-    let _ = Driver::request(game, u64::MAX);
+    let _ = game.req();
 }
 
 #[test]
@@ -107,17 +101,16 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
                 ),
             ),
         ])
-        .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-        .card("Icy Manipulator", 0, 0, Zone::Battlefield)
-        .card("Darksteel Relic", 0, 0, hand(0))
-        .card("Sol Ring", 0, 0, hand(0))
-        .card("Forest", 0, 0, Zone::Battlefield)
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Icy Manipulator")
+        .hand(0, "Darksteel Relic")
+        .hand(0, "Sol Ring")
+        .battlefield(0, "Forest")
         .empty_libraries()
         .prepare(),
     );
 
-    Driver::cast(&mut game, CardId(2));
-    Driver::pay(&mut game, &[]);
+    game.play_spell(2).pay(&[]).to_priority();
     pass_round(&mut game);
     let red = characteristics(&game, 0);
     assert_eq!(
@@ -125,8 +118,7 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
         (vec![Color::R], Some(3.into()), Some(4.into()))
     );
 
-    Driver::cast(&mut game, CardId(3));
-    Driver::pay(&mut game, &[4]);
+    game.play_spell(3).pay(&[4]).to_priority();
     pass_round(&mut game);
     let blue = characteristics(&game, 0);
     assert_eq!(
@@ -134,7 +126,7 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
         (vec![Color::U], Some(7.into()), Some(5.into()))
     );
     assert!(
-        game.current_keywords(Driver::object(&game, 0))
+        game.current_keywords(game.obj(0))
             .contains(&KeywordAbility::Flying)
     );
 }
@@ -167,16 +159,15 @@ fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
     });
     let mut game = Game::new(
         board(vec![("Darksteel Relic", tax), ("Sol Ring", reduction)])
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Sol Ring", 0, 0, Zone::Battlefield)
-            .card("Grizzly Bears", 0, 0, hand(0))
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
+            .battlefield(0, "Darksteel Relic")
+            .battlefield(0, "Sol Ring")
+            .hand(0, "Grizzly Bears")
+            .battlefield_n(0, "Forest", 2)
             .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(2));
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert!(matches!(decision.reason, Reason::Mana { .. }));
     let paid = ManaCost {
         generic: 0.into(),
@@ -210,25 +201,21 @@ fn static_combat_restrictions_override_attack_requirements() {
             ),
         ])
         .step(TurnStep::BeginningCombat)
-        .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-        .card("Isamaru, Hound of Konda", 0, 0, Zone::Battlefield)
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Isamaru, Hound of Konda")
         .empty_libraries()
         .prepare(),
     );
     pass_round(&mut game);
-    let choice = Driver::request(&mut game, u64::MAX);
+    let choice = game.req();
     assert!(matches!(choice.reason, Reason::Attackers));
     assert!(
         game.respond(choice.player, choice.id, choice.attack(vec![]))
             .is_err()
     );
-    let bear = Driver::object(&game, 0);
-    Driver::answer(
-        &mut game,
-        u64::MAX,
-        choice.attack(vec![(bear, PlayerId(1))]),
-    );
-    let _ = Driver::request(&mut game, u64::MAX);
+    let bear = game.obj(0);
+    game.reply(&choice, choice.attack(vec![(bear, PlayerId(1))]));
+    let _ = game.req();
     assert_eq!(game.state.rules.combat.len(), 1);
     assert_eq!(game.state.rules.combat[0].attacker, bear);
 }
@@ -274,36 +261,32 @@ fn static_type_changes_feed_layer_six_and_flash_permission_respects_caster() {
             ),
         ])
         .step(TurnStep::Upkeep)
-        .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-        .card("Grizzly Bears", 0, 0, hand(0))
-        .card("Forest", 0, 0, Zone::Battlefield)
-        .card("Forest", 0, 0, Zone::Battlefield)
-        .card("Grizzly Bears", 1, 1, hand(1))
+        .battlefield(0, "Darksteel Relic")
+        .hand(0, "Grizzly Bears")
+        .battlefield_n(0, "Forest", 2)
+        .hand(1, "Grizzly Bears")
         .empty_libraries()
         .prepare(),
     );
     assert!(!characteristics(&game, 1).has_type(CardKind::Artifact));
-    Driver::cast(&mut game, CardId(1));
-    Driver::pay(&mut game, &[2, 3]);
+    game.play_spell(1).pay(&[2, 3]).to_priority();
     Driver::pass(&mut game);
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert_eq!(decision.player, PlayerId(1));
     assert!(
         decision
             .index(&Candidate::Action {
-                action: Action::Cast {
-                    card: Driver::object(&game, 4)
-                },
+                action: Action::Cast { card: game.obj(4) },
             })
             .is_none()
     );
     for _ in 0..3 {
         Driver::pass(&mut game);
     }
-    let _ = Driver::request(&mut game, u64::MAX);
+    let _ = game.req();
     assert!(characteristics(&game, 1).has_type(CardKind::Artifact));
     assert!(
-        game.current_keywords(Driver::object(&game, 1))
+        game.current_keywords(game.obj(1))
             .contains(&KeywordAbility::Reach)
     );
 }
@@ -395,18 +378,14 @@ fn a_layer_four_gate_counts_after_the_effects_it_depends_on() {
     // The gated effect is older; the Signet enters later.
     let mut game = Game::new(
         statics()
-            .card("Icy Manipulator", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Izzet Signet", 0, 0, hand(0))
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
+            .battlefield(0, "Icy Manipulator")
+            .battlefield_n(0, "Darksteel Relic", 3)
+            .hand(0, "Izzet Signet")
+            .battlefield_n(0, "Forest", 2)
             .libraries("Forest", 2)
             .prepare(),
     );
-    Driver::cast(&mut game, CardId(4));
-    Driver::pay(&mut game, &[5, 6]);
+    game.play_spell(4).pay(&[5, 6]).to_priority();
     pass_round(&mut game);
     let signet = characteristics(&game, 4);
     assert!(signet.has_type(CardKind::Land) && !signet.has_type(CardKind::Artifact));
@@ -414,33 +393,24 @@ fn a_layer_four_gate_counts_after_the_effects_it_depends_on() {
     // The gated effect enters later.
     let mut game = Game::new(
         statics()
-            .card("Izzet Signet", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Icy Manipulator", 0, 0, hand(0))
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
+            .battlefield(0, "Izzet Signet")
+            .battlefield_n(0, "Darksteel Relic", 3)
+            .hand(0, "Icy Manipulator")
+            .battlefield_n(0, "Forest", 4)
             .libraries("Forest", 2)
             .prepare(),
     );
-    Driver::cast(&mut game, CardId(4));
-    Driver::pay(&mut game, &[5, 6, 7, 8]);
+    game.play_spell(4).pay(&[5, 6, 7, 8]).to_priority();
     pass_round(&mut game);
-    assert!(game.current(Driver::object(&game, 4)).unwrap().zone == Zone::Battlefield);
+    assert_eq!(game.card_zone(4), Some(Zone::Battlefield));
     assert_eq!(relics(&game, &[1, 2, 3]), vec![(false, None); 3]);
     // A fifth artifact meets the gate: the other artifacts are 2/2
     // creatures, and the Signet, a land, is not among them.
     let game = Game::new(
         statics()
-            .card("Izzet Signet", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Icy Manipulator", 0, 0, Zone::Battlefield)
+            .battlefield(0, "Izzet Signet")
+            .battlefield_n(0, "Darksteel Relic", 4)
+            .battlefield(0, "Icy Manipulator")
             .libraries("Forest", 2)
             .prepare(),
     );

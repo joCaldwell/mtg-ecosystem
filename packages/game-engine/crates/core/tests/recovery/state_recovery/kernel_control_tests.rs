@@ -91,17 +91,14 @@ pub(crate) fn suspended_control() -> Game {
 }
 
 fn answer(game: &mut Game, response: Answer) {
-    let next = game.advance(Budget::unlimited());
-    let Advance::AwaitingDecision(request) = next else {
-        panic!("expected a decision, got {next:?}")
-    };
-    game.respond(request.player, request.id, response).unwrap();
+    let request = game.req();
+    game.reply(&request, response);
 }
 
 fn choose_creature(game: &mut Game) {
-    let request = game.next_test_decision();
+    let request = game.req();
     assert_eq!(request.reason, Reason::ResolveObjectChoice);
-    answer(game, request.pick_object(request.objects_offered()[0]));
+    game.reply(&request, request.pick_object(request.objects_offered()[0]));
 }
 
 #[test]
@@ -177,9 +174,7 @@ fn nested_controls_restore_and_replay_at_live_choices() {
         game.validate_state().unwrap();
         for (seat, player) in game.state.rules.players.iter().enumerate() {
             let delta = if seat == 0 { -2 } else { 2 };
-            let mut expected = before[seat].clone();
-            expected.add(&Quantity::from(delta));
-            assert_eq!(player.life, expected);
+            assert_eq!(player.life, plus(&before[seat], delta));
         }
         assert!(game.state.rules.frames.is_empty());
     }
@@ -195,26 +190,14 @@ fn nested_controls_restore_and_replay_at_live_choices() {
 #[test]
 fn declining_optional_and_unless_payments_follows_only_selected_branches() {
     let mut g = suspended_control();
-    let mut expected = g.state.rules.players[0].life.clone();
-    let decline = Candidate::Flag {
-        flag: Flag::Decline,
-    };
-    let optional = g.next_test_decision().select(decline.clone());
-    answer(&mut g, optional);
+    let before = g.life(0);
+    g.answer_optional(false);
     choose_creature(&mut g);
     for _ in 0..2 {
-        let payment = g.next_test_decision().select(decline.clone());
-        answer(&mut g, payment);
+        g.answer_optional(false);
     }
-    assert!(matches!(
-        g.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(Decision {
-            reason: Reason::Priority,
-            ..
-        })
-    ));
-    expected.add(&Quantity::from(21));
-    assert_eq!(g.state.rules.players[0].life, expected);
+    assert_eq!(g.req().reason, Reason::Priority);
+    assert_eq!(g.life(0), plus(&before, 21));
     g.validate_state().unwrap();
 }
 

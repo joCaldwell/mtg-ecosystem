@@ -76,12 +76,7 @@ fn pass_round(game: &mut Game, start: u8) {
     ));
 }
 fn observe(game: &Game, viewer: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        game.observe(PlayerId(viewer), Budget::unlimited())
-    else {
-        panic!()
-    };
-    o
+    game.observe_seat(viewer)
 }
 #[test]
 fn each_opponent_can_respond_and_each_top_requires_its_own_pass_round() {
