@@ -226,7 +226,8 @@ def register_cut(args, name):
                 'predecessor fixture pins disagree with provenance')
         ids = sorted(before.keys() | set(args.fixture))
         pretty(staged / 'accepted-archives.json', [entry])
-        pretty(staged / 'provenance.json', {**provenance, 'records': []})
+        pretty(staged / 'provenance.json', {**provenance, 'rules_edition': header['rules']['edition'],
+                                            'rules_sha256': header['rules']['sha256'], 'records': []})
         (staged / entry['manifest_file']).write_bytes(raw)
 
         def sim(*command):
