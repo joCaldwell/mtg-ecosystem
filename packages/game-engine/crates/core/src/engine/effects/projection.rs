@@ -421,8 +421,9 @@ fn project_effect<
                     S::Target { target } => S::Target {
                         target: target_view(*target)?,
                     },
-                    S::Creatures {} => S::Creatures {},
-                    S::CreaturesWithoutFlying {} => S::CreaturesWithoutFlying {},
+                    S::Matching { filter } => S::Matching {
+                        filter: filter.clone(),
+                    },
                 },
                 restriction: *restriction,
                 duration,

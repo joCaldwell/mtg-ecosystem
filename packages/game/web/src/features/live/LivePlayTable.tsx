@@ -717,7 +717,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const [firstStrike, setFirstStrike] = useState<string | null>(null);
   if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
   return <div ref={scope} className={styles.live}>
-    <LiveBar turn={view.turn.number} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
+    <LiveBar turn={view.turn.number} round={log.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
       owner={view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`}
       firstStrike={firstStrike === combatKey} combats={combats} combatToCome={combatToCome} stops={stops} onStopsChange={onStopsChange} primary={primary} back={back}
       rules={{ every: rules.every, game: rules.game, onChange: (next) => onRulesChange?.(next),

@@ -604,9 +604,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
-                                (S::Creatures {}, S::Creatures {})
-                                | (S::CreaturesWithoutFlying {}, S::CreaturesWithoutFlying {}) => {
-                                    e.target_handles.is_empty()
+                                (S::Matching { filter }, S::Matching { filter: saved }) => {
+                                    filter == saved && e.target_handles.is_empty()
                                 }
                                 _ => false,
                             }
