@@ -55,6 +55,26 @@
   .strip:is(:hover, :focus-within) .crop img { transform: scale(var(--art-gallery-zoom)); }
 }
 
+/* The editor's header: the commander's art at native size on the right,
+   fading left into the black canvas the title sits on, over a dim blurred
+   wash of the same art. */
+.editor {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--deck-tint) var(--art-editor-tint), transparent), transparent), var(--bg);
+  flex: none;
+  overflow: clip;
+  border-bottom: 1px solid var(--line);
+}
+.editor[data-art] { padding-top: 0; }
+.editor .visual { inset: 0 0 0 auto; width: min(100%, var(--art-editor-width)); height: 100%; mask-image: var(--art-editor-mask); }
+.editor .visual:has(.crop + .crop) { width: min(100%, var(--art-editor-pair-width)); }
+.editor .crop { overflow: hidden; }
+.editor .crop img { object-position: center top; }
+.editor .visual::after { background: var(--art-editor-bottom); }
+.editor::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--art-editor-scrim); pointer-events: none; }
+.atmosphere { position: absolute; inset: 0; z-index: -2; display: flex; overflow: hidden; opacity: var(--art-editor-wash-opacity); pointer-events: none; }
+.atmosphere img { width: 100%; min-width: 0; object-fit: cover; filter: blur(var(--art-editor-blur)); }
+.editor .credit { top: auto; bottom: var(--s-3); right: var(--s-4); transform: none; }
+
 .backdrop .visual { height: calc(var(--band) + var(--s-8)); }
 .backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
 
