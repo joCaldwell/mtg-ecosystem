@@ -6,17 +6,8 @@
 //! Pinned CR 601.2b-c, 608.2c, 700.2a, 700.2c-d:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Tiers, definition_tiers};
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_contracts::kir::Tiers;
+use mtg_witness::record;
 
 const AUSTERE_COMMAND: &str = record!("09cc8709-fe10-472a-b05c-e89f3523018d");
 const INVOKE_THE_FIREMIND: &str = record!("2037659f-2efe-4321-afaf-961bbec35e9e");
@@ -27,33 +18,19 @@ const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
 /// A main-phase board whose catalog adds the frozen modal `cards`.
 /// Each must lower with a modal declaration and earn `Executes` only.
 fn board(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen modal witness failed: {result:?}");
-        };
-        assert!(definition.modal_spell.is_some(), "{}", definition.name);
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-modal-witness").step(TurnStep::PrecombatMain)
+    mtg_witness::board_defs(cards.iter().map(|raw| {
+        let def = mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
+        assert!(def.modal_spell.is_some(), "{}", def.name);
+        def
+    }))
 }
 
-/// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
     assert_restorable(g);
 }
 
-/// The next decision, which must be `seat`'s `reason`, after a check.
 fn expect(g: &mut Game, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {
-    let d = Driver::request(g, u64::MAX);
-    assert_eq!((d.player, &d.reason), (PlayerId(seat), &reason), "{d:?}");
-    checked(g);
-    d
+    g.expect_decision(seat, reason)
 }
 
 /// The offered mode masks of the pending mode decision, in offer order.
@@ -71,7 +48,7 @@ fn offered(d: &Decision<Rules>) -> Vec<u8> {
 /// checking that exactly `masks` were offered.
 fn cast_modes(g: &mut Game, masks: &[u8], mask: u8) {
     Driver::cast(g, CardId(0));
-    let d = expect(g, 0, Reason::ChooseModes);
+    let d = g.expect_decision(0, Reason::ChooseModes);
     assert!(matches!(d.shape, Shape::Pick { .. }), "{d:?}");
     assert_eq!(offered(&d), masks);
     let chosen = d
@@ -79,32 +56,15 @@ fn cast_modes(g: &mut Game, masks: &[u8], mask: u8) {
         .iter()
         .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
         .unwrap();
-    g.respond(d.player, d.id, d.pick_one(chosen).unwrap())
-        .unwrap();
+    g.reply(&d, d.pick_one(chosen).unwrap());
 }
 
-/// Resolve to an empty stack, then prove replay from the journal.
 fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("no empty-stack priority");
+    g.settle_and_recover();
 }
 
 fn zone(g: &Game, card: u32) -> Option<Zone> {
-    g.zone(Driver::object(g, card))
+    g.card_zone(card)
 }
 
 fn graveyard(seat: u8) -> Option<Zone> {
@@ -114,17 +74,7 @@ fn graveyard(seat: u8) -> Option<Zone> {
 }
 
 fn hand_size(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == (Zone::Hand {
-                    owner: PlayerId(seat),
-                })
-        })
-        .count()
+    g.hand_cards(seat).len()
 }
 
 /// Cleansing Nova: "Choose one — • Destroy all creatures. • Destroy all

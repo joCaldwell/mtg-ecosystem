@@ -18,16 +18,9 @@
 //! zone, spells and permanents (CR 105.3, 611.3a, 613.1e); a later setter
 //! replaces the result (CR 613.7).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, StaticEffect, Tiers, ValueKind, definition_tiers,
-};
+use mtg_contracts::kir::{Change, ChangeOp, ColorsValue, StaticEffect, Tiers, ValueKind};
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "{T}: Target creature becomes the color of your choice until end of turn."
 const TIDAL_VISIONARY: &str = record!("8fc72080-8d4d-427d-ae30-065bc8ee9a28");
@@ -84,60 +77,37 @@ fn catalog() -> Catalog {
     ])
 }
 
-/// The witness catalog plus `cards`, each lowered at its expected tiers.
 fn catalog_of(cards: &[(&str, Tiers)]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, tiers) in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("chosen colour witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            tiers,
-            "{}",
-            definition.name
-        );
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+    mtg_witness::catalog_defs(
+        cards
+            .iter()
+            .map(|&(raw, tiers)| mtg_witness::lower_tiers(raw, tiers)),
+    )
 }
 
 /// Seat 0's precombat main: Tidal Visionary, Distorting Lens, seat 1's
 /// Yargle and Multani, seat 0's Grizzly Bears, Terror in hand, two
 /// Swamps and Alchor's Tomb.
 fn game() -> Game {
-    let board = Board::new(catalog(), "cap54-chosen-colour")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Tidal Visionary", 0, 0, false)
-        .permanent_or_hand("Distorting Lens", 0, 0, false)
-        .permanent_or_hand("Yargle and Multani", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Terror", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Alchor's Tomb", 0, 0, false);
-    let mut g = Game::with_trace(
-        board.libraries("Island", 8).seed([54; 32]).prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::request(&mut g, u64::MAX);
-    g
+    Board::from_catalog(catalog(), "cap54-chosen-colour")
+        .battlefield(0, "Tidal Visionary")
+        .battlefield(0, "Distorting Lens")
+        .battlefield(1, "Yargle and Multani")
+        .battlefield(0, "Grizzly Bears")
+        .hand(0, "Terror")
+        .battlefield_n(0, "Swamp", 2)
+        .battlefield(0, "Alchor's Tomb")
+        .libraries("Island", 8)
+        .seed([54; 32])
+        .start()
 }
 
 fn object(g: &Game, card: u32) -> ObjectId {
-    Driver::object(g, card)
+    g.obj(card)
 }
 
 fn colors(g: &Game, card: u32) -> Vec<Color> {
-    g.characteristics(object(g, card)).unwrap().colors
+    g.characteristics(g.obj(card)).unwrap().colors
 }
 
 fn checked(g: &Game) {
@@ -147,19 +117,13 @@ fn checked(g: &Game) {
 
 /// Seat 0 activates `source`'s ability at `target`.
 fn activate(g: &mut Game, source: u32, target: u32) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert_eq!((d.reason.clone(), d.player), (Reason::Priority, P0));
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: object(g, source),
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    let d = Driver::request(g, u64::MAX);
+    g.activate(source, 0);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let target = object(g, target);
-    g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
+    let target = g.obj(target);
+    g.reply(&d, d.targets(vec![target]));
 }
 
 /// Pass priority until the colour is asked.
@@ -202,20 +166,7 @@ fn settle(g: &mut Game) {
 }
 
 fn next_turn(g: &mut Game) {
-    let turn = g.state.rules.turn.number;
-    for _ in 0..100 {
-        let r = Driver::request(g, u64::MAX);
-        if g.state.rules.turn.number > turn {
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
-            Reason::Attackers => r.attack(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("cleanup did not finish");
+    g.next_turn();
 }
 
 /// CR 608.2d: the colour is named as the ability resolves, after every

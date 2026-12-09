@@ -3,11 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const AINOK: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");

@@ -19,16 +19,10 @@
 //! 712.8c) or a face-down spell's (CR 708.4); a land face is played, not
 //! cast (CR 305.1).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Atom, PlayerAction, Pred, Tiers, definition_tiers};
+use mtg_contracts::kir::{Atom, PlayerAction, Pred, Tiers};
 use mtg_contracts::{CardKind, Color};
 use mtg_core::testkit::*;
-use mtg_witness::equipped::pay_to_priority;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// The rule sources, each executable.
 const RULES: [&str; 8] = [
@@ -59,30 +53,11 @@ const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (raw, rule) in RULES
-        .iter()
-        .map(|raw| (raw, true))
-        .chain(OTHERS.iter().map(|raw| (raw, false)))
-    {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("cast-prohibition witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        if rule {
-            assert_eq!(
-                definition_tiers(&definition).unwrap(),
-                Tiers::EXECUTES,
-                "{}",
-                definition.name
-            );
-        }
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
+    let defs = RULES
+        .into_iter()
+        .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
+        .chain(OTHERS.into_iter().map(mtg_witness::lower));
+    let mut catalog = mtg_witness::catalog_defs(defs);
     // A test-only "{T}: this deals 1 damage to any target".
     let nighthawk = catalog
         .definitions
@@ -90,9 +65,6 @@ fn catalog() -> Catalog {
         .find(|d| d.name == "Vampire Nighthawk")
         .unwrap();
     Driver::add_damage_activation(nighthawk, 1.into());
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog
 }
 
@@ -119,10 +91,6 @@ fn game(cards: &[(&str, u8, bool)], top: Option<&str>) -> Game {
 fn checked(g: &Game) {
     assert_restorable(g);
     assert_recoverable(g.into());
-}
-
-fn player(player: PlayerId) -> TargetEntity {
-    TargetEntity::Player { player }
 }
 
 fn object(g: &Game, id: u32) -> TargetEntity {
@@ -195,7 +163,7 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
             return;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
@@ -249,8 +217,7 @@ fn dromoka_stops_opponents_casting_in_your_turn_until_it_leaves() {
     );
     assert_eq!(restricted(&g), [false, true, true, true]);
     assert!(offered(&mut g, P0, BOLT));
-    Driver::cast(&mut g, CardId(BOLT));
-    pay_to_priority(&mut g, u64::MAX, vec![player(P1)]);
+    g.play_spell(BOLT).target_player(P1.0).to_priority();
     checked(&g);
     Driver::pass(&mut g);
     assert!(!offered(&mut g, P1, THEIR_BOLT));
@@ -265,7 +232,7 @@ fn dromoka_stops_opponents_casting_in_your_turn_until_it_leaves() {
     settle(&mut g);
 
     let target = object(&g, DROMOKA);
-    mtg_witness::equipped::cast(&mut g, u64::MAX, SWORDS, vec![target]);
+    g.play_spell(SWORDS).targets(vec![target]).resolve();
     checked(&g);
     assert_eq!(zone(&g, DROMOKA), Zone::Exile);
     assert_eq!(restricted(&g), [false; 4]);
@@ -311,7 +278,7 @@ fn barracuda_grants_flash_but_not_in_your_turn() {
     at(&mut g, P1, P1, TurnStep::Upkeep);
     assert_eq!(restricted(&g), [false; 4]);
     assert!(offered(&mut g, P1, THEIR_BEARS));
-    mtg_witness::equipped::cast(&mut g, u64::MAX, THEIR_BEARS, vec![]);
+    g.play_spell(THEIR_BEARS).resolve();
     checked(&g);
     assert_eq!(zone(&g, THEIR_BEARS), Zone::Battlefield);
     at(&mut g, P0, P1, TurnStep::Upkeep);
@@ -358,15 +325,13 @@ fn silence_stops_every_opponent_for_the_rest_of_the_turn() {
     assert_eq!(g.state.rules.players[0].life, Quantity::from(40));
     Driver::pass(&mut g);
     priority(&mut g, P1);
-    Driver::cast(&mut g, CardId(THEIR_BOLT));
-    pay_to_priority(&mut g, u64::MAX, vec![player(P0)]);
+    g.play_spell(THEIR_BOLT).target_player(P0.0).to_priority();
     for seat in [P1, P2, P3] {
         priority(&mut g, seat);
         Driver::pass(&mut g);
     }
     priority(&mut g, P0);
-    Driver::cast(&mut g, CardId(SILENCE));
-    pay_to_priority(&mut g, u64::MAX, vec![]);
+    g.play_spell(SILENCE).to_priority();
     for seat in [P0, P1, P2, P3] {
         priority(&mut g, seat);
         Driver::pass(&mut g);
@@ -488,7 +453,7 @@ fn steel_golem_stops_its_controller_casting_creature_spells() {
 
     let target = object(&g, GOLEM);
     Driver::action(&mut g, Action::CastBackFace { card: twins });
-    pay_to_priority(&mut g, u64::MAX, vec![target]);
+    g.finish_pay().targets(vec![target]).to_priority();
     checked(&g);
     settle(&mut g);
     assert_eq!(zone(&g, GOLEM), Zone::Exile);
@@ -563,7 +528,7 @@ fn llawan_stops_opponents_casting_blue_creature_spells() {
     }
     let target = object(&g, LLAWAN);
     Driver::action(&mut g, Action::CastBackFace { card: borrower });
-    pay_to_priority(&mut g, u64::MAX, vec![target]);
+    g.finish_pay().targets(vec![target]).to_priority();
     checked(&g);
     settle(&mut g);
     assert_eq!(zone(&g, LLAWAN), Zone::Hand { owner: P0 });

@@ -8,46 +8,28 @@
 use super::*;
 use mtg_contracts::kir::{Amount, SpellCostChange, StaticEffect, StaticRule};
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
-const KIORAS_DISMISSAL: &str = r7!("6f866b14-dcdd-4c7d-b935-6db431d83b86");
-const CONSIGN_TO_DUST: &str = r7!("8ac493f2-9519-44d7-b6ac-8c020ad2cede");
-const SPHERE_OF_RESISTANCE: &str = r7!("09c96077-3804-4f12-a613-5bebc5e0413f");
-const HINATA_DAWN_CROWNED: &str = r7!("aee473c7-c659-421c-96b5-05f57ca2ed97");
-const AGONY_WARP: &str = r7!("377c217b-ddad-4e1a-9122-f347113d3dfa");
-const SHATTERING_BLOW: &str = r7!("dc9374df-134d-4d32-842e-991e2bfb2dc1");
-const SWAY_OF_ILLUSION: &str = r7!("9a7e2298-8855-43a7-8cb1-4b31e4058c3f");
-const PHALANX_FORMATION: &str = r7!("799e7bb4-b03c-4568-b321-7810868bdcd7");
-const DWARVEN_SONG: &str = r7!("29b7a220-cfcf-4b44-a5fb-737fd47d46cb");
-const HEARTS_ON_FIRE: &str = r7!("c7502366-1a13-473a-b952-a26ce2e21cf2");
-const WAVE_OF_INDIFFERENCE: &str = r7!("932a47fa-9b78-4c7b-8df8-65e0309d663c");
-const BLINDING_FLARE: &str = r7!("3c8b0a8a-8f80-4c3e-8f27-fb1df94aa0d4");
-const RUNED_ARCH: &str = r7!("32717625-46c6-45c5-ad0a-fb6a91f9878c");
+const KIORAS_DISMISSAL: &str = record!("6f866b14-dcdd-4c7d-b935-6db431d83b86");
+const CONSIGN_TO_DUST: &str = record!("8ac493f2-9519-44d7-b6ac-8c020ad2cede");
+const SPHERE_OF_RESISTANCE: &str = record!("09c96077-3804-4f12-a613-5bebc5e0413f");
+const HINATA_DAWN_CROWNED: &str = record!("aee473c7-c659-421c-96b5-05f57ca2ed97");
+const AGONY_WARP: &str = record!("377c217b-ddad-4e1a-9122-f347113d3dfa");
+const SHATTERING_BLOW: &str = record!("dc9374df-134d-4d32-842e-991e2bfb2dc1");
+const SWAY_OF_ILLUSION: &str = record!("9a7e2298-8855-43a7-8cb1-4b31e4058c3f");
+const PHALANX_FORMATION: &str = record!("799e7bb4-b03c-4568-b321-7810868bdcd7");
+const DWARVEN_SONG: &str = record!("29b7a220-cfcf-4b44-a5fb-737fd47d46cb");
+const HEARTS_ON_FIRE: &str = record!("c7502366-1a13-473a-b952-a26ce2e21cf2");
+const WAVE_OF_INDIFFERENCE: &str = record!("932a47fa-9b78-4c7b-8df8-65e0309d663c");
+const BLINDING_FLARE: &str = record!("3c8b0a8a-8f80-4c3e-8f27-fb1df94aa0d4");
+const RUNED_ARCH: &str = record!("32717625-46c6-45c5-ad0a-fb6a91f9878c");
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("target-count witness failed to lower: {result:?}");
-    };
-    definition_tiers(&definition).unwrap();
-    *definition
+    let def = mtg_witness::lower(raw);
+    definition_tiers(&def).unwrap();
+    def
 }
 
 fn board_of(definitions: Vec<Definition>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(definitions);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "cap60-strive").step(TurnStep::PrecombatMain)
+    mtg_witness::board_defs(definitions)
 }
 
 fn spell_cost(definition: &mut Definition) -> (&mut SpellCostChange, &mut Option<Amount>) {
@@ -690,8 +672,8 @@ fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
 /// cost's, KIR rejects it with a located reason.
 #[test]
 fn a_spell_target_count_outside_a_spell_cost_rejects() {
-    const LORESEEKERS_STONE: &str = r7!("28a21e56-b97f-487d-9a89-61c248192cec");
-    const PROPAGANDA: &str = r7!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd");
+    const LORESEEKERS_STONE: &str = record!("28a21e56-b97f-487d-9a89-61c248192cec");
+    const PROPAGANDA: &str = record!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd");
     let count = Some(Amount::SpellTargets { beyond: 0 });
     let mut stone = lowered(LORESEEKERS_STONE);
     stone.activated[0].cost_changes[0].multiplier = count.clone();

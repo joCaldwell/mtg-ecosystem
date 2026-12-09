@@ -7,20 +7,9 @@ use super::*;
 
 // The must-attack form reads as the attack-requirement combat rule from
 // grammar batch R7-1; earlier cuts' rows carry the retired variant.
-const ULAMOGS_CRUSHER: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/cards/597bce51-af89-4d13-9a97-667b4f4f4694.json"
-));
+const ULAMOGS_CRUSHER: &str = mtg_witness::record!("597bce51-af89-4d13-9a97-667b4f4f4694");
 const HAMMER_DROPPER: &str = record!("088c9fa7-65ec-48c6-90cc-9087bc9df43e");
 const BLADE_INSTRUCTOR: &str = record!("77cff683-013c-4568-8ae0-f86ef0590fe1");
-
-fn zone(g: &Game, object: ObjectId) -> Zone {
-    g.state.rules.objects[&object.card].zone
-}
-
-fn plus_one(g: &Game, object: ObjectId) -> Quantity {
-    g.current(object).unwrap().plus_one_counters.clone()
-}
 
 fn triggers_of(g: &Game, source: ObjectId) -> usize {
     g.state
@@ -57,12 +46,12 @@ fn attack(
     let mut offered = vec![];
     let mut declared = false;
     for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if declared && d.reason == Reason::Priority {
             return offered;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => {
                 declared = true;
                 d.attack(attacks.to_vec())
@@ -78,7 +67,7 @@ fn attack(
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the attack was never declared");
 }
@@ -87,13 +76,13 @@ fn attack(
 /// stack is empty.
 fn until_sacrifice(g: &mut Game) -> Option<Decision<Rules>> {
     for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         match &d.reason {
             Reason::Sacrifice => return Some(d),
             Reason::Priority if g.state.rules.stack.is_empty() => return None,
             Reason::Priority => {
-                let answer = mtg_witness::temporary::pass(&d);
-                g.respond(d.player, d.id, answer).unwrap();
+                let answer = default_answer(&d);
+                g.reply(&d, answer);
             }
             other => panic!("unexpected decision {other:?}"),
         }
@@ -104,7 +93,7 @@ fn until_sacrifice(g: &mut Game) -> Option<Decision<Rules>> {
 /// Cast the hand instant `card` at `target`, paying with `land`.
 fn cast_at(g: &mut Game, card: u32, target: ObjectId, land: u32) {
     Driver::cast(g, CardId(card));
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{:?}", d.reason);
     g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
     Driver::pay(g, &[land]);
@@ -116,21 +105,18 @@ fn cast_at(g: &mut Game, card: u32, target: ObjectId, land: u32) {
 /// Seat 2's permanent is never offered.
 #[test]
 fn annihilator_defending_player_sacrifices_n_of_their_choice() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[ULAMOGS_CRUSHER], TurnStep::BeginningCombat)
-                .permanent_or_hand("Ulamog's Crusher", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Grizzly Bears", 2, 2, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let [crusher, bears, first, second, other] = [0, 1, 2, 3, 4].map(|i| Driver::object(&g, i));
+    let mut g = mtg_witness::board_executes(&[ULAMOGS_CRUSHER])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Ulamog's Crusher")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield_n(1, "Island", 2)
+        .battlefield(2, "Grizzly Bears")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let [crusher, bears, first, second, other] = [0, 1, 2, 3, 4].map(|i| g.obj(i));
     attack(&mut g, &[(crusher, PlayerId(1))], no_targets);
     assert_eq!(triggers_of(&g, crusher), 1);
-    checked(&g);
+    assert_restorable(&g);
     let d = until_sacrifice(&mut g).expect("the defending player sacrifices");
     assert_eq!(d.player, PlayerId(1));
     assert_eq!(d.required_count(), 2);
@@ -138,30 +124,35 @@ fn annihilator_defending_player_sacrifices_n_of_their_choice() {
     g.respond(d.player, d.id, d.pick_objects(vec![bears, second]))
         .unwrap();
     assert!(until_sacrifice(&mut g).is_none());
-    assert_eq!(zone(&g, bears), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, second), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, first), Zone::Battlefield);
-    assert_eq!(zone(&g, other), Zone::Battlefield);
-    checked(&g);
-    assert_recoverable((&g).into());
+    assert_eq!(
+        g.card_zone(bears.card.0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(
+        g.card_zone(second.card.0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(g.card_zone(first.card.0).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(other.card.0).unwrap(), Zone::Battlefield);
+    g.checked_recoverable();
 }
 
 /// CR 508.5: the controller of the attacked planeswalker is the defending
 /// player. The planeswalker itself can be one of the sacrificed permanents.
 #[test]
 fn annihilator_binds_the_attacked_planeswalkers_controller() {
-    let mut g = Game::new(prepare(
-        board(
-            &[ULAMOGS_CRUSHER, crate::planeswalker::JACE],
-            TurnStep::BeginningCombat,
-        )
-        .permanent_or_hand("Ulamog's Crusher", 0, 0, false)
-        .permanent_or_hand("Jace Beleren", 1, 1, false)
-        .permanent_or_hand("Island", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Island", 2, 2, false),
-    ));
-    let [jace, island, bears, other] = [1, 2, 3, 4].map(|i| Driver::object(&g, i));
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[ULAMOGS_CRUSHER, crate::planeswalker::JACE])
+            .step(TurnStep::BeginningCombat)
+            .battlefield(0, "Ulamog's Crusher")
+            .battlefield(1, "Jace Beleren")
+            .battlefield(1, "Island")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(2, "Island")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let [jace, island, bears, other] = [1, 2, 3, 4].map(|i| g.obj(i));
     let d = crate::evasion::until(&mut g, &Reason::Attackers);
     let defender = d.index(&Candidate::Object { object: jace }).unwrap();
     g.respond(
@@ -177,12 +168,14 @@ fn annihilator_binds_the_attacked_planeswalkers_controller() {
     assert_eq!((d.player, d.required_count()), (PlayerId(1), 2));
     assert_eq!(d.objects_offered(), vec![jace, island, bears]);
     let answer = d.pick_objects(vec![jace, island]);
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     assert!(until_sacrifice(&mut g).is_none());
-    assert_eq!(zone(&g, jace), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, other), Zone::Battlefield);
-    checked(&g);
-    assert_recoverable((&g).into());
+    assert_eq!(
+        g.card_zone(jace.card.0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(g.card_zone(other.card.0).unwrap(), Zone::Battlefield);
+    g.checked_recoverable();
 }
 
 /// Hammer Dropper (5 power) attacks with Blade Instructor (3), Grizzly Bears
@@ -193,22 +186,16 @@ fn annihilator_binds_the_attacked_planeswalkers_controller() {
 /// Bears. Each puts its counter on its target.
 #[test]
 fn mentor_targets_an_attacking_creature_with_lesser_power() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(
-                &[HAMMER_DROPPER, BLADE_INSTRUCTOR, ULAMOGS_CRUSHER],
-                TurnStep::BeginningCombat,
-            )
-            .permanent_or_hand("Hammer Dropper", 0, 0, false)
-            .permanent_or_hand("Blade Instructor", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Ulamog's Crusher", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let [dropper, instructor, bears, crusher, home] =
-        [0, 1, 2, 3, 4].map(|i| Driver::object(&g, i));
+    let mut g = mtg_witness::board_executes(&[HAMMER_DROPPER, BLADE_INSTRUCTOR, ULAMOGS_CRUSHER])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Hammer Dropper")
+        .battlefield(0, "Blade Instructor")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Ulamog's Crusher")
+        .battlefield(0, "Grizzly Bears")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let [dropper, instructor, bears, crusher, home] = [0, 1, 2, 3, 4].map(|i| g.obj(i));
     let defender = PlayerId(1);
     let attacks = [
         (dropper, defender),
@@ -222,12 +209,24 @@ fn mentor_targets_an_attacking_creature_with_lesser_power() {
     offered.sort_by_key(|o| std::cmp::Reverse(o.len()));
     assert_eq!(offered, [vec![instructor, bears], vec![bears]]);
     assert!(!offered.concat().contains(&home));
-    checked(&g);
+    assert_restorable(&g);
     assert!(until_sacrifice(&mut g).is_none());
-    assert_eq!(plus_one(&g, instructor), Quantity::from(1));
-    assert_eq!(plus_one(&g, bears), Quantity::from(1));
-    assert_eq!(plus_one(&g, dropper), Quantity::zero());
-    assert_eq!(plus_one(&g, crusher), Quantity::zero());
+    assert_eq!(
+        g.counters(instructor, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::from(1)
+    );
+    assert_eq!(
+        g.counters(bears, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::from(1)
+    );
+    assert_eq!(
+        g.counters(dropper, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::zero()
+    );
+    assert_eq!(
+        g.counters(crusher, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::zero()
+    );
     assert_recoverable((&g).into());
 }
 
@@ -241,20 +240,15 @@ fn mentor_targets_an_attacking_creature_with_lesser_power() {
 #[test]
 fn mentor_rechecks_the_departed_source_by_last_known_power() {
     for (attacker, counters) in [("Grizzly Bears", 1), ("Blade Instructor", 0)] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(
-                    &[HAMMER_DROPPER, BLADE_INSTRUCTOR],
-                    TurnStep::BeginningCombat,
-                )
-                .permanent_or_hand("Hammer Dropper", 0, 0, false)
-                .permanent_or_hand(attacker, 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Disfigure", 0, 0, true),
-            ),
-            TraceMode::Detailed,
-        );
-        let [dropper, target] = [0, 1].map(|i| Driver::object(&g, i));
+        let mut g = mtg_witness::board_executes(&[HAMMER_DROPPER, BLADE_INSTRUCTOR])
+            .step(TurnStep::BeginningCombat)
+            .battlefield(0, "Hammer Dropper")
+            .battlefield(0, attacker)
+            .battlefield(0, "Swamp")
+            .hand(0, "Disfigure")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let [dropper, target] = [0, 1].map(|i| g.obj(i));
         attack(
             &mut g,
             &[(dropper, PlayerId(1)), (target, PlayerId(1))],
@@ -263,9 +257,15 @@ fn mentor_rechecks_the_departed_source_by_last_known_power() {
         assert_eq!(g.state.rules.stack.len(), 1);
         cast_at(&mut g, 3, dropper, 2);
         assert!(until_sacrifice(&mut g).is_none());
-        assert_eq!(zone(&g, dropper), Zone::Graveyard { owner: PlayerId(0) });
-        assert_eq!(plus_one(&g, target), Quantity::from(counters), "{attacker}");
-        checked(&g);
-        assert_recoverable((&g).into());
+        assert_eq!(
+            g.card_zone(dropper.card.0).unwrap(),
+            Zone::Graveyard { owner: PlayerId(0) }
+        );
+        assert_eq!(
+            g.counters(target, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::from(counters),
+            "{attacker}"
+        );
+        g.checked_recoverable();
     }
 }

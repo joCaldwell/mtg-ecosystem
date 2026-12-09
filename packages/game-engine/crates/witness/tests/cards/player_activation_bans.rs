@@ -10,17 +10,11 @@
 //! stack, a triggered ability and a special action are untouched (CR 602.5,
 //! 603.2, 116.2b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred, Tiers, definition_tiers};
+use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred, Tiers};
 use mtg_core::mana_advice::plan_for;
 use mtg_core::testkit::*;
-use mtg_witness::equipped::pay_to_priority;
+use mtg_witness::record;
 use std::sync::OnceLock;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 /// The rule sources, each executable.
 const RULES: [&str; 4] = [
@@ -49,34 +43,11 @@ fn catalog() -> Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG
         .get_or_init(|| {
-            let mut catalog = FixtureCatalog::Witness.get().clone();
-            for (raw, rule) in RULES
-                .iter()
-                .map(|raw| (raw, true))
-                .chain(OTHERS.iter().map(|raw| (raw, false)))
-            {
-                let result = mtg_witness::compile_pinned(raw);
-                let mtg_compiler::CompileResult::Lowered { definition } = result else {
-                    panic!("player activation-ban witness did not lower: {result:?}")
-                };
-                definition.validate().unwrap();
-                if rule {
-                    assert_eq!(
-                        definition_tiers(&definition).unwrap(),
-                        Tiers::EXECUTES,
-                        "{}",
-                        definition.name
-                    );
-                }
-                catalog
-                    .definitions
-                    .retain(|d| d.oracle_id != definition.oracle_id);
-                catalog.definitions.push(*definition);
-            }
-            catalog
-                .definitions
-                .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-            catalog
+            let defs = RULES
+                .into_iter()
+                .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
+                .chain(OTHERS.into_iter().map(mtg_witness::lower));
+            mtg_witness::catalog_defs(defs)
         })
         .clone()
 }
@@ -92,23 +63,16 @@ use At::*;
 /// Seat 0's main phase in a four-seat game. Each entry is (name,
 /// controller, where); object ids follow the order.
 fn game(cards: &[(&str, u8, At)]) -> Game {
-    let mut board = Board::new(catalog(), "player-activation-bans").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "player-activation-bans");
     for &(name, seat, at) in cards {
         board = match at {
-            Hand => board.permanent_or_hand(name, seat, seat, true),
-            Battlefield => board.permanent_or_hand(name, seat, seat, false),
-            Graveyard => board.card(
-                name,
-                seat,
-                seat,
-                Zone::Graveyard {
-                    owner: PlayerId(seat),
-                },
-            ),
+            Hand => board.hand(seat, name),
+            Battlefield => board.battlefield(seat, name),
+            Graveyard => board.graveyard(seat, name),
         };
     }
-    let mut g = Game::with_trace(board.libraries("Island", 8).prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
+    let mut g = board.libraries("Island", 8).game(TraceMode::Detailed);
+    g.req();
     checked(&g);
     g
 }
@@ -120,7 +84,7 @@ fn checked(g: &Game) {
 
 /// The next priority decision, which belongs to `seat`.
 fn priority(g: &mut Game, seat: PlayerId) -> Decision<Rules> {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert_eq!((d.reason.clone(), d.player), (Reason::Priority, seat));
     d
 }
@@ -159,18 +123,6 @@ fn cycling(crystal: ObjectId) -> Action<Rules> {
     ability(crystal, 0)
 }
 
-fn player(player: PlayerId) -> TargetEntity {
-    TargetEntity::Player { player }
-}
-
-fn observe(g: &Game, seat: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    o
-}
-
 /// The published ban on each battlefield `name` that `controller`
 /// controls, read by `viewer`.
 fn published(
@@ -179,7 +131,7 @@ fn published(
     name: &str,
     controller: PlayerId,
 ) -> Vec<Option<ActivationBan>> {
-    observe(g, viewer)
+    g.observe_seat(viewer.0)
         .view
         .objects
         .iter()
@@ -196,7 +148,7 @@ fn published(
 
 /// Each seat's player rules, read by seat 0.
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
-    observe(g, P0)
+    g.observe_seat(P0.0)
         .view
         .players
         .iter()
@@ -206,7 +158,7 @@ fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
 
 /// The planner's plan for `generic` from `seat`'s view, as source names.
 fn planned(g: &Game, seat: PlayerId, generic: u64) -> Option<Vec<String>> {
-    let o = observe(g, seat);
+    let o = g.observe_seat(seat.0);
     let cost = mtg_contracts::ManaCost {
         generic: Quantity::from_u64(generic),
         colored: vec![],
@@ -251,7 +203,7 @@ fn payment_sources(d: &Decision<Rules>) -> Vec<ObjectId> {
 /// priority on an empty stack in `owner`'s `step`.
 fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
     for _ in 0..512 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority
             && d.player == holder
             && g.state.rules.turn_owner == owner
@@ -262,12 +214,12 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
             return;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("never reached {owner:?} {step:?}");
 }
@@ -275,7 +227,7 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
 /// Pass priority until the stack is empty.
 fn settle(g: &mut Game) {
     for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
         if g.state.rules.stack.is_empty() {
             checked(g);
@@ -342,19 +294,14 @@ fn grand_abolisher_stops_opponents_activating_in_your_turn() {
         ("Swamp", 1, Battlefield),
         ("Indatha Crystal", 1, Hand),
     ]);
-    let [abolisher, own_ring, coating] = [0, 1, 2].map(|i| Driver::object(&g, i));
+    let [abolisher, own_ring, coating] = [0, 1, 2].map(|i| g.obj(i));
     let [ring, elves, greed, kamahl, coated, forest, swamp, crystal] =
-        [5, 6, 7, 8, 9, 10, 11, 12].map(|i| Driver::object(&g, i));
+        [5, 6, 7, 8, 9, 10, 11, 12].map(|i| g.obj(i));
 
     let offered = actions(&mut g, P0);
     assert!(offered.contains(&mana(own_ring)));
     assert!(offered.contains(&ability(coating, 0)));
-    Driver::action(&mut g, ability(coating, 0));
-    pay_to_priority(
-        &mut g,
-        u64::MAX,
-        vec![TargetEntity::Object { object: coated }],
-    );
+    g.play_ability(2, 0).target_obj(coated).to_priority();
     settle(&mut g);
     assert!(
         g.characteristics(coated)
@@ -411,7 +358,7 @@ fn grand_abolisher_stops_opponents_activating_in_your_turn() {
     assert_eq!(planned(&g, P1, 3), None, "Sol Ring makes no mana");
 
     Driver::action(&mut g, cycling(crystal));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.player, P1);
     let mut sources = payment_sources(&d);
     sources.sort();
@@ -420,17 +367,13 @@ fn grand_abolisher_stops_opponents_activating_in_your_turn() {
     assert_eq!(sources, lands);
     checked(&g);
     Driver::pay(&mut g, &[10, 11]);
-    assert_eq!(
-        g.zone(Driver::object(&g, 12)),
-        Some(Zone::Graveyard { owner: P1 })
-    );
+    assert_eq!(g.zone(g.obj(12)), Some(Zone::Graveyard { owner: P1 }));
     settle(&mut g);
 
     // Seat 0 holds priority again once the stack is empty.
-    let target = TargetEntity::Object { object: abolisher };
-    mtg_witness::equipped::cast(&mut g, u64::MAX, 3, vec![target]);
+    g.play_spell(3).target_obj(abolisher).resolve();
     checked(&g);
-    assert_eq!(g.zone(Driver::object(&g, 0)), Some(Zone::Exile));
+    assert_eq!(g.zone(g.obj(0)), Some(Zone::Exile));
     assert_eq!(restrictions(&g), vec![vec![]; 4]);
     assert_eq!(published(&g, P1, "Sol Ring", P1), [None]);
     Driver::pass(&mut g);
@@ -459,11 +402,10 @@ fn a_resolution_payment_in_your_turn_offers_no_banned_source() {
         ("Llanowar Elves", 1, Battlefield),
         ("Forest", 1, Battlefield),
     ]);
-    let forest = Driver::object(&g, 7);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3]);
+    let forest = g.obj(7);
+    g.play_spell(1).pay(&[2, 3]).to_priority();
     let d = loop {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         if d.reason != Reason::Priority {
             break d;
         }
@@ -475,8 +417,8 @@ fn a_resolution_payment_in_your_turn_offers_no_banned_source() {
         "{d:?}"
     );
     let accept = d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap();
-    g.respond(d.player, d.id, accept).unwrap();
-    let d = Driver::request(&mut g, u64::MAX);
+    g.reply(&d, accept);
+    let d = g.req();
     assert_eq!(d.player, P1);
     assert_eq!(payment_sources(&d), [forest]);
     checked(&g);
@@ -521,16 +463,12 @@ fn abeyance_stops_its_target_activating_until_end_of_turn() {
             swamp,
             forest,
             theirs,
-        ] = [3, 4, 5, 6, 7, 8, 9, 10, 11].map(|i| Driver::object(&g, i));
+        ] = [3, 4, 5, 6, 7, 8, 9, 10, 11].map(|i| g.obj(i));
         at(&mut g, P0, P1, TurnStep::Upkeep);
         if abeyance {
-            Driver::cast(&mut g, CardId(0));
-            pay_to_priority(&mut g, u64::MAX, vec![player(P1)]);
+            g.play_spell(0).target_player(P1.0).to_priority();
             settle(&mut g);
-            assert_eq!(
-                g.zone(Driver::object(&g, 0)),
-                Some(Zone::Graveyard { owner: P0 })
-            );
+            assert_eq!(g.zone(g.obj(0)), Some(Zone::Graveyard { owner: P0 }));
         }
         at(&mut g, P1, P1, TurnStep::PrecombatMain);
         let rules = restrictions(&g);
@@ -583,8 +521,7 @@ fn abeyance_stops_its_target_activating_until_end_of_turn() {
             Quantity::from(1)
         );
         checked(&g);
-        g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
-            .unwrap();
+        g.respond(d.player, d.id, default_answer(&d)).unwrap();
         assert!(actions(&mut g, P2).contains(&ability(theirs, 0)));
         Driver::pass(&mut g);
 

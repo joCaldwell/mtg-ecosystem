@@ -53,7 +53,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
     return LEGEND.filter(() => shown.some((m) => m?.memories));
   }, [layout, filter, marks]);
 
-  const nothingToShow = state.cards.length === 0;
+  const nothingToShow = state.cards.length === 0 && !layout.groups.some(group => group.proposedAdds?.length);
   const nothingMatches = !!filter && matchCount(filter) === 0;
 
   return <>
@@ -98,6 +98,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
                     delta={g.delta}
                     cost={g.cost}
                     cards={g.cards}
+                    proposedAdds={g.proposedAdds}
                     secondaryCards={g.secondaryCards}
                     commandZoneCards={g.commandZoneCards}
                     primaryCount={g.primaryCount}

@@ -8,11 +8,7 @@
 use mtg_core::testkit::*;
 use mtg_core::{CoinFace, DecisionSourceKind, FlippedCoin, RandomOutcome};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 const MANA_CRYPT: &str = record!("2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a");
 const BOOMPILE: &str = record!("85b8902f-2515-4ded-b28a-a83334f089f1");
 
@@ -81,7 +77,7 @@ fn drive(g: &mut Game, quantum: u64, mut stop: impl FnMut(&Game, &Decision<Rules
             return;
         }
         let a = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             other => panic!("unexpected decision {other:?}"),

@@ -55,7 +55,7 @@ fn equip(g: &mut Game, gear: ObjectId, host: ObjectId) {
     );
     let r = Driver::request(g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
-    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     checked(g);
 }
 
@@ -97,7 +97,7 @@ fn equipment_timestamps_and_targeting() {
     let r = Driver::request(&mut g, u64::MAX);
     assert!(r.index(&Candidate::Object { object: a }).is_none());
     g.respond(r.player, r.id, r.targets(vec![b])).unwrap();
-    mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     assert_eq!(
         g.current(greaves).unwrap().attached_to,
         Some(AttachmentHost::Object(b))
@@ -168,7 +168,7 @@ fn gaining_protection_removes_aura_and_detaches_equipment() {
     Driver::cast(&mut g, CardId(0));
     let r = Driver::request(&mut g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
-    mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![]);
+    g.finish_pay().to_priority();
     assert!(
         g.validate_activation(
             PlayerId(0),
@@ -177,7 +177,7 @@ fn gaining_protection_removes_aura_and_detaches_equipment() {
         )
         .is_err()
     );
-    mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     equip(&mut g, boots, host);
     equip(&mut g, greaves, host);
     assert_eq!(g.current(boots).unwrap().attached_to, None);
@@ -217,10 +217,10 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
     );
     let r = Driver::request(&mut g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![next])).unwrap();
-    mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![]);
+    g.finish_pay().to_priority();
     let grants = [first, next].map(|host| g.force_control_grant(host, PlayerId(1)));
     g.reconcile_controllers().unwrap();
-    mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     assert_eq!(
         g.current(boots).unwrap().attached_to,
         Some(AttachmentHost::Object(first))

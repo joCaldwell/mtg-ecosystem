@@ -6,16 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 const MIND_CONTROL: &str = fixture!("5912546a-acc2-448c-b042-64bdac5ec129");
 const CONTROL_MAGIC: &str = fixture!("cd0d7141-46d2-4aa3-bc77-6b3b4513803e");

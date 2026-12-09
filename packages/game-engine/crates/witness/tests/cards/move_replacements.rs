@@ -2,11 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 pub(super) const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 const CAPSIZE: &str = record!("77637eff-2963-4402-88f3-ca346f762fc8");
@@ -20,19 +16,12 @@ fn board(records: &[&str]) -> Board {
 }
 
 fn board_with(records: &[&str], customize: impl FnOnce(&mut Catalog)) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for record in records {
-        let result = mtg_witness::compile_pinned(record);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("replacement witness rejected: {result:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
+    let mut catalog = mtg_witness::catalog(records);
     customize(&mut catalog);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "cap21-move").step(TurnStep::PrecombatMain)
+    Board::from_catalog(catalog, "cap21-move")
 }
 
 fn next(g: &mut Game, quantum: u64, leave_stack: bool) -> Decision<Rules> {
@@ -41,8 +30,8 @@ fn next(g: &mut Game, quantum: u64, leave_stack: bool) -> Decision<Rules> {
         if d.reason != Reason::Priority || (!leave_stack && g.state.rules.stack.is_empty()) {
             return d;
         }
-        let pass = mtg_witness::temporary::pass(&d);
-        g.respond(d.player, d.id, pass).unwrap();
+        let pass = default_answer(&d);
+        g.reply(&d, pass);
     }
     panic!("missing resolution decision")
 }
@@ -64,7 +53,7 @@ fn pick(g: &mut Game, d: &Decision<Rules>, candidate: Candidate<Rules>) {
     let answer = d
         .pick_one(&candidate)
         .unwrap_or_else(|error| panic!("{candidate:?}: {error}: {d:?}"));
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(d, answer);
 }
 
 fn reject_forged_move_offer(g: &Game) {
@@ -81,27 +70,22 @@ fn reject_forged_move_offer(g: &Game) {
 fn rest_in_peace_exiles_graveyards_and_replaces_the_actual_noncreature_departure() {
     for mode in MODES {
         for quantum in [1, u64::MAX] {
-            let mut g = Game::with_trace(
-                board(&[RIP])
-                    .permanent_or_hand("Rest in Peace", 0, 0, true)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-                    .card("Sol Ring", 1, 1, Zone::Graveyard { owner: P1 })
-                    .permanent_or_hand("Sol Ring", 1, 1, false)
-                    .libraries("Island", 5)
-                    .prepare(),
-                mode,
-            );
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[1, 2]);
+            let mut g = board(&[RIP])
+                .hand(0, "Rest in Peace")
+                .battlefield_n(0, "Plains", 2)
+                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+                .card("Sol Ring", 1, 1, Zone::Graveyard { owner: P1 })
+                .battlefield(1, "Sol Ring")
+                .libraries("Island", 5)
+                .game(mode);
+            g.play_spell(0).pay(&[1, 2]).to_priority();
             assert_eq!(next(&mut g, quantum, false).reason, Reason::Priority);
             for card in 3..5 {
-                assert_eq!(g.zone(Driver::object(&g, card)), Some(Zone::Exile));
+                assert_eq!(g.zone(g.obj(card)), Some(Zone::Exile));
             }
             assert_recoverable((&g).into());
-            let ring = Driver::object(&g, 5);
-            let rip = Driver::object(&g, 0);
+            let ring = g.obj(5);
+            let rip = g.obj(0);
             g.actual_journal = Some(Box::default());
             g.commit_batch(
                 BatchCause::Fixture,
@@ -141,7 +125,7 @@ fn redirected_mill_keeps_hidden_positions_private_and_retains_lineage() {
     let views = [["Sol Ring", "Grizzly Bears"], ["Grizzly Bears", "Sol Ring"]].map(|library| {
         let mut game = Game::new(
             board(&[RIP])
-                .permanent_or_hand("Rest in Peace", 0, 0, false)
+                .battlefield(0, "Rest in Peace")
                 .library_card(library[0], 1)
                 .library_card(library[1], 1)
                 .empty_libraries()
@@ -190,15 +174,13 @@ fn buyback_and_graveyard_exile_are_distinct_choices_with_an_exact_receipt() {
     for mode in MODES {
         for quantum in [1, u64::MAX] {
             for destination in [Zone::Hand { owner: P0 }, Zone::Exile] {
-                let mut fixture = board(&[RIP, CAPSIZE])
-                    .permanent_or_hand("Capsize", 0, 0, true)
-                    .permanent_or_hand("Rest in Peace", 1, 1, false)
-                    .permanent_or_hand("Sol Ring", 1, 1, false);
-                for _ in 0..6 {
-                    fixture = fixture.permanent_or_hand("Island", 0, 0, false);
-                }
-                let mut g = Game::with_trace(fixture.libraries("Island", 5).prepare(), mode);
-                let ring = Driver::object(&g, 2);
+                let fixture = board(&[RIP, CAPSIZE])
+                    .hand(0, "Capsize")
+                    .battlefield(1, "Rest in Peace")
+                    .battlefield(1, "Sol Ring")
+                    .battlefield_n(0, "Island", 6);
+                let mut g = fixture.libraries("Island", 5).game(mode);
+                let ring = g.obj(2);
                 Driver::cast(&mut g, CardId(0));
                 let cost = Driver::request(&mut g, quantum);
                 assert_eq!(cost.reason, Reason::AdditionalCosts);
@@ -219,11 +201,8 @@ fn buyback_and_graveyard_exile_are_distinct_choices_with_an_exact_receipt() {
                 reject_forged_move_offer(&g);
                 pick_destination(&mut g, &d, destination, false);
                 assert_eq!(next(&mut g, quantum, false).reason, Reason::Priority);
-                assert_eq!(g.zone(Driver::object(&g, 0)), Some(destination));
-                assert_eq!(
-                    g.zone(Driver::object(&g, 2)),
-                    Some(Zone::Hand { owner: P1 })
-                );
+                assert_eq!(g.zone(g.obj(0)), Some(destination));
+                assert_eq!(g.zone(g.obj(2)), Some(Zone::Hand { owner: P1 }));
                 assert_recoverable((&g).into());
             }
         }
@@ -247,14 +226,14 @@ fn an_unearthed_commander_reaches_exile_under_either_replacement_order() {
                     zombie.capabilities = zombie.requirements();
                 })
                 .card("Dregscape Zombie", 0, 0, Zone::Graveyard { owner: P0 })
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Unsummon", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
+                .battlefield(0, "Swamp")
+                .hand(0, "Unsummon")
+                .battlefield(0, "Island")
                 .commander(CardId(0))
                 .libraries("Island", 5)
                 .prepare(),
             );
-            let source = Driver::object(&g, 0);
+            let source = g.obj(0);
             Driver::action(
                 &mut g,
                 Action::ActivateAbility {
@@ -264,10 +243,11 @@ fn an_unearthed_commander_reaches_exile_under_either_replacement_order() {
             );
             Driver::pay(&mut g, &[1]);
             assert_eq!(next(&mut g, quantum, false).reason, Reason::Priority);
-            let unearthed = Driver::object(&g, 0);
-            Driver::cast(&mut g, CardId(2));
-            Driver::pick_object(&mut g, unearthed);
-            Driver::pay(&mut g, &[3]);
+            let unearthed = g.obj(0);
+            g.play_spell(2)
+                .target_obj(unearthed)
+                .pay(&[3])
+                .to_priority();
             let order = next(&mut g, quantum, true);
             assert!(matches!(order.reason, Reason::Replacement { .. }));
             assert_recoverable((&g).into());
@@ -311,10 +291,7 @@ fn an_unearthed_commander_reaches_exile_under_either_replacement_order() {
                 },
             );
             assert_eq!(next(&mut g, quantum, false).reason, Reason::Priority);
-            assert_eq!(
-                g.zone(Driver::object(&g, 0)),
-                Some(Zone::Command { owner: P0 })
-            );
+            assert_eq!(g.zone(g.obj(0)), Some(Zone::Command { owner: P0 }));
             assert_recoverable((&g).into());
         }
     }

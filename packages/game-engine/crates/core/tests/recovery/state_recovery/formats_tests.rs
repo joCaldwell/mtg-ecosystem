@@ -215,53 +215,34 @@ pub(super) fn cast_edict(prepared: Prepared) -> Game {
 
 pub(super) fn cast_edict_at(prepared: Prepared, targets: Vec<PlayerId>) -> Game {
     let mut game = Game::new(prepared);
-    let answer = |game: &mut Game, response: Answer| {
-        let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
-            panic!("expected a decision before {response:?}")
-        };
-        game.respond(request.player, request.id, response).unwrap();
-    };
-    {
-        let selected_answer = game.next_test_decision().cast(CardId(4));
-        answer(&mut game, selected_answer)
-    };
-    {
-        let selected_answer = game.next_test_decision().player_targets(targets);
-        answer(&mut game, selected_answer)
-    };
+    let d = game.req();
+    game.reply(&d, d.cast(CardId(4)));
+    let d = game.req();
+    game.reply(&d, d.player_targets(targets));
     for land in [2, 3] {
-        let object = game.object_id(CardId(land)).unwrap();
-        {
-            let selected_answer = game.next_test_decision().activate_mana(object);
-            answer(&mut game, selected_answer)
-        };
+        let d = game.req();
+        game.reply(&d, d.activate_mana(game.obj(land)));
     }
-    {
-        let selected_answer = Answer::Pay {
+    let d = game.req();
+    game.reply(
+        &d,
+        Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
             },
-        };
-        answer(&mut game, selected_answer)
-    };
-    {
-        let selected_answer = Answer::Pay {
+        },
+    );
+    let d = game.req();
+    game.reply(
+        &d,
+        Answer::Pay {
             pay: PayAnswer::Spend {
-                unrestricted: BTreeMap::from([
-                    (Color::B, Quantity::from(1)),
-                    (Color::G, Quantity::from(1)),
-                ]),
+                unrestricted: BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]),
             },
-        };
-        answer(&mut game, selected_answer)
-    };
+        },
+    );
     for _ in 0..game.live_players().len() {
-        {
-            let selected_answer = Answer::Pick {
-                picks: vec![vec![0]],
-            };
-            answer(&mut game, selected_answer)
-        };
+        Driver::pass(&mut game);
     }
     game
 }
@@ -306,22 +287,21 @@ fn granted_mana() -> Game {
     });
     relic.capabilities = relic.requirements();
     relic.validate().unwrap();
-    let prepared = Board::new(catalog, "granted-mana-format-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Darksteel Relic", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+    let prepared = Board::from_catalog(catalog, "granted-mana-format-witness")
+        .battlefield(0, "Darksteel Relic")
+        .battlefield(0, "Forest")
         .libraries("Forest", 4)
         .prepare();
     let mut game = Game::new(prepared);
-    let forest = Driver::object(&game, 1);
+    let forest = game.obj(1);
     let activate = game.next_test_decision().activate_mana(forest);
     Driver::answer(&mut game, u64::MAX, activate);
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     let answer = d
         .pick_one(&Candidate::ManaAbility {
             ability: ManaAbilityIdentity::Granted {
                 grant: mtg_core::GrantedAbilityId::Static {
-                    grantor: Driver::object(&game, 0),
+                    grantor: game.obj(0),
                     static_ability,
                     change: 0,
                 },
@@ -329,10 +309,7 @@ fn granted_mana() -> Game {
         })
         .unwrap();
     game.respond(d.player, d.id, answer).unwrap();
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::ManaColor { .. }
-    ));
+    assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
     game
 }
 
@@ -396,21 +373,17 @@ fn sacrificed_mana_receipt() -> String {
 /// damage rider's suspended transaction, and with its kept receipt retained
 /// by the cast.
 fn mana_riders() -> Vec<Game> {
-    let prepared = Board::new(
-        FixtureCatalog::Witness.get().clone(),
-        "w3-mana-format-witness",
-    )
-    .step(TurnStep::PrecombatMain)
-    .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
-    .permanent_or_hand("Yavimaya Coast", 0, 0, false)
-    .libraries("Forest", 4)
-    .prepare();
+    let prepared = Board::witness("w3-mana-format-witness")
+        .hand(0, "Colossal Dreadmaw")
+        .battlefield(0, "Yavimaya Coast")
+        .libraries("Forest", 4)
+        .prepare();
     let mut game = Game::new(prepared);
     Driver::cast(&mut game, CardId(0));
-    let coast = Driver::object(&game, 1);
+    let coast = game.obj(1);
     let activate = game.next_test_decision().activate_mana(coast);
     Driver::answer(&mut game, u64::MAX, activate);
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     let answer = d
         .pick_one(&Candidate::ManaAbility {
             ability: ManaAbilityIdentity::Printed { index: 1 },
@@ -418,7 +391,7 @@ fn mana_riders() -> Vec<Game> {
         .unwrap();
     game.respond(d.player, d.id, answer).unwrap();
     let mut samples = vec![];
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     assert!(matches!(d.reason, Reason::ManaColor { .. }));
     samples.push(game.fork());
     let answer = d.pick_one(&Candidate::Color { color: Color::G }).unwrap();
@@ -431,7 +404,7 @@ fn mana_riders() -> Vec<Game> {
         ));
     }
     samples.push(game.fork());
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     assert!(matches!(d.reason, Reason::Mana { .. }));
     samples.push(game);
     samples
@@ -472,18 +445,14 @@ fn suspended_battlefield_entry() -> Game {
     });
     land.capabilities = land.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-entry-choice")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Forest", 0, 0, true)
+        Board::from_catalog(catalog, "snapshot-entry-choice")
+            .hand(0, "Forest")
             .libraries("Forest", 4)
             .prepare(),
     );
-    let object = Driver::object(&game, 0);
+    let object = game.obj(0);
     Driver::action(&mut game, Action::PlayLand { object });
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::OptionalEffect
-    );
+    assert_eq!(game.req().reason, Reason::OptionalEffect);
     game
 }
 
@@ -509,7 +478,7 @@ fn suspended_land_play_rejects_rehashed_tampering() {
         ),
     ] {
         let mut forged: Snapshot = strict_read(&raw).unwrap();
-        let object = Driver::object(&game, 0);
+        let object = game.obj(0);
         let mut frame = serde_json::to_value(&forged.state.rules.frame).unwrap();
         match tamper {
             "controller" => frame["entry"]["controller"] = serde_json::json!(PlayerId(1)),
@@ -548,7 +517,7 @@ fn suspended_land_play_rejects_rehashed_tampering() {
 /// top-order choice and outcome. Only their JSON shape is fingerprinted.
 fn library_entry_shapes() -> Vec<String> {
     let game = mid_resolution();
-    let object = Driver::object(&game, 0);
+    let object = game.obj(0);
     let Frame::Resolve { frame } = &game.state.rules.frames[0] else {
         unreachable!("fixture has a saved resolving frame")
     };
@@ -710,17 +679,16 @@ fn chosen_cost_shapes() -> Vec<Game> {
         });
     }
     forest.capabilities = forest.requirements();
-    let prepared = Board::new(catalog, "snapshot-chosen-cost")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, true)
+    let prepared = Board::from_catalog(catalog, "snapshot-chosen-cost")
+        .battlefield(0, "Forest")
+        .hand(0, "Forest")
         .empty_libraries()
         .prepare();
     let mut samples = vec![];
     for (ability, card) in [(0, 1), (1, 0)] {
         let mut game = Game::new(prepared.clone());
-        let source = Driver::object(&game, 0);
-        let object = Driver::object(&game, card);
+        let source = game.obj(0);
+        let object = game.obj(card);
         Driver::action(
             &mut game,
             Action::ActivateAbility {
@@ -728,16 +696,10 @@ fn chosen_cost_shapes() -> Vec<Game> {
                 ability: ActivatedAbilityIdentity::Printed { index: ability },
             },
         );
-        assert!(matches!(
-            Driver::request(&mut game, u64::MAX).reason,
-            Reason::ChosenObjectCost { .. }
-        ));
+        assert!(matches!(game.req().reason, Reason::ChosenObjectCost { .. }));
         samples.push(game.fork());
         Driver::pick_object(&mut game, object);
-        assert_eq!(
-            Driver::request(&mut game, u64::MAX).reason,
-            Reason::Priority
-        );
+        assert_eq!(game.req().reason, Reason::Priority);
         samples.push(game);
     }
     samples
@@ -767,33 +729,22 @@ fn written_mana_tap_shapes() -> [Game; 3] {
     ring.mana_abilities[0].production = ManaProduction::AnyColor;
     ring.capabilities = ring.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-written-mana-taps")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-written-mana-taps")
+            .battlefield_n(0, "Sol Ring", 2)
             .empty_libraries()
             .prepare(),
     );
-    let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
+    let [source, other] = [0, 1].map(|card| game.obj(card));
     Driver::action(&mut game, Action::ActivateMana { object: source });
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::ChosenObjectCost { .. }
-    ));
+    assert!(matches!(game.req().reason, Reason::ChosenObjectCost { .. }));
     assert_restorable(&game);
     let empty = game.fork();
     Driver::pick_object(&mut game, source);
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::ChosenObjectCost { .. }
-    ));
+    assert!(matches!(game.req().reason, Reason::ChosenObjectCost { .. }));
     assert_restorable(&game);
     let partial = game.fork();
     Driver::pick_object(&mut game, other);
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::ManaColor { .. }
-    ));
+    assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
     assert_restorable(&game);
     [empty, partial, game]
 }
@@ -821,24 +772,16 @@ fn chosen_mana_sacrifice_shape() -> Game {
     ring.mana_abilities[0].production = ManaProduction::AnyColor;
     ring.capabilities = ring.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-chosen-mana-sacrifice")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-chosen-mana-sacrifice")
+            .battlefield_n(0, "Sol Ring", 2)
             .empty_libraries()
             .prepare(),
     );
-    let [source, other] = [0, 1].map(|card| Driver::object(&game, card));
+    let [source, other] = [0, 1].map(|card| game.obj(card));
     Driver::action(&mut game, Action::ActivateMana { object: source });
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::SacrificeCost
-    );
+    assert_eq!(game.req().reason, Reason::SacrificeCost);
     Driver::pick_object(&mut game, other);
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::ManaColor { .. }
-    ));
+    assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
     assert_restorable(&game);
     game
 }
@@ -900,15 +843,14 @@ fn activation_condition_shapes() -> Vec<Game> {
         d.source_labels = None;
         d.capabilities = d.requirements();
     }
-    let prepared = Board::new(catalog, "snapshot-activation-condition")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
+    let prepared = Board::from_catalog(catalog, "snapshot-activation-condition")
+        .battlefield(0, "Forest")
+        .battlefield(0, "Sol Ring")
         .libraries("Forest", 2)
         .prepare();
     let mut game = Game::new(prepared);
-    let forest = Driver::object(&game, 0);
-    let ring = Driver::object(&game, 1);
+    let forest = game.obj(0);
+    let ring = game.obj(1);
     Driver::action(
         &mut game,
         Action::ActivateAbility {
@@ -916,7 +858,7 @@ fn activation_condition_shapes() -> Vec<Game> {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     let source = d
         .index(&Candidate::Action {
             action: Action::ActivateMana { object: ring },
@@ -929,13 +871,10 @@ fn activation_condition_shapes() -> Vec<Game> {
             pay: PayAnswer::Activate { source },
         },
     );
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     let window = game.fork();
     Driver::pay(&mut game, &[]);
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::Priority
-    );
+    assert_eq!(game.req().reason, Reason::Priority);
     vec![window, game]
 }
 
@@ -975,19 +914,15 @@ fn suspended_mana_replacements() -> impl Iterator<Item = Game> {
             replacement: Box::new(production.clone()),
         };
         lotus.capabilities = lotus.requirements();
-        let prepared = Board::new(catalog, "snapshot-mana-replacement")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Gilded Lotus", 0, 0, false)
+        let prepared = Board::from_catalog(catalog, "snapshot-mana-replacement")
+            .battlefield(0, "Gilded Lotus")
             .empty_libraries()
             .prepare();
         let mut game = Game::new(prepared);
-        let lotus = Driver::object(&game, 0);
-        let offer = Driver::request(&mut game, u64::MAX);
+        let lotus = game.obj(0);
+        let offer = game.req();
         Driver::answer(&mut game, u64::MAX, offer.activate_mana(lotus));
-        assert!(matches!(
-            Driver::request(&mut game, u64::MAX).reason,
-            Reason::ManaColor { .. }
-        ));
+        assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
         let raw = game.snapshot().unwrap();
         assert!(raw.contains(r#""mana":"instead""#));
         Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
@@ -1020,20 +955,16 @@ fn suspended_repeated_mana() -> Game {
     };
     ring.capabilities = ring.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-repeated-mana")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-repeated-mana")
+            .battlefield(0, "Sol Ring")
+            .battlefield(0, "Forest")
             .empty_libraries()
             .prepare(),
     );
-    let source = Driver::object(&game, 0);
-    let offer = Driver::request(&mut game, u64::MAX);
+    let source = game.obj(0);
+    let offer = game.req();
     Driver::answer(&mut game, u64::MAX, offer.activate_mana(source));
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::Mana { .. }
-    ));
+    assert!(matches!(game.req().reason, Reason::Mana { .. }));
     let raw = game.snapshot().unwrap();
     assert!(raw.contains(r#""mana":"repeated""#));
     Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
@@ -1151,10 +1082,9 @@ fn suspended_proliferate() -> Game {
     ];
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-proliferate")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-proliferate")
+            .hand(0, "Unsummon")
+            .battlefield(0, "Island")
             .empty_libraries()
             .prepare(),
     );
@@ -1163,10 +1093,7 @@ fn suspended_proliferate() -> Game {
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::ResolveEntityChoice
-    );
+    assert_eq!(game.req().reason, Reason::ResolveEntityChoice);
     game
 }
 
@@ -1244,13 +1171,13 @@ fn suspended_attack_payment() -> Game {
     let mut game = Game::new(
         Board::new(catalog, "declaration-taps")
             .step(TurnStep::BeginningCombat)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Darksteel Relic", 1, 1, false)
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Plains")
+            .battlefield(1, "Darksteel Relic")
             .libraries("Plains", 2)
             .prepare(),
     );
-    let attacker = Driver::object(&game, 0);
+    let attacker = game.obj(0);
     let decision = loop {
         let decision = Driver::request(&mut game, 1);
         if decision.reason == Reason::Attackers {
@@ -1284,13 +1211,13 @@ fn attack_payment_restore_authenticates_declaration_taps() {
     let forge = |replacement: Vec<ObjectId>| {
         let mut forged: Value = serde_json::from_str(&raw).unwrap();
         let taps = &mut forged["state"]["frame"]["payment"]["declaration_taps"];
-        assert_eq!(*taps, serde_json::json!([Driver::object(&game, 0)]));
+        assert_eq!(*taps, serde_json::json!([game.obj(0)]));
         *taps = serde_json::json!(replacement);
         let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
         forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
         canonical(&forged).unwrap()
     };
-    let extra = forge(vec![Driver::object(&game, 1)]);
+    let extra = forge(vec![game.obj(1)]);
     let Err(error) = Game::read_snapshot(prepared.clone(), &extra) else {
         panic!("accepted a tap outside the attack declaration");
     };
@@ -1400,19 +1327,18 @@ fn suspended_activation_orders() -> Vec<Game> {
         cost_changes: vec![],
     });
     ring.capabilities = ring.requirements();
-    let prepared = Board::new(catalog, "snapshot-activation-order")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Darksteel Relic", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+    let prepared = Board::from_catalog(catalog, "snapshot-activation-order")
+        .battlefield(0, "Sol Ring")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Darksteel Relic")
+        .battlefield(0, "Forest")
         .empty_libraries()
         .prepare();
     let mut samples = vec![];
     for mana in [false, true] {
         let mut game = Game::new(prepared.clone());
-        let object = Driver::object(&game, 0);
-        let bears = Driver::object(&game, 1);
+        let object = game.obj(0);
+        let bears = game.obj(1);
         with_sacrifice_replacement(bears, || {
             Driver::action(
                 &mut game,
@@ -1464,20 +1390,19 @@ fn suspended_cast_order() -> Game {
     }];
     spell.capabilities = spell.requirements();
 
-    let prepared = Board::new(catalog, "snapshot-cast-order")
-        .step(TurnStep::PrecombatMain)
+    let prepared = Board::from_catalog(catalog, "snapshot-cast-order")
         .card("Unsummon", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Darksteel Relic", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(0, "Island")
+        .battlefield(0, "Darksteel Relic")
+        .battlefield(0, "Forest")
         .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
         .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
-    let target = Driver::object(&game, 2);
-    let bears = Driver::object(&game, 1);
+    let target = game.obj(2);
+    let bears = game.obj(1);
     with_sacrifice_replacement(bears, || {
         Driver::cast(&mut game, CardId(0));
         Driver::pick_object(&mut game, target);
@@ -1510,21 +1435,20 @@ fn suspended_replacement_order() -> [Game; 4] {
     program.instructions = vec![proliferate()];
     spell.capabilities = spell.requirements();
     let mut game = Game::with_trace(
-        Board::new(catalog, "snapshot-replacement-order")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Darksteel Relic", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 2, 2, false)
-            .permanent_or_hand("Forest", 2, 2, true)
+        Board::from_catalog(catalog, "snapshot-replacement-order")
+            .hand(0, "Unsummon")
+            .battlefield(0, "Island")
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Darksteel Relic")
+            .battlefield(0, "Forest")
+            .battlefield(2, "Grizzly Bears")
+            .hand(2, "Forest")
             .card("Forest", 2, 2, Zone::Graveyard { owner: PlayerId(2) })
             .empty_libraries()
             .prepare(),
         TraceMode::Detailed,
     );
-    let bears = Driver::object(&game, 2);
+    let bears = game.obj(2);
     game.state
         .rules
         .objects
@@ -1537,11 +1461,11 @@ fn suspended_replacement_order() -> [Game; 4] {
         Driver::pass(&mut game);
     }
     // The one permanent with a counter is offered; no player has one.
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     assert_eq!(d.reason, Reason::OptionalEffect);
     let answer = d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap();
     game.respond(d.player, d.id, answer).unwrap();
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     assert_eq!(
         d.reason,
         Reason::Replacement {
@@ -1555,7 +1479,7 @@ fn suspended_replacement_order() -> [Game; 4] {
         rebuilding.advance(Budget::new(1)),
         Advance::Suspended { .. }
     ));
-    let relic = Driver::object(&game, 3);
+    let relic = game.obj(3);
     let answer = d
         .pick_one(&Candidate::Replacement {
             choice: ReplacementOption::Source { object: relic },
@@ -1563,7 +1487,7 @@ fn suspended_replacement_order() -> [Game; 4] {
         .unwrap();
     game.respond(d.player, d.id, answer).unwrap();
     let accepted = game.fork();
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     // 1 + (1 + 1) × 2.
     assert_eq!(game.current(bears).unwrap().plus_one_counters, 5.into());
     [pending, rebuilding, accepted, game]
@@ -1578,9 +1502,9 @@ fn damage_counter_order_shapes() -> [String; 2] {
     let choice = &mut order["request"]["choice"];
     assert_eq!(choice["choice"], "order");
     choice["counter"] = serde_json::json!(CounterKind::MinusOneMinusOne);
-    choice["damage_source"] = serde_json::json!(Driver::object(&game, 2));
+    choice["damage_source"] = serde_json::json!(game.obj(2));
     let mut pending = order["request"].clone();
-    pending["choice"]["damage_source"] = serde_json::json!(Driver::object(&game, 3));
+    pending["choice"]["damage_source"] = serde_json::json!(game.obj(3));
     let key = pending["choice"]["offered"][0].clone();
     let mut accepted = sample.clone();
     accepted["state"]["frame"]["order"]["answers"] = serde_json::json!([{
@@ -1609,17 +1533,14 @@ fn suspended_commander_move() -> Game {
         Driver::pass(&mut game);
     }
     Driver::cast(&mut game, CardId(7));
-    let commander = Driver::object(&game, 0);
+    let commander = game.obj(0);
     let answer = game.next_test_decision().targets(vec![commander]);
     Driver::answer(&mut game, u64::MAX, answer);
     Driver::pay(&mut game, &[6]);
     for _ in 0..4 {
         Driver::pass(&mut game);
     }
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::CommanderReturn { .. }
-    ));
+    assert!(matches!(game.req().reason, Reason::CommanderReturn { .. }));
     let Frame::ReplacementOrder { order } = &game.state.rules.frame else {
         panic!("expected move settlement order");
     };
@@ -1672,20 +1593,19 @@ fn stack_target_and_shields() -> Game {
         program.instructions = vec![Instruction::act(verb, 0)];
         spell.capabilities = spell.requirements();
     }
-    let mut board =
-        Board::new(catalog, "formats-stack-target-and-shields").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "formats-stack-target-and-shields");
     for _ in 0..3 {
-        board = board.permanent_or_hand("Unsummon", 0, 0, true);
+        board = board.hand(0, "Unsummon");
     }
     board = board
-        .permanent_or_hand("Giant Growth", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false);
+        .hand(0, "Giant Growth")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Forest");
     for _ in 0..3 {
-        board = board.permanent_or_hand("Island", 0, 0, false);
+        board = board.battlefield(0, "Island");
     }
     let mut game = Game::new(board.empty_libraries().prepare());
-    let bear = Driver::object(&game, 4);
+    let bear = game.obj(4);
     for card in 0..3 {
         Driver::cast(&mut game, CardId(card));
         Driver::pick_object(&mut game, bear);
@@ -1697,7 +1617,7 @@ fn stack_target_and_shields() -> Game {
         }
     }
     Driver::cast(&mut game, CardId(3));
-    let offer = Driver::request(&mut game, u64::MAX);
+    let offer = game.req();
     assert!(matches!(
         offer.candidates.as_slice(),
         [Candidate::Stack { .. }]
@@ -1725,7 +1645,7 @@ fn simultaneous_effect_records_may_share_a_timestamp() {
 
 fn pending_stack_target() -> Game {
     let mut game = stack_target_and_shields();
-    let offer = Driver::request(&mut game, u64::MAX);
+    let offer = game.req();
     let answer = offer.pick_one(&offer.candidates[0]).unwrap();
     game.respond(offer.player, offer.id, answer).unwrap();
     game
@@ -1740,9 +1660,8 @@ fn suspended_delve() -> Game {
         .unwrap();
     ring.delve = true;
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-delve")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Sol Ring", 0, 0, true)
+        Board::from_catalog(catalog, "snapshot-delve")
+            .hand(0, "Sol Ring")
             .card("Island", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
             .libraries("Island", 2)
             .prepare(),
@@ -1757,9 +1676,9 @@ fn suspended_delve() -> Game {
             },
         },
     );
-    let card = Driver::object(&game, 1);
+    let card = game.obj(1);
     Driver::pick_object(&mut game, card);
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     game
 }
 
@@ -1772,10 +1691,9 @@ fn suspended_convoke() -> Game {
         .unwrap();
     ring.convoke = true;
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-convoke")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Sol Ring", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-convoke")
+            .hand(0, "Sol Ring")
+            .battlefield(0, "Grizzly Bears")
             .libraries("Island", 2)
             .prepare(),
     );
@@ -1789,9 +1707,9 @@ fn suspended_convoke() -> Game {
             },
         },
     );
-    let card = Driver::object(&game, 1);
+    let card = game.obj(1);
     Driver::pick_object(&mut game, card);
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     game
 }
 
@@ -1799,21 +1717,16 @@ fn suspended_convoke() -> Game {
 /// chapter on the stack (CR 715.2b, 715.3a).
 fn saga_chapter() -> Game {
     let mut game = Game::new(
-        Board::new(
-            FixtureCatalog::Witness.get().clone(),
-            "formats-saga-chapter",
-        )
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("The Birth of Meletis", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .empty_libraries()
-        .prepare(),
+        Board::witness("formats-saga-chapter")
+            .hand(0, "The Birth of Meletis")
+            .battlefield_n(0, "Plains", 2)
+            .empty_libraries()
+            .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[1, 2]);
     for _ in 0..8 {
-        let d = Driver::request(&mut game, u64::MAX);
+        let d = game.req();
         assert_eq!(d.reason, Reason::Priority);
         if game.state.rules.stack.last().is_some_and(|entry| {
             matches!(
@@ -1855,19 +1768,17 @@ fn per_counter_entry_shape() -> Game {
     watcher.triggered.push(trigger);
     watcher.source_labels = None;
     watcher.capabilities = watcher.requirements();
-    let prepared = Board::new(catalog, "formats-per-counter-entry")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("The Birth of Meletis", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
+    let prepared = Board::from_catalog(catalog, "formats-per-counter-entry")
+        .hand(0, "The Birth of Meletis")
+        .battlefield_n(0, "Plains", 2)
+        .battlefield(0, "Sol Ring")
         .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[1, 2]);
     for _ in 0..8 {
-        let decision = Driver::request(&mut game, u64::MAX);
+        let decision = game.req();
         if decision.reason == Reason::OrderTriggers {
             assert!(game.state.rules.pending_triggers.iter().any(|trigger| {
                 matches!(
@@ -1928,13 +1839,12 @@ fn loyalty_activation() -> String {
     });
     walker.capabilities = walker.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "formats-loyalty-activation")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Darksteel Relic", 0, 0, false)
+        Board::from_catalog(catalog, "formats-loyalty-activation")
+            .battlefield(0, "Darksteel Relic")
             .libraries("Forest", 3)
             .prepare(),
     );
-    let walker = Driver::object(&game, 0);
+    let walker = game.obj(0);
     Driver::action(
         &mut game,
         Action::ActivateAbility {
@@ -1942,7 +1852,7 @@ fn loyalty_activation() -> String {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     assert_eq!(game.state.rules.stack.len(), 1);
     assert_eq!(game.current(walker).unwrap().loyalty_counters, 2.into());
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
@@ -1983,14 +1893,13 @@ fn loyalty_activation() -> String {
 /// out with a host that has since left, which names no host.
 fn phase_out_shapes() -> [String; 2] {
     let mut game = Game::with_trace(
-        Board::new(FixtureCatalog::Witness.get().clone(), "formats-phase-out")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        Board::witness("formats-phase-out")
+            .battlefield(0, "Grizzly Bears")
             .libraries("Forest", 3)
             .prepare(),
         TraceMode::Detailed,
     );
-    let bears = Driver::object(&game, 0);
+    let bears = game.obj(0);
     game.phase_out_permanents(&[bears]).unwrap();
     let raw = game.snapshot().unwrap();
     let mut sample: Value = serde_json::from_str(&raw).unwrap();
@@ -2036,14 +1945,14 @@ fn kernel_choice_shapes() -> impl Iterator<Item = String> {
         (
             json!({"stage": "run"}),
             json!({"0": {"inspected": {
-                "cards": [Driver::object(&game, 0)],
+                "cards": [game.obj(0)],
                 "shown_to": "all",
             }}}),
         ),
         (
             json!({"stage": "run"}),
             json!({"0": {"inspected": {
-                "cards": [Driver::object(&game, 0)],
+                "cards": [game.obj(0)],
                 "shown_to": {"only": PlayerId(0)},
             }}}),
         ),
@@ -2090,14 +1999,13 @@ fn repeatable_cost_shapes() -> [Game; 2] {
         });
     bears.capabilities = bears.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-repeatable-cost")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        Board::from_catalog(catalog, "snapshot-repeatable-cost")
+            .hand(0, "Grizzly Bears")
             .libraries("Forest", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert_eq!(decision.reason, Reason::AdditionalCosts);
     let choice = game.fork();
     game.respond(
@@ -2108,7 +2016,7 @@ fn repeatable_cost_shapes() -> [Game; 2] {
         },
     )
     .unwrap();
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     [choice, game]
 }
 
@@ -2151,19 +2059,18 @@ fn targetless_cost_shapes() -> [Game; 2] {
     });
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-targetless-cost")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
+        Board::from_catalog(catalog, "snapshot-targetless-cost")
+            .hand(0, "Unsummon")
             .libraries("Island", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     assert_eq!(d.reason, Reason::AdditionalCosts);
     let choice = game.fork();
     game.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
         .unwrap();
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     [choice, game]
 }
 
@@ -2203,15 +2110,14 @@ fn registered_permanent_completion() -> Game {
     });
     bears.capabilities = bears.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-permanent-completion")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-permanent-completion")
+            .hand(0, "Grizzly Bears")
+            .battlefield(0, "Forest")
             .libraries("Island", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert_eq!(decision.reason, Reason::AdditionalCosts);
     game.respond(
         decision.player,
@@ -2221,11 +2127,11 @@ fn registered_permanent_completion() -> Game {
         },
     )
     .unwrap();
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     Driver::pay(&mut game, &[1]);
     for _ in 0..8 {
-        let decision = Driver::request(&mut game, u64::MAX);
-        if game.zone(Driver::object(&game, 0)) == Some(Zone::Battlefield) {
+        let decision = game.req();
+        if game.zone(game.obj(0)) == Some(Zone::Battlefield) {
             let snapshot = game.snapshot().unwrap();
             assert!(snapshot.contains("\"kind\":\"permanent_completion\""));
             assert!(snapshot.contains("\"entry_haste\":true"));
@@ -2263,14 +2169,13 @@ fn registered_move_capture() -> Game {
     bears.capabilities = bears.requirements();
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-delayed-move")
-            .step(TurnStep::PrecombatMain)
+        Board::from_catalog(catalog, "snapshot-delayed-move")
             .card("Grizzly Bears", 0, 0, graveyard)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .battlefield(0, "Forest")
             .libraries("Island", 4)
             .prepare(),
     );
-    let object = Driver::object(&game, 0);
+    let object = game.obj(0);
     Driver::action(
         &mut game,
         Action::ActivateAbility {
@@ -2282,8 +2187,8 @@ fn registered_move_capture() -> Game {
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
-    Driver::request(&mut game, u64::MAX);
-    assert_eq!(game.zone(Driver::object(&game, 0)), Some(Zone::Battlefield));
+    game.req();
+    assert_eq!(game.zone(game.obj(0)), Some(Zone::Battlefield));
     let snapshot = game.snapshot().unwrap();
     assert!(snapshot.contains("\"exile_on_leave\":true"));
     let wire: Value = serde_json::from_str(&snapshot).unwrap();
@@ -2330,22 +2235,21 @@ fn registered_death_watch() -> Game {
     }];
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-delayed-death")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Island", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-delayed-death")
+            .hand(0, "Unsummon")
+            .battlefield(1, "Sol Ring")
+            .battlefield(0, "Island")
             .libraries("Island", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let watched = Driver::object(&game, 1);
+    let watched = game.obj(1);
     Driver::pick_object(&mut game, watched);
     Driver::pay(&mut game, &[2]);
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let rows = value["state"]["resolution_triggers"].as_object().unwrap();
     assert_eq!(rows.len(), 1);
@@ -2409,15 +2313,15 @@ fn registered_event_capture() -> Game {
     let mut game = Game::new(
         Board::new(catalog, "snapshot-delayed-event-object")
             .step(TurnStep::BeginningCombat)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(1, "Colossal Dreadmaw")
             .libraries("Island", 4)
             .prepare(),
     );
-    let attacker = Driver::object(&game, 0);
-    let blocker = Driver::object(&game, 1);
+    let attacker = game.obj(0);
+    let blocker = game.obj(1);
     for _ in 0..64 {
-        let decision = Driver::request(&mut game, u64::MAX);
+        let decision = game.req();
         if !game.state.rules.resolution_triggers.is_empty() {
             let wire: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
             let row = wire["state"]["resolution_triggers"]
@@ -2457,7 +2361,7 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
     ] {
         let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
         let mut rows = serde_json::to_value(&forged.state.rules.resolution_triggers).unwrap();
-        let event_object = Driver::object(&game, 1);
+        let event_object = game.obj(1);
         rows.as_object_mut().unwrap().values_mut().next().unwrap()["capture"] =
             serde_json::json!({"event_object": event_object});
         forged.state.rules.resolution_triggers = serde_json::from_value(rows).unwrap();
@@ -2520,23 +2424,22 @@ fn registered_exile_capture() -> Game {
     });
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-exile-capture")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Island", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-exile-capture")
+            .hand(0, "Unsummon")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(0, "Island")
             .libraries("Island", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let target = Driver::object(&game, 1);
+    let target = game.obj(1);
     Driver::pick_object(&mut game, target);
     Driver::pay(&mut game, &[2]);
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
-    Driver::request(&mut game, u64::MAX);
-    let exiled = Driver::object(&game, 1);
+    game.req();
+    let exiled = game.obj(1);
     assert_eq!(game.zone(exiled), Some(Zone::Exile));
     let wire: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let rows = wire["state"]["resolution_triggers"].as_object().unwrap();
@@ -2588,15 +2491,14 @@ fn restricted_mana_pool() -> Game {
     producer.capabilities = producer.requirements();
     producer.validate().unwrap();
     let mut game = Game::new(
-        Board::new(catalog, "restricted-mana-format-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Llanowar Elves", 0, 0, false)
+        Board::from_catalog(catalog, "restricted-mana-format-witness")
+            .battlefield(0, "Llanowar Elves")
             .libraries("Forest", 4)
             .prepare(),
     );
-    let object = Driver::object(&game, 0);
+    let object = game.obj(0);
     Driver::action(&mut game, Action::ActivateMana { object });
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
     let raw = game.snapshot().unwrap();
     let restored = Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
@@ -2734,19 +2636,18 @@ fn suspended_triggered_mana() -> Game {
     }
     relic.capabilities = relic.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "triggered-mana-format-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Darksteel Relic", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        Board::from_catalog(catalog, "triggered-mana-format-witness")
+            .battlefield(0, "Darksteel Relic")
+            .battlefield(0, "Forest")
+            .hand(0, "Grizzly Bears")
             .libraries("Forest", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(2));
-    let source = Driver::object(&game, 1);
+    let source = game.obj(1);
     let activate = game.next_test_decision().activate_mana(source);
     Driver::answer(&mut game, u64::MAX, activate);
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert!(matches!(decision.reason, Reason::ManaColor { .. }));
     assert_eq!(game.mana(PlayerId(0), Color::G), Some(2.into()));
     assert_restorable(&game);
@@ -2784,12 +2685,10 @@ fn retarget_shapes() -> [String; 2] {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut g = Game::new(
-        Board::new(catalog, "snapshot-target-update")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Single-target change", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-target-update")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Single-target change")
+            .battlefield_n(0, "Mountain", 2)
             .libraries("Mountain", 4)
             .prepare(),
     );
@@ -2892,22 +2791,21 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
     }];
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-installed-move-replacement")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Island", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-installed-move-replacement")
+            .hand(0, "Unsummon")
+            .battlefield(1, "Sol Ring")
+            .battlefield(0, "Island")
             .libraries("Island", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let target = Driver::object(&game, 1);
+    let target = game.obj(1);
     Driver::pick_object(&mut game, target);
     Driver::pay(&mut game, &[2]);
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let [effect] = value["state"]["effects"].as_array().unwrap().as_slice() else {
         panic!("expected one installed replacement");
@@ -2950,11 +2848,9 @@ fn chosen_counter_removal_offer() -> Game {
         });
     saga.capabilities = saga.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "formats-chosen-counter-removal")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("The Birth of Meletis", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
+        Board::from_catalog(catalog, "formats-chosen-counter-removal")
+            .hand(0, "The Birth of Meletis")
+            .battlefield_n(0, "Plains", 2)
             .libraries("Plains", 8)
             .prepare(),
     );
@@ -2964,8 +2860,8 @@ fn chosen_counter_removal_offer() -> Game {
     for _ in 0..4 {
         Driver::pass(&mut game);
     }
-    let priority = Driver::request(&mut game, u64::MAX);
-    let source = Driver::object(&game, 0);
+    let priority = game.req();
+    let source = game.obj(0);
     assert_eq!(
         game.current(source)
             .unwrap()
@@ -2982,7 +2878,7 @@ fn chosen_counter_removal_offer() -> Game {
             panic!("{error}: {:?}; {:?}", priority.reason, priority.candidates)
         });
     game.respond(priority.player, priority.id, answer).unwrap();
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert_eq!(
         decision.reason,
         Reason::CounterRemovalCost {
@@ -3007,10 +2903,10 @@ fn chosen_counter_removal_offer() -> Game {
 fn chosen_counter_removal_shapes() -> Vec<Game> {
     let mut game = chosen_counter_removal_offer();
     let pending = game.fork();
-    let number = Driver::request(&mut game, u64::MAX);
+    let number = game.req();
     game.respond(number.player, number.id, Answer::Number { value: 1.into() })
         .unwrap();
-    let target = Driver::request(&mut game, u64::MAX);
+    let target = game.req();
     let announced = game.fork();
     game.respond(
         target.player,
@@ -3020,10 +2916,7 @@ fn chosen_counter_removal_shapes() -> Vec<Game> {
         }]),
     )
     .unwrap();
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::Priority
-    );
+    assert_eq!(game.req().reason, Reason::Priority);
     let raw = game.snapshot().unwrap();
     assert!(raw.contains(r#""counter_removal":{"count":"1","paid":{"#));
     for sample in [&pending, &announced, &game] {
@@ -3069,24 +2962,23 @@ fn chosen_mana_counter_removal_offer() -> Game {
         }),
     };
     land.capabilities = land.requirements();
-    let mut board = Board::new(catalog, "formats-chosen-mana-counter-removal")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Yavimaya Coast", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true);
+    let mut board = Board::from_catalog(catalog, "formats-chosen-mana-counter-removal")
+        .hand(0, "Yavimaya Coast")
+        .hand(0, "Grizzly Bears");
     for (seat, name) in [(0, "Plains"), (1, "Island"), (2, "Swamp"), (3, "Mountain")] {
         for _ in 0..12 {
             board = board.library_card(name, seat);
         }
     }
     let mut game = Game::new(board.prepare());
-    let land = Driver::object(&game, 0);
+    let land = game.obj(0);
     Driver::action(&mut game, Action::PlayLand { object: land });
     Driver::cast(&mut game, CardId(1));
-    let land = Driver::object(&game, 0);
-    let payment = Driver::request(&mut game, u64::MAX);
+    let land = game.obj(0);
+    let payment = game.req();
     Driver::answer(&mut game, u64::MAX, payment.activate_mana(land));
     assert!(matches!(
-        Driver::request(&mut game, u64::MAX).reason,
+        game.req().reason,
         Reason::CounterRemovalCost { .. }
     ));
     game
@@ -3096,7 +2988,7 @@ fn chosen_mana_counter_removal_shapes() -> Vec<Game> {
     let pending = chosen_mana_counter_removal_offer();
     let mut game = pending.fork();
     Driver::answer(&mut game, u64::MAX, Answer::Number { value: 2.into() });
-    let order = Driver::request(&mut game, u64::MAX);
+    let order = game.req();
     assert_eq!(order.reason, Reason::OrderCosts);
     let ordered = game.fork();
     Driver::answer(
@@ -3104,10 +2996,7 @@ fn chosen_mana_counter_removal_shapes() -> Vec<Game> {
         u64::MAX,
         order.pick_one(&order.candidates[0]).unwrap(),
     );
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX).shape,
-        Shape::Pay { .. }
-    ));
+    assert!(matches!(game.req().shape, Shape::Pay { .. }));
     let raw = game.snapshot().unwrap();
     assert!(raw.contains(r#""counter_removal":{"count":"2","event":{"#));
     for sample in [&pending, &ordered, &game] {
@@ -3159,21 +3048,20 @@ fn token_copy_entry_shapes() -> Vec<Game> {
     spell.capabilities = spell.requirements();
     catalog.validate().unwrap();
     let mut game = Game::new(
-        Board::new(catalog, "formats-token-copy-entry")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Swamp", 2, 2, false)
+        Board::from_catalog(catalog, "formats-token-copy-entry")
+            .hand(0, "Unsummon")
+            .battlefield(0, "Island")
+            .battlefield(2, "Swamp")
             .libraries("Forest", 4)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let land = Driver::object(&game, 2);
+    let land = game.obj(2);
     Driver::pick_object(&mut game, land);
     Driver::pay(&mut game, &[1]);
     let mut asked = vec![];
     loop {
-        let d = Driver::request(&mut game, u64::MAX);
+        let d = game.req();
         match d.reason {
             Reason::Priority if game.state.rules.stack.is_empty() => break,
             Reason::Priority => Driver::pass(&mut game),
@@ -3561,14 +3449,11 @@ fn suspended_copy_targets(with_mode_cost: bool) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut game = Game::new(
-        Board::new(catalog, "snapshot-copy-targets")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Copy Source", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
+        Board::from_catalog(catalog, "snapshot-copy-targets")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Copy Source")
+            .battlefield_n(0, "Mountain", 3)
             .libraries("Forest", 3)
             .prepare(),
     );
@@ -3649,7 +3534,7 @@ fn suspended_turn_draw() -> Game {
     let mut game = Game::with_trace(
         Board::new(catalog, "snapshot-turn-draw")
             .step(TurnStep::Upkeep)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .battlefield(0, "Grizzly Bears")
             .libraries("Island", 4)
             .prepare(),
         TraceMode::Detailed,
@@ -3672,12 +3557,12 @@ fn suspended_turn_draw() -> Game {
 /// Fingerprint a retained zone change and the trigger's object and role bindings.
 fn trigger_event_binding_shape() -> String {
     let prepared = Board::new(FixtureCatalog::Match.get().clone(), "trigger-event-shape")
-        .permanent_or_hand("Blood Artist", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .battlefield(0, "Blood Artist")
+        .battlefield(1, "Grizzly Bears")
         .empty_libraries()
         .prepare();
     let mut game = Game::new(prepared);
-    let object = Driver::object(&game, 1);
+    let object = game.obj(1);
     game.commit_batch(
         BatchCause::Fixture,
         EventGroup::Occurrence {
@@ -3718,11 +3603,11 @@ fn new_trigger_evidence_shapes() -> [String; 4] {
             FixtureCatalog::Match.get().clone(),
             "attack-declaration-shape",
         )
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .battlefield(0, "Grizzly Bears")
         .empty_libraries()
         .prepare(),
     );
-    let attacker = game.object_before(Driver::object(&game, 0)).unwrap();
+    let attacker = game.object_before(game.obj(0)).unwrap();
     let member = DeclaredAttacker {
         attacker,
         defender: AttackDestination::Player {
@@ -3774,8 +3659,8 @@ fn new_trigger_evidence_shapes() -> [String; 4] {
 fn linked_return_shapes() -> [String; 2] {
     let game = mid_resolution();
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let source = Driver::object(&game, 0);
-    let exiled = Driver::object(&game, 1);
+    let source = game.obj(0);
+    let exiled = game.obj(1);
     let link = serde_json::json!({
         "source": source,
         "exiled": exiled,
@@ -3808,7 +3693,7 @@ fn linked_return_shapes() -> [String; 2] {
 // die roll) even for a catalog without a random fixture in this suite.
 fn suspended_random_choice_shapes() -> [String; 2] {
     let game = mid_resolution();
-    let objects = [0, 1, 2].map(|card| Driver::object(&game, card));
+    let objects = [0, 1, 2].map(|card| game.obj(card));
     let shape = |pool: Value, selected: Value| {
         let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
         let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
@@ -3868,7 +3753,7 @@ fn suspended_evaluated_procedure_shape() -> String {
 fn pending_batch_shape() -> String {
     let game = mid_resolution();
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let object = Driver::object(&game, 0);
+    let object = game.obj(0);
     let frame = serde_json::json!({
         "stage": "settle_batch",
         "batch": {
@@ -3908,7 +3793,7 @@ fn opening_action_shapes() -> Vec<String> {
         setup(
             SetupAction::OpeningAction {
                 player,
-                object: Some(Driver::object(&game, 0)),
+                object: Some(game.obj(0)),
             },
             SetupOutcome::Moved {
                 player,
@@ -3975,7 +3860,7 @@ fn batch_shape(game: &Game, receipts: Vec<(ProposedEvent, EventFacts)>) -> Trace
 /// The bounded resolving outcome and detailed trace carry the same typed receipts.
 fn damage_settlement_shape(redirected: bool) -> String {
     let game = mid_resolution();
-    let object = Driver::object(&game, 0);
+    let object = game.obj(0);
     let player = PlayerId(1);
     let recipient = DamageRecipient::Player { player };
     let final_recipient = if redirected {
@@ -4106,7 +3991,7 @@ fn damage_settlement_shape(redirected: bool) -> String {
 
 fn settled_action_shapes() -> String {
     let game = mid_resolution();
-    let object = Driver::object(&game, 0);
+    let object = game.obj(0);
     let player = PlayerId(0);
     let hand = Zone::Hand { owner: player };
     let graveyard = Zone::Graveyard { owner: player };
@@ -4251,25 +4136,24 @@ fn search_with_blocker_limit() -> String {
     let mut game = Game::new(
         Board::new(catalog, "formats-search-blocker-limit")
             .step(TurnStep::BeginningCombat)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .battlefield(0, "Grizzly Bears")
+            .battlefield_n(1, "Grizzly Bears", 2)
             .empty_libraries()
             .prepare(),
     );
     let attackers = loop {
-        let decision = Driver::request(&mut game, u64::MAX);
+        let decision = game.req();
         if decision.reason == Reason::Attackers {
             break decision;
         }
         assert_eq!(decision.reason, Reason::Priority);
         Driver::pass(&mut game);
     };
-    let answer = attackers.attack(vec![(Driver::object(&game, 0), PlayerId(1))]);
+    let answer = attackers.attack(vec![(game.obj(0), PlayerId(1))]);
     game.respond(attackers.player, attackers.id, answer)
         .unwrap();
     let blockers = loop {
-        let decision = Driver::request(&mut game, u64::MAX);
+        let decision = game.req();
         if decision.reason == Reason::Blockers {
             break decision;
         }
@@ -4290,13 +4174,12 @@ fn search_with_blocker_limit() -> String {
     // Search admission is priority-only. Fingerprint its captured decision
     // slots with the real block decision without admitting combat searches.
     let mut root = Game::new(
-        Board::new(FixtureCatalog::Witness.get().clone(), "formats-search-root")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        Board::witness("formats-search-root")
+            .battlefield(0, "Grizzly Bears")
             .empty_libraries()
             .prepare(),
     );
-    let priority = Driver::request(&mut root, u64::MAX);
+    let priority = root.req();
     assert_eq!(priority.reason, Reason::Priority);
     let viewer = priority.player;
     let units = root.observation_work_units(viewer).unwrap() + 1;
@@ -4338,16 +4221,15 @@ fn work_with_counter_target() -> String {
     target.filter = Some(filter);
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
-        Board::new(catalog, "formats-counter-target")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
+        Board::from_catalog(catalog, "formats-counter-target")
+            .hand(0, "Unsummon")
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Island")
             .empty_libraries()
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let offer = Driver::request(&mut game, u64::MAX);
+    let offer = game.req();
     assert!(matches!(offer.reason, Reason::Targets { .. }));
     let QueryResult::Incomplete { work, .. } = game.observe(offer.player, Budget::new(1)) else {
         panic!("target observation should suspend");
@@ -4448,7 +4330,7 @@ fn suspended_damage_step() -> Game {
             .empty_libraries()
             .prepare(),
     );
-    let source = Driver::object(&g, 0);
+    let source = g.obj(0);
     Driver::prepare_damage_activation(
         &mut g,
         source,
@@ -4492,7 +4374,7 @@ fn suspended_member_damage_step() -> Game {
             .empty_libraries()
             .prepare(),
     );
-    let source = Driver::object(&g, 0);
+    let source = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -4559,8 +4441,8 @@ fn source_grouped_damage_shape() -> Game {
             .empty_libraries()
             .prepare(),
     );
-    let source = Driver::object(&g, 0);
-    let object = Driver::object(&g, 1);
+    let source = g.obj(0);
+    let object = g.obj(1);
     g.commit_combat_damage(
         [
             DamageRecipient::Player {

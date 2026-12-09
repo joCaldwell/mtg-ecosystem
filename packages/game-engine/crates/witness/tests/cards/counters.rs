@@ -9,11 +9,7 @@ use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const BLACK_SUNS_ZENITH: &str = record!("038c0165-32b6-4e81-8180-604b49905207");
 const SCAR: &str = record!("4eafe158-abff-43e9-aeae-596430c5ce21");
@@ -109,9 +105,7 @@ fn settle(g: &mut Game) {
 }
 
 fn minus(g: &Game, card: u32) -> Quantity {
-    g.current(Driver::object(g, card))
-        .unwrap()
-        .counter_count(&CounterKind::MinusOneMinusOne)
+    g.counters(g.obj(card), CounterKind::MinusOneMinusOne)
 }
 
 fn zone(g: &Game, card: u32) -> Zone {
@@ -262,21 +256,8 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
 }
 
 fn next_turn(g: &mut Game) {
-    let turn = g.state.rules.turn.number;
-    for _ in 0..100 {
-        let r = Driver::request(g, u64::MAX);
-        if g.state.rules.turn.number > turn {
-            checked(g);
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
-            Reason::Attackers => r.attack(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("cleanup did not finish");
+    g.next_turn();
+    checked(g);
 }
 
 /// Daring Fiendbonder: "{1}{B}, Exile this card from your graveyard: Put an
@@ -418,7 +399,7 @@ fn next_own_turn(g: &mut Game) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::OptionalEffect => {
                 checked(g);

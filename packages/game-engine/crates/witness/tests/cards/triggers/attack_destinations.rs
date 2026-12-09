@@ -17,7 +17,7 @@ const LICH: &str = record!("7264d3b3-fd46-4ea3-a85d-f0b068c331ad");
 fn declare(g: &mut Game, attacks: &[(ObjectId, Candidate<Rules>)]) {
     let d = (0..16)
         .find_map(|_| {
-            let decision = Driver::request(g, u64::MAX);
+            let decision = g.req();
             if decision.reason == Reason::Attackers {
                 return Some(decision);
             }
@@ -40,7 +40,7 @@ fn declare(g: &mut Game, attacks: &[(ObjectId, Candidate<Rules>)]) {
                 .map_or_else(Vec::new, |(_, target)| vec![d.index(target).unwrap()])
         })
         .collect();
-    g.respond(d.player, d.id, Answer::Pick { picks }).unwrap();
+    g.reply(&d, Answer::Pick { picks });
 }
 
 fn put_triggers_on_stack(g: &mut Game) {
@@ -61,9 +61,7 @@ fn triggers_from(g: &Game, source: ObjectId) -> usize {
 }
 
 fn add_bears(board: Board, count: usize) -> Board {
-    (0..count).fold(board, |board, _| {
-        board.card("Grizzly Bears", 0, 0, Zone::Battlefield)
-    })
+    (0..count).fold(board, |board, _| board.battlefield(0, "Grizzly Bears"))
 }
 
 /// CR 508.1b, 508.5: attacking another opponent marks the attacked seat.
@@ -71,12 +69,15 @@ fn add_bears(board: Board, count: usize) -> Board {
 /// does not satisfy its printed player test.
 #[test]
 fn calculating_lich_reads_only_the_directly_attacked_opponent() {
-    let board = board(&[LICH, JACE], TurnStep::BeginningCombat)
-        .card("Calculating Lich", 1, 1, Zone::Battlefield)
-        .card("Jace Beleren", 2, 2, Zone::Battlefield);
-    let mut g = Game::with_trace(prepare(add_bears(board, 3)), TraceMode::Detailed);
-    let [lich, jace, first, second, third] = [0, 1, 2, 3, 4].map(|id| Driver::object(&g, id));
-    let before = [0, 1, 2].map(|seat| life(&g, seat));
+    let board = mtg_witness::board_executes(&[LICH, JACE])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(1, "Calculating Lich")
+        .battlefield(2, "Jace Beleren");
+    let mut g = (add_bears(board, 3))
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let [lich, jace, first, second, third] = [0, 1, 2, 3, 4].map(|id| g.obj(id));
+    let before = [0, 1, 2].map(|seat| g.life(seat as u8));
     declare(
         &mut g,
         &[
@@ -99,38 +100,38 @@ fn calculating_lich_reads_only_the_directly_attacked_opponent() {
     assert_eq!(triggers_from(&g, lich), 1);
     assert_recoverable_pending(&g);
     settle(&mut g);
-    assert_eq!(life(&g, 0), before[0]);
-    assert_eq!(life(&g, 1), before[1]);
-    assert_eq!(life(&g, 2), plus(&before[2], -1));
+    assert_eq!(g.life(0), before[0]);
+    assert_eq!(g.life(1), before[1]);
+    assert_eq!(g.life(2), plus(&before[2], -1));
     assert_recoverable((&g).into());
 }
 
 #[test]
 fn curses_distinguish_attacking_the_enchanted_player_from_their_planeswalker() {
-    let board = board(&[DISTURBANCE, PREDATION, JACE], TurnStep::PrecombatMain)
-        .permanent_or_hand("Curse of Disturbance", 0, 0, true)
-        .permanent_or_hand("Curse of Predation", 0, 0, true)
-        .card("Jace Beleren", 1, 1, Zone::Battlefield)
-        .card("Swamp", 0, 0, Zone::Battlefield)
-        .card("Forest", 0, 0, Zone::Battlefield);
-    let board = (0..4).fold(board, |board, _| {
-        board.card("Plains", 0, 0, Zone::Battlefield)
-    });
-    let mut g = Game::with_trace(prepare(add_bears(board, 3)), TraceMode::Detailed);
+    let board = mtg_witness::board_executes(&[DISTURBANCE, PREDATION, JACE])
+        .hand(0, "Curse of Disturbance")
+        .hand(0, "Curse of Predation")
+        .battlefield(1, "Jace Beleren")
+        .battlefield(0, "Swamp")
+        .battlefield(0, "Forest");
+    let board = (0..4).fold(board, |board, _| board.battlefield(0, "Plains"));
+    let mut g = (add_bears(board, 3))
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
     for (aura, lands) in [(0, [3, 5, 6]), (1, [4, 7, 8])] {
         Driver::cast(&mut g, CardId(aura));
-        let target = Driver::request(&mut g, u64::MAX);
+        let target = g.req();
         let enchanted = target
             .pick_one(&Candidate::Player {
                 player: PlayerId(1),
             })
             .unwrap();
-        g.respond(target.player, target.id, enchanted).unwrap();
+        g.reply(&target, enchanted);
         Driver::pay(&mut g, &lands);
         settle(&mut g);
     }
-    let [disturbance, predation, jace] = [0, 1, 2].map(|card| Driver::object(&g, card));
-    let bears = [9, 10, 11].map(|card| Driver::object(&g, card));
+    let [disturbance, predation, jace] = [0, 1, 2].map(|card| g.obj(card));
+    let bears = [9, 10, 11].map(|card| g.obj(card));
     let player = Candidate::Player {
         player: PlayerId(1),
     };
@@ -168,19 +169,20 @@ fn curses_distinguish_attacking_the_enchanted_player_from_their_planeswalker() {
 
 #[test]
 fn annihilator_keeps_the_defending_seat_after_the_planeswalker_leaves() {
-    let board = board(&[CRUSHER, JACE, RESCUE], TurnStep::BeginningCombat)
-        .card("Ulamog's Crusher", 0, 0, Zone::Battlefield)
-        .card("Jace Beleren", 1, 1, Zone::Battlefield)
-        .permanent_or_hand("Rescue", 1, 1, true)
-        .card("Island", 1, 1, Zone::Battlefield)
-        .card("Plains", 1, 1, Zone::Battlefield);
-    let mut g = Game::with_trace(prepare(board), TraceMode::Detailed);
-    let [crusher, jace] = [0, 1].map(|card| Driver::object(&g, card));
+    let board = mtg_witness::board_executes(&[CRUSHER, JACE, RESCUE])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Ulamog's Crusher")
+        .battlefield(1, "Jace Beleren")
+        .hand(1, "Rescue")
+        .battlefield(1, "Island")
+        .battlefield(1, "Plains");
+    let mut g = board.libraries("Island", 6).game(TraceMode::Detailed);
+    let [crusher, jace] = [0, 1].map(|card| g.obj(card));
     declare(&mut g, &[(crusher, Candidate::Object { object: jace })]);
     put_triggers_on_stack(&mut g);
     Driver::pass(&mut g);
     Driver::cast(&mut g, CardId(2));
-    let target = Driver::request(&mut g, u64::MAX);
+    let target = g.req();
     g.respond(target.player, target.id, target.targets(vec![jace]))
         .unwrap();
     Driver::pay(&mut g, &[3]);
@@ -192,7 +194,7 @@ fn annihilator_keeps_the_defending_seat_after_the_planeswalker_leaves() {
 
     let decision = (0..16)
         .find_map(|_| {
-            let decision = Driver::request(&mut g, u64::MAX);
+            let decision = g.req();
             if decision.reason == Reason::Sacrifice {
                 return Some(decision);
             }
@@ -202,7 +204,7 @@ fn annihilator_keeps_the_defending_seat_after_the_planeswalker_leaves() {
         })
         .expect("annihilator asks the defending player to sacrifice");
     assert_eq!(decision.player, PlayerId(1));
-    let lands = [3, 4].map(|card| Driver::object(&g, card));
+    let lands = [3, 4].map(|card| g.obj(card));
     assert_eq!(decision.objects_offered(), lands);
     assert_recoverable_pending(&g);
     let picks = vec![
@@ -215,8 +217,7 @@ fn annihilator_keeps_the_defending_seat_after_the_planeswalker_leaves() {
             })
             .collect(),
     ];
-    g.respond(decision.player, decision.id, Answer::Pick { picks })
-        .unwrap();
+    g.reply(&decision, Answer::Pick { picks });
     settle(&mut g);
     assert!(lands.into_iter().all(|land| g.current(land).is_err()));
     assert_recoverable((&g).into());
@@ -226,17 +227,15 @@ fn annihilator_keeps_the_defending_seat_after_the_planeswalker_leaves() {
 /// attack is no longer a companion for exalted or training.
 #[test]
 fn alone_and_greater_power_use_the_same_actual_attacker_rows() {
-    let board = board(
-        &[BAIRD, CATHEDRAL, SHARPSHOOTER, TOWER],
-        TurnStep::BeginningCombat,
-    )
-    .card("Apprentice Sharpshooter", 0, 0, Zone::Battlefield)
-    .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-    .card("Cathedral of War", 0, 0, Zone::Battlefield)
-    .card("Phyrexian Tower", 0, 0, Zone::Battlefield)
-    .card("Baird, Steward of Argive", 1, 1, Zone::Battlefield);
-    let mut g = Game::with_trace(prepare(board), TraceMode::Detailed);
-    let [sharpshooter, bear, cathedral, tower] = [0, 1, 2, 3].map(|card| Driver::object(&g, card));
+    let board = mtg_witness::board_executes(&[BAIRD, CATHEDRAL, SHARPSHOOTER, TOWER])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Apprentice Sharpshooter")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Cathedral of War")
+        .battlefield(0, "Phyrexian Tower")
+        .battlefield(1, "Baird, Steward of Argive");
+    let mut g = board.libraries("Island", 6).game(TraceMode::Detailed);
+    let [sharpshooter, bear, cathedral, tower] = [0, 1, 2, 3].map(|card| g.obj(card));
     let defender = Candidate::Player {
         player: PlayerId(1),
     };
@@ -244,7 +243,7 @@ fn alone_and_greater_power_use_the_same_actual_attacker_rows() {
         &mut g,
         &[(sharpshooter, defender.clone()), (bear, defender)],
     );
-    let payment = Driver::request(&mut g, u64::MAX);
+    let payment = g.req();
     let source = payment
         .index(&Candidate::Action {
             action: Action::ActivateMana { object: tower },
@@ -258,13 +257,13 @@ fn alone_and_greater_power_use_the_same_actual_attacker_rows() {
         },
     )
     .unwrap();
-    let ability = Driver::request(&mut g, u64::MAX);
+    let ability = g.req();
     let sacrifice = ability
         .pick_one(&Candidate::ManaAbility {
             ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
         })
         .unwrap();
-    g.respond(ability.player, ability.id, sacrifice).unwrap();
+    g.reply(&ability, sacrifice);
     Driver::pick_object(&mut g, bear);
     Driver::pay(&mut g, &[]);
     put_triggers_on_stack(&mut g);

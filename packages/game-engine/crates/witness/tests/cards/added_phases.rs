@@ -2,15 +2,8 @@
 //! is a postcombat main phase (CR 505.1a); "your second main phase" is the
 //! turn's second main phase only (CR 505.1b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
-use mtg_witness::equipped::pay_to_priority;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const CARDS: [&str; 4] = [
     record!("20129459-a386-41eb-899d-1aede3427300"), // Aggravated Assault
@@ -22,51 +15,18 @@ const CARDS: [&str; 4] = [
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in CARDS {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("added-phase witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
 /// Seat 0's precombat main phase. Each entry is (name, in hand) for seat 0;
 /// object ids follow the order.
 fn game(cards: &[(&str, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "added-phases").step(TurnStep::PrecombatMain);
+    let mut board = mtg_witness::board_executes(&CARDS);
     for &(name, hand) in cards {
         board = board.permanent_or_hand(name, 0, 0, hand);
     }
-    let mut g = Game::with_trace(board.libraries("Island", 8).prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
-    g
+    board.libraries("Island", 8).start()
 }
 
 fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[usize::from(seat.0)].life.clone()
-}
-
-fn plus(life: &Quantity, n: i64) -> Quantity {
-    let mut out = life.clone();
-    out.add(&Quantity::from(n));
-    out
+    g.life(seat.0)
 }
 
 /// The kinds of this turn's phases so far, `true` for an added one.
@@ -82,20 +42,7 @@ fn phases(g: &Game) -> Vec<(Phase, bool)> {
 /// Seat 0 activates Aggravated Assault (board id `assault`) as a sorcery
 /// and it resolves.
 fn assault(g: &mut Game, assault: u32) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: Driver::object(g, assault),
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    pay_to_priority(g, u64::MAX, vec![]);
-    while !g.state.rules.stack.is_empty() {
-        let d = Driver::request(g, u64::MAX);
-        let pass = mtg_witness::temporary::pass(&d);
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    Driver::request(g, u64::MAX);
+    g.play_ability(assault, 0).resolve();
 }
 
 /// Play the turn until `stop` holds at seat 0's priority with an empty
@@ -142,10 +89,10 @@ fn play(g: &mut Game, attackers: &[u32], pays: &mut Vec<bool>, stop: impl Fn(&Ga
                 order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
             },
             Reason::Mana { .. } => {
-                pay_to_priority(g, u64::MAX, vec![]);
+                g.finish_pay().to_priority();
                 continue;
             }
-            _ => mtg_witness::temporary::pass(&d),
+            _ => default_answer(&d),
         };
         g.respond(d.player, d.id, answer).unwrap();
     }

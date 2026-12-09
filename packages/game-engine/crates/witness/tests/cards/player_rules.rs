@@ -2,15 +2,9 @@
 //! losing or paying life (CR 119.7, 119.8) and losing or winning the game
 //! (CR 104.2, 104.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{PlayerAction, Tiers, definition_tiers};
+use mtg_contracts::kir::{PlayerAction, Tiers};
 use mtg_core::testkit::*;
-use mtg_witness::equipped::cast;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// The rule sources and the effects they stop, each executable.
 const RULES: [&str; 7] = [
@@ -34,30 +28,11 @@ const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (raw, rule) in RULES
-        .iter()
-        .map(|raw| (raw, true))
-        .chain(OTHERS.iter().map(|raw| (raw, false)))
-    {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("player-rule witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        if rule {
-            assert_eq!(
-                definition_tiers(&definition).unwrap(),
-                Tiers::EXECUTES,
-                "{}",
-                definition.name
-            );
-        }
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
+    let defs = RULES
+        .into_iter()
+        .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
+        .chain(OTHERS.into_iter().map(mtg_witness::lower));
+    let mut catalog = mtg_witness::catalog_defs(defs);
     // A test-only "{T}: this deals 1 damage to any target" on the lifelinker.
     let nighthawk = catalog
         .definitions
@@ -66,16 +41,13 @@ fn catalog() -> Catalog {
         .unwrap();
     Driver::add_damage_activation(nighthawk, 1.into());
     catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
 }
 
 /// Seat 0's main phase in a four-seat witness game, so one loss doesn't
 /// end it.
 /// Each entry is (name, controller, in hand); object ids follow the order.
 fn board(cards: &[(&str, u8, bool)]) -> Board {
-    let mut board = Board::new(catalog(), "player-rules").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "player-rules");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -83,8 +55,7 @@ fn board(cards: &[(&str, u8, bool)]) -> Board {
 }
 
 fn game(board: Board) -> Game {
-    let mut g = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
+    let g = board.empty_libraries().start();
     checked(&g);
     g
 }
@@ -98,7 +69,7 @@ fn checked(g: &Game) {
 /// Cast object `id` from seat 0's hand with lands, resolve it, and reach
 /// the next priority, after state-based actions.
 fn resolve(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
-    cast(g, u64::MAX, id, targets);
+    g.play_spell(id).targets(targets).resolve();
     checked(g);
 }
 
@@ -107,50 +78,21 @@ fn player(player: PlayerId) -> TargetEntity {
 }
 
 fn object(g: &Game, id: u32) -> TargetEntity {
-    TargetEntity::Object {
-        object: Driver::object(g, id),
-    }
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[usize::from(seat.0)].life.clone()
+    TargetEntity::Object { object: g.obj(id) }
 }
 
 fn live(g: &Game, seat: PlayerId) -> bool {
     g.state.rules.players[usize::from(seat.0)].status == PlayerStatus::Live
 }
 
-fn plus(life: &Quantity, n: i64) -> Quantity {
-    let mut out = life.clone();
-    out.add(&Quantity::from(n));
-    out
-}
-
-fn observe(g: &Game, seat: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    o
-}
-
 /// The restrictions seat 0's view shows for each seat.
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
-    observe(g, P0)
+    g.observe_seat(0)
         .view
         .players
         .iter()
         .map(|p| p.restrictions.clone())
         .collect()
-}
-
-fn hand(g: &Game, seat: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: seat })
-        .count()
 }
 
 /// The next decision that isn't priority, passing priority until then.
@@ -168,7 +110,7 @@ fn next_choice(g: &mut Game) -> Option<Decision<Rules>> {
                 action: Action::Pass,
             })
             .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
+        g.reply(&d, pass);
     }
     panic!("no decision");
 }
@@ -209,22 +151,22 @@ fn platinum_emperion_keeps_its_controllers_life_total() {
             ]
         );
         let changed = |delta: i64| if emperion { 0 } else { delta };
-        let start = life(&g, P0);
+        let start = g.life(P0.0);
 
         resolve(&mut g, 4, vec![player(P0)]);
-        assert_eq!(life(&g, P0), plus(&start, changed(-3)));
-        let start = life(&g, P0);
+        assert_eq!(g.life(P0.0), plus(&start, changed(-3)));
+        let start = g.life(P0.0);
         let target = object(&g, 7);
         resolve(&mut g, 5, vec![target]);
-        assert_eq!(life(&g, P0), plus(&start, changed(2)));
-        let (start, cards) = (life(&g, P0), hand(&g, P0));
+        assert_eq!(g.life(P0.0), plus(&start, changed(2)));
+        let (start, cards) = (g.life(P0.0), g.hand_cards(P0.0).len());
         resolve(&mut g, 6, vec![player(P0)]);
-        assert_eq!(life(&g, P0), plus(&start, changed(-2)));
-        assert_eq!(hand(&g, P0), cards + 1, "drew two, cast one");
+        assert_eq!(g.life(P0.0), plus(&start, changed(-2)));
+        assert_eq!(g.hand_cards(P0.0).len(), cards + 1, "drew two, cast one");
 
         // CR 702.15b: lifelink damage gains life for its controller.
-        let (start, other) = (life(&g, P0), life(&g, P1));
-        let nighthawk = Driver::object(&g, 8);
+        let (start, other) = (g.life(P0.0), g.life(P1.0));
+        let nighthawk = g.obj(8);
         Driver::action(
             &mut g,
             Action::ActivateAbility {
@@ -232,13 +174,13 @@ fn platinum_emperion_keeps_its_controllers_life_total() {
                 ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         g.respond(r.player, r.id, r.entity_targets(vec![player(P1)]))
             .unwrap();
         assert!(next_choice(&mut g).is_none());
         checked(&g);
-        assert_eq!(life(&g, P1), plus(&other, -1));
-        assert_eq!(life(&g, P0), plus(&start, changed(1)));
+        assert_eq!(g.life(P1.0), plus(&other, -1));
+        assert_eq!(g.life(P0.0), plus(&start, changed(1)));
     }
 }
 
@@ -269,13 +211,13 @@ fn erebos_stops_only_opponents_gaining_life() {
             restrictions(&g),
             [vec![], blocked.clone(), blocked.clone(), blocked]
         );
-        let (mine, theirs) = (life(&g, P0), life(&g, P1));
+        let (mine, theirs) = (g.life(P0.0), g.life(P1.0));
         let target = object(&g, 4);
         resolve(&mut g, 2, vec![target]);
-        assert_eq!(life(&g, P1), plus(&theirs, if erebos { 0 } else { 2 }));
+        assert_eq!(g.life(P1.0), plus(&theirs, if erebos { 0 } else { 2 }));
         let target = object(&g, 5);
         resolve(&mut g, 3, vec![target]);
-        assert_eq!(life(&g, P0), plus(&mine, 2));
+        assert_eq!(g.life(P0.0), plus(&mine, 2));
     }
 }
 
@@ -310,7 +252,7 @@ fn platinum_angel_holds_off_a_life_loss_until_it_leaves() {
             );
         }
         resolve(&mut g, 4, vec![player(P0)]);
-        assert_eq!(life(&g, P0), Quantity::from(-1));
+        assert_eq!(g.life(P0.0), Quantity::from(-1));
         assert_eq!(live(&g, P0), angel);
         if angel {
             let target = object(&g, 6);
@@ -334,12 +276,12 @@ fn pass_until(g: &mut Game, stop: impl Fn(&Game) -> bool) -> Option<PlayerId> {
             return None;
         }
         let a = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, a).unwrap();
+        g.reply(&d, a);
     }
     panic!("the stop condition never held");
 }
@@ -356,7 +298,7 @@ fn door_board(extra: &[(&str, u8, bool)]) -> Board {
 
 /// Seat 0 activates the Door at `target`, with priority back.
 fn open_door(g: &mut Game, target: PlayerId) {
-    let object = Driver::object(g, 0);
+    let object = g.obj(0);
     Driver::action(
         g,
         Action::ActivateAbility {
@@ -364,7 +306,7 @@ fn open_door(g: &mut Game, target: PlayerId) {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, vec![player(target)]);
+    g.finish_pay().target_player(target.0).to_priority();
     checked(g);
 }
 
@@ -408,10 +350,7 @@ fn an_effect_wins_or_loses_the_game() {
         checked(&g);
         assert_eq!(live(&g, P1), angel);
         assert!(live(&g, P0) && live(&g, P2) && live(&g, P3));
-        assert_eq!(
-            g.zone(Driver::object(&g, 0)),
-            Some(Zone::Graveyard { owner: P0 })
-        );
+        assert_eq!(g.zone(g.obj(0)), Some(Zone::Graveyard { owner: P0 }));
     }
 
     // Seat 0 opens the Door at itself above seat 1's Lightning Bolt at seat
@@ -420,17 +359,16 @@ fn an_effect_wins_or_loses_the_game() {
         ("Mountain", 1, false),
         ("Lightning Bolt", 1, true),
     ]));
-    let before = life(&g, P2);
+    let before = g.life(P2.0);
     Driver::pass(&mut g);
-    Driver::cast(&mut g, CardId(12));
-    mtg_witness::equipped::pay_to_priority(&mut g, u64::MAX, vec![player(P2)]);
+    g.play_spell(12).target_player(P2.0).to_priority();
     pass_until(&mut g, |g| g.next_test_decision().player == P0);
     open_door(&mut g, P0);
     assert_eq!(g.state.rules.stack.len(), 2);
     assert_eq!(pass_until(&mut g, settled), None);
     checked(&g);
     assert!(!live(&g, P0) && live(&g, P1) && live(&g, P2) && live(&g, P3));
-    assert_eq!(life(&g, P2), plus(&before, -3));
+    assert_eq!(g.life(P2.0), plus(&before, -3));
 
     // With seats 2 and 3 gone, seat 1's loss leaves seat 0 the winner.
     let mut g = game(door_board(&[]));

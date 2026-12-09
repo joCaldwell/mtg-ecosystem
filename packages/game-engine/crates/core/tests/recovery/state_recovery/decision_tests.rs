@@ -93,23 +93,21 @@ fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
         source_block: 0,
     }];
     spell.capabilities = spell.requirements();
-    let mut board = Board::new(catalog, "decision-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Unsummon", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false);
+    let mut board = Board::from_catalog(catalog, "decision-witness")
+        .hand(0, "Unsummon")
+        .battlefield(0, "Island");
     for name in hand {
-        board = board.permanent_or_hand(name, 0, 0, true);
+        board = board.hand(0, name);
     }
     for name in battlefield {
-        board = board.permanent_or_hand(name, 0, 0, false);
+        board = board.battlefield(0, name);
     }
     board.libraries("Forest", 4).prepare()
 }
 
 fn start(prepared: Prepared) -> Game {
     let mut game = Game::new(prepared);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1]);
+    game.play_spell(0).pay(&[1]).to_priority();
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
@@ -123,7 +121,7 @@ fn start(prepared: Prepared) -> Game {
 fn resolve(game: &mut Game, accept: bool) -> usize {
     let mut asked = 0;
     loop {
-        let request = Driver::request(game, u64::MAX);
+        let request = game.req();
         let answer = match request.reason {
             Reason::Priority => return asked,
             Reason::OptionalEffect => {
@@ -144,7 +142,7 @@ fn resolve(game: &mut Game, accept: bool) -> usize {
             }
             _ => request.pick_object(request.objects_offered()[0]),
         };
-        game.respond(request.player, request.id, answer).unwrap();
+        game.reply(&request, answer);
         game.validate_state().unwrap();
     }
 }
@@ -159,13 +157,11 @@ fn count(game: &Game, zone: Zone) -> usize {
 }
 
 fn life(game: &Game) -> Quantity {
-    game.state.rules.players[0].life.clone()
+    game.life(0)
 }
 
 fn after(before: &Quantity, gained: i64) -> Quantity {
-    let mut expected = before.clone();
-    expected.add(&Quantity::from(gained));
-    expected
+    plus(before, gained)
 }
 
 /// "You may draw a card. You may gain 1 life. If you drew, discard a card":

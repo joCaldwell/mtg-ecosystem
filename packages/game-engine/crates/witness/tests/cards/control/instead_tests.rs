@@ -8,15 +8,7 @@
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 /// "Target player draws four cards, then discards three cards. If you cast
 /// this spell during your main phase, instead that player draws four
@@ -33,19 +25,7 @@ const GOBLIN_PIKER: &str = fixture!("50608184-90d3-43d2-a221-deb186c78323");
 
 /// Cards are numbered in order: `(name, controller, in hand)`.
 fn prepared(step: TurnStep, cards: &[(&str, u8, bool)]) -> Prepared {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [CAREFUL_CONSIDERATION, DARK_TEMPER] {
-        let result = mtg_witness::compile_pinned(card);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("instead witness failed to lower: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "instead-witness").step(step);
+    let mut board = mtg_witness::board_executes(&[CAREFUL_CONSIDERATION, DARK_TEMPER]).step(step);
     for (name, seat, hand) in cards {
         board = board.permanent_or_hand(name, *seat, *seat, *hand);
     }
@@ -104,13 +84,11 @@ fn careful_consideration_replaces_its_whole_sentence_in_the_main_phase() {
             ],
         ));
         Driver::cast(&mut g, CardId(0));
-        mtg_witness::equipped::pay_to_priority(
-            &mut g,
-            u64::MAX,
-            vec![TargetEntity::Player {
+        g.finish_pay()
+            .targets(vec![TargetEntity::Player {
                 player: PlayerId(1),
-            }],
-        );
+            }])
+            .to_priority();
         let d = next_choice(&mut g).expect("the discard");
         assert_eq!(
             (d.player, &d.reason),
@@ -155,11 +133,9 @@ fn dark_temper_destroys_its_target_instead_with_a_black_permanent() {
         let mut g = Game::new(prepared(TurnStep::PrecombatMain, &cards));
         let nighthawk = Driver::object(&g, 4);
         Driver::cast(&mut g, CardId(0));
-        mtg_witness::equipped::pay_to_priority(
-            &mut g,
-            u64::MAX,
-            vec![TargetEntity::Object { object: nighthawk }],
-        );
+        g.finish_pay()
+            .targets(vec![TargetEntity::Object { object: nighthawk }])
+            .to_priority();
         checked(&g);
         assert_recoverable((&g).into());
         assert!(next_choice(&mut g).is_none());
@@ -218,11 +194,9 @@ fn cast_well(well: Definition, creature: &str) -> Game {
     let mut g = Game::new(board.libraries("Island", 6).prepare());
     let target = Driver::object(&g, 5);
     Driver::cast(&mut g, CardId(0));
-    mtg_witness::equipped::pay_to_priority(
-        &mut g,
-        u64::MAX,
-        vec![TargetEntity::Object { object: target }],
-    );
+    g.finish_pay()
+        .targets(vec![TargetEntity::Object { object: target }])
+        .to_priority();
     checked(&g);
     assert_recoverable((&g).into());
     g

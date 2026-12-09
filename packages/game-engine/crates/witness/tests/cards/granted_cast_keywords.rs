@@ -11,12 +11,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
-
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 /// "Cascade. Sliver spells you cast have cascade."
 const FIRST_SLIVER: &str = r7!("55e4d4b2-1bd8-4c29-a21a-c014a974b715");
@@ -79,47 +74,32 @@ const MODES: [TraceMode; 4] = [
 ];
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("granted cast-keyword witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
+    mtg_witness::lower(raw)
 }
 
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(
-        [
-            FIRST_SLIVER,
-            IMOTI,
-            PRISMARI,
-            QUANDRIX,
-            MIND_SPRING,
-            MUSCLE_SLIVER,
-            MAELSTROM_NEXUS,
-            WILD_MAGIC_SORCERER,
-            ASHNODS_ALTAR,
-            BLOODBRAID_ELF,
-            YIDRIS,
-            TRUE_CONVICTION,
-            DARK_APOSTLE,
-            CRACKLING_SPELLSLINGER,
-            COUNTERSPELL,
-            INSIST,
-            OVERMASTER,
-            MISTRISE_VILLAGE,
-            RENDER_SILENT,
-        ]
-        .map(lowered),
-    );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "granted-cast-keywords")
-        .step(TurnStep::PrecombatMain)
-        .seed([17; 32])
+    mtg_witness::board(&[
+        FIRST_SLIVER,
+        IMOTI,
+        PRISMARI,
+        QUANDRIX,
+        MIND_SPRING,
+        MUSCLE_SLIVER,
+        MAELSTROM_NEXUS,
+        WILD_MAGIC_SORCERER,
+        ASHNODS_ALTAR,
+        BLOODBRAID_ELF,
+        YIDRIS,
+        TRUE_CONVICTION,
+        DARK_APOSTLE,
+        CRACKLING_SPELLSLINGER,
+        COUNTERSPELL,
+        INSIST,
+        OVERMASTER,
+        MISTRISE_VILLAGE,
+        RENDER_SILENT,
+    ])
+    .seed([17; 32])
 }
 
 /// Cards are numbered in order: `(name, controller, in hand)`, above
@@ -132,12 +112,11 @@ fn game(cards: &[(&str, u8, bool)], library: &[&str], mode: TraceMode) -> Game {
     for name in library {
         b = b.library_card(name, 0);
     }
-    Game::with_trace(b.libraries("Island", 12).prepare(), mode)
+    b.libraries("Island", 12).game(mode)
 }
 
 fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    g.checked_recoverable();
 }
 
 /// The triggered abilities on the stack, bottom first: the grantor's card
@@ -220,27 +199,23 @@ fn settle(g: &mut Game, quantum: u64) {
 }
 
 fn bolt(g: &mut Game, card: u32, land: u32) {
-    Driver::cast(g, CardId(card));
-    let d = Driver::request(g, 1);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let a = d.entity_targets(vec![TargetEntity::Player { player: P1 }]);
-    g.respond(d.player, d.id, a).unwrap();
-    Driver::pay(g, &[land]);
+    g.play_spell(card)
+        .quantum(1)
+        .target_player(P1.0)
+        .pay(&[land])
+        .to_priority();
 }
 
 fn mind_spring(g: &mut Game, card: u32, x: i64, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    assert_eq!(Driver::request(g, 1).reason, Reason::AnnounceX);
-    Driver::answer(g, 1, Answer::Number { value: x.into() });
-    Driver::pay(g, lands);
+    g.play_spell(card).quantum(1).x(x).pay(lands).to_priority();
 }
 
 fn life(g: &Game, seat: u8) -> Quantity {
-    g.state.rules.players[seat as usize].life.clone()
+    g.life(seat)
 }
 
 fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
+    g.card_zone(card).unwrap()
 }
 
 #[test]
@@ -506,7 +481,7 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
             return;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
@@ -821,7 +796,7 @@ fn yidris_hits(g: &mut Game, quantum: u64) {
                 checked(g);
                 return;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
         g.respond(d.player, d.id, answer).unwrap();

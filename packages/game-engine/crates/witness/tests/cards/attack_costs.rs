@@ -10,11 +10,7 @@ use mtg_contracts::kir::{StaticEffect, StaticRule, Tiers, definition_tiers};
 use mtg_contracts::{Definition, ManaCost};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const PROPAGANDA: &str = r7!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd");
 const GHOSTLY_PRISON: &str = r7!("e828b189-0e8f-43b8-b909-4c23e742e028");

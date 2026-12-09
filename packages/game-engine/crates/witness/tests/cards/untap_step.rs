@@ -11,11 +11,7 @@ use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::testkit::*;
 use std::collections::BTreeSet;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Enchant creature / When this Aura enters, tap enchanted creature. /
 /// Enchanted creature doesn't untap during its controller's untap step."
@@ -58,18 +54,8 @@ const CRIPPLING_CHILL: &str = record!("4459117a-d11c-44f4-9aac-caefc5b2d6f2");
 /// "Enchant creature / You control enchanted creature."
 const CONTROL_MAGIC: &str = record!("cd0d7141-46d2-4aa3-bc77-6b3b4513803e");
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen untap-step witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(
+    mtg_witness::catalog_defs(
         [
             CLAUSTROPHOBIA,
             BASALT_MONOLITH,
@@ -86,19 +72,14 @@ fn catalog() -> Catalog {
             CRIPPLING_CHILL,
             CONTROL_MAGIC,
         ]
-        .map(lowered),
-    );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    catalog
+        .map(mtg_witness::lower),
+    )
 }
 
 /// Pass until `seat` holds priority in its precombat main phase.
 fn main_phase_of(g: &mut Game, seat: PlayerId) {
     for _ in 0..200 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         if r.player == seat
             && g.state.rules.active == Some(seat)
             && g.state.rules.turn.step == TurnStep::PrecombatMain
@@ -107,32 +88,18 @@ fn main_phase_of(g: &mut Game, seat: PlayerId) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::Blockers => r.block(vec![]),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("no main phase for {seat:?}");
 }
 
 fn tapped(g: &Game, card: u32) -> bool {
     g.state.rules.objects[&CardId(card)].tapped
-}
-
-/// Passes priority until the stack and pending triggers are empty.
-fn settle(g: &mut Game) {
-    for _ in 0..16 {
-        let r = Driver::request(g, u64::MAX);
-        if g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty() {
-            return;
-        }
-        assert_eq!(r.reason, Reason::Priority, "unexpected request {r:?}");
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
-    }
-    panic!("the stack never settled");
 }
 
 /// Seat 0 casts Claustrophobia on its own Grizzly Bears, paying with Basalt
@@ -153,15 +120,15 @@ fn statics_keep_permanents_tapped_in_their_controllers_untap_step() {
         ("Island", 0, false),          // 7
         ("Island", 0, false),          // 8
     ];
-    let mut board = Board::new(catalog(), "untap-step-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "untap-step-witness");
     for (name, seat, hand) in rows {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
     let mut g = Game::new(board.libraries("Forest", 6).prepare());
-    let object = |g: &Game, card| Driver::object(g, card);
+    let object = |g: &Game, card| g.obj(card);
 
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     let bears = r
         .index(&Candidate::Object {
             object: object(&g, 1),
@@ -175,21 +142,20 @@ fn statics_keep_permanents_tapped_in_their_controllers_untap_step() {
         },
     );
     Driver::pay(&mut g, &[2, 6, 7]);
-    settle(&mut g);
+    g.settle_stack();
     assert!(
         tapped(&g, 1),
         "Claustrophobia taps the creature it enters on"
     );
     for _ in 0..16 {
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         if r.reason == Reason::Attackers {
             let attackers = [3, 4].map(|card| (object(&g, card), PlayerId(1)));
             g.respond(r.player, r.id, r.attack(attackers.into()))
                 .unwrap();
             break;
         }
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
 
     main_phase_of(&mut g, PlayerId(1));
@@ -208,7 +174,7 @@ fn statics_keep_permanents_tapped_in_their_controllers_untap_step() {
         },
     );
     Driver::pay(&mut g, &[6, 7, 8]);
-    settle(&mut g);
+    g.settle_stack();
     assert!(!tapped(&g, 2), "an ability's untap is not the untap step's");
 }
 
@@ -219,7 +185,7 @@ fn statics_keep_permanents_tapped_in_their_controllers_untap_step() {
 /// stun counter instead.
 #[test]
 fn seedborn_muse_untaps_its_controllers_permanents_in_other_players_steps() {
-    let mut board = Board::new(catalog(), "untap-step-join-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "untap-step-join-witness");
     for (name, hand) in [
         ("Seedborn Muse", false), // 0
         ("Grizzly Bears", false), // 1: Claustrophobia
@@ -230,12 +196,12 @@ fn seedborn_muse_untaps_its_controllers_permanents_in_other_players_steps() {
         board = board.permanent_or_hand(name, 0, 0, hand);
     }
     for _ in 0..7 {
-        board = board.permanent_or_hand("Island", 0, 0, false); // 5..=11
+        board = board.battlefield(0, "Island"); // 5..=11
     }
     let mut g = Game::new(board.libraries("Forest", 6).prepare());
     let pick = |g: &mut Game, card| {
-        let object = Driver::object(g, card);
-        let r = Driver::request(g, u64::MAX);
+        let object = g.obj(card);
+        let r = g.req();
         let index = r.index(&Candidate::Object { object }).unwrap();
         Driver::answer(
             g,
@@ -249,12 +215,12 @@ fn seedborn_muse_untaps_its_controllers_permanents_in_other_players_steps() {
     Driver::cast(&mut g, CardId(3));
     pick(&mut g, 1);
     Driver::pay(&mut g, &[5, 6, 7]);
-    settle(&mut g);
+    g.settle_stack();
     Driver::cast(&mut g, CardId(4));
     pick(&mut g, 2);
     Driver::pay(&mut g, &[8, 9, 10, 11]);
-    settle(&mut g);
-    let stunned = Driver::object(&g, 2);
+    g.settle_stack();
+    let stunned = g.obj(2);
     let stun = |g: &Game| {
         g.current(stunned)
             .unwrap()
@@ -274,7 +240,7 @@ fn seedborn_muse_untaps_its_controllers_permanents_in_other_players_steps() {
 fn untap_question(g: &mut Game) -> Option<BTreeSet<ObjectId>> {
     let mut left = false;
     for _ in 0..200 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         let main = g.state.rules.active == Some(PlayerId(0))
             && g.state.rules.turn.step == TurnStep::PrecombatMain;
         left |= !main;
@@ -292,12 +258,12 @@ fn untap_question(g: &mut Game) -> Option<BTreeSet<ObjectId>> {
                 );
             }
             Reason::Priority if left && main && r.player == PlayerId(0) => return None,
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::Blockers => r.block(vec![]),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("no untap step for seat 0");
 }
@@ -311,7 +277,7 @@ fn untap_question(g: &mut Game) -> Option<BTreeSet<ObjectId>> {
 /// Island all untap and only the two nonbasic lands are offered.
 #[test]
 fn untap_limits_bind_together() {
-    let mut board = Board::new(catalog(), "untap-step-limit-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "untap-step-limit-witness");
     for name in [
         "Static Orb",      // 0
         "Winter Moon",     // 1
@@ -321,10 +287,10 @@ fn untap_limits_bind_together() {
         "Icy Manipulator", // 5
         "Island",          // 6
     ] {
-        board = board.permanent_or_hand(name, 0, 0, false);
+        board = board.battlefield(0, name);
     }
     let mut g = Game::new(board.libraries("Forest", 6).prepare());
-    let object = |g: &Game, card| Driver::object(g, card);
+    let object = |g: &Game, card| g.obj(card);
     let set =
         |g: &Game, cards: &[u32]| cards.iter().map(|c| object(g, *c)).collect::<BTreeSet<_>>();
     let pick = |g: &mut Game, card| {
@@ -332,13 +298,13 @@ fn untap_limits_bind_together() {
         Driver::pick_object(g, picked);
     };
     let tap = |g: &mut Game, card| {
-        let object = Driver::object(g, card);
+        let object = g.obj(card);
         Driver::action(g, Action::ActivateMana { object });
     };
     for card in [2, 3, 4] {
         tap(&mut g, card);
     }
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     assert!([2, 3, 4].iter().all(|card| tapped(&g, *card)));
 
     assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3, 4])));
@@ -361,7 +327,7 @@ fn untap_limits_bind_together() {
     let targets = g.next_test_decision().targets(vec![orb]);
     Driver::answer(&mut g, u64::MAX, targets);
     Driver::pay(&mut g, &[6]);
-    settle(&mut g);
+    g.settle_stack();
     assert!([0, 2, 3, 5, 6].iter().all(|card| tapped(&g, *card)));
 
     assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3])));
@@ -376,18 +342,18 @@ fn untap_limits_bind_together() {
 /// Resolves the stack, answering each target request with `pick`.
 fn settle_picking(g: &mut Game, pick: ObjectId) {
     for _ in 0..32 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         if g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty() {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
             },
             _ => r.entity_targets(vec![TargetEntity::Object { object: pick }]),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("the stack never settled");
 }
@@ -402,7 +368,7 @@ fn settle_picking(g: &mut Game, pick: ObjectId) {
 /// untaps the Islands and the Courser, and keeps the Swamps Murder tapped.
 #[test]
 fn untap_skips_last_one_step_or_as_long_as_the_source_stays() {
-    let mut board = Board::new(catalog(), "untap-skip-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "untap-skip-witness");
     for (name, hand) in [
         ("Tidebinder Mage", true), // 0
         ("Crippling Chill", true), // 1
@@ -412,17 +378,17 @@ fn untap_skips_last_one_step_or_as_long_as_the_source_stays() {
         board = board.permanent_or_hand(name, 0, 0, hand);
     }
     for name in ["Island"; 9].into_iter().chain(["Swamp"; 3]) {
-        board = board.permanent_or_hand(name, 0, 0, false); // 4..=12, 13..=15
+        board = board.battlefield(0, name); // 4..=12, 13..=15
     }
     for name in [
         "Vorinclex, Voice of Hunger",
         "Grizzly Bears",
         "Centaur Courser",
     ] {
-        board = board.permanent_or_hand(name, 1, 1, false); // 16, 17, 18
+        board = board.battlefield(1, name); // 16, 17, 18
     }
     let mut g = Game::new(board.libraries("Forest", 6).prepare());
-    let object = |g: &Game, card| Driver::object(g, card);
+    let object = |g: &Game, card| g.obj(card);
     let (bears, courser) = (object(&g, 17), object(&g, 18));
     let cast = |g: &mut Game, card, pick, lands: &[u32]| {
         Driver::cast(g, CardId(card));

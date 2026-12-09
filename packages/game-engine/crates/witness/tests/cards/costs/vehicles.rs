@@ -110,7 +110,7 @@ fn crew_checks_total_power_and_uses_the_stack() {
                     break;
                 }
                 let answer = match d.reason {
-                    Reason::Priority => mtg_witness::temporary::pass(&d),
+                    Reason::Priority => default_answer(&d),
                     Reason::Attackers => {
                         assert_eq!(d.subjects().contains(&vehicle), !sick_vehicle);
                         let attackers = if sick_vehicle {

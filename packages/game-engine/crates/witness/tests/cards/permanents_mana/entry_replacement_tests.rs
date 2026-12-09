@@ -2,58 +2,30 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_witness::record;
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
-        include_str!(
-            "../../../../../tests/fixtures/cards/027dd013-baa7-4111-b3c9-f4d1414e9c45.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/672e190d-8ea0-4a2e-b74f-5d35304631e4.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/9e7a240d-dc33-47ac-9f17-77fab4c1c340.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/f0ec8681-da50-466b-8cdd-1dc710deccd9.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/139fb542-89fd-4b9e-87e6-ec925bcca93a.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/f1750962-a87c-49f6-b731-02ae971ac6ea.json"
-        ),
+    let raws = [
+        record!("027dd013-baa7-4111-b3c9-f4d1414e9c45"),
+        record!("672e190d-8ea0-4a2e-b74f-5d35304631e4"),
+        record!("9e7a240d-dc33-47ac-9f17-77fab4c1c340"),
+        record!("f0ec8681-da50-466b-8cdd-1dc710deccd9"),
+        record!("139fb542-89fd-4b9e-87e6-ec925bcca93a"),
+        record!("f1750962-a87c-49f6-b731-02ae971ac6ea"),
         // Port Town and Gilt-Leaf Palace (entry reveals).
-        include_str!(
-            "../../../../../tests/fixtures/cards/458d2b12-f578-4392-98d3-c3bc83f316c4.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/85573a3d-2993-491a-8f8d-bbdb844fa84e.json"
-        ),
+        record!("458d2b12-f578-4392-98d3-c3bc83f316c4"),
+        record!("85573a3d-2993-491a-8f8d-bbdb844fa84e"),
         // Turbulent Crater: "unless your opponents control eight or more lands".
-        include_str!(
-            "../../../../../tests/fixtures/cards/e86a0b64-fe4a-4ea8-99e8-35860dbac765.json"
-        ),
+        record!("e86a0b64-fe4a-4ea8-99e8-35860dbac765"),
         // Woodland Changeling: every creature type in every zone (CR 702.73a).
-        include_str!(
-            "../../../../../tests/fixtures/cards/338f0ab6-f744-4e5a-a358-05e71b93758d.json"
-        ),
-    ] {
-        let compiled = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = compiled else {
-            panic!("entry replacement source did not lower: {compiled:?}");
-        };
-        definition.validate().unwrap();
-        // The changeling hand card also earns higher tiers.
+        record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
+    ];
+    mtg_witness::catalog_defs(raws.into_iter().map(|raw| {
+        let definition = mtg_witness::lower(raw);
         let tiers = definition_tiers(&definition).unwrap();
         assert!(tiers == Tiers::EXECUTES || definition.name == "Woodland Changeling");
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+        definition
+    }))
 }
 
 #[test]
@@ -91,27 +63,23 @@ fn conditional_entry_counts_only_existing_permanents_and_live_opponents() {
         ("Turbulent Crater", &[][..], &[4, 3][..], 3, true),
         ("Turbulent Crater", &["Forest"; 8][..], &[3][..], 3, true),
     ] {
-        let mut board = Board::new(catalog(), "entry-replacement-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand(name, 0, 0, true);
+        let mut board = Board::from_catalog(catalog(), "entry-replacement-witness").hand(0, name);
         for land in existing {
-            board = board.permanent_or_hand(land, 0, 0, false);
+            board = board.battlefield(0, land);
         }
         for (seat, &count) in (1u8..).zip(theirs) {
-            for _ in 0..count {
-                board = board.permanent_or_hand("Swamp", seat, seat, false);
-            }
+            board = board.battlefield_n(seat, "Swamp", count);
         }
         let mut game = Game::new(board.libraries("Forest", 4).prepare());
         for seat in (seats..4).rev() {
             game.concede(PlayerId(seat)).unwrap();
-            let _ = Driver::request(&mut game, u64::MAX);
+            let _ = game.req();
         }
         assert_eq!(game.live_players().len(), usize::from(seats));
-        let object = Driver::object(&game, 0);
+        let object = game.obj(0);
         Driver::action(&mut game, Action::PlayLand { object });
-        let _ = Driver::request(&mut game, u64::MAX);
-        let successor = Driver::object(&game, 0);
+        let _ = game.req();
+        let successor = game.obj(0);
         assert_ne!(successor, object);
         assert_eq!(game.current(successor).unwrap().tapped, tapped, "{name}");
         assert_restorable(&game);
@@ -121,23 +89,18 @@ fn conditional_entry_counts_only_existing_permanents_and_live_opponents() {
 
 #[test]
 fn faithful_watchdog_resolves_and_survives_as_a_three_three() {
-    let board = Board::new(catalog(), "entry-counters-cast-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Faithful Watchdog", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false);
+    let board = Board::from_catalog(catalog(), "entry-counters-cast-witness")
+        .hand(0, "Faithful Watchdog")
+        .battlefield(0, "Forest")
+        .battlefield(0, "Plains");
     let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2]);
-    assert_eq!(
-        game.current(Driver::object(&game, 0)).unwrap().zone,
-        Zone::Stack
-    );
+    game.play_spell(0).pay(&[1, 2]).to_priority();
+    assert_eq!(game.current(game.obj(0)).unwrap().zone, Zone::Stack);
     for _ in 0..4 {
         Driver::pass(&mut game);
     }
-    let _ = Driver::request(&mut game, u64::MAX);
-    let object = Driver::object(&game, 0);
+    let _ = game.req();
+    let object = game.obj(0);
     let watchdog = game.current(object).unwrap();
     assert_eq!(watchdog.zone, Zone::Battlefield);
     assert_eq!(watchdog.plus_one_counters, 3.into());
@@ -157,14 +120,13 @@ fn shockland_offer_is_recoverable_and_unpayable_entry_skips_the_offer() {
         (20, Some(Flag::Decline), true, 20),
         (1, None, true, 1),
     ] {
-        let board = Board::new(catalog(), "entry-life-witness")
-            .step(TurnStep::PrecombatMain)
+        let board = Board::from_catalog(catalog(), "entry-life-witness")
             .life(PlayerId(0), life.into())
-            .permanent_or_hand("Hallowed Fountain", 0, 0, true);
+            .hand(0, "Hallowed Fountain");
         let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        let object = Driver::object(&game, 0);
+        let object = game.obj(0);
         Driver::action(&mut game, Action::PlayLand { object });
-        let decision = Driver::request(&mut game, u64::MAX);
+        let decision = game.req();
         if let Some(answer) = answer {
             assert_eq!(decision.reason, Reason::OptionalEffect);
             assert_eq!(
@@ -174,17 +136,17 @@ fn shockland_offer_is_recoverable_and_unpayable_entry_skips_the_offer() {
             assert_restorable(&game);
             assert_recoverable(JournalCase::from(&game));
             game.concede(PlayerId(3)).unwrap();
-            let decision = Driver::request(&mut game, u64::MAX);
+            let decision = game.req();
             assert_eq!(decision.reason, Reason::OptionalEffect);
             let picked = decision
                 .pick_one(&Candidate::Flag { flag: answer })
                 .unwrap();
-            game.respond(decision.player, decision.id, picked).unwrap();
-            let _ = Driver::request(&mut game, u64::MAX);
+            game.reply(&decision, picked);
+            let _ = game.req();
         } else {
             assert_ne!(decision.reason, Reason::OptionalEffect);
         }
-        let successor = Driver::object(&game, 0);
+        let successor = game.obj(0);
         assert_ne!(successor, object);
         assert_eq!(game.current(successor).unwrap().tapped, tapped);
         assert_eq!(game.state.rules.players[0].life, final_life.into());
@@ -247,16 +209,14 @@ fn entry_reveal_offers_matching_hand_cards_and_publishes_the_reveal() {
             a.effect,
             mtg_contracts::kir::StaticEffect::RevealOrEnterTapped { .. }
         )));
-        let mut board = Board::new(catalog.clone(), "entry-reveal-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand(land, 0, 0, true);
+        let mut board = Board::from_catalog(catalog.clone(), "entry-reveal-witness").hand(0, land);
         for card in hand {
-            board = board.permanent_or_hand(card, 0, 0, true);
+            board = board.hand(0, card);
         }
         let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        let object = Driver::object(&game, 0);
+        let object = game.obj(0);
         Driver::action(&mut game, Action::PlayLand { object });
-        let decision = Driver::request(&mut game, u64::MAX);
+        let decision = game.req();
         let tapped = {
             // Always asked, with Decline alone when nothing matches, so the
             // wait itself discloses nothing about the hand.
@@ -267,7 +227,7 @@ fn entry_reveal_offers_matching_hand_cards_and_publishes_the_reveal() {
                 .iter()
                 .map(|name| {
                     let index = 1 + hand.iter().position(|c| c == name).unwrap() as u32;
-                    Driver::object(&game, index)
+                    game.obj(index)
                 })
                 .collect();
             let mut expected = vec![
@@ -312,11 +272,11 @@ fn entry_reveal_offers_matching_hand_cards_and_publishes_the_reveal() {
                 }
             };
             let answer = decision.pick_one(&pick).unwrap();
-            game.respond(decision.player, decision.id, answer).unwrap();
-            let _ = Driver::request(&mut game, u64::MAX);
+            game.reply(&decision, answer);
+            let _ = game.req();
             !reveal
         };
-        let successor = Driver::object(&game, 0);
+        let successor = game.obj(0);
         assert_ne!(successor, object);
         let entered = game.current(successor).unwrap();
         assert_eq!(

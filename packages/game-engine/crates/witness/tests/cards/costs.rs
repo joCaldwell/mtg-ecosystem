@@ -9,16 +9,11 @@
 use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
+use mtg_witness::record;
 
 fn answer_candidate(game: &mut Game, decision: &Decision<Rules>, candidate: Candidate<Rules>) {
     let answer = decision.pick_one(&candidate).unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
-}
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
+    game.reply(decision, answer);
 }
 
 mod activation_conditions;
@@ -60,110 +55,55 @@ fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
 
 fn board_with_catalog(cards: &[(&str, Option<Tiers>)], mut catalog: Catalog) -> Board {
     for &(raw, expected_tiers) in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen cost witness failed: {result:?}");
+        let def = match expected_tiers {
+            Some(tiers) => mtg_witness::lower_tiers(raw, tiers),
+            None => mtg_witness::lower(raw),
         };
-        if let Some(expected_tiers) = expected_tiers {
-            assert_eq!(definition_tiers(&definition).unwrap(), expected_tiers);
-        }
-        catalog.definitions.push(*definition);
+        catalog.definitions.push(def);
     }
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-cost-witness").step(TurnStep::PrecombatMain)
+    Board::from_catalog(catalog, "r4-cost-witness")
 }
 
-/// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
     assert_restorable(g);
 }
 
 fn observation(g: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        g.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("missing observation for seat {seat}");
-    };
-    o
+    g.observe_seat(seat)
 }
 
-/// The next decision, which must be `seat`'s `reason`, after a check.
 fn expect(g: &mut Game, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {
-    let d = Driver::request(g, u64::MAX);
-    assert_eq!((d.player, &d.reason), (PlayerId(seat), &reason), "{d:?}");
-    checked(g);
-    d
+    g.expect_decision(seat, reason)
 }
 
 /// Answer the pending one-slot pick with exactly `candidates`.
 fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<Rules>]) {
-    let d = expect(g, seat, reason);
+    let d = g.expect_decision(seat, reason);
     let picks = candidates.iter().map(|c| d.index(c).unwrap()).collect();
-    g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
+    g.reply(&d, Answer::Pick { picks: vec![picks] });
 }
 
-/// Resolve to an empty stack, then prove replay from the journal.
 fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("no empty-stack priority");
+    g.settle_and_recover();
 }
 
-/// The actions `seat` is offered at its pending priority decision.
 fn actions(g: &mut Game) -> Vec<Action<Rules>> {
-    let d = Driver::request(g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    d.candidates
-        .into_iter()
-        .filter_map(|c| match c {
-            Candidate::Action { action } => Some(action),
-            _ => None,
-        })
-        .collect()
+    g.priority_actions()
 }
 
 fn life(g: &Game, seat: usize) -> Quantity {
-    g.state.rules.players[seat].life.clone()
+    g.life(seat as u8)
 }
 
 fn zone(g: &Game, card: u32) -> Option<Zone> {
-    g.zone(Driver::object(g, card))
+    g.card_zone(card)
 }
 
 fn hand_size(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == (Zone::Hand {
-                    owner: PlayerId(seat),
-                })
-        })
-        .count()
-}
-
-fn plus(base: &Quantity, n: i64) -> Quantity {
-    let mut q = base.clone();
-    q.add(&Quantity::from(n));
-    q
+    g.hand_cards(seat).len()
 }
 
 /// Blaze: "Blaze deals X damage to any target." X is announced before
@@ -422,7 +362,7 @@ fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
 #[test]
 fn think_twice_flashes_back_from_the_graveyard_into_exile() {
     let prepared = board(&[(THINK_TWICE, Some(Tiers::EXECUTES)), (GUTTERSNIPE, None)])
-        .card("Think Twice", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+        .graveyard(0, "Think Twice")
         .card(
             "Lightning Bolt",
             0,
@@ -678,22 +618,10 @@ fn finish_by_concession(g: &mut Game) {
 const ASH_BARRENS: &str = record!("58257464-278e-45fa-8e0b-bcd9a7500bc1");
 const SHORELINE_RANGER: &str = record!("606fbf99-d3e3-4131-b991-3cb71c003834");
 
-/// Pass priority until a non-priority choice is pending.
 fn next_choice(g: &mut Game) -> Decision<Rules> {
-    for _ in 0..16 {
-        let d = Driver::request(g, 1);
-        if d.reason != Reason::Priority {
-            checked(g);
-            return d;
-        }
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("no choice within 16 priority passes")
+    let d = g.next_choice();
+    assert_restorable(g);
+    d
 }
 
 fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
@@ -840,9 +768,9 @@ fn treasure_cruise_partial_delve_survives_restore() {
         .permanent_or_hand("Treasure Cruise", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
-        .card("Island", 1, 1, Zone::Graveyard { owner: PlayerId(1) });
+        .graveyard(1, "Island");
     for _ in 0..6 {
-        setup = setup.card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
+        setup = setup.graveyard(0, "Forest");
     }
     let mut game = Game::new(setup.libraries("Island", 4).prepare());
     let catalog = game.prepared.clone();

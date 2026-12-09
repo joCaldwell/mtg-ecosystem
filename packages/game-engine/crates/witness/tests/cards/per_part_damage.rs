@@ -6,16 +6,7 @@
 use mtg_contracts::kir::{self, Context, DamageHit, DamageTo, SetExpr, Verb};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const GOBLIN_ARTILLERY: &str = record!("06db7444-0225-48c8-ab04-d69ff06e97b6");
 const GRANGER_GUILDMAGE: &str = record!("0230fdda-d916-457e-9dfd-61783fcf4652");
@@ -36,52 +27,39 @@ const PARIAH: &str = record!("2c5c8250-1860-42a1-a335-071f54830d37");
 
 const P0: PlayerId = PlayerId(0);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen per-part damage witness failed: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 /// Seat 0's first main phase; `cards` are (name, seat, zone) in board-id
 /// order.
 fn seated(cards: &[(&str, u8, Zone)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
-        GOBLIN_ARTILLERY,
-        GRANGER_GUILDMAGE,
-        CHANDRAS_OUTRAGE,
-        BASILISK_COLLAR,
-        STAR_OF_EXTINCTION,
-        STORMS_WRATH,
-        URZAS_ARMOR,
-        FOG_BANK,
-        JACE_BELEREN,
-        ARGIVIAN_BLACKSMITH,
-        JUGGERNAUT,
-        FIRESLINGER,
-        PARIAH,
-    ] {
-        let definition = lowered(raw);
-        if !catalog
-            .definitions
-            .iter()
-            .any(|d| d.oracle_id == definition.oracle_id)
-        {
-            catalog.definitions.push(definition);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "per-part-damage").step(TurnStep::PrecombatMain);
+    let catalog = mtg_witness::catalog_defs(
+        [
+            GOBLIN_ARTILLERY,
+            GRANGER_GUILDMAGE,
+            CHANDRAS_OUTRAGE,
+            BASILISK_COLLAR,
+            STAR_OF_EXTINCTION,
+            STORMS_WRATH,
+            URZAS_ARMOR,
+            FOG_BANK,
+            JACE_BELEREN,
+            ARGIVIAN_BLACKSMITH,
+            JUGGERNAUT,
+            FIRESLINGER,
+            PARIAH,
+        ]
+        .into_iter()
+        .map(mtg_witness::lower)
+        .filter(|definition| {
+            FixtureCatalog::Witness
+                .get()
+                .definition_by_oracle_id(&definition.oracle_id)
+                .is_none()
+        }),
+    );
+    let mut board = Board::from_catalog(catalog, "per-part-damage");
     for &(name, seat, zone) in cards {
         board = board.card(name, seat, seat, zone);
     }
-    let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
+    let mut g = board.libraries("Forest", 6).game(TraceMode::Detailed);
     g.actual_journal = Some(Box::default());
     g
 }
@@ -99,22 +77,12 @@ fn checked(g: &Game) {
     assert_recoverable(g.into());
 }
 
-fn object(g: &Game, id: u32) -> ObjectId {
-    Driver::object(g, id)
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[seat.0 as usize].life.clone()
-}
-
 fn player(seat: PlayerId) -> TargetEntity {
     TargetEntity::Player { player: seat }
 }
 
 fn target(g: &Game, id: u32) -> TargetEntity {
-    TargetEntity::Object {
-        object: object(g, id),
-    }
+    TargetEntity::Object { object: g.obj(id) }
 }
 
 /// Activate board card `id`'s printed ability `index` at `targets`, pay,
@@ -126,7 +94,7 @@ fn activate(
     targets: Vec<TargetEntity>,
     choose: impl FnMut(&mut Game, &Decision<Rules>) -> Option<Answer>,
 ) {
-    let source = object(g, id);
+    let source = g.obj(id);
     Driver::action(
         g,
         Action::ActivateAbility {
@@ -134,29 +102,29 @@ fn activate(
             ability: ActivatedAbilityIdentity::Printed { index },
         },
     );
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+    g.finish_pay().targets(targets).to_priority();
     resolve(g, choose);
 }
 
 fn cast(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
     Driver::cast(g, CardId(id));
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+    g.finish_pay().targets(targets).to_priority();
     resolve(g, no_choice);
 }
 
 fn resolve(g: &mut Game, mut choose: impl FnMut(&mut Game, &Decision<Rules>) -> Option<Answer>) {
     for _ in 0..40 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         let answer = match r.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => return checked(g),
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Replacement { .. } => match choose(g, &r) {
                 Some(answer) => answer,
                 None => continue,
             },
             ref reason => panic!("resolution request {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("stack did not resolve");
 }
@@ -186,9 +154,7 @@ fn to_player(seat: PlayerId, amount: i64) -> (DamageRecipient, Quantity) {
 
 fn to_object(g: &Game, id: u32, amount: i64) -> (DamageRecipient, Quantity) {
     (
-        DamageRecipient::Permanent {
-            object: object(g, id),
-        },
+        DamageRecipient::Permanent { object: g.obj(id) },
         amount.into(),
     )
 }
@@ -221,7 +187,7 @@ fn damage_verb(definition: &Definition) -> (kir::Ref, Vec<DamageHit>) {
 /// event per recipient (CR 615.10, 702.64b): Artillery 5, Guildmage 2.
 #[test]
 fn per_part_damage_self_target_is_one_event_of_the_sum() {
-    let artillery = lowered(GOBLIN_ARTILLERY);
+    let artillery = mtg_witness::lower(GOBLIN_ARTILLERY);
     let (source, hits) = damage_verb(&artillery);
     assert_eq!(source, kir::Ref::Source);
     assert_eq!(hits.len(), 2);
@@ -235,12 +201,12 @@ fn per_part_damage_self_target_is_one_event_of_the_sum() {
 
     let mut g = seated(&[("Goblin Artillery", 0, bf())]);
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
-    assert_eq!(life(&g, P0), 35.into());
+    assert_eq!(g.life(P0.0), 35.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 5)]);
 
     let mut g = seated(&[("Granger Guildmage", 0, bf()), ("Mountain", 0, bf())]);
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
-    assert_eq!(life(&g, P0), 38.into());
+    assert_eq!(g.life(P0.0), 38.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 2)]);
 }
 
@@ -265,7 +231,7 @@ fn per_part_damage_prevention_applies_once_to_the_summed_event() {
         ("Urza's Armor", 0, bf()),
     ]);
     activate(&mut g, 0, 0, vec![player(P0)], no_choice);
-    assert_eq!(life(&g, P0), 39.into());
+    assert_eq!(g.life(P0.0), 39.into());
     assert_eq!(dealt(&mut g), [to_player(P0, 1)]);
 }
 
@@ -276,8 +242,8 @@ fn per_part_damage_planeswalker_hit_removes_loyalty() {
     let mut g = seated(&[("Goblin Artillery", 0, bf()), ("Jace Beleren", 1, bf())]);
     let jace = target(&g, 1);
     activate(&mut g, 0, 0, vec![jace], no_choice);
-    assert_eq!(g.current(object(&g, 1)).unwrap().loyalty_counters, 1.into());
-    assert_eq!(life(&g, P0), 37.into());
+    assert_eq!(g.current(g.obj(1)).unwrap().loyalty_counters, 1.into());
+    assert_eq!(g.life(P0.0), 37.into());
     assert_eq!(dealt(&mut g), [to_object(&g, 1, 2), to_player(P0, 3)]);
 }
 
@@ -286,7 +252,7 @@ fn per_part_damage_planeswalker_hit_removes_loyalty() {
 /// member is dealt 20 once.
 #[test]
 fn per_part_damage_each_parts_fold_into_one_set() {
-    let star = lowered(STAR_OF_EXTINCTION);
+    let star = mtg_witness::lower(STAR_OF_EXTINCTION);
     let (_, hits) = damage_verb(&star);
     let [DamageHit { to, .. }] = hits.as_slice() else {
         panic!("{hits:?}");
@@ -311,7 +277,7 @@ fn per_part_damage_each_parts_fold_into_one_set() {
         ("Forest", 1, bf()),
     ]);
     let mut g = seated(&cards);
-    let (bears, jace) = (object(&g, 9), object(&g, 10));
+    let (bears, jace) = (g.obj(9), g.obj(10));
     let land = target(&g, 11);
     cast(&mut g, 0, vec![land]);
     let dealt = dealt(&mut g);

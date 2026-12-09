@@ -30,54 +30,52 @@ pub(super) fn deliveries(g: &Game) -> usize {
 /// that card under its owner's control.
 #[test]
 fn liberate_returns_a_creature_you_control_to_its_owner() {
-    let mut g = Game::new(prepare(
-        board(&[LIBERATE], TurnStep::PrecombatMain)
-            .permanent_or_hand("Liberate", 0, 0, true)
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[LIBERATE])
+            .hand(0, "Liberate")
             .permanent_or_hand("Grizzly Bears", 1, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false),
-    ));
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(0, "Sol Ring")
+            .battlefield(0, "Plains")
+            .battlefield(0, "Plains")
+            .libraries("Island", 6)
+            .prepare(),
+    );
     Driver::cast(&mut g, CardId(0));
-    let choice = Driver::request(&mut g, u64::MAX);
+    let choice = g.req();
     assert!(matches!(choice.reason, Reason::Targets { .. }));
     for id in [2, 3] {
         assert!(
             choice
-                .pick_one(&Candidate::Object {
-                    object: Driver::object(&g, id),
-                })
+                .pick_one(&Candidate::Object { object: g.obj(id) })
                 .is_err()
         );
     }
-    let target = Driver::object(&g, 1);
+    let target = g.obj(1);
     Driver::pick_object(&mut g, target);
     Driver::pay(&mut g, &[4, 5]);
     settle(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+    assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile));
     assert_recoverable((&g).into());
     drive(&mut g, &[], triggered);
     assert_eq!(g.state.rules.turn.step, TurnStep::End);
     settle(&mut g);
-    let returned = g.current(Driver::object(&g, 1)).unwrap();
+    let returned = g.current(g.obj(1)).unwrap();
     assert_eq!(returned.zone, Zone::Battlefield);
     assert_eq!(returned.controller, PlayerId(1));
-    checked(&g);
+    assert_restorable(&g);
 }
 
 #[test]
 fn resolution_created_your_next_upkeep_skips_the_other_players_upkeep() {
-    let mut setup = board(&[CASEY_JONES], TurnStep::PrecombatMain)
+    let mut setup = mtg_witness::board_executes(&[CASEY_JONES])
         .seed([41; 32])
-        .permanent_or_hand("Casey Jones, Vigilante", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, true);
-    for _ in 0..8 {
-        setup = setup.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    mtg_witness::equipped::cast(&mut g, u64::MAX, 0, vec![]);
-    assert_eq!(hand(&g, 0), 4);
+        .hand(0, "Casey Jones, Vigilante")
+        .hand(0, "Mountain");
+    setup = setup.battlefield_n(0, "Mountain", 8);
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+    g.play_spell(0).resolve();
+    assert_eq!(g.hand_cards(0).len(), 4);
     drive(&mut g, &[], |g| {
         g.state.rules.turn.number == 2 && g.state.rules.turn.step == TurnStep::Upkeep
     });
@@ -87,35 +85,30 @@ fn resolution_created_your_next_upkeep_skips_the_other_players_upkeep() {
         (g.state.rules.turn.number, g.state.rules.turn.step),
         (5, TurnStep::Upkeep)
     );
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
-    assert_eq!(hand(&g, 0), 1);
+    assert_eq!(g.hand_cards(0).len(), 1);
     assert_recoverable((&g).into());
 }
 
 #[test]
 fn resolution_created_reflexive_targets_after_the_payment() {
-    let mut game = Game::new(prepare(
-        board(&[SPARKTONGUE_DRAGON], TurnStep::PrecombatMain)
-            .permanent_or_hand("Sparktongue Dragon", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
-    ));
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+    let mut game = Game::new(
+        mtg_witness::board_executes(&[SPARKTONGUE_DRAGON])
+            .hand(0, "Sparktongue Dragon")
+            .battlefield_n(0, "Mountain", 7)
+            .battlefield(0, "Mountain")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    game.play_spell(0).pay(&[1, 2, 3, 4, 5]).to_priority();
     let payment = vocabulary::until_reason(&mut game, Reason::OptionalEffect);
     assert_eq!(payment.player, PlayerId(0));
     assert!(game.top().unwrap().entity_targets.is_empty());
     let answer = payment
         .pick_one(&Candidate::Flag { flag: Flag::Accept })
         .unwrap();
-    game.respond(payment.player, payment.id, answer).unwrap();
+    game.reply(&payment, answer);
     Driver::pay(&mut game, &[6, 7, 8]);
     let target = Driver::request(&mut game, 1);
     assert!(target.candidates.contains(&Candidate::Player {
@@ -125,7 +118,7 @@ fn resolution_created_reflexive_targets_after_the_payment() {
     let answer = target.entity_targets(vec![TargetEntity::Player {
         player: PlayerId(1),
     }]);
-    game.respond(target.player, target.id, answer).unwrap();
+    game.reply(&target, answer);
     settle(&mut game);
     assert_eq!(game.state.rules.players[1].life, 37.into());
 }
@@ -138,40 +131,28 @@ fn resolution_created_reflexive_targets_after_the_payment() {
 /// Generous Soul would be put into a graveyard from anywhere, exile it
 /// instead."
 fn lawbringer(soul: bool) -> Game {
-    let mut setup = board(
-        &[RUTHLESS_LAWBRINGER, BELOVED_BEGGAR],
-        TurnStep::PrecombatMain,
-    )
-    .permanent_or_hand("Ruthless Lawbringer", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Sol Ring", 1, 1, false);
+    let mut setup = mtg_witness::board_executes(&[RUTHLESS_LAWBRINGER, BELOVED_BEGGAR])
+        .hand(0, "Ruthless Lawbringer")
+        .battlefield(0, "Plains")
+        .battlefield_n(0, "Swamp", 2)
+        .battlefield(1, "Sol Ring");
     if soul {
-        setup = setup.card(
-            "Beloved Beggar",
-            0,
-            0,
-            Zone::Graveyard { owner: PlayerId(0) },
-        );
-        for _ in 0..6 {
-            setup = setup.permanent_or_hand("Plains", 0, 0, false);
-        }
+        setup = setup.graveyard(0, "Beloved Beggar");
+        setup = setup.battlefield_n(0, "Plains", 6);
     }
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
     if soul {
-        let card = Driver::object(&g, 5);
+        let card = g.obj(5);
         Driver::action(&mut g, Action::CastBackFace { card });
         Driver::pay(&mut g, &[6, 7, 8, 9, 10, 11]);
         settle(&mut g);
-        let soul = g.current(Driver::object(&g, 5)).unwrap();
+        let soul = g.current(g.obj(5)).unwrap();
         assert_eq!(
             (soul.zone, soul.id.face),
             (Zone::Battlefield, CardFace::Back)
         );
     }
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
     g
 }
 
@@ -187,13 +168,10 @@ fn lawbringer_payment() -> (Game, Decision<Rules>) {
             Candidate::Flag {
                 flag: Flag::Decline
             },
-            Candidate::Object {
-                object: Driver::object(&g, 5)
-            },
+            Candidate::Object { object: g.obj(5) },
         ]
     );
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
     (g, payment)
 }
 
@@ -204,22 +182,21 @@ fn lawbringer_payment() -> (Game, Decision<Rules>) {
 /// the game at that target choice.
 fn lawbringer_paid() -> (Game, Decision<Rules>) {
     let (mut g, payment) = lawbringer_payment();
-    let soul = Driver::object(&g, 5);
+    let soul = g.obj(5);
     g.respond(payment.player, payment.id, payment.pick_object(soul))
         .unwrap();
-    let target = Driver::request(&mut g, u64::MAX);
+    let target = g.req();
     assert!(
         matches!(target.reason, Reason::Targets { .. }),
         "{target:?}"
     );
-    let exiled = g.current(Driver::object(&g, 5)).unwrap();
+    let exiled = g.current(g.obj(5)).unwrap();
     assert_eq!(
         (exiled.zone, exiled.id.face),
         (Zone::Exile, CardFace::Front)
     );
     assert_eq!(deliveries(&g), 1);
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
     (g, target)
 }
 
@@ -234,7 +211,7 @@ fn when_you_do_follows_a_sacrifice_replaced_into_exile() {
         .find(|o| o.id.card == CardId(0))
         .unwrap()
         .id;
-    let sol_ring = Driver::object(&g, 4);
+    let sol_ring = g.obj(4);
     assert!(
         target
             .candidates
@@ -248,7 +225,7 @@ fn when_you_do_follows_a_sacrifice_replaced_into_exile() {
     .unwrap();
     // The trigger is its own stack object, and a player gets priority
     // before it resolves (CR 603.3, 117.3b).
-    let priority = Driver::request(&mut g, u64::MAX);
+    let priority = g.req();
     assert_eq!(priority.reason, Reason::Priority);
     let top = g.top().unwrap();
     assert!(matches!(top.kind, StackKind::Triggered { .. }));
@@ -256,7 +233,7 @@ fn when_you_do_follows_a_sacrifice_replaced_into_exile() {
     assert_recoverable((&g).into());
     settle(&mut g);
     assert_eq!(
-        g.current(Driver::object(&g, 4)).unwrap().zone,
+        g.current(g.obj(4)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(1) }
     );
     assert_eq!(deliveries(&g), 1);
@@ -270,23 +247,14 @@ fn when_you_do_follows_a_sacrifice_replaced_into_exile() {
 /// the cycled card.
 #[test]
 fn when_you_do_runs_a_two_step_body_from_its_source() {
-    let mut setup = board(
-        &[SAVAI_THUNDERMANE, FLOURISHING_FOX],
-        TurnStep::PrecombatMain,
-    )
-    .permanent_or_hand("Savai Thundermane", 0, 0, false)
-    .permanent_or_hand("Flourishing Fox", 0, 0, true)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    for _ in 0..3 {
-        setup = setup.permanent_or_hand("Plains", 0, 0, false);
-    }
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let (savai, fox, bears) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
-    let before = life(&g, 0);
+    let setup = mtg_witness::board_executes(&[SAVAI_THUNDERMANE, FLOURISHING_FOX])
+        .battlefield(0, "Savai Thundermane")
+        .hand(0, "Flourishing Fox")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield_n(0, "Plains", 3);
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+    let (savai, fox, bears) = (g.obj(0), g.obj(1), g.obj(2));
+    let before = g.life(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -299,9 +267,9 @@ fn when_you_do_runs_a_two_step_body_from_its_source() {
     let answer = payment
         .pick_one(&Candidate::Flag { flag: Flag::Accept })
         .unwrap();
-    g.respond(payment.player, payment.id, answer).unwrap();
+    g.reply(&payment, answer);
     Driver::pay(&mut g, &[4, 5]);
-    let target = Driver::request(&mut g, u64::MAX);
+    let target = g.req();
     assert!(
         target
             .candidates
@@ -317,9 +285,9 @@ fn when_you_do_runs_a_two_step_body_from_its_source() {
     assert_eq!(g.top().unwrap().source, Some(savai));
     settle(&mut g);
     assert_eq!(
-        g.current(Driver::object(&g, 2)).unwrap().zone,
+        g.current(g.obj(2)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(1) }
     );
-    assert_eq!(life(&g, 0), plus(&before, 2));
+    assert_eq!(g.life(0), plus(&before, 2));
     assert_recoverable((&g).into());
 }

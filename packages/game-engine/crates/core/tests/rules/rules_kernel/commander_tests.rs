@@ -1,10 +1,7 @@
 use super::*;
 
-fn catalog() -> Catalog {
-    FixtureCatalog::Action.get().clone()
-}
 fn game(config: ScenarioConfig) -> Game {
-    Game::new(Prepared::admit(catalog(), config).unwrap())
+    Game::new(FixtureCatalog::Action.admit(config))
 }
 fn answer(g: &mut Game, response: Answer) {
     let finish = matches!(
@@ -13,77 +10,31 @@ fn answer(g: &mut Game, response: Answer) {
             pay: PayAnswer::Finish { .. }
         }
     );
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, response).unwrap();
+    let r = g.req();
+    g.reply(&r, response);
     if finish {
         g.complete_test_mana();
     }
 }
-fn mana(g: &mut Game, card: u32) {
-    answer(
-        g,
-        g.next_test_decision()
-            .activate_mana(g.object_id(CardId(card)).unwrap()),
-    );
-}
 fn cast_commander(g: &mut Game, lands: &[u32]) {
-    answer(g, g.next_test_decision().cast(CardId(0)));
-    for land in lands {
-        mana(g, *land);
-    }
-    answer(
-        g,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    Driver::request(g, u64::MAX);
+    g.play_spell(0).pay(lands).to_priority();
 }
 fn resolve(g: &mut Game) {
     for _ in 0..4 {
-        answer(
-            g,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
+        Driver::pass(g);
     }
-    Driver::request(g, u64::MAX);
+    g.req();
 }
 fn bounce(g: &mut Game) {
-    answer(
-        g,
-        Answer::Pick {
-            picks: vec![vec![0]],
-        },
-    ); // P1 receives priority
-    answer(g, g.next_test_decision().cast(CardId(7)));
-    answer(
-        g,
-        g.next_test_decision()
-            .targets(vec![g.object_id(CardId(0)).unwrap()]),
-    );
-    mana(g, 6);
-    answer(
-        g,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
+    Driver::pass(g); // P1 receives priority
+    let cmdr = g.obj(0);
+    g.play_spell(7).target_obj(cmdr).pay(&[6]).to_priority();
     for _ in 0..4 {
-        answer(
-            g,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
+        Driver::pass(g);
     }
+    let d = g.req();
     assert!(matches!(
-        Driver::request(g, u64::MAX),
+        d,
         Decision {
             player: PlayerId(0),
             reason: Reason::CommanderReturn {
@@ -145,15 +96,7 @@ fn command_casts_charge_exact_tax_and_failed_cast_reverses_original_zone() {
     assert!(
         matches!(Driver::request(&mut g, u64::MAX), Decision{shape:Shape::Pay{cost,..},reason:Reason::Mana{..},..} if cost.generic == Quantity::from(2) && cost.colored == vec![Color::W])
     );
-    mana(&mut g, 2);
-    {
-        let selected_answer = Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        };
-        answer(&mut g, selected_answer)
-    };
+    Driver::pay(&mut g, &[2]);
     Driver::request(&mut g, u64::MAX);
     assert_eq!(g.object_id(CardId(0)), Some(returned));
     assert!(!g.state.rules.objects[&CardId(2)].tapped);

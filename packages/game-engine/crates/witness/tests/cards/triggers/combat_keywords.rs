@@ -31,12 +31,12 @@ fn pt(power: i64, toughness: i64) -> (Option<Quantity>, Option<Quantity>) {
 fn declare(g: &mut Game, attacks: &[(ObjectId, PlayerId)]) {
     let mut declared = false;
     for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if declared && d.reason == Reason::Priority {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => {
                 declared = true;
                 d.attack(attacks.to_vec())
@@ -46,7 +46,7 @@ fn declare(g: &mut Game, attacks: &[(ObjectId, PlayerId)]) {
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the attack was never declared");
 }
@@ -67,25 +67,15 @@ fn triggers_of(g: &Game, source: ObjectId) -> usize {
 /// separately (CR 702.83b).
 #[test]
 fn exalted_instances_each_pump_the_creature_attacking_alone() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(
-                &[IGNOBLE_HIERARCH, NOBLE_HIERARCH, CATHEDRAL_OF_WAR],
-                TurnStep::BeginningCombat,
-            )
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Ignoble Hierarch", 0, 0, false)
-            .permanent_or_hand("Cathedral of War", 0, 0, false)
-            .permanent_or_hand("Noble Hierarch", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (bears, ignoble, cathedral, noble) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-        Driver::object(&g, 3),
-    );
+    let mut g = mtg_witness::board_executes(&[IGNOBLE_HIERARCH, NOBLE_HIERARCH, CATHEDRAL_OF_WAR])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Ignoble Hierarch")
+        .battlefield(0, "Cathedral of War")
+        .battlefield(1, "Noble Hierarch")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let (bears, ignoble, cathedral, noble) = (g.obj(0), g.obj(1), g.obj(2), g.obj(3));
     declare(&mut g, &[(bears, PlayerId(2))]);
     assert_eq!(triggers_of(&g, ignoble), 1);
     assert_eq!(triggers_of(&g, cathedral), 1);
@@ -114,7 +104,7 @@ fn exalted_instances_each_pump_the_creature_attacking_alone() {
         branch.validate_state().unwrap_err(),
         "snapshot event object handles invariant"
     );
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
     assert_eq!(power_toughness(&g, bears), pt(4, 4));
     assert_eq!(power_toughness(&g, ignoble), pt(0, 1));
@@ -131,12 +121,12 @@ fn combat(
     stop: impl Fn(&Game) -> bool,
 ) {
     for _ in 0..512 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(attacks.to_vec()),
             Reason::Blockers => d.block(vec![]),
             Reason::Targets { .. } => d.pick_one(&d.candidates[0].clone()).unwrap(),
@@ -153,7 +143,7 @@ fn combat(
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the combat never reached its stop");
 }
@@ -167,7 +157,8 @@ fn combat_actuals_publish_taps_and_one_lifelink_gain_per_source() {
 }
 
 fn check_combat_actuals(doubled: bool) {
-    let mut catalog = catalog_with(compiled(&[SPEAKER_OF_THE_HEAVENS, CAT_COLLECTOR], false));
+    let mut catalog =
+        mtg_witness::catalog_defs(compiled(&[SPEAKER_OF_THE_HEAVENS, CAT_COLLECTOR], false));
     if doubled {
         crate::replacements::add_quantity_fixture(
             &mut catalog,
@@ -177,20 +168,20 @@ fn check_combat_actuals(doubled: bool) {
             },
         );
     }
-    let prepared = prepare(
-        Board::new(catalog, "e3-lifelink-replacement")
-            .step(TurnStep::BeginningCombat)
-            .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
-            .permanent_or_hand("Vampire Nighthawk", 0, 0, false)
-            .permanent_or_hand("Cat Collector", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false),
-    );
+    let prepared = (Board::new(catalog, "e3-lifelink-replacement")
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Speaker of the Heavens")
+        .battlefield(0, "Vampire Nighthawk")
+        .battlefield(0, "Cat Collector")
+        .battlefield(0, "Grizzly Bears"))
+    .libraries("Island", 6)
+    .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let player = PlayerId(0);
     let defender = PlayerId(1);
-    let speaker = Driver::object(&g, 0);
-    let nighthawk = Driver::object(&g, 1);
-    let collector = Driver::object(&g, 2);
+    let speaker = g.obj(0);
+    let nighthawk = g.obj(1);
+    let collector = g.obj(2);
     g.actual_journal = Some(Box::default());
     combat(
         &mut g,
@@ -317,29 +308,26 @@ fn check_combat_actuals(doubled: bool) {
     assert_recoverable((&g).into());
 }
 
-fn plus_one(g: &Game, object: ObjectId) -> Quantity {
-    g.current(object).unwrap().plus_one_counters.clone()
-}
-
 /// Four seats at 40, 40, 30 and 40 life. Grenzo's Cutthroat attacking seat
 /// 1, tied with seats 0 and 3 for the most life, gets a +1/+1 counter;
 /// attacking seat 2 it gets none (CR 702.105a, read at the declaration).
 #[test]
 fn dethrone_counts_only_an_attack_on_the_player_with_the_most_life() {
     for (defender, counters) in [(1, 1), (2, 0)] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[GRENZOS_CUTTHROAT], TurnStep::BeginningCombat)
-                    .life(PlayerId(2), Quantity::from(30))
-                    .permanent_or_hand("Grenzo's Cutthroat", 0, 0, false),
-            ),
-            TraceMode::Detailed,
-        );
-        let cutthroat = Driver::object(&g, 0);
+        let mut g = mtg_witness::board_executes(&[GRENZOS_CUTTHROAT])
+            .step(TurnStep::BeginningCombat)
+            .life(PlayerId(2), Quantity::from(30))
+            .battlefield(0, "Grenzo's Cutthroat")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let cutthroat = g.obj(0);
         declare(&mut g, &[(cutthroat, PlayerId(defender))]);
         assert_eq!(triggers_of(&g, cutthroat), counters);
         settle(&mut g);
-        assert_eq!(plus_one(&g, cutthroat), Quantity::from(counters as i64));
+        assert_eq!(
+            g.counters(cutthroat, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::from(counters as i64)
+        );
         assert_recoverable((&g).into());
     }
 }
@@ -348,7 +336,7 @@ fn dethrone_counts_only_an_attack_on_the_player_with_the_most_life() {
 /// priority in the declare blockers step with an empty stack.
 fn blocked_combat(g: &mut Game, attacks: &[(ObjectId, PlayerId)], blocks: &[(ObjectId, ObjectId)]) {
     for _ in 0..512 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if g.state.rules.turn.step == TurnStep::DeclareBlockers
             && d.reason == Reason::Priority
             && g.state.rules.stack.is_empty()
@@ -356,7 +344,7 @@ fn blocked_combat(g: &mut Game, attacks: &[(ObjectId, PlayerId)], blocks: &[(Obj
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(attacks.to_vec()),
             Reason::Blockers => d.block(
                 blocks
@@ -373,7 +361,7 @@ fn blocked_combat(g: &mut Game, attacks: &[(ObjectId, PlayerId)], blocks: &[(Obj
             }
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the blocks were never declared");
 }
@@ -383,22 +371,14 @@ fn blocked_combat(g: &mut Game, attacks: &[(ObjectId, PlayerId)], blocks: &[(Obj
 /// loses 1 life (CR 702.130a, 506.2); seat 1, not blocking, loses none.
 #[test]
 fn afflict_makes_the_blocking_defender_lose_life() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[KHENRA_ETERNAL], TurnStep::BeginningCombat)
-                .permanent_or_hand("Khenra Eternal", 0, 0, false)
-                .permanent_or_hand("Khenra Eternal", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 2, 2, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (first, second, bears) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
-    let life = |g: &Game, p: usize| g.state.rules.players[p].life.clone();
-    let before = [life(&g, 1), life(&g, 2)];
+    let mut g = mtg_witness::board_executes(&[KHENRA_ETERNAL])
+        .step(TurnStep::BeginningCombat)
+        .battlefield_n(0, "Khenra Eternal", 2)
+        .battlefield(2, "Grizzly Bears")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let (first, second, bears) = (g.obj(0), g.obj(1), g.obj(2));
+    let before = [g.life(1), g.life(2)];
     blocked_combat(
         &mut g,
         &[(first, PlayerId(1)), (second, PlayerId(2))],
@@ -406,9 +386,8 @@ fn afflict_makes_the_blocking_defender_lose_life() {
     );
     let mut lost = before[1].clone();
     lost.subtract(&Quantity::from(1));
-    assert_eq!([life(&g, 1), life(&g, 2)], [before[0].clone(), lost]);
-    checked(&g);
-    assert_recoverable((&g).into());
+    assert_eq!([g.life(1), g.life(2)], [before[0].clone(), lost]);
+    g.checked_recoverable();
 }
 
 /// Four seats. Deputized Protester (2/1, melee) attacks seat 1 and Grizzly
@@ -417,15 +396,13 @@ fn afflict_makes_the_blocking_defender_lose_life() {
 #[test]
 fn melee_counts_each_opponent_attacked_this_combat() {
     for (with_bears, expected) in [(true, pt(4, 3)), (false, pt(3, 2))] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[DEPUTIZED_PROTESTER], TurnStep::BeginningCombat)
-                    .permanent_or_hand("Deputized Protester", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 0, 0, false),
-            ),
-            TraceMode::Detailed,
-        );
-        let (protester, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
+        let mut g = mtg_witness::board_executes(&[DEPUTIZED_PROTESTER])
+            .step(TurnStep::BeginningCombat)
+            .battlefield(0, "Deputized Protester")
+            .battlefield(0, "Grizzly Bears")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let (protester, bears) = (g.obj(0), g.obj(1));
         let mut attacks = vec![(protester, PlayerId(1))];
         if with_bears {
             attacks.push((bears, PlayerId(2)));
@@ -444,16 +421,14 @@ fn melee_counts_each_opponent_attacked_this_combat() {
 /// stays 2/2. Damage then kills the Bears.
 #[test]
 fn flanking_shrinks_each_blocker_without_flanking() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[BENALISH_CAVALRY], TurnStep::BeginningCombat)
-                .permanent_or_hand("Benalish Cavalry", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Benalish Cavalry", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let [cavalry, bears, other] = [0, 1, 2].map(|i| Driver::object(&g, i));
+    let mut g = mtg_witness::board_executes(&[BENALISH_CAVALRY])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Benalish Cavalry")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(1, "Benalish Cavalry")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let [cavalry, bears, other] = [0, 1, 2].map(|i| g.obj(i));
     assert!(
         g.definition(CardId(0))
             .unwrap()
@@ -468,8 +443,7 @@ fn flanking_shrinks_each_blocker_without_flanking() {
     assert_eq!(power_toughness(&g, bears), pt(1, 1));
     assert_eq!(power_toughness(&g, other), pt(2, 2));
     assert_eq!(power_toughness(&g, cavalry), pt(2, 2));
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 // CR 508.6, 702.121a: attacking Jace still triggers melee. Only the optional

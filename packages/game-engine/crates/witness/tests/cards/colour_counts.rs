@@ -14,16 +14,7 @@ use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const RAMOS: &str = record!("3ed41d2d-211b-4013-8562-8c64d54cc43a");
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
@@ -130,7 +121,7 @@ fn resolve_trigger(game: &mut Game) {
         if !ramos_trigger_pending(game) && decision.player == P0 {
             return;
         }
-        let pass = mtg_witness::temporary::pass(&decision);
+        let pass = default_answer(&decision);
         game.respond(decision.player, decision.id, pass).unwrap();
     }
     panic!("Ramos's trigger did not resolve");
@@ -180,7 +171,7 @@ fn ramos_reads_a_countered_spell_as_it_last_existed_on_the_stack() {
         .id;
     // Seat 0 passes with the trigger on top; seat 1 responds.
     let decision = Driver::request(&mut game, 1);
-    let pass = mtg_witness::temporary::pass(&decision);
+    let pass = default_answer(&decision);
     game.respond(decision.player, decision.id, pass).unwrap();
     Driver::cast(&mut game, CardId(COUNTER));
     let decision = Driver::request(&mut game, 1);
@@ -195,7 +186,7 @@ fn ramos_reads_a_countered_spell_as_it_last_existed_on_the_stack() {
             break;
         }
         let decision = Driver::request(&mut game, 1);
-        let pass = mtg_witness::temporary::pass(&decision);
+        let pass = default_answer(&decision);
         game.respond(decision.player, decision.id, pass).unwrap();
     }
     assert!(game.current(bolt).is_err());
@@ -301,7 +292,7 @@ fn resolve_all(game: &mut Game) {
         if game.state.rules.stack.is_empty() && decision.player == P0 {
             return;
         }
-        let pass = mtg_witness::temporary::pass(&decision);
+        let pass = default_answer(&decision);
         game.respond(decision.player, decision.id, pass).unwrap();
     }
     panic!("the stack did not resolve");

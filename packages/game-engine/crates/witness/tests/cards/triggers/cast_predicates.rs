@@ -52,18 +52,15 @@ fn stacked_triggers(game: &Game) -> usize {
 #[test]
 fn cast_predicates_use_announced_x_and_survive_countering_the_spell() {
     for x in [0, 1, 2] {
-        let mut setup = board(
-            &[PROWLER, SNAPPER, GADWICK, COUNTERSPELL],
-            TurnStep::PrecombatMain,
-        )
-        .permanent_or_hand("Stormkeld Prowler", 0, 0, false)
-        .permanent_or_hand("Thunderous Snapper", 0, 0, false)
-        .permanent_or_hand("Gadwick, the Wizened", 0, 0, true)
-        .permanent_or_hand("Counterspell", 1, 1, true);
+        let mut setup = mtg_witness::board_executes(&[PROWLER, SNAPPER, GADWICK, COUNTERSPELL])
+            .battlefield(0, "Stormkeld Prowler")
+            .battlefield(0, "Thunderous Snapper")
+            .hand(0, "Gadwick, the Wizened")
+            .hand(1, "Counterspell");
         for player in [0, 0, 0, 0, 0, 1, 1] {
-            setup = setup.permanent_or_hand("Island", player, player, false);
+            setup = setup.battlefield(player, "Island");
         }
-        let mut game = Game::new(prepare(setup));
+        let mut game = Game::new(setup.libraries("Island", 6).prepare());
         Driver::cast(&mut game, CardId(2));
         assert_eq!(Driver::request(&mut game, 1).reason, Reason::AnnounceX);
         Driver::answer(
@@ -98,10 +95,10 @@ fn cast_predicates_use_announced_x_and_survive_countering_the_spell() {
         let answer = decision
             .pick_one(&Candidate::Stack { stack: spell })
             .unwrap();
-        game.respond(decision.player, decision.id, answer).unwrap();
+        game.reply(&decision, answer);
         Driver::pay(&mut game, &[9, 10]);
         drive(&mut game, &[], |game| {
-            game.zone(Driver::object(game, 2)) == Some(Zone::Graveyard { owner: PlayerId(0) })
+            game.zone(game.obj(2)) == Some(Zone::Graveyard { owner: PlayerId(0) })
         });
         assert_eq!(stacked_triggers(&game), 2);
         assert_recoverable((&game).into());
@@ -130,8 +127,8 @@ fn cast_predicates_use_announced_x_and_survive_countering_the_spell() {
         );
 
         settle(&mut game);
-        assert_eq!(hand(&game, 0), 1);
-        let prowler = game.characteristics(Driver::object(&game, 0)).unwrap();
+        assert_eq!(game.hand_cards(0).len(), 1);
+        let prowler = game.characteristics(game.obj(0)).unwrap();
         assert_eq!(prowler.power, Some(4.into()));
     }
 }
@@ -144,19 +141,17 @@ fn cast_predicates_handle_the_historic_union_once_per_ability() {
         ("Tarrian's Soulcleaver", &[5][..], 2),
         ("The Birth of Meletis", &[5, 6][..], 2),
     ] {
-        let mut game = Game::new(prepare(
-            board(
-                &[DISCIPLE, JHOIRA, LEGENDARY_ARTIFACT],
-                TurnStep::PrecombatMain,
-            )
-            .permanent_or_hand("Serra Disciple", 0, 0, false)
-            .permanent_or_hand("Jhoira, Weatherlight Captain", 0, 0, false)
-            .permanent_or_hand(card, 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false),
-        ));
+        let mut game = Game::new(
+            mtg_witness::board_executes(&[DISCIPLE, JHOIRA, LEGENDARY_ARTIFACT])
+                .battlefield(0, "Serra Disciple")
+                .battlefield(0, "Jhoira, Weatherlight Captain")
+                .hand(0, card)
+                .battlefield_n(0, "Forest", 2)
+                .battlefield(0, "Plains")
+                .battlefield(0, "Plains")
+                .libraries("Island", 6)
+                .prepare(),
+        );
         Driver::cast(&mut game, CardId(2));
         Driver::pay(&mut game, lands);
         let choice = Driver::request(&mut game, 1);
@@ -185,12 +180,12 @@ fn answer_until(g: &mut Game, empty: bool) {
 /// Answer every decision until `done` holds for the next one.
 fn answer_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
     for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if done(g, &d) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Player {
                 player: PlayerId(1),
             }]),
@@ -203,7 +198,7 @@ fn answer_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("seat 0 never regained priority");
 }
@@ -234,7 +229,7 @@ fn opus_triggers_read_the_mana_spent_on_their_spell() {
         ),
         (
             "Muse Seeker",
-            |g, _| vec![hand(g, 0) as u32],
+            |g, _| vec![g.hand_cards(0).len() as u32],
             [vec![1], vec![0], vec![1]],
         ),
         (
@@ -244,7 +239,7 @@ fn opus_triggers_read_the_mana_spent_on_their_spell() {
         ),
         (
             "Thunderdrum Soloist",
-            |g, _| vec![life(g, 2).to_u32().unwrap()],
+            |g, _| vec![g.life(2).to_u32().unwrap()],
             [vec![40], vec![39], vec![36]],
         ),
         (
@@ -287,24 +282,23 @@ fn opus_triggers_read_the_mana_spent_on_their_spell() {
         cards.extend([FIREBOLT, COUNTERSPELL]);
         let mut definitions = compiled(&cards, true);
         definitions.extend(compiled(&[WASTES], false));
-        let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-            .permanent_or_hand(card, 0, 0, false)
-            .permanent_or_hand("Firebolt", 0, 0, true)
-            .permanent_or_hand("Counterspell", 1, 1, true);
+        let mut setup = mtg_witness::board_defs(definitions)
+            .step(TurnStep::PrecombatMain)
+            .battlefield(0, card)
+            .hand(0, "Firebolt")
+            .hand(1, "Counterspell");
         for land in [
             "Mountain", "Mountain", "Mountain", "Mountain", "Wastes", "Wastes",
         ] {
-            setup = setup.permanent_or_hand(land, 0, 0, false);
+            setup = setup.battlefield(0, land);
         }
-        for _ in 0..2 {
-            setup = setup.permanent_or_hand("Island", 1, 1, false);
-        }
+        setup = setup.battlefield_n(1, "Island", 2);
         let mut g = Game::new(setup.libraries("Island", 20).prepare());
-        let source = Driver::object(&g, 0);
+        let source = g.obj(0);
         assert_eq!(read(&g, source), before, "{card}");
 
         Driver::cast(&mut g, CardId(1));
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let seat = TargetEntity::Player {
             player: PlayerId(1),
         };
@@ -315,7 +309,7 @@ fn opus_triggers_read_the_mana_spent_on_their_spell() {
         assert_eq!(read(&g, source), from_hand, "{card} from hand");
 
         Driver::cast(&mut g, CardId(1));
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let seat = TargetEntity::Player {
             player: PlayerId(1),
         };
@@ -327,14 +321,14 @@ fn opus_triggers_read_the_mana_spent_on_their_spell() {
         assert_eq!(stacked_triggers(&g), 1);
         Driver::pass(&mut g);
         Driver::cast(&mut g, CardId(2));
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let answer = d.pick_one(&Candidate::Stack { stack: spell }).unwrap();
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
         Driver::pay(&mut g, &[9, 10]);
         answer_until(&mut g, true);
-        assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile), "{card}");
+        assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile), "{card}");
         assert_eq!(read(&g, source), flashback, "{card} by flashback");
-        checked(&g);
+        assert_restorable(&g);
     }
 }
 
@@ -366,13 +360,13 @@ fn cast_or_copy_triggers_once_per_copy() {
         (
             "Archmage Emeritus",
             0,
-            |g| vec![hand(g, 0) as u32],
+            |g| vec![g.hand_cards(0).len() as u32],
             [vec![3], vec![3], vec![5]],
         ),
         (
             "Witherbloom Apprentice",
             0,
-            |g| vec![life(g, 0).to_u32().unwrap()],
+            |g| vec![g.life(0).to_u32().unwrap()],
             [vec![41], vec![42], vec![45]],
         ),
         (
@@ -384,7 +378,7 @@ fn cast_or_copy_triggers_once_per_copy() {
         (
             "Mage Hunter",
             1,
-            |g| vec![life(g, 0).to_u32().unwrap()],
+            |g| vec![g.life(0).to_u32().unwrap()],
             [vec![39], vec![38], vec![35]],
         ),
         (
@@ -405,20 +399,20 @@ fn cast_or_copy_triggers_once_per_copy() {
     for (card, seat, read, [one, two, three]) in rows {
         let mut cards = MAGECRAFT.to_vec();
         cards.extend([CHATTERSTORM, PYROMANCER]);
-        let mut setup = board(&cards, TurnStep::PrecombatMain)
-            .permanent_or_hand(card, seat, seat, false)
-            .permanent_or_hand("Young Pyromancer", 0, 0, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Chatterstorm", 0, 0, true);
+        let mut setup = mtg_witness::board_executes(&cards)
+            .battlefield(seat, card)
+            .battlefield(0, "Young Pyromancer")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Chatterstorm");
         for land in ["Mountain", "Mountain", "Forest", "Forest"] {
-            setup = setup.permanent_or_hand(land, 0, 0, false);
+            setup = setup.battlefield(0, land);
         }
         let mut g = Game::new(setup.libraries("Island", 8).prepare());
         let elementals = |g: &Game| tokens(g, "Elemental").len();
         for (bolt, land, after) in [(2, 5, &one), (3, 6, &two)] {
             Driver::cast(&mut g, CardId(bolt));
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             let seat = TargetEntity::Player {
                 player: PlayerId(1),
             };
@@ -430,8 +424,7 @@ fn cast_or_copy_triggers_once_per_copy() {
         }
         assert_eq!(elementals(&g), 2, "{card}");
 
-        Driver::cast(&mut g, CardId(4));
-        Driver::pay(&mut g, &[7, 8]);
+        g.play_spell(4).pay(&[7, 8]).to_priority();
         // CR 603.3b: the copy triggers wait until a player would receive
         // priority, so they go on the stack above both copies.
         answer_while(&mut g, |g, d| {
@@ -449,11 +442,11 @@ fn cast_or_copy_triggers_once_per_copy() {
         assert_eq!(copies.count(), 2, "{card}");
         let above = stack.iter().rev().take_while(|e| !e.kind.is_spell());
         assert_eq!(above.count(), 2, "{card}");
-        checked(&g);
+        assert_restorable(&g);
         answer_until(&mut g, true);
         assert_eq!(read(&g), three, "{card} after Chatterstorm");
         assert_eq!(elementals(&g), 3, "{card}");
-        checked(&g);
+        assert_restorable(&g);
     }
 }
 
@@ -486,9 +479,10 @@ fn cast_triggers_read_the_zone_the_spell_was_cast_from() {
     for (card, [bolt, commander, own, theirs]) in rows {
         let mut definitions = compiled(&[VEGA, SECRETS, ASH_ZEALOT], true);
         definitions.extend(compiled(&[FLARING_PAIN], false));
-        let setup = board_with(definitions, TurnStep::PrecombatMain)
-            .permanent_or_hand(card, 0, 0, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+        let setup = mtg_witness::board_defs(definitions)
+            .step(TurnStep::PrecombatMain)
+            .battlefield(0, card)
+            .hand(0, "Lightning Bolt")
             .card(
                 "Isamaru, Hound of Konda",
                 0,
@@ -496,22 +490,22 @@ fn cast_triggers_read_the_zone_the_spell_was_cast_from() {
                 Zone::Command { owner: PlayerId(0) },
             )
             .commander(CardId(2))
-            .card("Flaring Pain", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-            .card("Flaring Pain", 1, 1, Zone::Graveyard { owner: PlayerId(1) });
+            .graveyard(0, "Flaring Pain")
+            .graveyard(1, "Flaring Pain");
         let setup = ["Mountain", "Plains", "Mountain"]
             .into_iter()
-            .fold(setup, |s, land| s.permanent_or_hand(land, 0, 0, false))
-            .permanent_or_hand("Mountain", 1, 1, false);
+            .fold(setup, |s, land| s.battlefield(0, land))
+            .battlefield(1, "Mountain");
         let mut g = Game::new(setup.libraries("Island", 6).prepare());
         let read = |g: &Game| {
             [
-                hand(g, 0) as u32,
-                life(g, 0).to_u32().unwrap(),
-                life(g, 1).to_u32().unwrap(),
+                g.hand_cards(0).len() as u32,
+                g.life(0).to_u32().unwrap(),
+                g.life(1).to_u32().unwrap(),
             ]
         };
         Driver::cast(&mut g, CardId(1));
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let seat = TargetEntity::Player {
             player: PlayerId(1),
         };
@@ -524,21 +518,19 @@ fn cast_triggers_read_the_zone_the_spell_was_cast_from() {
             (2, 6, commander, "from the command zone"),
             (3, 7, own, "from your graveyard"),
         ] {
-            Driver::cast(&mut g, CardId(spell));
-            Driver::pay(&mut g, &[land]);
+            g.play_spell(spell).pay(&[land]).to_priority();
             answer_until(&mut g, true);
             assert_eq!(read(&g), after, "{card} after a cast {what}");
         }
-        checked(&g);
+        assert_restorable(&g);
         Driver::pass(&mut g);
-        Driver::cast(&mut g, CardId(4));
-        Driver::pay(&mut g, &[8]);
+        g.play_spell(4).pay(&[8]).to_priority();
         answer_until(&mut g, true);
         assert_eq!(
             read(&g),
             theirs,
             "{card} after seat 1 casts from its graveyard"
         );
-        checked(&g);
+        assert_restorable(&g);
     }
 }

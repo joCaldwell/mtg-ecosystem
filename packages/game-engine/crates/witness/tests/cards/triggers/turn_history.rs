@@ -10,16 +10,13 @@ const MORBID_OPPORTUNIST: &str = record!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5")
 const MAZIREK: &str = record!("e0420f2c-d578-421e-ae75-e7dc5f70661a");
 const FAERIE_MASTERMIND: &str = record!("a984db23-40ea-428d-829f-e944267280f8");
 
-fn counters(g: &Game, object: ObjectId) -> Quantity {
-    g.current(object).unwrap().plus_one_counters.clone()
-}
-
 /// Cast Giant Growth `card` on `target`, paid by Forest `land`, and resolve
 /// it and anything it triggered.
 fn grow(g: &mut Game, card: u32, target: ObjectId, land: u32) {
-    Driver::cast(g, CardId(card));
-    Driver::pick_object(g, target);
-    Driver::pay(g, &[land]);
+    g.play_spell(card)
+        .target_obj(target)
+        .pay(&[land])
+        .to_priority();
     settle(g);
 }
 
@@ -34,20 +31,16 @@ fn spells_this_turn(g: &Game, seat: usize) -> usize {
 /// the ledger survives a mid-turn snapshot and is reproduced by replay.
 #[test]
 fn turn_history_second_spell_triggers_once_and_survives_restore() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MONK], TurnStep::PrecombatMain)
-                .permanent_or_hand("Monk of the Open Hand", 0, 0, false)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let monk = Driver::object(&g, 0);
+    let mut g = mtg_witness::board_executes(&[MONK])
+        .battlefield(0, "Monk of the Open Hand")
+        .hand(0, "Giant Growth")
+        .hand(0, "Giant Growth")
+        .hand(0, "Giant Growth")
+        .battlefield_n(0, "Forest", 2)
+        .battlefield(0, "Forest")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let monk = g.obj(0);
     let condition = &g.definition(CardId(0)).unwrap().triggered[0].condition;
     let expected = mtg_contracts::kir::HistoryQuery::event_prefix(
         condition.pattern(),
@@ -57,11 +50,14 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
     .compare(mtg_contracts::kir::Cmp::Exactly, 2.into());
     assert_eq!(condition.match_if(), Some(&expected));
     grow(&mut g, 1, monk, 4);
-    assert_eq!(counters(&g, monk), 0.into());
+    assert_eq!(
+        g.counters(monk, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        0.into()
+    );
     assert_eq!(spells_this_turn(&g, 0), 1);
 
     // A mid-turn snapshot keeps the ledger; one that drops it is rejected.
-    checked(&g);
+    assert_restorable(&g);
     let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
     forged
         .state
@@ -79,9 +75,15 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
     let mut g = restore_snapshot(&g, &snapshot);
 
     grow(&mut g, 2, monk, 5);
-    assert_eq!(counters(&g, monk), 1.into());
+    assert_eq!(
+        g.counters(monk, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        1.into()
+    );
     grow(&mut g, 3, monk, 6);
-    assert_eq!(counters(&g, monk), 1.into());
+    assert_eq!(
+        g.counters(monk, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        1.into()
+    );
     assert_eq!(spells_this_turn(&g, 0), 3);
 }
 
@@ -91,46 +93,40 @@ fn turn_history_second_spell_triggers_once_and_survives_restore() {
 /// death the same turn does not trigger it again.
 #[test]
 fn turn_history_once_each_turn_limits_simultaneous_and_later_deaths() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MORBID_OPPORTUNIST], TurnStep::PrecombatMain)
-                .permanent_or_hand("Morbid Opportunist", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Vampire Nighthawk", 1, 1, false)
-                .permanent_or_hand("Infest", 0, 0, true)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
+    let mut g = mtg_witness::board_executes(&[MORBID_OPPORTUNIST])
+        .battlefield(0, "Morbid Opportunist")
+        .battlefield_n(1, "Grizzly Bears", 2)
+        .battlefield(1, "Vampire Nighthawk")
+        .hand(0, "Infest")
+        .hand(0, "Lightning Bolt")
+        .battlefield_n(0, "Swamp", 3)
+        .battlefield(0, "Mountain")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
     assert!(
         g.definition(CardId(0)).unwrap().triggered[0]
             .condition
             .once_each_turn()
     );
-    let nighthawk = Driver::object(&g, 3);
-    let before = hand(&g, 0);
-    Driver::cast(&mut g, CardId(4));
-    Driver::pay(&mut g, &[6, 7, 8]);
+    let nighthawk = g.obj(3);
+    let before = g.hand_cards(0).len();
+    g.play_spell(4).pay(&[6, 7, 8]).to_priority();
     drive(&mut g, &[], triggered);
     assert_eq!(g.state.rules.stack.len(), 1);
     assert_eq!(g.state.rules.trigger_uses.len(), 1);
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
     // Infest left the hand and the trigger drew one card.
-    assert_eq!(hand(&g, 0), before);
+    assert_eq!(g.hand_cards(0).len(), before);
     assert_eq!(g.current(nighthawk).unwrap().zone, Zone::Battlefield);
 
-    Driver::cast(&mut g, CardId(5));
-    Driver::pick_object(&mut g, nighthawk);
-    Driver::pay(&mut g, &[9]);
+    g.play_spell(5)
+        .target_obj(nighthawk)
+        .pay(&[9])
+        .to_priority();
     settle(&mut g);
     assert!(g.current(nighthawk).is_err());
-    assert_eq!(hand(&g, 0), before - 1);
+    assert_eq!(g.hand_cards(0).len(), before - 1);
     assert_recoverable((&g).into());
 }
 
@@ -140,29 +136,26 @@ fn turn_history_once_each_turn_limits_simultaneous_and_later_deaths() {
 /// own row.
 #[test]
 fn turn_history_opponent_second_draw_triggers() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[FAERIE_MASTERMIND], TurnStep::PrecombatMain)
-                .permanent_or_hand("Faerie Mastermind", 0, 0, false)
-                .permanent_or_hand("Sign in Blood", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (mine, theirs) = (hand(&g, 0), hand(&g, 1));
+    let mut g = mtg_witness::board_executes(&[FAERIE_MASTERMIND])
+        .battlefield(0, "Faerie Mastermind")
+        .hand(0, "Sign in Blood")
+        .battlefield(0, "Swamp")
+        .battlefield(0, "Swamp")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let (mine, theirs) = (g.hand_cards(0).len(), g.hand_cards(1).len());
     Driver::cast(&mut g, CardId(1));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let answer = d
         .pick_one(&Candidate::Player {
             player: PlayerId(1),
         })
         .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(&mut g, &[2, 3]);
     settle(&mut g);
-    assert_eq!(hand(&g, 1), theirs + 2);
-    assert_eq!(hand(&g, 0), mine);
+    assert_eq!(g.hand_cards(1).len(), theirs + 2);
+    assert_eq!(g.hand_cards(0).len(), mine);
     assert_eq!(
         u32::try_from(
             turn_history(&g, 1)
@@ -190,28 +183,24 @@ fn turn_history_opponent_second_draw_triggers() {
 /// battlefield (CR 603.10a).
 #[test]
 fn turn_history_each_sacrifice_triggers() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MAZIREK], TurnStep::PrecombatMain)
-                .permanent_or_hand("Mazirek, Kraul Death Priest", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Innocent Blood", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let mazirek = Driver::object(&g, 0);
-    let bears = Driver::object(&g, 1);
-    Driver::cast(&mut g, CardId(3));
-    Driver::pay(&mut g, &[4]);
+    let mut g = mtg_witness::board_executes(&[MAZIREK])
+        .battlefield(0, "Mazirek, Kraul Death Priest")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .hand(0, "Innocent Blood")
+        .battlefield(0, "Swamp")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let mazirek = g.obj(0);
+    let bears = g.obj(1);
+    g.play_spell(3).pay(&[4]).to_priority();
     for _ in 0..64 {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         if g.state.rules.stack.len() == 2 && triggered(&g) {
             break;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
             },
@@ -226,11 +215,14 @@ fn turn_history_each_sacrifice_triggers() {
                 d.pick_one(&pick).unwrap()
             }
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     assert_eq!(g.state.rules.stack.len(), 2);
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
-    assert_eq!(counters(&g, mazirek), 2.into());
+    assert_eq!(
+        g.counters(mazirek, mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        2.into()
+    );
     assert_recoverable((&g).into());
 }

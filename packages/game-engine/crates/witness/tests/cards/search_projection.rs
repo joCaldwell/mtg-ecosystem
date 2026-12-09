@@ -1,31 +1,26 @@
 //! Search reconstruction witnesses using pinned cards outside the live search profile.
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const LIBRARY_SIZE: usize = 92;
 
 fn board(raw: &str, name: &str, in_hand: bool) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen search witness rejected: {result:?}");
-    };
+    let definition = mtg_witness::lower(raw);
     assert_eq!(definition.name, name);
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let board = Board::from_catalog(
+        mtg_witness::catalog_defs([definition]),
+        "search-projection-witness",
+    );
+    let board = if in_hand {
+        board.hand(0, name)
+    } else {
+        board.battlefield(0, name)
+    };
     Game::new(
-        Board::new(catalog, "search-projection-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand(name, 0, 0, in_hand)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+        board
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Forest")
             .libraries("Forest", LIBRARY_SIZE)
             .prepare(),
     )
@@ -72,10 +67,9 @@ fn sampled_mill_roots_preserve_the_public_graveyard_join() {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     let mut game = Game::new(
-        Board::new(catalog, "sampled-mill")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Dream Twist", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
+        Board::from_catalog(catalog, "sampled-mill")
+            .hand(0, "Dream Twist")
+            .battlefield(0, "Island")
             .library_card("Grizzly Bears", 1)
             .library_card("Sol Ring", 1)
             .library_card("Lightning Bolt", 1)
@@ -90,7 +84,7 @@ fn sampled_mill_roots_preserve_the_public_graveyard_join() {
             player: PlayerId(1),
         })
         .unwrap();
-    game.respond(targets.player, targets.id, choice).unwrap();
+    game.reply(&targets, choice);
     Driver::pay(&mut game, &[1]);
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
@@ -144,7 +138,7 @@ fn sampled_mill_roots_preserve_the_public_graveyard_join() {
 }
 
 fn witness_root(game: &mut Game, verify: impl Fn(&Observation)) {
-    assert_eq!(Driver::request(game, u64::MAX).reason, Reason::Priority);
+    assert_eq!(game.req().reason, Reason::Priority);
     game.validate_state().unwrap();
     assert_recoverable((&*game).into());
     assert!(matches!(
@@ -250,13 +244,13 @@ fn sampled_mana_preserves_exact_payment_permissions() {
         ),
     ] {
         let mut game = board(raw, name, false);
-        let object = Driver::object(&game, 0);
+        let object = game.obj(0);
         Driver::action(&mut game, Action::ActivateMana { object });
         if let Some(color) = chosen {
-            let decision = Driver::request(&mut game, u64::MAX);
+            let decision = game.req();
             assert!(matches!(decision.reason, Reason::ManaColor { .. }));
             let answer = decision.pick_one(&Candidate::Color { color }).unwrap();
-            game.respond(decision.player, decision.id, answer).unwrap();
+            game.reply(&decision, answer);
         }
         witness_root(&mut game, |root| {
             let pool = &root.view.players[0].restricted_mana;

@@ -10,11 +10,7 @@ use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
 mod predefined;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
@@ -25,72 +21,24 @@ const OVERSEER_OF_THE_DAMNED: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen token witness failed: {result:?}");
-    };
-    *definition
-}
-
 fn board(records: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        catalog.definitions.push(lowered(raw));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r5-token-creation-witness").step(TurnStep::PrecombatMain)
+    let catalog = mtg_witness::catalog(records);
+    Board::from_catalog(catalog, "r5-token-creation-witness")
 }
 
 /// Libraries come after the numbered cards, so card ids follow the board.
 fn game(b: Board) -> Game {
-    Game::with_trace(
-        b.libraries("Island", 6).seed([7; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Pass priority until the stack is empty, then check and replay.
-fn resolve(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            break;
-        }
-        Driver::pass(g);
-    }
-    assert!(g.state.rules.stack.is_empty());
-    checked(g);
-    assert_recoverable((&*g).into());
+    b.libraries("Island", 6)
+        .seed([7; 32])
+        .game(TraceMode::Detailed)
 }
 
 /// The battlefield tokens `player` controls named `name`.
 fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-        })
-        .cloned()
+    g.tokens(player.0, Some(name))
+        .into_iter()
+        .map(|id| g.current(id).unwrap().clone())
         .collect()
-}
-
-fn bolt(g: &mut Game, bolt: u32, target: ObjectId, mana: &[u32]) {
-    Driver::cast(g, CardId(bolt));
-    Driver::pick_object(g, target);
-    Driver::pay(g, mana);
 }
 
 /// Rapacious Dragon: "When this creature enters, create two Treasure
@@ -98,27 +46,24 @@ fn bolt(g: &mut Game, bolt: u32, target: ObjectId, mana: &[u32]) {
 /// (CR 111.10a); one then pays for Lightning Bolt and is sacrificed.
 #[test]
 fn rapacious_dragon_creates_two_treasures_and_one_pays_for_a_spell() {
-    let mut b = board(&[RAPACIOUS_DRAGON])
-        .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true);
-    for _ in 0..5 {
-        b = b.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    let mut g = game(b.permanent_or_hand("Grizzly Bears", 1, 1, false));
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4, 5, 6]);
-    resolve(&mut g);
+    let b = board(&[RAPACIOUS_DRAGON])
+        .hand(0, "Rapacious Dragon")
+        .hand(0, "Lightning Bolt")
+        .battlefield_n(0, "Mountain", 5);
+    let mut g = game(b.battlefield(1, "Grizzly Bears"));
+    g.play_spell(0).pay(&[2, 3, 4, 5, 6]).to_priority();
+    g.settle_and_recover();
     let treasures = tokens(&g, P0, "Treasure Token");
     assert_eq!(treasures.len(), 2);
     assert!(treasures.iter().all(|t| !t.tapped));
     let c = g.characteristics(treasures[0].id).unwrap();
     assert_eq!(c.kind, CardKind::Artifact);
     assert_eq!(c.subtypes, vec!["Treasure".to_string()]);
-    let bear = Driver::object(&g, 7);
+    let bear = g.obj(7);
     Driver::cast(&mut g, CardId(1));
     Driver::pick_object(&mut g, bear);
     // CR 111.10a: "{T}, Sacrifice this token: Add one mana of any color."
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let source = d
         .index(&Candidate::Action {
             action: Action::ActivateMana {
@@ -133,10 +78,10 @@ fn rapacious_dragon_creates_two_treasures_and_one_pays_for_a_spell() {
             pay: PayAnswer::Activate { source },
         },
     );
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::ManaColor { .. }), "{d:?}");
     let red = d.pick_one(&Candidate::Color { color: Color::R }).unwrap();
-    g.respond(d.player, d.id, red).unwrap();
+    g.reply(&d, red);
     Driver::answer(
         &mut g,
         u64::MAX,
@@ -147,7 +92,7 @@ fn rapacious_dragon_creates_two_treasures_and_one_pays_for_a_spell() {
         },
     );
     g.complete_test_mana();
-    resolve(&mut g);
+    g.settle_and_recover();
     assert!(g.object_id(treasures[0].id.card).is_none());
     assert_eq!(tokens(&g, P0, "Treasure Token").len(), 1);
     assert_eq!(
@@ -166,15 +111,15 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
     for respond in [false, true] {
         let mut g = game(
             board(&[KRENKO_MOB_BOSS, GOBLIN_PIKER])
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
+                .hand(0, "Lightning Bolt")
                 .permanent_or_hand("Krenko, Mob Boss", 1, 0, false)
-                .permanent_or_hand("Goblin Piker", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Soul's Attendant", 0, 0, false)
+                .battlefield(0, "Goblin Piker")
+                .battlefield(0, "Mountain")
+                .battlefield(0, "Soul's Attendant")
                 .commander(CardId(1)),
         );
         assert!(crate::has_verb(
-            g.copiable_definition(Driver::object(&g, 1)).unwrap(),
+            g.copiable_definition(g.obj(1)).unwrap(),
             |verb| matches!(
                 verb,
                 Verb::CreateTokens {
@@ -183,7 +128,7 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
                 }
             ),
         ));
-        let krenko = Driver::object(&g, 1);
+        let krenko = g.obj(1);
         Driver::action(
             &mut g,
             Action::ActivateAbility {
@@ -192,8 +137,8 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
             },
         );
         if respond {
-            let piker = Driver::object(&g, 2);
-            bolt(&mut g, 0, piker, &[3]);
+            let piker = g.obj(2);
+            g.play_spell(0).target_obj(piker).pay(&[3]).to_priority();
         }
         // Resolve the bolt (if any) and Krenko's ability, stopping when the
         // Goblins have entered. Two simultaneous entries put two Soul's
@@ -201,7 +146,7 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
         let expected = if respond { 1 } else { 2 };
         let mut triggered = 0;
         for _ in 0..16 {
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             if d.reason == Reason::OrderTriggers {
                 triggered = d.candidates.len();
                 break;
@@ -253,8 +198,7 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
         assert_eq!((c.power, c.toughness), (Some(1.into()), Some(1.into())));
         assert_eq!(c.colors, vec![Color::R]);
         assert_eq!(c.subtypes, vec!["Goblin".to_string()]);
-        checked(&g);
-        assert_recoverable((&g).into());
+        g.checked_recoverable();
     }
 }
 
@@ -265,14 +209,14 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
 fn overseer_of_the_damned_creates_a_tapped_zombie() {
     let mut g = game(
         board(&[OVERSEER_OF_THE_DAMNED])
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Overseer of the Damned", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false),
+            .hand(0, "Lightning Bolt")
+            .battlefield(0, "Overseer of the Damned")
+            .battlefield(0, "Mountain")
+            .battlefield(1, "Grizzly Bears"),
     );
-    let bear = Driver::object(&g, 3);
-    bolt(&mut g, 0, bear, &[2]);
-    resolve(&mut g);
+    let bear = g.obj(3);
+    g.play_spell(0).target_obj(bear).pay(&[2]).to_priority();
+    g.settle_and_recover();
     let zombies = tokens(&g, P0, "Zombie Token");
     assert_eq!(zombies.len(), 1);
     assert!(zombies[0].tapped);
@@ -285,13 +229,12 @@ fn overseer_of_the_damned_creates_a_tapped_zombie() {
 /// announced X opens the counted token cell; no fixed count is printed.
 #[test]
 fn secure_the_wastes_reads_the_announced_x() {
-    let mut b = board(&[SECURE_THE_WASTES]).permanent_or_hand("Secure the Wastes", 0, 0, true);
-    for _ in 0..3 {
-        b = b.permanent_or_hand("Plains", 0, 0, false);
-    }
+    let b = board(&[SECURE_THE_WASTES])
+        .hand(0, "Secure the Wastes")
+        .battlefield_n(0, "Plains", 3);
     let mut g = game(b);
     Driver::cast(&mut g, CardId(0));
-    let decision = Driver::request(&mut g, u64::MAX);
+    let decision = g.req();
     assert_eq!(decision.reason, Reason::AnnounceX);
     g.respond(
         decision.player,
@@ -300,7 +243,7 @@ fn secure_the_wastes_reads_the_announced_x() {
     )
     .unwrap();
     Driver::pay(&mut g, &[1, 2, 3]);
-    resolve(&mut g);
+    g.settle_and_recover();
     assert_eq!(tokens(&g, P0, "Warrior Token").len(), 2);
 }
 
@@ -311,19 +254,10 @@ fn secure_the_wastes_reads_the_announced_x() {
 /// that reaches the same fault from an opening is the slow-tier `mtg-sim`
 /// witness; these boards prove the same claims per PR.
 fn krenko_capacity_board() -> (Catalog, Prepared) {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend([lowered(KRENKO_MOB_BOSS), lowered(GOBLIN_PIKER)]);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog.clone(), "r5-token-capacity-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Krenko, Mob Boss", 0, 0, false);
-    for _ in 0..256 {
-        board = board.permanent_or_hand("Goblin Piker", 0, 0, false);
-    }
+    let catalog = mtg_witness::catalog(&[KRENKO_MOB_BOSS, GOBLIN_PIKER]);
+    let board = Board::from_catalog(catalog.clone(), "r5-token-capacity-witness")
+        .battlefield(0, "Krenko, Mob Boss")
+        .battlefield_n(0, "Goblin Piker", 256);
     let prepared = board.libraries("Mountain", 2).seed([7; 32]).prepare();
     (catalog, prepared)
 }

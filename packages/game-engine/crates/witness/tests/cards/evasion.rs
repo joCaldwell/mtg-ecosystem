@@ -2,18 +2,8 @@
 //! Pinned CR 509.1a-c, 702.13b, 702.14c, 702.28b, 702.31b, 702.36b, 702.111b,
 //! 702.118b: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
+use mtg_witness::record;
 use std::collections::BTreeMap;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
 
 const WEI_STRIKE_FORCE: &str = record!("002ad5fa-a20c-4d30-beef-401d89868d67");
 const WHISPERING_SHADE: &str = record!("0036d062-10dc-4267-98b4-1d2f6b190a61");
@@ -32,36 +22,17 @@ const KEYWORD_SOURCES: &[&str] = &[
 ];
 
 pub(super) fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen evasion witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
+    mtg_witness::lower(raw)
 }
 
 /// A board at seat 0's first main phase. `cards` are
 /// (name, controller, zone) and every object is owned by its controller.
 pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in sources {
-        let definition = lowered(raw);
-        if catalog
-            .definition_by_oracle_id(&definition.oracle_id)
-            .is_none()
-        {
-            catalog.definitions.push(definition);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "evasion-witness").step(TurnStep::PrecombatMain);
+    let mut board = mtg_witness::board(sources);
     for &(name, controller, zone) in cards {
         board = board.card(name, controller, controller, zone);
     }
-    Game::with_trace(board.libraries("Island", 8).prepare(), TraceMode::Detailed)
+    board.libraries("Island", 8).game(TraceMode::Detailed)
 }
 
 pub(super) fn checked(g: &Game) {
@@ -70,20 +41,15 @@ pub(super) fn checked(g: &Game) {
 
 /// Pass priority until a decision with `reason` is requested.
 pub(super) fn until(g: &mut Game, reason: &Reason<Rules>) -> Decision<Rules> {
-    for _ in 0..200 {
-        let d = Driver::request(g, u64::MAX);
-        if &d.reason == reason {
-            return d;
-        }
-        let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            other => panic!("unexpected decision {other:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    panic!("never reached {reason:?}");
+    let d = g.pass_until(|_, d| {
+        &d.reason == reason
+            || !matches!(
+                d.reason,
+                Reason::Priority | Reason::Attackers | Reason::Blockers
+            )
+    });
+    assert_eq!(&d.reason, reason, "{d:?}");
+    d
 }
 
 /// Seat 0 attacks seat 1 with the listed board ids; returns seat 1's
@@ -92,11 +58,11 @@ pub(super) fn attack(g: &mut Game, attackers: &[u32]) -> Decision<Rules> {
     let d = until(g, &Reason::Attackers);
     let attacks = attackers
         .iter()
-        .map(|id| (Driver::object(g, *id), PlayerId(1)))
+        .map(|&id| (g.obj(id), PlayerId(1)))
         .collect();
-    g.respond(d.player, d.id, d.attack(attacks)).unwrap();
+    g.reply(&d, d.attack(attacks));
     let blockers = until(g, &Reason::Blockers);
-    checked(g);
+    assert_restorable(g);
     blockers
 }
 

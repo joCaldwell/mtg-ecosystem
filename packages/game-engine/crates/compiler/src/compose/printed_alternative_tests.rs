@@ -1,27 +1,16 @@
 //! CR 118.9a, 601.2b: the printed alternative cost lowers to the one
 //! alternative declaration, and each departure rejects by name: at
 //! lowering, or at the tier for a shape the core does not pay.
-use super::super::tests::{compile, edit_source};
+use super::super::tests::{card_fixture, compile, edit_source, lowered_fixture as lowered};
 use crate::CompileResult;
 use crate::tests::CURRENT;
-use mtg_contracts::{Definition, kir::definition_tiers};
+use mtg_contracts::kir::definition_tiers;
 use serde_json::json;
 
-const FIERCE_GUARDIANSHIP: &str =
-    include_str!("../../../../tests/fixtures/cards/d09c9cba-fdd2-479b-ad5d-d05181c3e3f9.json");
-const SKEWER_THE_CRITICS: &str =
-    include_str!("../../../../tests/fixtures/cards/c43b616e-ef87-4c12-810b-a1a3260168fa.json");
-const SNUFF_OUT: &str =
-    include_str!("../../../../tests/fixtures/cards/324824cb-f938-401c-b9b5-d8908b431ef0.json");
-const FLARE_OF_CULTIVATION: &str =
-    include_str!("../../../../tests/fixtures/cards/1766f1f4-0924-4436-8379-94030adcccc5.json");
-
-fn lowered(raw: &str) -> Definition {
-    match compile(CURRENT, raw) {
-        CompileResult::Lowered { definition } => *definition,
-        other => panic!("frozen source must lower: {other:?}"),
-    }
-}
+const FIERCE_GUARDIANSHIP: &str = card_fixture!("d09c9cba-fdd2-479b-ad5d-d05181c3e3f9");
+const SKEWER_THE_CRITICS: &str = card_fixture!("c43b616e-ef87-4c12-810b-a1a3260168fa");
+const SNUFF_OUT: &str = card_fixture!("324824cb-f938-401c-b9b5-d8908b431ef0");
+const FLARE_OF_CULTIVATION: &str = card_fixture!("1766f1f4-0924-4436-8379-94030adcccc5");
 
 #[test]
 fn printed_alternative_departures_reject_by_name() {

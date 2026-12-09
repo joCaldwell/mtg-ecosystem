@@ -5,11 +5,7 @@ use mtg_contracts::kir::{ExecutionTier, LibraryPartitionDestination, definition_
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const PATH_OF_ANCESTRY: &str = r7!("b473e293-59e3-4e04-acf2-622604aeb25f");
 const LAPIS_ORB: &str = r7!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
@@ -17,8 +13,7 @@ const SCALED_NURTURER: &str = r7!("13b96709-0e88-476b-9485-956e682bb818");
 const EZURI: &str = r7!("6734497c-16f0-4c4b-ba24-337333511fc6");
 const UNIVERSAL_AUTOMATON: &str = r7!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 const DRAGON_HATCHLING: &str = r7!("3f48f6a7-906d-4287-8440-06bfabc93b89");
-const TERROR: &str =
-    include_str!("../../../../tests/fixtures/cards/b81f041d-98db-4408-9472-c483e4a502bc.json");
+const TERROR: &str = mtg_witness::record!("b81f041d-98db-4408-9472-c483e4a502bc");
 const RIBBONS: &str = r7!("f074c0d0-8455-484d-ae75-820fdfbc4740");
 
 const P0: PlayerId = PlayerId(0);
@@ -37,30 +32,28 @@ fn board() -> Board {
 }
 
 fn board_with(rows: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in rows {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen mana-spent witness failed: {result:?}");
-        };
-        assert!(
-            definition_tiers(&definition)
-                .unwrap()
-                .admits(ExecutionTier::Executes),
-            "{}",
-            definition.name
-        );
-        if catalog
-            .definition_by_oracle_id(&definition.oracle_id)
-            .is_none()
-        {
-            catalog.definitions.push(*definition);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-mana-spent").step(TurnStep::PrecombatMain)
+    let catalog = mtg_witness::catalog_defs(
+        rows.iter()
+            .copied()
+            .map(|raw| {
+                let definition = mtg_witness::lower(raw);
+                assert!(
+                    definition_tiers(&definition)
+                        .unwrap()
+                        .admits(ExecutionTier::Executes),
+                    "{}",
+                    definition.name
+                );
+                definition
+            })
+            .filter(|definition| {
+                FixtureCatalog::Witness
+                    .get()
+                    .definition_by_oracle_id(&definition.oracle_id)
+                    .is_none()
+            }),
+    );
+    Board::from_catalog(catalog, "r4-mana-spent")
 }
 
 fn command(board: Board, name: &str) -> Board {
@@ -72,12 +65,12 @@ fn tap(game: &mut Game, q: u64, card: u32, color: Color) {
     Driver::action(
         game,
         Action::ActivateMana {
-            object: Driver::object(game, card),
+            object: game.obj(card),
         },
     );
     let request = Driver::request(game, q);
     if let Ok(pick) = request.pick_one(&Candidate::Color { color }) {
-        game.respond(request.player, request.id, pick).unwrap();
+        game.reply(&request, pick);
         Driver::request(game, q);
     }
 }
@@ -136,7 +129,7 @@ fn settle(game: &mut Game) -> Vec<usize> {
                 assert_recoverable((&*game).into());
                 return scries;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&request),
+            Reason::Priority => default_answer(&request),
             Reason::LibraryPartition {
                 destination: LibraryPartitionDestination::Bottom,
             } => {
@@ -151,7 +144,7 @@ fn settle(game: &mut Game) -> Vec<usize> {
             },
             reason => panic!("unexpected decision {reason:?}"),
         };
-        game.respond(request.player, request.id, answer).unwrap();
+        game.reply(&request, answer);
     }
     panic!("no empty-stack priority");
 }
@@ -163,18 +156,14 @@ fn ribbons_of_night_draws_when_blue_mana_paid_for_it() {
     for spent_blue in [false, true] {
         let mut g = Game::new(
             board_with(&[RIBBONS])
-                .permanent_or_hand("Ribbons of Night", 0, 0, true)
-                .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
+                .hand(0, "Ribbons of Night")
+                .battlefield(1, "Colossal Dreadmaw")
+                .battlefield_n(0, "Swamp", 5)
+                .battlefield(0, "Island")
                 .libraries("Forest", 4)
                 .prepare(),
         );
-        let target = Driver::object(&g, 1);
+        let target = g.obj(1);
         let mut expected_life = g.state.rules.players[0].life.clone();
         expected_life.add(&4.into());
         Driver::cast(&mut g, CardId(0));
@@ -212,14 +201,14 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
     ] {
         let prepared = command(board(), "Ezuri, Renegade Leader")
             .commander(CardId(0))
-            .permanent_or_hand("Path of Ancestry", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand(spell, 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .battlefield(0, "Path of Ancestry")
+            .battlefield(0, "Forest")
+            .hand(0, spell)
+            .battlefield(0, "Grizzly Bears")
             .libraries("Forest", 4)
             .prepare();
         let mut game = Game::new(prepared);
-        let path = Driver::object(&game, 1);
+        let path = game.obj(1);
         tap(&mut game, q, 1, Color::G);
         assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
         assert_recoverable((&game).into());
@@ -230,7 +219,7 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
         }
         Driver::cast(&mut game, CardId(3));
         if spell == "Giant Growth" {
-            let target = Driver::object(&game, 4);
+            let target = game.obj(4);
             Driver::pick_object(&mut game, target);
         }
         spend_all(&mut game, q, unrestricted);
@@ -259,13 +248,13 @@ fn mana_events_multiplied_path_of_ancestry_triggers_per_spent_unit() {
                     "Ezuri, Renegade Leader",
                 )
                 .commander(CardId(0))
-                .permanent_or_hand("Path of Ancestry", 0, 0, false)
-                .permanent_or_hand("Mana Reflection", 0, 0, false)
-                .permanent_or_hand(spell, 0, 0, true)
+                .battlefield(0, "Path of Ancestry")
+                .battlefield(0, "Mana Reflection")
+                .hand(0, spell)
                 .libraries("Forest", 5)
                 .prepare(),
             );
-            let path = Driver::object(&game, 1);
+            let path = game.obj(1);
             tap(&mut game, q, 1, Color::G);
             let [unit] = game.state.rules.players[0].restricted_mana.as_slice() else {
                 panic!("one pooled spend-trigger bucket");
@@ -320,13 +309,13 @@ fn lapis_orb_scries_two_only_for_a_dragon_creature_spell() {
         ("Grizzly Bears", "Forest", 0),
     ] {
         let prepared = board()
-            .permanent_or_hand("Lapis Orb of Dragonkind", 0, 0, false)
-            .permanent_or_hand(land, 0, 0, false)
-            .permanent_or_hand(spell, 0, 0, true)
+            .battlefield(0, "Lapis Orb of Dragonkind")
+            .battlefield(0, land)
+            .hand(0, spell)
             .libraries("Forest", 4)
             .prepare();
         let mut game = Game::new(prepared);
-        let orb = Driver::object(&game, 0);
+        let orb = game.obj(0);
         let color = if land == "Mountain" {
             Color::R
         } else {
@@ -352,19 +341,15 @@ fn lapis_orb_scries_two_only_for_a_dragon_creature_spell() {
 fn a_stolen_producers_mana_spent_trigger_stays_with_the_mana_spender() {
     for q in [1, u64::MAX] {
         let prepared = board()
-            .permanent_or_hand("Scaled Nurturer", 0, 0, false)
-            .permanent_or_hand("Dragon Hatchling", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Act of Aggression", 1, 1, true)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
+            .battlefield(0, "Scaled Nurturer")
+            .hand(0, "Dragon Hatchling")
+            .battlefield(0, "Mountain")
+            .hand(1, "Act of Aggression")
+            .battlefield_n(1, "Mountain", 5)
             .libraries("Forest", 4)
             .prepare();
         let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-        let nurturer = Driver::object(&game, 0);
+        let nurturer = game.obj(0);
         tap(&mut game, q, 0, Color::G);
         Driver::pass(&mut game);
         crate::token_controllers::aggression(&mut game, 3, nurturer, &[4, 5, 6, 7, 8]);

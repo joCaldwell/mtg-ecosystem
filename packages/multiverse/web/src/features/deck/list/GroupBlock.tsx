@@ -2,7 +2,7 @@
 // matching rows, and nothing when none match.
 
 import { useState, type ReactNode } from "react";
-import type { DeckCard } from "../../../api/client.ts";
+import type { DeckCard, ProposalItem } from "../../../api/client.ts";
 import { filterGroup, type DeckFilterMatches } from "../../../domain/deckSearch.ts";
 import type { GroupStatus } from "../../../domain/grouping.ts";
 import type { CardMark } from "../../../domain/marks.ts";
@@ -43,6 +43,7 @@ export interface GroupBlockProps {
   delta?: number;
   cost?: GroupCost;
   cards: DeckCard[];
+  proposedAdds?: ProposalItem[];
   secondaryCards?: DeckCard[];
   commandZoneCards?: DeckCard[];
   /** The active filter, if any; unfiltered when omitted or inactive. */
@@ -53,27 +54,28 @@ export interface GroupBlockProps {
   empty?: ReactNode;
 }
 
-export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCards = [], filter, marks, bold, empty, ...head }: GroupBlockProps) {
+export function GroupBlock({ cards: allCards, proposedAdds, secondaryCards = [], commandZoneCards = [], filter, marks, bold, empty, ...head }: GroupBlockProps) {
   const { state: { slots }, viewer } = useDeckList();
   const showPrimary = useDeckUi().groupBy === "slot";
   const slotName = (id: number) => slots.find(s => s.id === id)?.name ?? "";
   const filtered = filter?.active ? filterGroup(allCards, filter) : undefined;
+  const additions = filter?.active ? proposedAdds?.filter(item => filter.proposedIds?.has(item.oracle_id)) : proposedAdds;
+  const cards = filtered === null ? [] : filtered?.cards ?? allCards;
   // Before the early returns: a hook runs on every render.
-  const fold = useReaderFold(filtered?.cards ?? allCards, !!filtered);
-  if (filtered === null) return null;
-  const cards = filtered?.cards ?? allCards;
+  const fold = useReaderFold(cards, !!filter?.active);
+  if (filtered === null && !additions?.length) return null;
   // Contributors are drawn in their own primary group when they match.
-  const contributors = !filtered;
+  const contributors = !filter?.active;
   // A reader sees neither empty groups nor the owner's targets.
-  const nothing = cards.length === 0 && secondaryCards.length === 0 && commandZoneCards.length === 0;
+  const nothing = cards.length === 0 && !additions?.length && secondaryCards.length === 0 && commandZoneCards.length === 0;
   if (viewer && nothing) return null;
   const rows = fold.rows;
-  const long = cards.length > LONG_GROUP;
+  const long = cards.length + (additions?.length ?? 0) > LONG_GROUP;
   return (
     // A long group may cross columns; DeckList names it again at the top of
     // each column it continues into (data-continues, useContinuedGroups).
     <section className={`${styles.group} ${long ? styles.long : ""}`} data-continues={long ? head.title : undefined}>
-      <GroupHeader {...head} {...(viewer ? { target: null, status: "untargeted" as const } : {})} matched={filtered?.matched} />
+      <GroupHeader {...head} {...(viewer ? { target: null, status: "untargeted" as const } : {})} matched={filter?.active ? filtered?.matched ?? 0 : undefined} />
       {rows.map((c) => (
         <CardRow
           key={c.oracle_id}
@@ -86,6 +88,7 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
         />
       ))}
       {fold.more}
+      {additions?.map(item => <CardRow key={`add-${item.id}`} card={{ ...item, name: item.card_name }} proposedAdd filterMatch={filter?.active} />)}
       {contributors && commandZoneCards.length > 0 && (
         <details className={styles.secondary}>
           <summary>Primary contributors in the command zone</summary>

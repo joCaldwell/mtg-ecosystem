@@ -2,59 +2,36 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
-const TITHE: &str = r7!("06b1fd96-a3ad-4ebd-9ea4-b3cfb4c9c43d");
-const SYNDIC: &str = r7!("8f5c52d2-0583-4c94-a043-15b2118877fa");
-const SKEWER: &str = r7!("c43b616e-ef87-4c12-810b-a1a3260168fa");
-const JUGGLER: &str = r7!("34400cf5-b8c4-4cf2-9186-51f12037cc51");
-const CHATTER: &str = r7!("7e6c7b57-bd6a-4ac8-bcab-c3a879f479c2");
-const GRAPE: &str = r7!("ebd2d760-5ad8-4027-b124-171822f3edfe");
-const WEATHER: &str = r7!("3a091f7b-efc9-4aaa-9da8-157ef8099a36");
-const BOLT: &str = r7!("4457ed35-7c10-48c8-9776-456485fdf070");
-const COUNTER: &str = r7!("cc187110-1148-4090-bbb8-e205694a39f5");
-const BEGGAR: &str = r7!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
-const WAKE_THE_REFLECTIONS: &str = r7!("211868ca-662b-4054-bf50-c9e16bb58c49");
-const LANTERN: &str = r7!("67a025eb-6e65-435c-becb-b51085175292");
-const INFANTRY: &str = r7!("389bcb9f-4e66-4704-9968-a1c1574ec2c8");
-const LIGHT_UP_THE_STAGE: &str = r7!("8d286376-f386-43ab-a9bd-8478fb9e2497");
-const MURDER: &str =
-    include_str!("../../../../../tests/fixtures/cards/938b4e2c-88d9-4637-bc00-e228920c9a78.json");
+const TITHE: &str = record!("06b1fd96-a3ad-4ebd-9ea4-b3cfb4c9c43d");
+const SYNDIC: &str = record!("8f5c52d2-0583-4c94-a043-15b2118877fa");
+const SKEWER: &str = record!("c43b616e-ef87-4c12-810b-a1a3260168fa");
+const JUGGLER: &str = record!("34400cf5-b8c4-4cf2-9186-51f12037cc51");
+const CHATTER: &str = record!("7e6c7b57-bd6a-4ac8-bcab-c3a879f479c2");
+const GRAPE: &str = record!("ebd2d760-5ad8-4027-b124-171822f3edfe");
+const WEATHER: &str = record!("3a091f7b-efc9-4aaa-9da8-157ef8099a36");
+const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
+const COUNTER: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
+const BEGGAR: &str = record!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
+const WAKE_THE_REFLECTIONS: &str = record!("211868ca-662b-4054-bf50-c9e16bb58c49");
+const LANTERN: &str = record!("67a025eb-6e65-435c-becb-b51085175292");
+const INFANTRY: &str = record!("389bcb9f-4e66-4704-9968-a1c1574ec2c8");
+const LIGHT_UP_THE_STAGE: &str = record!("8d286376-f386-43ab-a9bd-8478fb9e2497");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 fn fixture_catalog(rows: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in rows {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            let name = &serde_json::from_str::<serde_json::Value>(raw).unwrap()["source"]["name"];
-            panic!("{name} failed to lower: {result:?}");
-        };
-        assert!(definition_tiers(&definition).is_ok());
-        if !catalog
-            .definitions
-            .iter()
-            .any(|d| d.oracle_id == definition.oracle_id)
-        {
-            catalog.definitions.push(*definition);
-        }
-    }
-    catalog
+    mtg_witness::catalog_defs(rows.iter().map(|raw| {
+        let def = mtg_witness::lower(raw);
+        assert!(definition_tiers(&def).is_ok());
+        def
+    }))
 }
 
 fn fixture(rows: &[&str]) -> Board {
-    board_with_catalog(&[], fixture_catalog(rows))
+    Board::from_catalog(fixture_catalog(rows), "r4-cost-witness")
 }
 
 fn game(board: Board) -> Game {
-    Game::with_trace(board.libraries("Island", 3).prepare(), TraceMode::Detailed)
+    board.libraries("Island", 3).game(TraceMode::Detailed)
 }
 
 fn cast_to(game: &mut Game, card: u32, seat: u8) {
@@ -64,30 +41,22 @@ fn cast_to(game: &mut Game, card: u32, seat: u8) {
 
 fn target_player(game: &mut Game, seat: u8) {
     let d = Driver::request(game, 1);
-    game.respond(
-        d.player,
-        d.id,
+    game.reply(
+        &d,
         d.entity_targets(vec![TargetEntity::Player {
             player: PlayerId(seat),
         }]),
-    )
-    .unwrap();
+    );
 }
 
 fn pass_until(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
-    for _ in 0..16 {
-        let decision = Driver::request(game, 1);
-        if decision.reason == reason {
-            return decision;
-        }
-        assert_eq!(decision.reason, Reason::Priority, "{decision:?}");
-        Driver::pass(game);
-    }
-    panic!("missing {reason:?}");
+    let d = game.next_choice();
+    assert_eq!(d.reason, reason, "{d:?}");
+    d
 }
 
 fn life(game: &Game, player: u8) -> Quantity {
-    game.state.rules.players[player as usize].life.clone()
+    game.life(player)
 }
 
 #[test]
@@ -395,9 +364,9 @@ fn storm_allows_new_targets_and_does_not_count_its_copies_again() {
     assert_eq!(life(&game, 0), 52.into());
 }
 
-const DUALCASTER: &str = r7!("8eb7c0a5-6190-40de-b473-2d1daa3bbe28");
-const CHAIN: &str = r7!("ea14c26b-bf2f-48b4-b879-6e63069ded1f");
-const TWINCAST: &str = r7!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const DUALCASTER: &str = record!("8eb7c0a5-6190-40de-b473-2d1daa3bbe28");
+const CHAIN: &str = record!("ea14c26b-bf2f-48b4-b879-6e63069ded1f");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
 #[test]
 fn chain_of_smog_lets_its_target_copy_the_current_invocation() {

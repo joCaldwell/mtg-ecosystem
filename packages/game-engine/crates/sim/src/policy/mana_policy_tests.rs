@@ -1,70 +1,21 @@
-use super::insert_mana_fixture;
+use super::{empty_policy_view, insert_mana_fixture, visible_card};
 use mtg_compiler::compile_frozen_witness as compile_fixture;
 use mtg_contracts::kir::{Amount, SetExpr};
 use mtg_contracts::{CardKind, Catalog, Color, ManaCost, ManaProduction};
 use mtg_core::mana_advice::{first_announcement, plan_for, plan_with_reservations};
-use mtg_core::{Budget, Game, MatchConfig, Prepared, QueryResult, QueryValue};
 use mtg_core::{ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, Zone};
 
 /// A public view of a Foundations pod with its board cleared; the viewer
 /// is seat 3.
 fn view() -> PermittedView {
-    let p = Prepared::admit_pod(
-        mtg_compiler::catalog::embedded_catalog("match").unwrap(),
-        MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(3)).unwrap(),
-    )
-    .unwrap();
-    let mut g = Game::new(p);
-    g.advance(Budget::unlimited());
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        g.observe(PlayerId(3), Budget::unlimited())
-    else {
-        panic!("view")
-    };
-    let mut v = o.view;
-    v.objects.clear();
-    v.stack.clear();
-    v.commanders.clear();
-    v
+    empty_policy_view()
 }
 
 fn land(c: &Catalog, name: &str, controller: u8) -> mtg_core::VisibleObject {
-    let d = c.definitions.iter().find(|d| d.name == name).unwrap();
-    assert!(c.definition_by_oracle_id(&d.oracle_id).is_some());
-    mtg_core::VisibleObject {
-        entry_selection: None,
-        faces: None,
-        face_down: false,
-        exiled_by: None,
-        phased_out: false,
-        entered_this_turn: false,
-        mana_ability_used: None,
-        attached_to: None,
-        attached_player: None,
-        attachments: vec![],
-        keywords: vec![],
-        granted_abilities: vec![],
-        gained_abilities: vec![],
-        copy_exceptions: vec![],
-        restrictions: vec![],
-        activation_ban: None,
-        token: None,
-        loyalty_counters: 0.into(),
-        loyalty_used_this_turn: false,
-        plus_one_counters: 0.into(),
-        counters: vec![],
-        characteristics: Some(d.characteristics.clone()),
-        names: Some(vec![d.name.clone()]),
-        marked_damage: 0.into(),
-        attack_ready: true,
-        handle: ObjectHandle(format!("{name}-{controller}")),
-        oracle_id: d.oracle_id.clone(),
-        copied_oracle_id: None,
-        owner: PlayerId(controller),
-        controller: PlayerId(controller),
-        zone: Zone::Battlefield,
-        tapped: false,
-    }
+    let mut obj = visible_card(c, name, controller, Zone::Battlefield);
+    obj.keywords.clear();
+    obj.handle = ObjectHandle(format!("{name}-{controller}"));
+    obj
 }
 
 /// Cryptolith Rite (CR 113.10a, 613.1f): its catalog definition and the

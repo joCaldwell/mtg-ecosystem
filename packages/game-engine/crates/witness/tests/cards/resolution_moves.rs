@@ -9,14 +9,9 @@
 //! trip; every finished resolution replays from its journal.
 //! Pinned CR 110.2, 115.10, 400.7, 402.3, 404.2, 608.2c-d, 614.1c, 903.9b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const GROWTH_SPIRAL: &str = record!("34bcc217-dd91-45a0-90d7-a94d02f1f317");
 const GRAPPLE_WITH_THE_PAST: &str = record!("d14c633d-977a-4f78-85c2-88582b3c3670");
@@ -31,59 +26,20 @@ const SEED: [u8; 32] = [11; 32];
 /// A seeded main-phase board whose catalog adds `cards`, each
 /// compiled from frozen source and qualified to `Executes`.
 fn board(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &raw in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen resolution move witness failed: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r5-resolution-moves")
-        .step(TurnStep::PrecombatMain)
-        .seed(SEED)
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-fn observation(g: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        g.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("missing observation for seat {seat}");
-    };
-    o
-}
-
-/// Pass priority until the next decision that is not priority.
-fn next_choice(g: &mut Game) -> Decision<Rules> {
-    for _ in 0..16 {
-        let d = Driver::request(g, 1);
-        if d.reason != Reason::Priority {
-            return d;
-        }
-        Driver::pass(g);
-    }
-    panic!("no choice within 16 priority passes")
+    let catalog = mtg_witness::catalog_executes(cards);
+    Board::from_catalog(catalog, "r5-resolution-moves").seed(SEED)
 }
 
 /// The pending card choice: seat 0's, with exactly `offered` and the given
 /// bounds; seat 1 has no decision.
 fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) -> Decision<Rules> {
-    let d = next_choice(g);
+    let d = g.next_choice();
     assert_eq!(
         (d.player, &d.reason),
         (PlayerId(0), &Reason::ResolveCardChoice),
         "{d:?}"
     );
-    let mut objects: Vec<_> = offered.iter().map(|id| Driver::object(g, *id)).collect();
+    let mut objects: Vec<_> = offered.iter().map(|id| g.obj(*id)).collect();
     objects.sort_by_cached_key(|object| g.handle_for(d.player, *object).unwrap().0);
     let expected: Vec<_> = objects
         .into_iter()
@@ -96,35 +52,29 @@ fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) -> Decision<Ru
     assert_eq!((slots.len(), slots[0].min, slots[0].max), (1, min, max));
     // CR 401.2: choosing from hand or graveyard grants no library look.
     assert!(
-        observation(g, 0)
+        g.observe_seat(0)
             .view
             .objects
             .iter()
             .all(|object| { !matches!(object.zone, Zone::Library { .. }) })
     );
-    assert!(observation(g, 1).decision.is_none());
-    checked(g);
+    assert!(g.observe_seat(1).decision.is_none());
+    assert_restorable(g);
     d
 }
 
 fn choose(g: &mut Game, d: &Decision<Rules>, ids: &[u32]) {
     let picks = ids
         .iter()
-        .map(|id| {
-            d.index(&Candidate::Object {
-                object: Driver::object(g, *id),
-            })
-            .unwrap()
-        })
+        .map(|id| d.index(&Candidate::Object { object: g.obj(*id) }).unwrap())
         .collect();
-    g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
+    g.reply(d, Answer::Pick { picks: vec![picks] });
 }
 
 fn flag(g: &mut Game, reason: Reason<Rules>, flag: Flag) {
-    let d = next_choice(g);
+    let d = g.next_choice();
     assert_eq!((d.player, &d.reason), (PlayerId(0), &reason), "{d:?}");
-    checked(g);
+    assert_restorable(g);
     g.respond(
         d.player,
         d.id,
@@ -133,27 +83,8 @@ fn flag(g: &mut Game, reason: Reason<Rules>, flag: Flag) {
     .unwrap();
 }
 
-/// Resolve to an empty stack, then prove replay from the journal.
-fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
-}
-
 fn object(g: &Game, card: u32) -> &Object {
     &g.state.rules.objects[&CardId(card)]
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    object(g, card).zone
 }
 
 const HAND: Zone = Zone::Hand { owner: PlayerId(0) };
@@ -162,18 +93,17 @@ const GRAVEYARD: Zone = Zone::Graveyard { owner: PlayerId(0) };
 /// Growth Spiral with seat 0's hand card 3 named `hidden`; card 5 is drawn.
 fn growth_spiral(hidden: &str) -> Game {
     let prepared = board(&[GROWTH_SPIRAL, BREEDING_POOL])
-        .permanent_or_hand("Growth Spiral", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand(hidden, 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .hand(0, "Growth Spiral")
+        .battlefield(0, "Forest")
+        .battlefield(0, "Island")
+        .hand(0, hidden)
+        .hand(0, "Grizzly Bears")
         .library_card("Grizzly Bears", 0)
         .library_card("Island", 1)
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
+    g.play_spell(0).pay(&[1, 2]).to_priority();
     g
 }
 
@@ -185,17 +115,17 @@ fn growth_spiral_puts_a_chosen_hand_land_onto_the_battlefield() {
     for take in [true, false] {
         let mut g = growth_spiral("Forest");
         let d = card_choice(&mut g, &[3], 0, 1);
-        assert_eq!(zone(&g, 5), HAND, "the draw comes first");
+        assert_eq!(g.card_zone(5).unwrap(), HAND, "the draw comes first");
         choose(&mut g, &d, if take { &[3] } else { &[] });
-        settle(&mut g);
+        g.settle_and_recover();
         if take {
-            assert_eq!(zone(&g, 3), Zone::Battlefield);
+            assert_eq!(g.card_zone(3).unwrap(), Zone::Battlefield);
             assert!(!object(&g, 3).tapped);
             assert_eq!(object(&g, 3).controller, PlayerId(0));
         } else {
-            assert_eq!(zone(&g, 3), HAND);
+            assert_eq!(g.card_zone(3).unwrap(), HAND);
         }
-        assert_eq!(zone(&g, 4), HAND);
+        assert_eq!(g.card_zone(4).unwrap(), HAND);
     }
 }
 
@@ -208,12 +138,12 @@ fn growth_spiral_hand_choice_reveals_nothing_to_other_seats() {
     for (hidden, offered) in [("Forest", &[3][..]), ("Lightning Bolt", &[][..])] {
         let mut g = growth_spiral(hidden);
         let d = card_choice(&mut g, offered, 0, u32::from(!offered.is_empty()));
-        let waiting = serde_json::to_string(&observation(&g, 1)).unwrap();
+        let waiting = serde_json::to_string(&g.observe_seat(1)).unwrap();
         assert_recoverable((&g).into());
         choose(&mut g, &d, &[]);
-        settle(&mut g);
-        assert_eq!(zone(&g, 3), HAND);
-        views.push((waiting, serde_json::to_string(&observation(&g, 1)).unwrap()));
+        g.settle_and_recover();
+        assert_eq!(g.card_zone(3).unwrap(), HAND);
+        views.push((waiting, serde_json::to_string(&g.observe_seat(1)).unwrap()));
     }
     assert_eq!(views[0].0, views[1].0, "seat 1 learns which card matched");
     assert_eq!(views[0].1, views[1].1, "seat 1 learns the declined card");
@@ -227,9 +157,8 @@ fn growth_spiral_hand_choice_reveals_nothing_to_other_seats() {
 fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
     for pick in [None, Some(4), Some(6)] {
         let prepared = board(&[GRAPPLE_WITH_THE_PAST])
-            .permanent_or_hand("Grapple with the Past", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .hand(0, "Grapple with the Past")
+            .battlefield_n(0, "Forest", 2)
             .library_card("Lightning Bolt", 0)
             .library_card("Grizzly Bears", 0)
             .library_card("Forest", 0)
@@ -239,16 +168,15 @@ fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
             .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2]);
+        g.play_spell(0).pay(&[1, 2]).to_priority();
         let d = card_choice(&mut g, &[4, 5, 6], 0, 1);
-        assert_eq!(zone(&g, 3), GRAVEYARD);
+        assert_eq!(g.card_zone(3).unwrap(), GRAVEYARD);
         assert_recoverable((&g).into());
         choose(&mut g, &d, pick.as_slice());
         if pick == Some(6) {
-            let d = next_choice(&mut g);
+            let d = g.next_choice();
             assert!(matches!(d.reason, Reason::CommanderReturn { .. }), "{d:?}");
-            checked(&g);
+            assert_restorable(&g);
             g.respond(
                 d.player,
                 d.id,
@@ -259,14 +187,18 @@ fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
             )
             .unwrap();
         }
-        settle(&mut g);
+        g.settle_and_recover();
         for card in [3, 4, 5, 6] {
             let expected = match pick {
                 Some(6) if card == 6 => Zone::Command { owner: PlayerId(0) },
                 Some(chosen) if chosen == card => HAND,
                 _ => GRAVEYARD,
             };
-            assert_eq!(zone(&g, card), expected, "card {card} after {pick:?}");
+            assert_eq!(
+                g.card_zone(card).unwrap(),
+                expected,
+                "card {card} after {pick:?}"
+            );
         }
     }
 }
@@ -278,10 +210,8 @@ fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
 fn another_chance_returns_up_to_two_creature_cards() {
     for picks in [&[4, 6][..], &[5][..], &[][..]] {
         let prepared = board(&[ANOTHER_CHANCE])
-            .permanent_or_hand("Another Chance", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
+            .hand(0, "Another Chance")
+            .battlefield_n(0, "Swamp", 3)
             .card("Grizzly Bears", 0, 0, GRAVEYARD)
             .card("Colossal Dreadmaw", 0, 0, GRAVEYARD)
             .card("Typhoid Rats", 0, 0, GRAVEYARD)
@@ -293,21 +223,27 @@ fn another_chance_returns_up_to_two_creature_cards() {
             .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
+        g.play_spell(0).pay(&[1, 2, 3]).to_priority();
         flag(&mut g, Reason::OptionalEffect, Flag::Decline);
         let d = card_choice(&mut g, &[4, 5, 6], 0, 2);
         choose(&mut g, &d, picks);
-        settle(&mut g);
+        g.settle_and_recover();
         for card in 4..8 {
             let expected = if picks.contains(&card) {
                 HAND
             } else {
                 GRAVEYARD
             };
-            assert_eq!(zone(&g, card), expected, "card {card} after {picks:?}");
+            assert_eq!(
+                g.card_zone(card).unwrap(),
+                expected,
+                "card {card} after {picks:?}"
+            );
         }
-        assert_eq!(zone(&g, 8), Zone::Library { owner: PlayerId(0) });
+        assert_eq!(
+            g.card_zone(8).unwrap(),
+            Zone::Library { owner: PlayerId(0) }
+        );
     }
 }
 
@@ -326,7 +262,7 @@ fn random_ordinal(g: &Game) -> u64 {
 fn count_in(g: &Game, cards: &[u32], zone: Zone) -> usize {
     cards
         .iter()
-        .filter(|card| self::zone(g, **card) == zone)
+        .filter(|card| g.card_zone(**card).unwrap() == zone)
         .count()
 }
 
@@ -338,10 +274,8 @@ fn count_in(g: &Game, cards: &[u32], zone: Zone) -> usize {
 fn haunted_fengraf_returns_a_creature_card_at_random() {
     for (second, creatures) in [("Typhoid Rats", &[4, 5][..]), ("Forest", &[4][..])] {
         let prepared = board(&[HAUNTED_FENGRAF])
-            .permanent_or_hand("Haunted Fengraf", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .battlefield(0, "Haunted Fengraf")
+            .battlefield_n(0, "Forest", 3)
             .card("Grizzly Bears", 0, 0, GRAVEYARD)
             .card(second, 0, 0, GRAVEYARD)
             .card("Lightning Bolt", 0, 0, GRAVEYARD)
@@ -351,7 +285,7 @@ fn haunted_fengraf_returns_a_creature_card_at_random() {
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = random_ordinal(&g);
-        let fengraf = Driver::object(&g, 0);
+        let fengraf = g.obj(0);
         Driver::action(
             &mut g,
             Action::ActivateAbility {
@@ -360,7 +294,7 @@ fn haunted_fengraf_returns_a_creature_card_at_random() {
             },
         );
         Driver::pay(&mut g, &[1, 2, 3]);
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(count_in(&g, creatures, HAND), 1, "{second}");
         assert_eq!(count_in(&g, &[0, 4, 5, 6], HAND), 1, "{second}");
         assert_eq!(
@@ -380,34 +314,34 @@ fn haunted_fengraf_returns_a_creature_card_at_random() {
 fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
     let prepared = board(&[KONA, PACIFISM])
         .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("Kona, Rescue Beastie", 0, 0, false)
-        .permanent_or_hand("Pacifism", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .battlefield(0, "Kona, Rescue Beastie")
+        .hand(0, "Pacifism")
+        .hand(0, "Grizzly Bears")
+        .hand(0, "Lightning Bolt")
+        .battlefield(1, "Grizzly Bears")
         .library_card("Island", 0)
         .library_card("Island", 1)
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     // Kona attacks, so it is tapped when the second main phase begins.
-    let kona = Driver::object(&g, 0);
+    let kona = g.obj(0);
     for _ in 0..64 {
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         let answer = match &r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![(kona, PlayerId(1))]),
             Reason::Blockers => r.block(vec![]),
             Reason::ResolveCardChoice => break,
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     assert_eq!(g.state.rules.turn.step, TurnStep::PostcombatMain);
     let d = card_choice(&mut g, &[1, 2], 0, 1);
     choose(&mut g, &d, &[1]);
-    let [pacifism, bears] = [1, 4].map(|id| Driver::object(&g, id));
-    let d = next_choice(&mut g);
+    let [pacifism, bears] = [1, 4].map(|id| g.obj(id));
+    let d = g.next_choice();
     assert_eq!(
         (d.player, &d.reason),
         (PlayerId(0), &Reason::EntryAttachment),
@@ -429,15 +363,15 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
         hosts,
         [kona, bears].map(|object| Candidate::Object { object })
     );
-    checked(&g);
+    assert_restorable(&g);
     g.respond(
         d.player,
         d.id,
         d.pick_one(&Candidate::Object { object: bears }).unwrap(),
     )
     .unwrap();
-    settle(&mut g);
-    let entered = g.current(Driver::object(&g, 1)).unwrap().clone();
+    g.settle_and_recover();
+    let entered = g.current(g.obj(1)).unwrap().clone();
     assert_eq!(entered.zone, Zone::Battlefield);
     assert_ne!(entered.id, pacifism, "a new object (CR 400.7)");
     assert_eq!(entered.controller, PlayerId(0));
@@ -445,7 +379,7 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
     assert!(g.trace().occurrences().any(|e| matches!(e,
         OccurrenceResult { actual: EventFacts { movement: Some(movement), attachment: Some(AttachmentChange { target: Some(target), .. }), .. }, .. }
             if movement.previous == pacifism && movement.from == HAND && *target == AttachmentHost::Object(bears))));
-    assert_eq!(zone(&g, 2), HAND);
+    assert_eq!(g.card_zone(2).unwrap(), HAND);
 }
 
 /// CR 608.2d: a random selection never waits on a player. A suspended
@@ -454,10 +388,8 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
 #[test]
 fn a_random_selection_rejects_a_forged_player_choice() {
     let prepared = board(&[HAUNTED_FENGRAF])
-        .permanent_or_hand("Haunted Fengraf", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .battlefield(0, "Haunted Fengraf")
+        .battlefield_n(0, "Forest", 3)
         .card("Grizzly Bears", 0, 0, GRAVEYARD)
         .card("Typhoid Rats", 0, 0, GRAVEYARD)
         .library_card("Island", 0)
@@ -465,7 +397,7 @@ fn a_random_selection_rejects_a_forged_player_choice() {
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let fengraf = Driver::object(&g, 0);
+    let fengraf = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -492,7 +424,7 @@ fn a_random_selection_rejects_a_forged_player_choice() {
                 "a player chooses a random card",
             );
             g.state.rules.frame = original;
-            settle(&mut g);
+            g.settle_and_recover();
             assert_eq!(count_in(&g, &[4, 5], HAND), 1);
             return;
         }
@@ -501,8 +433,7 @@ fn a_random_selection_rejects_a_forged_player_choice() {
             Advance::AwaitingDecision(d)
                 if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() =>
             {
-                g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
-                    .unwrap();
+                g.respond(d.player, d.id, default_answer(&d)).unwrap();
             }
             other => panic!("{other:?}"),
         }

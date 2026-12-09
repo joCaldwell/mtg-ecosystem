@@ -7,15 +7,15 @@ fn profiles() -> [(ScenarioConfig, Catalog); 3] {
     [
         (
             ScenarioConfig::commander_damage(),
-            support::action_catalog(),
+            support::fixture_catalog(support::Fixture::Action).clone(),
         ),
         (
             ScenarioConfig::commander_damage_borrowed(),
-            support::action_catalog(),
+            support::fixture_catalog(support::Fixture::Action).clone(),
         ),
         (
             ScenarioConfig::commander_library(),
-            support::action_catalog(),
+            support::fixture_catalog(support::Fixture::Action).clone(),
         ),
     ]
 }
@@ -69,7 +69,7 @@ fn new_profiles_reject_structurally_valid_card_or_setup_widening() {
             assert!(Prepared::admit(bad, config.clone()).is_err());
         }
     }
-    let mut changed = support::action_catalog();
+    let mut changed = support::fixture_catalog(support::Fixture::Action).clone();
     let ebb = changed
         .definitions
         .iter_mut()

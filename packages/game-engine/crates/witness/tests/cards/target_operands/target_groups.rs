@@ -7,16 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as frozen;
 
 /// "Destroy two target nonblack creatures. You lose 5 life."
 const WICKED_PACT: &str = frozen!("39e21a5a-b278-478a-854c-17695c0f6246");
@@ -38,20 +29,14 @@ fn group_slot(d: &Decision<Rules>) -> (u32, u32) {
     (slot.min, slot.max)
 }
 
-fn life(g: &Game, seat: u8) -> Quantity {
-    g.state.rules.players[seat as usize].life.clone()
-}
-
 /// `elves` owns and controls the Llanowar Elves (card 5).
 fn wicked_pact(elves: u8) -> Game {
     let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
-        .permanent_or_hand("Wicked Pact", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Llanowar Elves", elves, elves, false)
-        .permanent_or_hand("Typhoid Rats", 1, 1, false)
+        .hand(0, "Wicked Pact")
+        .battlefield_n(0, "Swamp", 3)
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(elves, "Llanowar Elves")
+        .battlefield(1, "Typhoid Rats")
         .empty_libraries()
         .prepare();
     Game::with_trace(prepared, TraceMode::Detailed)
@@ -63,12 +48,8 @@ fn wicked_pact(elves: u8) -> Game {
 #[test]
 fn wicked_pact_announces_two_distinct_targets_and_destroys_both() {
     let mut g = wicked_pact(1);
-    let (bears, elves, rats) = (
-        Driver::object(&g, 4),
-        Driver::object(&g, 5),
-        Driver::object(&g, 6),
-    );
-    let before = life(&g, 0);
+    let (bears, elves, rats) = (g.obj(4), g.obj(5), g.obj(6));
+    let before = g.life(0);
     Driver::cast(&mut g, CardId(0));
     let d = targets(&mut g);
     assert_eq!(group_slot(&d), (2, 2));
@@ -92,14 +73,20 @@ fn wicked_pact_announces_two_distinct_targets_and_destroys_both() {
     assert!(g.respond(d.player, d.id, single).is_err(), "exactly two");
     answer_targets(&mut g, &d, &[bears, elves]);
     Driver::pay(&mut g, &[1, 2, 3]);
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 4), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, 5), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
+    assert_restorable(&g);
+    g.settle_and_recover();
+    assert_eq!(
+        g.card_zone(4).unwrap(),
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(
+        g.card_zone(5).unwrap(),
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Battlefield);
     let mut paid = before;
     paid.add(&Quantity::from(-5));
-    assert_eq!(life(&g, 0), paid);
+    assert_eq!(g.life(0), paid);
 }
 
 /// One target leaves before resolution: the other is still destroyed and
@@ -109,8 +96,8 @@ fn wicked_pact_announces_two_distinct_targets_and_destroys_both() {
 fn wicked_pact_skips_a_departed_target_and_fizzles_when_both_depart() {
     for both in [false, true] {
         let mut g = wicked_pact(3);
-        let (bears, elves) = (Driver::object(&g, 4), Driver::object(&g, 5));
-        let before = life(&g, 0);
+        let (bears, elves) = (g.obj(4), g.obj(5));
+        let before = g.life(0);
         Driver::cast(&mut g, CardId(0));
         let d = targets(&mut g);
         answer_targets(&mut g, &d, &[bears, elves]);
@@ -119,35 +106,38 @@ fn wicked_pact_skips_a_departed_target_and_fizzles_when_both_depart() {
         if both {
             g.concede(PlayerId(1)).unwrap();
         }
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
         assert!(g.current(elves).is_err());
         assert_eq!(g.current(bears).is_err(), both);
-        checked(&g);
-        settle(&mut g);
-        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
+        assert_restorable(&g);
+        g.settle_and_recover();
+        assert_eq!(
+            g.card_zone(0).unwrap(),
+            Zone::Graveyard { owner: PlayerId(0) }
+        );
         let mut expected = before;
         if !both {
-            assert_eq!(zone(&g, 4), Zone::Graveyard { owner: PlayerId(1) });
+            assert_eq!(
+                g.card_zone(4).unwrap(),
+                Zone::Graveyard { owner: PlayerId(1) }
+            );
             expected.add(&Quantity::from(-5));
         }
-        assert_eq!(life(&g, 0), expected, "both={both}");
+        assert_eq!(g.life(0), expected, "both={both}");
     }
 }
 
 fn into_the_void(commander: bool) -> Game {
     let mut board = board(&[(INTO_THE_VOID, Tiers::EXECUTES)])
-        .permanent_or_hand("Into the Void", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        .hand(0, "Into the Void")
+        .battlefield_n(0, "Island", 4)
+        .battlefield(0, "Isamaru, Hound of Konda")
+        .battlefield(1, "Grizzly Bears");
     if commander {
         board = board.commander(CardId(5));
     }
-    Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed)
+    board.empty_libraries().game(TraceMode::Detailed)
 }
 
 /// "Up to two": zero targets is a legal announcement and the spell
@@ -160,8 +150,11 @@ fn into_the_void_may_announce_zero_targets() {
     assert_eq!(group_slot(&d), (0, 2));
     answer_targets(&mut g, &d, &[]);
     Driver::pay(&mut g, &[1, 2, 3, 4]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
-    assert_eq!(zone(&g, 5), Zone::Battlefield);
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
+    g.settle_and_recover();
+    assert_eq!(
+        g.card_zone(0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(g.card_zone(5).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Battlefield);
 }

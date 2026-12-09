@@ -204,7 +204,7 @@ fn departure_invalidates_accepted_return_receipt_and_never_resurrects_owner_obje
             game.commander_ledger().history(CardId(0)).unwrap().owner,
             owner
         );
-        replay_equal(&game, &prepared);
+        replay_equal(&game, &prepared, TraceMode::Detailed);
     }
 }
 
@@ -309,6 +309,6 @@ fn lethal_damage_graveyard_return_uses_a_separate_wave_and_decline_is_one_shot()
                 .unwrap(),
             Quantity::zero()
         );
-        replay_equal(&branch, &prepared);
+        replay_equal(&branch, &prepared, TraceMode::Detailed);
     }
 }

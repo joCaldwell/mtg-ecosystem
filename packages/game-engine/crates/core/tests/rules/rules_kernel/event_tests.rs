@@ -24,14 +24,6 @@ fn mana(amount: i64) -> ProposedEvent {
 fn batches(game: &Game) -> Vec<&CommittedBatch> {
     game.trace().batches().collect()
 }
-fn observe(game: &Game) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        game.observe(PlayerId(1), Budget::unlimited())
-    else {
-        panic!()
-    };
-    o
-}
 #[test]
 fn ordered_occurrences_capture_actual_prior_changes_and_nested_lineage() {
     let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
@@ -229,7 +221,7 @@ fn run(mode: TraceMode, units: u64) -> Game {
 #[test]
 fn every_trace_mode_and_budget_partition_preserves_semantics_queries_and_recovery() {
     let detailed = run(TraceMode::Detailed, u64::MAX);
-    let view = observe(&detailed);
+    let view = detailed.observe_seat(1);
     assert_eq!(detailed.trace().diagnostics().count(), 7);
     assert_eq!(batches(&detailed).len(), 5);
     assert!(matches!(
@@ -256,7 +248,7 @@ fn every_trace_mode_and_budget_partition_preserves_semantics_queries_and_recover
                 game.state_digest().unwrap(),
                 detailed.state_digest().unwrap()
             );
-            assert_eq!(observe(&game), view);
+            assert_eq!(game.observe_seat(1), view);
             if mode == TraceMode::Off {
                 assert!(game.trace.verification.is_none());
             } else {

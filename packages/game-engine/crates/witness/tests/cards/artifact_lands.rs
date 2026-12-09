@@ -4,13 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
-use mtg_witness::equipped::pay_and_resolve;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const CARDS: [&str; 5] = [
     record!("f4819061-b0b5-48ab-af7b-6525c3d2eab7"), // Great Furnace
@@ -20,27 +14,6 @@ const CARDS: [&str; 5] = [
     record!("9d8fe3f8-5027-4f9e-999e-e277caa96478"), // Disperse
 ];
 
-fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in CARDS {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("artifact-land witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        // Executes at least: a rejected definition errs here.
-        definition_tiers(&definition).unwrap();
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
 fn checked(g: &Game) {
     assert_restorable(g);
     assert_recoverable_pending(g);
@@ -49,44 +22,42 @@ fn checked(g: &Game) {
 /// Seat 0 casts board id `spell`; its target decision offers board id
 /// `land`, and the spell resolves at board id `target`.
 fn cast_offering(g: &mut Game, spell: u32, land: u32, target: u32) {
-    Driver::action(
-        g,
-        Action::Cast {
-            card: Driver::object(g, spell),
-        },
-    );
-    let d = Driver::request(g, u64::MAX);
+    Driver::cast(g, CardId(spell));
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let land = Driver::object(g, land);
+    let land = g.obj(land);
     assert!(
         d.index(&Candidate::Object { object: land }).is_some(),
         "{d:?}"
     );
-    let target = Driver::object(g, target);
-    g.respond(d.player, d.id, d.targets(vec![target])).unwrap();
-    pay_and_resolve(g, u64::MAX, vec![]);
-    Driver::request(g, u64::MAX);
+    let target = g.obj(target);
+    g.reply(&d, d.targets(vec![target]));
+    g.finish_pay().resolve();
 }
 
 #[test]
 fn an_artifact_land_is_played_and_meets_artifact_and_land_filters() {
+    let catalog = mtg_witness::catalog_defs(CARDS.into_iter().map(|raw| {
+        let def = mtg_witness::lower(raw);
+        // Executes at least: a rejected definition errs here.
+        definition_tiers(&def).unwrap();
+        def
+    }));
     // (land, stays after Shatter)
     for (name, indestructible) in [("Great Furnace", false), ("Darksteel Citadel", true)] {
-        let mut board = Board::new(catalog(), "artifact-lands")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Shatter", 0, 0, true)
-            .permanent_or_hand("Stone Rain", 0, 0, true)
-            .permanent_or_hand("Disperse", 0, 0, true);
-        for _ in 0..6 {
-            board = board.permanent_or_hand("Mountain", 0, 0, false);
-        }
-        board = board.permanent_or_hand("Island", 0, 0, false);
-        let mut g = Game::with_trace(board.libraries("Island", 8).prepare(), TraceMode::Detailed);
-        let land = Driver::object(&g, 0);
+        let mut g = Board::from_catalog(catalog.clone(), "artifact-lands")
+            .hand(0, name)
+            .hand(0, "Shatter")
+            .hand(0, "Stone Rain")
+            .hand(0, "Disperse")
+            .battlefield_n(0, "Mountain", 6)
+            .battlefield(0, "Island")
+            .libraries("Island", 8)
+            .game(TraceMode::Detailed);
+        let land = g.obj(0);
 
         // CR 305.9: offered as a land play and never as a cast.
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let play = Candidate::Action {
             action: Action::PlayLand { object: land },
         };
@@ -96,19 +67,16 @@ fn an_artifact_land_is_played_and_meets_artifact_and_land_filters() {
         assert!(d.candidates.contains(&play), "{name}: {d:?}");
         assert!(!d.candidates.contains(&cast), "{name}: {d:?}");
         Driver::action(&mut g, Action::PlayLand { object: land });
-        Driver::request(&mut g, u64::MAX);
+        g.req();
         assert_eq!(g.state.rules.turn.lands_played, 1, "{name}");
-        let land = Driver::object(&g, 0);
-        assert_eq!(g.zone(land), Some(Zone::Battlefield), "{name}");
+        assert_eq!(g.card_zone(0), Some(Zone::Battlefield), "{name}");
         checked(&g);
 
         // CR 205.2b: "nonland permanent" matches nothing here, so Disperse
         // has no target and is not offered.
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let disperse = Candidate::Action {
-            action: Action::Cast {
-                card: Driver::object(&g, 3),
-            },
+            action: Action::Cast { card: g.obj(3) },
         };
         assert!(!d.candidates.contains(&disperse), "{name}: {d:?}");
 
@@ -116,13 +84,12 @@ fn an_artifact_land_is_played_and_meets_artifact_and_land_filters() {
         cast_offering(&mut g, 2, 0, 4);
         // "Target artifact" offers it and destroys it unless indestructible.
         cast_offering(&mut g, 1, 0, 0);
-        let land = Driver::object(&g, 0);
         let zone = if indestructible {
             Zone::Battlefield
         } else {
             Zone::Graveyard { owner: PlayerId(0) }
         };
-        assert_eq!(g.zone(land), Some(zone), "{name}");
+        assert_eq!(g.card_zone(0), Some(zone), "{name}");
         checked(&g);
     }
 }

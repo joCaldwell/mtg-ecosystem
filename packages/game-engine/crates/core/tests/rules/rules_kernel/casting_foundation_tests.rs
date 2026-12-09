@@ -12,22 +12,12 @@ fn game(mode: TraceMode) -> Game {
 }
 fn mana_window(mode: TraceMode) -> Game {
     let mut game = game(mode);
-    {
-        let selected_answer = game.next_test_decision().cast(CardId(1));
-        Driver::answer(&mut game, u64::MAX, selected_answer)
-    };
-    let target = game.object_id(CardId(2)).unwrap();
-    {
-        let selected_answer = game.next_test_decision().targets(vec![target]);
-        Driver::answer(&mut game, u64::MAX, selected_answer)
-    };
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX),
-        Decision {
-            reason: Reason::Mana { .. },
-            ..
-        }
-    ));
+    let d = game.req();
+    game.reply(&d, d.cast(CardId(1)));
+    let target = game.obj(2);
+    let d = game.req();
+    game.reply(&d, d.targets(vec![target]));
+    assert!(matches!(game.req().reason, Reason::Mana { .. }));
     game
 }
 fn casting(game: &Game) -> Casting {

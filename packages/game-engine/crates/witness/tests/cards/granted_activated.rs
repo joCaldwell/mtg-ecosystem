@@ -194,7 +194,7 @@ fn settle_on(g: &mut Game, target: Option<TargetEntity>) {
             {
                 return;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             x => panic!("settle {x:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();
@@ -214,7 +214,7 @@ fn main_phase_of(g: &mut Game, seat: PlayerId) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::OptionalEffect => r.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             ref reason => panic!("unexpected turn boundary {reason:?}"),
@@ -406,7 +406,7 @@ fn archery_training_shot(disenchant: bool) {
                 r.attack(vec![(dreadmaw, PlayerId(0))])
             }
             Reason::Attackers => r.attack(vec![]),
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             ref reason => panic!("unexpected boundary {reason:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();
@@ -429,8 +429,7 @@ fn archery_training_shot(disenchant: bool) {
             if g.state.rules.stack.len() == 1 {
                 break;
             }
-            g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-                .unwrap();
+            g.respond(r.player, r.id, default_answer(&r)).unwrap();
         }
         assert!(g.current(aura).is_err());
         checked(&g);
@@ -440,8 +439,7 @@ fn archery_training_shot(disenchant: bool) {
             break;
         }
         let r = Driver::request(&mut g, u64::MAX);
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
     assert!(g.state.rules.stack.is_empty());
     assert_eq!(g.current(dreadmaw).unwrap().marked_damage, 2.into());
@@ -579,7 +577,7 @@ fn swing(g: &mut Game, attacker: ObjectId) -> bool {
                 r.attack(vec![(attacker, PlayerId(1))])
             }
             Reason::Blockers => r.block(vec![]),
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             ref reason => panic!("unexpected combat decision {reason:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();

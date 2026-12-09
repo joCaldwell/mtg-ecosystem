@@ -42,12 +42,12 @@ fn play(
     stop: impl Fn(&Game, &Decision<Rules>) -> bool,
 ) {
     for _ in 0..4096 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g, &d) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(
                 attacks
                     .iter()
@@ -65,7 +65,7 @@ fn play(
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the board never reached its stop");
 }
@@ -84,7 +84,7 @@ fn crew(g: &mut Game, turn: u64, dragster: ObjectId, member: ObjectId) {
         },
     );
     loop {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if !matches!(d.reason, Reason::ChosenObjectCost { .. }) {
             break;
         }
@@ -95,7 +95,7 @@ fn crew(g: &mut Game, turn: u64, dragster: ObjectId, member: ObjectId) {
                 picks: vec![vec![]],
             }
         };
-        g.respond(d.player, d.id, pick).unwrap();
+        g.reply(&d, pick);
     }
     assert!(g.current(member).unwrap().tapped);
     play(g, &[], &[], |g, d| {
@@ -117,7 +117,7 @@ fn end_of_combat(
             && g.turn().step == TurnStep::EndCombat
             && triggered(g)
     });
-    checked(g);
+    assert_restorable(g);
 }
 
 /// Resolve the stack in the current step.
@@ -127,7 +127,7 @@ fn resolve(g: &mut Game) {
             && g.state.rules.stack.is_empty()
             && g.state.rules.pending_triggers.is_empty()
     });
-    checked(g);
+    assert_restorable(g);
 }
 
 struct Dragster {
@@ -156,38 +156,39 @@ impl Dragster {
 fn dragster() -> Dragster {
     let mut definitions = compiled(&[DRAGSTER], true);
     definitions.extend(compiled(&[BASTION, DISENCHANT, REALITY_RIPPLE], false));
-    let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-        .permanent_or_hand("Daredevil Dragster", 0, 0, false) // 0
-        .permanent_or_hand("Grizzly Bears", 0, 0, false) // 1
-        .permanent_or_hand("Grizzly Bears", 0, 0, false) // 2
-        .permanent_or_hand("Karn's Bastion", 0, 0, false) // 3
-        .permanent_or_hand("Disenchant", 0, 0, true) // 4
-        .permanent_or_hand("Grizzly Bears", 1, 1, false) // 5
-        .permanent_or_hand("Grizzly Bears", 2, 2, false) // 6
-        .permanent_or_hand("Grizzly Bears", 3, 3, false); // 7
+    let mut setup = mtg_witness::board_defs(definitions)
+        .step(TurnStep::PrecombatMain)
+        .battlefield(0, "Daredevil Dragster") // 0
+        .battlefield(0, "Grizzly Bears") // 1
+        .battlefield(0, "Grizzly Bears") // 2
+        .battlefield(0, "Karn's Bastion") // 3
+        .hand(0, "Disenchant") // 4
+        .battlefield(1, "Grizzly Bears") // 5
+        .battlefield(2, "Grizzly Bears") // 6
+        .battlefield(3, "Grizzly Bears"); // 7
     for land in ["Island", "Island", "Island", "Island", "Plains", "Plains"] {
-        setup = setup.permanent_or_hand(land, 0, 0, false); // 8..13
+        setup = setup.battlefield(0, land); // 8..13
     }
     setup = setup
-        .permanent_or_hand("Reality Ripple", 0, 0, true) // 14
-        .permanent_or_hand("Island", 0, 0, false); // 15
+        .hand(0, "Reality Ripple") // 14
+        .battlefield(0, "Island"); // 15
     // A, B, C and D each have six Islands in their library.
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
     assert_eq!(g.active_player(), Some(A));
     let first = g.turn().number;
-    let dragster = Driver::object(&g, 0);
-    let crew_members = [Driver::object(&g, 1), Driver::object(&g, 2)];
-    let attackers = [5, 6, 7].map(|card| Driver::object(&g, card));
+    let dragster = g.obj(0);
+    let crew_members = [g.obj(1), g.obj(2)];
+    let attackers = [5, 6, 7].map(|card| g.obj(card));
     crew(&mut g, first, dragster, crew_members[0]);
     end_of_combat(&mut g, first, &[(dragster, PlayerId(1))], &[]);
     assert_eq!(velocity(&g, dragster), 0.into());
-    let before = hand(&g, 0);
+    let before = g.hand_cards(0).len();
     resolve(&mut g);
     // One counter is fewer than two: no sacrifice and no draw.
     assert_eq!(velocity(&g, dragster), 1.into());
     assert_eq!(g.zone(dragster), Some(Zone::Battlefield));
-    assert_eq!(hand(&g, 0), before);
-    let bastion = Driver::object(&g, 3);
+    assert_eq!(g.hand_cards(0).len(), before);
+    let bastion = g.obj(3);
     Dragster {
         g,
         dragster,
@@ -232,20 +233,19 @@ fn respond(s: &mut Dragster, response: Response) {
     }
     match response {
         Response::SecondCounterThenLeave | Response::Leave => {
-            Driver::cast(g, CardId(4));
-            Driver::pick_object(g, s.dragster);
-            Driver::pay(g, &[12, 13]);
+            g.play_spell(4)
+                .target_obj(s.dragster)
+                .pay(&[12, 13])
+                .to_priority();
             play(g, &[], &[], |g, d| priority_to_a(d) && triggered(g));
             assert!(g.current(s.dragster).is_err());
-            assert_eq!(
-                g.zone(Driver::object(g, 0)),
-                Some(Zone::Graveyard { owner: A })
-            );
+            assert_eq!(g.zone(g.obj(0)), Some(Zone::Graveyard { owner: A }));
         }
         Response::SecondCounterThenPhase => {
-            Driver::cast(g, CardId(14));
-            Driver::pick_object(g, s.dragster);
-            Driver::pay(g, &[12, 15]);
+            g.play_spell(14)
+                .target_obj(s.dragster)
+                .pay(&[12, 15])
+                .to_priority();
             play(g, &[], &[], |g, d| priority_to_a(d) && triggered(g));
             assert!(g.current(s.dragster).unwrap().phased_out.is_some());
         }
@@ -272,7 +272,7 @@ fn second_combat(s: &mut Dragster, seat: u8, response: Response) {
 }
 
 fn hands(g: &Game) -> [usize; 4] {
-    [0, 1, 2, 3].map(|seat| hand(g, seat))
+    [0, 1, 2, 3].map(|seat| g.hand_cards(seat).len())
 }
 
 /// CR 608.2c, 603.3a: the placement makes two, so the Vehicle is
@@ -305,7 +305,7 @@ fn daredevil_dragster_reads_its_departure_and_phased_out_counters() {
         let mut s = base.fork();
         second_combat(&mut s, 0, response);
         let before = hands(&s.g);
-        let graveyard = Driver::object(&s.g, 0);
+        let graveyard = s.g.obj(0);
         resolve(&mut s.g);
         let mut expected = before;
         expected[0] += drawn;
@@ -319,7 +319,7 @@ fn daredevil_dragster_reads_its_departure_and_phased_out_counters() {
     play(&mut s.g, &[], &[], |g, d| {
         d.reason == Reason::Priority && g.state.rules.stack.is_empty()
     });
-    checked(&s.g);
+    assert_restorable(&s.g);
     let mut expected = before;
     expected[0] += 2;
     assert_eq!(hands(&s.g), expected);
@@ -335,25 +335,27 @@ fn ayara(replacement: Option<&str>) -> (Game, ObjectId) {
         &[BATTLEGROWTH, HARDENED_SCALES, CORPSEJACK],
         false,
     ));
-    let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-        .permanent_or_hand("Ayara's Oathsworn", 0, 0, false) // 0
-        .permanent_or_hand(replacement.unwrap_or("Hardened Scales"), 0, 0, true); // 1
+    let mut setup = mtg_witness::board_defs(definitions)
+        .step(TurnStep::PrecombatMain)
+        .battlefield(0, "Ayara's Oathsworn") // 0
+        .hand(0, replacement.unwrap_or("Hardened Scales")); // 1
     for _ in 0..4 {
-        setup = setup.permanent_or_hand("Battlegrowth", 0, 0, true); // 2..5
+        setup = setup.hand(0, "Battlegrowth"); // 2..5
     }
     for land in [
         "Forest", "Forest", "Forest", "Forest", "Forest", "Forest", "Swamp", "Swamp",
     ] {
-        setup = setup.permanent_or_hand(land, 0, 0, false); // 6..13
+        setup = setup.battlefield(0, land); // 6..13
     }
     let setup = setup.library_card("Grizzly Bears", 0).seed([44; 32]);
     // A, B, C and D each have six Islands in their library.
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let ayara = Driver::object(&g, 0);
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+    let ayara = g.obj(0);
     for (card, land) in [(2, 6), (3, 7), (4, 8)] {
-        Driver::cast(&mut g, CardId(card));
-        Driver::pick_object(&mut g, ayara);
-        Driver::pay(&mut g, &[land]);
+        g.play_spell(card)
+            .target_obj(ayara)
+            .pay(&[land])
+            .to_priority();
         resolve(&mut g);
     }
     assert_eq!(g.current(ayara).unwrap().plus_one_counters, 3.into());
@@ -371,7 +373,7 @@ fn ayara(replacement: Option<&str>) -> (Game, ObjectId) {
     play(&mut g, &[(ayara, PlayerId(1))], &[], |g, d| {
         priority_to_a(d) && g.turn().step == TurnStep::CombatDamage && triggered(g)
     });
-    checked(&g);
+    assert_restorable(&g);
     (g, ayara)
 }
 
@@ -386,9 +388,9 @@ fn ayara_searches_when_the_placement_makes_four() {
     assert_eq!(g.current(ayara).unwrap().plus_one_counters, 4.into());
     assert_recoverable_pending(&g);
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!((d.reason.clone(), d.player), (Reason::SearchLibrary, A));
-    assert_eq!(Driver::request(&mut restored, u64::MAX), d);
+    assert_eq!(restored.req(), d);
     let bears = d
         .objects_offered()
         .into_iter()

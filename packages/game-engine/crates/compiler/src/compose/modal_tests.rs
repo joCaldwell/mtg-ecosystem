@@ -5,39 +5,12 @@ use super::*;
 use crate::tests::CURRENT;
 use serde_json::json;
 
-use super::super::tests::{EditedSource, blockers, compile, edit_source};
-const GRIXIS_CHARM: &str =
-    include_str!("../../../../tests/fixtures/cards/387ae7be-1cb5-4ae8-bb63-edf4941945a9.json");
-const AUSTERE_COMMAND: &str =
-    include_str!("../../../../tests/fixtures/cards/09cc8709-fe10-472a-b05c-e89f3523018d.json");
-const FAREWELL: &str =
-    include_str!("../../../../tests/fixtures/cards/4eb813fd-2d5a-4b02-8193-662681ef4e7d.json");
-
-fn lowered(raw: &str) -> Definition {
-    match compile(CURRENT, raw) {
-        CompileResult::Lowered { definition } => *definition,
-        other => panic!("frozen modal source must lower: {other:?}"),
-    }
-}
-
-fn reason(raw: &EditedSource) -> String {
-    match compile(CURRENT, raw) {
-        CompileResult::Unsupported { reason, .. } | CompileResult::Invalid { reason, .. } => reason,
-        CompileResult::Lowered { .. } => panic!("changed modal source lowered"),
-    }
-}
-
-/// Re-hash a changed archive row, keeping each line's AST equal to the aggregate.
-fn changed(raw: &str, change: impl FnOnce(&mut serde_json::Value)) -> EditedSource {
-    edit_source(raw, |row| {
-        change(row);
-        let result = &mut row["faces"][0]["result"];
-        let abilities = result["abilities"].as_array().unwrap().clone();
-        for (i, ability) in abilities.into_iter().enumerate() {
-            result["lines"][i]["ability"] = ability;
-        }
-    })
-}
+use super::super::tests::{
+    blockers, card_fixture, changed, lowered_fixture as lowered, reject_reason as reason,
+};
+const GRIXIS_CHARM: &str = card_fixture!("387ae7be-1cb5-4ae8-bb63-edf4941945a9");
+const AUSTERE_COMMAND: &str = card_fixture!("09cc8709-fe10-472a-b05c-e89f3523018d");
+const FAREWELL: &str = card_fixture!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
 
 #[test]
 fn modal_spells_lower_each_legal_selection_in_printed_order() {

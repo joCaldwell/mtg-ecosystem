@@ -2,16 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as r7;
 
 const INSIGNIA: &str = r7!("979a5d92-1c67-4fa4-b932-638b0cc1adcd");
 const FONT: &str = r7!("755230c3-0b89-4123-bed4-2f7729daa859");
@@ -50,15 +41,14 @@ fn counted_attacks_trigger_once_for_a_declaration_across_defenders() {
         (INSTINCT, "Overwhelming Instinct", 3),
     ] {
         for count in [threshold - 1, threshold] {
-            let mut setup =
-                board(&[raw], TurnStep::BeginningCombat).permanent_or_hand(name, 0, 0, false);
-            for _ in 0..3 {
-                setup = setup.permanent_or_hand("Grizzly Bears", 0, 0, false);
-            }
-            let mut game = Game::new(prepare(setup));
+            let setup = mtg_witness::board_executes(&[raw])
+                .step(TurnStep::BeginningCombat)
+                .battlefield(0, name)
+                .battlefield_n(0, "Grizzly Bears", 3);
+            let mut game = Game::new(setup.libraries("Island", 6).prepare());
             let attack = until_reason(&mut game, Reason::Attackers);
             let attackers = (1..=count)
-                .map(|card| (Driver::object(&game, card), PlayerId(card as u8)))
+                .map(|card| (game.obj(card), PlayerId(card as u8)))
                 .collect();
             game.respond(attack.player, attack.id, attack.attack(attackers))
                 .unwrap();
@@ -68,13 +58,12 @@ fn counted_attacks_trigger_once_for_a_declaration_across_defenders() {
                 assert!(matches!(&game.top().unwrap().kind,
                     StackKind::Triggered { witness: TriggerEventWitness::AttackDeclared { player, attackers, per_defender: false, .. }, .. }
                         if *player == PlayerId(0) && attackers.len() == count as usize));
-                checked(&game);
-                assert_recoverable((&game).into());
+                game.checked_recoverable();
                 settle(&mut game);
-                assert_eq!(hand(&game, 0), 1);
+                assert_eq!(game.hand_cards(0).len(), 1);
             } else {
                 assert!(!triggered(&game));
-                assert_eq!(hand(&game, 0), 0);
+                assert_eq!(game.hand_cards(0).len(), 0);
             }
         }
     }
@@ -82,8 +71,8 @@ fn counted_attacks_trigger_once_for_a_declaration_across_defenders() {
 
 #[test]
 fn command_zone_casts_change_both_power_and_spell_cost() {
-    let mut game = Game::new(prepare(
-        board(&[INSIGNIA, FONT], TurnStep::PrecombatMain)
+    let mut game = Game::new(
+        mtg_witness::board_executes(&[INSIGNIA, FONT])
             .card(
                 "Isamaru, Hound of Konda",
                 0,
@@ -91,18 +80,15 @@ fn command_zone_casts_change_both_power_and_spell_cost() {
                 Zone::Command { owner: PlayerId(0) },
             )
             .commander(CardId(0))
-            .permanent_or_hand("Commander's Insignia", 0, 0, false)
-            .permanent_or_hand("Font of Magic", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Murder", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false),
-    ));
-    let power = |game: &Game| {
-        game.characteristics(Driver::object(game, 3))
-            .unwrap()
-            .power
-            .unwrap()
-    };
+            .battlefield(0, "Commander's Insignia")
+            .battlefield(0, "Font of Magic")
+            .battlefield(0, "Grizzly Bears")
+            .hand(0, "Murder")
+            .battlefield(0, "Plains")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let power = |game: &Game| game.characteristics(game.obj(3)).unwrap().power.unwrap();
     let cost = |game: &Game| {
         let QueryResult::Complete(QueryValue::Observation(view)) =
             game.observe(PlayerId(0), Budget::unlimited())
@@ -130,22 +116,25 @@ fn command_zone_casts_change_both_power_and_spell_cost() {
 #[test]
 fn reflexive_payment_targets_a_blocker_only_after_payment() {
     for pay in [true, false] {
-        let mut game = Game::new(prepare(
-            board(&[TY_LEE], TurnStep::BeginningCombat)
-                .permanent_or_hand("Ty Lee, Artful Acrobat", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Mountain", 0, 0, false),
-        ));
-        let attacker = Driver::object(&game, 0);
-        let blocker = Driver::object(&game, 1);
+        let mut game = Game::new(
+            mtg_witness::board_executes(&[TY_LEE])
+                .step(TurnStep::BeginningCombat)
+                .battlefield(0, "Ty Lee, Artful Acrobat")
+                .battlefield(1, "Grizzly Bears")
+                .battlefield(0, "Mountain")
+                .libraries("Island", 6)
+                .prepare(),
+        );
+        let attacker = game.obj(0);
+        let blocker = game.obj(1);
         let attack = until_reason(&mut game, Reason::Attackers);
         let answer = attack.attack(vec![(attacker, PlayerId(1))]);
-        game.respond(attack.player, attack.id, answer).unwrap();
+        game.reply(&attack, answer);
         let payment = until_reason(&mut game, Reason::OptionalEffect);
         assert!(game.top().unwrap().targets.is_empty());
         let flag = if pay { Flag::Accept } else { Flag::Decline };
         let answer = payment.pick_one(&Candidate::Flag { flag }).unwrap();
-        game.respond(payment.player, payment.id, answer).unwrap();
+        game.reply(&payment, answer);
         if pay {
             Driver::pay(&mut game, &[2]);
             let target = Driver::request(&mut game, 1);
@@ -173,13 +162,12 @@ fn monarch_draws_and_transfers_through_source_independent_triggers() {
         (THORN, "Thorn of the Black Rose", "Swamp"),
         (SENTINELS, "Palace Sentinels", "Plains"),
     ] {
-        let mut setup = board_with(compiled(&[raw], false), TurnStep::PostcombatMain)
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false);
-        for _ in 0..4 {
-            setup = setup.permanent_or_hand(basic, 0, 0, false);
-        }
-        let mut g = Game::new(prepare(setup));
+        let setup = mtg_witness::board_defs(compiled(&[raw], false))
+            .step(TurnStep::PostcombatMain)
+            .hand(0, name)
+            .battlefield(1, "Grizzly Bears")
+            .battlefield_n(0, basic, 4);
+        let mut g = Game::new(setup.libraries("Island", 6).prepare());
         assert_eq!(g.state.rules.monarch, None);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[2, 3, 4, 5]);
@@ -198,12 +186,12 @@ fn monarch_draws_and_transfers_through_source_independent_triggers() {
         assert_eq!(g.top().unwrap().controller, PlayerId(0));
         assert_recoverable((&g).into());
         settle(&mut g);
-        assert_eq!(hand(&g, 0), 1);
+        assert_eq!(g.hand_cards(0).len(), 1);
         drive(&mut g, &[], |g| {
             g.state.rules.active == Some(PlayerId(1))
                 && g.state.rules.turn.step == TurnStep::BeginningCombat
         });
-        let bearer = Driver::object(&g, 1);
+        let bearer = g.obj(1);
         let attack = until_reason(&mut g, Reason::Attackers);
         g.respond(
             attack.player,
@@ -230,19 +218,19 @@ fn linked_exile_returns_at_departure_and_skips_when_source_already_left() {
         (OBLIVION_RING, "Oblivion Ring", &[4, 5, 6][..], true),
     ] {
         for remove_before_exile in [false, true] {
-            let mut g = Game::new(prepare(
-                board_with(compiled(&[raw, NATURALIZE], false), TurnStep::PrecombatMain)
-                    .permanent_or_hand(name, 0, 0, true)
-                    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                    .permanent_or_hand("Naturalize", 0, 0, true)
-                    .permanent_or_hand("Forest", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Plains", 0, 0, false)
-                    .permanent_or_hand("Forest", 0, 0, false),
-            ));
-            let original = Driver::object(&g, 1);
+            let mut g = Game::new(
+                mtg_witness::board_defs(compiled(&[raw, NATURALIZE], false))
+                    .step(TurnStep::PrecombatMain)
+                    .hand(0, name)
+                    .battlefield(1, "Grizzly Bears")
+                    .hand(0, "Naturalize")
+                    .battlefield(0, "Forest")
+                    .battlefield_n(0, "Plains", 4)
+                    .battlefield(0, "Forest")
+                    .libraries("Island", 6)
+                    .prepare(),
+            );
+            let original = g.obj(1);
             Driver::cast(&mut g, CardId(0));
             Driver::pay(&mut g, mana);
             loop {
@@ -256,17 +244,17 @@ fn linked_exile_returns_at_departure_and_skips_when_source_already_left() {
             Driver::pick_object(&mut g, original);
             if !remove_before_exile {
                 settle(&mut g);
-                assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+                assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile));
                 assert_recoverable((&g).into());
             }
-            let source = Driver::object(&g, 0);
+            let source = g.obj(0);
             Driver::cast(&mut g, CardId(2));
             let d = Driver::request(&mut g, 1);
             let answer = d.entity_targets(vec![TargetEntity::Object { object: source }]);
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
             Driver::pay(&mut g, &[3, 8]);
             settle(&mut g);
-            let returned = Driver::object(&g, 1);
+            let returned = g.obj(1);
             if separately_triggered && remove_before_exile {
                 assert_eq!(g.zone(returned), Some(Zone::Exile));
                 assert_eq!(returned.incarnation, original.incarnation + 1);
@@ -301,31 +289,30 @@ fn linked_abilities_read_only_their_own_object_exiles() {
         Row::ImprintReturn,
         Row::FlickerFirst,
     ] {
-        let mut g = Game::new(prepare(
-            board_with(
-                compiled(&[LABYRINTH, CRUSHER, GHOSTLY_FLICKER], false),
-                TurnStep::PrecombatMain,
-            )
-            .permanent_or_hand("Ugin's Labyrinth", 0, 0, true)
-            .permanent_or_hand("Ulamog's Crusher", 0, 0, true)
-            .permanent_or_hand("Ugin's Labyrinth", 0, 0, false)
-            .permanent_or_hand("Ghostly Flicker", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false),
-        ));
-        let [played, crusher, other] = [0, 1, 2].map(|id| Driver::object(&g, id));
+        let mut g = Game::new(
+            mtg_witness::board_defs(compiled(&[LABYRINTH, CRUSHER, GHOSTLY_FLICKER], false))
+                .step(TurnStep::PrecombatMain)
+                .hand(0, "Ugin's Labyrinth")
+                .hand(0, "Ulamog's Crusher")
+                .battlefield(0, "Ugin's Labyrinth")
+                .hand(0, "Ghostly Flicker")
+                .battlefield_n(0, "Island", 2)
+                .battlefield(0, "Island")
+                .libraries("Island", 6)
+                .prepare(),
+        );
+        let [played, crusher, other] = [0, 1, 2].map(|id| g.obj(id));
         Driver::action(&mut g, Action::PlayLand { object: played });
         if row == Row::FlickerFirst {
             Driver::cast(&mut g, CardId(3));
-            let d = Driver::request(&mut g, u64::MAX);
-            let [played, island] = [0, 4].map(|id| Driver::object(&g, id));
+            let d = g.req();
+            let [played, island] = [0, 4].map(|id| g.obj(id));
             let picks =
                 [played, island].map(|object| d.index(&Candidate::Object { object }).unwrap());
             let answer = Answer::Pick {
                 picks: vec![picks.to_vec()],
             };
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
             Driver::pay(&mut g, &[4, 5, 6]);
         }
         // The newest imprint trigger (the flickered land's) asks first.
@@ -340,18 +327,17 @@ fn linked_abilities_read_only_their_own_object_exiles() {
             } else {
                 vec![]
             };
-            g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-                .unwrap();
+            g.reply(&d, Answer::Pick { picks: vec![picks] });
         }
         settle(&mut g);
-        let labyrinth = Driver::object(&g, 0);
+        let labyrinth = g.obj(0);
         let hand = Zone::Hand { owner: PlayerId(0) };
         let kept = if row == Row::Decline {
             hand
         } else {
             Zone::Exile
         };
-        assert_eq!(g.zone(Driver::object(&g, 1)), Some(kept));
+        assert_eq!(g.zone(g.obj(1)), Some(kept));
         assert_eq!(
             g.state.rules.linked_exile.len(),
             usize::from(matches!(row, Row::ImprintMana | Row::ImprintReturn))
@@ -365,33 +351,36 @@ fn linked_abilities_read_only_their_own_object_exiles() {
                 },
             );
             settle(&mut g);
-            assert_eq!(g.zone(Driver::object(&g, 1)), Some(hand));
+            assert_eq!(g.zone(g.obj(1)), Some(hand));
             assert!(g.state.rules.linked_exile.is_empty());
             continue;
         }
         // A second Labyrinth reads none of the first's cards (CR 607.3).
         let first = if row == Row::ImprintMana { 2 } else { 1 };
         for (source, total) in [(labyrinth, first), (other, first + 1)] {
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             let answer = d.activate_mana(source);
-            g.respond(d.player, d.id, answer).unwrap();
-            Driver::request(&mut g, u64::MAX);
+            g.reply(&d, answer);
+            g.req();
             assert_eq!(g.mana(PlayerId(0), Color::C), Some(Quantity::from(total)));
         }
-        checked(&g);
+        assert_restorable(&g);
     }
     // The Sanctum exiles one permanent a turn; its sacrifice returns them all.
     for exiles in [0, 2] {
-        let mut g = Game::new(prepare(
-            (0..6).fold(
-                board_with(compiled(&[SANCTUM], false), TurnStep::PrecombatMain)
-                    .permanent_or_hand("Synod Sanctum", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 0, 0, false),
-                |board, _| board.permanent_or_hand("Island", 0, 0, false),
-            ),
-        ));
-        let sanctum = Driver::object(&g, 0);
+        let mut g = Game::new(
+            ((0..6).fold(
+                mtg_witness::board_defs(compiled(&[SANCTUM], false))
+                    .step(TurnStep::PrecombatMain)
+                    .battlefield(0, "Synod Sanctum")
+                    .battlefield(0, "Grizzly Bears")
+                    .battlefield(0, "Grizzly Bears"),
+                |board, _| board.battlefield(0, "Island"),
+            ))
+            .libraries("Island", 6)
+            .prepare(),
+        );
+        let sanctum = g.obj(0);
         let activate = |g: &mut Game, index, targets| {
             let ability = ActivatedAbilityIdentity::Printed { index };
             Driver::action(
@@ -401,7 +390,7 @@ fn linked_abilities_read_only_their_own_object_exiles() {
                     ability,
                 },
             );
-            mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+            g.finish_pay().targets(targets).to_priority();
             settle(g);
         };
         for id in 1..=exiles {
@@ -411,35 +400,34 @@ fn linked_abilities_read_only_their_own_object_exiles() {
                     g.turn().number == turn + 4 && g.turn().step == TurnStep::PrecombatMain
                 });
             }
-            let object = Driver::object(&g, id);
+            let object = g.obj(id);
             activate(&mut g, 0, vec![TargetEntity::Object { object }]);
-            assert_eq!(g.zone(Driver::object(&g, id)), Some(Zone::Exile));
+            assert_eq!(g.zone(g.obj(id)), Some(Zone::Exile));
         }
         activate(&mut g, 1, vec![]);
         for id in 1..=2 {
-            let bear = Driver::object(&g, id);
+            let bear = g.obj(id);
             assert_eq!(g.zone(bear), Some(Zone::Battlefield));
             assert_eq!(g.current(bear).unwrap().controller, PlayerId(0));
             assert_eq!(bear.incarnation, if id <= exiles { 2 } else { 0 });
         }
         assert!(g.state.rules.linked_exile.is_empty());
-        checked(&g);
+        assert_restorable(&g);
     }
 }
 
 #[test]
 fn amass_chooses_an_army_in_resolution_and_adds_a_second_subtype() {
-    let mut game = Game::new(prepare(
-        board(&[REAVER, CREBAIN, LIVES], TurnStep::PrecombatMain)
-            .permanent_or_hand("Dunland Crebain", 0, 0, true)
-            .permanent_or_hand("Lazotep Reaver", 0, 0, true)
-            .permanent_or_hand("Parallel Lives", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    ));
+    let mut game = Game::new(
+        mtg_witness::board_executes(&[REAVER, CREBAIN, LIVES])
+            .hand(0, "Dunland Crebain")
+            .hand(0, "Lazotep Reaver")
+            .battlefield(0, "Parallel Lives")
+            .battlefield_n(0, "Swamp", 4)
+            .battlefield(0, "Swamp")
+            .libraries("Island", 6)
+            .prepare(),
+    );
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[3, 4, 5]);
     let choice = until_reason(&mut game, Reason::ResolveObjectChoice);
@@ -479,17 +467,18 @@ const ZUL_ASHUR: &str = r7!("a7c6c9b3-91f2-4ecf-b2b0-b0edd96974d9");
 #[test]
 fn graveyard_permissions_cast_at_printed_cost_with_their_required_authority() {
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
-    let mut g = Game::new(prepare(
-        board(&[GRAVECRAWLER, ZUL_ASHUR, REAVER], TurnStep::PrecombatMain)
-            .permanent_or_hand("Zul Ashur, Lich Lord", 0, 0, false)
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[GRAVECRAWLER, ZUL_ASHUR, REAVER])
+            .battlefield(0, "Zul Ashur, Lich Lord")
             .card("Lazotep Reaver", 0, 0, graveyard)
             .card("Gravecrawler", 0, 0, graveyard)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    ));
-    let reaver = Driver::object(&g, 1);
-    let crawler = Driver::object(&g, 2);
+            .battlefield_n(0, "Swamp", 2)
+            .battlefield(0, "Swamp")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let reaver = g.obj(1);
+    let crawler = g.obj(2);
     let before = Driver::request(&mut g, 1);
     assert!(
         before
@@ -506,7 +495,7 @@ fn graveyard_permissions_cast_at_printed_cost_with_their_required_authority() {
             .is_some()
     );
 
-    let zul = Driver::object(&g, 0);
+    let zul = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -526,11 +515,11 @@ fn graveyard_permissions_cast_at_printed_cost_with_their_required_authority() {
     let army = choice.objects_offered()[0];
     Driver::answer(&mut g, 1, choice.pick_object(army));
     settle(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Battlefield));
+    assert_eq!(g.zone(g.obj(1)), Some(Zone::Battlefield));
 
     Driver::cast(&mut g, CardId(2));
     Driver::pay(&mut g, &[5]);
     settle(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 2)), Some(Zone::Battlefield));
+    assert_eq!(g.zone(g.obj(2)), Some(Zone::Battlefield));
     assert_recoverable((&g).into());
 }

@@ -3,33 +3,16 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const GIFT: &str = record!("1bd70be6-752c-4ecb-a3e8-2bacec4b94fc");
 const GLADEMUSE: &str = record!("028f2c1d-9c1d-4ac3-adf4-644b5166502b");
 const IMPACT: &str = record!("2bf65e7d-6d31-4ad6-93cd-623612d3175d");
 const STONE: &str = record!("d0f06250-25a5-4003-8f3a-6d85ef32ea10");
 
-fn lowered(raw: &str) -> Definition {
-    match mtg_witness::compile_pinned(raw) {
-        mtg_compiler::CompileResult::Lowered { definition } => *definition,
-        result => panic!("condition witness failed to lower: {result:?}"),
-    }
-}
-
 fn board(definitions: impl IntoIterator<Item = Definition>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(definitions);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "player-condition-bindings")
-        .step(TurnStep::PrecombatMain)
-        .seed([18; 32])
+    let catalog = mtg_witness::catalog_defs(definitions);
+    Board::from_catalog(catalog, "player-condition-bindings").seed([18; 32])
 }
 
 fn resolve(g: &mut Game, mut choose: impl FnMut(&Decision<Rules>) -> Answer) {
@@ -37,15 +20,14 @@ fn resolve(g: &mut Game, mut choose: impl FnMut(&Decision<Rules>) -> Answer) {
         let d = Driver::request(g, 1);
         let answer = if d.reason == Reason::Priority {
             if g.state.rules.stack.is_empty() {
-                assert_restorable(g);
-                assert_recoverable((&*g).into());
+                g.checked_recoverable();
                 return;
             }
-            mtg_witness::temporary::pass(&d)
+            default_answer(&d)
         } else {
             choose(&d)
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("resolution did not finish");
 }
@@ -70,7 +52,7 @@ fn pick_player(g: &mut Game, player: PlayerId) {
     let d = Driver::request(g, 1);
     assert!(matches!(d.reason, Reason::Targets { .. }));
     let answer = d.pick_one(&Candidate::Player { player }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 fn zone_size(g: &Game, zone: Zone) -> usize {
@@ -87,21 +69,17 @@ fn gift_compares_one_live_opponents_lands_to_yours() {
     // CR 305.1, 608.2h: each opponent's own lands, including unanimated
     // lands. Three opponents with one land apiece do not satisfy the test.
     for lands in [1, 3] {
-        let mut b = board([lowered(GIFT)])
-            .permanent_or_hand("Gift of Estates", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 3, 3, false);
-        for _ in 0..lands {
-            b = b.permanent_or_hand("Island", 2, 2, false);
-        }
+        let b = board([mtg_witness::lower(GIFT)])
+            .hand(0, "Gift of Estates")
+            .battlefield_n(0, "Plains", 2)
+            .battlefield(1, "Island")
+            .battlefield(3, "Island")
+            .battlefield_n(2, "Island", lands as usize);
         let hand = Zone::Hand { owner: PlayerId(0) };
         let plains_id = 5 + lands;
         let mut g = Game::new(b.library_card("Plains", 0).empty_libraries().prepare());
-        let plains = Driver::object(&g, plains_id);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2]);
+        let plains = g.obj(plains_id);
+        g.play_spell(0).pay(&[1, 2]).to_priority();
         let mut searched = false;
         resolve(&mut g, |d| {
             assert_eq!(d.reason, Reason::SearchLibrary);
@@ -122,10 +100,10 @@ fn glademuse_compares_the_recorded_casters_turn() {
     for caster in 0..3 {
         let player = PlayerId(caster);
         let mut g = Game::new(
-            board([lowered(GLADEMUSE)])
-                .permanent_or_hand("Glademuse", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", caster, caster, true)
-                .permanent_or_hand("Mountain", caster, caster, false)
+            board([mtg_witness::lower(GLADEMUSE)])
+                .battlefield(0, "Glademuse")
+                .hand(caster, "Lightning Bolt")
+                .battlefield(caster, "Mountain")
                 .libraries("Island", 3)
                 .prepare(),
         );
@@ -147,15 +125,12 @@ fn sudden_impact_reads_the_announced_players_current_hand() {
     for departs in [false, true] {
         let target = PlayerId(2);
         let mut g = Game::new(
-            board([lowered(IMPACT)])
-                .permanent_or_hand("Sudden Impact", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Island", 2, 2, true)
-                .permanent_or_hand("Island", 2, 2, true)
-                .permanent_or_hand("Forest", 3, 3, true)
+            board([mtg_witness::lower(IMPACT)])
+                .hand(0, "Sudden Impact")
+                .battlefield_n(0, "Mountain", 4)
+                .hand(2, "Island")
+                .hand(2, "Island")
+                .hand(3, "Forest")
                 .life(target, 20.into())
                 .empty_libraries()
                 .prepare(),
@@ -179,20 +154,16 @@ fn keening_stone_counts_the_target_graveyard_at_resolution() {
     let target = PlayerId(2);
     let graveyard = Zone::Graveyard { owner: target };
     let mut g = Game::new(
-        board([lowered(STONE)])
-            .permanent_or_hand("Keening Stone", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Lightning Bolt", 2, 2, true)
-            .permanent_or_hand("Mountain", 2, 2, false)
+        board([mtg_witness::lower(STONE)])
+            .battlefield(0, "Keening Stone")
+            .battlefield_n(0, "Island", 5)
+            .hand(2, "Lightning Bolt")
+            .battlefield(2, "Mountain")
             .card("Forest", 2, 2, graveyard)
             .libraries("Plains", 3)
             .prepare(),
     );
-    let object = Driver::object(&g, 0);
+    let object = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {

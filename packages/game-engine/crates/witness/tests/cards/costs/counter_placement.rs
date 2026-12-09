@@ -185,7 +185,7 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
     activate(&mut g, quill, 1);
     Driver::pay(&mut g, &[3, 4]);
     settle(&mut g);
-    assert_eq!(g.current(quill).unwrap().counter_count(&blood), 0.into());
+    assert_eq!(g.counters(quill, blood), 0.into());
 }
 
 fn announce(g: &mut Game, paid: bool) {

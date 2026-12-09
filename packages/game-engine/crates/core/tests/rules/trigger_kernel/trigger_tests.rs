@@ -27,48 +27,34 @@ fn grave(g: &Game, card: u32) -> ProposedEvent {
 }
 fn visionary_placement() -> Game {
     let mut g = game();
-    {
-        let selected_answer = g.next_test_decision().cast(CardId(4));
-        Driver::answer(&mut g, u64::MAX, selected_answer)
-    };
-    for card in [8, 9] {
-        let object = g.object_id(CardId(card)).unwrap();
-        {
-            let selected_answer = g.next_test_decision().activate_mana(object);
-            Driver::answer(&mut g, u64::MAX, selected_answer)
-        };
+    let d = g.req();
+    g.reply(&d, d.cast(CardId(4)));
+    for land in [8, 9] {
+        let d = g.req();
+        g.reply(&d, d.activate_mana(g.obj(land)));
     }
-    {
-        let selected_answer = Answer::Pay {
+    let d = g.req();
+    g.reply(
+        &d,
+        Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: false,
             },
-        };
-        Driver::answer(&mut g, u64::MAX, selected_answer)
-    };
-    {
-        let selected_answer = Answer::Pay {
+        },
+    );
+    let d = g.req();
+    g.reply(
+        &d,
+        Answer::Pay {
             pay: PayAnswer::Spend {
                 unrestricted: [(Color::G, 2.into())].into(),
             },
-        };
-        Driver::answer(&mut g, u64::MAX, selected_answer)
-    };
+        },
+    );
     for _ in 0..4 {
-        {
-            let selected_answer = Answer::Pick {
-                picks: vec![vec![0]],
-            };
-            Driver::answer(&mut g, u64::MAX, selected_answer)
-        };
+        Driver::pass(&mut g);
     }
-    assert!(matches!(
-        Driver::request(&mut g, u64::MAX),
-        Decision {
-            reason: Reason::OrderTriggers,
-            ..
-        }
-    ));
+    assert_eq!(g.req().reason, Reason::OrderTriggers);
     assert_eq!(g.state.rules.pending_triggers.len(), 4);
     g
 }

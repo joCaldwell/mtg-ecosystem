@@ -11,11 +11,7 @@ use mtg_contracts::kir::ValueKind;
 use mtg_core::testkit::*;
 use mtg_core::{Ballot, DecisionSourceKind, Vote};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 const ORCHARD_ELEMENTAL: &str = record!("189b7c2b-81df-41c3-94ae-6b32dbd48cec");
 const TYRANTS_CHOICE: &str = record!("ee7d2c2f-e32f-4be6-82ac-ff1e32055376");
 
@@ -31,29 +27,16 @@ const HARVEST: u32 = 1;
 /// The witness catalog with both voting cards lowered from pinned source;
 /// each derives the vote capability.
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [ORCHARD_ELEMENTAL, TYRANTS_CHOICE] {
-        let r = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = r else {
-            panic!("no lower {r:?}");
-        };
+    let definitions = [ORCHARD_ELEMENTAL, TYRANTS_CHOICE].map(|raw| {
+        let definition = mtg_witness::lower(raw);
         assert!(
             definition.capabilities.contains(&Capability::VoteV1),
             "{}",
             definition.name
         );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "votes").step(TurnStep::PrecombatMain)
-}
-
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_restorable(g);
-    assert_recoverable(g.into());
+        definition
+    });
+    Board::from_catalog(mtg_witness::catalog_defs(definitions), "votes")
 }
 
 fn votes(g: &Game, seat: PlayerId) -> Vec<Vote> {
@@ -131,7 +114,7 @@ fn settle(g: &mut Game, quantum: u64, plan: [Ballot_; 4]) -> Vec<PlayerId> {
                         let answer = Answer::Pick {
                             picks: vec![vec![choice]],
                         };
-                        g.respond(d.player, d.id, answer).unwrap();
+                        g.reply(&d, answer);
                         cast.push((d.player, choice));
                     }
                     Concede => g.concede(d.player).unwrap(),
@@ -139,7 +122,7 @@ fn settle(g: &mut Game, quantum: u64, plan: [Ballot_; 4]) -> Vec<PlayerId> {
             }
             _ if !d.candidates.is_empty() => {
                 let answer = d.pick_one(&d.candidates[0]).unwrap();
-                g.respond(d.player, d.id, answer).unwrap();
+                g.reply(&d, answer);
             }
             reason => panic!("unexpected decision {reason:?}"),
         }
@@ -151,22 +134,16 @@ fn settle(g: &mut Game, quantum: u64, plan: [Ballot_; 4]) -> Vec<PlayerId> {
 /// opponent controls a Grizzly Bears (3-5).
 fn tyrant(mode: TraceMode) -> Game {
     let prepared = board()
-        .permanent_or_hand("Tyrant's Choice", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 2, 2, false)
-        .permanent_or_hand("Grizzly Bears", 3, 3, false)
+        .hand(0, "Tyrant's Choice")
+        .battlefield_n(0, "Swamp", 2)
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(2, "Grizzly Bears")
+        .battlefield(3, "Grizzly Bears")
         .libraries("Forest", 6)
         .prepare();
     let mut g = Game::with_trace(prepared, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
+    g.play_spell(0).pay(&[1, 2]).to_priority();
     g
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[usize::from(seat.0)].life.clone()
 }
 
 fn bears(g: &Game) -> Vec<bool> {
@@ -192,7 +169,7 @@ fn outcome(g: &Game) -> (Vec<bool>, Vec<Quantity>) {
         [P1, P2, P3]
             .map(|p| {
                 let mut lost = Quantity::from(40);
-                lost.subtract(&life(g, p));
+                lost.subtract(&g.life(p.0));
                 lost
             })
             .to_vec(),
@@ -244,7 +221,7 @@ fn tyrants_choice_follows_the_vote() {
             })
             .collect();
         assert_eq!(vote.ballots, ballots(&cast));
-        checked(&g);
+        g.checked_recoverable();
     }
 }
 
@@ -268,20 +245,18 @@ fn a_voter_who_leaves_while_asked_casts_no_ballot() {
     );
     let [bear1, _, bear3] = bears(&g).try_into().unwrap();
     assert!(!bear1 && !bear3);
-    assert_eq!([P1, P3].map(|p| life(&g, p)), [40, 40].map(Quantity::from));
-    checked(&g);
+    assert_eq!([P1, P3].map(|p| g.life(p.0)), [40, 40].map(Quantity::from));
+    g.checked_recoverable();
 }
 
 /// Orchard Elemental (0) in seat 0's hand with six Forests (1-6).
 fn orchard(mode: TraceMode) -> Game {
-    let mut board = board().permanent_or_hand("Orchard Elemental", 0, 0, true);
-    for _ in 0..6 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
+    let board = board()
+        .hand(0, "Orchard Elemental")
+        .battlefield_n(0, "Forest", 6);
     let prepared = board.libraries("Forest", 6).prepare();
     let mut g = Game::with_trace(prepared, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
+    g.play_spell(0).pay(&[1, 2, 3, 4, 5, 6]).to_priority();
     g
 }
 
@@ -296,12 +271,12 @@ fn orchard_elemental_counts_each_words_votes() {
     ] {
         let mut g = orchard(TraceMode::Detailed);
         assert_eq!(settle(&mut g, u64::MAX, plan), vec![P0, P1, P2, P3]);
-        let elemental = &g.state.rules.objects[&Driver::object(&g, 0).card];
+        let elemental = &g.state.rules.objects[&g.obj(0).card];
         assert_eq!(elemental.plus_one_counters, Quantity::from(2 * sprouts));
-        assert_eq!(life(&g, P0), Quantity::from(40 + 3 * (4 - sprouts)));
+        assert_eq!(g.life(P0.0), Quantity::from(40 + 3 * (4 - sprouts)));
         let [vote] = votes(&g, P0).try_into().unwrap();
         assert_eq!(vote.source.kind, DecisionSourceKind::Triggered);
         assert_eq!(vote.options, vec!["sprout", "harvest"]);
-        checked(&g);
+        g.checked_recoverable();
     }
 }

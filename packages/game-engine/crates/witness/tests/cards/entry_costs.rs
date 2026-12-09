@@ -6,11 +6,7 @@ use history_query::{CompletedSpell, HistoryFact};
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const RELIC: &str = record!("eb44b65d-6b56-4f20-a4fb-c5dd147a54c4");
 const JIN: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");

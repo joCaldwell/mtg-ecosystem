@@ -26,38 +26,8 @@ const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 const MINUS: CounterKind = CounterKind::MinusOneMinusOne;
 
-fn damage_catalog(records: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen damage witness failed: {result:?}");
-        };
-        catalog
-            .definitions
-            .retain(|entry| entry.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
 fn damage_board(records: &[&str]) -> Board {
-    Board::new(damage_catalog(records), "damage-placements").step(TurnStep::PrecombatMain)
-}
-
-fn cast_at(game: &mut Game, card: u32, target: TargetEntity, mana: &[u32]) {
-    Driver::cast(game, CardId(card));
-    let request = Driver::request(game, u64::MAX);
-    game.respond(
-        request.player,
-        request.id,
-        request.entity_targets(vec![target]),
-    )
-    .unwrap();
-    Driver::pay(game, mana);
+    Board::from_catalog(mtg_witness::catalog(records), "damage-placements")
 }
 
 fn damage_receipt(
@@ -90,9 +60,9 @@ fn damage_receipt(
                             })
                             .collect(),
                     ),
-                    _ => mtg_witness::temporary::pass(&request),
+                    _ => default_answer(&request),
                 };
-                game.respond(request.player, request.id, answer).unwrap();
+                game.reply(&request, answer);
             }
             other => panic!("expected damage settlement, got {other:?}"),
         }
@@ -102,7 +72,7 @@ fn damage_receipt(
 
 fn main_of(game: &mut Game, seat: PlayerId) {
     for _ in 0..180 {
-        let request = Driver::request(game, u64::MAX);
+        let request = game.req();
         if game.turn().step == TurnStep::PrecombatMain
             && game.state.rules.turn_owner == seat
             && request.player == seat
@@ -116,15 +86,11 @@ fn main_of(game: &mut Game, seat: PlayerId) {
             Reason::OptionalEffect => Answer::Pick {
                 picks: vec![vec![]],
             },
-            _ => mtg_witness::temporary::pass(&request),
+            _ => default_answer(&request),
         };
-        game.respond(request.player, request.id, answer).unwrap();
+        game.reply(&request, answer);
     }
     panic!("did not reach {seat:?}'s main phase");
-}
-
-fn minus(game: &Game, holder: ObjectId) -> Quantity {
-    game.current(holder).unwrap().counter_count(&MINUS)
 }
 
 #[test]
@@ -138,32 +104,28 @@ fn puncture_blast_and_ram_gang_use_the_same_counter_replacements() {
             };
             let mut scenario = damage_board(&[BLAST, RAM_GANG, VIZIER, SEASON, DEFENSES])
                 .permanent_or_hand(card, 0, 0, !combat)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-                .permanent_or_hand("Flourishing Defenses", 0, 0, false);
+                .battlefield_n(0, "Mountain", 3)
+                .battlefield(1, "Colossal Dreadmaw")
+                .battlefield(0, "Flourishing Defenses");
             if season {
-                scenario = scenario.permanent_or_hand("Doubling Season", 1, 1, false);
+                scenario = scenario.battlefield(1, "Doubling Season");
             }
             if vizier {
-                scenario = scenario.permanent_or_hand("Vizier of Remedies", 1, 1, false);
+                scenario = scenario.battlefield(1, "Vizier of Remedies");
             }
             let mut game = Game::new(scenario.libraries("Forest", 3).prepare());
-            let dealer = Driver::object(&game, 0);
-            let holder = Driver::object(&game, 4);
+            let dealer = game.obj(0);
+            let holder = game.obj(4);
             let row = if combat {
                 damage_receipt(&mut game, &[(dealer, P1)], &[(holder, dealer)])
             } else {
-                cast_at(
-                    &mut game,
-                    0,
-                    TargetEntity::Object { object: holder },
-                    &[1, 2, 3],
-                );
+                game.play_spell(0)
+                    .targets(vec![TargetEntity::Object { object: holder }])
+                    .pay(&[1, 2, 3])
+                    .to_priority();
                 damage_receipt(&mut game, &[], &[])
             };
-            assert_eq!(minus(&game, holder), placed.into());
+            assert_eq!(game.counters(holder, MINUS), placed.into());
             assert_eq!(game.current(holder).unwrap().marked_damage, 0.into());
             let settlement = row.actual.damage.unwrap();
             assert_eq!(settlement.placements.len(), 1);
@@ -178,18 +140,15 @@ fn puncture_blast_and_ram_gang_use_the_same_counter_replacements() {
 
 #[test]
 fn glistener_elf_places_the_tenth_poison_counter_on_an_opponent() {
-    let mut board = damage_board(&[ELF]);
-    for _ in 0..10 {
-        board = board.permanent_or_hand("Glistener Elf", 0, 0, false);
-    }
+    let board = damage_board(&[ELF]).battlefield_n(0, "Glistener Elf", 10);
     let mut game = Game::new(board.libraries("Forest", 3).prepare());
-    let attacks: Vec<_> = (0..10).map(|id| (Driver::object(&game, id), P1)).collect();
+    let attacks: Vec<_> = (0..10).map(|id| (game.obj(id), P1)).collect();
     let row = damage_receipt(&mut game, &attacks, &[]);
     assert_eq!(row.actual.damage.unwrap().placements.len(), 10);
     assert_eq!(game.state.rules.players[1].poison_counters, 10.into());
     assert_eq!(game.state.rules.players[1].life, 40.into());
     assert_eq!(game.live_players(), [P0, P1, P2, P3]);
-    Driver::request(&mut game, u64::MAX);
+    game.req();
     assert_eq!(game.live_players(), [P0, P2, P3]);
     assert_eq!(
         game.trace()
@@ -204,20 +163,21 @@ fn redirect_board(watchers: &[&str]) -> Board {
     let mut records = vec![FLENSERMITE, RAM_GANG, PARIAH, OX];
     records.extend_from_slice(watchers);
     damage_board(&records)
-        .permanent_or_hand("Flensermite", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Yoked Ox", 0, 0, false)
-        .permanent_or_hand("Boggart Ram-Gang", 1, 1, false)
-        .permanent_or_hand("Pariah", 1, 1, true)
-        .permanent_or_hand("Plains", 1, 1, false)
-        .permanent_or_hand("Plains", 1, 1, false)
-        .permanent_or_hand("Plains", 1, 1, false)
+        .battlefield(0, "Flensermite")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Yoked Ox")
+        .battlefield(1, "Boggart Ram-Gang")
+        .hand(1, "Pariah")
+        .battlefield_n(1, "Plains", 3)
 }
 
 fn redirected_hits(game: &mut Game) -> (ObjectId, OccurrenceResult) {
-    let [flenser, ordinary, holder, ram] = [0, 1, 2, 3].map(|id| Driver::object(game, id));
+    let [flenser, ordinary, holder, ram] = [0, 1, 2, 3].map(|id| game.obj(id));
     main_of(game, P1);
-    cast_at(game, 4, TargetEntity::Object { object: holder }, &[5, 6, 7]);
+    game.play_spell(4)
+        .targets(vec![TargetEntity::Object { object: holder }])
+        .pay(&[5, 6, 7])
+        .to_priority();
     settle(game);
     main_of(game, P0);
     let receipt = damage_receipt(
@@ -232,13 +192,13 @@ fn redirected_hits(game: &mut Game) -> (ObjectId, OccurrenceResult) {
 fn nest_of_scarabs_binds_only_its_controllers_damage_counter_share() {
     let mut game = Game::new(
         redirect_board(&[NEST])
-            .permanent_or_hand("Nest of Scarabs", 0, 0, false)
-            .permanent_or_hand("Nest of Scarabs", 1, 1, false)
+            .battlefield(0, "Nest of Scarabs")
+            .battlefield(1, "Nest of Scarabs")
             .libraries("Forest", 3)
             .prepare(),
     );
     let (holder, receipt) = redirected_hits(&mut game);
-    assert_eq!(minus(&game, holder), 4.into());
+    assert_eq!(game.counters(holder, MINUS), 4.into());
     let placement = receipt
         .counter_changes
         .iter()
@@ -268,7 +228,7 @@ fn nest_of_scarabs_binds_only_its_controllers_damage_counter_share() {
         .unwrap();
     assert!(err.contains("snapshot is not reachable"), "{err}");
 
-    let [first, second] = [8, 9].map(|id| Driver::object(&game, id));
+    let [first, second] = [8, 9].map(|id| game.obj(id));
     settle(&mut game);
     let mut insects: Vec<_> = game
         .trace()
@@ -290,7 +250,7 @@ fn counter_order(
     source: ObjectId,
 ) -> Decision<Rules> {
     loop {
-        let request = Driver::request(game, u64::MAX);
+        let request = game.req();
         if let Reason::Replacement { affected } = request.reason {
             assert_eq!(request.player, chooser);
             assert_eq!(affected, Some(TargetEntity::Object { object: holder }));
@@ -312,9 +272,9 @@ fn counter_order(
         let answer = match request.reason {
             Reason::Attackers => request.attack(attacks.to_vec()),
             Reason::Blockers => request.block(vec![]),
-            _ => mtg_witness::temporary::pass(&request),
+            _ => default_answer(&request),
         };
-        game.respond(request.player, request.id, answer).unwrap();
+        game.reply(&request, answer);
     }
 }
 
@@ -324,7 +284,7 @@ fn choose_replacement(game: &mut Game, request: &Decision<Rules>, source: Object
             choice: ReplacementOption::Source { object: source },
         })
         .unwrap();
-    game.respond(request.player, request.id, answer).unwrap();
+    game.reply(request, answer);
 }
 
 fn reject_forged_order(game: &Game, mode: TraceMode, mutate: impl FnOnce(&mut Value), error: &str) {
@@ -346,36 +306,34 @@ fn reject_forged_order(game: &Game, mode: TraceMode, mutate: impl FnOnce(&mut Va
 
 #[test]
 fn damage_counter_orders_follow_apnap_then_source_and_survive_replay() {
-    let mut catalog = damage_catalog(&[SCRAPPER, OX, PARIAH, VIZIER]);
+    let mut catalog = mtg_witness::catalog(&[SCRAPPER, OX, PARIAH, VIZIER]);
     add_creature_counter_replacement(&mut catalog);
-    let mut board = Board::new(catalog, "damage-counter-apnap").step(TurnStep::PrecombatMain);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Scuzzback Scrapper", 2, 2, false);
-    }
+    let mut board = Board::from_catalog(catalog, "damage-counter-apnap").battlefield_n(
+        2,
+        "Scuzzback Scrapper",
+        4,
+    );
     for seat in [3, 1] {
         board = board
-            .permanent_or_hand("Yoked Ox", seat, seat, false)
-            .permanent_or_hand("Vizier of Remedies", seat, seat, false)
-            .permanent_or_hand("Sol Ring", seat, seat, false)
-            .permanent_or_hand("Pariah", seat, seat, true)
-            .permanent_or_hand("Plains", seat, seat, false)
-            .permanent_or_hand("Plains", seat, seat, false)
-            .permanent_or_hand("Plains", seat, seat, false);
+            .battlefield(seat, "Yoked Ox")
+            .battlefield(seat, "Vizier of Remedies")
+            .battlefield(seat, "Sol Ring")
+            .hand(seat, "Pariah")
+            .battlefield_n(seat, "Plains", 2)
+            .battlefield(seat, "Plains");
     }
     let prepared = board.libraries("Forest", 3).prepare();
     let mode = TraceMode::Detailed;
     let mut game = Game::with_trace(prepared, mode);
-    let [a, b, c, d] = [0, 1, 2, 3].map(|id| Driver::object(&game, id));
+    let [a, b, c, d] = [0, 1, 2, 3].map(|id| game.obj(id));
     let [left, subtract_left, add_left, right, add_right] =
-        [4, 5, 6, 11, 13].map(|id| Driver::object(&game, id));
+        [4, 5, 6, 11, 13].map(|id| game.obj(id));
     for (seat, aura, holder, mana) in [(P1, 14, right, [15, 16, 17]), (P3, 7, left, [8, 9, 10])] {
         main_of(&mut game, seat);
-        cast_at(
-            &mut game,
-            aura,
-            TargetEntity::Object { object: holder },
-            &mana,
-        );
+        game.play_spell(aura)
+            .targets(vec![TargetEntity::Object { object: holder }])
+            .pay(&mana)
+            .to_priority();
         settle(&mut game);
     }
     // Seat 3 is first after the active seat 2, before seat 1.
@@ -408,12 +366,9 @@ fn damage_counter_orders_follow_apnap_then_source_and_survive_replay() {
             let request = counter_order(&mut branch, &attacks, P1, right, source);
             choose_replacement(&mut branch, &request, add_right);
         }
-        assert_eq!(
-            Driver::request(&mut branch, u64::MAX).reason,
-            Reason::Priority
-        );
-        assert_eq!(minus(&branch, left), expected.into());
-        assert_eq!(minus(&branch, right), 2.into());
+        assert_eq!(branch.req().reason, Reason::Priority);
+        assert_eq!(branch.counters(left, MINUS), expected.into());
+        assert_eq!(branch.counters(right, MINUS), 2.into());
         if idx == 0 {
             assert_recoverable((&branch).into());
         }
@@ -426,21 +381,18 @@ fn jace_damage_game(spell: &str, raw: &str, animate: bool) -> Game {
     const ENSOUL: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
     let mut game = Game::new(
         damage_board(&[raw, JACE, COATING, ENSOUL])
-            .permanent_or_hand(spell, 0, 0, true)
-            .permanent_or_hand("Jace Beleren", 1, 1, false)
-            .permanent_or_hand("Liquimetal Coating", 0, 0, false)
-            .permanent_or_hand("Ensoul Artifact", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
+            .hand(0, spell)
+            .battlefield(1, "Jace Beleren")
+            .battlefield(0, "Liquimetal Coating")
+            .hand(0, "Ensoul Artifact")
+            .battlefield_n(0, "Island", 2)
+            .battlefield_n(0, "Mountain", 3)
             .libraries("Forest", 3)
             .prepare(),
     );
-    let holder = Driver::object(&game, 1);
+    let holder = game.obj(1);
     if animate {
-        let coating = Driver::object(&game, 2);
+        let coating = game.obj(2);
         Driver::action(
             &mut game,
             Action::ActivateAbility {
@@ -450,12 +402,10 @@ fn jace_damage_game(spell: &str, raw: &str, animate: bool) -> Game {
         );
         Driver::pick_object(&mut game, holder);
         settle(&mut game);
-        cast_at(
-            &mut game,
-            3,
-            TargetEntity::Object { object: holder },
-            &[4, 5],
-        );
+        game.play_spell(3)
+            .targets(vec![TargetEntity::Object { object: holder }])
+            .pay(&[4, 5])
+            .to_priority();
         settle(&mut game);
     }
     let characteristics = game.characteristics(holder).unwrap();
@@ -471,18 +421,19 @@ fn jace_damage_game(spell: &str, raw: &str, animate: bool) -> Game {
 fn wither_removes_loyalty_from_both_kinds_of_planeswalker() {
     for creature in [false, true] {
         let mut game = jace_damage_game("Puncture Blast", BLAST, creature);
-        let holder = Driver::object(&game, 1);
-        cast_at(
-            &mut game,
-            0,
-            TargetEntity::Object { object: holder },
-            &[6, 7, 8],
-        );
+        let holder = game.obj(1);
+        game.play_spell(0)
+            .targets(vec![TargetEntity::Object { object: holder }])
+            .pay(&[6, 7, 8])
+            .to_priority();
         let receipt = damage_receipt(&mut game, &[], &[]);
         let jace = game.current(holder).unwrap();
         assert_eq!(jace.counter_count(&CounterKind::Loyalty), 0.into());
         assert_eq!(jace.marked_damage, 0.into());
-        assert_eq!(minus(&game, holder), (if creature { 3 } else { 0 }).into());
+        assert_eq!(
+            game.counters(holder, MINUS),
+            (if creature { 3 } else { 0 }).into()
+        );
         assert_eq!(
             receipt.actual.damage.unwrap().placements.len(),
             usize::from(creature)
@@ -501,22 +452,21 @@ fn granted_infect_reads_control_departure_and_ability_loss_at_damage_time() {
     ] {
         let mut game = Game::new(
             damage_board(&[STRIKE, PYROMANCER, WORD, TURN_TO_FROG])
-                .permanent_or_hand("Prodigal Pyromancer", 0, 0, false)
-                .permanent_or_hand("Tainted Strike", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand(response, 1, 1, true)
-                .permanent_or_hand("Mountain", 1, 1, false)
-                .permanent_or_hand("Mountain", 1, 1, false)
-                .permanent_or_hand("Mountain", 1, 1, false)
-                .permanent_or_hand("Mountain", 1, 1, false)
-                .permanent_or_hand("Mountain", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
+                .battlefield(0, "Prodigal Pyromancer")
+                .hand(0, "Tainted Strike")
+                .battlefield(0, "Swamp")
+                .hand(1, response)
+                .battlefield_n(1, "Mountain", 5)
+                .battlefield(1, "Island")
                 .libraries("Forest", 2)
                 .prepare(),
         );
-        let dealer = Driver::object(&game, 0);
+        let dealer = game.obj(0);
         let source = TargetEntity::Object { object: dealer };
-        cast_at(&mut game, 1, source, &[2]);
+        game.play_spell(1)
+            .targets(vec![source])
+            .pay(&[2])
+            .to_priority();
         settle(&mut game);
         Driver::action(
             &mut game,
@@ -527,13 +477,16 @@ fn granted_infect_reads_control_departure_and_ability_loss_at_damage_time() {
         );
         let target = Driver::request(&mut game, 1);
         let answer = target.entity_targets(vec![TargetEntity::Player { player: P3 }]);
-        game.respond(target.player, target.id, answer).unwrap();
+        game.reply(&target, answer);
         let request = Driver::request(&mut game, 1);
         assert_eq!(request.player, P0);
         Driver::pass(&mut game);
         let request = Driver::request(&mut game, 1);
         assert_eq!(request.player, P1);
-        cast_at(&mut game, 3, source, mana);
+        game.play_spell(3)
+            .targets(vec![source])
+            .pay(mana)
+            .to_priority();
         let receipt = damage_receipt(&mut game, &[], &[]);
         let settlement = receipt.actual.damage.unwrap();
         assert_eq!(settlement.hits[0].source.object, dealer);

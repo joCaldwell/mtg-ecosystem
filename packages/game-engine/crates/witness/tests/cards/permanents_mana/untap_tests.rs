@@ -3,30 +3,17 @@
 //! Pinned CR506.4b,608.2b,609.3,701.26b,702.11b/18a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::record;
 
 fn prepared(rows: &[(&str, u8, bool)]) -> Prepared {
     let mut c = FixtureCatalog::Witness.get().clone();
-    for (header, raw) in [
-        (
-            mtg_witness::CURRENT_MANIFEST,
-            include_str!(
-                "../../../../../tests/fixtures/cards/b795ecfd-31ac-4a2a-9679-97b088932d93.json"
-            ),
-        ),
-        (
-            mtg_witness::CURRENT_MANIFEST,
-            include_str!(
-                "../../../../../tests/fixtures/cards/5820d760-8ed7-4abf-a959-c06ed86a3730.json"
-            ),
-        ),
-        (
-            mtg_witness::CURRENT_MANIFEST,
-            include_str!(
-                "../../../../../tests/fixtures/cards/ba5055ce-6809-47a4-bee6-fb97a5b60f8a.json"
-            ),
-        ),
+    for raw in [
+        record!("b795ecfd-31ac-4a2a-9679-97b088932d93"),
+        record!("5820d760-8ed7-4abf-a959-c06ed86a3730"),
+        record!("ba5055ce-6809-47a4-bee6-fb97a5b60f8a"),
     ] {
-        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(header, raw)
+        let mtg_compiler::CompileResult::Lowered { definition } =
+            mtg_witness::compile(mtg_witness::CURRENT_MANIFEST, raw)
         else {
             panic!("complete archived untap witness source must lower");
         };
@@ -38,7 +25,7 @@ fn prepared(rows: &[(&str, u8, bool)]) -> Prepared {
     }
     c.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     c.validate().unwrap();
-    let mut board = Board::new(c, "permanent-untap-source-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(c, "permanent-untap-source-witness");
     for &(name, seat, hand) in rows {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -46,24 +33,7 @@ fn prepared(rows: &[(&str, u8, bool)]) -> Prepared {
 }
 fn passive(g: &mut Game, quantum: u64) {
     let r = Driver::request(g, quantum);
-    let response = match r.clone() {
-        Decision {
-            reason: Reason::Priority,
-            ..
-        } => Answer::Pick {
-            picks: vec![vec![0]],
-        },
-        Decision {
-            reason: Reason::Attackers,
-            ..
-        } => r.attack(vec![]),
-        Decision {
-            reason: Reason::Blockers,
-            ..
-        } => r.block(vec![]),
-        other => panic!("untap passive {other:?}"),
-    };
-    g.respond(r.player, r.id, response).unwrap();
+    g.reply(&r, default_answer(&r));
 }
 fn priority(g: &mut Game, quantum: u64, seat: u8) {
     for _ in 0..8 {
@@ -138,39 +108,11 @@ fn pay(g: &mut Game, quantum: u64, target: ObjectId) {
                 r.activate_mana(land.id)
             }
             Decision {
-                shape:
-                    Shape::Pay {
-                        cost,
-                        pool:
-                            ManaPool {
-                                unrestricted: available,
-                                ..
-                            },
-                        ..
-                    },
                 reason: Reason::SpendMana { .. },
                 ..
             } => {
-                let mut rest = available.clone();
-                let mut spending = BTreeMap::<Color, Quantity>::new();
-                for c in &cost.colored {
-                    rest.get_mut(c).unwrap().subtract(&1.into());
-                    spending.entry(*c).or_default().add(&1.into());
-                }
-                let mut generic = cost.generic.clone();
-                for (c, n) in rest {
-                    let used = n.min(generic.clone());
-                    generic.subtract(&used);
-                    if used > Quantity::zero() {
-                        spending.entry(c).or_default().add(&used);
-                    }
-                }
-                assert_eq!(generic, Quantity::zero());
-                Answer::Pay {
-                    pay: PayAnswer::Spend {
-                        unrestricted: spending,
-                    },
-                }
+                g.complete_test_mana();
+                continue;
             }
             Decision {
                 reason: Reason::Priority,
@@ -178,12 +120,12 @@ fn pay(g: &mut Game, quantum: u64, target: ObjectId) {
             } => return,
             other => panic!("untap payment {other:?}"),
         };
-        g.respond(r.player, r.id, response).unwrap();
+        g.reply(&r, response);
     }
     panic!("untap payment bound");
 }
 fn cast(g: &mut Game, quantum: u64, card: u32, target: ObjectId) -> StackId {
-    let seat = g.current(Driver::object(g, card)).unwrap().controller.0;
+    let seat = g.current(g.obj(card)).unwrap().controller.0;
     priority(g, quantum, seat);
     Driver::answer(g, quantum, g.next_test_decision().cast(CardId(card)));
     pay(g, quantum, target);
@@ -242,7 +184,7 @@ fn permanent_untap_real_response_preserves_attacking_and_fizzles_swift() {
         }
         passive(&mut g, quantum);
     }
-    let attacker = Driver::object(&g, 0);
+    let attacker = g.obj(0);
     {
         let selected_answer = g.next_test_decision().attack(vec![(attacker, PlayerId(1))]);
         Driver::answer(&mut g, quantum, selected_answer)
@@ -286,18 +228,15 @@ fn permanent_untap_real_response_preserves_attacking_and_fizzles_swift() {
     assert_eq!(g.state.rules.players[1].life, 38.into());
     assert!(g.state.rules.combat.iter().any(|a| a.attacker == attacker));
     assert_eq!(
-        g.current(Driver::object(&g, 1)).unwrap().zone,
+        g.current(g.obj(1)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
     assert_eq!(
-        g.current(Driver::object(&g, 3)).unwrap().zone,
+        g.current(g.obj(3)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(1) }
     );
-    assert!(g.current(Driver::object(&g, 2)).unwrap().tapped);
-    assert!(
-        g.current(Driver::object(&g, 4)).unwrap().tapped
-            && g.current(Driver::object(&g, 5)).unwrap().tapped
-    );
+    assert!(g.current(g.obj(2)).unwrap().tapped);
+    assert!(g.current(g.obj(4)).unwrap().tapped && g.current(g.obj(5)).unwrap().tapped);
 }
 
 #[test]
@@ -316,7 +255,7 @@ fn permanent_untap_departure_and_real_bounce_flash_reentry_never_rebind_target()
     ]);
     for departure in [true, false] {
         let mut g = Game::with_trace(p.clone(), TraceMode::Detailed);
-        let original = Driver::object(&g, 0);
+        let original = g.obj(0);
         let burst = cast(&mut g, 1, 1, original);
         if departure {
             g.concede(PlayerId(1)).unwrap();
@@ -326,18 +265,15 @@ fn permanent_untap_departure_and_real_bounce_flash_reentry_never_rebind_target()
             cast(&mut g, 1, 3, original);
             resolve_to(&mut g, 1, 1);
             assert_eq!(
-                g.current(Driver::object(&g, 0)).unwrap().zone,
+                g.current(g.obj(0)).unwrap().zone,
                 Zone::Hand { owner: PlayerId(1) }
             );
             // Research Thief's exact Flash source permits this real reentry
             // while the original Burst remains below it on the stack.
             cast(&mut g, 1, 0, original);
             resolve_to(&mut g, 1, 1);
-            assert_ne!(Driver::object(&g, 0), original);
-            assert_eq!(
-                g.current(Driver::object(&g, 0)).unwrap().zone,
-                Zone::Battlefield
-            );
+            assert_ne!(g.obj(0), original);
+            assert_eq!(g.current(g.obj(0)).unwrap().zone, Zone::Battlefield);
             assert!(g.current(original).is_err());
         }
         resolve_to(&mut g, 1, 0);

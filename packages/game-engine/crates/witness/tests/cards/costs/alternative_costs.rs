@@ -7,16 +7,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 const GRIPTIDE: &str = record!("5a6bbc45-6cb8-40ff-9f7c-7b2c5713dd78");
@@ -37,33 +27,14 @@ fn evoke_candidate(d: &Decision<Rules>) -> bool {
     )
 }
 
-/// Pass priority and order triggers as offered until the stack is empty,
-/// then check state and prove replay from the journal.
 fn resolve_all(g: &mut Game) {
-    for _ in 0..48 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason == Reason::Priority && g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
+    g.resolve_with(|_, d| {
+        assert_eq!(d.reason, Reason::OrderTriggers, "{d:?}");
+        Answer::Order {
+            order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
         }
-        let answer = match &d.reason {
-            Reason::Priority => d
-                .pick_one(&Candidate::Action {
-                    action: Action::Pass,
-                })
-                .unwrap(),
-            Reason::OrderTriggers => {
-                checked(g);
-                Answer::Order {
-                    order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-                }
-            }
-            other => panic!("unexpected decision {other:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    panic!("the stack never emptied");
+    });
+    g.checked_recoverable();
 }
 
 /// Mulldrifter: "When this creature enters, draw two cards. Evoke {2}{U}."
@@ -306,7 +277,7 @@ fn a_graveyard_ability_returns_its_own_card_once() {
         (FIREWING_PHOENIX, "Firewing Phoenix", "Mountain", 4, hand),
     ] {
         let mut fixture = board(&[(record, Some(Tiers::EXECUTES))])
-            .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+            .graveyard(0, name)
             .permanent_or_hand(name, 0, 0, false);
         for _ in 0..2 * lands {
             fixture = fixture.permanent_or_hand(land, 0, 0, false);
@@ -362,7 +333,7 @@ fn a_graveyard_trigger_returns_its_own_card() {
     ] {
         let mut g = Game::with_trace(
             board(&[(record, Some(Tiers::EXECUTES))])
-                .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+                .graveyard(0, name)
                 .permanent_or_hand(name, 0, 0, false)
                 .permanent_or_hand("Swamp", 0, 0, true)
                 .libraries("Island", 8)
@@ -515,7 +486,7 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
     let game = |land: bool| {
         Game::with_trace(
             board(&[(FLAME_JAB, Some(Tiers::EXECUTES))])
-                .card("Flame Jab", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+                .graveyard(0, "Flame Jab")
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Lightning Bolt", 0, 0, true)
                 .permanent_or_hand(if land { "Forest" } else { "Lightning Bolt" }, 0, 0, true)
@@ -734,7 +705,7 @@ fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
                 fixture = fixture.permanent_or_hand(land, 0, 0, false);
             }
             for _ in 0..5 {
-                fixture = fixture.card("Swamp", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
+                fixture = fixture.graveyard(0, "Swamp");
             }
             if statue {
                 fixture = fixture.permanent_or_hand("God-Pharaoh's Statue", 1, 1, false);

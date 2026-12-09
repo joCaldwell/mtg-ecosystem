@@ -7,11 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Creature spells you cast with power 4 or greater cost {2} less to
 /// cast." (and an attack trigger)
@@ -31,20 +27,10 @@ const EVERBARK_SHAMAN: &str = record!("cf319bc8-2aed-4c2c-8ae0-b669d2cf613e");
 const DUNGROVE_ELDER: &str = record!("32083c9f-04c6-4b6f-9e24-cc8f3cae3e3e");
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen spell-scope witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 /// Seat 0's main phase with `cards` (name, seat, in hand) in order, so card
 /// `i` is `CardId(i)`.
 fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(
+    let catalog = mtg_witness::catalog_defs(
         [
             GORECLAW,
             URZAS_INCUBATOR,
@@ -54,25 +40,15 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
             DUNGROVE_ELDER,
             COUNTERSPELL,
         ]
-        .map(lowered),
+        .map(mtg_witness::lower),
     );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut b = Board::new(catalog, "cap70-spell-scope").step(TurnStep::PrecombatMain);
+    let mut b = Board::from_catalog(catalog, "cap70-spell-scope");
     for (name, seat, in_hand) in cards {
         b = b.permanent_or_hand(name, *seat, *seat, *in_hand);
     }
-    Game::with_trace(
-        b.libraries("Island", 8).seed([70; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    b.libraries("Island", 8)
+        .seed([70; 32])
+        .game(TraceMode::Detailed)
 }
 
 /// Pass priority, naming Dinosaur for any creature-type choice, until the
@@ -80,9 +56,9 @@ fn checked(g: &Game) {
 fn resolve(g: &mut Game) {
     let dinosaur = mtg_contracts::kir::CreatureType::from_name("Dinosaur").unwrap();
     for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if let Ok(answer) = d.pick_one(&Candidate::CreatureType { kind: dinosaur }) {
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
             continue;
         }
         if g.state.rules.stack.is_empty() && d.reason == Reason::Priority {
@@ -146,16 +122,15 @@ fn read(g: &mut Game, card: u32, read: &Read) {
             islands,
             resolves,
         } => {
-            Driver::cast(g, CardId(card));
-            Driver::pay(g, lands);
+            g.play_spell(card).pay(lands).to_priority();
             let spell = g.state.rules.stack[0].id;
             Driver::pass(g);
             Driver::cast(g, CardId(*counter));
-            let d = Driver::request(g, u64::MAX);
+            let d = g.req();
             let answer = d.pick_one(&Candidate::Stack { stack: spell }).unwrap();
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
             Driver::pay(g, islands);
-            checked(g);
+            g.checked_recoverable();
             resolve(g);
             let zone = g.current(g.object_id(CardId(card)).unwrap()).unwrap().zone;
             assert_eq!(
@@ -288,11 +263,10 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
         for (card, probe) in &reads {
             let mut g = game(&cards);
             if let Some(lands) = setup {
-                Driver::cast(&mut g, CardId(0));
-                Driver::pay(&mut g, lands);
+                g.play_spell(0).pay(lands).to_priority();
                 resolve(&mut g);
             }
-            checked(&g);
+            g.checked_recoverable();
             read(&mut g, *card, probe);
         }
     }

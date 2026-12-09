@@ -12,13 +12,8 @@ mod revealed_prefix;
 
 use mtg_contracts::kir::{LibraryPartitionDestination, Tiers, definition_tiers};
 use mtg_core::testkit::*;
+use mtg_witness::record;
 use serde_json::{Value, json};
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 const TO_BOTTOM: Reason<Rules> = Reason::LibraryPartition {
     destination: LibraryPartitionDestination::Bottom,
@@ -49,29 +44,12 @@ const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 
 const SEED: [u8; 32] = [7; 32];
 
-/// A seeded board whose catalog adds `cards`, each compiled from frozen
-/// source with `Executes` qualification.
 fn board(cards: &[&str]) -> Board {
-    Board::new(catalog(cards), "r4-library-witness")
-        .step(TurnStep::PrecombatMain)
-        .seed(SEED)
+    Board::from_catalog(catalog(cards), "r4-library-witness").seed(SEED)
 }
 
-/// The witness catalog with `cards` added; see [`board`].
 fn catalog(cards: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &raw in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen library witness failed: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+    mtg_witness::catalog_executes(cards)
 }
 
 fn identity(name: &str) -> String {
@@ -82,18 +60,12 @@ fn identity_in(catalog: &Catalog, name: &str) -> String {
     oracle_id(catalog, name).to_owned()
 }
 
-/// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
     assert_restorable(g);
 }
 
 fn observation(g: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        g.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("missing observation for seat {seat}");
-    };
-    o
+    g.observe_seat(seat)
 }
 
 /// CR 401.2, 701.23a: at the next decision, the chooser's observation holds
@@ -120,28 +92,15 @@ fn private_to(g: &mut Game, chooser: u8, cards: usize) {
     }
 }
 
-/// Pass priority until the next decision that is not priority.
 fn next_choice(g: &mut Game) -> Decision<Rules> {
-    for _ in 0..16 {
-        let d = Driver::request(g, 1);
-        if d.reason != Reason::Priority {
-            return d;
-        }
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("no choice within 16 priority passes")
+    g.next_choice()
 }
 
 /// The pending decision is `seat`'s `reason`; answer it with `objects`.
 fn answer(g: &mut Game, seat: u8, reason: Reason<Rules>, objects: &[ObjectId]) -> Decision<Rules> {
-    let d = next_choice(g);
+    let d = g.next_choice();
     assert_eq!((d.player, &d.reason), (PlayerId(seat), &reason), "{d:?}");
-    checked(g);
+    assert_restorable(g);
     let indices = objects
         .iter()
         .map(|object| d.index(&Candidate::Object { object: *object }).unwrap())
@@ -152,44 +111,22 @@ fn answer(g: &mut Game, seat: u8, reason: Reason<Rules>, objects: &[ObjectId]) -
             picks: vec![indices],
         },
     };
-    g.respond(d.player, d.id, response).unwrap();
+    g.reply(&d, response);
     d
 }
 
 fn optional(g: &mut Game, seat: u8, accept: bool) {
-    let d = next_choice(g);
+    let d = g.next_choice();
     assert_eq!(
         (d.player, &d.reason),
         (PlayerId(seat), &Reason::OptionalEffect)
     );
-    checked(g);
-    let flag = if accept { Flag::Accept } else { Flag::Decline };
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Flag { flag }).unwrap(),
-    )
-    .unwrap();
+    assert_restorable(g);
+    g.answer_optional(accept);
 }
 
-/// Resolve to an empty stack, then prove replay from the journal.
 fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("no empty-stack priority");
+    g.settle_and_recover();
 }
 
 fn library(g: &Game, seat: u8) -> Vec<CardId> {
@@ -1116,7 +1053,7 @@ fn zur_finding(murder: bool, aura: (&str, &str), bears: &[u8]) -> Game {
                 Driver::pay(&mut g, &[2, 3, 4]);
                 continue;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![(zur, PlayerId(1))]),
             Reason::OptionalEffect if r.player == PlayerId(0) => {
                 r.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap()
@@ -1140,7 +1077,7 @@ fn finish_combat(g: &mut Game) {
             return;
         }
         let answer = match &r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Blockers => r.block(vec![]),
             other => panic!("unexpected decision {other:?}"),
         };

@@ -1,6 +1,8 @@
 //! Independent player-facing regression evidence for damage and hidden draws.
-use crate::support::visible_controller;
-use crate::support::{action_scenario, input, observe, reject, replay_equal, request};
+use crate::support::{
+    action_scenario, input, observe, pass_default, reject, replay_equal, request,
+    visible_controller,
+};
 use mtg_contracts::Quantity;
 use mtg_core::*;
 
@@ -9,40 +11,13 @@ const ISAMARU: &str = "cfb756dd-6fe1-430a-8f04-8b10cac62a86";
 fn library_prepared() -> Prepared {
     action_scenario(ScenarioConfig::commander_library())
 }
-fn passive(req: Decision<Viewer>) -> Answer {
-    match req.clone() {
-        Decision {
-            reason: Reason::Priority,
-            ..
-        } => Answer::Pick {
-            picks: vec![vec![0]],
-        },
-        Decision {
-            reason: Reason::Attackers,
-            ..
-        } => req.attack(vec![]),
-        Decision {
-            reason: Reason::Blockers,
-            ..
-        } => req.block(vec![]),
-        found @ Decision {
-            reason: Reason::Discard,
-            ..
-        } => {
-            let count = found.required_count();
-            let candidates = found.objects_offered();
-            req.pick_objects(candidates.into_iter().take(count).collect())
-        }
-        _ => panic!("unexpected passive request"),
-    }
-}
 fn until(game: &mut Game, wanted: impl Fn(&Game, &Decision<Viewer>) -> bool) {
     for _ in 0..250 {
         let req = request(game).1;
         if wanted(game, &req) {
             return;
         }
-        input(game, passive(req));
+        input(game, pass_default(&req));
     }
     panic!("expected boundary not reached")
 }
@@ -304,6 +279,6 @@ fn declined_tuck_has_hidden_draw_replacement_then_exactly_one_draw_and_recast() 
             Quantity::from(if to_command { 2 } else { 0 })
         );
         assert_eq!(library_order(&branch, owner), vec![CardId(10), CardId(11)]);
-        replay_equal(&branch, &prepared);
+        replay_equal(&branch, &prepared, TraceMode::Detailed);
     }
 }

@@ -2,11 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const REDIRECT: &str = record!("74a7d880-5a49-412b-af4d-0b4cdb8453ee");
 const SHUNT: &str = record!("e714bcfb-b451-4b7b-ab60-4cb845c75647");
@@ -23,32 +19,6 @@ const WILLBENDER: &str = record!("0aae277e-e58e-4115-b5fd-0459451e17ec");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const Q: u64 = 1;
-
-fn catalog(records: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for record in records {
-        let result = mtg_witness::compile_pinned(record);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("retarget fixture did not lower: {result:?}");
-        };
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
-fn board(records: &[&str]) -> Board {
-    Board::new(catalog(records), "retarget").step(TurnStep::PrecombatMain)
-}
-
-fn game(board: Board) -> Game {
-    Game::with_trace(board.libraries("Forest", 8).prepare(), TraceMode::Detailed)
-}
 
 fn top(g: &Game) -> &StackInstance {
     g.state.rules.stack.last().unwrap()
@@ -86,7 +56,7 @@ fn resolving(g: &mut Game) -> Decision<Rules> {
 
 fn object(g: &Game, card: u32) -> Candidate<Rules> {
     Candidate::Object {
-        object: Driver::object(g, card),
+        object: g.obj(card),
     }
 }
 
@@ -129,19 +99,21 @@ fn recover(g: &Game) {
 
 #[test]
 fn redirect_changes_a_mixed_modal_tuple_without_changing_its_modes() {
-    let mut b = board(&[REDIRECT, PRIMAL_COMMAND])
-        .permanent_or_hand("Primal Command", 0, 0, true)
-        .permanent_or_hand("Redirect", 1, 1, true)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    for _ in 0..5 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let mut g = game(
-        b.permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false),
-    );
+    let b = Board::from_catalog(
+        mtg_witness::catalog(&[REDIRECT, PRIMAL_COMMAND]),
+        "retarget",
+    )
+    .hand(0, "Primal Command")
+    .hand(1, "Redirect")
+    .battlefield(0, "Sol Ring")
+    .battlefield(1, "Sol Ring")
+    .battlefield(1, "Grizzly Bears")
+    .battlefield_n(0, "Forest", 5);
+    let mut g = b
+        .battlefield(1, "Island")
+        .battlefield(1, "Island")
+        .libraries("Forest", 8)
+        .game(TraceMode::Detailed);
     let player0 = Candidate::Player { player: P0 };
     let player1 = Candidate::Player { player: P1 };
     let ring0 = object(&g, 2);
@@ -186,7 +158,7 @@ fn redirect_changes_a_mixed_modal_tuple_without_changing_its_modes() {
 fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets() {
     use mtg_contracts::kir::{DamageTo, Ref, Tiers, definition_tiers};
 
-    let mut catalog = catalog(&[REDIRECT, SHUNT]);
+    let mut catalog = mtg_witness::catalog(&[REDIRECT, SHUNT]);
     let bolt = catalog
         .definitions
         .iter_mut()
@@ -217,19 +189,16 @@ fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets(
         .collect();
     bolt.capabilities = bolt.requirements();
     assert_eq!(definition_tiers(bolt).unwrap(), Tiers::SEARCH_HOSTING);
-    let mut g = game(
-        Board::new(catalog, "retarget-independent-occurrences")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Separate damage occurrences", 0, 0, true)
-            .permanent_or_hand("Redirect", 1, 1, true)
-            .permanent_or_hand("Shunt", 1, 1, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false),
-    );
+    let mut g = Board::from_catalog(catalog, "retarget-independent-occurrences")
+        .hand(0, "Separate damage occurrences")
+        .hand(1, "Redirect")
+        .hand(1, "Shunt")
+        .battlefield(0, "Mountain")
+        .battlefield_n(1, "Island", 2)
+        .battlefield_n(1, "Mountain", 2)
+        .battlefield(1, "Mountain")
+        .libraries("Forest", 8)
+        .game(TraceMode::Detailed);
     let p0 = Candidate::Player { player: P0 };
     let p1 = Candidate::Player { player: P1 };
     Driver::cast(&mut g, CardId(0));
@@ -240,9 +209,7 @@ fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets(
     let original = top(&g).id;
     let d = priority(&mut g, P1);
     assert!(!d.candidates.contains(&Candidate::Action {
-        action: Action::Cast {
-            card: Driver::object(&g, 2)
-        },
+        action: Action::Cast { card: g.obj(2) },
     }));
     cast_target(&mut g, 1, stack(original), &[4, 5]);
     let d = resolving(&mut g);
@@ -280,22 +247,18 @@ fn separate_damage_occurrences_keep_their_allocation_and_count_repeated_targets(
 
 #[test]
 fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
-    let mut g = game(
-        board(&[WILD_RICOCHET, SHUNT])
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Wild Ricochet", 1, 1, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Llanowar Elves", 1, 1, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Shunt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
-    );
+    let mut g = Board::from_catalog(mtg_witness::catalog(&[WILD_RICOCHET, SHUNT]), "retarget")
+        .hand(0, "Unsummon")
+        .hand(1, "Wild Ricochet")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Llanowar Elves")
+        .battlefield(0, "Island")
+        .battlefield_n(1, "Mountain", 4)
+        .hand(0, "Shunt")
+        .battlefield_n(0, "Mountain", 2)
+        .battlefield(0, "Mountain")
+        .libraries("Forest", 8)
+        .game(TraceMode::Detailed);
     let first = object(&g, 2);
     let second = object(&g, 3);
     cast_target(&mut g, 0, first, &[4]);
@@ -314,7 +277,7 @@ fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
         panic!("expected original and copy");
     };
     assert_eq!(original.id, spell);
-    assert_eq!(original.targets, vec![Driver::object(&g, 3)]);
+    assert_eq!(original.targets, vec![g.obj(3)]);
     assert_eq!(copy.targets, original.targets);
     assert_eq!(copy.controller, P1);
     let copied = copy.id;
@@ -348,16 +311,16 @@ fn wild_ricochet_copies_the_changed_targets_of_the_live_spell() {
 fn ward_uses_the_affected_spell_controller_for_both_match_and_payment() {
     for opposing_spell in [false, true] {
         let guard_owner = if opposing_spell { 1 } else { 0 };
-        let mut g = game(
-            board(&[REDIRECT, GUARD])
-                .permanent_or_hand("Unsummon", 0, 0, true)
-                .permanent_or_hand("Redirect", 1, 1, true)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Tomakul Honor Guard", guard_owner, guard_owner, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false),
-        );
+        let mut g = Board::from_catalog(mtg_witness::catalog(&[REDIRECT, GUARD]), "retarget")
+            .hand(0, "Unsummon")
+            .hand(1, "Redirect")
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(guard_owner, "Tomakul Honor Guard")
+            .battlefield(0, "Island")
+            .battlefield(1, "Island")
+            .battlefield(1, "Island")
+            .libraries("Forest", 8)
+            .game(TraceMode::Detailed);
         let bears = object(&g, 2);
         let guard = object(&g, 3);
         cast_target(&mut g, 0, bears, &[4]);
@@ -381,7 +344,7 @@ fn ward_uses_the_affected_spell_controller_for_both_match_and_payment() {
                     flag: Flag::Decline,
                 })
                 .unwrap();
-            g.respond(d.player, d.id, decline).unwrap();
+            g.reply(&d, decline);
             assert_eq!(Driver::request(&mut g, Q).reason, Reason::Priority);
             assert!(g.state.rules.stack.is_empty());
             assert_eq!(g.state.rules.objects[&CardId(3)].zone, Zone::Battlefield);
@@ -398,22 +361,21 @@ fn ward_uses_the_affected_spell_controller_for_both_match_and_payment() {
 
 #[test]
 fn redirect_switches_the_target_branch_of_unsubstantiate() {
-    let mut g = game(
-        board(&[REDIRECT, UNSUBSTANTIATE, THINK_TWICE])
-            .permanent_or_hand("Think Twice", 0, 0, true)
-            .permanent_or_hand("Unsubstantiate", 1, 1, true)
-            .permanent_or_hand("Redirect", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[5, 6]);
+    let mut g = Board::from_catalog(
+        mtg_witness::catalog(&[REDIRECT, UNSUBSTANTIATE, THINK_TWICE]),
+        "retarget",
+    )
+    .hand(0, "Think Twice")
+    .hand(1, "Unsubstantiate")
+    .hand(0, "Redirect")
+    .battlefield(0, "Grizzly Bears")
+    .battlefield(0, "Sol Ring")
+    .battlefield_n(0, "Island", 4)
+    .battlefield(1, "Island")
+    .battlefield(1, "Island")
+    .libraries("Forest", 8)
+    .game(TraceMode::Detailed);
+    g.play_spell(0).pay(&[5, 6]).to_priority();
     let spell = top(&g).id;
     priority(&mut g, P1);
     cast_target(&mut g, 1, stack(spell), &[9, 10]);
@@ -429,7 +391,7 @@ fn redirect_switches_the_target_branch_of_unsubstantiate() {
     recover(&g);
     assert_eq!(top(&g).id, unsubstantiate);
     assert!(top(&g).stack_targets.is_empty());
-    assert_eq!(top(&g).targets, vec![Driver::object(&g, 3)]);
+    assert_eq!(top(&g).targets, vec![g.obj(3)]);
     assert_eq!(resolving(&mut g).reason, Reason::Priority);
     assert_eq!(top(&g).id, spell);
     assert_eq!(
@@ -457,33 +419,31 @@ fn a_spell_changes_the_targets_of_an_ability() {
         ("Malfunction, activated", 8, false, true),
         ("Malfunction, trigger, no alternative", 8, true, false),
     ] {
-        let mut b = board(&[SWAT, MALFUNCTION, EXCLUSION_MAGE, PYROMANCER, GUARD])
-            .permanent_or_hand("Exclusion Mage", 0, 0, true)
-            .permanent_or_hand("Prodigal Pyromancer", 0, 0, false);
-        for _ in 0..3 {
-            b = b.permanent_or_hand("Island", 0, 0, false);
-        }
+        let mut b = Board::from_catalog(
+            mtg_witness::catalog(&[SWAT, MALFUNCTION, EXCLUSION_MAGE, PYROMANCER, GUARD]),
+            "retarget",
+        )
+        .hand(0, "Exclusion Mage")
+        .battlefield(0, "Prodigal Pyromancer")
+        .battlefield_n(0, "Island", 3);
         b = b
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Deflecting Swat", 1, 1, true)
-            .permanent_or_hand("Untimely Malfunction", 1, 1, true);
-        for _ in 0..3 {
-            b = b.permanent_or_hand("Mountain", 1, 1, false);
-        }
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(0, "Grizzly Bears")
+            .hand(1, "Deflecting Swat")
+            .hand(1, "Untimely Malfunction");
+        b = b.battlefield_n(1, "Mountain", 3);
         if guard {
-            b = b.permanent_or_hand("Tomakul Honor Guard", 1, 1, false);
+            b = b.battlefield(1, "Tomakul Honor Guard");
         }
-        let mut g = game(b);
+        let mut g = b.libraries("Forest", 8).game(TraceMode::Detailed);
         let bears = object(&g, 5);
         if trigger {
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[2, 3, 4]);
+            g.play_spell(0).pay(&[2, 3, 4]).to_priority();
             let d = resolving(&mut g);
             assert!(matches!(d.reason, Reason::Targets { .. }), "{name}: {d:?}");
             answer(&mut g, &d, &[std::slice::from_ref(&bears)]);
         } else {
-            let pyromancer = Driver::object(&g, 1);
+            let pyromancer = g.obj(1);
             Driver::action(
                 &mut g,
                 Action::ActivateAbility {
@@ -515,7 +475,7 @@ fn a_spell_changes_the_targets_of_an_ability() {
         if !guard {
             assert_eq!(d.reason, Reason::Priority, "{name}");
             assert_eq!(top(&g).id, ability, "{name}");
-            assert_eq!(top(&g).targets, vec![Driver::object(&g, 5)], "{name}");
+            assert_eq!(top(&g).targets, vec![g.obj(5)], "{name}");
             assert_eq!(resolving(&mut g).reason, Reason::Priority);
             assert_eq!(
                 g.state.rules.objects[&CardId(5)].zone,
@@ -535,7 +495,7 @@ fn a_spell_changes_the_targets_of_an_ability() {
             panic!("{name}: the ability and its ward trigger");
         };
         assert_eq!(entry.id, ability, "{name}");
-        let guard = Driver::object(&g, 12);
+        let guard = g.obj(12);
         let targeted = if trigger {
             entry.targets == [guard]
         } else {
@@ -550,7 +510,7 @@ fn a_spell_changes_the_targets_of_an_ability() {
                 flag: Flag::Decline,
             })
             .unwrap();
-        g.respond(d.player, d.id, decline).unwrap();
+        g.reply(&d, decline);
         assert_eq!(
             Driver::request(&mut g, Q).reason,
             Reason::Priority,
@@ -568,21 +528,22 @@ fn a_spell_changes_the_targets_of_an_ability() {
 /// own target (CR 115.5), and Bolt is never offered as Bolt's new target.
 #[test]
 fn an_ability_changes_the_target_of_a_spell() {
-    let mut b = board(&[WILLBENDER])
-        .permanent_or_hand("Willbender", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 1, 1, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    for _ in 0..5 {
-        b = b.permanent_or_hand("Island", 0, 0, false);
-    }
-    let mut g = game(b.permanent_or_hand("Mountain", 1, 1, false));
-    let willbender = Driver::object(&g, 0);
+    let b = Board::from_catalog(mtg_witness::catalog(&[WILLBENDER]), "retarget")
+        .hand(0, "Willbender")
+        .hand(1, "Lightning Bolt")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield_n(0, "Island", 5);
+    let mut g = b
+        .battlefield(1, "Mountain")
+        .libraries("Forest", 8)
+        .game(TraceMode::Detailed);
+    let willbender = g.obj(0);
     Driver::action(&mut g, Action::CastFaceDown { card: willbender });
     Driver::request(&mut g, Q);
     Driver::pay(&mut g, &[4, 5, 6]);
     assert_eq!(resolving(&mut g).reason, Reason::Priority);
-    let willbender = Driver::object(&g, 0);
+    let willbender = g.obj(0);
     assert!(g.current(willbender).unwrap().face_down);
     priority(&mut g, P1);
     let bears = object(&g, 2);
@@ -609,9 +570,7 @@ fn an_ability_changes_the_target_of_a_spell() {
     assert_eq!(top(&g).id, bolt);
     assert_eq!(
         top(&g).entity_targets,
-        [TargetEntity::Object {
-            object: Driver::object(&g, 3)
-        }]
+        [TargetEntity::Object { object: g.obj(3) }]
     );
     assert_eq!(resolving(&mut g).reason, Reason::Priority);
     assert!(g.state.rules.stack.is_empty());

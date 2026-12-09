@@ -3,39 +3,14 @@
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 const ASSAULT: &str = record!("fcdeb83f-531c-4087-9254-7f19eb065f00");
 const WARRANT: &str = record!("19053c47-97ce-4a25-a92c-1f4061e85bf3");
 
 fn board(record: &str) -> Board {
-    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(record)
-    else {
-        panic!("expected a split spell")
-    };
+    let definition = mtg_witness::lower_tiers(record, mtg_contracts::kir::Tiers::EXECUTES);
     assert_eq!(definition.layout, FaceLayout::Split);
-    assert_eq!(
-        mtg_contracts::kir::definition_tiers(&definition).unwrap(),
-        mtg_contracts::kir::Tiers::EXECUTES
-    );
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "split").step(TurnStep::PrecombatMain)
-}
-
-fn view(game: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        game.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("missing observation")
-    };
-    view
+    Board::from_catalog(mtg_witness::catalog_defs([definition]), "split")
 }
 
 #[test]
@@ -45,12 +20,11 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         (CardFace::Front, Color::R, 1, "Mountain", vec![1]),
         (CardFace::Back, Color::G, 4, "Forest", vec![1, 2, 3, 4]),
     ] {
-        let mut setup = board(ASSAULT).permanent_or_hand("Assault", 0, 0, true);
-        for _ in &payment {
-            setup = setup.permanent_or_hand(land, 0, 0, false);
-        }
+        let setup = board(ASSAULT)
+            .hand(0, "Assault")
+            .battlefield_n(0, land, payment.len());
         let mut game = Game::new(setup.empty_libraries().prepare());
-        let hand = Driver::object(&game, 0);
+        let hand = game.obj(0);
         let legal = Driver::request(&mut game, 1);
         assert!(
             legal
@@ -67,7 +41,7 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
                 .is_some()
         );
 
-        let own = view(&game, 0);
+        let own = game.observe_seat(0);
         let row = own.view.objects.iter().find(|o| o.faces.is_some()).unwrap();
         let faces = row.faces.as_ref().unwrap();
         assert_eq!(
@@ -75,7 +49,7 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
             ("Assault", "Battery", None)
         );
         assert!(
-            view(&game, 1)
+            game.observe_seat(1)
                 .view
                 .objects
                 .iter()
@@ -110,7 +84,7 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         };
         game.submit(receipt).unwrap();
         let next = Driver::request(&mut game, 1);
-        let stack = view(&game, 1);
+        let stack = game.observe_seat(1);
         let row = stack
             .view
             .objects
@@ -124,10 +98,10 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         assert_eq!(stack.view.stack[0].mana_value, Some(value.into()));
         // COR-20: the old hand ID has departed and names no characteristics.
         assert!(game.color_layer(hand).is_err());
-        let old_spell = game.current(Driver::object(&game, 0)).unwrap().clone();
+        let old_spell = game.current(game.obj(0)).unwrap().clone();
         let snapshot = game.snapshot().unwrap();
         game = restore_snapshot(&game, &snapshot);
-        assert_eq!(view(&game, 1), stack);
+        assert_eq!(game.observe_seat(1), stack);
         if face == CardFace::Front {
             let answer = next
                 .pick_one(&Candidate::Player {
@@ -146,7 +120,7 @@ fn split_halves_use_their_own_payment_targets_text_and_resolution() {
         let departed = game.object_facts(&old_spell);
         assert!(query::ObjectFacts::current(&departed).is_none());
         assert!(query::ObjectFacts::structural(&departed).is_none());
-        let view = view(&game, 1);
+        let view = game.observe_seat(1);
         let card = view
             .view
             .objects
@@ -189,7 +163,7 @@ fn split_combines_types_in_each_nonstack_zone_and_checks_each_half_before_castin
     let mut game = Game::new(setup.empty_libraries().prepare());
     let decision = Driver::request(&mut game, 1);
     for (i, zone) in zones.into_iter().enumerate() {
-        let id = Driver::object(&game, i as u32);
+        let id = game.obj(i as u32);
         let object = game.current(id).unwrap();
         let predicate = kir::Pred(vec![
             kir::Atom::Type {
@@ -234,21 +208,21 @@ fn split_combines_types_in_each_nonstack_zone_and_checks_each_half_before_castin
             matches!(zone, Zone::Hand { .. })
         );
     }
-    let id = Driver::object(&game, 0);
+    let id = game.obj(0);
     Driver::action(&mut game, Action::CastBackFace { card: id });
     Driver::request(&mut game, 1);
-    let half = game.characteristics(Driver::object(&game, 0)).unwrap();
+    let half = game.characteristics(game.obj(0)).unwrap();
     assert!(half.has_type(CardKind::Sorcery) && !half.has_type(CardKind::Instant));
     assert_eq!(half.printed_mana_value(), 5.into());
     // CR 709.3b: on the stack only the cast half's name.
-    let spell = game.current(Driver::object(&game, 0)).unwrap();
+    let spell = game.current(game.obj(0)).unwrap();
     let facts = game.object_facts(spell);
     for (name, named) in [("Warden", query::Tri::Yes), ("Warrant", query::Tri::No)] {
         let atom = kir::Atom::Named { name: name.into() };
         assert_eq!(query::matches_atom(&facts, me, &atom), named);
     }
     let names = |seat: u8, zone: Zone| {
-        view(&game, seat)
+        game.observe_seat(seat)
             .view
             .objects
             .into_iter()

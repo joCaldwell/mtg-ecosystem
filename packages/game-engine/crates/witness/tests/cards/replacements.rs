@@ -71,28 +71,26 @@ fn draw_instruction_settles_before_individual_draw_attempts() {
         ("Sign in Blood", "Swamp", true, 0, false, false, 3),
         ("Sign in Blood", "Swamp", true, 0, false, true, 3),
     ] {
-        let mut board = Board::new(catalogue(skip_empty), "e3-draw-count")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand(land, 0, 0, false)
-            .permanent_or_hand(land, 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false);
+        let mut board = Board::from_catalog(catalogue(skip_empty), "e3-draw-count")
+            .hand(0, name)
+            .battlefield_n(0, land, 2)
+            .battlefield(0, "Grizzly Bears");
         if keep_card {
-            board = board.permanent_or_hand("Island", 0, 0, true);
+            board = board.hand(0, "Island");
         }
         for _ in 0..library_count {
             board = board.card("Island", 0, 0, Zone::Library { owner: p });
         }
-        let mut game = Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed);
+        let mut game = board.empty_libraries().game(TraceMode::Detailed);
         game.actual_journal = Some(Box::default());
         let target = if target_player {
             TargetEntity::Player { player: p }
         } else {
             TargetEntity::Object {
-                object: Driver::object(&game, 3),
+                object: game.obj(3),
             }
         };
-        mtg_witness::equipped::cast(&mut game, u64::MAX, 0, vec![target]);
+        game.play_spell(0).targets(vec![target]).resolve();
         let journal = game.actual_journal.take().unwrap();
         let draws: Vec<_> = journal
             .actuals
@@ -161,19 +159,15 @@ fn life_gain_quantity_replacement_settles_mana_ability_gain_once() {
                 factor: Quantity::from(2),
             },
         );
-        let mut g = Game::with_trace(
-            Board::new(catalog, "e3-life-gain")
-                .step(TurnStep::PrecombatMain)
-                .permanent_or_hand("Pristine Talisman", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", controller, controller, false)
-                .empty_libraries()
-                .prepare(),
-            TraceMode::Detailed,
-        );
-        let source = Driver::object(&g, 0);
+        let mut g = Board::from_catalog(catalog, "e3-life-gain")
+            .battlefield(0, "Pristine Talisman")
+            .battlefield(controller, "Grizzly Bears")
+            .empty_libraries()
+            .game(TraceMode::Detailed);
+        let source = g.obj(0);
         g.actual_journal = Some(Box::default());
         Driver::action(&mut g, Action::ActivateMana { object: source });
-        Driver::request(&mut g, u64::MAX);
+        g.req();
         let journal = g.actual_journal.take().unwrap();
         let (gain, change) = journal
             .actuals
@@ -212,11 +206,7 @@ fn life_gain_quantity_replacement_settles_mana_ability_gain_once() {
     }
 }
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "If an effect would create one or more tokens under your control, it
 /// creates twice that many of those tokens instead. / If an effect would put
@@ -231,13 +221,6 @@ const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 /// "Put a +1/+1 counter on each of up to two target creatures."
 const GIRD_FOR_BATTLE: &str = record!("bc72d463-8818-4c19-bd5a-f47841d1adb0");
 
-fn lowered(raw: &str) -> Definition {
-    match mtg_witness::compile_pinned(raw) {
-        mtg_compiler::CompileResult::Lowered { definition } => *definition,
-        other => panic!("frozen replacement witness failed: {other:?}"),
-    }
-}
-
 /// "Put a +1/+1 counter on target creature."
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 /// "Vigilance / This creature enters with three +1/+1 counters on it."
@@ -247,31 +230,12 @@ const FAITHFUL_WATCHDOG: &str = record!("139fb542-89fd-4b9e-87e6-ec925bcca93a");
 const HISTORY_OF_BENALIA: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
 
 const P0: PlayerId = PlayerId(0);
-fn catalog(records: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        catalog.definitions.push(lowered(raw));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
-fn board(records: &[&str]) -> Board {
-    Board::new(catalog(records), "e2-replacements").step(TurnStep::PrecombatMain)
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
 /// Pass priority until a decision other than priority, or an empty stack.
 fn until_choice(g: &mut Game) -> Decision<Rules> {
     for _ in 0..48 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason != Reason::Priority || g.state.rules.stack.is_empty() {
-            checked(g);
+            assert_restorable(g);
             return d;
         }
         Driver::pass(g);
@@ -293,15 +257,7 @@ fn pick(g: &mut Game, d: &Decision<Rules>, objects: &[ObjectId]) {
             d.index(&candidate).unwrap()
         })
         .collect();
-    g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
-}
-
-fn plus(g: &Game, card: u32) -> Quantity {
-    g.current(Driver::object(g, card))
-        .unwrap()
-        .plus_one_counters
-        .clone()
+    g.reply(d, Answer::Pick { picks: vec![picks] });
 }
 
 fn named(g: &Game, name: &str) -> ObjectId {
@@ -357,19 +313,22 @@ fn counter_lineage(
 /// 1 × 2 + 1 = 3. The choice suspends the resolution unwritten and replays
 /// it, recoverably at every quantum and in every trace mode.
 fn scales_and_season(scales_first: bool) -> (Game, ActualJournal) {
-    let p = board(&[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON])
-        .permanent_or_hand("Battlegrowth", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Hardened Scales", 0, 0, false)
-        .permanent_or_hand("Doubling Season", 0, 0, false)
-        .libraries("Island", 6)
-        .seed([12; 32])
-        .prepare();
+    let p = Board::from_catalog(
+        mtg_witness::catalog(&[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON]),
+        "e2-replacements",
+    )
+    .hand(0, "Battlegrowth")
+    .battlefield(0, "Forest")
+    .battlefield(0, "Grizzly Bears")
+    .battlefield(0, "Hardened Scales")
+    .battlefield(0, "Doubling Season")
+    .libraries("Island", 6)
+    .seed([12; 32])
+    .prepare();
     let mut g = Game::new(p);
-    let bears = Driver::object(&g, 2);
+    let bears = g.obj(2);
     Driver::cast(&mut g, CardId(0));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     pick(&mut g, &d, &[bears]);
     Driver::pay(&mut g, &[1]);
     let d = until_choice(&mut g);
@@ -381,7 +340,10 @@ fn scales_and_season(scales_first: bool) -> (Game, ActualJournal) {
         }
     );
     // Nothing is written while the order is pending (CR 614.6).
-    assert_eq!(plus(&g, 2), Quantity::zero());
+    assert_eq!(
+        g.counters(g.obj(2), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::zero()
+    );
     let seen = crate::checked_decision_labels(&g, &d);
     let labels = seen.decision_context.unwrap().candidates;
     for (candidate, label) in d.candidates.iter().zip(labels) {
@@ -432,7 +394,10 @@ fn scales_and_season_order_gives_four_or_three() {
     for scales_first in [true, false] {
         let (g, journal) = scales_and_season(scales_first);
         let expected = if scales_first { 4 } else { 3 };
-        assert_eq!(plus(&g, 2), Quantity::from(expected));
+        assert_eq!(
+            g.counters(g.obj(2), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::from(expected)
+        );
         let scales = key(&g, "Hardened Scales", 0);
         let season = key(&g, "Doubling Season", 1);
         let order = if scales_first {
@@ -441,11 +406,10 @@ fn scales_and_season_order_gives_four_or_three() {
             vec![season, scales]
         };
         assert_eq!(
-            counter_lineage(&journal, Driver::object(&g, 2)),
+            counter_lineage(&journal, g.obj(2)),
             vec![(Quantity::from(expected), order)]
         );
-        checked(&g);
-        assert_recoverable((&g).into());
+        g.checked_recoverable();
     }
 }
 
@@ -454,18 +418,20 @@ fn scales_and_season_order_gives_four_or_three() {
 /// entering spell is the choice's subject.
 #[test]
 fn entry_counters_on_a_card_are_replaced() {
-    let p = board(&[FAITHFUL_WATCHDOG, HARDENED_SCALES, DOUBLING_SEASON])
-        .permanent_or_hand("Faithful Watchdog", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Hardened Scales", 0, 0, false)
-        .permanent_or_hand("Doubling Season", 0, 0, false)
-        .libraries("Island", 6)
-        .prepare();
+    let p = Board::from_catalog(
+        mtg_witness::catalog(&[FAITHFUL_WATCHDOG, HARDENED_SCALES, DOUBLING_SEASON]),
+        "e2-replacements",
+    )
+    .hand(0, "Faithful Watchdog")
+    .battlefield(0, "Forest")
+    .battlefield(0, "Plains")
+    .battlefield(0, "Hardened Scales")
+    .battlefield(0, "Doubling Season")
+    .libraries("Island", 6)
+    .prepare();
     let mut g = Game::with_trace(p, TraceMode::Stream);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
-    let spell = Driver::object(&g, 0);
+    g.play_spell(0).pay(&[1, 2]).to_priority();
+    let spell = g.obj(0);
     let d = until_choice(&mut g);
     assert_eq!(
         d.reason,
@@ -477,9 +443,11 @@ fn entry_counters_on_a_card_are_replaced() {
     pick(&mut g, &d, &[scales]);
     let d = until_choice(&mut g);
     assert_eq!(d.reason, Reason::Priority);
-    assert_eq!(plus(&g, 0), Quantity::from(8));
-    checked(&g);
-    assert_recoverable((&g).into());
+    assert_eq!(
+        g.counters(g.obj(0), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::from(8)
+    );
+    g.checked_recoverable();
 }
 
 /// Doubling Season's effect-only counter clause sees entry counters
@@ -488,22 +456,22 @@ fn entry_counters_on_a_card_are_replaced() {
 /// a turn-based action and is not doubled.
 #[test]
 fn saga_entry_lore_is_doubled_but_its_turn_based_lore_is_not() {
-    let p = board(&[HISTORY_OF_BENALIA, DOUBLING_SEASON])
-        .permanent_or_hand("History of Benalia", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Doubling Season", 0, 0, false)
-        .libraries("Island", 6)
-        .prepare();
+    let p = Board::from_catalog(
+        mtg_witness::catalog(&[HISTORY_OF_BENALIA, DOUBLING_SEASON]),
+        "e2-replacements",
+    )
+    .hand(0, "History of Benalia")
+    .battlefield_n(0, "Plains", 3)
+    .battlefield(0, "Doubling Season")
+    .libraries("Island", 6)
+    .prepare();
     let mut g = Game::with_trace(p, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
     for _ in 0..48 {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority
             && g.state.rules.stack.is_empty()
-            && g.current(Driver::object(&g, 0))
+            && g.current(g.obj(0))
                 .is_ok_and(|o| o.zone == Zone::Battlefield)
         {
             break;
@@ -525,7 +493,7 @@ fn saga_entry_lore_is_doubled_but_its_turn_based_lore_is_not() {
             _ => Driver::pass(&mut g),
         }
     }
-    let saga = g.current(Driver::object(&g, 0)).unwrap();
+    let saga = g.current(g.obj(0)).unwrap();
     assert_eq!(
         saga.counter_count(&kir::CounterKind::Lore),
         Quantity::from(2)
@@ -539,18 +507,14 @@ fn saga_entry_lore_is_doubled_but_its_turn_based_lore_is_not() {
         .count();
     // Two chapter triggers, each creating one Knight doubled to two.
     assert_eq!(knights, 4);
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 /// "Proliferate. / Draw a card."
 const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 
 fn loyalty(g: &Game, card: u32) -> Quantity {
-    g.current(Driver::object(g, card))
-        .unwrap()
-        .loyalty_counters
-        .clone()
+    g.current(g.obj(card)).unwrap().loyalty_counters.clone()
 }
 
 /// Cost versus effect origin (CR 118.11, 306.5b, 614.16). Doubling Season's
@@ -559,23 +523,21 @@ fn loyalty(g: &Game, card: u32) -> Quantity {
 /// +2; a resolving proliferate is an effect and puts two.
 #[test]
 fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
-    let p = board(&[super::planeswalker::JACE, DOUBLING_SEASON, CONTENTIOUS_PLAN])
-        .permanent_or_hand("Jace Beleren", 0, 0, true)
-        .permanent_or_hand("Contentious Plan", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Doubling Season", 0, 0, false)
-        .libraries("Island", 8)
-        .prepare();
+    let p = Board::from_catalog(
+        mtg_witness::catalog(&[super::planeswalker::JACE, DOUBLING_SEASON, CONTENTIOUS_PLAN]),
+        "e2-replacements",
+    )
+    .hand(0, "Jace Beleren")
+    .hand(0, "Contentious Plan")
+    .battlefield_n(0, "Island", 5)
+    .battlefield(0, "Doubling Season")
+    .libraries("Island", 8)
+    .prepare();
     let mut g = Game::with_trace(p, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4]);
+    g.play_spell(0).pay(&[2, 3, 4]).to_priority();
     until_choice(&mut g);
     assert_eq!(loyalty(&g, 0), Quantity::from(6));
-    let jace = Driver::object(&g, 0);
+    let jace = g.obj(0);
     g.actual_journal = Some(Box::default());
     Driver::action(
         &mut g,
@@ -584,7 +546,7 @@ fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::Priority);
     assert_eq!(loyalty(&g, 0), Quantity::from(8));
     let journal = *g.actual_journal.take().unwrap();
@@ -605,36 +567,37 @@ fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
         vec![(Root::Cost(CostOf::Loyalty), false, Quantity::from(2))]
     );
     until_choice(&mut g);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[5, 6]);
+    g.play_spell(1).pay(&[5, 6]).to_priority();
     crate::proliferate(&mut g, 0, &[(jace, true)], None);
     until_choice(&mut g);
     assert_eq!(loyalty(&g, 0), Quantity::from(10));
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 fn gird_at_two_players(active_replacements: bool, reverse: bool) -> (Game, [ObjectId; 2]) {
-    let mut board = board(&[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON])
-        .permanent_or_hand("Gird for Battle", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 2, 2, false)
-        .permanent_or_hand("Hardened Scales", 2, 2, false)
-        .permanent_or_hand("Doubling Season", 2, 2, false);
+    let mut board = Board::from_catalog(
+        mtg_witness::catalog(&[GIRD_FOR_BATTLE, HARDENED_SCALES, DOUBLING_SEASON]),
+        "e2-replacements",
+    )
+    .hand(0, "Gird for Battle")
+    .battlefield(0, "Plains")
+    .battlefield(0, "Grizzly Bears")
+    .battlefield(2, "Grizzly Bears")
+    .battlefield(2, "Hardened Scales")
+    .battlefield(2, "Doubling Season");
     if active_replacements {
         board = board
-            .permanent_or_hand("Hardened Scales", 0, 0, false)
-            .permanent_or_hand("Doubling Season", 0, 0, false);
+            .battlefield(0, "Hardened Scales")
+            .battlefield(0, "Doubling Season");
     }
     let mut game = Game::new(board.libraries("Island", 6).prepare());
-    let bears = [Driver::object(&game, 2), Driver::object(&game, 3)];
+    let bears = [game.obj(2), game.obj(3)];
     let mut targets = bears;
     if reverse {
         targets.reverse();
     }
     Driver::cast(&mut game, CardId(0));
-    let d = Driver::request(&mut game, u64::MAX);
+    let d = game.req();
     pick(&mut game, &d, &targets);
     Driver::pay(&mut game, &[1]);
     (game, bears)
@@ -654,7 +617,7 @@ fn simultaneous_replacement_choices_follow_apnap_in_either_target_order() {
                 affected: Some(TargetEntity::Object { object: ours })
             }
         );
-        let scales = Driver::object(&game, 6);
+        let scales = game.obj(6);
         pick(&mut game, &first, &[scales]);
         let second = until_choice(&mut game);
         assert_eq!(second.player, PlayerId(2));
@@ -664,15 +627,27 @@ fn simultaneous_replacement_choices_follow_apnap_in_either_target_order() {
                 affected: Some(TargetEntity::Object { object: theirs })
             }
         );
-        assert_eq!(plus(&game, 2), Quantity::zero());
-        assert_eq!(plus(&game, 3), Quantity::zero());
-        let season = Driver::object(&game, 5);
+        assert_eq!(
+            game.counters(game.obj(2), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::zero()
+        );
+        assert_eq!(
+            game.counters(game.obj(3), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::zero()
+        );
+        let season = game.obj(5);
         pick(&mut game, &second, &[season]);
         // An unrelated departure leaves both accepted answers applicable.
         game.concede(PlayerId(1)).unwrap();
         assert_eq!(until_choice(&mut game).reason, Reason::Priority);
-        assert_eq!(plus(&game, 2), Quantity::from(4));
-        assert_eq!(plus(&game, 3), Quantity::from(3));
+        assert_eq!(
+            game.counters(game.obj(2), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::from(4)
+        );
+        assert_eq!(
+            game.counters(game.obj(3), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+            Quantity::from(3)
+        );
         assert_recoverable((&game).into());
     }
 }
@@ -691,7 +666,10 @@ fn a_concession_rebuilds_a_suspended_order_and_restores() {
             affected: Some(TargetEntity::Object { object: theirs })
         }
     );
-    assert_eq!(plus(&game, 2), Quantity::zero());
+    assert_eq!(
+        game.counters(game.obj(2), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::zero()
+    );
     game.concede(opponent).unwrap();
     assert_recoverable((&game).into());
     assert!(matches!(
@@ -700,13 +678,22 @@ fn a_concession_rebuilds_a_suspended_order_and_restores() {
     ));
     assert_eq!(game.live_players(), vec![P0, PlayerId(1), PlayerId(3)]);
     assert!(game.current(theirs).is_err());
-    assert_eq!(plus(&game, 2), Quantity::zero());
+    assert_eq!(
+        game.counters(game.obj(2), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
+        Quantity::zero()
+    );
     assert_recoverable((&game).into());
     let snapshot = game.snapshot().unwrap();
     let mut restored = restore_snapshot(&game, &snapshot);
     for replay in [&mut game, &mut restored] {
         assert_eq!(until_choice(replay).reason, Reason::Priority);
-        assert_eq!(plus(replay, 2), Quantity::from(1));
+        assert_eq!(
+            replay.counters(
+                replay.obj(2),
+                mtg_contracts::kir::CounterKind::PlusOnePlusOne
+            ),
+            Quantity::from(1)
+        );
     }
     assert_eq!(restored.snapshot().unwrap(), game.snapshot().unwrap());
     assert_recoverable((&game).into());
@@ -717,13 +704,13 @@ const SECLUDED_COURTYARD: &str = record!("79ba18fd-f184-43c1-86df-56ee18ce806c")
 const CAVERN_OF_SOULS: &str = record!("89ca686a-7c72-4d8f-9290-e89635624a83");
 
 fn play_land(g: &mut Game, id: u32) {
-    let object = Driver::object(g, id);
+    let object = g.obj(id);
     Driver::action(g, Action::PlayLand { object });
 }
 
 fn answer_candidate(g: &mut Game, decision: &Decision<Rules>, candidate: Candidate<Rules>) {
     let answer = decision.pick_one(&candidate).unwrap();
-    g.respond(decision.player, decision.id, answer).unwrap();
+    g.reply(decision, answer);
 }
 
 #[test]
@@ -745,9 +732,9 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         (CAVERN_OF_SOULS, "Cavern of Souls", "Llanowar Elves", true),
     ] {
         let mut g = Game::new(
-            board(&[raw])
-                .permanent_or_hand(land, 0, 0, true)
-                .permanent_or_hand(spell, 0, 0, true)
+            Board::from_catalog(mtg_witness::catalog(&[raw]), "e2-replacements")
+                .hand(0, land)
+                .hand(0, spell)
                 .libraries("Island", 6)
                 .prepare(),
         );
@@ -756,10 +743,10 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         assert_eq!(request.player, PlayerId(0));
         assert!(matches!(request.reason, Reason::Replacement { .. }));
         assert!(matches!(
-            g.current(Driver::object(&g, 0)).unwrap().zone,
+            g.current(g.obj(0)).unwrap().zone,
             Zone::Hand { .. }
         ));
-        checked(&g);
+        assert_restorable(&g);
         for seat in 1..4 {
             let QueryResult::Complete(QueryValue::Observation(observed)) =
                 g.observe(PlayerId(seat), Budget::unlimited())
@@ -772,13 +759,13 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
                     .view
                     .objects
                     .iter()
-                    .all(|o| o.oracle_id != lowered(raw).oracle_id)
+                    .all(|o| o.oracle_id != mtg_witness::lower(raw).oracle_id)
             );
         }
         assert_recoverable((&g).into());
         answer_candidate(&mut g, &request, Candidate::CreatureType { kind: elf });
         Driver::request(&mut g, 1);
-        let land = Driver::object(&g, 0);
+        let land = g.obj(0);
         assert_eq!(
             g.current(land).unwrap().entry_selection,
             Some(EntrySelection::CreatureType { kind: elf })
@@ -851,7 +838,6 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
             assert!(g.state.rules.stack.is_empty());
             assert!(g.state.rules.players[0].restricted_mana.is_empty());
         }
-        checked(&g);
-        assert_recoverable((&g).into());
+        g.checked_recoverable();
     }
 }

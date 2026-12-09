@@ -5,16 +5,6 @@ use mtg_contracts::{
     FunctioningZone, Instruction, ObjectCost, SpellProgram, SpellResolution, SpellTiming,
 };
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 const POACHER: &str = record!("0287d541-3f73-4c8b-9a77-87f99898758d");
 const MARAXUS: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
 const KRESH: &str = record!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3");

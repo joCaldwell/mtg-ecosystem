@@ -6,20 +6,21 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::ManaAbilityIdentity;
+use mtg_witness::record;
 
 const MANIFEST: &str = mtg_witness::CURRENT_MANIFEST;
 const SOURCES: [&str; 11] = [
-    include_str!("../../../../../tests/fixtures/cards/14d2979d-5728-42d7-a027-0eb1f754655d.json"),
-    include_str!("../../../../../tests/fixtures/cards/40b36bc6-c185-4bda-99e7-0118953c2c97.json"),
-    include_str!("../../../../../tests/fixtures/cards/27b047e3-0d41-45e2-98e9-9391d7923a1e.json"),
-    include_str!("../../../../../tests/fixtures/cards/67f43ac6-2a58-4b53-b5d7-0330e2a252e2.json"),
-    include_str!("../../../../../tests/fixtures/cards/9a02a9a7-39d9-4763-85d3-747a0540b60b.json"),
-    include_str!("../../../../../tests/fixtures/cards/2fda4fe7-8b0c-489c-a000-6d358e614e34.json"),
-    include_str!("../../../../../tests/fixtures/cards/d0ee5bdc-2b69-4b73-9a20-ffcc18783b29.json"),
-    include_str!("../../../../../tests/fixtures/cards/1b3d7fce-e9fe-4176-9d9a-472415826cdd.json"),
-    include_str!("../../../../../tests/fixtures/cards/7190debf-708b-4f41-9714-0d0a5bd5a74e.json"),
-    include_str!("../../../../../tests/fixtures/cards/2cc8c24f-cca8-462c-a5ad-1f8662e69a8a.json"),
-    include_str!("../../../../../tests/fixtures/cards/0895c9b7-ae7d-4bb3-af17-3b75deb50a25.json"),
+    record!("14d2979d-5728-42d7-a027-0eb1f754655d"),
+    record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
+    record!("27b047e3-0d41-45e2-98e9-9391d7923a1e"),
+    record!("67f43ac6-2a58-4b53-b5d7-0330e2a252e2"),
+    record!("9a02a9a7-39d9-4763-85d3-747a0540b60b"),
+    record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+    record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29"),
+    record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
+    record!("7190debf-708b-4f41-9714-0d0a5bd5a74e"),
+    record!("2cc8c24f-cca8-462c-a5ad-1f8662e69a8a"),
+    record!("0895c9b7-ae7d-4bb3-af17-3b75deb50a25"),
 ];
 const LIFE: i64 = 20;
 
@@ -43,14 +44,8 @@ fn catalog() -> Catalog {
     catalog
 }
 
-/// Cards are numbered in order: `(name, controller, in hand)`.
-fn prepared(cards: &[(&str, u8, bool)]) -> Prepared {
-    prepared_with(LIFE, cards)
-}
-
 fn prepared_with(life: i64, cards: &[(&str, u8, bool)]) -> Prepared {
-    let mut board =
-        Board::new(catalog(), "w3-mana-base-private-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "w3-mana-base-private-witness");
     for seat in 0..4 {
         board = board.life(PlayerId(seat), if seat == 0 { life } else { LIFE }.into());
     }
@@ -60,26 +55,8 @@ fn prepared_with(life: i64, cards: &[(&str, u8, bool)]) -> Prepared {
     board.libraries("Forest", 4).prepare()
 }
 
-fn life(g: &Game, seat: u8) -> Quantity {
-    g.state.rules.players[usize::from(seat)].life.clone()
-}
-
-fn pool(g: &Game, seat: u8) -> BTreeMap<Color, Quantity> {
-    g.state.rules.players[usize::from(seat)]
-        .mana
-        .iter()
-        .filter(|(_, n)| **n > Quantity::zero())
-        .map(|(c, n)| (*c, n.clone()))
-        .collect()
-}
-
-/// State validation and an exact snapshot round trip at a boundary.
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
 fn activate(g: &mut Game, card: u32) {
-    let object = Driver::object(g, card);
+    let object = g.obj(card);
     Driver::answer(g, u64::MAX, g.next_test_decision().activate_mana(object));
 }
 
@@ -90,11 +67,11 @@ fn pick(
     expected: &[Candidate<Rules>],
     choice: Candidate<Rules>,
 ) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert!(reason(&d.reason), "unexpected decision {:?}", d.reason);
     assert_eq!(d.candidates, expected);
     let answer = d.pick_one(&choice).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 fn printed(index: u32) -> Candidate<Rules> {
@@ -113,7 +90,7 @@ fn colors(list: &[Color]) -> Vec<Candidate<Rules>> {
 
 fn priority(g: &mut Game) {
     assert!(matches!(
-        Driver::request(g, u64::MAX),
+        g.req(),
         Decision {
             reason: Reason::Priority,
             player: PlayerId(0),
@@ -126,7 +103,7 @@ fn priority(g: &mut Game) {
 /// colored one adds the chosen color and then deals 1 damage to its
 /// controller, while the colorless one only adds {C}.
 fn pain_source(name: &str) {
-    let mut g = Game::new(prepared(&[(name, 0, false)]));
+    let mut g = Game::new(prepared_with(LIFE, &[(name, 0, false)]));
     activate(&mut g, 0);
     pick(
         &mut g,
@@ -145,12 +122,12 @@ fn pain_source(name: &str) {
         color(b),
     );
     priority(&mut g);
-    assert_eq!(pool(&g, 0), BTreeMap::from([(b, 1.into())]));
-    assert_eq!(life(&g, 0), Quantity::from(LIFE - 1));
-    assert!(g.current(Driver::object(&g, 0)).unwrap().tapped);
-    checked(&g);
+    assert_eq!(g.mana_pool(0), BTreeMap::from([(b, 1.into())]));
+    assert_eq!(g.life(0), Quantity::from(LIFE - 1));
+    assert!(g.current(g.obj(0)).unwrap().tapped);
+    assert_restorable(&g);
 
-    let mut g = Game::new(prepared(&[(name, 0, false)]));
+    let mut g = Game::new(prepared_with(LIFE, &[(name, 0, false)]));
     activate(&mut g, 0);
     pick(
         &mut g,
@@ -159,9 +136,9 @@ fn pain_source(name: &str) {
         printed(0),
     );
     priority(&mut g);
-    assert_eq!(pool(&g, 0), BTreeMap::from([(Color::C, 1.into())]));
-    assert_eq!(life(&g, 0), Quantity::from(LIFE));
-    checked(&g);
+    assert_eq!(g.mana_pool(0), BTreeMap::from([(Color::C, 1.into())]));
+    assert_eq!(g.life(0), Quantity::from(LIFE));
+    assert_restorable(&g);
 }
 
 #[test]
@@ -169,78 +146,68 @@ fn talisman_selects_its_colored_ability_and_damages_its_controller() {
     pain_source("Talisman of Creativity");
 }
 
-/// CR 106.1a: three mana of the one chosen color.
 #[test]
-fn gilded_lotus_adds_three_mana_of_one_chosen_color() {
-    let mut g = Game::new(prepared(&[("Gilded Lotus", 0, false)]));
-    activate(&mut g, 0);
-    pick(
-        &mut g,
-        |r| matches!(r, Reason::ManaColor { .. }),
-        &colors(&[Color::W, Color::U, Color::B, Color::R, Color::G]),
-        color(Color::G),
-    );
-    priority(&mut g);
-    assert_eq!(pool(&g, 0), BTreeMap::from([(Color::G, 3.into())]));
-    checked(&g);
-}
-
-/// CR 106.7: an opponent's basic lands define the colors, and so does the
-/// opponent's own Exotic Orchard, which could produce what its opponent's
-/// Forest could; the cycle between the two Orchards adds nothing more.
-#[test]
-fn exotic_orchard_offers_colors_opponents_lands_could_produce() {
-    let mut g = Game::new(prepared(&[
-        ("Exotic Orchard", 0, false),
-        ("Forest", 0, false),
-        ("Mountain", 1, false),
-        ("Swamp", 1, false),
-        ("Exotic Orchard", 1, false),
-    ]));
-    activate(&mut g, 0);
-    pick(
-        &mut g,
-        |r| matches!(r, Reason::ManaColor { .. }),
-        &colors(&[Color::B, Color::R, Color::G]),
-        color(Color::G),
-    );
-    priority(&mut g);
-    assert_eq!(pool(&g, 0), BTreeMap::from([(Color::G, 1.into())]));
-    checked(&g);
-}
-
-/// CR 106.7: "any type" includes colorless; a pain land's {C}, {G} and {U}
-/// abilities and an Island define the types, ignoring the pain land's cost.
-#[test]
-fn reflecting_pool_offers_every_type_its_controllers_lands_could_produce() {
-    let mut g = Game::new(prepared(&[
-        ("Reflecting Pool", 0, false),
-        ("Yavimaya Coast", 0, false),
-        ("Island", 0, false),
-        ("Mountain", 1, false),
-    ]));
-    activate(&mut g, 0);
-    pick(
-        &mut g,
-        |r| matches!(r, Reason::ManaColor { .. }),
-        &colors(&[Color::U, Color::G, Color::C]),
-        color(Color::C),
-    );
-    priority(&mut g);
-    assert_eq!(pool(&g, 0), BTreeMap::from([(Color::C, 1.into())]));
-    checked(&g);
+fn mana_color_choices_match_the_sources_production() {
+    for (cards, offered, chosen, amount) in [
+        // CR 106.1a: three mana of the one chosen color.
+        (
+            &[("Gilded Lotus", 0, false)][..],
+            &[Color::W, Color::U, Color::B, Color::R, Color::G][..],
+            Color::G,
+            3,
+        ),
+        // CR 106.7: the opponent's Orchard sees our Forest. The cycle
+        // between the two Orchards adds no further colors.
+        (
+            &[
+                ("Exotic Orchard", 0, false),
+                ("Forest", 0, false),
+                ("Mountain", 1, false),
+                ("Swamp", 1, false),
+                ("Exotic Orchard", 1, false),
+            ],
+            &[Color::B, Color::R, Color::G],
+            Color::G,
+            1,
+        ),
+        // CR 106.7: "any type" includes colorless. Yavimaya Coast and
+        // Island define the types, ignoring the pain land's cost.
+        (
+            &[
+                ("Reflecting Pool", 0, false),
+                ("Yavimaya Coast", 0, false),
+                ("Island", 0, false),
+                ("Mountain", 1, false),
+            ],
+            &[Color::U, Color::G, Color::C],
+            Color::C,
+            1,
+        ),
+    ] {
+        let mut g = Game::new(prepared_with(LIFE, cards));
+        activate(&mut g, 0);
+        pick(
+            &mut g,
+            |r| matches!(r, Reason::ManaColor { .. }),
+            &colors(offered),
+            color(chosen),
+        );
+        priority(&mut g);
+        assert_eq!(g.mana_pool(0), BTreeMap::from([(chosen, amount.into())]));
+        assert_restorable(&g);
+    }
 }
 
 /// CR 605.3a, 601.2g-h: the Signet's {1} is paid with a nested mana
 /// activation before it adds {U}{R}.
 #[test]
 fn signet_pays_its_mana_cost_through_a_nested_activation() {
-    let mut g = Game::new(prepared(&[
-        ("Izzet Signet", 0, false),
-        ("Forest", 0, false),
-    ]));
+    let mut g = Game::new(prepared_with(
+        LIFE,
+        &[("Izzet Signet", 0, false), ("Forest", 0, false)],
+    ));
     activate(&mut g, 0);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{:?}", d.reason);
     activate(&mut g, 1);
     Driver::answer(
@@ -263,19 +230,19 @@ fn signet_pays_its_mana_cost_through_a_nested_activation() {
     );
     priority(&mut g);
     assert_eq!(
-        pool(&g, 0),
+        g.mana_pool(0),
         BTreeMap::from([(Color::U, 1.into()), (Color::R, 1.into())])
     );
-    assert!(g.current(Driver::object(&g, 0)).unwrap().tapped);
-    assert!(g.current(Driver::object(&g, 1)).unwrap().tapped);
-    checked(&g);
+    assert!(g.current(g.obj(0)).unwrap().tapped);
+    assert!(g.current(g.obj(1)).unwrap().tapped);
+    assert_restorable(&g);
 }
 
 /// CR 118.3, 119.4: "Pay 1 life" is loss of life and is payable only with
 /// at least 1 life.
 #[test]
 fn mana_confluence_pays_one_life_for_any_color() {
-    let mut g = Game::new(prepared(&[("Mana Confluence", 0, false)]));
+    let mut g = Game::new(prepared_with(LIFE, &[("Mana Confluence", 0, false)]));
     activate(&mut g, 0);
     pick(
         &mut g,
@@ -284,18 +251,17 @@ fn mana_confluence_pays_one_life_for_any_color() {
         color(Color::W),
     );
     priority(&mut g);
-    assert_eq!(pool(&g, 0), BTreeMap::from([(Color::W, 1.into())]));
-    assert_eq!(life(&g, 0), Quantity::from(LIFE - 1));
-    checked(&g);
+    assert_eq!(g.mana_pool(0), BTreeMap::from([(Color::W, 1.into())]));
+    assert_eq!(g.life(0), Quantity::from(LIFE - 1));
+    assert_restorable(&g);
 
-    let mut board = Board::new(catalog(), "w3-mana-base-private-witness")
-        .step(TurnStep::PrecombatMain)
+    let mut board = Board::from_catalog(catalog(), "w3-mana-base-private-witness")
         .life(PlayerId(0), 0.into())
         .life(PlayerId(1), LIFE.into());
-    board = board.permanent_or_hand("Mana Confluence", 0, 0, false);
+    board = board.battlefield(0, "Mana Confluence");
     let mut g = Game::new(board.libraries("Forest", 4).prepare());
-    let d = Driver::request(&mut g, u64::MAX);
-    let confluence = Driver::object(&g, 0);
+    let d = g.req();
+    let confluence = g.obj(0);
     assert!(
         d.index(&Candidate::Action {
             action: Action::ActivateMana { object: confluence }
@@ -314,7 +280,7 @@ fn reversal_keeps_a_damaging_activation_and_undoes_a_plain_one() {
         if kept {
             cards.push(("Yavimaya Coast", 0, false));
         }
-        let mut g = Game::new(prepared(&cards));
+        let mut g = Game::new(prepared_with(LIFE, &cards));
         Driver::cast(&mut g, CardId(0));
         activate(&mut g, 1);
         if kept {
@@ -344,20 +310,20 @@ fn reversal_keeps_a_damaging_activation_and_undoes_a_plain_one() {
         priority(&mut g);
         assert!(g.state.rules.stack.is_empty());
         assert_eq!(
-            g.current(Driver::object(&g, 0)).unwrap().zone,
+            g.current(g.obj(0)).unwrap().zone,
             Zone::Hand { owner: PlayerId(0) }
         );
-        let forest = g.current(Driver::object(&g, 1)).unwrap().tapped;
+        let forest = g.current(g.obj(1)).unwrap().tapped;
         if kept {
             assert!(forest);
-            assert_eq!(pool(&g, 0), BTreeMap::from([(Color::G, 2.into())]));
-            assert_eq!(life(&g, 0), Quantity::from(LIFE - 1));
+            assert_eq!(g.mana_pool(0), BTreeMap::from([(Color::G, 2.into())]));
+            assert_eq!(g.life(0), Quantity::from(LIFE - 1));
         } else {
             assert!(!forest);
-            assert!(pool(&g, 0).is_empty());
-            assert_eq!(life(&g, 0), Quantity::from(LIFE));
+            assert!(g.mana_pool(0).is_empty());
+            assert_eq!(g.life(0), Quantity::from(LIFE));
         }
-        checked(&g);
+        assert_restorable(&g);
     }
 }
 
@@ -366,9 +332,7 @@ fn reversal_keeps_a_damaging_activation_and_undoes_a_plain_one() {
 /// account as one rule over both uses; its {T}: Add {G} stays unrestricted.
 #[test]
 fn castle_garenbrig_restricts_its_six_mana_to_creature_spells_and_abilities() {
-    let raw = include_str!(
-        "../../../../../tests/fixtures/cards/de75e5dd-8a52-406c-b55c-96d686885500.json"
-    );
+    let raw = mtg_witness::record!("de75e5dd-8a52-406c-b55c-96d686885500");
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
     else {
         panic!("Castle Garenbrig must lower")
@@ -401,9 +365,7 @@ fn castle_garenbrig_restricts_its_six_mana_to_creature_spells_and_abilities() {
 /// only to activate abilities.").
 fn hawker_catalog() -> Catalog {
     let mut catalog = catalog();
-    let raw = include_str!(
-        "../../../../../tests/fixtures/cards/215fd0b4-5817-4335-a0ed-1694e44bde41.json"
-    );
+    let raw = mtg_witness::record!("215fd0b4-5817-4335-a0ed-1694e44bde41");
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
     else {
         panic!("Omen Hawker must lower")
@@ -418,10 +380,9 @@ fn hawker_catalog() -> Catalog {
 #[test]
 fn activation_only_mana_pays_the_signet_and_leaves_the_other_unit() {
     let mut game = Game::new(
-        Board::new(hawker_catalog(), "nested restricted mana")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Omen Hawker", 0, 0, false)
-            .permanent_or_hand("Izzet Signet", 0, 0, false)
+        Board::from_catalog(hawker_catalog(), "nested restricted mana")
+            .battlefield(0, "Omen Hawker")
+            .battlefield(0, "Izzet Signet")
             .libraries("Forest", 4)
             .prepare(),
     );
@@ -436,7 +397,7 @@ fn activation_only_mana_pays_the_signet_and_leaves_the_other_unit() {
             },
         },
     );
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     let Shape::Pay {
         pool: offered,
         step: PayStep::Spend,
@@ -464,7 +425,7 @@ fn activation_only_mana_pays_the_signet_and_leaves_the_other_unit() {
     .unwrap();
     priority(&mut game);
     assert_eq!(
-        pool(&game, 0),
+        game.mana_pool(0),
         BTreeMap::from([(Color::U, 1.into()), (Color::R, 1.into())])
     );
     assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
@@ -472,5 +433,5 @@ fn activation_only_mana_pays_the_signet_and_leaves_the_other_unit() {
         game.state.rules.players[0].restricted_mana[0].color,
         Color::U
     );
-    checked(&game);
+    assert_restorable(&game);
 }

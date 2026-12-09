@@ -8,19 +8,6 @@ const SAVVY_HUNTER: &str = record!("602132c2-8ee8-41f8-bfac-cb17d32203f5");
 const BRANDYWINE_FARMER: &str = record!("0fea3406-e5c7-4d5c-9890-6f1bc04a7cb8");
 const ZULAPORT_CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a");
 
-fn tokens(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == PlayerId(seat)
-                && g.state.rules.tokens.contains_key(&o.id.card)
-        })
-        .count()
-}
-
 /// Triggers collected so far from `source`.
 fn collected(g: &Game, source: ObjectId) -> usize {
     g.trace()
@@ -34,15 +21,13 @@ fn collected(g: &Game, source: ObjectId) -> usize {
 /// triggers its own Hunter once (CR 508.3a, 509.3a).
 #[test]
 fn event_alternatives_attack_or_block_trigger_once_each() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[SAVVY_HUNTER], TurnStep::BeginningCombat)
-                .permanent_or_hand("Savvy Hunter", 0, 0, false)
-                .permanent_or_hand("Savvy Hunter", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (attacker, blocker) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    let mut g = mtg_witness::board_executes(&[SAVVY_HUNTER])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Savvy Hunter")
+        .battlefield(1, "Savvy Hunter")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let (attacker, blocker) = (g.obj(0), g.obj(1));
     assert!(matches!(
         g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
         EventPattern::AnyOf { first, second }
@@ -50,26 +35,26 @@ fn event_alternatives_attack_or_block_trigger_once_each() {
                 && matches!(**second, EventPattern::Blocks { .. })
     ));
     for _ in 0..64 {
-        let d = Driver::request(&mut g, u64::MAX);
-        if tokens(&g, 1) == 1 {
+        let d = g.req();
+        if g.tokens(1, None).len() == 1 {
             break;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![(attacker, PlayerId(1))]),
             Reason::Blockers => {
                 // The attack trigger resolved before blockers.
-                assert_eq!(tokens(&g, 0), 1);
+                assert_eq!(g.tokens(0, None).len(), 1);
                 d.block(vec![(blocker, attacker)])
             }
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
         if triggered(&g) {
-            checked(&g);
+            assert_restorable(&g);
         }
     }
-    assert_eq!((tokens(&g, 0), tokens(&g, 1)), (1, 1));
+    assert_eq!((g.tokens(0, None).len(), g.tokens(1, None).len()), (1, 1));
     assert_eq!((collected(&g, attacker), collected(&g, blocker)), (1, 1));
     settle(&mut g);
     assert_recoverable((&g).into());
@@ -82,48 +67,39 @@ fn event_alternatives_attack_or_block_trigger_once_each() {
 /// (CR 603.2c, 603.10a, 700.7).
 #[test]
 fn event_alternatives_self_or_another_creature_you_control_dies() {
-    let mut g = Game::with_trace(
-        prepare(
-            board_with(
-                compiled(&[ZULAPORT_CUTTHROAT], false),
-                TurnStep::PrecombatMain,
-            )
-            .permanent_or_hand("Zulaport Cutthroat", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Lightning Bolt", 1, 1, true)
-            .permanent_or_hand("Lightning Bolt", 1, 1, true)
-            .permanent_or_hand("Lightning Bolt", 1, 1, true)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
+    let mut g = mtg_witness::board_defs(compiled(&[ZULAPORT_CUTTHROAT], false))
+        .step(TurnStep::PrecombatMain)
+        .battlefield(0, "Zulaport Cutthroat")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .hand(1, "Lightning Bolt")
+        .hand(1, "Lightning Bolt")
+        .hand(1, "Lightning Bolt")
+        .battlefield_n(1, "Mountain", 2)
+        .battlefield(1, "Mountain")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
     assert!(matches!(
         g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
         EventPattern::Dies { object } if matches!(object.0.as_slice(), [kir::Atom::AnyOf { .. }])
     ));
-    let (cutthroat, ours, theirs) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
-    let before = life(&g, 1);
+    let (cutthroat, ours, theirs) = (g.obj(0), g.obj(1), g.obj(2));
+    let before = g.life(1);
     for (bolt, mountain, victim, lost) in
         [(3, 6, theirs, 0), (4, 7, ours, -1), (5, 8, cutthroat, -2)]
     {
         drive(&mut g, &[], |g| g.state.rules.priority == PlayerId(1));
-        Driver::cast(&mut g, CardId(bolt));
-        Driver::pick_object(&mut g, victim);
-        Driver::pay(&mut g, &[mountain]);
+        g.play_spell(bolt)
+            .target_obj(victim)
+            .pay(&[mountain])
+            .to_priority();
         drive(&mut g, &[], |g| triggered(g) || g.current(victim).is_err());
         if triggered(&g) {
-            checked(&g);
+            assert_restorable(&g);
         }
         settle(&mut g);
         assert!(g.current(victim).is_err());
-        assert_eq!(life(&g, 1), plus(&before, lost));
+        assert_eq!(g.life(1), plus(&before, lost));
     }
     assert_eq!(collected(&g, cutthroat), 2);
     assert_recoverable((&g).into());
@@ -134,24 +110,18 @@ fn event_alternatives_self_or_another_creature_you_control_dies() {
 /// trigger the one ability (CR 603.2c, 603.6a, 603.6c).
 #[test]
 fn event_alternatives_enters_or_leaves() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[BRANDYWINE_FARMER], TurnStep::PrecombatMain)
-                .permanent_or_hand("Brandywine Farmer", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Unsummon", 1, 1, true)
-                .permanent_or_hand("Island", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
+    let mut g = mtg_witness::board_executes(&[BRANDYWINE_FARMER])
+        .hand(0, "Brandywine Farmer")
+        .battlefield_n(0, "Forest", 3)
+        .hand(1, "Unsummon")
+        .battlefield(1, "Island")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
     drive(&mut g, &[], triggered);
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
-    assert_eq!(tokens(&g, 0), 1);
+    assert_eq!(g.tokens(0, None).len(), 1);
     let farmer = g
         .state
         .rules
@@ -161,14 +131,12 @@ fn event_alternatives_enters_or_leaves() {
         .unwrap()
         .id;
     drive(&mut g, &[], |g| g.state.rules.priority == PlayerId(1));
-    Driver::cast(&mut g, CardId(4));
-    Driver::pick_object(&mut g, farmer);
-    Driver::pay(&mut g, &[5]);
+    g.play_spell(4).target_obj(farmer).pay(&[5]).to_priority();
     drive(&mut g, &[], triggered);
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
-    assert_eq!(hand(&g, 0), 1);
-    assert_eq!(tokens(&g, 0), 2);
+    assert_eq!(g.hand_cards(0).len(), 1);
+    assert_eq!(g.tokens(0, None).len(), 2);
     assert_recoverable((&g).into());
 }
 
@@ -178,12 +146,12 @@ const CAVE_TIGER: &str = record!("d3bac8b8-0b2a-4c67-b087-7a0bf1359468");
 /// trigger of the declaration on the stack.
 fn declare(g: &mut Game, attackers: &[ObjectId], blocks: &[(ObjectId, ObjectId)], stack: usize) {
     for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if g.state.rules.stack.len() == stack {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect()),
             Reason::Blockers => d.block(blocks.to_vec()),
             Reason::OrderTriggers => Answer::Order {
@@ -191,7 +159,7 @@ fn declare(g: &mut Game, attackers: &[ObjectId], blocks: &[(ObjectId, ObjectId)]
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the declaration never triggered");
 }
@@ -201,20 +169,14 @@ fn declare(g: &mut Game, attackers: &[ObjectId], blocks: &[(ObjectId, ObjectId)]
 /// once per blocking creature (CR 509.3d).
 #[test]
 fn event_alternatives_becomes_blocked_by_a_creature_triggers_per_blocker() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[CAVE_TIGER], TurnStep::BeginningCombat)
-                .permanent_or_hand("Cave Tiger", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (tiger, a, b) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
+    let mut g = mtg_witness::board_executes(&[CAVE_TIGER])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Cave Tiger")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let (tiger, a, b) = (g.obj(0), g.obj(1), g.obj(2));
     assert!(matches!(
         g.definition(CardId(0)).unwrap().triggered[0]
             .condition
@@ -225,7 +187,7 @@ fn event_alternatives_becomes_blocked_by_a_creature_triggers_per_blocker() {
         }
     ));
     declare(&mut g, &[tiger], &[(a, tiger), (b, tiger)], 2);
-    checked(&g);
+    assert_restorable(&g);
     assert_eq!(collected(&g, tiger), 2);
     settle(&mut g);
     assert_recoverable((&g).into());
@@ -243,37 +205,30 @@ const REHEARSED_DEBATER: &str = record!("e30ccf07-0969-4e81-ba43-c50a2ff9c040");
 /// becomes cast (CR 115.1, 601.2c, 601.2i).
 #[test]
 fn event_alternatives_cast_spell_targeting_a_filtered_creature() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MOCKINGBIRD, REHEARSED_DEBATER], TurnStep::PrecombatMain)
-                .permanent_or_hand("Mockingbird, Ace Agent", 0, 0, false)
-                .permanent_or_hand("Rehearsed Debater", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let (mockingbird, debater, mine, theirs) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-        Driver::object(&g, 3),
-    );
+    let mut g = mtg_witness::board_executes(&[MOCKINGBIRD, REHEARSED_DEBATER])
+        .battlefield(0, "Mockingbird, Ace Agent")
+        .battlefield(0, "Rehearsed Debater")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .hand(0, "Giant Growth")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Forest")
+        .battlefield(0, "Mountain")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let (mockingbird, debater, mine, theirs) = (g.obj(0), g.obj(1), g.obj(2), g.obj(3));
     assert!(matches!(
         g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
         EventPattern::Cast { target, .. } if target.reads_characteristics()
     ));
     for (card, target, land, expected) in [(4, mine, 6, (1, 1)), (5, theirs, 7, (1, 2))] {
-        Driver::cast(&mut g, CardId(card));
-        Driver::pick_object(&mut g, target);
-        Driver::pay(&mut g, &[land]);
+        g.play_spell(card)
+            .target_obj(target)
+            .pay(&[land])
+            .to_priority();
         drive(&mut g, &[], triggered);
         // The pending trigger retains the targeted permanents' facts.
-        checked(&g);
+        assert_restorable(&g);
         settle(&mut g);
         assert_eq!(
             (collected(&g, mockingbird), collected(&g, debater)),

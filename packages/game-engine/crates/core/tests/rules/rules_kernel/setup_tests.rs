@@ -6,23 +6,13 @@ fn prepared() -> Prepared {
     )
     .unwrap()
 }
-fn answer(g: &mut Game, r: Decision<Rules>, response: Answer) {
-    g.respond(r.player, r.id, response).unwrap();
-}
 fn take_round(g: &mut Game, take: bool) {
     for _ in 0..4 {
-        let r = Driver::request(g, u64::MAX);
-        assert!(matches!(
-            r,
-            Decision {
-                reason: Reason::OpeningHand { .. },
-                ..
-            }
-        ));
-        answer(
-            g,
-            r,
-            g.next_test_decision().select(Candidate::Flag {
+        let r = g.req();
+        assert!(matches!(r.reason, Reason::OpeningHand { .. }));
+        g.reply(
+            &r,
+            r.select(Candidate::Flag {
                 flag: if take { Flag::Mulligan } else { Flag::Keep },
             }),
         );
@@ -31,24 +21,17 @@ fn take_round(g: &mut Game, take: bool) {
 /// CR 103.6: every live player is asked once; none acts here.
 fn finish_opening_actions(g: &mut Game) {
     loop {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         if r.reason != Reason::OpeningHandAction {
             return;
         }
-        let none = Answer::Pick {
-            picks: vec![vec![]],
-        };
-        answer(g, r, none);
+        g.reply(
+            &r,
+            Answer::Pick {
+                picks: vec![vec![]],
+            },
+        );
     }
-}
-fn hand(g: &Game, p: PlayerId) -> Vec<ObjectId> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == (Zone::Hand { owner: p }))
-        .map(|o| o.id)
-        .collect()
 }
 #[test]
 fn chacha_substreams_restart_at_zero_and_reject_legacy_or_overflow() {
@@ -118,7 +101,7 @@ fn setup_is_budget_partition_invariant_and_automatic_queries_reveal_nothing() {
     assert_eq!(a.trace, b.trace);
     assert_eq!(req.player, PlayerId(2));
     for seat in 0..4 {
-        assert_eq!(hand(&a, PlayerId(seat)).len(), 7);
+        assert_eq!(a.hand_cards(seat).len(), 7);
         assert_eq!(a.state.rules.libraries[&PlayerId(seat)].len(), 92);
     }
     let restored = Game::restore(p, &a.snapshot().unwrap()).unwrap();
@@ -127,38 +110,26 @@ fn setup_is_budget_partition_invariant_and_automatic_queries_reveal_nothing() {
 #[test]
 fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
     let mut g = Game::new(prepared());
-    let first = Driver::request(&mut g, u64::MAX);
+    let first = g.req();
     let old = g.state.rules.libraries.clone();
     let random = g.state.rules.match_state.as_ref().unwrap().random.clone();
-    let original = hand(&g, PlayerId(2));
-    {
-        let selected_answer = g.next_test_decision().select(Candidate::Flag {
-            flag: Flag::Mulligan,
-        });
-        answer(&mut g, first, selected_answer)
+    let original = g.hand_cards(2);
+    let mulligan = Candidate::Flag {
+        flag: Flag::Mulligan,
     };
-    let next = Driver::request(&mut g, u64::MAX);
+    g.reply(&first, first.select(mulligan.clone()));
+    let next = g.req();
     assert_eq!(g.state.rules.libraries, old);
     assert_eq!(g.state.rules.match_state.as_ref().unwrap().random, random);
-    assert_eq!(hand(&g, PlayerId(2)), original);
+    assert_eq!(g.hand_cards(2), original);
     assert_eq!(next.player, PlayerId(3));
-    {
-        let selected_answer = g.next_test_decision().select(Candidate::Flag {
-            flag: Flag::Mulligan,
-        });
-        answer(&mut g, next, selected_answer)
-    };
+    g.reply(&next, next.select(mulligan.clone()));
     for _ in 0..2 {
-        let r = Driver::request(&mut g, u64::MAX);
-        {
-            let selected_answer = g.next_test_decision().select(Candidate::Flag {
-                flag: Flag::Mulligan,
-            });
-            answer(&mut g, r, selected_answer)
-        };
+        let r = g.req();
+        g.reply(&r, r.select(mulligan.clone()));
     }
     for taken in 1..=8 {
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         if taken == 1 {
             assert!(matches!(
                 r,
@@ -171,28 +142,14 @@ fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
                     ..
                 }
             ));
-            {
-                let selected_answer = g.next_test_decision().select(Candidate::Flag {
-                    flag: Flag::Mulligan,
-                });
-                answer(&mut g, r, selected_answer)
-            };
+            g.reply(&r, r.select(mulligan.clone()));
             for _ in 0..3 {
-                let r = Driver::request(&mut g, u64::MAX);
-                {
-                    let selected_answer = g.next_test_decision().select(Candidate::Flag {
-                        flag: Flag::Mulligan,
-                    });
-                    answer(&mut g, r, selected_answer)
-                };
+                let r = g.req();
+                g.reply(&r, r.select(mulligan.clone()));
             }
         } else {
             for i in 0..4 {
-                let r = if i == 0 {
-                    r.clone()
-                } else {
-                    Driver::request(&mut g, u64::MAX)
-                };
+                let r = if i == 0 { r.clone() } else { g.req() };
                 let found @ Decision {
                     reason: Reason::BottomOpening,
                     ..
@@ -210,10 +167,7 @@ fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
                     .copied()
                     .collect::<Vec<_>>();
                 let player = r.player;
-                {
-                    let selected_answer = g.next_test_decision().order_objects(objects.clone());
-                    answer(&mut g, r, selected_answer)
-                };
+                g.reply(&r, r.order_objects(objects.clone()));
                 let _ = g.advance(Budget::new(1));
                 let lib = &g.state.rules.libraries[&player];
                 assert_eq!(
@@ -224,7 +178,7 @@ fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
                         .collect::<Vec<_>>()
                         .as_slice()
                 );
-                assert_eq!(hand(&g, player).len(), 8 - taken as usize);
+                assert_eq!(g.hand_cards(player.0).len(), 8 - taken as usize);
             }
             if taken < 8 {
                 take_round(&mut g, true);
@@ -232,17 +186,10 @@ fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
         }
     }
     finish_opening_actions(&mut g);
-    let r = Driver::request(&mut g, u64::MAX);
-    assert!(matches!(
-        r,
-        Decision {
-            reason: Reason::Priority,
-            ..
-        }
-    ));
+    assert_eq!(g.req().reason, Reason::Priority);
     assert!(g.state.rules.match_state.as_ref().unwrap().setup.is_none());
     for seat in 0..4 {
-        assert!(hand(&g, PlayerId(seat)).is_empty());
+        assert!(g.hand_cards(seat).is_empty());
         assert_eq!(g.state.rules.libraries[&PlayerId(seat)].len(), 99);
     }
 }

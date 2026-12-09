@@ -5,15 +5,7 @@ use super::*;
 use mtg_observe::action::{Composer, STOP, Step};
 use mtg_sim::policy::{Policy, Strategy};
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as frozen;
 
 fn board(raw: &str, step: TurnStep) -> Board {
     Board::new(catalog(&[raw]), "control-results-witness").step(step)

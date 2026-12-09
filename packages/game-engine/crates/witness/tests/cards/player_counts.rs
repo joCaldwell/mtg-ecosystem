@@ -4,14 +4,9 @@
 //! source. Every finished resolution replays in all trace modes at quanta 1
 //! and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const VOICE_OF_MANY: &str = r7!("9b40faad-1b96-4461-89d8-9a207b58e832");
 const WOLFCALLERS_HOWL: &str = r7!("e4383685-04e2-4516-b089-863c8d309250");
@@ -27,8 +22,7 @@ const P0: PlayerId = PlayerId(0);
 
 /// Four seats, each with a library from `libraries` (CR 103.1).
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
+    let catalog = mtg_witness::catalog_executes(&[
         VOICE_OF_MANY,
         WOLFCALLERS_HOWL,
         CUT_A_DEAL,
@@ -37,66 +31,13 @@ fn board() -> Board {
         SECRET_RENDEZVOUS,
         FARSIGHT_ADEPT,
         OATH_OF_THE_GREY_HOST,
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("count witness failed to lower: {result:?}");
-        };
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "player-counts")
-        .step(TurnStep::PrecombatMain)
-        .seed([17; 32])
+    ]);
+    Board::from_catalog(catalog, "player-counts").seed([17; 32])
 }
 
 fn lands(mut board: Board, name: &str, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(name, 0, 0, false);
-    }
+    board = board.battlefield_n(0, name, count);
     board
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Resolve to an empty stack, then prove replay from the journal.
-fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
-}
-
-fn hand_size(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == Zone::Hand {
-                    owner: PlayerId(seat),
-                }
-        })
-        .count()
 }
 
 /// Voice of Many draws for each opponent who controls fewer creatures than
@@ -107,23 +48,18 @@ fn voice_of_many_counts_opponents_with_fewer_creatures() {
     for (with_bears, draws) in [(false, 1), (true, 2)] {
         // Cards: 0 Voice of Many, 1-4 Forest, 5 P2's and 6-7 P3's Grizzly
         // Bears, then P0's Grizzly Bears when present.
-        let mut b = lands(
-            board().permanent_or_hand("Voice of Many", 0, 0, true),
-            "Forest",
-            4,
-        )
-        .permanent_or_hand("Grizzly Bears", 2, 2, false)
-        .permanent_or_hand("Grizzly Bears", 3, 3, false)
-        .permanent_or_hand("Grizzly Bears", 3, 3, false);
+        let mut b = lands(board().hand(0, "Voice of Many"), "Forest", 4)
+            .battlefield(2, "Grizzly Bears")
+            .battlefield(3, "Grizzly Bears")
+            .battlefield(3, "Grizzly Bears");
         if with_bears {
-            b = b.permanent_or_hand("Grizzly Bears", 0, 0, false);
+            b = b.battlefield(0, "Grizzly Bears");
         }
         let mut g = Game::new(b.libraries("Island", 4).prepare());
-        let hand = hand_size(&g, 0);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3, 4]);
-        settle(&mut g);
-        assert_eq!(hand_size(&g, 0), hand - 1 + draws);
+        let hand = g.hand_cards(0).len();
+        g.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
+        g.settle_and_recover();
+        assert_eq!(g.hand_cards(0).len(), hand - 1 + draws);
     }
 }
 
@@ -135,11 +71,7 @@ fn cut_a_deal_counts_the_opponents_who_drew() {
     for (empty, draws) in [(false, 3), (true, 2)] {
         // Cards: 0 Cut a Deal, 1-3 Plains, then the libraries; P3's is
         // empty in the second case.
-        let mut b = lands(
-            board().permanent_or_hand("Cut a Deal", 0, 0, true),
-            "Plains",
-            3,
-        );
+        let mut b = lands(board().hand(0, "Cut a Deal"), "Plains", 3);
         for seat in 0..4 {
             if !(empty && seat == 3) {
                 for _ in 0..3 {
@@ -148,14 +80,13 @@ fn cut_a_deal_counts_the_opponents_who_drew() {
             }
         }
         let mut g = Game::new(b.empty_libraries().prepare());
-        let hands: Vec<_> = (0..4).map(|seat| hand_size(&g, seat)).collect();
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
-        settle(&mut g);
-        assert_eq!(hand_size(&g, 0), hands[0] - 1 + draws);
-        assert_eq!(hand_size(&g, 1), hands[1] + 1);
-        assert_eq!(hand_size(&g, 2), hands[2] + 1);
-        assert_eq!(hand_size(&g, 3), hands[3] + usize::from(!empty));
+        let hands: Vec<_> = (0..4).map(|seat| g.hand_cards(seat).len()).collect();
+        g.play_spell(0).pay(&[1, 2, 3]).to_priority();
+        g.settle_and_recover();
+        assert_eq!(g.hand_cards(0).len(), hands[0] - 1 + draws);
+        assert_eq!(g.hand_cards(1).len(), hands[1] + 1);
+        assert_eq!(g.hand_cards(2).len(), hands[2] + 1);
+        assert_eq!(g.hand_cards(3).len(), hands[3] + usize::from(!empty));
     }
 }
 
@@ -166,7 +97,7 @@ fn pick_player(g: &mut Game, player: PlayerId) {
         "{decision:?}"
     );
     let answer = decision.pick_one(&Candidate::Player { player }).unwrap();
-    g.respond(decision.player, decision.id, answer).unwrap();
+    g.reply(&decision, answer);
 }
 
 /// CR 121.2c, 603.3d, 608.2b: a spell and an entry trigger both produce the
@@ -175,12 +106,9 @@ fn pick_player(g: &mut Game, player: PlayerId) {
 #[test]
 fn listed_players_draw_in_apnap_order() {
     for (name, draws) in [("Secret Rendezvous", 3), ("Farsight Adept", 1)] {
-        let mut g = Game::with_trace(
-            lands(board().permanent_or_hand(name, 0, 0, true), "Plains", 3)
-                .libraries("Island", 5)
-                .prepare(),
-            TraceMode::Detailed,
-        );
+        let mut g = lands(board().hand(0, name), "Plains", 3)
+            .libraries("Island", 5)
+            .game(TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         if draws == 3 {
             pick_player(&mut g, PlayerId(2));
@@ -189,7 +117,7 @@ fn listed_players_draw_in_apnap_order() {
         if draws == 1 {
             choose_trigger_target(&mut g, PlayerId(2));
         }
-        settle(&mut g);
+        g.settle_and_recover();
         let attempts: Vec<_> = g
             .trace()
             .occurrences()
@@ -201,7 +129,7 @@ fn listed_players_draw_in_apnap_order() {
         let mut expected = vec![P0; draws];
         expected.extend(vec![PlayerId(2); draws]);
         assert_eq!(attempts, expected, "{name}");
-        assert_eq!((hand_size(&g, 1), hand_size(&g, 3)), (0, 0));
+        assert_eq!((g.hand_cards(1).len(), g.hand_cards(3).len()), (0, 0));
     }
 }
 
@@ -209,21 +137,13 @@ fn listed_players_draw_in_apnap_order() {
 /// two distinct players, in the same batch.
 #[test]
 fn oath_of_the_grey_host_creates_two_foods_together() {
-    let mut g = Game::with_trace(
-        lands(
-            board().permanent_or_hand("Oath of the Grey Host", 0, 0, true),
-            "Swamp",
-            4,
-        )
+    let mut g = lands(board().hand(0, "Oath of the Grey Host"), "Swamp", 4)
         .libraries("Island", 5)
-        .prepare(),
-        TraceMode::Detailed,
-    );
+        .game(TraceMode::Detailed);
     let opponent = PlayerId(2);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    g.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
     choose_trigger_target(&mut g, opponent);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_food_batch(&g, &[P0, opponent]);
 }
 

@@ -11,11 +11,7 @@
 use mtg_contracts::kir::{CounterKind, SetExpr, StaticEffect, Verb, ZoneExpr};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const WIGHT_OF_PRECINCT_SIX: &str = record!("6397c046-4c59-4f0b-9b44-2a804eb95edf");
 const BENALISH_HONOR_GUARD: &str = record!("0595b074-8f25-469d-9e82-ed60c4a7a2cd");
@@ -87,8 +83,7 @@ fn q(value: i64) -> Quantity {
 }
 
 fn pt(g: &Game, id: u32) -> (Quantity, Quantity) {
-    let c = g.characteristics(Driver::object(g, id)).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
+    g.pt(g.obj(id))
 }
 
 fn graveyard(owner: u8) -> Zone {
@@ -99,17 +94,9 @@ fn graveyard(owner: u8) -> Zone {
 
 /// The battlefield tokens `player` controls named `name`.
 fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-        })
-        .cloned()
+    g.tokens(player.0, Some(name))
+        .into_iter()
+        .map(|id| g.current(id).unwrap().clone())
         .collect()
 }
 

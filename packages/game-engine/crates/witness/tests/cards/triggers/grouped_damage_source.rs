@@ -40,9 +40,10 @@ fn group(entry: &StackInstance) -> Vec<(ObjectId, Quantity)> {
 }
 
 fn cast_on(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    Driver::pick_object(g, object);
-    Driver::pay(g, lands);
+    g.play_spell(card)
+        .target_obj(object)
+        .pay(lands)
+        .to_priority();
     let spell = g.top().unwrap().id;
     drive(g, &[], |g| {
         g.state.rules.stack.iter().all(|entry| entry.id != spell)
@@ -70,29 +71,22 @@ fn reject_disagreeing_appearances(g: &Game) {
 #[test]
 fn visions_reads_the_current_or_last_controller_of_one_summed_damage_group() {
     for blink in [false, true] {
-        let prepared = prepare(
-            board_with(
-                compiled(&[VISIONS, DEMON, ANGER, BLINK], false),
-                TurnStep::PrecombatMain,
-            )
-            .permanent_or_hand("Pestilence Demon", 0, 0, false)
-            .permanent_or_hand("Visions of Brutality", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Blind with Anger", 1, 1, true)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Momentary Blink", 1, 1, true)
-            .permanent_or_hand("Plains", 1, 1, false)
-            .permanent_or_hand("Plains", 1, 1, false),
-        );
+        let prepared = mtg_witness::board_defs(compiled(&[VISIONS, DEMON, ANGER, BLINK], false))
+            .step(TurnStep::PrecombatMain)
+            .battlefield(0, "Pestilence Demon")
+            .hand(0, "Visions of Brutality")
+            .battlefield_n(0, "Swamp", 3)
+            .hand(1, "Blind with Anger")
+            .battlefield_n(1, "Mountain", 4)
+            .hand(1, "Momentary Blink")
+            .battlefield(1, "Plains")
+            .battlefield(1, "Plains")
+            .libraries("Island", 6)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let demon = Driver::object(&g, 0);
+        let demon = g.obj(0);
         cast_on(&mut g, 1, demon, &[2, 3]);
-        let aura = Driver::object(&g, 1);
+        let aura = g.obj(1);
         assert_eq!(
             g.current(aura).unwrap().attached_to,
             Some(AttachmentHost::Object(demon))
@@ -121,7 +115,7 @@ fn visions_reads_the_current_or_last_controller_of_one_summed_damage_group() {
         if blink {
             Driver::pass(&mut g);
             cast_on(&mut g, 10, demon, &[11, 12]);
-            let returned = Driver::object(&g, 0);
+            let returned = g.obj(0);
             assert_ne!(returned, demon);
             let returned = g.current(returned).unwrap();
             assert_eq!(returned.zone, Zone::Battlefield);
@@ -138,17 +132,18 @@ fn visions_reads_the_current_or_last_controller_of_one_summed_damage_group() {
 
 #[test]
 fn guilty_conscience_deals_the_summed_damage_to_its_groups_dealer() {
-    let prepared = prepare(
-        board_with(compiled(&[GUILTY, DEMON], false), TurnStep::PrecombatMain)
-            .permanent_or_hand("Pestilence Demon", 0, 0, false)
-            .permanent_or_hand("Guilty Conscience", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    );
+    let prepared = mtg_witness::board_defs(compiled(&[GUILTY, DEMON], false))
+        .step(TurnStep::PrecombatMain)
+        .battlefield(0, "Pestilence Demon")
+        .hand(0, "Guilty Conscience")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Swamp")
+        .libraries("Island", 6)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let demon = Driver::object(&g, 0);
+    let demon = g.obj(0);
     cast_on(&mut g, 1, demon, &[2]);
-    let aura = Driver::object(&g, 1);
+    let aura = g.obj(1);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -166,7 +161,7 @@ fn guilty_conscience_deals_the_summed_damage_to_its_groups_dealer() {
     assert_recoverable((&g).into());
     settle(&mut g);
     assert_eq!(
-        g.zone(Driver::object(&g, 0)),
+        g.zone(g.obj(0)),
         Some(Zone::Graveyard { owner: PlayerId(0) })
     );
     check_life(&g, [39, 39, 39, 39]);

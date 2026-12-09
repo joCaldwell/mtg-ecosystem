@@ -20,6 +20,7 @@ export function matchesTags(tagIds: number[], filter: TagFilter): boolean {
 export interface DeckFilterMatches {
   active: boolean;
   cardIds: Set<string>;
+  proposedIds?: Set<string>;
 }
 
 /** Identify matches. The layout itself is never changed: totals, targets and
@@ -44,12 +45,20 @@ export function matchDeckList(
   for (const group of layout.groups) visitCards(group.cards);
   visitCards(layout.companions);
   visitCards(layout.maybe);
+  const additions = layout.groups.flatMap(group => group.proposedAdds ?? []);
+  if (additions.length) {
+    const tagsByCard = new Map([...layout.commanders, ...layout.groups.flatMap(group => group.cards),
+      ...layout.companions, ...layout.maybe].map(card => [card.oracle_id, card.tag_ids]));
+    result.proposedIds = new Set(additions.filter(item =>
+      item.card_name.toLowerCase().includes(query) && matchesTags(tagsByCard.get(item.oracle_id) ?? [], tags),
+    ).map(item => item.oracle_id));
+  }
   return result;
 }
 
 /** How many rows a filter leaves in the list: each matching card once. */
 export function matchCount(matches: DeckFilterMatches): number {
-  return matches.cardIds.size;
+  return matches.proposedIds ? new Set([...matches.cardIds, ...matches.proposedIds]).size : matches.cardIds.size;
 }
 
 /** What one group draws while a filter is active: only its matching rows, and
