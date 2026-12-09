@@ -371,7 +371,7 @@
 .embedded .pair { flex-direction: column; align-items: stretch; gap: var(--s-3); }
 .embedded .cardlet, .embedded .card { gap: var(--s-3); }
 .embedded .card { flex-direction: row; align-items: baseline; flex-wrap: wrap; }
-.embedded .name { white-space: normal; overflow-wrap: anywhere; }
+.embedded .name, .embedded [data-out] .name { font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
 .embedded .name button {
   border-bottom: 0;
   text-decoration: underline dotted var(--faint);

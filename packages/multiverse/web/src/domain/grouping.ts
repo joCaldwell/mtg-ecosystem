@@ -28,6 +28,7 @@ export interface DeckGroup {
   delta: number;
   /** Role "card", not on the maybe list, in the chosen order. */
   cards: DeckCard[];
+  proposedAdds?: ProposalItem[];
   /** Additional contributors, kept separate from the primary list. */
   secondaryCards?: DeckCard[];
   commandZoneCards?: DeckCard[];
@@ -59,9 +60,18 @@ export function pendingOf(state: DeckListState): ProposalItem[] {
   return state.proposals.flatMap(pendingItems);
 }
 
-export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortBy = "curve"): DeckLayout {
+export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortBy = "curve", additions?: readonly ProposalItem[]): DeckLayout {
   const inDeck = state.cards.filter((c) => !c.maybe);
   const listed = inDeck.filter((c) => c.role === "card").sort(CARD_ORDER[sortBy]);
+  const adds = new Map<string, ProposalItem[]>();
+  for (const item of additions ?? []) {
+    // The proposal's hydrated slot already accounts for existing copies and deleted slots.
+    const key = groupBy === "type" ? `type-${primaryType(item.type_line)}`
+      : item.slot_id == null ? UNFILED_KEY : `slot-${item.slot_id}`;
+    const group = adds.get(key);
+    if (group) group.push(item);
+    else adds.set(key, [item]);
+  }
 
   const groups: DeckGroup[] = [];
   if (groupBy === "slot") {
@@ -87,7 +97,7 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
       });
     }
     const unfiled = listed.filter((c) => c.slot_id == null);
-    if (unfiled.length > 0)
+    if (unfiled.length > 0 || adds.has(UNFILED_KEY))
       groups.push({
         key: UNFILED_KEY,
         title: "Unfiled",
@@ -102,7 +112,7 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
   } else {
     for (const type of [...TYPE_GROUPS, "Other"]) {
       const cards = listed.filter((c) => primaryType(c.type_line) === type);
-      if (cards.length === 0) continue;
+      if (cards.length === 0 && !adds.has(`type-${type}`)) continue;
       groups.push({
         key: `type-${type}`,
         title: type,
@@ -117,6 +127,7 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
     }
   }
 
+  for (const group of groups) group.proposedAdds = adds.get(group.key);
   return {
     commanders: inDeck.filter((c) => c.role === "commander"),
     companions: inDeck.filter((c) => c.role === "companion"),

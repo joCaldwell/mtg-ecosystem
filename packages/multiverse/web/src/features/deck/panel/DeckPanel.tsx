@@ -1,4 +1,3 @@
-// One explicit destination drives the header, content region and shared sheet.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePreferences } from "../../../app/Preferences.tsx";
 import { useDeckState } from "../DeckStore.tsx";
@@ -10,10 +9,17 @@ import { CardPanel } from "./CardPanel.tsx";
 import { ChecksPanel } from "./ChecksPanel.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
 import { MemoriesPanel } from "./MemoriesPanel.tsx";
+import { PanelBack } from "./PanelBack.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
 import { StatsPanel } from "./StatsPanel.tsx";
 import { TokenPanel } from "./TokenPanel.tsx";
 import styles from "./DeckPanel.module.css";
+
+function visibleOrigin(origin: HTMLElement | null, panel: HTMLElement | null) {
+  const sheet = panel?.closest("dialog[open]");
+  return origin?.isConnected && origin.getClientRects().length && !origin.closest("[hidden], [inert]") &&
+    (!sheet || sheet.contains(origin)) ? origin : null;
+}
 
 export function DeckPanel() {
   const ui = useDeckUi();
@@ -25,20 +31,24 @@ export function DeckPanel() {
   const filled = state.cards.some(card => card.role !== "commander");
   const shown = PANEL_VIEWS.filter(item => item.id === ui.tab || (
     item.id === "checks" || item.id === "power" || item.id === "history" ? filled
-      : item.id === "memories" ? hasAgent || hasMemories : item.id !== "review"));
+      : item.id === "memories" ? hasAgent || hasMemories : true));
+  const showTabs = !ui.openCard && !ui.reviewing;
+  const showReview = !ui.openCard && ui.reviewing;
   const [briefVisited, setBriefVisited] = useState(ui.tab === "brief");
-  const [reviewVisited, setReviewVisited] = useState(ui.tab === "review");
+  const [reviewVisited, setReviewVisited] = useState(ui.reviewing);
   const panel = useRef<HTMLElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const links = useRef(new Map<string, HTMLButtonElement>());
   const back = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const reviewBody = useRef<HTMLDivElement>(null);
   const cardBody = useRef<HTMLDivElement>(null);
   const deckScroll = useRef(0);
-  const previous = useRef({ tab: ui.tab, card: null as string | null });
+  const reviewScroll = useRef(0);
+  const previous = useRef({ tab: ui.tab, card: null as string | null, reviewing: false });
   const openId = ui.openCard?.oracleId ?? null;
   useEffect(() => { if (ui.tab === "brief") setBriefVisited(true); }, [ui.tab]);
-  useEffect(() => { if (ui.tab === "review") setReviewVisited(true); }, [ui.tab]);
+  useEffect(() => { if (ui.reviewing) setReviewVisited(true); }, [ui.reviewing]);
   useLayoutEffect(() => {
     const strip = navigation.current;
     const current = links.current.get(ui.tab);
@@ -53,52 +63,61 @@ export function DeckPanel() {
     const observer = new ResizeObserver(reveal);
     observer.observe(strip);
     return () => observer.disconnect();
-  }, [ui.tab, openId]);
+  }, [ui.tab, showTabs]);
   useLayoutEffect(() => {
     const before = previous.current;
     const active = document.activeElement;
-    if (ui.tab !== before.tab) {
-      deckScroll.current = 0;
-      if (ui.tab === "review" && !panel.current?.contains(active)) body.current?.focus({ preventScroll: true });
+    const focusInPanel = active === document.body || panel.current?.contains(active);
+    if (ui.tab !== before.tab) deckScroll.current = 0;
+    if (showTabs && body.current) body.current.scrollTop = deckScroll.current;
+    if (showReview && reviewBody.current) reviewBody.current.scrollTop = reviewScroll.current;
+
+    if (openId && openId !== before.card) {
+      if (cardBody.current) cardBody.current.scrollTop = 0;
+      if (focusInPanel || (!before.card && panel.current?.contains(ui.cardOrigin.current))) back.current?.focus({ preventScroll: true });
+    } else if (showReview && !before.reviewing) {
+      back.current?.focus({ preventScroll: true });
+    } else if (focusInPanel && (before.card || (before.reviewing && showTabs))) {
+      const origin = before.reviewing && showTabs ? ui.reviewOrigin : ui.cardOrigin;
+      (visibleOrigin(origin.current, panel.current) ?? (showReview ? back.current : links.current.get(ui.tab)))?.focus({ preventScroll: true });
     }
-    if (openId !== before.card) {
-      if (openId) {
-        if (cardBody.current) cardBody.current.scrollTop = 0;
-        const origin = ui.cardOrigin.current;
-        if ((!before.card && origin && panel.current?.contains(origin)) || active === document.body) back.current?.focus({ preventScroll: true });
-      } else if (before.card && (active === document.body || (active instanceof Element && panel.current?.contains(active)))) {
-        const origin = ui.cardOrigin.current;
-        const visible = origin?.isConnected && origin.getClientRects().length && !origin.closest("[hidden], [inert]");
-        (visible ? origin : links.current.get(ui.tab))?.focus({ preventScroll: true });
-      }
-    }
-    if (!openId && body.current) body.current.scrollTop = deckScroll.current;
-    previous.current = { tab: ui.tab, card: openId };
-  }, [ui.tab, openId, ui.cardOrigin]);
+    previous.current = { tab: ui.tab, card: openId, reviewing: ui.reviewing };
+  }, [ui.tab, ui.reviewing, openId, showTabs, showReview, ui.cardOrigin, ui.reviewOrigin]);
 
   return <aside ref={panel} className={styles.panel} aria-label="Deck panel" data-deck-panel onKeyDown={event => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Escape" && ui.openCard && !event.defaultPrevented) {
-      event.preventDefault(); event.stopPropagation(); ui.openCardPanel(null);
+    if (event.key === "Escape" && (ui.openCard || ui.reviewing) && !event.defaultPrevented) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (ui.openCard) ui.openCardPanel(null);
+      else ui.closeReview();
     }
   }}>
-    {!ui.openCard && <div className={styles.navigation}>
+    {showTabs && <div className={styles.navigation}>
       <nav ref={navigation} className={styles.links} aria-label="Deck panel views">
         {shown.map(item => <button key={item.id} type="button" ref={node => { if (node) links.current.set(item.id, node); else links.current.delete(item.id); }} aria-current={ui.tab === item.id ? "true" : undefined} onClick={() => ui.setTab(item.id)}>
           {item.label}
         </button>)}
       </nav>
     </div>}
-    <div ref={body} className={styles.body} role="region" aria-label={panelViewLabel(ui.tab)} tabIndex={0} hidden={!!ui.openCard} inert={!!ui.openCard} data-panel-body={ui.openCard ? undefined : true} data-reviewing={ui.tab === "review" || undefined} onScroll={() => { if (!ui.openCard && body.current) deckScroll.current = body.current.scrollTop; }}>
+    <div ref={body} className={styles.body} role="region" aria-label={panelViewLabel(ui.tab)} tabIndex={0} hidden={!showTabs} inert={!showTabs} data-panel-body={showTabs || undefined} onScroll={event => { if (showTabs) deckScroll.current = event.currentTarget.scrollTop; }}>
       {(briefVisited || ui.tab === "brief") && <div className={styles.retained} hidden={ui.tab !== "brief"} inert={ui.tab !== "brief"}><BriefPanel /></div>}
-      {(reviewVisited || ui.tab === "review") && <div className={styles.retained} hidden={ui.tab !== "review"} inert={ui.tab !== "review"}><ChangeReview heading="h2" embedded /></div>}
-      {ui.tab === "brief" || ui.tab === "review" ? null
+      {ui.tab === "brief" ? null
         : ui.tab === "power" ? <PowerPanel />
         : ui.tab === "stats" ? <StatsPanel />
         : ui.tab === "checks" ? <ChecksPanel checks={state.checks} />
         : ui.tab === "memories" ? <MemoriesPanel />
         : <HistoryPanel />}
     </div>
+    {showReview && <div className={styles.reviewHeader}>
+      <PanelBack backRef={back} fromReview />
+      <h2>Review changes</h2>
+    </div>}
+    {(reviewVisited || ui.reviewing) && <div ref={reviewBody} className={styles.body} role="region" aria-label="Review changes" tabIndex={0}
+      hidden={!showReview} inert={!showReview} data-panel-body={showReview || undefined} data-reviewing
+      onScroll={event => { if (showReview) reviewScroll.current = event.currentTarget.scrollTop; }}>
+      <ChangeReview heading="h2" embedded />
+    </div>}
     {ui.openCard && (ui.openCard.token
       ? <TokenPanel key={ui.openCard.oracleId} token={ui.openCard} backRef={back} bodyRef={cardBody} />
       : <CardPanel key={ui.openCard.oracleId} card={ui.openCard} backRef={back} bodyRef={cardBody} />)}

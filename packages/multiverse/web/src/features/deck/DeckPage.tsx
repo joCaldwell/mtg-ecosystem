@@ -74,7 +74,12 @@ function DeckScreen() {
   }, [ui.openDialog, state.deck.id]);
   // Only this deck's and the global memories can mark its rows (contract §7).
   const memories = useQuery(() => api.deckMemories(state.deck.id), [state.deck.id], { resources: ["memories"], deckId: state.deck.id });
-  const view = useDeckView(memories.data ?? undefined);
+  const waitingChanges = useMemo(() => waitingDeckChanges(state), [state]);
+  const reviewAdds = useMemo(() => ui.reviewing ? waitingChanges.flatMap(change => change.adds) : undefined, [ui.reviewing, waitingChanges]);
+  const reviewCuts = useMemo(() => ui.reviewing
+    ? new Set(waitingChanges.flatMap(change => change.cuts.map(item => item.oracle_id)))
+    : undefined, [ui.reviewing, waitingChanges]);
+  const view = useDeckView(memories.data ?? undefined, reviewAdds);
   const { lookup, prime } = useCardLookup();
 
   useReportFocus(state.deck.id, state.deck.name, ui.selected);
@@ -95,17 +100,14 @@ function DeckScreen() {
     [state.cards, lookup, openCardPanel],
   );
 
-  const waitingChanges = useMemo(() => waitingDeckChanges(state), [state]);
-  const reviewCuts = useMemo(() => ui.tab === "review"
-    ? new Set(waitingChanges.flatMap((change) => change.cuts.map((item) => item.oracle_id)))
-    : undefined, [ui.tab, waitingChanges]);
-  const review = <DeckReviewAction count={waitingChanges.length} onOpen={() => ui.setTab("review")} />;
+  const review = <DeckReviewAction count={waitingChanges.length} onOpen={ui.openReview} />;
 
   useHotkeys({
     // Escape backs out one layer at a time, innermost first.
     escape: (e) => {
       ui.cancelCardLookup();
       if (ui.openCard) ui.openCardPanel(null);
+      else if (ui.reviewing) ui.closeReview();
       else if (ui.selected.length) {
         if (e.target instanceof Element && e.target.closest("[data-deck-selection]")) {
           page.current?.querySelector<HTMLElement>("[data-deck-list]")?.focus({ preventScroll: true });
@@ -115,9 +117,9 @@ function DeckScreen() {
     },
     // Enter opens the review of waiting changes.
     enter: (e) => {
-      if (waitingChanges.length && !pressesFocusedControl(e)) {
+      if (!ui.reviewing && waitingChanges.length && !pressesFocusedControl(e)) {
         e.preventDefault();
-        ui.setTab("review");
+        ui.openReview();
       }
     },
   });
