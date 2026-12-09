@@ -19,7 +19,7 @@ CRATES = ROOT / "packages/game-engine/crates"
 HELPER_DIRS: dict[Path, set[str]] = {
     CRATES / "core/src/testkit": {"board.rs", "driver.rs", "play.rs"},
     CRATES / "core/tests/support": {"mod.rs"},
-    CRATES / "witness/src": {"lib.rs"},
+    CRATES / "witness/src": {"lib.rs", "scenario.rs"},
 }
 
 LINE_BUDGETS: dict[Path, int] = {
@@ -28,6 +28,7 @@ LINE_BUDGETS: dict[Path, int] = {
     CRATES / "core/src/testkit/play.rs": 420,
     CRATES / "core/tests/support/mod.rs": 260,
     CRATES / "witness/src/lib.rs": 180,
+    CRATES / "witness/src/scenario.rs": 1200,
 }
 
 CALLER_SCOPES: dict[Path, list[Path]] = {
@@ -48,6 +49,7 @@ CALLER_SCOPES: dict[Path, list[Path]] = {
     ],
     CRATES / "core/tests/support/mod.rs": [CRATES / "core/tests"],
     CRATES / "witness/src/lib.rs": [CRATES / "witness/tests"],
+    CRATES / "witness/src/scenario.rs": [CRATES / "witness/tests"],
 }
 
 FREE_FN_QUALIFIERS: dict[Path, tuple[str, ...]] = {
@@ -56,6 +58,7 @@ FREE_FN_QUALIFIERS: dict[Path, tuple[str, ...]] = {
     CRATES / "core/src/testkit/play.rs": ("testkit", "mtg_core"),
     CRATES / "core/tests/support/mod.rs": ("support",),
     CRATES / "witness/src/lib.rs": ("mtg_witness",),
+    CRATES / "witness/src/scenario.rs": ("mtg_witness", "scenario"),
 }
 
 MIN_CALLER_FILES = 2
