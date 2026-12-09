@@ -158,12 +158,22 @@ try {
   await page.goto(`${origin}/deck/2`);
   await settle(page, watch);
   const list = page.getByRole("region", { name: "Deck list" });
+  const tabs = page.getByRole("navigation", { name: "Deck panel views" });
+  await tabs.getByRole("button", { name: "History" }).click();
+  await page.getByRole("combobox", { name: "Group the list" }).click();
+  await page.getByRole("option", { name: "Card type" }).click();
   const heroReview = page.locator("[data-deck-hero]").getByRole("button", { name: "Review 5 changes" });
   await heroReview.waitFor();
   if (out) await shoot(page, join(out, "deck-review-header-1280.png"), { full: false });
   await list.evaluate((el) => { el.scrollTop = 250; });
   await page.locator("[data-deck-compact]").getByRole("button", { name: "Review 5 changes" }).click();
   await list.getByRole("button", { name: /Dark Ritual.*Proposed cut/ }).waitFor();
+  const instants = list.locator("section").filter({ has: page.getByRole("heading", { name: /^Instant\b/ }) });
+  await instants.getByRole("button", { name: /Path to Exile.*Proposed addition/ }).click();
+  await page.getByRole("region", { name: "Card details for Path to Exile" }).waitFor();
+  await page.getByRole("button", { name: "Back to Review" }).click();
+  await page.getByRole("region", { name: "Review changes" }).waitFor();
+  assert.equal(await tabs.isVisible(), false);
   assert.equal(new URL(page.url()).pathname, "/deck/2");
   if (out) await shoot(page, join(out, "deck-review-panel-1280.png"), { full: false });
 
@@ -183,9 +193,7 @@ try {
   if (out) await shoot(page, join(out, "receipt-deck-1280.png"), { full: false });
 
   // History says Kept / Skipped with the real pairs, no invented swaps.
-  await page.goto(`${origin}/deck/2`);
-  await settle(page, watch);
-  await page.getByRole("navigation", { name: "Deck panel views" }).getByRole("button", { name: "History" }).click();
+  await page.getByRole("button", { name: "Back to History" }).click();
   await settle(page, watch);
   const history = page.getByRole("region", { name: "History" });
   await history.getByText(/Kept/).first().waitFor();
