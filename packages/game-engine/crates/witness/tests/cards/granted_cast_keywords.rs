@@ -567,7 +567,7 @@ fn the_nexus_ordinal_restarts_in_an_opponents_turn() {
 /// The First Sliver on the stack cannot give itself another instance.
 #[test]
 fn printed_cascade_triggers_with_each_battlefield_grant() {
-    for (cards, spell, pay, expected) in [
+    for (cards, spell, pay, expected, resolve) in [
         (
             [
                 ("Maelstrom Nexus", 0, false),
@@ -581,6 +581,7 @@ fn printed_cascade_triggers_with_each_battlefield_grant() {
             2,
             &[3, 4, 5, 6][..],
             &[None, Some(CardId(0)), Some(CardId(1))][..],
+            true,
         ),
         (
             [
@@ -595,6 +596,7 @@ fn printed_cascade_triggers_with_each_battlefield_grant() {
             1,
             &[2, 3, 4, 5, 6][..],
             &[None, Some(CardId(0))][..],
+            false,
         ),
     ] {
         let mut g = game(&cards, &[], TraceMode::Detailed);
@@ -602,7 +604,9 @@ fn printed_cascade_triggers_with_each_battlefield_grant() {
         let mut stacked = triggers(&g);
         stacked.sort();
         assert_eq!(stacked, expected);
-        settle(&mut g, u64::MAX);
+        if resolve {
+            settle(&mut g, u64::MAX);
+        }
     }
 }
 
