@@ -103,7 +103,16 @@ def current_compile_inputs(fixtures=FIXTURES):
 
 
 def current_archive(fixtures=FIXTURES):
-    return input_path(json.loads(current_compile_inputs(fixtures).read_bytes())['archive']['file'])
+    # The compile manifest pins its own archive, so an older tree's cut resolves
+    # from the store after a newer snapshot replaced it in the lock.
+    archive = json.loads(current_compile_inputs(fixtures).read_bytes())['archive']
+    pin = Pin(archive['sha256'], archive['bytes'], None)
+    path = store() / pin.sha256
+    try:
+        regular_file(path, pin)
+    except FileNotFoundError:
+        raise ValueError(f'{archive["file"]}: missing from {path.parent}; run scripts/inputs.py import for this pin') from None
+    return path
 
 
 def select_names(names, pins):
