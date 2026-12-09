@@ -51,7 +51,7 @@ pub fn complete(game: &Game, mut result: QueryResult) -> QueryValue {
         match result {
             QueryResult::Complete(value) => return value,
             QueryResult::Incomplete { work, .. } => {
-                result = game.resume_work(work, Budget::new(16));
+                result = game.resume_work(work, Budget::new(1));
             }
             QueryResult::Rejected(reason) => panic!("query rejected {reason:?}"),
         }

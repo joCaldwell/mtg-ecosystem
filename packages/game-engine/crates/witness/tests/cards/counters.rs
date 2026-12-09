@@ -105,9 +105,7 @@ fn settle(g: &mut Game) {
 }
 
 fn minus(g: &Game, card: u32) -> Quantity {
-    g.current(Driver::object(g, card))
-        .unwrap()
-        .counter_count(&CounterKind::MinusOneMinusOne)
+    g.counters(g.obj(card), CounterKind::MinusOneMinusOne)
 }
 
 fn zone(g: &Game, card: u32) -> Zone {

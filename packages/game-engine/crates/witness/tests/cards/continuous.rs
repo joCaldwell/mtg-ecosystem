@@ -71,8 +71,15 @@ fn pay(g: &mut Game) {
 /// Pass priority to the attack declaration, declare `attackers` at seat 1,
 /// then return seat 1's block declaration.
 fn blockers(g: &mut Game, attackers: &[ObjectId]) -> Decision<Rules> {
+    let d = self::attackers(g);
     let pairs: Vec<_> = attackers.iter().map(|a| (*a, PlayerId(1))).collect();
-    g.to_blockers(&pairs)
+    g.reply(&d, d.attack(pairs));
+    let b = g.pass_until(|_, r| {
+        r.reason == Reason::Blockers
+            || !matches!(r.reason, Reason::Priority | Reason::OrderTriggers)
+    });
+    assert_eq!(b.reason, Reason::Blockers, "{b:?}");
+    b
 }
 
 fn attackers(g: &mut Game) -> Decision<Rules> {

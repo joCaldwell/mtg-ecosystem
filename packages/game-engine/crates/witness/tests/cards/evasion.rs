@@ -41,17 +41,27 @@ pub(super) fn checked(g: &Game) {
 
 /// Pass priority until a decision with `reason` is requested.
 pub(super) fn until(g: &mut Game, reason: &Reason<Rules>) -> Decision<Rules> {
-    g.pass_until(|_, d| &d.reason == reason)
+    let d = g.pass_until(|_, d| {
+        &d.reason == reason
+            || !matches!(
+                d.reason,
+                Reason::Priority | Reason::Attackers | Reason::Blockers
+            )
+    });
+    assert_eq!(&d.reason, reason, "{d:?}");
+    d
 }
 
 /// Seat 0 attacks seat 1 with the listed board ids; returns seat 1's
 /// blocker decision.
 pub(super) fn attack(g: &mut Game, attackers: &[u32]) -> Decision<Rules> {
-    let attacks: Vec<_> = attackers
+    let d = until(g, &Reason::Attackers);
+    let attacks = attackers
         .iter()
         .map(|&id| (g.obj(id), PlayerId(1)))
         .collect();
-    let blockers = g.to_blockers(&attacks);
+    g.reply(&d, d.attack(attacks));
+    let blockers = until(g, &Reason::Blockers);
     assert_restorable(g);
     blockers
 }

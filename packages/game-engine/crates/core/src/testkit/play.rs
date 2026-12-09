@@ -236,13 +236,6 @@ impl Game {
         }
         panic!("next_turn did not reach the next turn within 100 decisions")
     }
-    /// Advance to `Reason::Attackers`, submit `attacks`, and advance to `Reason::Blockers`.
-    #[track_caller]
-    pub fn to_blockers(&mut self, attacks: &[(ObjectId, PlayerId)]) -> Decision<Rules> {
-        let d = self.pass_until(|_, d| d.reason == Reason::Attackers);
-        self.reply(&d, d.attack(attacks.to_vec()));
-        self.pass_until(|_, d| d.reason == Reason::Blockers)
-    }
 }
 
 /// Composable CR 601.2 / 602.2 cast and activation announcement, payment, and resolution driver.
@@ -336,17 +329,14 @@ impl<'a> ActionDriver<'a> {
             };
             self.game.reply(&d, answer);
         }
-        let (mut paid, mut saw_mana, mut targeted) = (0usize, false, false);
+        let (mut paid, mut targeted) = (0usize, false);
         for _ in 0..64 {
             let r = Driver::request(self.game, self.quantum);
             let response = match (&r.reason, &r.shape) {
                 (Reason::Priority, _) => {
                     assert!(self.x.is_none(), "configured .x(...) was never requested");
                     assert!(self.targets.is_empty() || targeted, "targets not requested");
-                    assert!(
-                        self.lands.is_none_or(|l| saw_mana && paid == l.len()),
-                        "unpaid"
-                    );
+                    assert!(self.lands.is_none_or(|l| paid == l.len() + 1), "unpaid");
                     return;
                 }
                 (Reason::AnnounceX, _) => Answer::Number {
@@ -357,7 +347,6 @@ impl<'a> ActionDriver<'a> {
                     r.entity_targets(self.targets.clone())
                 }
                 (Reason::Mana { .. }, Shape::Pay { cost, .. }) => {
-                    saw_mana = true;
                     self.mana_step(&r, cost, &mut paid)
                 }
                 (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) => {
@@ -388,11 +377,10 @@ impl<'a> ActionDriver<'a> {
             pay: PayAnswer::Finish { undo_on_failure: u },
         };
         if let Some(lands) = self.lands {
-            return match lands.get(*paid) {
-                Some(&id) => {
-                    *paid += 1;
-                    r.activate_mana(self.game.obj(id))
-                }
+            let step = *paid;
+            *paid += 1;
+            return match lands.get(step) {
+                Some(&id) => r.activate_mana(self.game.obj(id)),
                 None => finish(true),
             };
         }

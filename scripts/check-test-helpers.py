@@ -61,7 +61,7 @@ FREE_FN_QUALIFIERS: dict[Path, tuple[str, ...]] = {
 MIN_CALLER_FILES = 2
 
 RUST_NOISE = re.compile(
-    r"//[^\n]*|/\*.*?\*/|r(#+)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\n])'",
+    r"(//[^\n]*|/\*.*?\*/)|(?:r(#+)\".*?\"\2|\"(?:\\.|[^\"\\])*\"|'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\n])')",
     re.S,
 )
 PUB_ITEM = re.compile(
@@ -74,7 +74,7 @@ SELF_PARAM = re.compile(r"^\s*(?:&(?:'\w+\s+)?(?:mut\s+)?|mut\s+)?self\b")
 
 
 def strip_noise(text: str) -> str:
-    return RUST_NOISE.sub(" ", text)
+    return RUST_NOISE.sub(lambda m: " " if m.group(1) else " _ ", text)
 
 
 def has_doc_comment(lines: list[str], index: int) -> bool:
@@ -120,12 +120,60 @@ def extract_params(lines: list[str], start_idx: int) -> str:
     return buf
 
 
-def collect_callables(lines: list[str]) -> list[tuple[int, str, str, str | None]]:
-    """Return (line_no, name, kind, owner_type) for each public callable in `lines`.
+def count_top_level_items(s: str, *, is_def: bool) -> int:
+    s = s.strip()
+    if not s:
+        return 0
+    if is_def:
+        s = s.replace("->", "  ")
+    count = 1
+    depth = 0
+    in_closure_params = False
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch in "([{" or (is_def and ch == "<"):
+            depth += 1
+        elif ch in ")]}" or (is_def and ch == ">"):
+            depth = max(0, depth - 1)
+        elif not is_def and depth == 0 and ch == "|":
+            if i + 1 < len(s) and s[i + 1] == "|":
+                i += 2
+                continue
+            in_closure_params = not in_closure_params
+        elif ch == "," and depth == 0 and not in_closure_params:
+            count += 1
+        i += 1
+    if s.endswith(","):
+        count -= 1
+    return count
+
+
+def call_arg_count(code: str, open_paren: int) -> int | None:
+    depth = 0
+    buf: list[str] = []
+    for ch in code[open_paren:]:
+        if ch == "(":
+            if depth > 0:
+                buf.append(ch)
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return count_top_level_items("".join(buf), is_def=False)
+            buf.append(ch)
+        else:
+            if depth > 0:
+                buf.append(ch)
+    return None
+
+
+def collect_callables(lines: list[str]) -> list[tuple[int, str, str, str | None, int | None]]:
+    """Return (line_no, name, kind, owner_type, arity) for each public callable in `lines`.
 
     kind is one of: 'method', 'assoc', 'free', 'macro'.
     """
-    callables: list[tuple[int, str, str, str | None]] = []
+    callables: list[tuple[int, str, str, str | None, int | None]] = []
     brace_depth = 0
     impl_stack: list[tuple[int, str]] = []  # (brace_depth_inside_impl, TypeName)
     pending_impl: str | None = None
@@ -140,14 +188,17 @@ def collect_callables(lines: list[str]) -> list[tuple[int, str, str, str | None]
 
         if m := PUB_FN.match(code):
             name = m.group(1)
+            params = extract_params(lines, idx)
+            n_params = count_top_level_items(params, is_def=True)
             if current_impl is not None:
-                params = extract_params(lines, idx)
-                kind = "method" if SELF_PARAM.match(params) else "assoc"
-                callables.append((idx + 1, name, kind, current_impl))
+                is_method = bool(SELF_PARAM.match(params))
+                kind = "method" if is_method else "assoc"
+                arity = max(0, n_params - 1) if is_method else n_params
+                callables.append((idx + 1, name, kind, current_impl, arity))
             else:
-                callables.append((idx + 1, name, "free", None))
+                callables.append((idx + 1, name, "free", None, n_params))
         elif (m := MACRO_DEF.match(code)) and is_macro_exported(lines, idx):
-            callables.append((idx + 1, m.group(1), "macro", None))
+            callables.append((idx + 1, m.group(1), "macro", None, None))
 
         for ch in code:
             if ch == "{":
@@ -171,6 +222,7 @@ def file_calls(
     name: str,
     kind: str,
     owner: str | None,
+    arity: int | None,
     qualifiers: tuple[str, ...],
     get_stripped,
 ) -> bool:
@@ -195,25 +247,38 @@ def file_calls(
 
     if kind == "method":
         owner_esc = re.escape(owner or "")
-        return bool(
-            re.search(rf"(?:\.\s*{esc}|\b{owner_esc}(?:::<[^>]*>)?::{esc})\s*(?:::<[^>]*>)?\s*\(", code)
-        )
+        for m in re.finditer(rf"\.\s*{esc}\s*(?:::<[^>]*>)?\s*\(", code):
+            if arity is None or call_arg_count(code, m.end() - 1) == arity:
+                return True
+        for m in re.finditer(rf"\b{owner_esc}(?:::<[^>]*>)?::{esc}\s*(?:::<[^>]*>)?\s*\(", code):
+            if arity is None or call_arg_count(code, m.end() - 1) == arity + 1:
+                return True
+        return False
 
     if kind == "assoc":
         owner_esc = re.escape(owner or "")
-        return bool(re.search(rf"\b{owner_esc}(?:::<[^>]*>)?::{esc}\s*(?:::<[^>]*>)?\s*\(", code))
+        for m in re.finditer(rf"\b{owner_esc}(?:::<[^>]*>)?::{esc}\s*(?:::<[^>]*>)?\s*\(", code):
+            if arity is None or call_arg_count(code, m.end() - 1) == arity:
+                return True
+        return False
 
-    # Free function: only match calls qualified by the helper's module/crate, or
-    # unqualified calls when the file explicitly imports `name` (or `*`) from that
-    # helper (or inherits `testkit::*` via `use super::*` without parent shadowing)
-    # and does not shadow `name` with a local `fn name`.
+    # Free function: match calls qualified by the helper's module/crate, aliased
+    # imports (`use ...::<qual>::{..., name as alias}`), or unqualified calls when
+    # the file imports `name` (or `*`) from that helper without shadowing it.
     if re.search(rf"\b(?:{qual_pat})::\s*{esc}\s*(?:::<[^>]*>)?\s*\(", code):
         return True
+    for m in re.finditer(
+        rf"\buse\s+[^{{;]*\b(?:{qual_pat})::(?:{esc}\s+as\s+(\w+)\s*;|\{{[^}}]*\b{esc}\s+as\s+(\w+)\b[^}}]*\}})",
+        code,
+    ):
+        alias = m.group(1) or m.group(2)
+        if alias and re.search(rf"(?<![.\w:])\b{re.escape(alias)}\s*(?:::<[^>]*>)?\s*\(", code):
+            return True
     if re.search(rf"\bfn\s+{esc}\b", code):
         return False
     imports_item = bool(
         re.search(
-            rf"\buse\s+[^{{;]*\b(?:{qual_pat})::(?:\*\s*;|{esc}\b|\{{[^}}]*\b{esc}\b[^}}]*\}})",
+            rf"\buse\s+[^{{;]*\b(?:{qual_pat})::(?:\*\s*;|{esc}\s*;|\{{[^}}]*\b{esc}\b(?!\s+as\b)[^}}]*\}})",
             code,
         )
     )
@@ -285,11 +350,13 @@ def main() -> int:
                         candidate_files.append(path)
 
         qualifiers = FREE_FN_QUALIFIERS[helper]
-        for line_no, name, kind, owner in callables:
+        for line_no, name, kind, owner, arity in callables:
             callers = sum(
                 1
                 for path in candidate_files
-                if file_calls(path, get_stripped(path), name, kind, owner, qualifiers, get_stripped)
+                if file_calls(
+                    path, get_stripped(path), name, kind, owner, arity, qualifiers, get_stripped
+                )
             )
             if callers < MIN_CALLER_FILES:
                 label = (
