@@ -313,7 +313,9 @@ export interface UndoResult {
   skipped: string[];
 }
 
-export function undo(db: Database, actor: Actor, logId: number): UndoResult {
+/** `partial`: a review's undo still records itself when none of an
+ * acceptance's cards can be reversed, so its other decisions can reopen. */
+export function undo(db: Database, actor: Actor, logId: number, options: { partial?: boolean } = {}): UndoResult {
   const entry = getLogEntry(db, actor, logId);
   requireUi(actor, "undo a change");
   if (!entry || entry.deck_id == null) throw new ServiceError(`Log entry ${logId} not found`, 404);
@@ -397,11 +399,9 @@ export function undo(db: Database, actor: Actor, logId: number): UndoResult {
   );
 
   return withTransaction(db, () => {
-    const undoId = applyChanges(db, actor, deckId, [...inverse, ...roles], {
-      kind: "undo",
-      summary: `Undo of #${logId}: ${entry.summary}`,
-      undo_of: logId,
-    });
+    const log = { deck_id: deckId, kind: "undo" as const, summary: `Undo of #${logId}: ${entry.summary}`, undo_of: logId };
+    const undoId = applyChanges(db, actor, deckId, [...inverse, ...roles], log)
+      ?? (options.partial ? writeLog(db, actor, log) : null);
     if (undoId == null)
       throw new ServiceError(
         `Nothing left to undo: ${skipped.join("; ") || "the deck already matches"}`,

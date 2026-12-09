@@ -145,17 +145,18 @@ try {
   await receipt.waitFor();
   if (out) await shoot(page, join(out, "receipt-101-1280.png"), { full: false });
 
-  // One Undo puts all five back, decisions intact, deck at 100.
+  // One Undo puts all five back undecided, deck at 100.
   await receipt.getByRole("button", { name: "Undo" }).click();
   await settle(page, watch);
   const undone = await deck();
   assert.equal(undone.computed.card_count, 100);
   assert.equal(undone.proposals.flatMap((p) => p.items).filter((i) => i.status === "pending").length, 7);
   await page.getByRole("heading", { name: "5 changes waiting" }).waitFor();
-  await bar.getByText("3 kept, 2 skipped, 0 open").waitFor();
+  await bar.getByText("0 kept, 0 skipped, 5 open").waitFor();
 
-  // Keep Mockingbird's move instead; 100 → 100, applied in one act.
-  await row("Mockingbird").getByRole("button", { name: "Keep" }).click();
+  // Keep all but the Dark Ritual cut this time; 100 → 100, applied in one act.
+  await bar.getByRole("button", { name: "Keep all open" }).click();
+  await row("Dark Ritual").getByRole("button", { name: "Skip" }).click();
   await bar.getByText("Deck 100 → 100").waitFor();
   await bar.getByRole("button", { name: "Apply 4 kept, skip 1" }).click();
   await settle(page, watch);
@@ -191,6 +192,9 @@ try {
   await settle(pp, pw);
   await pp.getByRole("heading", { name: /changes? waiting/ }).waitFor();
   await pp.getByRole("region", { name: "Apply" }).waitFor();
+  assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "long card names wrap or clip at 390");
+  const keepAll = pp.getByRole("region", { name: "Apply" }).getByRole("button", { name: "Keep all open" });
+  assert(await keepAll.evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the bottom tabs do not cover the Apply bar");
   if (out) await shoot(pp, join(out, "review-390.png"), { full: true });
   await pp.goto(`${origin}/deck/${kinnan}`);
   await settle(pp, pw);

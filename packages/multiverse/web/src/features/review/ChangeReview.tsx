@@ -4,8 +4,9 @@
 // Apply, and one Undo takes the whole review back. The deck page's route and
 // the Inbox's detail pane both show this, inside a DeckProvider.
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Proposal, type ProposalItem } from "../../api/client.ts";
+import { errorWords } from "../../api/transport.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { href } from "../../app/routes.ts";
 import {
@@ -14,9 +15,8 @@ import {
 } from "../../domain/changeReview.ts";
 import { ago } from "../../domain/time.ts";
 import { CardRef, InlineText, ManaCost } from "../../mtg/index.ts";
-import { Button, TextField, useToast } from "../../ui/index.ts";
+import { Button, Byline, TextField, useToast } from "../../ui/index.ts";
 import { useDeck, useDeckState } from "../deck/index.ts";
-import { AgentGlyph } from "./AgentGlyph.tsx";
 import styles from "./ChangeReview.module.css";
 
 interface Receipt {
@@ -24,7 +24,8 @@ interface Receipt {
   kept: number;
   skipped: number;
   proposals: Array<{ id: number; who: string; agent: boolean; kept: ChangePhrase[]; skipped: ChangePhrase[] }>;
-  names: string[];
+  /** The agents among the proposers: they read the decisions and reasons. */
+  agents: string[];
 }
 
 export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
@@ -37,6 +38,9 @@ export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  // The toast's Undo outlives this review; the deck store reports errors only while mounted.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const archived = state.deck.category === "archived";
   const proposals = archived ? [] : waitingProposals(state.proposals);
@@ -65,12 +69,16 @@ export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
     setBusy(false);
     if (!result) return;
     inbox.apply(result.inbox);
-    const names = [...new Set(proposals.filter((p) => decided.some((c) => c.proposalId === p.id)).map((p) => proposer(p).name))];
+    // Decided changes leave the list; if Undo brings them back, they come back undecided.
+    const done = new Set(decided.map((c) => c.key));
+    setVerdicts((old) => new Map([...old].filter(([key]) => !done.has(key))));
+    setReasons((old) => new Map([...old].filter(([key]) => !done.has(key))));
+    const decidedBy = proposals.filter((p) => decided.some((c) => c.proposalId === p.id)).map(proposer);
     const next: Receipt = {
       logIds: result.log_ids,
       kept: count.kept,
       skipped: count.skipped,
-      names,
+      agents: [...new Set(decidedBy.filter((w) => w.agent).map((w) => w.name))],
       proposals: proposals.flatMap((p) => {
         const mine = decided.filter((c) => c.proposalId === p.id);
         if (!mine.length) return [];
@@ -88,14 +96,23 @@ export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
-    const result = await run(() => api.undoReview(deckId, which.logIds), (words) => `Couldn't undo. ${words}`);
+    const result = await run(async () => {
+      try {
+        return await api.undoReview(deckId, which.logIds);
+      } catch (error) {
+        if (!mounted.current) toast(`Couldn't undo. ${errorWords(error)}`, { tone: "error" });
+        throw error;
+      }
+    }, (words) => `Couldn't undo. ${words}`);
     sending.current = false;
     setBusy(false);
     if (!result) return;
     inbox.apply(result.inbox);
     setReceipt((r) => (r === which ? null : r));
     const n = which.kept + which.skipped;
-    toast(`Put back ${n} ${n === 1 ? "change" : "changes"}. ${n === 1 ? "It is" : "They are"} waiting again.`);
+    toast(result.skipped.length
+      ? `Undid what it could. ${result.skipped.join(". ")}.`
+      : `Put back ${n} ${n === 1 ? "change" : "changes"}. ${n === 1 ? "It is" : "They are"} waiting again.`);
   }
 
   const who = [...new Set(proposals.map((p) => proposer(p).name))];
@@ -125,7 +142,7 @@ export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
             {p.summary && <p className={styles.summary}><InlineText text={p.summary} /></p>}
             {p.stale && <p className={styles.stale}>{staleWords(p)}</p>}
             {list.map((change) => (
-              <ChangeRow key={change.key} change={change} verdict={verdicts.get(change.key)} busy={busy}
+              <ChangeRow key={change.key} change={change} agent={proposer(p).agent} verdict={verdicts.get(change.key)} busy={busy}
                 reason={reasons.get(change.key) ?? ""}
                 onReason={(text) => setReasons((old) => new Map(old).set(change.key, text))}
                 onVerdict={(v) => decide([change.key], verdicts.get(change.key) === v ? null : v)} />
@@ -162,15 +179,14 @@ function Who({ proposal }: { proposal: Proposal }) {
   const p = proposer(proposal);
   return (
     <div className={styles.who}>
-      {p.agent && <AgentGlyph className={styles.glyph} />}
-      <b>{p.name}</b>
+      <Byline agent={p.agent}><b>{p.name}</b></Byline>
       <span>{p.agent ? `${p.on ? `for ${p.on}, ` : ""}${ago(proposal.created_at)}` : `suggested, ${ago(proposal.created_at)}`}</span>
     </div>
   );
 }
 
-function ChangeRow({ change, verdict, reason, busy, onVerdict, onReason }: {
-  change: Change; verdict: Verdict | undefined; reason: string; busy: boolean;
+function ChangeRow({ change, agent, verdict, reason, busy, onVerdict, onReason }: {
+  change: Change; agent: boolean; verdict: Verdict | undefined; reason: string; busy: boolean;
   onVerdict: (v: Verdict) => void; onReason: (text: string) => void;
 }) {
   const glyph = change.kind === "add" ? "+" : change.kind === "cut" ? "−" : "⇄";
@@ -191,7 +207,7 @@ function ChangeRow({ change, verdict, reason, busy, onVerdict, onReason }: {
       {change.why.length > 0 && <div className={styles.why}>{change.why.map((text) => <p key={text}><InlineText text={text} /></p>)}</div>}
       {verdict === "skip" && (
         <TextField className={styles.reason} maxLength={500} value={reason} onChange={(e) => onReason(e.target.value)}
-          placeholder="Why skip? Optional, they see it" aria-label={`Why skip ${label}, optional`} />
+          placeholder={agent ? "Why skip? Optional, the agent reads it" : "Why skip? Optional, for your History"} aria-label={`Why skip ${label}, optional`} />
       )}
     </div>
   );
@@ -222,9 +238,8 @@ function ReceiptView({ receipt, busy, onUndo }: { receipt: Receipt; busy: boolea
     <div className={styles.receipts} aria-label="What you applied">
       {receipt.proposals.map((p) => (
         <div key={p.id} className={styles.receipt}>
-          {p.agent ? <AgentGlyph className={styles.glyph} /> : <span className={styles.glyphSpace} />}
           <p>
-            <b>{p.who}</b>’s changes <span className={styles.quiet}>kept {p.kept.length}, skipped {p.skipped.length}</span>
+            <Byline agent={p.agent}><b>{p.who}</b></Byline>’s changes <span className={styles.quiet}>kept {p.kept.length}, skipped {p.skipped.length}</span>
             <br />
             <span className={styles.phrases}>
               {p.kept.map((ph, i) => <span key={i}>{i > 0 && ", "}<Phrase p={ph} /></span>)}
@@ -235,7 +250,7 @@ function ReceiptView({ receipt, busy, onUndo }: { receipt: Receipt; busy: boolea
         </div>
       ))}
       <div className={styles.receiptFoot}>
-        <p className={styles.quiet}>{receipt.names.join(" and ")} {receipt.names.length === 1 ? "sees" : "see"} what you kept and skipped, with your reasons.</p>
+        <p className={styles.quiet}>{receipt.agents.length > 0 && `${receipt.agents.join(" and ")} ${receipt.agents.length === 1 ? "reads" : "read"} what you kept and skipped, with your reasons.`}</p>
         <Button size="sm" disabled={busy} onClick={onUndo}>Undo</Button>
       </div>
     </div>

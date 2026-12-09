@@ -17,9 +17,9 @@ export function ProposalHistory({ unreviewed }: { unreviewed: number }) {
         inbox header, where it read as contradicting the waiting-proposal badge. */}
     {unreviewed > 0 && <Text tone="soft" size="sm">{unreviewed === 1 ? "1 of your decisions is" : `${unreviewed} of your decisions are`} not yet read by an agent</Text>}
     {!document_edits.length && !proposals.length && <EmptyState icon="log" title="No proposal history yet" />}
-    {document_edits.map(edit => <HistoryEntry key={`edit-${edit.id}`} title={`${editTitle(edit)} · #${edit.id}`} status={edit.disposition === "current" ? edit.status : edit.disposition}
+    {document_edits.map(edit => <HistoryEntry key={`edit-${edit.id}`} title={`${editTitle(edit)}, #${edit.id}`} status={edit.disposition === "current" ? edit.status : edit.disposition}
       subject={edit.deck_name ?? "About you"} author={edit.author_display ?? edit.author} createdAt={edit.created_at}
-      basis={[edit.group_id ? `Edit group #${edit.group_id}` : "", edit.superseded_by ? `Replaced by #${edit.superseded_by}` : ""].filter(Boolean).join(" · ")}>
+      basis={[edit.group_id ? `Edit group #${edit.group_id}` : "", edit.superseded_by ? `Replaced by #${edit.superseded_by}` : ""].filter(Boolean).join(", ")}>
       <RichText text={edit.reason} />
       <RichText text={edit.payload.content ?? edit.payload.description ?? edit.payload.engine_name ?? ""} />
       {!!edit.piece_names.length && <Text>{edit.piece_names.join(", ")}</Text>}

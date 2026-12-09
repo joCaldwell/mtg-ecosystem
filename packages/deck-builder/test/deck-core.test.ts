@@ -188,4 +188,9 @@ test("a review applies kept and skipped changes across proposals in one act, and
   assert.deepEqual(names(id).sort(), ["Counterspell", "Forest", "Teferi, Temporal Archmage"]);
   assert.deepEqual(pendingItemIds(db, OWNER, a).length + pendingItemIds(db, OWNER, b).length, 3);
   assert.equal(getProposal(db, OWNER, b)!.status, "open");
+  // Undo never reopens a change that is waiting again in a newer proposal.
+  const again = applyReview(db, OWNER, id, revision(), [{ item_id: forestItem, keep: false }]);
+  const c = createProposal(db, AGENT, id, { items: [{ action: "cut", oracle_id: "id-forest", reason: "Still too many." }] });
+  assert.match(undoReview(db, OWNER, id, again).join(), /already waiting/);
+  assert.deepEqual([pendingItemIds(db, OWNER, b).length, pendingItemIds(db, OWNER, c).length], [0, 1]);
 });

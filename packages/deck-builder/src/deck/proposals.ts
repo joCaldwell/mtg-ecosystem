@@ -264,17 +264,19 @@ const ITEM_SELECT = `SELECT pi.id, pi.proposal_id, pi.action, pi.oracle_id, c.na
 const PROPOSAL_SELECT = `SELECT p.id, p.deck_id, d.name AS deck_name, p.summary, p.author, p.author_user_id, p.author_via, p.author_label, p.author_token_id, p.author_oauth_client_id, p.status, p.created_at, p.base_revision, p.disposition, p.superseded_by
   FROM proposals p JOIN decks d ON d.id = p.deck_id`;
 
-// A change outside the review: an edit, an import, or the undo of one.
+// A change outside the review: an edit, an import, the undo of one, or the
+// undo of an acceptance the proposal was made after.
 const OUTSIDE = `l.deck_id = ? AND l.revision > ? AND (l.kind IN ('edit', 'import')
-  OR (l.kind = 'undo' AND (SELECT u.kind FROM log u WHERE u.id = l.undo_of) IN ('edit', 'import')))`;
+  OR (l.kind = 'undo' AND EXISTS (SELECT 1 FROM log u WHERE u.id = l.undo_of
+    AND (u.kind IN ('edit', 'import') OR (u.kind = 'accept' AND u.revision <= ?)))))`;
 
 function changedSince(db: Database, deckId: number, base: number): ProposalView["changed_since"] {
   return db.prepare(`SELECT lc.oracle_id, lc.card_name, lc.action FROM log_cards lc JOIN log l ON l.id = lc.log_id
-    WHERE ${OUTSIDE} ORDER BY lc.id DESC LIMIT 20`).all(deckId, base) as unknown as ProposalView["changed_since"];
+    WHERE ${OUTSIDE} ORDER BY lc.id DESC LIMIT 20`).all(deckId, base, base) as unknown as ProposalView["changed_since"];
 }
 
 function outsideChange(db: Database, deckId: number, base: number): boolean {
-  return !!db.prepare(`SELECT 1 FROM log l WHERE ${OUTSIDE} LIMIT 1`).get(deckId, base);
+  return !!db.prepare(`SELECT 1 FROM log l WHERE ${OUTSIDE} LIMIT 1`).get(deckId, base, base);
 }
 
 function withItems(db: Database, actor: Actor, rows: Array<Omit<ProposalView, "items">>): ProposalView[] {
@@ -550,7 +552,9 @@ export function applyReview(db: Database, actor: Actor, deckId: number, expected
 }
 
 /** Undo a review (contract §8): reverse what its acceptances changed, and put
- * every change it decided, kept or skipped, back in front of the owner. */
+ * every change it decided, kept or skipped, back in front of the owner, except
+ * a change whose proposal was since amended or withdrawn, or one already
+ * waiting again in another proposal. Returns what it could not put back. */
 export function undoReview(db: Database, actor: Actor, deckId: number, logIds: number[]): string[] {
   requireUi(actor, "undo a decision");
   requireEditableDeck(db, actor, deckId);
@@ -563,15 +567,35 @@ export function undoReview(db: Database, actor: Actor, deckId: number, logIds: n
       if (!entry || entry.deck_id !== deckId || entry.proposal_id == null || (entry.kind !== "accept" && entry.kind !== "reject"))
         throw new ServiceError(`Decision ${id} is not a decision on this deck's proposals`, 404);
       if (entry.undone_by != null) throw new ServiceError("This decision has already been undone");
-      if (entry.kind === "accept") skipped.push(...undo(db, actor, id).skipped);
+      if (entry.kind === "accept") skipped.push(...undo(db, actor, id, { partial: true }).skipped);
       else {
         const undoId = writeLog(db, actor, { deck_id: deckId, kind: "undo", summary: `Undo of #${id}: ${entry.summary}`, undo_of: id });
         db.prepare("UPDATE log SET undone_by = ? WHERE id = ?").run(undoId, id);
       }
-      const items = entry.cards.map(c => c.item_id).filter((i): i is number => i != null);
-      const reopen = db.prepare("UPDATE proposal_items SET status = 'pending', resolved_at = NULL WHERE id = ? AND proposal_id = ?");
-      for (const item of items) reopen.run(item, entry.proposal_id);
-      db.prepare("UPDATE proposals SET status = 'open' WHERE id = ? AND disposition = 'current'").run(entry.proposal_id);
+      const proposal = db.prepare("SELECT disposition FROM proposals WHERE id = ?").get(entry.proposal_id) as { disposition: string };
+      const items = entry.cards.filter(c => c.item_id != null);
+      if (proposal.disposition !== "current") {
+        skipped.push(...items.map(c => `${c.card_name} was in a proposal since ${proposal.disposition === "withdrawn" ? "withdrawn" : "replaced"}`));
+        continue;
+      }
+      // A change is reopened whole (both cards of a swap) unless one of its
+      // cards is already waiting with the same action elsewhere on this deck.
+      const rows = db.prepare(`SELECT id, group_id, action, oracle_id FROM proposal_items WHERE proposal_id = ? AND id IN (${items.map(() => "?").join(",")})`)
+        .all(entry.proposal_id, ...items.map(c => c.item_id!)) as unknown as Array<{ id: number; group_id: string | null; action: string; oracle_id: string }>;
+      const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
+        WHERE p.deck_id = ? AND p.status = 'open' AND p.disposition = 'current' AND pi.status = 'pending'
+          AND pi.action = ? AND pi.oracle_id = ? AND pi.id != ? LIMIT 1`);
+      const name = new Map(items.map(c => [c.item_id!, c.card_name]));
+      const changes = new Map<string, typeof rows>();
+      for (const r of rows) changes.set(r.group_id ?? `item-${r.id}`, [...(changes.get(r.group_id ?? `item-${r.id}`) ?? []), r]);
+      const reopen = db.prepare("UPDATE proposal_items SET status = 'pending', resolved_at = NULL WHERE id = ?");
+      for (const parts of changes.values()) {
+        const dup = parts.find(r => waiting.get(deckId, r.action, r.oracle_id, r.id));
+        if (dup) { skipped.push(`${name.get(dup.id)} is already waiting in another proposal`); continue; }
+        for (const r of parts) reopen.run(r.id);
+      }
+      db.prepare(`UPDATE proposals SET status = 'open' WHERE id = ?
+        AND EXISTS (SELECT 1 FROM proposal_items WHERE proposal_id = proposals.id AND status = 'pending')`).run(entry.proposal_id);
     }
     return skipped;
   });

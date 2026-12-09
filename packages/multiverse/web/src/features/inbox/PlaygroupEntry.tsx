@@ -24,7 +24,7 @@ export function InviteDetail({ invite }: { invite: PlaygroupInvite }) {
   }
   return <Stack gap={4} className={styles.playgroupDetail}>
     <Text as="h2" size="lg" weight="bold">{invite.invited_by} invited you to {invite.playgroup}</Text>
-    <Text as="p" tone="soft">{invite.members === 1 ? "1 member" : `${invite.members} members`} · {ago(invite.created_at)}</Text>
+    <Text as="p" tone="soft">{invite.members === 1 ? "1 member" : `${invite.members} members`}, {ago(invite.created_at)}</Text>
     <div className={styles.playgroupActs}>
       <Button size={size} variant="primary" disabled={busy} onClick={() => void answer(true)}>Join playgroup</Button>
       <Button size={size} variant="ghost" disabled={busy} onClick={() => void answer(false)}>Decline</Button>

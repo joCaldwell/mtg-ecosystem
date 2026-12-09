@@ -86,8 +86,6 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
         />
       ))}
       {fold.more}
-        />
-      ))}
       {contributors && commandZoneCards.length > 0 && (
         <details className={styles.secondary}>
           <summary>Primary contributors in the command zone</summary>

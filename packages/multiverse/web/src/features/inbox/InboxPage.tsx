@@ -33,11 +33,13 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
   const detailOpen = entryKey != null;
   // A deck's review stays open after Apply empties it, so its receipt and
   // Undo remain until the owner picks something else.
+  // Until then the list highlights nothing, and the entry that took the
+  // review's place in the list does not replace it.
   const reviewed = useRef<Extract<Entry, { type: "changes" }> | null>(null);
-  if (selected?.type === "changes") reviewed.current = selected;
   const wanted = entryKey ?? selectedKey;
   const held = reviewed.current && !entries.some((e) => e.key === reviewed.current!.key) && (wanted == null || wanted === reviewed.current.key)
     ? reviewed.current : null;
+  if (!held && selected?.type === "changes") reviewed.current = selected;
   useScrollRestore(inbox != null);
   useEffect(() => {
     if (index >= 0) lastIndex.current = index;
@@ -97,7 +99,7 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
             <InboxEntry
               key={entry.key}
               entry={entry}
-              selected={entry.key === selected?.key}
+              selected={!held && entry.key === selected?.key}
               href={href({ page: "inbox", entry: entry.key })}
               onSelect={() => setSelectedKey(entry.key)}
             />

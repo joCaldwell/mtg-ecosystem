@@ -64,8 +64,8 @@ export function InboxEntry({ entry, selected, onSelect, href }: { entry: Entry; 
       </span>
       <span className={styles.title}>{p.title}</span>
       <span className={styles.top}>
-        <span className={styles.author}>{p.author}</span>
-        <span className={styles.sub}>· {p.sub}</span>
+        <span className={styles.author}>{p.author},</span>
+        <span className={styles.sub}>{p.sub}</span>
       </span>
     </Tag>
   );
