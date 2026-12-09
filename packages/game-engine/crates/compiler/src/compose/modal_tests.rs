@@ -67,7 +67,10 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
 
     let crater = lowered(fx!("1962d9b3-f057-4d2c-9c5b-386d9a66148a"));
     let modes = &crater.activated[0].modal.as_ref().unwrap().selections;
-    let f = modes[&2].targets[0].filter.as_ref().unwrap();
+    let [target] = modes[&2].targets.as_slice() else {
+        panic!("expected one destruction target");
+    };
+    let filter = target.filter.as_ref().unwrap();
     assert!(
         keys(modes) == [1, 2]
             && matches!(modes[&1].instructions[0].verb(), Some(Verb::Damage { .. }))
@@ -76,7 +79,12 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
         modes[&2].instructions[0].verb(),
         Some(Verb::Destroy { .. })
     ));
-    assert!(f.non_types == [CardKind::Land] && f.predicate.as_ref().unwrap().0.len() == 5);
+    assert_eq!(filter.non_types, [CardKind::Land]);
+    assert_eq!(
+        filter.predicate.as_ref().unwrap().0,
+        [Color::W, Color::U, Color::B, Color::R, Color::G]
+            .map(|color| kir::Atom::NotColor { color })
+    );
 
     let drown_raw = fx!("d3cec4b5-bc93-44a2-a29d-3478f0a5dac6");
     let drown = lowered(drown_raw);

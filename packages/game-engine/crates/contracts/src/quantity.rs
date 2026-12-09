@@ -254,6 +254,7 @@ mod tests {
             f(&mut v, &Quantity::from(b));
             assert!(matches!(&v.0, Big(_)) && v.to_string() == want);
         }
+        assert!(serde_json::from_str::<Quantity>("1").is_err());
         for bad in ["01", "-0", "+1", " 1", "1_0", "+9223372036854775808"] {
             assert!(
                 bad.parse::<Quantity>().is_err()

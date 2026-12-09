@@ -15,7 +15,7 @@ fn schema_accepts_only_v1_and_rejects_malformed_fields() {
         .iter()
         .position(|d| !d["spell"].is_null() && d["characteristics"]["kind"] == "instant")
         .unwrap();
-    let edits: [&dyn Fn(&mut Value); 12] = [
+    let edits: [&dyn Fn(&mut Value); 13] = [
         &|c| c["schema_version"] = json!(0),
         &|c| c["schema_version"] = json!(2),
         &|c| c["schema_version"] = json!("1"),
@@ -38,6 +38,7 @@ fn schema_accepts_only_v1_and_rejects_malformed_fields() {
         &|c| c["definitions"][sp]["spell"]["timing"] = json!("anytime"),
         &|c| c["definitions"][sp]["spell"]["resolution"] = json!("execute_text"),
         &|c| c["definitions"][0]["characteristics"]["power"] = json!("02"),
+        &|c| c["definitions"][0]["characteristics"]["power"] = json!(2),
         &|c| c["definitions"][inst]["spell"]["instructions"][0]["op"] = json!("execute_text"),
         &|c| c["definitions"][inst]["spell"]["instructions"][0]["extra"] = json!(true),
     ];

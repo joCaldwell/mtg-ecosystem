@@ -422,6 +422,9 @@ fn printed_actions_operands_and_symbols() {
         fx!("55eb9310-f24b-410b-850b-a7d0d5117946"),
         fx!("539f5396-d99a-417d-a84c-dff7930b5900"),
         fx!("b0b6be0c-41cf-4757-9f0e-87227b6ba6b3"),
+        fx!("a8abd966-de7b-46a3-8ac7-8747ab35653a"), // Wheel of Fortune
+        fx!("abc37d6c-6300-47b5-a679-9db5b83eb54f"), // Syphon Mind
+        fx!("c724dd2e-c62d-4a20-a1b9-54264d0b811a"), // Indignation
     ];
     for c in cards {
         lc(c).unwrap();
@@ -433,6 +436,10 @@ fn printed_actions_operands_and_symbols() {
         r#"0|0|/effects/0/steps/1/who|{"player":"you"}|printed:recipient:/effects/0/steps/1"#,
         r#"0|0|/effects/0/steps/0/forEach|{"types":["creature"],"control":"you"}|printed:count:/effects/0/steps/0"#,
         "1|0|/effects/0/steps/0/random||printed:count:/effects/0/steps/0",
+        r#"1|0|/effects/0/steps/0/what|"hand"|printed:count:/effects/0/steps/0"#,
+        r#"8|0|/effects/0/steps/0/what|{"ref":"filter","filter":{"cls":"card"},"count":{"amount":"fixed","value":1}}|printed:count:/effects/0/steps/0"#,
+        "9|0|/effects/0/steps/0/random|true|printed:count:/effects/0/steps/0",
+        r#"10|0|/effects/0/steps/0/amount|{"amount":"fixed","value":2}|printed:count:/effects/0/steps/0"#,
         r#"2|1|/costs/0/symbols|["W/U"]|symbols:unread"#,
         r#"3|1|/costs/0/symbols|["X","R","R"]|symbols:unread"#,
         "3|1|/costs/1||symbols:unread",
@@ -811,17 +818,61 @@ fn turn_history_condition_sites_and_resolving_life_gain() {
         assert!(!ok(REGENT, "1|/effect/condition", &c) && !ok(fort, "0|/effect/condition", &c));
     }
 
-    let t = &lc(fx!("d6cba688-faff-4d9f-8148-37d389fa5fb3"))
-        .unwrap()
-        .triggered[0];
-    has(
-        &dbg(t.condition.intervening_if()),
-        "Sum|Amount|Life { gain: true }|AtLeast|Quantity(1)",
-    );
-    has(
-        &dbg(node0(&t.program)),
-        "Sum|Amount|Life { gain: true }|AtLeast|Quantity(7)|Battlefield|OwnerHand",
-    );
+    let gained = |minimum: i64| {
+        kir::HistoryQuery {
+            aggregate: kir::HistoryAggregate::Sum {
+                field: kir::HistoryField::Amount {},
+            },
+            ..kir::HistoryQuery::count(
+                kir::HistoryWindow::Turn,
+                kir::HistoryEvent::Life { gain: true },
+                kir::HistoryPlayer::Controller,
+            )
+        }
+        .compare(kir::Cmp::AtLeast, minimum.into())
+    };
+    for (raw, minimum, intervening) in [
+        (fx!("b1c8fddb-d686-4b4a-8aff-d79ea747801c"), 1, None),
+        (
+            fx!("d6cba688-faff-4d9f-8148-37d389fa5fb3"),
+            7,
+            Some(gained(1)),
+        ),
+    ] {
+        let definition = lc(raw).unwrap();
+        let [trigger] = definition.triggered.as_slice() else {
+            panic!("expected one trigger");
+        };
+        assert_eq!(trigger.condition.intervening_if(), intervening.as_ref());
+        let [target] = trigger.program.targets.as_slice() else {
+            panic!("expected one announced target");
+        };
+        assert_eq!(target.slot, 0);
+        let kir::Node::If {
+            condition,
+            then,
+            otherwise: Some(otherwise),
+        } = node0(&trigger.program)
+        else {
+            panic!("expected the two return branches");
+        };
+        assert_eq!(condition, &gained(minimum));
+        let kir::Node::Do(kir::Verb::Move {
+            what,
+            to: kir::Destination::Battlefield { tapped: false, .. },
+        }) = then.as_ref()
+        else {
+            panic!("expected return to the battlefield: {then:?}");
+        };
+        assert_eq!(what, &SetExpr::target(0));
+        assert_eq!(
+            otherwise.as_ref(),
+            &kir::Node::Do(kir::Verb::Move {
+                what: SetExpr::target(0),
+                to: kir::Destination::OwnerHand,
+            })
+        );
+    }
 }
 
 #[test]
