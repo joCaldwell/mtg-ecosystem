@@ -98,8 +98,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   ].filter(Boolean);
   const menuNote = <>
     {connectionLabel(snapshot)}
-    {diagnostics && snapshot.read?.lifecycle && <> · Host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
-    {snapshot.metadataMissing && <> · Printed card details unavailable</>}
+    {diagnostics && snapshot.read?.lifecycle && <>, host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
+    {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
   return <GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
@@ -113,7 +113,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
-        advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
+        advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
     : diagnostics
       // The operator's harness keeps the session's own terms.

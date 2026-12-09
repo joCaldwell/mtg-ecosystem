@@ -7,7 +7,7 @@ test('proxy destination, local Host/Origin/Fetch Metadata and reviewed read/api 
   for (const value of ['http://localhost:18741', 'http://127.0.0.2:10', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:080', 'http://127.0.0.1:1/', 'http://127.0.0.1:1\n', 'http://evil.test', 'http://u@127.0.0.1:2']) assert.throws(() => upstreamOrigin(value));
 
   const command = `/v1/matches/a1/commands/${'a'.repeat(32)}`;
-  for (const [m, p] of [['POST', '/v1/matches/a1/commands'], ['POST', '/v1/matches/a1/payment-advice'], ['GET', command], ['POST', `${command}/cancel`]] as const) assert.ok(apiRouteAllowed(m, p));
+  for (const [m, p] of [['POST', '/v1/matches/a1/commands'], ['POST', '/v1/matches/a1/payment-advice'], ['POST', '/v1/matches/a1/autopilot'], ['GET', command], ['POST', `${command}/cancel`]] as const) assert.ok(apiRouteAllowed(m, p));
   for (const [m, p] of [
     ['POST', '/v1/matches/a1/actions/query'], ['GET', '/v1/matches/a1/commands'], ['POST', command], ['GET', `${command}/cancel`],
     ['POST', `${command}/cancel/`], ['POST', '/v1/matches/a1/commands?viewer=0'], ['GET', `${command}?x=1`], ['GET', command.slice(0, -1)],

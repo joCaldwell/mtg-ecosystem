@@ -66,7 +66,7 @@ async function host(page: Page, effects = true) {
   });
   await page.goto('/join');
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
-  await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
 }
 
