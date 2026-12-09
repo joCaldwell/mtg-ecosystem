@@ -47,7 +47,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
       ["Endpoint", <Row key="url" gap={4}><Text className={styles.value}>{agent.url}</Text><CopyButton text={agent.url} label="endpoint" /></Row>],
       ["Reachable from", agent.mode === "local" ? "This computer only" : "Your hosted address"],
       // The rail hides Memories and Activity until an agent is connected or they hold something; here they are always reachable.
-      ["Agent work", <Row key="kept" gap={5}><a href={href({ page: "memories" })}>Memories</a><a href={href({ page: "activity" })}>Activity</a></Row>],
+      ["Agent work", <Row key="kept" gap={5} className={styles.links}><a href={href({ page: "memories" })}>Memories</a><a href={href({ page: "activity" })}>Activity</a></Row>],
     ]} />
     <div className={styles.columns}><Stack gap={5}>
     <Text as="h3" weight="bold">Agent tokens</Text>
@@ -60,7 +60,7 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     {secret && <Stack gap={3}>
       <Text weight="bold">Copy and save this token now</Text>
       <Text className={styles.value}>{secret}</Text>
-      <Row gap={4}><CopyButton text={secret} label="new token" /><Button size="sm" onClick={() => setSecret(null)}>I saved it</Button></Row>
+      <Row gap={4}><CopyButton text={secret} label="new token" /><Button size="sm" onClick={() => setSecret(null)}>Dismiss token</Button></Row>
     </Stack>}
     {agent.tokens.map(token => <Row key={token.id} gap={4} justify="between">
       <Stack gap={1} className={styles.value}><Text weight="medium">{token.label}</Text><Text tone="muted" size="sm">{token.prefix}…, {token.revoked_at ? "revoked" : token.last_used_at ? `last used ${ago(token.last_used_at)}` : "never used"}</Text></Stack>
@@ -83,7 +83,10 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
           overwrite an explicit close or a request to show a new method. */}
       <details ref={instructions} className={styles.instructions} open={instructionsInitiallyOpen}>
         <summary>Setup instructions</summary>
-        <Stack gap={4}>{client.parts.map(renderPart)}</Stack>
+        <Stack gap={4} className={styles.links}>
+          {client.parts.map(renderPart)}
+          {client.id === "gemini" && <GeminiClientSetup />}
+        </Stack>
       </details>
       {client.permissions && <details key={client.id} className={styles.permissions}>
         <summary>Tool permissions (optional)</summary>
@@ -101,6 +104,41 @@ export function AgentConnectionCard({ agent, onChanged }: { agent: Settings["age
     {error && <ErrorLine>{error}</ErrorLine>}
   </ConfirmDialog>}
   </section>;
+}
+
+function GeminiClientSetup() {
+  const [redirectUri, setRedirectUri] = useState("");
+  const [credentials, setCredentials] = useState<Awaited<ReturnType<typeof api.createGeminiClient>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return credentials ? <Stack gap={4}>
+    <Text tone="muted" size="sm">Paste both credentials into Gemini before dismissing them. Choose Next, then sign in and approve access.</Text>
+    {[
+      { label: "Client ID", code: credentials.client_id },
+      { label: "Client secret", code: credentials.client_secret },
+    ].map((part, index) => <Stack gap={2} key={part.label}>
+      <Text size="sm" weight="medium">{part.label}</Text>
+      {renderPart(part, index)}
+    </Stack>)}
+    <Row><Button size="sm" onClick={() => setCredentials(null)}>Dismiss credentials</Button></Row>
+  </Stack> : <form method="post" onSubmit={async event => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try { setCredentials(await api.createGeminiClient(redirectUri)); }
+    catch (e) { setError(errorWords(e)); }
+    finally { setBusy(false); }
+  }}>
+    <Stack gap={3}>
+      <Field label="Gemini redirect URI">
+        <TextField type="url" name="redirect_uri" required spellCheck={false} autoCapitalize="none" autoCorrect="off" value={redirectUri} onChange={e => setRedirectUri(e.target.value)} />
+      </Field>
+      {error && <ErrorLine>{error}</ErrorLine>}
+      <Row><Button size="sm" type="submit" disabled={busy}>{busy ? "Creating…" : "Create Gemini credentials"}</Button></Row>
+    </Stack>
+  </form>;
 }
 
 function renderPart(part: Part, i: number) {

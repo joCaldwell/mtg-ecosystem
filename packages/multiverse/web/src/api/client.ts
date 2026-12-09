@@ -185,6 +185,7 @@ export const api = {
   serverPairing: (code: string) => request<{ pairing: PairingDetails }>("POST", "/api/servers/connect/preview", { code }),
   connectServer: (code: string, name: string) => request<{ server: GameServerRecord }>("POST", "/api/servers/connect", { code, name }),
   disconnectClient: (client_id:string) => request<{ok:boolean}>("DELETE","/api/account/oauth",{client_id}),
+  createGeminiClient: (redirect_uri: string) => request<{ client_id: string; client_secret: string }>("POST", "/api/settings/gemini-client", { redirect_uri }),
   session: () => request<Session>("GET","/api/session"),
   signup: (code:string, age_confirmed:boolean) => request("POST","/api/signup",{code,age_confirmed}),
   /** `next` must already be a same-origin path (routes.ts safeNext). */

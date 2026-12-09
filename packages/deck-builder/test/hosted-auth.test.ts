@@ -1,6 +1,7 @@
 import { executeCommand } from "../src/commands.ts";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { beginSignup } from "../src/auth.ts";
 import { accountInfo, accountScopes, exportAccount, deleteAccount, createInvite, chooseHandle, adminInfo } from "../src/accounts.ts";
 import { createDeck } from "../src/deck/service.ts";
@@ -48,6 +49,33 @@ test("hosted HTTP session cookies scope UI data; metadata, headers, invite gate 
     assert.equal(as.issuer,f.base+"/api/auth");assert.ok(as.code_challenge_methods_supported.includes("S256"));assert.equal(as.client_id_metadata_document_supported,true);assert.match(as.registration_endpoint,/oauth2\/register$/);
     assert.equal((await f.call("/api/admin",{headers:{Cookie:cookie}})).status,403);
   }finally{await f.close();}
+});
+
+test("Gemini credentials exchange a consented code for MCP access at the exact registered callback", async () => {
+  const f = await fixture();
+  try {
+    enroll(f.db, "gemini-owner", env.DECKBUILDER_CLAIM_CODE);
+    const cookie = await f.session("gemini-owner");
+    const redirect_uri = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-fixture";
+    const manual = await f.call("/api/settings/gemini-client", { method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uri }) });
+    assert.equal(manual.status, 200);
+    const { client_id, client_secret } = await manual.json() as { client_id: string; client_secret: string };
+    const code_verifier = "gemini-test-pkce-verifier-with-at-least-43-characters";
+    const code_challenge = createHash("sha256").update(code_verifier).digest("base64url");
+    const query = new URLSearchParams({ client_id, redirect_uri, code_challenge, code_challenge_method: "S256", response_type: "code", scope: "deck-builder offline_access", resource: f.base + "/mcp" });
+    const authorize = () => f.call(`/api/auth/oauth2/authorize?${query}`, { headers: { Cookie: cookie, Accept: "application/json" } });
+    const consentUrl = new URL((await (await authorize()).json() as { url: string }).url, f.base);
+    assert.equal((await f.call(consentUrl.pathname + consentUrl.search, { headers: { Cookie: cookie } })).status, 200);
+    const consent = await f.call("/api/auth/oauth2/consent", { method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ accept: true, oauth_query: consentUrl.search.slice(1) }) });
+    const callback = new URL((await consent.json() as { url: string }).url);
+    assert.equal(callback.origin + callback.pathname, redirect_uri);
+    const body = new URLSearchParams({ grant_type: "authorization_code", code: callback.searchParams.get("code")!, client_id, client_secret, code_verifier, redirect_uri, resource: f.base + "/mcp" });
+    const token = await f.call("/api/auth/oauth2/token", { method: "POST", body });
+    assert.equal(token.status, 200);
+    assert.equal((await f.auth.verifyAccessToken((await token.json() as { access_token: string }).access_token))?.user_id, OWNER.user_id);
+    query.set("redirect_uri", `${redirect_uri}-other`);
+    assert.equal((await authorize()).status, 400);
+  } finally { await f.close(); }
 });
 
 test("export/delete inventory walks sqlite_master; every tenant row, auth grant, FTS and credential is removed without touching the other user",()=>{

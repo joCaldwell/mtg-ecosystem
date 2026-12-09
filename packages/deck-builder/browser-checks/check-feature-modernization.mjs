@@ -12,7 +12,7 @@ const page = await context.newPage();
 const pageErrors = [];
 page.on("pageerror", error => pageErrors.push(error.message));
 const mutations = [];
-page.on("request", request => { if (["POST", "PATCH", "DELETE"].includes(request.method())) mutations.push(new URL(request.url()).pathname); });
+page.on("request", request => { if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) mutations.push(new URL(request.url()).pathname); });
 const frame = () => page.evaluate(() => new Promise(requestAnimationFrame));
 const checks = [];
 async function check(name, fn) { await fn(); checks.push(name); console.log(`Passed: ${name}`); }
@@ -50,7 +50,7 @@ try {
     assert.equal(mutations.length, before);
   });
 
-  await check("Memory budget errors wait for submit and native constraints retain keyboard focus", async () => {
+  await check("Memory budgets validate on blur and autosave with a temporary confirmation", async () => {
     await page.goto("/settings", { waitUntil: "domcontentloaded" });
     const form = page.getByRole("form", { name: "Memory budgets", exact: true });
     const global = form.getByRole("spinbutton", { name: "Global limit (tokens)", exact: true });
@@ -59,11 +59,15 @@ try {
     const before = mutations.length;
     await global.fill("0");
     assert.equal(await form.getByRole("alert").count(), 0, "Typing does not announce validation errors");
-    const save = form.getByRole("button", { name: "Save", exact: true });
-    assert.equal(await save.isEnabled(), true);
-    await save.click();
-    assert.equal(await global.evaluate(el => el === document.activeElement && el.validity.rangeUnderflow), true);
+    await global.press("Tab");
+    await form.getByRole("alert").waitFor();
+    assert.equal(await global.evaluate(el => el.validity.rangeUnderflow), true);
     assert.equal(mutations.length, before);
+    await global.fill("4321");
+    const notice = page.getByRole("status").getByText("Global limit saved.");
+    await notice.waitFor();
+    assert.equal((await (await context.request.get("/api/settings")).json()).budgets.global, 4321);
+    await notice.waitFor({ state: "hidden", timeout: 3500 });
   });
 
   await check("IME-confirming Enter never saves slot or tag drafts, including Safari keyCode 229", async () => {

@@ -90,7 +90,7 @@ Deck checks are computed on demand by the server and never stored.
 
 ### 10.1 Transport and security
 
-- Authenticate via personal bearer token or OAuth (authorization code + S256 PKCE, CIMD, loopback-only DCR).
+- Agents use personal bearer tokens or OAuth code + S256 PKCE. Registration uses CIMD, native DCR, or account-bound Gemini setup with an exact Google redirect URI and a once-shown secret.
 - `GET /api/health` bypasses Host/Origin checks.
 - Missing or unreadable resources return `404`; forbidden actions on readable resources return `403`.
 - Logs hold no request/response payloads or secrets.
@@ -186,7 +186,7 @@ Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slu
 
 ## 19. Community safety
 
-Every social feature ships with these rules. Josh is the only moderator, so prevention and self-protection come first.
+Josh alone moderates.
 
 ### 19.1 Contact
 
