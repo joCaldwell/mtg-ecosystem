@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayMove, costText, loadAdvice, paymentSources, paymentStack, poolText, samePool, startAutoPay, type AdviceRead, type AutoPayMove, type AutoPayNow, type AutoPayRun, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
@@ -91,6 +91,8 @@ test('a card glows unless every action it offers activates a mana ability; its h
   // No mana ability: lit, every action listed in offered order.
   assert.deepEqual(on('h-b'), { quiet: false, offers: [{ label: row(4), mana: false }, { label: row(5), mana: false }] });
   assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
+  // A hand card dropped on the board takes its one play or cast; an ability is not one.
+  assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
   // Outside priority a mana ability is the choice itself and stays lit.
   assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
   // A target or other choice lists no actions.
@@ -203,6 +205,9 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   const limDraft = pairTablePick(lim, emptyTableDraft(lim), 0, 0)!;
   assert.equal(pairTablePick(lim, limDraft, 1, 0), null);
   assert.deepEqual(pairTablePick(lim, limDraft, 0, 1), [[0, 1], []]);
+  // A blocker dropped on another attacker adds it while it has room, else moves there.
+  assert.deepEqual(dropTablePairs(lim, tablePairing(lim, labels, null)!, limDraft, ['b-c'], 'h-b'), [[0, 1], []]);
+  assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 
   // The client declares nothing when nothing can, with no own combat stop or under a turn yield; Full control and a forced attack ask.
   const stops = STOP_PRESETS, none = { own: [] };

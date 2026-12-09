@@ -9,7 +9,7 @@ import { connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows } from '../session/effects/table-display.ts';
+import { loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
 
@@ -61,6 +61,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
+  const [textCards, setTextCards] = useState(() => loadTextCards(account));
   // Always pass rules: every game's, and this game's by its match id. A
   // game that has an outcome drops its own rules from storage.
   const game = snapshot.read?.match_id ?? null;
@@ -111,6 +112,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }} log={logPanel}
         rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
+        textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
     : diagnostics

@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
@@ -46,7 +46,16 @@ const ENTERED = 'Entered this turn';
 /** The permitted observation on the shared table, as this viewer sees it.
  * Core owns visibility, characteristics, combat and every legal choice; this
  * only places what it supplies. Seats are `seat:N`; cards are core handles. */
-export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): PlayTableModel | null {
+/** The live table plus the public piles behind each pile chip. */
+export interface LiveTableModel extends PlayTableModel {
+  /** Every card in a graveyard or exile pile, by pile id, newest first where
+   * core gives an order (graveyards); exile comes in core's handle order. */
+  readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
+  /** Each opponent's piles by seat handle, shown while their board is. */
+  readonly seatPiles: ReadonlyMap<string, readonly PlayPile[]>;
+}
+
+export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): LiveTableModel | null {
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
@@ -170,10 +179,25 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : t.object.current ? named(t.object.current) : 'a target that is gone'),
   ];
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, targetNames(entry))) };
-  // Core supplies the graveyard bottom to top.
-  const graveyard = graveyards.get(view.viewer) ?? [];
-  const graveyardTop = graveyard.at(-1);
-  const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
+  // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
+  const pileCards = new Map<string, readonly PlayCard[]>();
+  const pilesOf = (player: View['players'][number], prefix: string, seat?: string): PlayPile[] => {
+    const yard = graveyards.get(player.player) ?? [];
+    const exiled = inZone('exile', player.player);
+    const top = yard.at(-1);
+    pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
+    pileCards.set(`${prefix}exile`, exiled.map(card));
+    const own = seat ? { seat } : {};
+    return [
+      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
+      { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
+      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
+    ];
+  };
+  const seatPiles = new Map(others.map((player) => {
+    const seat = seatHandle(player.player);
+    return [seat, pilesOf(player, `${seat}:`, seat)] as const;
+  }));
   const aliases = stackAliases(view);
   const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
@@ -205,11 +229,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names) })),
     battlefield: lanes(view.viewer),
     hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
-    piles: [
-      { id: 'library', label: 'Library', count: viewer?.library_count ?? 0 },
-      { id: 'graveyard', label: 'Graveyard', count: graveyard.length, top: graveyardTop ? card(graveyardTop) : null },
-      { id: 'exile', label: 'Exile', count: exile.length, top: exile.length === 1 ? card(exile[0]!) : null },
-    ],
+    piles: viewer ? pilesOf(viewer, '') : [],
+    pileCards,
+    seatPiles,
     stack,
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
     // 103.6) keep the opening layout, so answering or waiting on another
