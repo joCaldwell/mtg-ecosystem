@@ -1129,7 +1129,11 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             || (!to_hand
                 && !matches!(
                     d.characteristics.kind,
-                    CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
+                    CardKind::Land
+                        | CardKind::Creature
+                        | CardKind::Artifact
+                        | CardKind::Enchantment
+                        | CardKind::Planeswalker
                 ))
             || cost.generic.is_negative()
             || cost.colored.contains(&Color::C)
