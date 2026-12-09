@@ -21,13 +21,13 @@ fn pt(power: i64, toughness: i64) -> (Option<Quantity>, Option<Quantity>) {
 /// Cast Lightning Bolt (`bolt`) at the opponent, paying with `mountain`.
 fn bolt_opponent(g: &mut Game, bolt: u32, mountain: u32) {
     Driver::cast(g, CardId(bolt));
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let answer = d
         .pick_one(&Candidate::Player {
             player: PlayerId(1),
         })
         .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(g, &[mountain]);
 }
 
@@ -37,19 +37,16 @@ fn bolt_opponent(g: &mut Game, bolt: u32, mountain: u32) {
 /// triggers neither.
 #[test]
 fn prowess_instances_trigger_separately_on_noncreature_spells_only() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[THOR_ODINSON], TurnStep::PrecombatMain)
-                .permanent_or_hand("Thor Odinson", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let thor = Driver::object(&g, 0);
+    let mut g = mtg_witness::board_executes(&[THOR_ODINSON])
+        .battlefield(0, "Thor Odinson")
+        .hand(0, "Lightning Bolt")
+        .hand(0, "Grizzly Bears")
+        .battlefield(0, "Mountain")
+        .battlefield(0, "Forest")
+        .battlefield(0, "Forest")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let thor = g.obj(0);
     let definition = g.definition(CardId(0)).unwrap();
     assert_eq!(definition.triggered.len(), 2);
     assert!(definition.triggered.iter().all(|t| matches!(
@@ -63,12 +60,11 @@ fn prowess_instances_trigger_separately_on_noncreature_spells_only() {
             .iter()
             .all(|s| s.source == Some(thor) && matches!(s.kind, StackKind::Triggered { .. }))
     );
-    checked(&g);
+    assert_restorable(&g);
     settle(&mut g);
     assert_eq!(power_toughness(&g, thor), pt(6, 6));
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[4, 5]);
-    let d = Driver::request(&mut g, u64::MAX);
+    g.play_spell(2).pay(&[4, 5]).to_priority();
+    let d = g.req();
     assert_eq!(d.reason, Reason::Priority);
     assert_eq!(
         g.state.rules.stack.len(),
@@ -86,17 +82,15 @@ fn prowess_instances_trigger_separately_on_noncreature_spells_only() {
 #[test]
 fn bushido_pumps_when_the_creature_becomes_blocked() {
     for blocked in [true, false] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[JADE_AVENGER], TurnStep::BeginningCombat)
-                    .permanent_or_hand("Jade Avenger", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 1, 1, false),
-            ),
-            TraceMode::Detailed,
-        );
-        let (avenger, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
+        let mut g = mtg_witness::board_executes(&[JADE_AVENGER])
+            .step(TurnStep::BeginningCombat)
+            .battlefield(0, "Jade Avenger")
+            .battlefield(1, "Grizzly Bears")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let (avenger, bears) = (g.obj(0), g.obj(1));
         for _ in 0..64 {
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             if g.state.rules.turn.step == TurnStep::DeclareBlockers
                 && d.reason == Reason::Priority
                 && g.state.rules.stack.is_empty()
@@ -113,12 +107,12 @@ fn bushido_pumps_when_the_creature_becomes_blocked() {
                 }),
                 other => panic!("unexpected decision {other:?}"),
             };
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
         }
         assert_eq!(g.state.rules.turn.step, TurnStep::DeclareBlockers);
         let expected = if blocked { pt(4, 4) } else { pt(2, 2) };
         assert_eq!(power_toughness(&g, avenger), expected);
-        checked(&g);
+        assert_restorable(&g);
         drive(&mut g, &[], |g| {
             g.state.rules.turn.step == TurnStep::EndCombat
         });
@@ -133,20 +127,18 @@ fn bushido_pumps_when_the_creature_becomes_blocked() {
 /// (CR 702.135a).
 #[test]
 fn afterlife_creates_flying_spirits_when_the_permanent_dies() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MINISTRANT_OF_OBLIGATION], TurnStep::PrecombatMain)
-                .permanent_or_hand("Ministrant of Obligation", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 1, 1, true)
-                .permanent_or_hand("Mountain", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let ministrant = Driver::object(&g, 0);
+    let mut g = mtg_witness::board_executes(&[MINISTRANT_OF_OBLIGATION])
+        .battlefield(0, "Ministrant of Obligation")
+        .hand(1, "Lightning Bolt")
+        .battlefield(1, "Mountain")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let ministrant = g.obj(0);
     Driver::pass(&mut g);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, ministrant);
-    Driver::pay(&mut g, &[2]);
+    g.play_spell(1)
+        .target_obj(ministrant)
+        .pay(&[2])
+        .to_priority();
     settle(&mut g);
     assert!(g.current(ministrant).is_err());
     let spirits: Vec<_> = g

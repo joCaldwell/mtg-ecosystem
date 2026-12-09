@@ -5,12 +5,9 @@ use super::*;
 use mtg_contracts::kir::CounterKind;
 use serde_json::{Value, json};
 
-const FOUNTAIN: &str =
-    include_str!("../../../../../tests/fixtures/cards/0799df10-b489-4f79-bf98-7a0c500b46a1.json");
-const WHITE_KNIGHT: &str =
-    include_str!("../../../../../tests/fixtures/cards/ddb021df-ae4a-4ac1-8353-d0b375761714.json");
-const RASPUTIN: &str =
-    include_str!("../../../../../tests/fixtures/cards/c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8.json");
+const FOUNTAIN: &str = mtg_witness::record!("0799df10-b489-4f79-bf98-7a0c500b46a1");
+const WHITE_KNIGHT: &str = mtg_witness::record!("ddb021df-ae4a-4ac1-8353-d0b375761714");
+const RASPUTIN: &str = mtg_witness::record!("c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8");
 
 fn dream() -> CounterKind {
     CounterKind::Named {
@@ -19,13 +16,13 @@ fn dream() -> CounterKind {
 }
 
 fn rasputin_entry() -> Game {
-    let board = board(RASPUTIN, "Rasputin, the Oneiromancer")
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false);
-    let mut game = Game::with_trace(with_libraries(board).prepare(), TraceMode::Detailed);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2, 3]);
+    let board = Board::from_catalog(mtg_witness::catalog(&[RASPUTIN]), "mana-production")
+        .hand(0, "Rasputin, the Oneiromancer")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Island")
+        .battlefield(0, "Mountain");
+    let mut game = with_libraries(board).game(TraceMode::Detailed);
+    game.play_spell(0).pay(&[1, 2, 3]).to_priority();
     pass_round(&mut game);
     assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
     assert!(matches!(
@@ -50,7 +47,7 @@ fn rasputin_ready() -> Game {
 #[test]
 fn rasputin_offers_and_pays_one_to_its_dream_counter_balance() {
     let mut game = rasputin_ready();
-    let source = Driver::object(&game, 0);
+    let source = game.obj(0);
     activate_mana(&mut game, Q, 0);
     let decision = Driver::request(&mut game, 1);
     assert_eq!(decision.player, P0);
@@ -76,7 +73,7 @@ fn rasputin_offers_and_pays_one_to_its_dream_counter_balance() {
 
     game = restore_snapshot(&game, &game.snapshot().unwrap());
     assert_eq!(Driver::request(&mut game, 1), decision);
-    let own = observation(&game, P0);
+    let own = game.observe_seat(P0.0);
     let projected = own.decision.unwrap();
     assert_eq!(projected.shape, decision.shape);
     let context = own.decision_context.unwrap().source.unwrap();
@@ -94,7 +91,7 @@ fn rasputin_offers_and_pays_one_to_its_dream_counter_balance() {
         "{T}, Remove one or more dream counters from ~: Add that much {C}."
     );
     for player in [PlayerId(1), PlayerId(2), PlayerId(3)] {
-        let other = observation(&game, player);
+        let other = game.observe_seat(player.0);
         assert!(other.decision.is_none());
         assert!(other.decision_context.is_none());
     }
@@ -161,19 +158,22 @@ fn with_libraries(mut board: Board) -> Board {
 }
 
 fn fountain(count: i64, aura: bool, floating_white: bool) -> Game {
-    let mut board = board_with(&[FOUNTAIN, WHITE_KNIGHT, WILD_GROWTH])
-        .permanent_or_hand("Fountain of Cho", 0, 0, true)
-        .permanent_or_hand("White Knight", 0, 0, true)
-        .permanent_or_hand("Wild Growth", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false);
+    let mut board = Board::from_catalog(
+        mtg_witness::catalog(&[FOUNTAIN, WHITE_KNIGHT, WILD_GROWTH]),
+        "mana-production",
+    )
+    .hand(0, "Fountain of Cho")
+    .hand(0, "White Knight")
+    .hand(0, "Wild Growth")
+    .battlefield(0, "Forest");
     if floating_white {
-        board = board.permanent_or_hand("Plains", 0, 0, false);
+        board = board.battlefield(0, "Plains");
     }
-    let mut game = Game::with_trace(with_libraries(board).prepare(), TraceMode::Detailed);
-    let land = Driver::object(&game, 0);
+    let mut game = with_libraries(board).game(TraceMode::Detailed);
+    let land = game.obj(0);
     Driver::action(&mut game, Action::PlayLand { object: land });
     assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-    let land = Driver::object(&game, 0);
+    let land = game.obj(0);
     assert!(game.current(land).unwrap().tapped);
     assert_eq!(
         game.current(land).unwrap().counter_count(&storage()),
@@ -212,15 +212,6 @@ fn fountain(count: i64, aura: bool, floating_white: bool) -> Game {
     game
 }
 
-fn observation(game: &Game, player: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(value)) =
-        game.observe(player, Budget::unlimited())
-    else {
-        panic!("expected observation");
-    };
-    value
-}
-
 fn announce(game: &mut Game, max: i64) -> Decision<Rules> {
     activate_mana(game, Q, 0);
     let number = Driver::request(game, 1);
@@ -228,7 +219,7 @@ fn announce(game: &mut Game, max: i64) -> Decision<Rules> {
     assert_eq!(
         number.reason,
         Reason::CounterRemovalCost {
-            source: Driver::object(game, 0),
+            source: game.obj(0),
             counter: storage(),
         }
     );
@@ -239,7 +230,7 @@ fn announce(game: &mut Game, max: i64) -> Decision<Rules> {
             max: Some(max.into())
         }
     );
-    let own = observation(game, P0);
+    let own = game.observe_seat(P0.0);
     let context = own.decision_context.unwrap().source.unwrap();
     let Reason::CounterRemovalCost { source, .. } = own.decision.unwrap().reason else {
         panic!("projected reason must name the source");
@@ -251,11 +242,11 @@ fn announce(game: &mut Game, max: i64) -> Decision<Rules> {
         "{T}, Remove any number of storage counters from this land: Add {W} for each storage counter removed this way."
     );
     assert!(
-        mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &observation(game, P0))
+        mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &game.observe_seat(P0.0))
             .is_none()
     );
     for player in [PlayerId(1), PlayerId(2), PlayerId(3)] {
-        let other = observation(game, player);
+        let other = game.observe_seat(player.0);
         assert!(other.decision.is_none());
         assert!(other.decision_context.is_none());
     }
@@ -307,7 +298,7 @@ fn reject(game: &Game, mutate: impl FnOnce(&mut Value)) {
 fn fountain_zero_and_positive_mana_at_priority() {
     for (balance, count) in [(0, 0), (2, 1)] {
         let mut game = fountain(balance, true, false);
-        let land = Driver::object(&game, 0);
+        let land = game.obj(0);
         let start = game.trace().occurrences().count();
         let turn = game.turn().number;
         let number = announce(&mut game, balance);
@@ -388,7 +379,7 @@ fn fountain_policy_uses_the_enclosing_payable_deficit() {
             .choose_with_game(
                 &game.prepared.catalog,
                 Policy::Develop,
-                &observation(&game, P0),
+                &game.observe_seat(P0.0),
                 &game,
             )
             .unwrap();
@@ -399,14 +390,14 @@ fn fountain_policy_uses_the_enclosing_payable_deficit() {
 #[test]
 fn fountain_white_knight_payment_restores_and_reverses() {
     let mut game = fountain(2, true, false);
-    let land = Driver::object(&game, 0);
+    let land = game.obj(0);
     let turn = game.turn().number;
     let old_history = game.state.rules.history.clone();
     Driver::cast(&mut game, CardId(1));
     let payment = Driver::request(&mut game, Q);
     assert!(matches!(payment.shape, Shape::Pay { .. }));
     assert!(
-        mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &observation(&game, P0))
+        mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &game.observe_seat(P0.0))
             .is_none()
     );
     let number = announce(&mut game, 2);
@@ -473,10 +464,7 @@ fn fountain_white_knight_payment_restores_and_reverses() {
     assert_eq!(game.state.rules.stack.len(), 1);
     pass_round(&mut game);
     assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-    assert_eq!(
-        game.current(Driver::object(&game, 1)).unwrap().zone,
-        Zone::Battlefield
-    );
+    assert_eq!(game.current(game.obj(1)).unwrap().zone, Zone::Battlefield);
     assert_eq!(
         game.current(land).unwrap().counter_count(&storage()),
         0.into()
@@ -486,10 +474,7 @@ fn fountain_white_knight_payment_restores_and_reverses() {
 
     assert!(underpaid.state.rules.stack.is_empty());
     assert_eq!(
-        underpaid
-            .current(Driver::object(&underpaid, 1))
-            .unwrap()
-            .zone,
+        underpaid.current(underpaid.obj(1)).unwrap().zone,
         Zone::Hand { owner: P0 }
     );
     assert!(!underpaid.current(land).unwrap().tapped);

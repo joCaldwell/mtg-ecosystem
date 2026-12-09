@@ -15,26 +15,22 @@ const BRUSHLAND: &str = record!("5eb8b497-ec9a-4a89-ad29-1ec3ca82da7c");
 const FLICKER: &str = record!("ad0070db-6454-41cb-861f-8f5b8fc2a3b8");
 
 fn catalog(rows: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in rows {
-        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
-        else {
-            panic!("redirection witness card did not lower");
-        };
-        if !catalog
-            .definitions
-            .iter()
-            .any(|d| d.oracle_id == definition.oracle_id)
-        {
-            catalog.definitions.push(*definition);
-        }
-    }
-    catalog
+    mtg_witness::catalog_defs(
+        rows.iter()
+            .copied()
+            .map(mtg_witness::lower)
+            .filter(|definition| {
+                FixtureCatalog::Witness
+                    .get()
+                    .definition_by_oracle_id(&definition.oracle_id)
+                    .is_none()
+            }),
+    )
 }
 
 fn target(g: &Game, card: u32) -> TargetEntity {
     TargetEntity::Object {
-        object: object(g, card),
+        object: g.obj(card),
     }
 }
 
@@ -45,7 +41,7 @@ fn player(seat: PlayerId) -> TargetEntity {
 fn cast_paid(g: &mut Game, card: u32, targets: Vec<TargetEntity>, lands: &[u32]) {
     Driver::cast(g, CardId(card));
     if !targets.is_empty() {
-        let decision = Driver::request(g, u64::MAX);
+        let decision = g.req();
         let answer = match &decision.shape {
             Shape::Pick { slots, .. } if slots.len() == 1 && targets.len() > 1 => Answer::Pick {
                 picks: vec![
@@ -63,7 +59,7 @@ fn cast_paid(g: &mut Game, card: u32, targets: Vec<TargetEntity>, lands: &[u32])
             },
             _ => decision.entity_targets(targets),
         };
-        g.respond(decision.player, decision.id, answer).unwrap();
+        g.reply(&decision, answer);
     }
     Driver::pay(g, lands);
     resolve(g, None);
@@ -71,7 +67,7 @@ fn cast_paid(g: &mut Game, card: u32, targets: Vec<TargetEntity>, lands: &[u32])
 
 fn pass_to_main(g: &mut Game, seat: PlayerId) {
     for _ in 0..100 {
-        let decision = Driver::request(g, u64::MAX);
+        let decision = g.req();
         if decision.reason == Reason::Priority
             && decision.player == seat
             && g.state.rules.turn_owner == seat
@@ -85,19 +81,17 @@ fn pass_to_main(g: &mut Game, seat: PlayerId) {
             Reason::Blockers => decision.block(vec![]),
             other => panic!("unexpected turn decision: {other:?}"),
         };
-        g.respond(decision.player, decision.id, answer).unwrap();
+        g.reply(&decision, answer);
     }
     panic!("main phase did not arrive");
 }
 
 fn pass_until_cast(g: &mut Game, card: u32) {
     let action = Candidate::Action {
-        action: Action::Cast {
-            card: object(g, card),
-        },
+        action: Action::Cast { card: g.obj(card) },
     };
     for _ in 0..8 {
-        let decision = Driver::request(g, u64::MAX);
+        let decision = g.req();
         assert_eq!(
             decision.reason,
             Reason::Priority,
@@ -139,7 +133,7 @@ fn attack_at_quantum(
                     .map(|(attacker, to)| {
                         let attacker = decision
                             .index(&Candidate::Object {
-                                object: object(g, *attacker),
+                                object: g.obj(*attacker),
                             })
                             .unwrap();
                         let defender = match *to {
@@ -181,7 +175,7 @@ fn attack_at_quantum(
             Reason::Priority => default_answer(&decision),
             reason => panic!("unexpected combat decision: {reason:?}"),
         };
-        g.respond(decision.player, decision.id, answer).unwrap();
+        g.reply(&decision, answer);
     }
     panic!("combat did not finish");
 }
@@ -250,10 +244,10 @@ mod redirection_groups_simultaneous_hits_before_a_budget_shield {
         );
         assert_eq!(choices, 1);
         assert_eq!(
-            life(&g, attacker),
+            g.life(attacker.0),
             if shield_on_lifelink { 40 } else { 42 }.into()
         );
-        assert_eq!(life(&g, defender), 40.into());
+        assert_eq!(g.life(defender.0), 40.into());
         let host = match host {
             TargetEntity::Object { object } => object,
             _ => unreachable!(),
@@ -267,7 +261,7 @@ mod redirection_groups_simultaneous_hits_before_a_budget_shield {
             .expect("one hit on the redirected recipient");
         assert_eq!(dealt.amount, 2.into());
         assert_eq!(
-            zone(&g, 4),
+            g.card_zone(4).unwrap(),
             if shield_on_lifelink {
                 bf()
             } else {
@@ -350,12 +344,12 @@ mod chosen_redirects_preserve_the_simultaneous_shield_choice {
         );
         assert_eq!(choices, if lifelink_first { 4 } else { 3 });
         assert_eq!(
-            life(&g, attacker),
+            g.life(attacker.0),
             if lifelink_first { 40 } else { 44 }.into()
         );
-        assert_eq!(life(&g, defender), 40.into());
+        assert_eq!(g.life(defender.0), 40.into());
         assert_eq!(
-            zone(&g, 4),
+            g.card_zone(4).unwrap(),
             if lifelink_first {
                 bf()
             } else {
@@ -375,9 +369,12 @@ fn redirection_preserves_deathtouch_and_lifelink() {
         ],
     );
     attack(&mut archangel, &[(1, player(P1))], no_choice);
-    assert_eq!(zone(&archangel, 0), Zone::Graveyard { owner: P1 });
-    assert_eq!(life(&archangel, P0), 42.into());
-    assert_eq!(life(&archangel, P1), 40.into());
+    assert_eq!(
+        archangel.card_zone(0).unwrap(),
+        Zone::Graveyard { owner: P1 }
+    );
+    assert_eq!(archangel.life(P0.0), 42.into());
+    assert_eq!(archangel.life(P1.0), 40.into());
 
     let mut shielded = with_catalog(
         catalog(&[PARIAH, NIGHTHAWK, DREADMAW, SHIELDMATES_BLESSING]),
@@ -399,7 +396,7 @@ fn redirection_preserves_deathtouch_and_lifelink() {
     cast(&mut shielded, 7, vec![host]);
     attack(&mut shielded, &[(6, player(P0))], no_choice);
     assert_eq!(damage(&shielded, 5), 0.into());
-    assert_eq!(life(&shielded, P1), 40.into());
+    assert_eq!(shielded.life(P1.0), 40.into());
 }
 
 #[test]
@@ -436,7 +433,7 @@ fn redirection_can_be_ordered_with_player_prevention_and_remains_unpreventable()
         let (choices, _) = attack(&mut g, &[(7, player(P0))], |g, d| {
             assert_eq!(d.player, P0);
             assert_eq!(d.candidates.len(), 2);
-            let aura = object(g, 0);
+            let aura = g.obj(0);
             d.candidates
                 .iter()
                 .position(|candidate| {
@@ -451,15 +448,15 @@ fn redirection_can_be_ordered_with_player_prevention_and_remains_unpreventable()
         });
         assert_eq!(choices, usize::from(!unpreventable));
         assert_eq!(
-            zone(&g, 6),
+            g.card_zone(6).unwrap(),
             if redirect_first {
                 Zone::Graveyard { owner: P0 }
             } else {
                 bf()
             }
         );
-        assert_eq!(life(&g, P0), 40.into());
-        assert_eq!(life(&g, P1), if redirect_first { 42 } else { 40 }.into());
+        assert_eq!(g.life(P0.0), 40.into());
+        assert_eq!(g.life(P1.0), if redirect_first { 42 } else { 40 }.into());
     }
 }
 
@@ -486,9 +483,9 @@ fn redirection_checks_damageable_type_and_exact_equipped_incarnation() {
         ],
     );
     cast_paid(&mut g, 5, vec![player(P0)], &[8]);
-    assert_eq!(life(&g, P0), 37.into());
-    let gear = object(&g, 0);
-    let old_host = object(&g, 1);
+    assert_eq!(g.life(P0.0), 37.into());
+    let gear = g.obj(0);
+    let old_host = g.obj(1);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -501,16 +498,16 @@ fn redirection_checks_damageable_type_and_exact_equipped_incarnation() {
     resolve(&mut g, None);
     cast_paid(&mut g, 6, vec![player(P0)], &[9]);
     assert_eq!(damage(&g, 1), 3.into());
-    assert_eq!(life(&g, P0), 37.into());
+    assert_eq!(g.life(P0.0), 37.into());
     let host = target(&g, 1);
     let island = target(&g, 12);
     cast_paid(&mut g, 11, vec![host, island], &[13, 14, 12]);
-    assert_eq!(zone(&g, 1), bf());
-    assert_ne!(object(&g, 1), old_host);
+    assert_eq!(g.card_zone(1).unwrap(), bf());
+    assert_ne!(g.obj(1), old_host);
     cast_paid(&mut g, 7, vec![player(P0)], &[10]);
-    assert_eq!(life(&g, P0), 34.into());
+    assert_eq!(g.life(P0.0), 34.into());
 
-    let redirect = lowered(ARCHANGEL)
+    let redirect = mtg_witness::lower_tiers(ARCHANGEL, mtg_contracts::kir::Tiers::EXECUTES)
         .static_abilities
         .into_iter()
         .find(|ability| {
@@ -536,7 +533,7 @@ fn redirection_checks_damageable_type_and_exact_equipped_incarnation() {
         let mut g = with_catalog(catalog, &[(name, 1, bf()), ("Grizzly Bears", 0, bf())]);
         attack(&mut g, &[(1, player(P1))], no_choice);
         assert_eq!(
-            life(&g, P1),
+            g.life(P1.0),
             if redirection_applies { 40 } else { 38 }.into()
         );
         assert_eq!(damage(&g, 0), 0.into());
@@ -562,7 +559,7 @@ fn named_replacement(g: &Game, decision: &Decision<Rules>, card: u32) -> Candida
         .find(|candidate| {
             matches!(candidate, Candidate::Replacement {
         choice: ReplacementOption::Damage { effect: EffectKey::StaticAbility { source, .. }, .. },
-    } if *source == object(g, card))
+    } if *source == g.obj(card))
         })
         .expect("named damage replacement")
         .clone()
@@ -612,7 +609,7 @@ fn redirection_restores_a_painland_rider_before_and_after_the_redirect() {
         let host = target(&g, 2);
         cast_paid(&mut g, 0, vec![host], &[6, 7, 8]);
         cast_paid(&mut g, 5, vec![host], &[9]);
-        let land = object(&g, 1);
+        let land = g.obj(1);
         let decision = Driver::request(&mut g, quantum);
         g.respond(decision.player, decision.id, decision.activate_mana(land))
             .unwrap();
@@ -649,9 +646,7 @@ fn redirection_restores_a_painland_rider_before_and_after_the_redirect() {
             );
             assert_eq!(
                 entry.recipient,
-                DamageRecipient::Permanent {
-                    object: object(&g, 2)
-                }
+                DamageRecipient::Permanent { object: g.obj(2) }
             );
             reject_forged_rider(
                 &g,
@@ -671,7 +666,7 @@ fn redirection_restores_a_painland_rider_before_and_after_the_redirect() {
             pick(&mut g, &modified, &double);
         }
         assert_eq!(Driver::request(&mut g, quantum).reason, Reason::Priority);
-        assert_eq!(life(&g, P0), 40.into());
+        assert_eq!(g.life(P0.0), 40.into());
         assert_eq!(damage(&g, 2), i64::from(redirect).into());
         let actual = g
             .trace()
@@ -683,9 +678,7 @@ fn redirection_restores_a_painland_rider_before_and_after_the_redirect() {
         if let Some(hit) = actual {
             assert_eq!(
                 hit.recipient,
-                DamageRecipient::Permanent {
-                    object: object(&g, 2)
-                }
+                DamageRecipient::Permanent { object: g.obj(2) }
             );
             assert_eq!(hit.amount, 1.into());
         }

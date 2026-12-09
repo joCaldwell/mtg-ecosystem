@@ -14,27 +14,27 @@ const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
 fn announce(g: &mut Game, seat: u8, card: u32, target: ObjectId) {
-    let mut d = Driver::request(g, u64::MAX);
+    let mut d = g.req();
     for _ in 0..3 {
         if d.player == PlayerId(seat) {
             break;
         }
         assert_eq!(d.reason, Reason::Priority);
         Driver::pass(g);
-        d = Driver::request(g, u64::MAX);
+        d = g.req();
     }
     assert_eq!(d.reason, Reason::Priority);
     assert_eq!(d.player, PlayerId(seat));
-    let object = Driver::object(g, card);
+    let object = g.obj(card);
     g.respond(d.player, d.id, d.cast(object.card)).unwrap();
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     if d.reason == Reason::ManaCostChoices {
         let red = d
             .pick_one(&Candidate::HybridPayment {
                 payment: mtg_contracts::HybridPayment::Mana(Color::R),
             })
             .unwrap();
-        g.respond(d.player, d.id, red).unwrap();
+        g.reply(&d, red);
     }
     g.finish_pay()
         .targets(vec![TargetEntity::Object { object: target }])
@@ -60,14 +60,17 @@ fn source_death_firing(g: &Game, source: u32, subject: ObjectId, controller: Pla
 
 #[test]
 fn pending_death_watches_see_lethal_damage_from_the_registering_spell() {
-    let mut g = Game::new(prepare(
-        board(&[SEARING_BLOOD], TurnStep::End)
-            .permanent_or_hand("Searing Blood", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
-    ));
-    let bears = Driver::object(&g, 1);
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[SEARING_BLOOD])
+            .step(TurnStep::End)
+            .hand(0, "Searing Blood")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Mountain")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let bears = g.obj(1);
     announce(&mut g, 0, 0, bears);
     drive(&mut g, &[], triggered);
     source_death_firing(&g, 0, bears, PlayerId(0));
@@ -94,19 +97,16 @@ fn pending_death_watches_see_lethal_damage_from_the_registering_spell() {
 
 #[test]
 fn pending_death_watches_read_the_controller_at_death() {
-    let mut setup = board_with(compiled(&[SEARING_BLOOD, ANGER], false), TurnStep::End)
-        .permanent_or_hand("Searing Blood", 0, 0, true)
-        .permanent_or_hand("Blind with Anger", 0, 0, true)
-        .permanent_or_hand("Murder", 0, 0, true)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
-    for _ in 0..6 {
-        setup = setup.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    for _ in 0..3 {
-        setup = setup.permanent_or_hand("Swamp", 0, 0, false);
-    }
-    let mut g = Game::new(prepare(setup));
-    let dreadmaw = Driver::object(&g, 3);
+    let mut setup = mtg_witness::board_defs(compiled(&[SEARING_BLOOD, ANGER], false))
+        .step(TurnStep::End)
+        .hand(0, "Searing Blood")
+        .hand(0, "Blind with Anger")
+        .hand(0, "Murder")
+        .battlefield(1, "Colossal Dreadmaw")
+        .battlefield_n(0, "Mountain", 6);
+    setup = setup.battlefield_n(0, "Swamp", 3);
+    let mut g = Game::new(setup.libraries("Island", 6).prepare());
+    let dreadmaw = g.obj(3);
     announce(&mut g, 0, 0, dreadmaw);
     settle(&mut g);
     assert_eq!(g.state.rules.resolution_triggers.len(), 1);
@@ -125,24 +125,22 @@ fn pending_death_watches_read_the_controller_at_death() {
 
 #[test]
 fn pending_death_watches_register_through_complete_prevention() {
-    let mut g = Game::new(prepare(
-        board_with(
-            compiled(&[SEARING_BLOOD, BLACKSMITH, JUGGERNAUT], false),
-            TurnStep::End,
-        )
-        .permanent_or_hand("Argivian Blacksmith", 0, 0, false)
-        .permanent_or_hand("Juggernaut", 1, 1, false)
-        .permanent_or_hand("Searing Blood", 0, 0, true)
-        .permanent_or_hand("Murder", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false),
-    ));
-    let juggernaut = Driver::object(&g, 1);
+    let mut g = Game::new(
+        mtg_witness::board_defs(compiled(&[SEARING_BLOOD, BLACKSMITH, JUGGERNAUT], false))
+            .step(TurnStep::End)
+            .battlefield(0, "Argivian Blacksmith")
+            .battlefield(1, "Juggernaut")
+            .hand(0, "Searing Blood")
+            .hand(0, "Murder")
+            .battlefield_n(0, "Mountain", 2)
+            .battlefield_n(0, "Swamp", 2)
+            .battlefield(0, "Swamp")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let juggernaut = g.obj(1);
     g.activate(0, 0);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     g.respond(
         d.player,
         d.id,
@@ -163,20 +161,22 @@ fn pending_death_watches_register_through_complete_prevention() {
 
 #[test]
 fn pending_death_watches_do_not_register_for_an_illegal_target() {
-    let mut g = Game::new(prepare(
-        board(&[SEARING_BLOOD, CLOUDSHIFT], TurnStep::End)
-            .permanent_or_hand("Searing Blood", 0, 0, true)
-            .permanent_or_hand("Cloudshift", 1, 1, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Plains", 1, 1, false),
-    ));
-    let bears = Driver::object(&g, 2);
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[SEARING_BLOOD, CLOUDSHIFT])
+            .step(TurnStep::End)
+            .hand(0, "Searing Blood")
+            .hand(1, "Cloudshift")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield_n(0, "Mountain", 2)
+            .battlefield(1, "Plains")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let bears = g.obj(2);
     announce(&mut g, 0, 0, bears);
     announce(&mut g, 1, 1, bears);
     settle(&mut g);
-    assert_ne!(Driver::object(&g, 2), bears);
+    assert_ne!(g.obj(2), bears);
     assert!(g.state.rules.resolution_triggers.is_empty());
     assert_eq!(g.state.rules.players[1].life, 40.into());
     assert_recoverable((&g).into());
@@ -184,45 +184,44 @@ fn pending_death_watches_do_not_register_for_an_illegal_target() {
 
 #[test]
 fn pending_death_watches_do_not_match_replaced_death() {
-    let mut g = Game::new(prepare(
-        board(&[SEARING_BLOOD, REST_IN_PEACE], TurnStep::End)
-            .permanent_or_hand("Searing Blood", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Rest in Peace", 1, 1, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
-    ));
-    let bears = Driver::object(&g, 1);
+    let mut g = Game::new(
+        mtg_witness::board_executes(&[SEARING_BLOOD, REST_IN_PEACE])
+            .step(TurnStep::End)
+            .hand(0, "Searing Blood")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(1, "Rest in Peace")
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Mountain")
+            .libraries("Island", 6)
+            .prepare(),
+    );
+    let bears = g.obj(1);
     announce(&mut g, 0, 0, bears);
     settle(&mut g);
     assert_eq!(g.state.rules.resolution_triggers.len(), 1);
-    assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+    assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile));
     assert_eq!(g.state.rules.players[1].life, 40.into());
     assert_recoverable((&g).into());
 }
 
 #[test]
 fn pending_death_watches_keep_separate_incarnations() {
-    let mut setup = board_with(
-        compiled(&[SEARING_BLOOD, GOOD_DAY, CLOUDSHIFT], false),
-        TurnStep::End,
-    )
-    .permanent_or_hand("Searing Blood", 0, 0, true)
-    .permanent_or_hand("A Good Day to Die", 0, 0, true)
-    .permanent_or_hand("Cloudshift", 1, 1, true)
-    .permanent_or_hand("Murder", 0, 0, true)
-    .permanent_or_hand("Murder", 0, 0, true)
-    .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .permanent_or_hand("Mountain", 0, 0, false)
-    .permanent_or_hand("Mountain", 0, 0, false)
-    .permanent_or_hand("Plains", 1, 1, false);
-    for _ in 0..7 {
-        setup = setup.permanent_or_hand("Swamp", 0, 0, false);
-    }
-    let mut g = Game::new(prepare(setup));
-    let dreadmaw = Driver::object(&g, 5);
-    let bears = Driver::object(&g, 6);
+    let mut setup =
+        mtg_witness::board_defs(compiled(&[SEARING_BLOOD, GOOD_DAY, CLOUDSHIFT], false))
+            .step(TurnStep::End)
+            .hand(0, "Searing Blood")
+            .hand(0, "A Good Day to Die")
+            .hand(1, "Cloudshift")
+            .hand(0, "Murder")
+            .hand(0, "Murder")
+            .battlefield(1, "Colossal Dreadmaw")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield_n(0, "Mountain", 2)
+            .battlefield(1, "Plains");
+    setup = setup.battlefield_n(0, "Swamp", 7);
+    let mut g = Game::new(setup.libraries("Island", 6).prepare());
+    let dreadmaw = g.obj(5);
+    let bears = g.obj(6);
     announce(&mut g, 0, 0, dreadmaw);
     settle(&mut g);
     announce(&mut g, 0, 1, bears);
@@ -232,44 +231,37 @@ fn pending_death_watches_keep_separate_incarnations() {
 
     announce(&mut g, 1, 2, dreadmaw);
     settle(&mut g);
-    let returned = Driver::object(&g, 5);
+    let returned = g.obj(5);
     assert_ne!(returned, dreadmaw);
     announce(&mut g, 0, 3, returned);
     settle(&mut g);
     assert_eq!(g.state.rules.players[1].life, 40.into());
 
-    let before = hand(&g, 0);
+    let before = g.hand_cards(0).len();
     announce(&mut g, 0, 4, bears);
     drive(&mut g, &[], triggered);
     source_death_firing(&g, 1, bears, PlayerId(0));
     settle(&mut g);
-    assert_eq!(hand(&g, 0), before);
+    assert_eq!(g.hand_cards(0).len(), before);
     assert_eq!(g.state.rules.players[1].life, 40.into());
 }
 
 #[test]
 fn pending_death_watches_cover_cleanup_and_expire_at_turn_change() {
-    let mut setup = board(
-        &[GOOD_DAY, MOON, BEAST_WITHIN, GRIMOIRE],
-        TurnStep::PrecombatMain,
-    )
-    .permanent_or_hand("A Good Day to Die", 0, 0, true)
-    .permanent_or_hand("Imprisoned in the Moon", 0, 0, true)
-    .permanent_or_hand("Beast Within", 0, 0, true)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .permanent_or_hand("Geth's Grimoire", 1, 1, false)
-    .permanent_or_hand("Swamp", 0, 0, false);
-    for _ in 0..3 {
-        setup = setup.permanent_or_hand("Island", 0, 0, false);
-    }
-    for _ in 0..3 {
-        setup = setup.permanent_or_hand("Forest", 0, 0, false);
-    }
+    let mut setup = mtg_witness::board_executes(&[GOOD_DAY, MOON, BEAST_WITHIN, GRIMOIRE])
+        .hand(0, "A Good Day to Die")
+        .hand(0, "Imprisoned in the Moon")
+        .hand(0, "Beast Within")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(1, "Geth's Grimoire")
+        .battlefield(0, "Swamp")
+        .battlefield_n(0, "Island", 3);
+    setup = setup.battlefield_n(0, "Forest", 3);
     for _ in 0..7 {
-        setup = setup.permanent_or_hand("Island", 0, 0, true);
+        setup = setup.hand(0, "Island");
     }
-    let mut g = Game::new(prepare(setup));
-    let bears = Driver::object(&g, 3);
+    let mut g = Game::new(setup.libraries("Island", 6).prepare());
+    let bears = g.obj(3);
     announce(&mut g, 0, 0, bears);
     settle(&mut g);
     assert_recoverable((&g).into());
@@ -282,7 +274,7 @@ fn pending_death_watches_cover_cleanup_and_expire_at_turn_change() {
         .next()
         .unwrap();
     assert!(row["capture"]["watched"].is_object());
-    row["capture"]["watched"] = serde_json::to_value(Driver::object(&g, 4)).unwrap();
+    row["capture"]["watched"] = serde_json::to_value(g.obj(4)).unwrap();
     forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
     assert!(
         Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).is_err(),
@@ -291,7 +283,7 @@ fn pending_death_watches_cover_cleanup_and_expire_at_turn_change() {
 
     announce(&mut g, 0, 1, bears);
     settle(&mut g);
-    assert_eq!(Driver::object(&g, 3), bears);
+    assert_eq!(g.obj(3), bears);
     assert!(
         !g.characteristics(bears)
             .unwrap()
@@ -300,10 +292,10 @@ fn pending_death_watches_cover_cleanup_and_expire_at_turn_change() {
     drive(&mut g, &[], |g| {
         g.state.rules.turn.step == TurnStep::Cleanup
     });
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::Discard);
     assert_eq!(d.player, PlayerId(0));
-    let discard = Driver::object(&g, 12);
+    let discard = g.obj(12);
     Driver::pick_object(&mut g, discard);
     drive(&mut g, &[], triggered);
     assert_eq!(g.state.rules.turn.step, TurnStep::Cleanup);
@@ -313,25 +305,25 @@ fn pending_death_watches_cover_cleanup_and_expire_at_turn_change() {
     );
     let mut next_turn = restore_snapshot(&g, &g.snapshot().unwrap());
 
-    let before = hand(&g, 0);
+    let before = g.hand_cards(0).len();
     announce(&mut g, 0, 2, bears);
     drive(&mut g, &[], |g| {
         g.state.rules.stack.len() == 2 && triggered(g)
     });
     source_death_firing(&g, 0, bears, PlayerId(0));
     settle(&mut g);
-    assert_eq!(hand(&g, 0), before);
+    assert_eq!(g.hand_cards(0).len(), before);
 
     drive(&mut next_turn, &[], |g| g.state.rules.turn.number == 2);
     assert_recoverable((&next_turn).into());
-    let before = hand(&next_turn, 0);
+    let before = next_turn.hand_cards(0).len();
     announce(&mut next_turn, 0, 2, bears);
     settle(&mut next_turn);
     assert_eq!(
-        next_turn.zone(Driver::object(&next_turn, 3)),
+        next_turn.zone(next_turn.obj(3)),
         Some(Zone::Graveyard { owner: PlayerId(1) }),
     );
-    assert_eq!(hand(&next_turn, 0), before - 1);
+    assert_eq!(next_turn.hand_cards(0).len(), before - 1);
     assert_recoverable((&next_turn).into());
 }
 
@@ -360,22 +352,19 @@ fn pending_death_watches_create_tokens_for_the_registering_controller() {
             "Felonious Rage",
         ),
     ] {
-        let mut setup = board_with(compiled(&[record, ANGER], false), TurnStep::End)
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Blind with Anger", 1, 1, true)
-            .permanent_or_hand("Murder", 1, 1, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false);
-        for _ in 0..4 {
-            setup = setup.permanent_or_hand("Mountain", 1, 1, false);
-        }
-        for _ in 0..3 {
-            setup = setup.permanent_or_hand("Swamp", 1, 1, false);
-        }
-        let mut g = Game::new(prepare(setup));
-        let bears = Driver::object(&g, 1);
+        let mut setup = mtg_witness::board_defs(compiled(&[record, ANGER], false))
+            .step(TurnStep::End)
+            .hand(0, name)
+            .battlefield(0, "Grizzly Bears")
+            .hand(1, "Blind with Anger")
+            .hand(1, "Murder")
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Plains")
+            .battlefield(0, "Swamp")
+            .battlefield_n(1, "Mountain", 4);
+        setup = setup.battlefield_n(1, "Swamp", 3);
+        let mut g = Game::new(setup.libraries("Island", 6).prepare());
+        let bears = g.obj(1);
         announce(&mut g, 0, 0, bears);
         settle(&mut g);
         announce(&mut g, 1, 2, bears);

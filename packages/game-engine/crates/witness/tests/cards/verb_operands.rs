@@ -13,20 +13,11 @@ fn board(cards: &[&str]) -> Board {
 }
 
 fn board_with(cards: &[&str], support: Option<&Definition>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(support.cloned());
-    for &raw in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen verb witness failed: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-verb-operands").step(TurnStep::PrecombatMain)
+    let definitions = cards
+        .iter()
+        .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES));
+    let catalog = mtg_witness::catalog_defs(support.cloned().into_iter().chain(definitions));
+    Board::from_catalog(catalog, "r4-verb-operands")
 }
 
 fn resolve(game: &mut Game) {
@@ -48,7 +39,7 @@ fn resolve_at(game: &mut Game, quantum: u64) {
                 action: Action::Pass,
             })
             .unwrap();
-        game.respond(request.player, request.id, answer).unwrap();
+        game.reply(&request, answer);
     }
     panic!("no empty-stack priority");
 }
@@ -62,7 +53,7 @@ fn advance_until(game: &mut Game, stop: impl Fn(&Frame) -> bool) {
             Advance::Suspended { .. } => {}
             Advance::AwaitingDecision(request) if request.reason == Reason::Priority => {
                 let answer = default_answer(&request);
-                game.respond(request.player, request.id, answer).unwrap();
+                game.reply(&request, answer);
             }
             other => panic!("unexpected resolution boundary {other:?}"),
         }
@@ -73,18 +64,17 @@ fn advance_until(game: &mut Game, stop: impl Fn(&Frame) -> bool) {
 #[test]
 fn verb_operands_beast_within_creates_for_the_last_controller() {
     let prepared = board(&[record!("7735eeba-693b-47e2-bd51-414379cf1016")])
-        .permanent_or_hand("Beast Within", 0, 0, true)
+        .hand(0, "Beast Within")
         .permanent_or_hand("Grizzly Bears", 1, 2, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .battlefield_n(0, "Forest", 3)
         .libraries("Forest", 4)
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    let target = Driver::object(&game, 1);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pick_object(&mut game, target);
-    Driver::pay(&mut game, &[2, 3, 4]);
+    let target = game.obj(1);
+    game.play_spell(0)
+        .target_obj(target)
+        .pay(&[2, 3, 4])
+        .to_priority();
     advance_until(
         &mut game,
         |stage| matches!(stage, Frame::Resolve { frame } if frame.cursor == 1),
@@ -110,9 +100,7 @@ fn verb_operands_beast_within_creates_for_the_last_controller() {
     assert!(tokens.next().is_none());
     assert_eq!(game.state.rules.cards[&token].owner, PlayerId(2));
     assert_eq!(game.state.rules.objects[&token].controller, PlayerId(2));
-    let token = game
-        .characteristics(Driver::object(&game, token.0))
-        .unwrap();
+    let token = game.characteristics(game.obj(token.0)).unwrap();
     assert_eq!(token.subtypes, ["Beast"]);
     assert_eq!(
         (token.power, token.toughness),
@@ -123,17 +111,18 @@ fn verb_operands_beast_within_creates_for_the_last_controller() {
 #[test]
 fn verb_operands_swords_gains_life_from_the_exiled_incarnation() {
     let prepared = board(&[record!("b1544f21-7e98-461b-aed5-e748b0168c52")])
-        .permanent_or_hand("Swords to Plowshares", 0, 0, true)
+        .hand(0, "Swords to Plowshares")
         .permanent_or_hand("Grizzly Bears", 1, 2, false)
-        .permanent_or_hand("Plains", 0, 0, false)
+        .battlefield(0, "Plains")
         .libraries("Forest", 4)
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    let target = Driver::object(&game, 1);
+    let target = game.obj(1);
     let prior = game.state.rules.players[2].life.clone();
-    Driver::cast(&mut game, CardId(0));
-    Driver::pick_object(&mut game, target);
-    Driver::pay(&mut game, &[2]);
+    game.play_spell(0)
+        .target_obj(target)
+        .pay(&[2])
+        .to_priority();
     resolve(&mut game);
     assert_eq!(game.state.rules.objects[&target.card].zone, Zone::Exile);
     let mut expected = prior;
@@ -144,45 +133,33 @@ fn verb_operands_swords_gains_life_from_the_exiled_incarnation() {
 #[test]
 fn verb_operands_heroic_intervention_captures_permanents_and_expires() {
     let prepared = board(&[record!("24882fa2-3fe9-4c1b-aa3d-0e6488b9db27")])
-        .permanent_or_hand("Heroic Intervention", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
+        .hand(0, "Heroic Intervention")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield_n(0, "Forest", 2)
         .libraries("Forest", 4)
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[3, 4]);
+    game.play_spell(0).pay(&[3, 4]).to_priority();
     resolve(&mut game);
     for keyword in [KeywordAbility::Hexproof, KeywordAbility::Indestructible] {
-        assert!(
-            game.current_keywords(Driver::object(&game, 1))
-                .contains(&keyword)
-        );
-        assert!(
-            game.current_keywords(Driver::object(&game, 3))
-                .contains(&keyword)
-        );
-        assert!(
-            !game
-                .current_keywords(Driver::object(&game, 2))
-                .contains(&keyword)
-        );
+        assert!(game.current_keywords(game.obj(1)).contains(&keyword));
+        assert!(game.current_keywords(game.obj(3)).contains(&keyword));
+        assert!(!game.current_keywords(game.obj(2)).contains(&keyword));
     }
     for _ in 0..48 {
         let request = Driver::request(&mut game, 1);
         if game.state.rules.effects.is_empty() {
             assert!(
                 !game
-                    .current_keywords(Driver::object(&game, 1))
+                    .current_keywords(game.obj(1))
                     .contains(&KeywordAbility::Indestructible)
             );
             game.validate_state().unwrap();
             return;
         }
         let answer = default_answer(&request);
-        game.respond(request.player, request.id, answer).unwrap();
+        game.reply(&request, answer);
     }
     panic!("grant did not expire at cleanup");
 }
@@ -190,14 +167,12 @@ fn verb_operands_heroic_intervention_captures_permanents_and_expires() {
 #[test]
 fn verb_operands_each_player_draws_in_apnap_order() {
     let prepared = board(&[record!("6d42dff5-97ec-4768-b112-84a3584d0b87")])
-        .permanent_or_hand("Vision Skeins", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
+        .hand(0, "Vision Skeins")
+        .battlefield_n(0, "Island", 2)
         .libraries("Forest", 4)
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2]);
+    game.play_spell(0).pay(&[1, 2]).to_priority();
     resolve(&mut game);
     let drawn = game
         .trace()
@@ -226,9 +201,8 @@ fn verb_operands_each_player_draws_in_apnap_order() {
 #[test]
 fn vision_skeins_commits_simultaneous_failed_draw_losses() {
     let prepared = board(&[record!("6d42dff5-97ec-4768-b112-84a3584d0b87")])
-        .permanent_or_hand("Vision Skeins", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
+        .hand(0, "Vision Skeins")
+        .battlefield_n(0, "Island", 2)
         .library_card("Forest", 0)
         .library_card("Forest", 0)
         .library_card("Forest", 1)
@@ -236,8 +210,7 @@ fn vision_skeins_commits_simultaneous_failed_draw_losses() {
         .empty_libraries()
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2]);
+    game.play_spell(0).pay(&[1, 2]).to_priority();
     resolve(&mut game);
 
     let mut waves = game
@@ -257,22 +230,21 @@ fn vision_skeins_commits_simultaneous_failed_draw_losses() {
 #[test]
 fn verb_operands_damage_rechecks_hexproof_at_resolution() {
     let prepared = board(&[record!("24882fa2-3fe9-4c1b-aa3d-0e6488b9db27")])
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Heroic Intervention", 1, 1, true)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 1, 1, false)
-        .permanent_or_hand("Forest", 1, 1, false)
+        .hand(0, "Lightning Bolt")
+        .hand(1, "Heroic Intervention")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(0, "Mountain")
+        .battlefield_n(1, "Forest", 2)
         .libraries("Forest", 4)
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    let target = Driver::object(&game, 2);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pick_object(&mut game, target);
-    Driver::pay(&mut game, &[3]);
+    let target = game.obj(2);
+    game.play_spell(0)
+        .target_obj(target)
+        .pay(&[3])
+        .to_priority();
     Driver::pass(&mut game);
-    Driver::cast(&mut game, CardId(1));
-    Driver::pay(&mut game, &[4, 5]);
+    game.play_spell(1).pay(&[4, 5]).to_priority();
     resolve(&mut game);
     let remaining = game.current(target).unwrap();
     assert_eq!(remaining.zone, Zone::Battlefield);
@@ -290,43 +262,23 @@ fn verb_operands_damage_rechecks_hexproof_at_resolution() {
     )));
 }
 
-fn hand_size(game: &Game, player: u8) -> usize {
-    game.state
-        .rules
-        .objects
-        .values()
-        .filter(|object| {
-            object.zone
-                == (Zone::Hand {
-                    owner: PlayerId(player),
-                })
-        })
-        .count()
-}
-
 #[test]
 fn lane1_greatest_stat_feeds_draw_and_damage() {
     let mut setup = board(&[
         record!("757eadac-dd29-4a7f-8683-5bc823168326"),
         record!("00181784-9213-492a-ba8c-2028969b049e"),
     ])
-    .permanent_or_hand("One with the Machine", 0, 0, true)
-    .permanent_or_hand("Torrent of Fire", 0, 0, true)
-    .permanent_or_hand("Sol Ring", 0, 0, false)
-    .permanent_or_hand("Sol Ring", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Sol Ring", 1, 1, false);
-    for _ in 0..4 {
-        setup = setup.permanent_or_hand("Island", 0, 0, false);
-    }
-    for _ in 0..5 {
-        setup = setup.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    let mut game = Game::with_trace(setup.libraries("Forest", 4).prepare(), TraceMode::Detailed);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[6, 7, 8, 9]);
+    .hand(0, "One with the Machine")
+    .hand(0, "Torrent of Fire")
+    .battlefield_n(0, "Sol Ring", 2)
+    .battlefield(0, "Grizzly Bears")
+    .battlefield(1, "Sol Ring")
+    .battlefield_n(0, "Island", 4);
+    setup = setup.battlefield_n(0, "Mountain", 5);
+    let mut game = setup.libraries("Forest", 4).game(TraceMode::Detailed);
+    game.play_spell(0).pay(&[6, 7, 8, 9]).to_priority();
     resolve(&mut game);
-    assert_eq!(hand_size(&game, 0), 2); // One draw plus Torrent of Fire.
+    assert_eq!(game.hand_cards(0).len(), 2); // One draw plus Torrent of Fire.
     let mut expected = game.state.rules.players[1].life.clone();
     expected.subtract(&2.into());
     Driver::cast(&mut game, CardId(1));
@@ -334,7 +286,7 @@ fn lane1_greatest_stat_feeds_draw_and_damage() {
     let answer = decision.entity_targets(vec![TargetEntity::Player {
         player: PlayerId(1),
     }]);
-    game.respond(decision.player, decision.id, answer).unwrap();
+    game.reply(&decision, answer);
     Driver::pay(&mut game, &[10, 11, 12, 13, 14]);
     resolve(&mut game);
     assert_eq!(game.state.rules.players[1].life, expected);
@@ -359,13 +311,12 @@ fn lane1_announced_mana_value_bound_drives_destroy_and_bounce() {
         ),
     ] {
         let setup = board(&[raw])
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand(colored[0], 0, 0, false)
-            .permanent_or_hand(colored[1], 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .hand(0, name)
+            .battlefield(0, "Sol Ring")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(0, colored[0])
+            .battlefield(0, colored[1])
+            .battlefield_n(0, "Forest", 2)
             .libraries("Forest", 4)
             .prepare();
         let mut game = Game::with_trace(setup, TraceMode::Detailed);
@@ -408,31 +359,26 @@ fn member_relative_damage_uses_the_printed_recipient_types() {
         ),
     ] {
         let prepared = board_with(&[raw], Some(&jace))
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Jace Beleren", 1, 1, false)
+            .hand(0, name)
+            .battlefield(0, "Mountain")
+            .battlefield(1, "Jace Beleren")
             .permanent_or_hand("Grizzly Bears", 0, 2, false)
             .permanent_or_hand("Grizzly Bears", 3, 0, false)
             .libraries("Forest", 4)
             .prepare();
         let mut game = Game::new(prepared);
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &[1]);
+        game.play_spell(0).pay(&[1]).to_priority();
         resolve(&mut game);
         for (player, life) in game.state.rules.players.iter().zip([40, 39, 39, 39]) {
             assert_eq!(player.life, life.into());
         }
         assert_eq!(
-            game.current(Driver::object(&game, 2))
-                .unwrap()
-                .loyalty_counters,
+            game.current(game.obj(2)).unwrap().loyalty_counters,
             loyalty.into()
         );
         for (id, damage) in [(3, 1), (4, 0)] {
             assert_eq!(
-                game.current(Driver::object(&game, id))
-                    .unwrap()
-                    .marked_damage,
+                game.current(game.obj(id)).unwrap().marked_damage,
                 damage.into()
             );
         }

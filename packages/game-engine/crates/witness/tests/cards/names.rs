@@ -23,22 +23,11 @@ const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 /// "Return target permanent to its owner's hand."
 const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
 
-fn lower(raw: &str) -> Definition {
-    match mtg_witness::compile_pinned(raw) {
-        mtg_compiler::CompileResult::Lowered { definition } => *definition,
-        outcome => panic!("name witness did not lower: {outcome:?}"),
-    }
-}
-
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend([CONJURER, FOOD_FIGHT, KNOWLEDGE, HERMIT, BOOTS, BOOMERANG].map(lower));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "names").step(TurnStep::PrecombatMain)
+    let catalog = mtg_witness::catalog_defs(
+        [CONJURER, FOOD_FIGHT, KNOWLEDGE, HERMIT, BOOTS, BOOMERANG].map(mtg_witness::lower),
+    );
+    Board::from_catalog(catalog, "names")
 }
 
 /// Cards are numbered in order: `(name, seat, in hand)`.
@@ -48,19 +37,6 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
     Game::new(board.libraries("Island", 6).prepare())
-}
-
-fn checked(game: &Game) {
-    game.validate_state().unwrap();
-    assert_restorable(game);
-    assert_recoverable(game.into());
-}
-
-fn settle_stack(game: &mut Game) {
-    while !game.state.rules.stack.is_empty() {
-        Driver::pass(game);
-        Driver::request(game, u64::MAX);
-    }
 }
 
 #[test]
@@ -74,12 +50,12 @@ fn clever_conjurer_untaps_anything_not_named_clever_conjurer() {
         ("Forest", 0, false),
         ("Grizzly Bears", 1, false),
     ]);
-    let [conjurer, second] = [0, 1].map(|i| Driver::object(&game, i));
-    let hermit = Driver::object(&game, 2);
+    let [conjurer, second] = [0, 1].map(|i| game.obj(i));
+    let hermit = game.obj(2);
     Driver::action(&mut game, Action::CastFaceDown { card: hermit });
     Driver::pay(&mut game, &[3, 4, 5]);
-    settle_stack(&mut game);
-    let [face_down, forest, bears] = [2, 3, 6].map(|i| Driver::object(&game, i));
+    game.settle_stack();
+    let [face_down, forest, bears] = [2, 3, 6].map(|i| game.obj(i));
     assert!(game.current(face_down).unwrap().face_down);
     assert!(game.current(forest).unwrap().tapped);
 
@@ -90,7 +66,7 @@ fn clever_conjurer_untaps_anything_not_named_clever_conjurer() {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    let targets = Driver::request(&mut game, u64::MAX);
+    let targets = game.req();
     assert!(matches!(targets.reason, Reason::Targets { .. }));
     let allowed = targets.allowed_objects();
     // CR 201.2: neither Clever Conjurer, itself included; CR 708.2a: the
@@ -100,32 +76,21 @@ fn clever_conjurer_untaps_anything_not_named_clever_conjurer() {
         assert!(allowed.contains(&object), "{object:?}");
     }
     Driver::pick_object(&mut game, forest);
-    checked(&game);
-    settle_stack(&mut game);
+    game.checked_recoverable();
+    game.settle_stack();
     assert!(!game.current(forest).unwrap().tapped);
     assert!(game.current(conjurer).unwrap().tapped);
-    checked(&game);
+    game.checked_recoverable();
 }
 
 #[test]
 fn accumulated_knowledge_counts_its_name_in_every_graveyard() {
     let mut game = Game::new(
         board()
-            .permanent_or_hand("Accumulated Knowledge", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .card(
-                "Accumulated Knowledge",
-                0,
-                0,
-                Zone::Graveyard { owner: PlayerId(0) },
-            )
-            .card(
-                "Accumulated Knowledge",
-                1,
-                1,
-                Zone::Graveyard { owner: PlayerId(1) },
-            )
+            .hand(0, "Accumulated Knowledge")
+            .battlefield_n(0, "Island", 2)
+            .graveyard(0, "Accumulated Knowledge")
+            .graveyard(1, "Accumulated Knowledge")
             .libraries("Island", 6)
             .prepare(),
     );
@@ -138,10 +103,9 @@ fn accumulated_knowledge_counts_its_name_in_every_graveyard() {
             .count()
     };
     let before = hand(&game);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2]);
+    game.play_spell(0).pay(&[1, 2]).to_priority();
     // The resolving copy is on the stack, not in a graveyard (CR 608.2n).
-    settle_stack(&mut game);
+    game.settle_stack();
     assert_eq!(hand(&game), before - 1 + 3);
-    checked(&game);
+    game.checked_recoverable();
 }

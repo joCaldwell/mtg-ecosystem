@@ -29,27 +29,8 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn board(records: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("moved-read witness failed to lower: {result:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "e1-moved-reads")
-        .step(TurnStep::PrecombatMain)
-        .seed([11; 32])
-}
-
-/// State validation, an exact snapshot round trip, and replay from the
-/// journal in every trace mode.
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    let catalog = mtg_witness::catalog(records);
+    Board::from_catalog(catalog, "e1-moved-reads").seed([11; 32])
 }
 
 /// Resolve to an empty stack at `quantum`, answering each resolution
@@ -59,14 +40,14 @@ fn resolve(g: &mut Game, quantum: u64, sacrifice: &[ObjectId]) {
         let d = Driver::request(g, quantum);
         let answer = match &d.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => {
-                checked(g);
+                g.checked_recoverable();
                 return;
             }
             Reason::Priority => default_answer(&d),
             Reason::Sacrifice => d.pick_objects(sacrifice.to_vec()),
             reason => panic!("unexpected decision {reason:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("no empty-stack priority");
 }
@@ -81,40 +62,32 @@ fn cast_sacrificing(
     cost: ObjectId,
 ) {
     Driver::cast(g, CardId(card));
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let answer = d.pick_one(&target).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(g, lands);
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::SacrificeCost, "{d:?}");
     let answer = d.pick_objects(vec![cost]);
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     paid(g);
 }
 
 /// The spell is on the stack with its cost paid: check the state there.
 fn paid(g: &mut Game) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::Priority, "{d:?}");
     assert_eq!(g.state.rules.stack.len(), 1);
-    checked(g);
+    g.checked_recoverable();
 }
 
 /// Cast `card` at `target` and pay with `lands`.
 fn cast(g: &mut Game, card: u32, target: Candidate<Rules>, lands: &[u32]) {
     Driver::cast(g, CardId(card));
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let answer = d.pick_one(&target).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(g, lands);
-}
-
-fn zone(g: &Game, card: u32) -> Option<Zone> {
-    g.zone(Driver::object(g, card))
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[seat.0 as usize].life.clone()
 }
 
 /// Fling sacrifices Grizzly Bears under Glorious Anthem and deals 3 damage
@@ -125,20 +98,19 @@ fn fling_deals_the_sacrificed_creatures_last_known_power() {
     for quantum in [1, u64::MAX] {
         let mut g = Game::new(
             board(&[FLING])
-                .permanent_or_hand("Fling", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Glorious Anthem", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
+                .hand(0, "Fling")
+                .battlefield(0, "Grizzly Bears")
+                .battlefield(0, "Glorious Anthem")
+                .battlefield_n(0, "Mountain", 2)
                 .libraries("Island", 10)
                 .prepare(),
         );
-        assert_eq!(life(&g, P1), Quantity::from(40));
-        let bears = Driver::object(&g, 1);
+        assert_eq!(g.life(P1.0), Quantity::from(40));
+        let bears = g.obj(1);
         cast_sacrificing(&mut g, 0, Candidate::Player { player: P1 }, &[3, 4], bears);
-        assert_eq!(zone(&g, 1), Some(Zone::Graveyard { owner: P0 }));
+        assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: P0 }));
         resolve(&mut g, quantum, &[]);
-        assert_eq!(life(&g, P1), Quantity::from(37));
+        assert_eq!(g.life(P1.0), Quantity::from(37));
     }
 }
 
@@ -149,18 +121,16 @@ fn copied_fling_keeps_its_original_paid_object() {
     let twincast = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
     let mut g = Game::new(
         board(&[FLING, twincast])
-            .permanent_or_hand("Fling", 0, 0, true)
-            .permanent_or_hand("Twincast", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Glorious Anthem", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
+            .hand(0, "Fling")
+            .hand(0, "Twincast")
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Glorious Anthem")
+            .battlefield_n(0, "Mountain", 2)
+            .battlefield_n(0, "Island", 2)
             .empty_libraries()
             .prepare(),
     );
-    let bears = Driver::object(&g, 2);
+    let bears = g.obj(2);
     cast_sacrificing(&mut g, 0, Candidate::Player { player: P1 }, &[4, 5], bears);
     let original = g.state.rules.stack.last().unwrap();
     let original_id = original.id;
@@ -176,16 +146,16 @@ fn copied_fling_keeps_its_original_paid_object() {
     let answer = retarget
         .pick_one(&Candidate::Player { player: P0 })
         .unwrap();
-    g.respond(retarget.player, retarget.id, answer).unwrap();
+    g.reply(&retarget, answer);
     assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
     let copy = g.state.rules.stack.last().unwrap();
     assert_ne!(copy.id, original_id);
     assert!(copy.paid.is_none());
     assert_eq!(copy.sacrificed.as_ref(), Some(&original_fact));
-    checked(&g);
+    g.checked_recoverable();
     resolve(&mut g, 1, &[]);
-    assert_eq!(life(&g, P0), 37.into());
-    assert_eq!(life(&g, P1), 37.into());
+    assert_eq!(g.life(P0.0), 37.into());
+    assert_eq!(g.life(P1.0), 37.into());
 }
 
 /// Aether Mutation returns Colossal Dreadmaw to its owner's hand and creates
@@ -194,16 +164,14 @@ fn copied_fling_keeps_its_original_paid_object() {
 #[test]
 fn aether_mutation_reads_the_returned_creatures_last_known_mana_value() {
     for quantum in [1, u64::MAX] {
-        let mut b = board(&[AETHER_MUTATION])
-            .permanent_or_hand("Aether Mutation", 0, 0, true)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false);
-        for _ in 0..3 {
-            b = b.permanent_or_hand("Forest", 0, 0, false);
-        }
+        let b = board(&[AETHER_MUTATION])
+            .hand(0, "Aether Mutation")
+            .battlefield(1, "Colossal Dreadmaw")
+            .battlefield(0, "Island")
+            .battlefield(0, "Forest")
+            .battlefield_n(0, "Forest", 3);
         let mut g = Game::new(b.libraries("Island", 10).prepare());
-        let dreadmaw = Driver::object(&g, 1);
+        let dreadmaw = g.obj(1);
         cast(
             &mut g,
             0,
@@ -211,7 +179,7 @@ fn aether_mutation_reads_the_returned_creatures_last_known_mana_value() {
             &[2, 3, 4, 5, 6],
         );
         resolve(&mut g, quantum, &[]);
-        assert_eq!(zone(&g, 1), Some(Zone::Hand { owner: P1 }));
+        assert_eq!(g.card_zone(1), Some(Zone::Hand { owner: P1 }));
         let saprolings = g
             .state
             .rules

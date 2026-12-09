@@ -18,35 +18,23 @@ const PARADISE_MANTLE: &str = record!("c1121b83-1ba2-473d-89c9-e3bbd4529072");
 const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 // Attachment hosts beyond creatures: an Aura on a land, a Curse on a player.
 
-fn lowered(raw: &str) -> Definition {
-    match mtg_witness::compile_pinned(raw) {
-        mtg_compiler::CompileResult::Lowered { definition } => *definition,
-        other => panic!("fixture must lower: {other:?}"),
-    }
-}
-
 fn game(records: &[&str], rows: &[(&str, u8, u8, bool)], attached: &[(u32, u32)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        let definition = lowered(raw);
-        if catalog
-            .definition_by_oracle_id(&definition.oracle_id)
-            .is_none()
-        {
-            catalog.definitions.push(definition);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "simultaneous-set-witness").step(TurnStep::PrecombatMain);
+    let catalog =
+        mtg_witness::catalog_defs(records.iter().map(|raw| mtg_witness::lower(raw)).filter(
+            |definition| {
+                FixtureCatalog::Witness
+                    .get()
+                    .definition_by_oracle_id(&definition.oracle_id)
+                    .is_none()
+            },
+        ));
+    let mut board = Board::from_catalog(catalog, "simultaneous-set-witness");
     for &(name, owner, controller, hand) in rows {
         board = board.permanent_or_hand(name, owner, controller, hand);
     }
     let mut g = Game::new(board.libraries("Plains", 4).prepare());
     for &(attachment, host) in attached {
-        let host = Driver::object(&g, host);
+        let host = g.obj(host);
         let o = g.state.rules.objects.get_mut(&CardId(attachment)).unwrap();
         o.attached_to = Some(AttachmentHost::Object(host));
         o.attachment_timestamp = Some(1);
@@ -60,7 +48,7 @@ fn announce(g: &mut Game, slots: &[&[u32]], lands: &[u32]) {
     if slots.is_empty() {
         return Driver::pay(g, lands);
     }
-    let r = Driver::request(g, u64::MAX);
+    let r = g.req();
     assert!(
         matches!(r.reason, Reason::Targets { .. }),
         "target request: {r:?}"
@@ -71,7 +59,7 @@ fn announce(g: &mut Game, slots: &[&[u32]], lands: &[u32]) {
             slot.iter()
                 .map(|card| {
                     r.index(&Candidate::Object {
-                        object: Driver::object(g, *card),
+                        object: g.obj(*card),
                     })
                     .unwrap()
                 })
@@ -80,7 +68,7 @@ fn announce(g: &mut Game, slots: &[&[u32]], lands: &[u32]) {
         .collect();
     Driver::answer(g, u64::MAX, Answer::Pick { picks });
     // A cost of {T} alone asks for no mana.
-    if lands.is_empty() && !matches!(Driver::request(g, u64::MAX).reason, Reason::Mana { .. }) {
+    if lands.is_empty() && !matches!(g.req().reason, Reason::Mana { .. }) {
         return;
     }
     Driver::pay(g, lands);
@@ -91,21 +79,15 @@ fn cast(g: &mut Game, card: u32, slots: &[&[u32]], lands: &[u32]) {
     announce(g, slots, lands);
 }
 
-/// Passes priority until the stack is empty.
+// Some witnesses attach permanents directly and cannot restore from a journal.
 fn settle(g: &mut Game) {
-    for _ in 0..8 {
-        let r = Driver::request(g, u64::MAX);
+    g.pass_until(|g, d| {
         if g.state.rules.stack.is_empty() {
-            return;
+            return true;
         }
-        assert_eq!(r.reason, Reason::Priority, "unexpected request {r:?}");
-        Driver::pass(g);
-    }
-    panic!("stack did not resolve");
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.state.rules.objects[&CardId(card)].zone
+        assert_eq!(d.reason, Reason::Priority, "{d:?}");
+        false
+    });
 }
 
 fn hand(seat: u8) -> Zone {
@@ -141,11 +123,11 @@ fn word_of_undoing_returns_the_target_with_your_white_auras() {
     );
     cast(&mut g, 0, &[&[2]], &[1]);
     settle(&mut g);
-    assert_eq!(zone(&g, 2), hand(1));
-    assert_eq!(zone(&g, 3), hand(0));
-    assert_eq!(zone(&g, 4), graveyard(1));
-    assert_eq!(zone(&g, 5), graveyard(0));
-    assert_eq!(zone(&g, 7), Zone::Battlefield);
+    assert_eq!(g.card_zone(2).unwrap(), hand(1));
+    assert_eq!(g.card_zone(3).unwrap(), hand(0));
+    assert_eq!(g.card_zone(4).unwrap(), graveyard(1));
+    assert_eq!(g.card_zone(5).unwrap(), graveyard(0));
+    assert_eq!(g.card_zone(7).unwrap(), Zone::Battlefield);
     // A forged board has no replay journal to restore from.
     g.validate_state().unwrap();
 }
@@ -174,8 +156,8 @@ fn relic_crush_destroys_one_or_both_targets() {
         );
         cast(&mut g, 0, slots, &[3, 4, 5, 6, 7]);
         settle(&mut g);
-        assert_eq!(zone(&g, 1), graveyard(1));
-        assert_eq!(zone(&g, 2), second);
+        assert_eq!(g.card_zone(1).unwrap(), graveyard(1));
+        assert_eq!(g.card_zone(2).unwrap(), second);
         assert_recoverable((&g).into());
     }
 }
@@ -196,11 +178,11 @@ fn in_garruks_wake_destroys_both_kinds_you_dont_control() {
     let mut g = game(&[IN_GARRUKS_WAKE, JACE_BELEREN], &rows, &[]);
     cast(&mut g, 0, &[], &(6..15).collect::<Vec<_>>());
     settle(&mut g);
-    assert_eq!(zone(&g, 1), graveyard(1));
-    assert_eq!(zone(&g, 2), graveyard(1));
-    assert_eq!(zone(&g, 3), Zone::Battlefield);
-    assert_eq!(zone(&g, 4), Zone::Battlefield);
-    assert_eq!(zone(&g, 5), Zone::Battlefield);
+    assert_eq!(g.card_zone(1).unwrap(), graveyard(1));
+    assert_eq!(g.card_zone(2).unwrap(), graveyard(1));
+    assert_eq!(g.card_zone(3).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(4).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(5).unwrap(), Zone::Battlefield);
     assert_recoverable((&g).into());
 }
 
@@ -224,9 +206,9 @@ fn eaten_by_spiders_destroys_the_target_and_its_equipment() {
     );
     cast(&mut g, 0, &[&[1]], &[5, 6, 7]);
     settle(&mut g);
-    assert_eq!(zone(&g, 1), graveyard(1));
-    assert_eq!(zone(&g, 2), graveyard(1));
-    assert_eq!(zone(&g, 4), Zone::Battlefield);
+    assert_eq!(g.card_zone(1).unwrap(), graveyard(1));
+    assert_eq!(g.card_zone(2).unwrap(), graveyard(1));
+    assert_eq!(g.card_zone(4).unwrap(), Zone::Battlefield);
     // A forged board has no replay journal to restore from.
     g.validate_state().unwrap();
 }

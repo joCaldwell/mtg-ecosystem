@@ -6,44 +6,21 @@ use mtg_witness::record;
 
 const PATHWAY: &str = record!("1c633e02-95ef-445e-b4e0-fbfbc5ed9cc9");
 const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
-const BEARS: &str =
-    include_str!("../../../../tests/fixtures/cards/14c8f55d-d177-4c25-a931-ebeb9e6062a0.json");
+const BEARS: &str = mtg_witness::record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
 const STONE_RAIN: &str = record!("6e880df6-fc00-43d2-a9c8-f575f40b78c6");
 
-fn lower(raw: &str) -> Definition {
-    match mtg_witness::compile_pinned(raw) {
-        mtg_compiler::CompileResult::Lowered { definition } => *definition,
-        outcome => panic!("modal witness did not lower: {outcome:?}"),
-    }
-}
-
 fn board(records: &[&str]) -> Board {
-    modal_board(records.iter().map(|raw| lower(raw)))
+    modal_board(records.iter().map(|raw| mtg_witness::lower(raw)))
 }
 
 fn modal_board(definitions: impl IntoIterator<Item = Definition>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in definitions {
-        if catalog
+    let catalog = mtg_witness::catalog_defs((definitions).into_iter().filter(|definition| {
+        FixtureCatalog::Witness
+            .get()
             .definition_by_oracle_id(&definition.oracle_id)
             .is_none()
-        {
-            catalog.definitions.push(definition);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "modal-double-faced").step(TurnStep::PrecombatMain)
-}
-
-fn view(game: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        game.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    view
+    }));
+    Board::from_catalog(catalog, "modal-double-faced")
 }
 
 fn can(decision: &Decision<Rules>, action: Action<Rules>) -> bool {
@@ -52,7 +29,7 @@ fn can(decision: &Decision<Rules>, action: Action<Rules>) -> bool {
 
 /// The names of each row `seat` sees in `zone`.
 fn names_in(game: &Game, seat: u8, zone: Zone) -> Vec<Vec<String>> {
-    view(game, seat)
+    game.observe_seat(seat)
         .view
         .objects
         .into_iter()
@@ -61,16 +38,9 @@ fn names_in(game: &Game, seat: u8, zone: Zone) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn settle_stack(game: &mut Game) {
-    while !game.state.rules.stack.is_empty() {
-        Driver::pass(game);
-        Driver::request(game, u64::MAX);
-    }
-}
-
 #[test]
 fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
-    let printed = lower(PATHWAY);
+    let printed = mtg_witness::lower(PATHWAY);
     assert_eq!(printed.characteristics.color_identity, [Color::B, Color::W]);
     let back = printed.back_face.as_ref().unwrap();
     assert_eq!(back.characteristics.color_identity, [Color::B, Color::W]);
@@ -80,19 +50,18 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
     );
     let mut game = Game::new(
         board(&[PATHWAY, BOOMERANG])
-            .permanent_or_hand("Brightclimb Pathway", 0, 0, true)
-            .permanent_or_hand("Boomerang", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
+            .hand(0, "Brightclimb Pathway")
+            .hand(0, "Boomerang")
+            .battlefield_n(0, "Island", 2)
             .empty_libraries()
             .prepare(),
     );
-    let hand = Driver::object(&game, 0);
+    let hand = game.obj(0);
     let decision = Driver::request(&mut game, 1);
     assert!(can(&decision, Action::PlayLand { object: hand }));
     assert!(can(&decision, Action::PlayLandBackFace { object: hand }));
     assert!(!can(&decision, Action::CastBackFace { card: hand }));
-    let mine = view(&game, 0);
+    let mine = game.observe_seat(0);
     let hand_row = mine
         .view
         .objects
@@ -103,7 +72,7 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
     assert_eq!(faces.front_name, "Brightclimb Pathway");
     assert_eq!(faces.back_name, "Grimclimb Pathway");
     assert_eq!(faces.active_face, Some(CardFace::Front));
-    let public = view(&game, 1);
+    let public = game.observe_seat(1);
     assert!(
         public
             .view
@@ -129,7 +98,7 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
     };
     game.submit(receipt).unwrap();
     Driver::request(&mut game, 1);
-    let land = Driver::object(&game, 0);
+    let land = game.obj(0);
     assert_ne!(land, hand);
     assert_eq!(land.face, CardFace::Back);
     assert_eq!(
@@ -138,7 +107,7 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
     );
     assert_eq!(game.mana_abilities(land).unwrap(), [Color::B]);
     assert_eq!(game.turn().lands_played, 1);
-    let visible = view(&game, 1);
+    let visible = game.observe_seat(1);
     let row = visible
         .view
         .objects
@@ -155,11 +124,12 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
     );
     assert_recoverable((&game).into());
 
-    Driver::cast(&mut game, CardId(1));
-    Driver::pick_object(&mut game, land);
-    Driver::pay(&mut game, &[2, 3]);
-    settle_stack(&mut game);
-    let returned = Driver::object(&game, 0);
+    game.play_spell(1)
+        .target_obj(land)
+        .pay(&[2, 3])
+        .to_priority();
+    game.settle_stack();
+    let returned = game.obj(0);
     assert_eq!(returned.face, CardFace::Front);
     assert_eq!(
         game.current(returned).unwrap().zone,
@@ -172,7 +142,7 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
         Action::PlayLandBackFace { object: returned }
     ));
     assert!(
-        view(&game, 1)
+        game.observe_seat(1)
             .view
             .objects
             .iter()
@@ -182,7 +152,11 @@ fn modal_double_faced_land_choice_uses_one_land_play_and_resets_on_bounce() {
 
 /// Pair two checked spells to exercise choosing a face in a private scenario.
 fn dual_spell_definition(back: &str) -> Definition {
-    crate::pair_faces(FaceLayout::ModalDoubleFaced, lower(STONE_RAIN), lower(back))
+    crate::pair_faces(
+        FaceLayout::ModalDoubleFaced,
+        mtg_witness::lower(STONE_RAIN),
+        mtg_witness::lower(back),
+    )
 }
 
 #[test]
@@ -190,14 +164,13 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
     let mut game = Game::new(
         modal_board([dual_spell_definition(BOOMERANG)])
             .step(TurnStep::Upkeep)
-            .permanent_or_hand("Stone Rain", 0, 0, true)
-            .permanent_or_hand("Forest", 1, 1, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
+            .hand(0, "Stone Rain")
+            .battlefield(1, "Forest")
+            .battlefield_n(0, "Island", 2)
             .empty_libraries()
             .prepare(),
     );
-    let hand = Driver::object(&game, 0);
+    let hand = game.obj(0);
     let front = game.copiable_definition(hand).unwrap();
     assert_eq!(front.characteristics.printed_mana_value(), 3.into());
     let priority = Driver::request(&mut game, 1);
@@ -205,7 +178,7 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
     assert!(can(&priority, Action::CastBackFace { card: hand }));
 
     Driver::action(&mut game, Action::CastBackFace { card: hand });
-    let target = Driver::object(&game, 1);
+    let target = game.obj(1);
     Driver::pick_object(&mut game, target);
     let payment = Driver::request(&mut game, 1);
     let Shape::Pay { cost, .. } = payment.shape else {
@@ -217,7 +190,10 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
         game.state.rules.stack[0].source.unwrap().face,
         CardFace::Back
     );
-    assert_eq!(view(&game, 1).view.stack[0].mana_value, Some(2.into()));
+    assert_eq!(
+        game.observe_seat(1).view.stack[0].mana_value,
+        Some(2.into())
+    );
     assert_recoverable((&game).into());
 
     // Reversing this cast restores the same hidden front incarnation.
@@ -232,12 +208,12 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
         },
     );
     Driver::request(&mut reversed, 1);
-    assert_eq!(Driver::object(&reversed, 0), hand);
-    assert!(view(&reversed, 1).view.stack.is_empty());
+    assert_eq!(reversed.obj(0), hand);
+    assert!(reversed.observe_seat(1).view.stack.is_empty());
 
     Driver::pay(&mut game, &[2, 3]);
-    settle_stack(&mut game);
-    let card = Driver::object(&game, 0);
+    game.settle_stack();
+    let card = game.obj(0);
     assert_eq!(card.face, CardFace::Front);
     assert_eq!(
         game.current(card).unwrap().zone,
@@ -248,7 +224,7 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
         3.into()
     );
     assert_eq!(
-        game.current(Driver::object(&game, 1)).unwrap().zone,
+        game.current(game.obj(1)).unwrap().zone,
         Zone::Hand { owner: PlayerId(1) }
     );
 }
@@ -257,13 +233,12 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
 fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
     let mut game = Game::new(
         modal_board([dual_spell_definition(BEARS)])
-            .permanent_or_hand("Stone Rain", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .hand(0, "Stone Rain")
+            .battlefield_n(0, "Forest", 2)
             .empty_libraries()
             .prepare(),
     );
-    let card = Driver::object(&game, 0);
+    let card = game.obj(0);
     let priority = Driver::request(&mut game, 1);
     assert!(can(&priority, Action::Cast { card }));
     assert!(can(&priority, Action::CastBackFace { card }));
@@ -280,8 +255,8 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
     for seat in [0, 1] {
         assert_eq!(names_in(&game, seat, Zone::Stack), [vec!["Grizzly Bears"]]);
     }
-    settle_stack(&mut game);
-    let permanent = Driver::object(&game, 0);
+    game.settle_stack();
+    let permanent = game.obj(0);
     assert_eq!(permanent.face, CardFace::Back);
     assert_eq!(game.current(permanent).unwrap().zone, Zone::Battlefield);
     assert_eq!(

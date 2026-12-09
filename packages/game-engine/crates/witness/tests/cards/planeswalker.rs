@@ -3,23 +3,11 @@
 use super::evasion::{checked, game, until};
 use mtg_core::testkit::*;
 
-pub(super) const JACE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/cards/cc2b6e58-2d6f-495e-95f3-9496105c4cba.json"
-));
-
-fn view(g: &Game, player: u8) -> PermittedView {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        g.observe(PlayerId(player), Budget::new(u64::MAX))
-    else {
-        panic!("expected permitted observation");
-    };
-    observation.view
-}
+pub(super) const JACE: &str = mtg_witness::record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 fn resolve(g: &mut Game) -> Decision<Rules> {
     for _ in 0..12 {
-        let decision = Driver::request(g, u64::MAX);
+        let decision = g.req();
         if decision.reason != Reason::Priority || g.state.rules.stack.is_empty() {
             return decision;
         }
@@ -29,7 +17,8 @@ fn resolve(g: &mut Game) -> Decision<Rules> {
 }
 
 fn jace_loyalty(g: &Game, controller: u8) -> Quantity {
-    view(g, controller)
+    g.observe_seat(controller)
+        .view
         .objects
         .iter()
         .find(|o| {
@@ -51,11 +40,10 @@ fn planeswalker_loyalty_timing_cost_limit_and_restore() {
             ("Island", 0, Zone::Battlefield),
         ],
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
     let d = resolve(&mut g);
     assert_eq!(jace_loyalty(&g, 0), 3.into());
-    let object = Driver::object(&g, 0);
+    let object = g.obj(0);
     let action = |ability| Candidate::Action {
         action: Action::ActivateAbility {
             object,
@@ -72,13 +60,13 @@ fn planeswalker_loyalty_timing_cost_limit_and_restore() {
             ability: ActivatedAbilityIdentity::Printed { index: 1 },
         },
     );
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let answer = d
         .pick_one(&Candidate::Player {
             player: PlayerId(0),
         })
         .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     let d = resolve(&mut g);
     assert_eq!(jace_loyalty(&g, 0), 2.into());
     assert!(d.index(&action(0)).is_none());
@@ -96,13 +84,9 @@ fn planeswalker_defender_loses_loyalty_and_dies() {
             ("Jace Beleren", 1, Zone::Battlefield),
         ],
     );
-    let jace = Driver::object(&g, 2);
+    let jace = g.obj(2);
     let d = until(&mut g, &Reason::Attackers);
-    let target = d
-        .index(&Candidate::Object {
-            object: Driver::object(&g, 2),
-        })
-        .unwrap();
+    let target = d.index(&Candidate::Object { object: g.obj(2) }).unwrap();
     g.respond(
         d.player,
         d.id,
@@ -114,8 +98,8 @@ fn planeswalker_defender_loses_loyalty_and_dies() {
     let d = until(&mut g, &Reason::Blockers);
     g.respond(d.player, d.id, d.block(vec![])).unwrap();
     for _ in 0..16 {
-        let d = Driver::request(&mut g, u64::MAX);
-        let view = view(&g, 1);
+        let d = g.req();
+        let view = g.observe_seat(1).view;
         if view.objects.iter().any(|o| {
             o.oracle_id == "cc2b6e58-2d6f-495e-95f3-9496105c4cba"
                 && o.zone == (Zone::Graveyard { owner: PlayerId(1) })
@@ -182,27 +166,23 @@ fn planeswalker_legend_choice_keeps_one_copy() {
             ("Island", 0, Zone::Battlefield),
         ],
     );
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3, 4]);
+    g.play_spell(1).pay(&[2, 3, 4]).to_priority();
     let d = resolve(&mut g);
     assert!(matches!(d.reason, Reason::LegendRule { .. }));
-    let keep = Driver::object(&g, 1);
+    let keep = g.obj(1);
     Driver::pick_object(&mut g, keep);
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     assert_eq!(jace_loyalty(&g, 0), 3.into());
     checked(&g);
 }
 
-const RESCUE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/cards/f0ae687a-7222-4521-a514-ba10373fed7e.json"
-));
+const RESCUE: &str = mtg_witness::record!("f0ae687a-7222-4521-a514-ba10373fed7e");
 
 fn attack_planeswalker(g: &mut Game, card: u32) {
     let d = until(g, &Reason::Attackers);
     let target = d
         .index(&Candidate::Object {
-            object: Driver::object(g, card),
+            object: g.obj(card),
         })
         .unwrap();
     g.respond(
@@ -217,7 +197,7 @@ fn attack_planeswalker(g: &mut Game, card: u32) {
 
 fn priority_at(g: &mut Game, step: TurnStep) {
     for _ in 0..16 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.reason, Reason::Priority);
         if g.state.rules.turn.step == step {
             return;
@@ -229,7 +209,7 @@ fn priority_at(g: &mut Game, step: TurnStep) {
 
 fn rescue(g: &mut Game, spell: u32, target: u32, land: u32) {
     Driver::cast(g, CardId(spell));
-    let target = Driver::object(g, target);
+    let target = g.obj(target);
     Driver::pick_object(g, target);
     Driver::pay(g, &[land]);
     resolve(g);
@@ -254,9 +234,9 @@ fn planeswalker_trample_excess_follows_the_attacked_permanent() {
         );
         attack_planeswalker(&mut g, 1);
         let d = until(&mut g, &Reason::Blockers);
-        let attacker = Driver::object(&g, 0);
-        let defender = Driver::object(&g, 1);
-        let blocker = Driver::object(&g, 2);
+        let attacker = g.obj(0);
+        let defender = g.obj(1);
+        let blocker = g.obj(2);
         g.respond(d.player, d.id, d.block(vec![(blocker, attacker)]))
             .unwrap();
         if removed {
@@ -291,7 +271,7 @@ fn planeswalker_trample_excess_follows_the_attacked_permanent() {
             .unwrap();
         }
         priority_at(&mut g, TurnStep::CombatDamage);
-        assert_eq!(view(&g, 1).players[1].life, 40.into());
+        assert_eq!(g.observe_seat(1).view.players[1].life, 40.into());
         assert_eq!(
             g.state.rules.objects[&CardId(2)].zone,
             Zone::Graveyard { owner: PlayerId(1) }
@@ -306,10 +286,7 @@ fn planeswalker_trample_excess_follows_the_attacked_permanent() {
 // CR 701.34a: loyalty is one of the counter kinds proliferate can add.
 #[test]
 fn planeswalker_loyalty_is_proliferated_once() {
-    let plan = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/cards/2fc6de19-9d04-422b-90bc-eee2f9f8c84c.json"
-    ));
+    let plan = mtg_witness::record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
     let mut g = game(
         &[JACE, plan],
         &[
@@ -319,13 +296,12 @@ fn planeswalker_loyalty_is_proliferated_once() {
             ("Island", 0, Zone::Battlefield),
         ],
     );
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3]);
-    let jace = Driver::object(&g, 0);
+    g.play_spell(1).pay(&[2, 3]).to_priority();
+    let jace = g.obj(0);
     crate::proliferate(&mut g, 0, &[(jace, true)], None);
     resolve(&mut g);
     assert_eq!(jace_loyalty(&g, 0), 4.into());
-    assert!(view(&g, 0).objects.iter().all(|o| {
+    assert!(g.observe_seat(0).view.objects.iter().all(|o| {
         o.counters
             .iter()
             .all(|counter| counter.kind != mtg_contracts::kir::CounterKind::Loyalty)

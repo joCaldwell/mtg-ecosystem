@@ -7,8 +7,8 @@
 //! leave before it, the permission ends where that turn would have begun.
 //! Every game here seats four live players, the testkit's real seat count.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, Until, definition_tiers};
-use mtg_contracts::{BeginningStep, Definition};
+use mtg_contracts::BeginningStep;
+use mtg_contracts::kir::Until;
 use mtg_core::testkit::*;
 
 use mtg_witness::record;
@@ -22,37 +22,13 @@ const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("next-step witness did not lower: {result:?}")
-    };
-    definition.validate().unwrap();
-    assert_eq!(
-        definition_tiers(&definition).unwrap(),
-        Tiers::EXECUTES,
-        "{}",
-        definition.name
-    );
-    *definition
-}
-
 /// Seat 0's precombat main phase of turn 1 in a four-seat game. Each entry
 /// is (name, controller, in hand); object ids follow the order, then seat
 /// 0's `top` library cards (top first). Every seat's library then gets ten
 /// Islands, so no seat draws from an empty library in these games.
 fn game(cards: &[(&str, u8, bool)], top: &[&str]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in [ELKIN_BOTTLE, QUESTING_DRUID, WICCAN].map(lowered) {
-        catalog.definitions.push(definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "cap35-next-step-permissions")
-        .step(TurnStep::PrecombatMain)
-        .seed([7; 32]);
+    let catalog = mtg_witness::catalog_executes(&[ELKIN_BOTTLE, QUESTING_DRUID, WICCAN]);
+    let mut board = Board::from_catalog(catalog, "cap35-next-step-permissions").seed([7; 32]);
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
@@ -64,24 +40,18 @@ fn game(cards: &[(&str, u8, bool)], top: &[&str]) -> Game {
     g
 }
 
-/// Every step leaves a restorable, recoverable state.
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
 /// Pass priority until `holder` holds priority on an empty stack in
 /// `owner`'s `step`. The turn's owner may have left the game (CR 800.4j).
 fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
     for _ in 0..1024 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority
             && d.player == holder
             && g.state.rules.turn_owner == owner
             && g.state.rules.turn.step == step
             && g.state.rules.stack.is_empty()
         {
-            checked(g);
+            g.checked_recoverable();
             return;
         }
         let answer = match d.reason {
@@ -89,24 +59,9 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
             Reason::Attackers => d.attack(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("never reached {owner:?} {step:?}");
-}
-
-/// Pass priority until the stack is empty again.
-fn settle(g: &mut Game) {
-    for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason == Reason::Priority && g.state.rules.stack.is_empty() {
-            checked(g);
-            return;
-        }
-        assert_eq!(d.reason, Reason::Priority, "unexpected decision");
-        let answer = default_answer(&d);
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    panic!("the stack never emptied");
 }
 
 /// `player` concedes and the game settles.
@@ -117,7 +72,7 @@ fn leave(g: &mut Game, player: PlayerId) {
         g.state.rules.players[player.0 as usize].status,
         PlayerStatus::Live
     );
-    checked(g);
+    g.checked_recoverable();
 }
 
 /// The play permissions in force and their bounds.
@@ -176,10 +131,6 @@ fn can(d: &Decision<Rules>, action: Action<Rules>) -> bool {
     d.index(&Candidate::Action { action }).is_some()
 }
 
-fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
-}
-
 /// Seat 0 casts Seek the Beast with two Mountains in its precombat main
 /// phase. Cards: 0 Questing Druid, 1-2 Mountain, 3 Forest (top), 4 Grizzly
 /// Bears.
@@ -192,11 +143,14 @@ fn seek_the_beast() -> Game {
         ],
         &["Forest", "Grizzly Bears"],
     );
-    let card = Driver::object(&g, 0);
+    let card = g.obj(0);
     Driver::action(&mut g, Action::CastBackFace { card });
     Driver::pay(&mut g, &[1, 2]);
-    settle(&mut g);
-    assert_eq!((zone(&g, 3), zone(&g, 4)), (Zone::Exile, Zone::Exile));
+    g.settle_and_recover();
+    assert_eq!(
+        (g.card_zone(3).unwrap(), g.card_zone(4).unwrap()),
+        (Zone::Exile, Zone::Exile)
+    );
     assert_eq!(permissions(&g).len(), 1);
     assert_eq!(permissions(&g)[0].1, until(BeginningStep::End));
     g
@@ -217,13 +171,8 @@ fn seek_the_beast_ends_as_this_turns_end_step_begins() {
         assert_eq!(seen(&g, seat), vec![bound.clone()]);
     }
     let id = permissions(&g)[0].0;
-    let d = Driver::request(&mut g, u64::MAX);
-    assert!(can(
-        &d,
-        Action::PlayLand {
-            object: Driver::object(&g, 3)
-        }
-    ));
+    let d = g.req();
+    assert!(can(&d, Action::PlayLand { object: g.obj(3) }));
     let from = g.trace().records.len();
     at(&mut g, P0, P0, TurnStep::PostcombatMain);
     assert_eq!(permissions(&g).len(), 1);
@@ -231,14 +180,12 @@ fn seek_the_beast_ends_as_this_turns_end_step_begins() {
     assert!(permissions(&g).is_empty());
     assert!(seen(&g, P1).is_empty());
     assert_eq!(expirations(&g, from), vec![(P0, TurnStep::End, vec![id])]);
-    assert_eq!((zone(&g, 3), zone(&g, 4)), (Zone::Exile, Zone::Exile));
-    let d = Driver::request(&mut g, u64::MAX);
-    assert!(!can(
-        &d,
-        Action::PlayLand {
-            object: Driver::object(&g, 3)
-        }
-    ));
+    assert_eq!(
+        (g.card_zone(3).unwrap(), g.card_zone(4).unwrap()),
+        (Zone::Exile, Zone::Exile)
+    );
+    let d = g.req();
+    assert!(!can(&d, Action::PlayLand { object: g.obj(3) }));
 }
 
 /// Seat 0's Wiccan with a Giant Growth in hand and a Forest; seat 0's
@@ -255,11 +202,11 @@ fn wiccan_in(owner: PlayerId, step: TurnStep) -> Game {
     );
     at(&mut g, P0, owner, step);
     Driver::cast(&mut g, CardId(1));
-    let wiccan = Driver::object(&g, 0);
+    let wiccan = g.obj(0);
     Driver::pick_object(&mut g, wiccan);
     Driver::pay(&mut g, &[2]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 3), Zone::Exile);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(3).unwrap(), Zone::Exile);
     assert_eq!(permissions(&g).len(), 1);
     assert_eq!(permissions(&g)[0].1, until(BeginningStep::End));
     g
@@ -279,7 +226,7 @@ fn bottle_in(step: TurnStep) -> Game {
     );
     at(&mut g, P1, P1, TurnStep::Upkeep);
     at(&mut g, P0, P0, step);
-    let bottle = Driver::object(&g, 0);
+    let bottle = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -288,7 +235,7 @@ fn bottle_in(step: TurnStep) -> Game {
         },
     );
     Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(permissions(&g).len(), 1);
     assert_eq!(permissions(&g)[0].1, until(BeginningStep::Upkeep));
     g

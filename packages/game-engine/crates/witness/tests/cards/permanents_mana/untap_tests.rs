@@ -120,12 +120,12 @@ fn pay(g: &mut Game, quantum: u64, target: ObjectId) {
             } => return,
             other => panic!("untap payment {other:?}"),
         };
-        g.respond(r.player, r.id, response).unwrap();
+        g.reply(&r, response);
     }
     panic!("untap payment bound");
 }
 fn cast(g: &mut Game, quantum: u64, card: u32, target: ObjectId) -> StackId {
-    let seat = g.current(Driver::object(g, card)).unwrap().controller.0;
+    let seat = g.current(g.obj(card)).unwrap().controller.0;
     priority(g, quantum, seat);
     Driver::answer(g, quantum, g.next_test_decision().cast(CardId(card)));
     pay(g, quantum, target);
@@ -184,7 +184,7 @@ fn permanent_untap_real_response_preserves_attacking_and_fizzles_swift() {
         }
         passive(&mut g, quantum);
     }
-    let attacker = Driver::object(&g, 0);
+    let attacker = g.obj(0);
     {
         let selected_answer = g.next_test_decision().attack(vec![(attacker, PlayerId(1))]);
         Driver::answer(&mut g, quantum, selected_answer)
@@ -228,18 +228,15 @@ fn permanent_untap_real_response_preserves_attacking_and_fizzles_swift() {
     assert_eq!(g.state.rules.players[1].life, 38.into());
     assert!(g.state.rules.combat.iter().any(|a| a.attacker == attacker));
     assert_eq!(
-        g.current(Driver::object(&g, 1)).unwrap().zone,
+        g.current(g.obj(1)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
     assert_eq!(
-        g.current(Driver::object(&g, 3)).unwrap().zone,
+        g.current(g.obj(3)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(1) }
     );
-    assert!(g.current(Driver::object(&g, 2)).unwrap().tapped);
-    assert!(
-        g.current(Driver::object(&g, 4)).unwrap().tapped
-            && g.current(Driver::object(&g, 5)).unwrap().tapped
-    );
+    assert!(g.current(g.obj(2)).unwrap().tapped);
+    assert!(g.current(g.obj(4)).unwrap().tapped && g.current(g.obj(5)).unwrap().tapped);
 }
 
 #[test]
@@ -258,7 +255,7 @@ fn permanent_untap_departure_and_real_bounce_flash_reentry_never_rebind_target()
     ]);
     for departure in [true, false] {
         let mut g = Game::with_trace(p.clone(), TraceMode::Detailed);
-        let original = Driver::object(&g, 0);
+        let original = g.obj(0);
         let burst = cast(&mut g, 1, 1, original);
         if departure {
             g.concede(PlayerId(1)).unwrap();
@@ -268,18 +265,15 @@ fn permanent_untap_departure_and_real_bounce_flash_reentry_never_rebind_target()
             cast(&mut g, 1, 3, original);
             resolve_to(&mut g, 1, 1);
             assert_eq!(
-                g.current(Driver::object(&g, 0)).unwrap().zone,
+                g.current(g.obj(0)).unwrap().zone,
                 Zone::Hand { owner: PlayerId(1) }
             );
             // Research Thief's exact Flash source permits this real reentry
             // while the original Burst remains below it on the stack.
             cast(&mut g, 1, 0, original);
             resolve_to(&mut g, 1, 1);
-            assert_ne!(Driver::object(&g, 0), original);
-            assert_eq!(
-                g.current(Driver::object(&g, 0)).unwrap().zone,
-                Zone::Battlefield
-            );
+            assert_ne!(g.obj(0), original);
+            assert_eq!(g.current(g.obj(0)).unwrap().zone, Zone::Battlefield);
             assert!(g.current(original).is_err());
         }
         resolve_to(&mut g, 1, 0);

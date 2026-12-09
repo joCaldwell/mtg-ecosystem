@@ -17,34 +17,16 @@ const BONEHOARD: &str = record!("83c69c05-173d-4c1b-9541-1dde474fef5f");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn lowered(raw: &str) -> Definition {
-    mtg_witness::lower(raw)
-}
-
-fn board(cards: &[&str]) -> Board {
-    mtg_witness::board(cards)
-}
-
-fn game(b: Board) -> Game {
-    b.libraries("Island", 6)
-        .seed([37; 32])
-        .game(TraceMode::Detailed)
-}
-
-fn checked(g: &Game) {
-    g.checked_recoverable();
-}
-
 /// Resolve the stack, choosing the one Army amass offers (CR 701.47a).
 fn resolve(g: &mut Game) {
     g.resolve_with(|g, d| {
         assert_eq!(d.reason, Reason::ResolveObjectChoice, "{d:?}");
         let offered = d.objects_offered();
         assert_eq!(offered.len(), 1, "one Army is offered");
-        checked(g);
+        g.checked_recoverable();
         d.pick_object(offered[0])
     });
-    checked(g);
+    g.checked_recoverable();
 }
 
 /// The generic mana the pending payment asks for.
@@ -57,22 +39,10 @@ fn offered_generic(g: &mut Game) -> Quantity {
     cost.generic.clone()
 }
 
-fn hand_size(g: &Game, player: PlayerId) -> usize {
-    g.hand_cards(player.0).len()
-}
-
-fn zone(g: &Game, id: u32) -> Zone {
-    g.state.rules.objects[&CardId(id)].zone
-}
-
 /// The tokens of `subtype` on the battlefield, by object.
 fn tokens(g: &Game, subtype: &str) -> Vec<ObjectId> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card))
-        .map(|o| o.id)
+    (0..4)
+        .flat_map(|seat| g.tokens(seat, None))
         .filter(|id| g.characteristics(*id).unwrap().has_subtype(subtype))
         .collect()
 }
@@ -88,11 +58,11 @@ fn amass_x_counts_the_graveyard_once_as_it_resolves() {
         let graveyard = |owner| Zone::Graveyard {
             owner: PlayerId(owner),
         };
-        let mut b = board(&[INVADE_THE_CITY])
-            .permanent_or_hand("Invade the City", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
+        let mut b = mtg_witness::board(&[INVADE_THE_CITY])
+            .hand(0, "Invade the City")
+            .battlefield(0, "Island")
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Island")
             .card("Grizzly Bears", 0, 0, graveyard(0))
             .card("Unsummon", 1, 1, graveyard(1));
         if counted {
@@ -103,12 +73,14 @@ fn amass_x_counts_the_graveyard_once_as_it_resolves() {
                 graveyard(0),
             );
         }
-        let mut g = game(b);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
-        checked(&g);
+        let mut g = (b)
+            .libraries("Island", 6)
+            .seed([37; 32])
+            .game(TraceMode::Detailed);
+        g.play_spell(0).pay(&[1, 2, 3]).to_priority();
+        g.checked_recoverable();
         resolve(&mut g);
-        assert_eq!(zone(&g, 0), graveyard(0));
+        assert_eq!(g.card_zone(0).unwrap(), graveyard(0));
         assert_eq!(g.state.rules.tokens.len(), 1, "amass created one Army");
         let armies = tokens(&g, "Army");
         if counted {
@@ -131,7 +103,7 @@ fn amass_x_counts_the_graveyard_once_as_it_resolves() {
 /// to an offer whose generic mana is the source's power.
 #[test]
 fn esper_sentinel_pays_the_sources_power() {
-    let definition = lowered(ESPER_SENTINEL);
+    let definition = mtg_witness::lower(ESPER_SENTINEL);
     let [triggered] = &definition.triggered[..] else {
         panic!("one trigger");
     };
@@ -162,26 +134,25 @@ fn esper_sentinel_pays_the_sources_power() {
 /// the offer reads its last-known power, so P0 pays {1} (CR 608.2h, 113.7a).
 #[test]
 fn esper_sentinel_reads_last_known_power_after_it_leaves() {
-    let mut g = game(
-        board(&[ESPER_SENTINEL])
-            .permanent_or_hand("Esper Sentinel", 1, 1, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false),
-    );
-    let sentinel = Driver::object(&g, 0);
+    let mut g = mtg_witness::board(&[ESPER_SENTINEL])
+        .battlefield(1, "Esper Sentinel")
+        .hand(0, "Lightning Bolt")
+        .hand(0, "Unsummon")
+        .battlefield(0, "Mountain")
+        .battlefield(0, "Island")
+        .battlefield(0, "Island")
+        .libraries("Island", 6)
+        .seed([37; 32])
+        .game(TraceMode::Detailed);
+    let sentinel = g.obj(0);
     Driver::cast(&mut g, CardId(1));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let answer = d.pick_one(&Candidate::Player { player: P1 }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     Driver::pay(&mut g, &[3]);
     assert_eq!(g.state.rules.stack.len(), 2);
     // P0 holds priority: a second noncreature spell does not trigger.
-    Driver::cast(&mut g, CardId(2));
-    Driver::pick_object(&mut g, sentinel);
-    Driver::pay(&mut g, &[4]);
+    g.play_spell(2).target_obj(sentinel).pay(&[4]).to_priority();
     assert_eq!(g.state.rules.stack.len(), 3);
     let d = g.next_choice();
     assert_eq!(
@@ -189,9 +160,9 @@ fn esper_sentinel_reads_last_known_power_after_it_leaves() {
         (P0, &Reason::OptionalEffect),
         "{d:?}"
     );
-    assert_eq!(zone(&g, 0), Zone::Hand { owner: P1 });
-    let hand = hand_size(&g, P1);
-    checked(&g);
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Hand { owner: P1 });
+    let hand = g.hand_cards(P1.0).len();
+    g.checked_recoverable();
     g.respond(
         d.player,
         d.id,
@@ -202,21 +173,25 @@ fn esper_sentinel_reads_last_known_power_after_it_leaves() {
     Driver::pay(&mut g, &[5]);
     let after = g.pass_until(|g, d| d.reason != Reason::Priority || g.state.rules.stack.is_empty());
     assert_eq!(after.reason, Reason::Priority, "{after:?}");
-    checked(&g);
-    assert_eq!(hand_size(&g, P1), hand, "P0 paid, so P1 does not draw");
+    g.checked_recoverable();
+    assert_eq!(
+        g.hand_cards(P1.0).len(),
+        hand,
+        "P0 paid, so P1 does not draw"
+    );
 }
 
 /// Pass (targeting `target`) until the stack settles in `step`.
 fn settle_in(g: &mut Game, target: ObjectId, step: TurnStep) {
     loop {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         let rules = &g.state.rules;
         if d.reason == Reason::Priority
             && rules.turn.step == step
             && rules.stack.is_empty()
             && rules.pending_triggers.is_empty()
         {
-            return checked(g);
+            return g.checked_recoverable();
         }
         let answer = match d.reason {
             Reason::Targets { .. } => {
@@ -224,7 +199,7 @@ fn settle_in(g: &mut Game, target: ObjectId, step: TurnStep) {
             }
             _ => default_answer(&d),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
 }
 
@@ -232,28 +207,30 @@ fn settle_in(g: &mut Game, target: ObjectId, step: TurnStep) {
 /// (Bonehoard), the source's power (Obuun) and life gained (Essence Pulse).
 #[test]
 fn x_binds_history_and_source_amounts() {
-    let b = board(&[PAINFUL_TRUTHS, BONEHOARD, ESSENCE_PULSE, OBUUN])
+    let b = mtg_witness::board(&[PAINFUL_TRUTHS, BONEHOARD, ESSENCE_PULSE, OBUUN])
         .life(P0, 20.into())
-        .permanent_or_hand("Painful Truths", 0, 0, true)
-        .permanent_or_hand("Bonehoard", 0, 0, true)
-        .permanent_or_hand("Essence Pulse", 0, 0, true)
-        .permanent_or_hand("Obuun, Mul Daya Ancestor", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false);
-    let b = (7..16).fold(b, |b, _| b.permanent_or_hand("Swamp", 0, 0, false));
-    let b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = game(b.card("Grizzly Bears", 1, 1, Zone::Graveyard { owner: P1 }));
-    let forest = Driver::object(&g, 4);
+        .hand(0, "Painful Truths")
+        .hand(0, "Bonehoard")
+        .hand(0, "Essence Pulse")
+        .battlefield(0, "Obuun, Mul Daya Ancestor")
+        .battlefield(0, "Forest")
+        .battlefield(0, "Island")
+        .battlefield(0, "Island");
+    let b = (7..16).fold(b, |b, _| b.battlefield(0, "Swamp"));
+    let b = b.battlefield(1, "Grizzly Bears");
+    let mut g = (b.card("Grizzly Bears", 1, 1, Zone::Graveyard { owner: P1 }))
+        .libraries("Island", 6)
+        .seed([37; 32])
+        .game(TraceMode::Detailed);
+    let forest = g.obj(4);
     for (card, lands, step) in [
         (0, &[7, 5, 6][..], TurnStep::PrecombatMain),
         (1, &[8, 9, 10, 11], TurnStep::PrecombatMain),
     ] {
-        Driver::cast(&mut g, CardId(card));
-        Driver::pay(&mut g, lands);
+        g.play_spell(card).pay(lands).to_priority();
         settle_in(&mut g, forest, step);
     }
-    assert_eq!(hand_size(&g, P0), 3);
+    assert_eq!(g.hand_cards(P0.0).len(), 3);
     assert_eq!(g.state.rules.players[0].life, Quantity::from(18));
     let [germ] = tokens(&g, "Germ")[..] else {
         panic!("one Germ")
@@ -262,10 +239,9 @@ fn x_binds_history_and_source_amounts() {
     settle_in(&mut g, forest, TurnStep::BeginningCombat);
     assert_eq!(g.characteristics(forest).unwrap().power, Some(3.into()));
     settle_in(&mut g, forest, TurnStep::PostcombatMain);
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[12, 13, 14, 15]);
+    g.play_spell(2).pay(&[12, 13, 14, 15]).to_priority();
     settle_in(&mut g, forest, TurnStep::PostcombatMain);
     assert_eq!(g.state.rules.players[0].life, Quantity::from(20));
-    assert_eq!(zone(&g, 16), Zone::Graveyard { owner: P1 });
+    assert_eq!(g.card_zone(16).unwrap(), Zone::Graveyard { owner: P1 });
     assert!(tokens(&g, "Germ").is_empty());
 }

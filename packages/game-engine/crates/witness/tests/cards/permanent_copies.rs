@@ -109,16 +109,8 @@ fn game_in(mode: TraceMode, life: i64, cards: impl FnOnce(Board) -> Board) -> Ga
     g
 }
 
-fn game(cards: impl FnOnce(Board) -> Board) -> Game {
-    game_in(TraceMode::Detailed, 40, cards)
-}
-
 fn lands(board: Board, land: &str, seat: u8, count: usize) -> Board {
     board.battlefield_n(seat, land, count)
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
 }
 
 /// Every decision until the stack is empty: priority passes, and `answer`
@@ -134,13 +126,6 @@ fn unexpected(_: &Game, d: &Decision<Rules>) -> Answer {
     panic!("unexpected decision {d:?}")
 }
 
-/// Cast board card `spell` at `original` with `lands`.
-fn cast_at(g: &mut Game, spell: u32, original: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(spell));
-    Driver::pick_object(g, original);
-    Driver::pay(g, lands);
-}
-
 /// Cast board card `spell` at `original` with `lands`, and resolve it with
 /// `answer`.
 fn copy(
@@ -150,7 +135,10 @@ fn copy(
     lands: &[u32],
     answer: impl FnMut(&Game, &Decision<Rules>) -> Answer,
 ) {
-    cast_at(g, spell, original, lands);
+    g.play_spell(spell)
+        .target_obj(original)
+        .pay(lands)
+        .to_priority();
     resolve(g, answer);
 }
 
@@ -180,26 +168,9 @@ fn name(g: &Game, object: ObjectId) -> String {
     g.state.rules.tokens[&object.card].definition.name.clone()
 }
 
-fn life(g: &Game, seat: usize) -> Quantity {
-    g.state.rules.players[seat].life.clone()
-}
-
 fn flag(d: &Decision<Rules>, accept: bool) -> Answer {
     let flag = if accept { Flag::Accept } else { Flag::Decline };
     d.pick_one(&Candidate::Flag { flag }).unwrap()
-}
-
-fn view(g: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        g.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    view
-}
-
-fn restore(g: &Game) -> Game {
-    restore_snapshot(g, &g.snapshot().unwrap())
 }
 
 /// The printed card (`VisibleObject::copied_oracle_id`) each seat's view
@@ -280,10 +251,10 @@ fn sketching_copies_an_opponents_shockland_and_pays_as_it_is_created() {
     for (mode, start, pay) in cases {
         let mut g = game_in(mode, start, |b| {
             lands(b, "Island", 0, 4)
-                .permanent_or_hand("Relm's Sketching", 0, 0, true)
-                .permanent_or_hand("Breeding Pool", 2, 2, false)
+                .hand(0, "Relm's Sketching")
+                .battlefield(2, "Breeding Pool")
         });
-        let pool = Driver::object(&g, 5);
+        let pool = g.obj(5);
         let mut asked = 0;
         copy(&mut g, 4, pool, &[0, 1, 2, 3], |_, d| {
             asked += 1;
@@ -304,9 +275,12 @@ fn sketching_copies_an_opponents_shockland_and_pays_as_it_is_created() {
         // from; the row's own `oracle_id` stays empty.
         let pool_oracle = oracle_of(&g, pool.card);
         assert_eq!(shown(&g), shown_to_all(&[Some(&pool_oracle)]));
-        assert_eq!(shown(&restore(&g)), shown(&g));
+        assert_eq!(
+            shown(&restore_snapshot(&g, &g.snapshot().unwrap())),
+            shown(&g)
+        );
         assert!(
-            view(&g, 1)
+            g.observe_seat(1)
                 .view
                 .objects
                 .iter()
@@ -319,7 +293,7 @@ fn sketching_copies_an_opponents_shockland_and_pays_as_it_is_created() {
             assert_forged_printed_refused(&g, token, None);
         }
         let paid = if pay == Some(true) { 2 } else { 0 };
-        assert_eq!(life(&g, 0), Quantity::from(start - paid));
+        assert_eq!(g.life(0), Quantity::from(start - paid));
         let original = g.current(pool).unwrap();
         assert_eq!((original.controller, original.tapped), (P2, false));
         if mode == TraceMode::Detailed && pay == Some(true) {
@@ -335,8 +309,7 @@ fn sketching_copies_an_opponents_shockland_and_pays_as_it_is_created() {
             assert_eq!(lost.id.batch, created.id.batch);
             assert!(lost.id.path < created.id.path);
         }
-        checked(&g);
-        assert_recoverable((&g).into());
+        g.checked_recoverable();
     }
 }
 
@@ -347,26 +320,20 @@ fn sketching_copies_an_opponents_shockland_and_pays_as_it_is_created() {
 /// own face-down card (CR 708.5); the copy adds no mention of it.
 #[test]
 fn sketching_copies_a_face_down_morph_as_a_nameless_two_two() {
-    let mut g = game(|b| {
-        lands(
-            b.permanent_or_hand("Exalted Angel", 0, 0, true),
-            "Island",
-            0,
-            7,
-        )
-        .permanent_or_hand("Relm's Sketching", 0, 0, true)
+    let mut g = game_in(TraceMode::Detailed, 40, |b| {
+        lands(b.hand(0, "Exalted Angel"), "Island", 0, 7).hand(0, "Relm's Sketching")
     });
-    let angel = Driver::object(&g, 0);
+    let angel = g.obj(0);
     Driver::action(&mut g, Action::CastFaceDown { card: angel });
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     Driver::pay(&mut g, &[1, 2, 3]);
     resolve(&mut g, unexpected);
-    let angel = Driver::object(&g, 0);
+    let angel = g.obj(0);
     assert!(g.current(angel).unwrap().face_down);
     let oracle = g.definition(angel.card).unwrap().oracle_id.clone();
     let mentions = |g: &Game| -> [usize; 4] {
         std::array::from_fn(|seat| {
-            let text = serde_json::to_string(&view(g, seat as u8)).unwrap();
+            let text = serde_json::to_string(&g.observe_seat(seat as u8)).unwrap();
             text.matches(&oracle).count() + text.matches("Exalted Angel").count()
         })
     };
@@ -398,12 +365,11 @@ fn sketching_copies_a_face_down_morph_as_a_nameless_two_two() {
     // who may look at the original (CR 708.5).
     assert_eq!(shown(&g), shown_to_all(&[None]));
     assert_forged_printed_refused(&g, token, Some(&oracle));
-    let restored = restore(&g);
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(mentions(&restored), before);
     assert_eq!(shown(&restored), shown_to_all(&[None]));
     assert_eq!(restored.characteristics(token).unwrap(), values);
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 /// Cackling Counterpart copying seat 0's commander, Isamaru, Hound of
@@ -415,19 +381,19 @@ fn sketching_copies_a_face_down_morph_as_a_nameless_two_two() {
 /// gone reads the same copy.
 #[test]
 fn counterpart_copies_printed_values_of_a_pumped_commander() {
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, 40, |b| {
         lands(
-            b.permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Cackling Counterpart", 0, 0, true),
+            b.battlefield(0, "Isamaru, Hound of Konda")
+                .hand(0, "Giant Growth")
+                .hand(0, "Cackling Counterpart"),
             "Island",
             0,
             3,
         )
-        .permanent_or_hand("Forest", 0, 0, false)
+        .battlefield(0, "Forest")
         .commander(CardId(0))
     });
-    let isamaru = Driver::object(&g, 0);
+    let isamaru = g.obj(0);
     copy(&mut g, 1, isamaru, &[6], unexpected);
     assert_eq!(g.characteristics(isamaru).unwrap().power, Some(5.into()));
 
@@ -464,23 +430,22 @@ fn counterpart_copies_printed_values_of_a_pumped_commander() {
         (Some(2.into()), Some(2.into()))
     );
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().zone,
+        g.current(g.obj(0)).unwrap().zone,
         Zone::Command { owner: P0 }
     );
     for seat in 0..4 {
-        assert_eq!(view(&g, seat).view.commanders.len(), 1);
+        assert_eq!(g.observe_seat(seat).view.commanders.len(), 1);
     }
-    let restored = restore(&g);
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(restored.characteristics(token).unwrap(), values);
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 /// Tap Liquimetal Coating (board card `coating`) to make `target` an
 /// artifact until end of turn.
 fn coat(g: &mut Game, coating: u32, target: ObjectId) {
-    let coating = Driver::object(g, coating);
-    let d = Driver::request(g, u64::MAX);
+    let coating = g.obj(coating);
+    let d = g.req();
     let activate = d
         .candidates
         .iter()
@@ -502,19 +467,19 @@ fn coat(g: &mut Game, coating: u32, target: ObjectId) {
 /// while the original's lore count is unchanged.
 #[test]
 fn sketching_copies_a_saga_with_its_own_lore() {
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, 40, |b| {
         lands(
             // Chapter I's search shuffles, so the match is seeded.
             b.seed([7; 32])
-                .permanent_or_hand("The Birth of Meletis", 0, 0, false)
-                .permanent_or_hand("Liquimetal Coating", 0, 0, false)
-                .permanent_or_hand("Relm's Sketching", 0, 0, true),
+                .battlefield(0, "The Birth of Meletis")
+                .battlefield(0, "Liquimetal Coating")
+                .hand(0, "Relm's Sketching"),
             "Island",
             0,
             4,
         )
     });
-    let saga = Driver::object(&g, 0);
+    let saga = g.obj(0);
     let lore = |g: &Game, object: ObjectId| {
         g.current(object)
             .unwrap()
@@ -536,13 +501,12 @@ fn sketching_copies_a_saga_with_its_own_lore() {
     assert_eq!(name(&g, token), "The Birth of Meletis");
     assert_eq!(lore(&g, token), 1.into());
     assert_eq!(lore(&g, saga), before);
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 /// Take the first action of the next decision that `pick` accepts.
 fn act(g: &mut Game, pick: impl Fn(&Action<Rules>) -> bool) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let action = d
         .candidates
         .iter()
@@ -556,8 +520,7 @@ fn act(g: &mut Game, pick: impl Fn(&Action<Rules>) -> bool) {
 /// Cast board card `spell` with `lands`, and have it enter as a copy of
 /// `original` (CR 707.5, 614.1c).
 fn enter_as(g: &mut Game, spell: u32, original: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(spell));
-    Driver::pay(g, lands);
+    g.play_spell(spell).pay(lands).to_priority();
     resolve(g, |_, d| {
         assert!(matches!(d.reason, Reason::Replacement { .. }), "{d:?}");
         let original = Candidate::Object { object: original };
@@ -572,15 +535,6 @@ fn plus_one(g: &Game, object: ObjectId) -> Quantity {
         .counter_count(&mtg_contracts::kir::CounterKind::PlusOnePlusOne)
 }
 
-fn hand_size(g: &Game, seat: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: seat })
-        .count()
-}
-
 /// Seat 0 casts Spike Feeder (card 0), then Clone (card 2) as a copy of it: the copy
 /// enters with Spike Feeder's two +1/+1 counters (CR 707.5, 614.1c), and
 /// every seat is shown Spike Feeder's card (CR 707.2). Removing both
@@ -593,14 +547,14 @@ fn hand_size(g: &Game, seat: PlayerId) -> usize {
 /// trigger (CR 603.10a).
 #[test]
 fn clone_enters_as_a_copy() {
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, 40, |b| {
         let b = b
-            .permanent_or_hand("Spike Feeder", 0, 0, true)
-            .permanent_or_hand("Filigree Familiar", 0, 0, false)
-            .permanent_or_hand("Clone", 0, 0, true)
-            .permanent_or_hand("Clone", 0, 0, true)
-            .permanent_or_hand("Sculpting Steel", 0, 0, true)
-            .permanent_or_hand("Murder", 0, 0, true);
+            .hand(0, "Spike Feeder")
+            .battlefield(0, "Filigree Familiar")
+            .hand(0, "Clone")
+            .hand(0, "Clone")
+            .hand(0, "Sculpting Steel")
+            .hand(0, "Murder");
         lands(
             lands(lands(b, "Island", 0, 12), "Swamp", 0, 3),
             "Forest",
@@ -608,12 +562,11 @@ fn clone_enters_as_a_copy() {
             3,
         )
     });
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[21, 22, 23]);
+    g.play_spell(0).pay(&[21, 22, 23]).to_priority();
     resolve(&mut g, unexpected);
-    let (feeder, familiar) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    let (feeder, familiar) = (g.obj(0), g.obj(1));
     enter_as(&mut g, 2, feeder, &[6, 7, 8, 9]);
-    let clone = Driver::object(&g, 2);
+    let clone = g.obj(2);
     assert_eq!(plus_one(&g, clone), 2.into());
     assert_eq!(
         g.characteristics(clone).unwrap(),
@@ -621,7 +574,10 @@ fn clone_enters_as_a_copy() {
     );
     let feeder_oracle = oracle_of(&g, feeder.card);
     assert_eq!(shown(&g), shown_to_all(&[Some(&feeder_oracle)]));
-    assert_eq!(shown(&restore(&g)), shown(&g));
+    assert_eq!(
+        shown(&restore_snapshot(&g, &g.snapshot().unwrap())),
+        shown(&g)
+    );
 
     let gain = |action: &Action<Rules>| {
         matches!(action, Action::ActivateAbility { object, ability }
@@ -629,21 +585,21 @@ fn clone_enters_as_a_copy() {
     };
     act(&mut g, gain);
     act(&mut g, gain);
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     assert_eq!(
-        g.current(Driver::object(&g, 2)).unwrap().zone,
+        g.current(g.obj(2)).unwrap().zone,
         Zone::Graveyard { owner: P0 }
     );
     assert_eq!(g.state.rules.stack.len(), 2);
-    checked(&g);
+    assert_restorable(&g);
     resolve(&mut g, unexpected);
-    assert_eq!(life(&g, 0), Quantity::from(44));
+    assert_eq!(g.life(0), Quantity::from(44));
 
     enter_as(&mut g, 3, familiar, &[10, 11, 12, 13]);
-    let second = Driver::object(&g, 3);
+    let second = g.obj(3);
     enter_as(&mut g, 4, second, &[14, 15, 16, 17]);
-    let steel = Driver::object(&g, 4);
-    assert_eq!(life(&g, 0), Quantity::from(48));
+    let steel = g.obj(4);
+    assert_eq!(g.life(0), Quantity::from(48));
     assert_eq!(
         g.current(steel).unwrap().copy,
         g.current(second).unwrap().copy
@@ -659,15 +615,14 @@ fn clone_enters_as_a_copy() {
     );
 
     // Murder leaves the hand and the copied dies trigger draws a card.
-    let hand = hand_size(&g, P0);
+    let hand = g.hand_cards(P0.0).len();
     copy(&mut g, 5, second, &[18, 19, 20], unexpected);
-    assert_eq!(hand_size(&g, P0), hand);
+    assert_eq!(g.hand_cards(P0.0).len(), hand);
     assert_eq!(
-        g.current(Driver::object(&g, 3)).unwrap().zone,
+        g.current(g.obj(3)).unwrap().zone,
         Zone::Graveyard { owner: P0 }
     );
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 /// Seat 0's Clone (card 1) copies seat 2's Gisa and Geralf (card 0), so
@@ -677,33 +632,35 @@ fn clone_enters_as_a_copy() {
 /// (CR 601.2a, 113.7a).
 #[test]
 fn clone_casts_with_a_copied_permission_and_dies_in_response() {
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, 40, |b| {
         let b = b
-            .permanent_or_hand("Gisa and Geralf", 2, 2, false)
-            .permanent_or_hand("Clone", 0, 0, true)
+            .battlefield(2, "Gisa and Geralf")
+            .hand(0, "Clone")
             .card("Diregraf Ghoul", 0, 0, Zone::Graveyard { owner: P0 })
-            .permanent_or_hand("Murder", 0, 0, true);
+            .hand(0, "Murder");
         lands(lands(b, "Island", 0, 4), "Swamp", 0, 4)
     });
-    let gisa = Driver::object(&g, 0);
+    let gisa = g.obj(0);
     enter_as(&mut g, 1, gisa, &[4, 5, 6, 7]);
-    let clone = Driver::object(&g, 1);
-    let ghoul = Driver::object(&g, 2);
+    let clone = g.obj(1);
+    let ghoul = g.obj(2);
     act(
         &mut g,
         |action| matches!(action, Action::CastGranted { card, .. } if *card == ghoul),
     );
     Driver::pay(&mut g, &[8]);
-    cast_at(&mut g, 3, clone, &[9, 10, 11]);
+    g.play_spell(3)
+        .target_obj(clone)
+        .pay(&[9, 10, 11])
+        .to_priority();
     resolve(&mut g, unexpected);
     assert_eq!(
-        g.current(Driver::object(&g, 1)).unwrap().zone,
+        g.current(g.obj(1)).unwrap().zone,
         Zone::Graveyard { owner: P0 }
     );
-    let ghoul = g.current(Driver::object(&g, 2)).unwrap();
+    let ghoul = g.current(g.obj(2)).unwrap();
     assert_eq!((ghoul.zone, ghoul.tapped), (Zone::Battlefield, true));
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }
 
 /// Copy exceptions are copied values (CR 707.9a-b). Spark Double (card 3)
@@ -719,29 +676,29 @@ fn clone_casts_with_a_copied_permission_and_dies_in_response() {
 #[test]
 fn entry_copy_exceptions_are_copied_values() {
     use mtg_contracts::{CardKind, kir::CounterKind};
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, 40, |b| {
         let b = b
-            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-            .permanent_or_hand("Jace Beleren", 0, 0, false)
-            .permanent_or_hand("Exalted Angel", 0, 0, false)
-            .permanent_or_hand("Spark Double", 0, 0, true)
-            .permanent_or_hand("Spark Double", 0, 0, true)
-            .permanent_or_hand("Phyrexian Metamorph", 0, 0, true)
-            .permanent_or_hand("Clone", 0, 0, true)
-            .permanent_or_hand("Vesuva", 0, 0, false)
-            .permanent_or_hand("Vesuva", 0, 0, true);
+            .battlefield(0, "Isamaru, Hound of Konda")
+            .battlefield(0, "Jace Beleren")
+            .battlefield(0, "Exalted Angel")
+            .hand(0, "Spark Double")
+            .hand(0, "Spark Double")
+            .hand(0, "Phyrexian Metamorph")
+            .hand(0, "Clone")
+            .battlefield(0, "Vesuva")
+            .hand(0, "Vesuva");
         lands(b, "Island", 0, 16)
     });
-    let [isamaru, jace, angel] = [0, 1, 2].map(|card| Driver::object(&g, card));
-    let types = |g: &Game, card: u32| g.characteristics(Driver::object(g, card)).unwrap();
+    let [isamaru, jace, angel] = [0, 1, 2].map(|card| g.obj(card));
+    let types = |g: &Game, card: u32| g.characteristics(g.obj(card)).unwrap();
     let on_battlefield =
-        |g: &Game, card: u32| g.current(Driver::object(g, card)).unwrap().zone == Zone::Battlefield;
+        |g: &Game, card: u32| g.current(g.obj(card)).unwrap().zone == Zone::Battlefield;
 
     enter_as(&mut g, 3, isamaru, &[9, 10, 11, 12]);
     enter_as(&mut g, 4, jace, &[13, 14, 15, 16]);
     // CR 107.4f: Metamorph's Phyrexian symbol is paid with 2 life.
     Driver::cast(&mut g, CardId(5));
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let life = Candidate::HybridPayment {
         payment: mtg_contracts::HybridPayment::PayTwoLife,
     };
@@ -750,13 +707,13 @@ fn entry_copy_exceptions_are_copied_values() {
     Driver::pay(&mut g, &[17, 18, 19]);
     let angel_pick = Candidate::Object { object: angel };
     resolve(&mut g, |_, d| d.pick_one(&angel_pick).unwrap());
-    let metamorph = Driver::object(&g, 5);
+    let metamorph = g.obj(5);
     enter_as(&mut g, 6, metamorph, &[20, 21, 22, 23]);
-    let vesuva = Driver::object(&g, 8);
+    let vesuva = g.obj(8);
     Driver::action(&mut g, Action::PlayLand { object: vesuva });
     let mut picks = [7, 9]
         .map(|card| Candidate::Object {
-            object: Driver::object(&g, card),
+            object: g.obj(card),
         })
         .into_iter();
     resolve(&mut g, |_, d| d.pick_one(&picks.next().unwrap()).unwrap());
@@ -768,7 +725,7 @@ fn entry_copy_exceptions_are_copied_values() {
             (false, artifact),
             "card {card}"
         );
-        let object = g.current(Driver::object(&g, card)).unwrap();
+        let object = g.current(g.obj(card)).unwrap();
         let placed = if card == 4 {
             object.loyalty_counters.clone()
         } else {
@@ -777,16 +734,15 @@ fn entry_copy_exceptions_are_copied_values() {
         assert_eq!(placed, counters.into(), "card {card}");
     }
     assert!([0, 1, 3, 4].iter().all(|&card| on_battlefield(&g, card)));
-    assert!(g.current(Driver::object(&g, 8)).unwrap().tapped);
+    assert!(g.current(g.obj(8)).unwrap().tapped);
     assert!(types(&g, 8).subtypes.iter().any(|s| s == "Island"));
     // Every seat is shown how the exceptions change the copied card.
     assert!(
-        view(&g, 1)
+        g.observe_seat(1)
             .view
             .objects
             .iter()
             .any(|row| !row.copy_exceptions.is_empty())
     );
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }

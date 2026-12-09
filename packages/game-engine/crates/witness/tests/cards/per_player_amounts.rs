@@ -11,8 +11,6 @@
 //! six Forests; every witness stays in that one turn. Every decision replays
 //! in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::Definition;
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 use mtg_witness::record as r7;
@@ -45,20 +43,10 @@ const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 const SEATS: [PlayerId; 4] = [P0, P1, P2, P3];
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("per-player amount witness failed to lower: {result:?}");
-    };
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    *definition
-}
-
 /// Seat 0's first precombat main phase with four seats at `life`; `cards`
 /// are (name, seat, on the battlefield) in board-id order.
 fn seated(life: [i64; 4], cards: &[(&str, u8, bool)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
+    let catalog = mtg_witness::catalog_executes(&[
         ACIDIC_SOIL,
         STRONGHOLD_DISCIPLINE,
         PRICE_OF_PROGRESS,
@@ -66,21 +54,15 @@ fn seated(life: [i64; 4], cards: &[(&str, u8, bool)]) -> Game {
         BLESSED_DEFIANCE,
         THELONITE_HERMIT,
         TREACHEROUS_TERRAIN,
-    ] {
-        catalog.definitions.push(lowered(raw));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "per-player-amounts").step(TurnStep::PrecombatMain);
+    ]);
+    let mut board = Board::from_catalog(catalog, "per-player-amounts");
     for (seat, life) in SEATS.into_iter().zip(life) {
         board = board.life(seat, life.into());
     }
     for &(name, seat, battlefield) in cards {
         board = board.permanent_or_hand(name, seat, seat, !battlefield);
     }
-    let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
+    let mut g = board.libraries("Forest", 6).game(TraceMode::Detailed);
     g.actual_journal = Some(Box::default());
     assert_turn(&mut g);
     g
@@ -94,18 +76,8 @@ fn assert_turn(g: &mut Game) {
     assert_eq!(g.state.rules.turn.step, TurnStep::PrecombatMain);
 }
 
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[seat.0 as usize].life.clone()
-}
-
 fn lives(g: &Game) -> [Quantity; 4] {
-    SEATS.map(|seat| life(g, seat))
+    SEATS.map(|seat| g.life(seat.0))
 }
 
 fn quantities<const N: usize>(values: [i64; N]) -> [Quantity; N] {
@@ -115,7 +87,7 @@ fn quantities<const N: usize>(values: [i64; N]) -> [Quantity; N] {
 /// Pass priority until `seat` holds it on an empty stack.
 fn priority_to(g: &mut Game, seat: PlayerId) {
     for _ in 0..8 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         assert_eq!(r.reason, Reason::Priority);
         if r.player == seat && g.state.rules.stack.is_empty() {
             return;
@@ -123,31 +95,6 @@ fn priority_to(g: &mut Game, seat: PlayerId) {
         g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
     panic!("{seat:?} never held priority");
-}
-
-/// Pass priority until the stack is empty.
-fn resolve(g: &mut Game) {
-    for _ in 0..40 {
-        let r = Driver::request(g, u64::MAX);
-        let answer = match r.reason {
-            Reason::Priority if g.state.rules.stack.is_empty() => return,
-            Reason::Priority => default_answer(&r),
-            ref reason => panic!("resolution request {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("stack did not resolve");
-}
-
-/// Cast board card `id` from hand at `targets` and pay with `lands`.
-fn cast(g: &mut Game, id: u32, targets: &[TargetEntity], lands: &[u32]) {
-    Driver::cast(g, CardId(id));
-    if !targets.is_empty() {
-        let r = Driver::request(g, u64::MAX);
-        g.respond(r.player, r.id, r.entity_targets(targets.to_vec()))
-            .unwrap();
-    }
-    Driver::pay(g, lands);
 }
 
 /// Each positive damage member in the actuals journal, in event order.
@@ -197,10 +144,10 @@ fn acidic_soil_deals_each_player_its_own_land_count() {
             ("Swamp", 3, true),
         ],
     );
-    cast(&mut g, 0, &[], &[1, 2, 3]);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
     // A restore between cast and resolution.
-    checked(&g);
-    resolve(&mut g);
+    g.checked_recoverable();
+    g.settle_stack();
     assert_eq!(
         dealt(&mut g),
         [to_player(P0, 4), to_player(P1, 2), to_player(P3, 1)]
@@ -208,7 +155,7 @@ fn acidic_soil_deals_each_player_its_own_land_count() {
     assert_eq!(lives(&g), quantities([36, 38, 40, 39]));
     assert_eq!(damage_events(&g), 1);
     assert_turn(&mut g);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// CR 608.2c, 119.3: each player loses life for the creatures it controls,
@@ -232,9 +179,9 @@ fn stronghold_discipline_takes_each_players_own_creature_count() {
             ("Grizzly Bears", 3, true),
         ],
     );
-    cast(&mut g, 0, &[], &[1, 2, 3, 4]);
-    checked(&g);
-    resolve(&mut g);
+    g.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
+    g.checked_recoverable();
+    g.settle_stack();
     assert_eq!(lives(&g), quantities([39, 38, 40, 37]));
     let losses: Vec<_> = journal(&mut g)
         .into_iter()
@@ -249,7 +196,7 @@ fn stronghold_discipline_takes_each_players_own_creature_count() {
     );
     assert!(losses[0].1.is_some() && losses.iter().all(|(_, group)| *group == losses[0].1));
     assert_turn(&mut g);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// CR 608.2c, 708.2a, 800.4a: twice the nonbasic lands a player controls. Seat 0 controls only basics and its face-down Thelonite Hermit
@@ -273,23 +220,23 @@ fn price_of_progress_counts_nonbasics_and_skips_a_departed_player() {
             ("Exotic Orchard", 3, true),
         ],
     );
-    let hermit = Driver::object(&g, 1);
+    let hermit = g.obj(1);
     Driver::action(&mut g, Action::CastFaceDown { card: hermit });
     Driver::pay(&mut g, &[2, 3, 4]);
-    resolve(&mut g);
-    assert!(g.current(Driver::object(&g, 1)).unwrap().face_down);
+    g.settle_stack();
+    assert!(g.current(g.obj(1)).unwrap().face_down);
     journal(&mut g);
 
-    cast(&mut g, 0, &[], &[5, 6]);
+    g.play_spell(0).pay(&[5, 6]).to_priority();
     g.concede(P3).unwrap();
-    checked(&g);
-    resolve(&mut g);
+    g.checked_recoverable();
+    g.settle_stack();
     assert!(!g.is_live(P3));
     assert_eq!(dealt(&mut g), [to_player(P1, 2), to_player(P2, 4)]);
     assert_eq!(lives(&g)[..3], quantities([40, 38, 36]));
     assert_eq!(damage_events(&g), 1);
     assert_turn(&mut g);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// CR 608.2c, 120.3f, 702.15b: half of each player's own life total,
@@ -306,15 +253,13 @@ fn hidetsugu(life: [i64; 4], damage: [i64; 4]) {
             ("Plains", 2, true),
         ],
     );
-    let hidetsugu = Driver::object(&g, 0);
+    let hidetsugu = g.obj(0);
     priority_to(&mut g, P2);
-    cast(
-        &mut g,
-        1,
-        &[TargetEntity::Object { object: hidetsugu }],
-        &[2],
-    );
-    resolve(&mut g);
+    g.play_spell(1)
+        .targets(vec![TargetEntity::Object { object: hidetsugu }])
+        .pay(&[2])
+        .to_priority();
+    g.settle_stack();
     journal(&mut g);
     priority_to(&mut g, P2);
     Driver::action(
@@ -324,8 +269,8 @@ fn hidetsugu(life: [i64; 4], damage: [i64; 4]) {
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
-    checked(&g);
-    resolve(&mut g);
+    g.checked_recoverable();
+    g.settle_stack();
 
     let total: i64 = damage.iter().sum();
     let expected: Vec<_> = SEATS
@@ -372,7 +317,7 @@ fn hidetsugu(life: [i64; 4], damage: [i64; 4]) {
     assert_eq!(lives(&g), quantities(after));
     assert_eq!(damage_events(&g), 1);
     assert_turn(&mut g);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 #[test]
@@ -386,17 +331,17 @@ fn heartless_hidetsugu_halves_each_life_total_with_lifelink() {
 /// Forests.
 fn resurgence(creatures: [usize; 4], others: [usize; 4]) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(lowered(NATURES_RESURGENCE));
+    catalog.definitions.push(mtg_witness::lower_tiers(
+        NATURES_RESURGENCE,
+        mtg_contracts::kir::Tiers::EXECUTES,
+    ));
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "per-player-draws")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Nature's Resurgence", 0, 0, true);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
+    let mut board = Board::from_catalog(catalog, "per-player-draws")
+        .hand(0, "Nature's Resurgence")
+        .battlefield_n(0, "Forest", 4);
     for (seat, (creatures, others)) in (0u8..).zip(creatures.into_iter().zip(others)) {
         let graveyard = Zone::Graveyard {
             owner: PlayerId(seat),
@@ -408,24 +353,15 @@ fn resurgence(creatures: [usize; 4], others: [usize; 4]) -> Game {
             board = board.card("Forest", seat, seat, graveyard);
         }
     }
-    let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
+    let mut g = board.libraries("Forest", 6).game(TraceMode::Detailed);
     assert_turn(&mut g);
-    cast(&mut g, 0, &[], &[1, 2, 3, 4]);
-    checked(&g);
+    g.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
+    g.checked_recoverable();
     g
 }
 
-fn hand(g: &Game, owner: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner })
-        .count()
-}
-
 fn hands(g: &Game) -> [usize; 4] {
-    SEATS.map(|seat| hand(g, seat))
+    SEATS.map(|seat| g.hand_cards(seat.0).len())
 }
 
 /// The player of each draw instruction batch that proposed a draw attempt,
@@ -478,7 +414,7 @@ fn natures_resurgence_fixes_every_count_before_the_first_draw() {
         Driver::pass(&mut g);
     }
     for _ in 0..200 {
-        if hand(&g, P0) > 0 {
+        if !g.hand_cards(P0.0).is_empty() {
             break;
         }
         assert!(matches!(
@@ -525,10 +461,10 @@ fn natures_resurgence_fixes_every_count_before_the_first_draw() {
     }
     let restored: Snapshot = serde_json::from_value(saved).unwrap();
     g.state = restored.state;
-    checked(&g);
-    resolve(&mut g);
+    g.checked_recoverable();
+    g.settle_stack();
     assert_eq!(hands(&g), [3, 0, 1, 2]);
     assert_eq!(drawers(&g), [0, 0, 0, 2, 3, 3]);
     assert_turn(&mut g);
-    checked(&g);
+    g.checked_recoverable();
 }

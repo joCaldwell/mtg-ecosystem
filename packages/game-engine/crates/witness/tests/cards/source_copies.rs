@@ -43,19 +43,11 @@ const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn lowered(raw: &str) -> Definition {
-    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
-    else {
-        panic!("source copy witness card did not lower");
-    };
-    *definition
-}
-
 /// Thraben Gargoyle with Myr Propagator's self-copy ability on its back
 /// face only, so the copy is made by the transformed permanent.
 fn transforming_propagator() -> Definition {
-    let mut gargoyle = lowered(THRABEN_GARGOYLE);
-    let copy = lowered(MYR_PROPAGATOR).activated[0].clone();
+    let mut gargoyle = mtg_witness::lower(THRABEN_GARGOYLE);
+    let copy = mtg_witness::lower(MYR_PROPAGATOR).activated[0].clone();
     let back = gargoyle.back_face.as_mut().unwrap();
     back.activated.push(copy);
     // The appended ability is labelled with the face's first printed block.
@@ -77,7 +69,7 @@ fn board() -> Board {
         ACT_OF_AGGRESSION,
         CLOUDSHIFT,
     ]
-    .map(lowered)
+    .map(mtg_witness::lower)
     .into_iter()
     .chain([transforming_propagator()]);
     for definition in definitions {
@@ -93,75 +85,45 @@ fn board() -> Board {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    Board::new(catalog, "source-copies").step(TurnStep::PrecombatMain)
+    Board::from_catalog(catalog, "source-copies")
 }
 
 /// Seat 0's first precombat main phase with `cards`, in `mode`.
 fn game_in(mode: TraceMode, cards: impl FnOnce(Board) -> Board) -> Game {
-    let mut g = Game::with_trace(cards(board()).libraries("Forest", 20).prepare(), mode);
+    let mut g = cards(board()).libraries("Forest", 20).game(mode);
     Driver::settle(&mut g, u64::MAX);
     assert_eq!(g.state.rules.turn.number, 1);
     assert_eq!(g.active_player(), Some(P0));
     g
 }
 
-fn game(cards: impl FnOnce(Board) -> Board) -> Game {
-    game_in(TraceMode::Detailed, cards)
-}
-
 /// `count` untapped `land`s for `seat`.
 fn lands(mut board: Board, land: &str, seat: u8, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(land, seat, seat, false);
-    }
+    board = board.battlefield_n(seat, land, count);
     board
-}
-
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_restorable(g);
 }
 
 /// Every decision until the stack is empty: priority passes, and `answer`
 /// answers the rest, each checked for restore and recovery first.
 fn resolve(g: &mut Game, mut answer: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
     for _ in 0..60 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         let reply = match d.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => return,
             Reason::Priority => default_answer(&d),
             _ => {
-                checked(g);
+                assert_restorable(g);
                 assert_recoverable_pending(g);
                 answer(g, &d)
             }
         };
-        g.respond(d.player, d.id, reply).unwrap();
+        g.reply(&d, reply);
     }
     panic!("stack did not resolve");
 }
 
 fn unexpected(_: &Game, d: &Decision<Rules>) -> Answer {
     panic!("unexpected decision {d:?}")
-}
-
-/// Activate printed ability `index` of `object` and pay with `lands`.
-fn activate(g: &mut Game, object: ObjectId, index: u32, lands: &[u32]) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index },
-        },
-    );
-    Driver::pay(g, lands);
-}
-
-/// Cast board card `spell` at `target` with `lands`.
-fn cast_at(g: &mut Game, spell: u32, target: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(spell));
-    Driver::pick_object(g, target);
-    Driver::pay(g, lands);
 }
 
 /// Battlefield tokens in creation order.
@@ -203,19 +165,11 @@ fn power(g: &Game, object: ObjectId) -> Option<Quantity> {
     g.characteristics(object).unwrap().power
 }
 
-fn view(g: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        g.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    view
-}
-
 /// Every seat sees the same public token rows, one per battlefield token.
 fn views_agree(g: &Game) {
     let rows = |seat: u8| {
-        let mut rows: Vec<_> = view(g, seat)
+        let mut rows: Vec<_> = g
+            .observe_seat(seat)
             .view
             .objects
             .into_iter()
@@ -242,15 +196,11 @@ fn views_agree(g: &Game) {
     }
 }
 
-fn restore(g: &Game) -> Game {
-    restore_snapshot(g, &g.snapshot().unwrap())
-}
-
 /// Pass every decision, declaring no attackers, until `stop` holds at a
 /// priority decision, which is left unanswered.
 fn walk(g: &mut Game, mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool) {
     for _ in 0..2_000 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority && stop(g, &d) {
             return;
         }
@@ -262,7 +212,7 @@ fn walk(g: &mut Game, mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool) {
             },
             _ => unexpected(g, &d),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("stop not reached");
 }
@@ -277,19 +227,18 @@ fn propagator_copies_itself_without_its_pump_or_status() {
     for mode in [TraceMode::Detailed, TraceMode::Off] {
         let mut g = game_in(mode, |b| {
             lands(
-                b.permanent_or_hand("Myr Propagator", 0, 0, false)
-                    .permanent_or_hand("Giant Growth", 0, 0, true),
+                b.battlefield(0, "Myr Propagator").hand(0, "Giant Growth"),
                 "Forest",
                 0,
                 4,
             )
         });
-        let myr = Driver::object(&g, 0);
-        cast_at(&mut g, 1, myr, &[2]);
+        let myr = g.obj(0);
+        g.play_spell(1).target_obj(myr).pay(&[2]).to_priority();
         resolve(&mut g, unexpected);
         assert_eq!(power(&g, myr), Some(4.into()));
 
-        activate(&mut g, myr, 0, &[3, 4, 5]);
+        g.play_ability(myr.card.0, 0).pay(&[3, 4, 5]).to_priority();
         resolve(&mut g, unexpected);
         let token = the_token(&g);
         assert_eq!(name(&g, token), "Myr Propagator");
@@ -304,9 +253,13 @@ fn propagator_copies_itself_without_its_pump_or_status() {
         assert!(g.current(myr).unwrap().tapped);
         views_agree(&g);
         let values = g.characteristics(token).unwrap();
-        assert_eq!(restore(&g).characteristics(token).unwrap(), values);
-        checked(&g);
-        assert_recoverable((&g).into());
+        assert_eq!(
+            restore_snapshot(&g, &g.snapshot().unwrap())
+                .characteristics(token)
+                .unwrap(),
+            values
+        );
+        g.checked_recoverable();
     }
 }
 
@@ -316,11 +269,10 @@ fn propagator_copies_itself_without_its_pump_or_status() {
 /// original in the graveyard reads the same token.
 #[test]
 fn propagator_destroyed_in_response_is_copied_as_it_last_existed() {
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, |b| {
         lands(
             lands(
-                b.permanent_or_hand("Myr Propagator", 0, 0, false)
-                    .permanent_or_hand("Murder", 0, 0, true),
+                b.battlefield(0, "Myr Propagator").hand(0, "Murder"),
                 "Swamp",
                 0,
                 3,
@@ -330,12 +282,15 @@ fn propagator_destroyed_in_response_is_copied_as_it_last_existed() {
             3,
         )
     });
-    let myr = Driver::object(&g, 0);
-    activate(&mut g, myr, 0, &[5, 6, 7]);
-    cast_at(&mut g, 1, myr, &[2, 3, 4]);
+    let myr = g.obj(0);
+    g.play_ability(myr.card.0, 0).pay(&[5, 6, 7]).to_priority();
+    g.play_spell(1)
+        .target_obj(myr)
+        .pay(&[2, 3, 4])
+        .to_priority();
     resolve(&mut g, unexpected);
     assert_eq!(
-        g.current(Driver::object(&g, 0)).unwrap().zone,
+        g.current(g.obj(0)).unwrap().zone,
         Zone::Graveyard { owner: P0 }
     );
     let token = the_token(&g);
@@ -345,9 +300,13 @@ fn propagator_destroyed_in_response_is_copied_as_it_last_existed() {
     assert_eq!(g.current(token).unwrap().controller, P0);
     views_agree(&g);
     let values = g.characteristics(token).unwrap();
-    assert_eq!(restore(&g).characteristics(token).unwrap(), values);
-    checked(&g);
-    assert_recoverable((&g).into());
+    assert_eq!(
+        restore_snapshot(&g, &g.snapshot().unwrap())
+            .characteristics(token)
+            .unwrap(),
+        values
+    );
+    g.checked_recoverable();
 }
 
 /// A Thraben Gargoyle given the self-copy ability on its back face only
@@ -358,27 +317,34 @@ fn propagator_destroyed_in_response_is_copied_as_it_last_existed() {
 /// 707.8a), a Gargoyle Horror, not the returned Gargoyle.
 #[test]
 fn a_transformed_source_that_left_and_returned_is_copied_back_face_up() {
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, |b| {
         lands(
-            b.permanent_or_hand("Thraben Gargoyle", 0, 0, false)
-                .permanent_or_hand("Cloudshift", 0, 0, true)
-                .permanent_or_hand("Plains", 0, 0, false),
+            b.battlefield(0, "Thraben Gargoyle")
+                .hand(0, "Cloudshift")
+                .battlefield(0, "Plains"),
             "Forest",
             0,
             9,
         )
     });
-    let gargoyle = Driver::object(&g, 0);
-    activate(&mut g, gargoyle, 0, &[3, 4, 5, 6, 7, 8]);
+    let gargoyle = g.obj(0);
+    g.play_ability(gargoyle.card.0, 0)
+        .pay(&[3, 4, 5, 6, 7, 8])
+        .to_priority();
     resolve(&mut g, unexpected);
-    let antagonizer = Driver::object(&g, 0);
+    let antagonizer = g.obj(0);
     assert_eq!(antagonizer, gargoyle);
     assert_eq!(g.current(antagonizer).unwrap().face(), CardFace::Back);
 
-    activate(&mut g, antagonizer, 0, &[9, 10, 11]);
-    cast_at(&mut g, 1, antagonizer, &[2]);
+    g.play_ability(antagonizer.card.0, 0)
+        .pay(&[9, 10, 11])
+        .to_priority();
+    g.play_spell(1)
+        .target_obj(antagonizer)
+        .pay(&[2])
+        .to_priority();
     resolve(&mut g, unexpected);
-    let returned = Driver::object(&g, 0);
+    let returned = g.obj(0);
     assert_ne!(returned, antagonizer);
     assert_eq!(g.current(returned).unwrap().face(), CardFace::Front);
     assert_eq!(g.current(returned).unwrap().zone, Zone::Battlefield);
@@ -399,9 +365,13 @@ fn a_transformed_source_that_left_and_returned_is_copied_back_face_up() {
     assert!(!horror(&g, returned));
     views_agree(&g);
     let values = g.characteristics(token).unwrap();
-    assert_eq!(restore(&g).characteristics(token).unwrap(), values);
-    checked(&g);
-    assert_recoverable((&g).into());
+    assert_eq!(
+        restore_snapshot(&g, &g.snapshot().unwrap())
+            .characteristics(token)
+            .unwrap(),
+        values
+    );
+    g.checked_recoverable();
 }
 
 /// Seat 0's Compy Swarm (card 0). Lightning Bolt (card 1, Mountain 3) kills
@@ -412,21 +382,21 @@ fn a_transformed_source_that_left_and_returned_is_copied_back_face_up() {
 /// its end step makes nothing either.
 #[test]
 fn compy_swarm_makes_a_tapped_copy_only_at_its_end_step_after_a_death() {
-    let mut g = game(|b| {
+    let mut g = game_in(TraceMode::Detailed, |b| {
         lands(
-            b.permanent_or_hand("Compy Swarm", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true),
+            b.battlefield(0, "Compy Swarm")
+                .hand(0, "Lightning Bolt")
+                .hand(0, "Lightning Bolt"),
             "Mountain",
             0,
             2,
         )
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 2, 2, false)
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(2, "Grizzly Bears")
     });
-    let swarm = Driver::object(&g, 0);
-    let bears = [5, 6].map(|card| Driver::object(&g, card));
-    cast_at(&mut g, 1, bears[0], &[3]);
+    let swarm = g.obj(0);
+    let bears = [5, 6].map(|card| g.obj(card));
+    g.play_spell(1).target_obj(bears[0]).pay(&[3]).to_priority();
     resolve(&mut g, unexpected);
     assert!(tokens(&g).is_empty());
 
@@ -440,7 +410,7 @@ fn compy_swarm_makes_a_tapped_copy_only_at_its_end_step_after_a_death() {
     assert!(!g.current(swarm).unwrap().tapped);
     views_agree(&g);
 
-    cast_at(&mut g, 2, bears[1], &[4]);
+    g.play_spell(2).target_obj(bears[1]).pay(&[4]).to_priority();
     resolve(&mut g, unexpected);
     walk(&mut g, |g, _| {
         let rules = &g.state.rules;
@@ -453,6 +423,5 @@ fn compy_swarm_makes_a_tapped_copy_only_at_its_end_step_after_a_death() {
     walk(&mut g, |g, _| g.state.rules.turn.number == 6);
     assert_eq!(tokens(&g), [token]);
     views_agree(&g);
-    checked(&g);
-    assert_recoverable((&g).into());
+    g.checked_recoverable();
 }

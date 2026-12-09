@@ -39,23 +39,20 @@ fn ravening_warg_reads_its_gate_as_it_attacks() {
     ] {
         let mut definitions = compiled(&[RAVENING_WARG], true);
         definitions.extend(compiled(&[SKYBOX_FERRY], false));
-        let mut setup = board_with(definitions, TurnStep::BeginningCombat).permanent_or_hand(
-            "Ravening Warg",
-            0,
-            0,
-            false,
-        );
+        let mut setup = mtg_witness::board_defs(definitions)
+            .step(TurnStep::BeginningCombat)
+            .battlefield(0, "Ravening Warg");
         if let Some(name) = support {
-            setup = setup.permanent_or_hand(name, 0, 0, false);
+            setup = setup.battlefield(0, name);
         }
-        let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-        let warg = Driver::object(&g, 0);
-        let before = life(&g, 0);
+        let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+        let warg = g.obj(0);
+        let before = g.life(0);
         declared(&mut g, &[warg]);
         assert_eq!(triggered(&g), fires, "{support:?}");
         assert_eq!(intervening(&g, warg), [(true, fires)], "{support:?}");
         settle(&mut g);
-        assert_eq!(life(&g, 0), plus(&before, if fires { 2 } else { 0 }));
+        assert_eq!(g.life(0), plus(&before, if fires { 2 } else { 0 }));
         assert_eq!(intervening(&g, warg), [(true, fires)], "no second read");
         assert_recoverable((&g).into());
     }
@@ -70,26 +67,24 @@ fn ravening_warg_reads_its_gate_as_it_attacks() {
 /// condition now false, and forged evidence is refused.
 #[test]
 fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
-    let setup = board(
-        &[RAVENING_WARG, HEIR_OF_THE_WILDS],
-        TurnStep::BeginningCombat,
-    )
-    .permanent_or_hand("Ravening Warg", 0, 0, false)
-    .permanent_or_hand("Heir of the Wilds", 0, 0, false)
-    .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-    .permanent_or_hand("Murder", 0, 0, true)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false);
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let [warg, heir, dreadmaw] = [0, 1, 2].map(|i| Driver::object(&g, i));
-    let before = life(&g, 0);
+    let setup = mtg_witness::board_executes(&[RAVENING_WARG, HEIR_OF_THE_WILDS])
+        .step(TurnStep::BeginningCombat)
+        .battlefield(0, "Ravening Warg")
+        .battlefield(0, "Heir of the Wilds")
+        .battlefield(0, "Colossal Dreadmaw")
+        .hand(0, "Murder")
+        .battlefield_n(0, "Swamp", 2)
+        .battlefield(0, "Swamp");
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+    let [warg, heir, dreadmaw] = [0, 1, 2].map(|i| g.obj(i));
+    let before = g.life(0);
     // `drive` checks the pending triggers at their ordering decision.
     declared(&mut g, &[warg, heir]);
     assert_eq!(g.state.rules.stack.len(), 2);
-    Driver::cast(&mut g, CardId(3));
-    Driver::pick_object(&mut g, dreadmaw);
-    Driver::pay(&mut g, &[4, 5, 6]);
+    g.play_spell(3)
+        .target_obj(dreadmaw)
+        .pay(&[4, 5, 6])
+        .to_priority();
     drive(&mut g, &[], |g| {
         g.state.rules.stack.len() == 2 && matches!(g.state.rules.frame, Frame::Priority)
     });
@@ -124,7 +119,7 @@ fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
         );
     }
     settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&before, 2));
+    assert_eq!(g.life(0), plus(&before, 2));
     assert_eq!(power(&g, heir), Some(2.into()));
     assert_eq!(intervening(&g, warg), [(true, true)]);
     assert_eq!(intervening(&g, heir), [(true, true), (false, false)]);
@@ -137,17 +132,15 @@ fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
 #[test]
 fn burning_sun_cavalry_reads_its_gate_as_it_blocks() {
     for (dinosaur, fires) in [(true, true), (false, false)] {
-        let mut setup = board(
-            &[BURNING_SUN_CAVALRY, PUGNACIOUS_HAMMERSKULL],
-            TurnStep::BeginningCombat,
-        )
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Burning Sun Cavalry", 1, 1, false);
+        let mut setup = mtg_witness::board_executes(&[BURNING_SUN_CAVALRY, PUGNACIOUS_HAMMERSKULL])
+            .step(TurnStep::BeginningCombat)
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(1, "Burning Sun Cavalry");
         if dinosaur {
-            setup = setup.permanent_or_hand("Pugnacious Hammerskull", 1, 1, false);
+            setup = setup.battlefield(1, "Pugnacious Hammerskull");
         }
-        let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-        let (bears, cavalry) = (Driver::object(&g, 0), Driver::object(&g, 1));
+        let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+        let (bears, cavalry) = (g.obj(0), g.obj(1));
         let mut placed = false;
         for _ in 0..64 {
             if g.state.rules.turn.step == TurnStep::DeclareBlockers
@@ -156,19 +149,19 @@ fn burning_sun_cavalry_reads_its_gate_as_it_blocks() {
                 placed = true;
                 break;
             }
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             let answer = match &d.reason {
                 Reason::Attackers => d.attack(vec![(bears, PlayerId(1))]),
                 Reason::Blockers => d.block(vec![(cavalry, bears)]),
                 Reason::Priority => default_answer(&d),
                 other => panic!("unexpected decision {other:?}"),
             };
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
         }
         assert!(placed);
         assert_eq!(triggered(&g), fires);
         assert_eq!(intervening(&g, cavalry), [(true, fires)]);
-        checked(&g);
+        assert_restorable(&g);
         drive(&mut g, &[], |g| {
             g.state.rules.stack.is_empty() && matches!(g.state.rules.frame, Frame::Priority)
         });
@@ -188,7 +181,7 @@ const AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 /// turn, at the listed defender.
 fn drive_attacks(g: &mut Game, attacks: &[(ObjectId, u8)], stop: impl Fn(&Game) -> bool) {
     for _ in 0..1024 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g) {
             return;
         }
@@ -206,14 +199,14 @@ fn drive_attacks(g: &mut Game, attacks: &[(ObjectId, u8)], stop: impl Fn(&Game) 
             ),
             Reason::Blockers => d.block(vec![]),
             Reason::OrderTriggers => {
-                checked(g);
+                assert_restorable(g);
                 Answer::Order {
                     order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
                 }
             }
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the board never reached its stop");
 }
@@ -239,7 +232,7 @@ fn attack_triggered(g: &Game) -> bool {
 /// ability with `target` and pays with `lands`.
 fn activate(g: &mut Game, seat: u8, object: ObjectId, target: Option<u8>, lands: &[u32]) {
     for _ in 0..8 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.reason, Reason::Priority);
         if d.player == PlayerId(seat) {
             break;
@@ -254,14 +247,14 @@ fn activate(g: &mut Game, seat: u8, object: ObjectId, target: Option<u8>, lands:
         },
     );
     if let Some(player) = target {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
         let answer = d.entity_targets(vec![TargetEntity::Player {
             player: PlayerId(player),
         }]);
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
-    if lands.is_empty() && !matches!(Driver::request(g, u64::MAX).reason, Reason::Mana { .. }) {
+    if lands.is_empty() && !matches!(g.req().reason, Reason::Mana { .. }) {
         return;
     }
     Driver::pay(g, lands);
@@ -304,22 +297,18 @@ fn forged_match_refused(g: &Game, source: ObjectId) {
 fn emberwilde_captain_resolves_after_the_monarch_changes_in_response() {
     let mut definitions = compiled(&[EMBERWILDE_CAPTAIN], true);
     definitions.extend(compiled(&[THRONE_OF_THE_HIGH_CITY, THORN], false));
-    let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-        .permanent_or_hand("Emberwilde Captain", 0, 0, false)
-        .permanent_or_hand("Thorn of the Black Rose", 0, 0, true);
-    for _ in 0..4 {
-        setup = setup.permanent_or_hand("Swamp", 0, 0, false);
-    }
+    let mut setup = mtg_witness::board_defs(definitions)
+        .step(TurnStep::PrecombatMain)
+        .battlefield(0, "Emberwilde Captain")
+        .hand(0, "Thorn of the Black Rose")
+        .battlefield_n(0, "Swamp", 4);
     setup = setup
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Throne of the High City", 1, 1, false);
-    for _ in 0..4 {
-        setup = setup.permanent_or_hand("Mountain", 1, 1, false);
-    }
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let [captain, bears, throne] = [0, 6, 7].map(|id| Driver::object(&g, id));
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3, 4, 5]);
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(1, "Throne of the High City");
+    setup = setup.battlefield_n(1, "Mountain", 4);
+    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+    let [captain, bears, throne] = [0, 6, 7].map(|id| g.obj(id));
+    g.play_spell(1).pay(&[2, 3, 4, 5]).to_priority();
     settle(&mut g);
     assert_eq!(g.state.rules.monarch, Some(PlayerId(0)));
     drive_attacks(&mut g, &[(bears, 0)], attack_triggered);
@@ -329,12 +318,12 @@ fn emberwilde_captain_resolves_after_the_monarch_changes_in_response() {
         g.state.rules.monarch == Some(PlayerId(1)) && matches!(g.state.rules.frame, Frame::Priority)
     });
     assert!(triggered(&g));
-    checked(&g);
+    assert_restorable(&g);
     assert_recoverable_pending(&g);
     forged_match_refused(&g, captain);
-    let hand = hand(&g, 1);
+    let hand = g.hand_cards(1).len();
     settle(&mut g);
-    assert_eq!(life(&g, 1), plus(&40.into(), -i64::try_from(hand).unwrap()));
+    assert_eq!(g.life(1), plus(&40.into(), -i64::try_from(hand).unwrap()));
     assert_eq!(intervening(&g, captain), [(true, true)], "no second read");
     assert_recoverable((&g).into());
 }
@@ -359,34 +348,32 @@ fn a_grouped_damage_gate_is_read_once_per_group() {
         heroes.capabilities = heroes.requirements();
         let mut definitions = vec![heroes];
         definitions.extend(compiled(&[AUTOMATON, THORN], false));
-        let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-            .permanent_or_hand("Heroes in a Half Shell", 0, 0, false)
-            .permanent_or_hand("Universal Automaton", 0, 0, false)
-            .permanent_or_hand("Thorn of the Black Rose", 0, 0, true);
-        for _ in 0..4 {
-            setup = setup.permanent_or_hand("Swamp", 0, 0, false);
-        }
-        let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-        let [heroes, automaton] = [0, 1].map(|id| Driver::object(&g, id));
+        let setup = mtg_witness::board_defs(definitions)
+            .step(TurnStep::PrecombatMain)
+            .battlefield(0, "Heroes in a Half Shell")
+            .battlefield(0, "Universal Automaton")
+            .hand(0, "Thorn of the Black Rose")
+            .battlefield_n(0, "Swamp", 4);
+        let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+        let [heroes, automaton] = [0, 1].map(|id| g.obj(id));
         if monarch {
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[3, 4, 5, 6]);
+            g.play_spell(2).pay(&[3, 4, 5, 6]).to_priority();
             settle(&mut g);
             assert_eq!(g.state.rules.monarch, Some(PlayerId(0)));
         }
-        let before = hand(&g, 0);
+        let before = g.hand_cards(0).len();
         let attacks = [(heroes, 1), (automaton, 2)];
         drive_attacks(&mut g, &attacks, at(0, TurnStep::CombatDamage));
         let groups = intervening(&g, heroes);
         assert_eq!(groups, [(true, monarch); 2], "a read per group");
         assert_eq!(g.state.rules.stack.len(), 2 * usize::from(monarch));
-        checked(&g);
+        assert_restorable(&g);
         if monarch {
             assert_recoverable_pending(&g);
         }
         settle(&mut g);
         assert_eq!(intervening(&g, heroes), groups, "no read at resolution");
-        assert_eq!(hand(&g, 0), before + 2 * usize::from(monarch));
+        assert_eq!(g.hand_cards(0).len(), before + 2 * usize::from(monarch));
         assert_recoverable((&g).into());
     }
 }

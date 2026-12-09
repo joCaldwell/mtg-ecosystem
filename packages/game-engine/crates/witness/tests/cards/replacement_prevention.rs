@@ -3,7 +3,6 @@
 //! unpreventable damage and the CR 616.1 affected-recipient order.
 //! CR 120.4b, 120.8, 609.7a, 614.1a, 615.1, 615.7, 615.10, 615.12, 616.1e-f.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
 
@@ -28,25 +27,8 @@ const CRIMSON_ACOLYTE: &str = record!("969626f0-19d9-47ae-8766-4d59269e389c");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen prevention witness failed: {result:?}");
-    };
-    definition.validate().unwrap();
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    *definition
-}
-
-/// Seat 0's first main phase; `cards` are (name, seat, zone)
-/// in board-id order.
-fn game(cards: &[(&str, u8, Zone)]) -> Game {
-    seated(cards)
-}
-
 fn seated(cards: &[(&str, u8, Zone)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
+    let catalog = mtg_witness::catalog_executes(&[
         FOG_BANK,
         FOG,
         FRENZIED_BALOTH,
@@ -60,9 +42,7 @@ fn seated(cards: &[(&str, u8, Zone)]) -> Game {
         JACE_BELEREN,
         KEEPER_OF_KOOKUS,
         CRIMSON_ACOLYTE,
-    ] {
-        catalog.definitions.push(lowered(raw));
-    }
+    ]);
     with_catalog(catalog, cards)
 }
 
@@ -71,11 +51,11 @@ fn with_catalog(mut catalog: Catalog, cards: &[(&str, u8, Zone)]) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "replacement-prevention").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "replacement-prevention");
     for &(name, seat, zone) in cards {
         board = board.card(name, seat, seat, zone);
     }
-    Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed)
+    board.libraries("Forest", 6).game(TraceMode::Detailed)
 }
 
 fn bf() -> Zone {
@@ -91,20 +71,8 @@ fn checked(g: &Game) {
     assert_recoverable(g.into());
 }
 
-fn object(g: &Game, id: u32) -> ObjectId {
-    Driver::object(g, id)
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[seat.0 as usize].life.clone()
-}
-
 fn damage(g: &Game, id: u32) -> Quantity {
-    g.current(object(g, id)).unwrap().marked_damage.clone()
-}
-
-fn zone(g: &Game, id: u32) -> Zone {
-    g.state.rules.objects[&CardId(id)].zone
+    g.current(g.obj(id)).unwrap().marked_damage.clone()
 }
 
 /// Cast board card `id` with `targets`, pay and resolve it.
@@ -116,7 +84,7 @@ fn cast(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
 
 fn resolve(g: &mut Game, mut trigger_target: Option<ObjectId>) {
     for _ in 0..40 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         let answer = match r.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => {
                 assert!(trigger_target.is_none());
@@ -128,7 +96,7 @@ fn resolve(g: &mut Game, mut trigger_target: Option<ObjectId>) {
             }]),
             ref reason => panic!("resolution request {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("stack did not resolve");
 }
@@ -144,15 +112,12 @@ fn combat(
 ) -> usize {
     let mut choices = 0;
     for _ in 0..80 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         let answer = match &r.reason {
-            Reason::Attackers => r.attack(attackers.iter().map(|a| (object(g, *a), P1)).collect()),
-            Reason::Blockers => r.block(
-                blocks
-                    .iter()
-                    .map(|(b, a)| (object(g, *b), object(g, *a)))
-                    .collect(),
-            ),
+            Reason::Attackers => r.attack(attackers.iter().map(|a| (g.obj(*a), P1)).collect()),
+            Reason::Blockers => {
+                r.block(blocks.iter().map(|(b, a)| (g.obj(*b), g.obj(*a))).collect())
+            }
             Reason::Replacement { .. } => {
                 // The pending choice and its applied prefix recover.
                 checked(g);
@@ -167,7 +132,7 @@ fn combat(
             Reason::Priority => default_answer(&r),
             other => panic!("combat {other:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
         if matches!(r.reason, Reason::Replacement { .. }) {
             checked(g);
         }
@@ -184,7 +149,7 @@ fn no_choice(_: &Game, d: &Decision<Rules>) -> usize {
 /// deals its damage.
 #[test]
 fn replacement_prevention_fog_bank_prevents_damage_to_and_by_itself() {
-    let mut g = game(&[
+    let mut g = seated(&[
         ("Grizzly Bears", 0, bf()),
         ("Grizzly Bears", 0, bf()),
         ("Fog Bank", 1, bf()),
@@ -197,7 +162,7 @@ fn replacement_prevention_fog_bank_prevents_damage_to_and_by_itself() {
     assert_eq!(damage(&g, 2), Quantity::zero());
     assert_eq!(damage(&g, 3), Quantity::zero());
     assert_eq!(damage(&g, 1), 1.into());
-    assert_eq!(life(&g, P1), 40.into());
+    assert_eq!(g.life(P1.0), 40.into());
 }
 
 /// CR 615.12: with Frenzied Baloth, combat damage can't be prevented, so
@@ -205,21 +170,21 @@ fn replacement_prevention_fog_bank_prevents_damage_to_and_by_itself() {
 /// destroyed (CR 704.5g).
 #[test]
 fn replacement_prevention_unpreventable_damage_bypasses_static_prevention() {
-    let mut g = game(&[
+    let mut g = seated(&[
         ("Frenzied Baloth", 0, bf()),
         ("Grizzly Bears", 0, bf()),
         ("Fog Bank", 1, bf()),
     ]);
     combat(&mut g, &[0, 1], &[(2, 1)], no_choice);
-    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P1 });
-    assert_eq!(life(&g, P1), 37.into());
+    assert_eq!(g.card_zone(2).unwrap(), Zone::Graveyard { owner: P1 });
+    assert_eq!(g.life(P1.0), 37.into());
 }
 
 /// CR 615.1, 514.2: Fog prevents every combat damage event this turn, the
 /// caster's included, then expires in cleanup.
 #[test]
 fn replacement_prevention_fog_prevents_combat_damage_this_turn() {
-    let mut g = game(&[
+    let mut g = seated(&[
         ("Fog", 0, hand(P0)),
         ("Forest", 0, bf()),
         ("Grizzly Bears", 0, bf()),
@@ -229,7 +194,7 @@ fn replacement_prevention_fog_prevents_combat_damage_this_turn() {
     assert_eq!(g.state.rules.effects.len(), 1);
     g.actual_journal = Some(Box::default());
     combat(&mut g, &[2, 3], &[], no_choice);
-    assert_eq!(life(&g, P1), 40.into());
+    assert_eq!(g.life(P1.0), 40.into());
     let journal = g.actual_journal.take().unwrap();
     assert!(
         journal
@@ -246,7 +211,7 @@ fn replacement_prevention_fog_prevents_combat_damage_this_turn() {
         if g.state.rules.turn_owner == P1 {
             break;
         }
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
     assert!(g.state.rules.effects.is_empty());
@@ -260,14 +225,14 @@ fn replacement_prevention_fog_prevents_combat_damage_this_turn() {
 #[test]
 fn replacement_prevention_shield_depletes_across_simultaneous_events() {
     for first in [0u32, 1] {
-        let mut g = game(&[
+        let mut g = seated(&[
             ("Shieldmate's Blessing", 0, hand(P0)),
             ("Plains", 0, bf()),
             ("Grizzly Bears", 0, bf()),
             ("Grizzly Bears", 0, bf()),
         ]);
         cast(&mut g, 0, vec![TargetEntity::Player { player: P1 }]);
-        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
         let choices = combat(&mut g, &[2, 3], &[], |g, d| {
             assert_eq!(d.player, P1);
             assert_eq!(d.candidates.len(), 2);
@@ -309,7 +274,7 @@ fn replacement_prevention_shield_depletes_across_simultaneous_events() {
                 .unwrap()
         });
         assert_eq!(choices, 1);
-        assert_eq!(life(&g, P1), 39.into());
+        assert_eq!(g.life(P1.0), 39.into());
         assert!(
             g.state.rules.effects.is_empty(),
             "the used-up shield is gone"
@@ -324,14 +289,14 @@ fn replacement_prevention_shield_depletes_across_simultaneous_events() {
 #[test]
 fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
     for (double_first, lost) in [(true, 3), (false, 2)] {
-        let mut g = game(&[
+        let mut g = seated(&[
             ("Grizzly Bears", 0, bf()),
             ("Dictate of the Twin Gods", 0, bf()),
             ("Urza's Armor", 1, bf()),
         ]);
-        let bears = object(&g, 0);
-        let dictate = object(&g, 1);
-        let armor = object(&g, 2);
+        let bears = g.obj(0);
+        let dictate = g.obj(1);
+        let armor = g.obj(2);
         g.actual_journal = Some(Box::default());
         let choices = combat(&mut g, &[0], &[], |g, d| {
             assert_eq!(d.player, P1);
@@ -361,7 +326,7 @@ fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
                     Some(g.handle_for(P1, *source).unwrap())
                 );
             }
-            let dictate = object(g, 1);
+            let dictate = g.obj(1);
             d.candidates
                 .iter()
                 .position(|c| {
@@ -372,7 +337,7 @@ fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
                 .unwrap()
         });
         assert_eq!(choices, 1);
-        assert_eq!(life(&g, P1), (40 - lost).into());
+        assert_eq!(g.life(P1.0), (40 - lost).into());
         let journal = g.actual_journal.take().unwrap();
         let hits: Vec<_> = journal
             .actuals
@@ -423,20 +388,20 @@ fn replacement_prevention_unpreventable_damage_ignores_protection() {
         if baloth {
             cards.push(("Frenzied Baloth", 0, bf()));
         }
-        let mut g = game(&cards);
+        let mut g = seated(&cards);
         combat(&mut g, &[0], &[(1, 0)], no_choice);
         if baloth {
-            assert_eq!(zone(&g, 1), Zone::Graveyard { owner: P1 });
+            assert_eq!(g.card_zone(1).unwrap(), Zone::Graveyard { owner: P1 });
         } else {
             assert_eq!(damage(&g, 1), Quantity::zero());
         }
         // The Zombie's own lethal damage to the Bears is never prevented.
-        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+        assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
     }
 }
 
 fn loyalty(g: &Game, id: u32) -> Quantity {
-    g.current(object(g, id)).unwrap().loyalty_counters.clone()
+    g.current(g.obj(id)).unwrap().loyalty_counters.clone()
 }
 
 /// CR 115.4, 615.7: "any target" admits a planeswalker, and the shield the
@@ -448,14 +413,14 @@ fn loyalty(g: &Game, id: u32) -> Quantity {
 /// where `checked` runs with both events waiting on the shield.
 #[test]
 fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
-    let mut g = game(&[
+    let mut g = seated(&[
         ("Shieldmate's Blessing", 0, hand(P0)),
         ("Plains", 0, bf()),
         ("Grizzly Bears", 0, bf()),
         ("Grizzly Bears", 0, bf()),
         ("Jace Beleren", 1, bf()),
     ]);
-    let jace = object(&g, 4);
+    let jace = g.obj(4);
     cast(&mut g, 0, vec![TargetEntity::Object { object: jace }]);
     let [effect] = g.state.rules.effects.as_slice() else {
         panic!("the shield on Jace is created")
@@ -465,19 +430,15 @@ fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
             if *to == [TargetEntity::Object { object: jace }] && *r == 3.into()));
     let mut choices = 0;
     for _ in 0..80 {
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         let answer = match &r.reason {
             Reason::Attackers => {
                 let Shape::Pick { slots, .. } = &r.shape else {
                     panic!("expected pick")
                 };
                 let target = r.index(&Candidate::Object { object: jace }).unwrap();
-                let attackers = [2, 3].map(|id| {
-                    r.index(&Candidate::Object {
-                        object: object(&g, id),
-                    })
-                    .unwrap()
-                });
+                let attackers =
+                    [2, 3].map(|id| r.index(&Candidate::Object { object: g.obj(id) }).unwrap());
                 Answer::Pick {
                     picks: slots
                         .iter()
@@ -500,12 +461,12 @@ fn replacement_prevention_shield_on_a_planeswalker_is_created_and_used_up() {
             Reason::Priority => default_answer(&r),
             other => panic!("combat {other:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     assert_eq!(g.state.rules.turn.step, TurnStep::PostcombatMain);
     assert_eq!(choices, 1);
     assert_eq!(loyalty(&g, 4), 2.into());
-    assert_eq!(life(&g, P1), 40.into());
+    assert_eq!(g.life(P1.0), 40.into());
     assert!(
         g.state.rules.effects.is_empty(),
         "the used-up shield is gone"

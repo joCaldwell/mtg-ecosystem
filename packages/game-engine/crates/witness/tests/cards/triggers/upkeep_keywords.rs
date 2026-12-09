@@ -9,9 +9,9 @@ const MOGG_WAR_MARSHAL: &str = record!("7b8f4879-578e-40e4-863a-41d0c32c6bdd");
 /// attacking or blocking; other decisions fail the test.
 fn advance(g: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) -> Decision<Rules> {
     for _ in 0..512 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g, &d) {
-            checked(g);
+            assert_restorable(g);
             return d;
         }
         let answer = match &d.reason {
@@ -23,7 +23,7 @@ fn advance(g: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) -> Deci
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the board never reached its stop");
 }
@@ -43,16 +43,13 @@ fn upkeep_of(g: &Game, seat: u8, turn: u64) -> bool {
 #[test]
 fn mogg_war_marshal_echo_is_paid_once_or_sacrificed() {
     for pay in [true, false] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[MOGG_WAR_MARSHAL], TurnStep::PrecombatMain)
-                    .permanent_or_hand("Mogg War Marshal", 0, 0, false)
-                    .permanent_or_hand("Mountain", 0, 0, false)
-                    .permanent_or_hand("Mountain", 0, 0, false),
-            ),
-            TraceMode::Detailed,
-        );
-        let marshal = Driver::object(&g, 0);
+        let mut g = mtg_witness::board_executes(&[MOGG_WAR_MARSHAL])
+            .battlefield(0, "Mogg War Marshal")
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Mountain")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let marshal = g.obj(0);
         let d = advance(&mut g, |_, d| d.reason == Reason::OptionalEffect);
         assert!(upkeep_of(&g, 0, 5), "{:?}", g.state.rules.turn);
         assert_eq!(intervening(&g, marshal), vec![(true, true), (false, true)]);

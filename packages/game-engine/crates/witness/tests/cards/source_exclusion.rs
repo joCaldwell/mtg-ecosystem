@@ -7,8 +7,6 @@
 //! unproved exclusions reject by name. Targeted abilities enforce the same
 //! source identity at announcement and resolution (CR 601.2c, 608.2b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_compiler::CompileResult;
-use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 use mtg_witness::record;
@@ -23,55 +21,17 @@ const GRAVITY_NEGATOR: &str = record!("18dcf3db-d6c6-4780-a931-546e71a3ae3f");
 /// A main-phase board whose catalog adds `cards`, each lowered
 /// from frozen source with `Executes` qualification.
 fn board(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &raw in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("source exclusion witness rejected: {result:?}");
-        };
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "source-exclusion").step(TurnStep::PrecombatMain)
+    let catalog = mtg_witness::catalog_executes(cards);
+    Board::from_catalog(catalog, "source-exclusion")
 }
 
 fn lands(mut board: Board, name: &str, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(name, 0, 0, false);
-    }
+    board = board.battlefield_n(0, name, count);
     board
 }
 
-fn object(g: &Game, card: u32) -> ObjectId {
-    Driver::object(g, card)
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.state.rules.objects[&CardId(card)].zone
-}
-
 fn tapped(g: &Game, card: u32) -> bool {
-    g.current(object(g, card)).unwrap().tapped
-}
-
-fn pt(g: &Game, card: u32) -> (Quantity, Quantity) {
-    let c = g.characteristics(object(g, card)).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
-}
-
-/// State validation, an exact snapshot round trip and journal recovery at
-/// both quanta in every trace mode.
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    g.current(g.obj(card)).unwrap().tapped
 }
 
 /// Pass priority until the stack is empty (or a non-priority decision).
@@ -103,13 +63,13 @@ fn activate_first(g: &mut Game, source: ObjectId) -> Decision<Rules> {
 fn torch_courier_excludes_itself_and_grants_haste_to_its_target() {
     let mut g = Game::new(
         board(&[TORCH_COURIER])
-            .permanent_or_hand("Torch Courier", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .battlefield(0, "Torch Courier")
+            .battlefield(0, "Grizzly Bears")
             .empty_libraries()
             .prepare(),
     );
-    let source = object(&g, 0);
-    let bears = object(&g, 1);
+    let source = g.obj(0);
+    let bears = g.obj(1);
     let targets = activate_first(&mut g, source);
     assert!(
         targets
@@ -118,22 +78,25 @@ fn torch_courier_excludes_itself_and_grants_haste_to_its_target() {
     );
     Driver::pick_object(&mut g, bears);
     settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
+    assert_eq!(
+        g.card_zone(0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
     assert!(g.current_keywords(bears).contains(&KeywordAbility::Haste));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 #[test]
 fn manifold_key_excludes_the_noncreature_source_and_untaps_another_artifact() {
     let mut g = Game::new(
         board(&[MANIFOLD_KEY])
-            .permanent_or_hand("Manifold Key", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .battlefield(0, "Manifold Key")
+            .battlefield(0, "Sol Ring")
             .empty_libraries()
             .prepare(),
     );
-    let key = object(&g, 0);
-    let ring = object(&g, 1);
+    let key = g.obj(0);
+    let ring = g.obj(1);
     let targets = activate_first(&mut g, key);
     assert_eq!(targets.objects_offered(), [ring]);
     Driver::pick_object(&mut g, ring);
@@ -142,14 +105,14 @@ fn manifold_key_excludes_the_noncreature_source_and_untaps_another_artifact() {
     settle(&mut g);
     assert!(tapped(&g, 0));
     assert!(!tapped(&g, 1));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 fn negator_board() -> Board {
     board(&[GRAVITY_NEGATOR])
         .step(TurnStep::BeginningCombat)
-        .permanent_or_hand("Gravity Negator", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .battlefield(0, "Gravity Negator")
+        .battlefield(0, "Sol Ring")
 }
 
 fn declare_negator_attack(g: &mut Game) {
@@ -158,8 +121,8 @@ fn declare_negator_attack(g: &mut Game) {
         match choice.reason {
             Reason::Priority => Driver::pass(g),
             Reason::Attackers => {
-                let attack = choice.attack(vec![(object(g, 0), PlayerId(1))]);
-                g.respond(choice.player, choice.id, attack).unwrap();
+                let attack = choice.attack(vec![(g.obj(0), PlayerId(1))]);
+                g.reply(&choice, attack);
                 return;
             }
             reason => panic!("unexpected decision before declaring attackers: {reason:?}"),
@@ -175,28 +138,28 @@ fn gravity_negator_announces_the_other_creature_before_optional_payment() {
     for (flag, paid) in [(Flag::Accept, true), (Flag::Decline, false)] {
         let mut g = Game::new(
             negator_board()
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .battlefield(1, "Grizzly Bears")
                 .empty_libraries()
                 .prepare(),
         );
-        let bears = object(&g, 2);
+        let bears = g.obj(2);
         declare_negator_attack(&mut g);
         let choice = Driver::request(&mut g, 1);
         assert!(matches!(choice.reason, Reason::Targets { .. }));
         assert_eq!(choice.objects_offered(), [bears]);
         assert!(!tapped(&g, 1));
-        checked(&g);
+        g.checked_recoverable();
         Driver::pick_object(&mut g, bears);
 
         let choice = settle(&mut g);
         assert_eq!(choice.reason, Reason::OptionalEffect);
         assert_eq!(choice.player, PlayerId(0));
         assert!(!g.current_keywords(bears).contains(&KeywordAbility::Flying));
-        checked(&g);
+        g.checked_recoverable();
         let answer = choice.pick_one(&Candidate::Flag { flag }).unwrap();
-        g.respond(choice.player, choice.id, answer).unwrap();
+        g.reply(&choice, answer);
         if paid {
-            checked(&g);
+            g.checked_recoverable();
             Driver::pay(&mut g, &[1]);
         }
         assert_eq!(settle(&mut g).reason, Reason::Priority);
@@ -205,7 +168,7 @@ fn gravity_negator_announces_the_other_creature_before_optional_payment() {
             g.current_keywords(bears).contains(&KeywordAbility::Flying),
             paid
         );
-        checked(&g);
+        g.checked_recoverable();
     }
 }
 
@@ -213,14 +176,14 @@ fn gravity_negator_announces_the_other_creature_before_optional_payment() {
 /// has resolved in the declare attackers step, answering any object choice
 /// with `pick`.
 fn attack(g: &mut Game, attackers: &[u32], mut pick: impl FnMut(&mut Game, &Decision<Rules>)) {
-    let attackers: Vec<_> = attackers.iter().map(|card| object(g, *card)).collect();
+    let attackers: Vec<_> = attackers.iter().map(|card| g.obj(*card)).collect();
     let mut declared = false;
     for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         match &d.reason {
             Reason::Attackers => {
                 let answer = d.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect());
-                g.respond(d.player, d.id, answer).unwrap();
+                g.reply(&d, answer);
                 declared = true;
             }
             Reason::Priority if declared && g.state.rules.stack.is_empty() => {
@@ -230,7 +193,7 @@ fn attack(g: &mut Game, attackers: &[u32], mut pick: impl FnMut(&mut Game, &Deci
             Reason::Priority => Driver::pass(g),
             Reason::OrderTriggers => {
                 let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
-                g.respond(d.player, d.id, Answer::Order { order }).unwrap();
+                g.reply(&d, Answer::Order { order });
             }
             Reason::ResolveObjectChoice => pick(g, &d),
             other => panic!("unexpected decision {other:?}"),
@@ -248,19 +211,18 @@ fn no_choice(_: &mut Game, d: &Decision<Rules>) {
 #[test]
 fn shrieking_mogg_taps_every_creature_but_itself() {
     let board = board(&[MOGG])
-        .permanent_or_hand("Shrieking Mogg", 0, 0, true)
-        .permanent_or_hand("Llanowar Elves", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
+        .hand(0, "Shrieking Mogg")
+        .battlefield(0, "Llanowar Elves")
+        .battlefield(1, "Colossal Dreadmaw");
     let mut g = Game::new(lands(board, "Mountain", 2).empty_libraries().prepare());
     g.actual_journal = Some(Box::default());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4]);
+    g.play_spell(0).pay(&[3, 4]).to_priority();
     settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Battlefield);
     assert!(!tapped(&g, 0));
     assert!(tapped(&g, 1));
     assert!(tapped(&g, 2));
-    let [elf, dreadmaw] = [object(&g, 1), object(&g, 2)];
+    let [elf, dreadmaw] = [g.obj(1), g.obj(2)];
     let journal = g.actual_journal.take().unwrap();
     let changes: Vec<_> = journal
         .actuals
@@ -276,7 +238,7 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
         .collect();
     assert_eq!(changes.len(), 2);
     assert_eq!(changes[0], changes[1]);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// Yarok's Wavecrasher: "return another creature you control to its owner's
@@ -284,13 +246,12 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
 #[test]
 fn yaroks_wavecrasher_offers_only_another_creature_you_control() {
     let board = board(&[WAVECRASHER])
-        .permanent_or_hand("Yarok's Wavecrasher", 0, 0, true)
-        .permanent_or_hand("Llanowar Elves", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
+        .hand(0, "Yarok's Wavecrasher")
+        .battlefield(0, "Llanowar Elves")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Colossal Dreadmaw");
     let mut g = Game::new(lands(board, "Island", 4).empty_libraries().prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4, 5, 6, 7]);
+    g.play_spell(0).pay(&[4, 5, 6, 7]).to_priority();
     let d = settle(&mut g);
     assert_eq!(d.reason, Reason::ResolveObjectChoice);
     let offered: Vec<_> = d
@@ -302,12 +263,8 @@ fn yaroks_wavecrasher_offers_only_another_creature_you_control() {
         })
         .collect();
     assert_eq!(offered.len(), 2, "{offered:?}");
-    assert!(offered.contains(&object(&g, 1)) && offered.contains(&object(&g, 2)));
-    let pick = d
-        .index(&Candidate::Object {
-            object: object(&g, 1),
-        })
-        .unwrap();
+    assert!(offered.contains(&g.obj(1)) && offered.contains(&g.obj(2)));
+    let pick = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
     g.respond(
         d.player,
         d.id,
@@ -317,10 +274,10 @@ fn yaroks_wavecrasher_offers_only_another_creature_you_control() {
     )
     .unwrap();
     settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 1), Zone::Hand { owner: PlayerId(0) });
-    assert_eq!(zone(&g, 2), Zone::Battlefield);
-    checked(&g);
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(1).unwrap(), Zone::Hand { owner: PlayerId(0) });
+    assert_eq!(g.card_zone(2).unwrap(), Zone::Battlefield);
+    g.checked_recoverable();
 }
 
 /// Goblin Piledriver: "it gets +2/+0 until end of turn for each other
@@ -330,24 +287,22 @@ fn goblin_piledriver_counts_only_other_attacking_goblins() {
     let cards = [PILEDRIVER];
     let mut g = Game::new(
         board(&cards)
-            .permanent_or_hand("Goblin Piledriver", 0, 0, false)
-            .permanent_or_hand("Goblin Piledriver", 0, 0, false)
+            .battlefield_n(0, "Goblin Piledriver", 2)
             .empty_libraries()
             .prepare(),
     );
     attack(&mut g, &[0, 1], no_choice);
-    assert_eq!(pt(&g, 0), (3.into(), 2.into()));
-    assert_eq!(pt(&g, 1), (3.into(), 2.into()));
-    checked(&g);
+    assert_eq!(g.pt(g.obj(0)), (3.into(), 2.into()));
+    assert_eq!(g.pt(g.obj(1)), (3.into(), 2.into()));
+    g.checked_recoverable();
 
     let mut alone = Game::new(
         board(&cards)
-            .permanent_or_hand("Goblin Piledriver", 0, 0, false)
-            .permanent_or_hand("Goblin Piledriver", 0, 0, false)
+            .battlefield_n(0, "Goblin Piledriver", 2)
             .empty_libraries()
             .prepare(),
     );
     attack(&mut alone, &[0], no_choice);
-    assert_eq!(pt(&alone, 0), (1.into(), 2.into()));
-    checked(&alone);
+    assert_eq!(alone.pt(alone.obj(0)), (1.into(), 2.into()));
+    alone.checked_recoverable();
 }

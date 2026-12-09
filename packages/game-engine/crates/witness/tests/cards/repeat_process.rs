@@ -18,23 +18,8 @@ const P1: PlayerId = PlayerId(1);
 
 /// The witness catalog with both consumers lowered from pinned source.
 fn board(step: TurnStep) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [PRIMAL_SURGE, ZIMONE_AND_DINA, FORCE_AWAY] {
-        let r = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = r else {
-            panic!("no lower {r:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let catalog = mtg_witness::catalog(&[PRIMAL_SURGE, ZIMONE_AND_DINA, FORCE_AWAY]);
     Board::new(catalog, "repeat-process").step(step)
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
 }
 
 /// Pass priority and answer each resolution decision with `answer` until
@@ -53,31 +38,27 @@ fn settle(
             _ => {
                 let response = answer(&d);
                 asked.push(d.reason.clone());
-                g.respond(d.player, d.id, response).unwrap();
+                g.reply(&d, response);
             }
         }
     }
     panic!("no empty-stack priority");
 }
 
-fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
-}
-
 /// Primal Surge (0) in seat 0's hand with ten Forests (1-10); `library`
 /// is seat 0's library from the top, from card 11.
 fn surge(library: &[&str], mode: TraceMode) -> Game {
-    let mut board = board(TurnStep::PrecombatMain).permanent_or_hand("Primal Surge", 0, 0, true);
-    for _ in 0..10 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
+    let mut board = board(TurnStep::PrecombatMain)
+        .hand(0, "Primal Surge")
+        .battlefield_n(0, "Forest", 10);
     for name in library {
         board = board.library_card(name, 0);
     }
     let prepared = board.library_card("Island", 1).empty_libraries().prepare();
     let mut g = Game::with_trace(prepared, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &(1..=10).collect::<Vec<_>>());
+    g.play_spell(0)
+        .pay(&(1..=10).collect::<Vec<_>>())
+        .to_priority();
     g
 }
 
@@ -116,32 +97,30 @@ fn primal_surge_repeats_while_each_permanent_card_enters() {
     let asked = settle(&mut g, u64::MAX, accepting(usize::MAX));
     assert_eq!(asked.len(), 4);
     for card in 11..=14 {
-        assert_eq!(zone(&g, card), Zone::Battlefield, "{card}");
+        assert_eq!(g.card_zone(card).unwrap(), Zone::Battlefield, "{card}");
     }
-    assert_eq!(zone(&g, 15), Zone::Exile);
-    assert_eq!(zone(&g, 16), Zone::Library { owner: P0 });
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-    checked(&g);
+    assert_eq!(g.card_zone(15).unwrap(), Zone::Exile);
+    assert_eq!(g.card_zone(16).unwrap(), Zone::Library { owner: P0 });
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
+    g.checked_recoverable();
 }
 
 /// Zimone and Dina (0) and Grizzly Bears (1) on seat 0's battlefield with
 /// `lands` Forests (2..), two Forests in hand after them, and a library of
 /// Islands.
 fn zimone(lands: u32) -> Game {
-    let mut board = board(TurnStep::PrecombatMain)
-        .permanent_or_hand("Zimone and Dina", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false);
-    for _ in 0..lands {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
+    let board = board(TurnStep::PrecombatMain)
+        .battlefield(0, "Zimone and Dina")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield_n(0, "Forest", lands as usize);
     let prepared = board
-        .permanent_or_hand("Forest", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, true)
+        .hand(0, "Forest")
+        .hand(0, "Forest")
         .libraries("Island", 6)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let zimone = Driver::object(&g, 0);
-    let bears = Driver::object(&g, 1);
+    let zimone = g.obj(0);
+    let bears = g.obj(1);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -158,18 +137,9 @@ fn zimone(lands: u32) -> Game {
             break;
         }
         let answer = d.pick_one(&Candidate::Object { object: bears }).unwrap();
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     g
-}
-
-fn hand(g: &Game) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: P0 })
-        .count()
 }
 
 fn lands(g: &Game) -> usize {
@@ -223,10 +193,10 @@ fn zimone_and_dina_repeats_once_at_eight_lands() {
     assert!(matches!(asked[2], Reason::Targets { .. }));
     assert_eq!(lands(&g), 9);
     // Two drawn Islands, no Forest left in hand.
-    assert_eq!(hand(&g), 2);
+    assert_eq!(g.hand_cards(0).len(), 2);
     life.subtract(&Quantity::from(2));
     assert_eq!(g.state.rules.players[1].life, life);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// Force Away (0) in seat 0's hand with Lightning Bolt (1), two Islands
@@ -234,18 +204,17 @@ fn zimone_and_dina_repeats_once_at_eight_lands() {
 /// Colossal Dreadmaw (5). Cast at the Bears.
 fn force_away(ferocious: bool) -> Game {
     let mut board = board(TurnStep::PrecombatMain)
-        .permanent_or_hand("Force Away", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        .hand(0, "Force Away")
+        .hand(0, "Lightning Bolt")
+        .battlefield_n(0, "Island", 2)
+        .battlefield(1, "Grizzly Bears");
     if ferocious {
-        board = board.permanent_or_hand("Colossal Dreadmaw", 0, 0, false);
+        board = board.battlefield(0, "Colossal Dreadmaw");
     }
-    let mut g = Game::with_trace(board.libraries("Island", 4).prepare(), TraceMode::Detailed);
+    let mut g = board.libraries("Island", 4).game(TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
-    let bears = Driver::object(&g, 4);
+    let r = g.req();
+    let bears = g.obj(4);
     g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
     Driver::pay(&mut g, &[2, 3]);
     g
@@ -269,13 +238,13 @@ fn ferocious(accept: bool, bolt: ObjectId) -> impl FnMut(&Decision<Rules>) -> An
 fn force_away_discards_only_after_the_conditional_draw() {
     for accept in [true, false] {
         let mut g = force_away(true);
-        let bolt = Driver::object(&g, 1);
+        let bolt = g.obj(1);
         let asked = settle(&mut g, u64::MAX, ferocious(accept, bolt));
         assert_eq!(asked.len(), if accept { 2 } else { 1 }, "{asked:?}");
-        assert_eq!(zone(&g, 4), Zone::Hand { owner: P1 });
-        let discarded = zone(&g, 1) == Zone::Graveyard { owner: P0 };
+        assert_eq!(g.card_zone(4).unwrap(), Zone::Hand { owner: P1 });
+        let discarded = g.card_zone(1).unwrap() == Zone::Graveyard { owner: P0 };
         assert_eq!(discarded, accept);
-        assert_eq!(hand(&g), 1);
-        checked(&g);
+        assert_eq!(g.hand_cards(0).len(), 1);
+        g.checked_recoverable();
     }
 }

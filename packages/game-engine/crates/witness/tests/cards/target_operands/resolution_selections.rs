@@ -63,12 +63,7 @@ const STAND_UP: &str = frozen!("00e94b75-ad31-4e1f-b3be-eed7cd3e4d76");
 const REPEL: &str = frozen!("47f5ea79-2bf2-4e17-9c6d-e1cbcd9d30d1");
 
 fn play_land(g: &mut Game, id: u32) {
-    Driver::action(
-        g,
-        Action::PlayLand {
-            object: Driver::object(g, id),
-        },
-    );
+    Driver::action(g, Action::PlayLand { object: g.obj(id) });
 }
 
 fn land_choice(g: &mut Game) -> Decision<Rules> {
@@ -92,7 +87,7 @@ fn land_choice(g: &mut Game) -> Decision<Rules> {
         g.player_decision_for(g.live_players()[1], Budget::new(u64::MAX)),
         QueryResult::Complete(QueryValue::Decision(None))
     ));
-    checked(g);
+    assert_restorable(g);
     d
 }
 
@@ -100,17 +95,17 @@ fn land_choice(g: &mut Game) -> Decision<Rules> {
 fn bounce_lands_resolve_then_produce_both_printed_mana() {
     for (raw, name, colors) in BOUNCE_LANDS {
         let prepared = board(&[(raw, Tiers::EXECUTES), (VOYAGING_SATYR, Tiers::EXECUTES)])
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Voyaging Satyr", 0, 0, false)
+            .hand(0, name)
+            .battlefield(0, "Forest")
+            .battlefield(1, "Island")
+            .battlefield(0, "Voyaging Satyr")
             .empty_libraries()
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         play_land(&mut g, 0);
         let d = land_choice(&mut g);
-        let land = Driver::object(&g, 0);
-        let forest = Driver::object(&g, 1);
+        let land = g.obj(0);
+        let forest = g.obj(1);
         assert_eq!(
             d.candidates,
             [
@@ -120,12 +115,12 @@ fn bounce_lands_resolve_then_produce_both_printed_mana() {
         );
         assert!(g.state.rules.objects[&CardId(0)].tapped);
         answer_targets(&mut g, &d, &[forest]);
-        settle(&mut g);
-        assert_eq!(zone(&g, 1), Zone::Hand { owner: PlayerId(0) });
-        assert_ne!(Driver::object(&g, 1), forest);
-        activate(&mut g, 3, 0);
+        g.settle_and_recover();
+        assert_eq!(g.card_zone(1).unwrap(), Zone::Hand { owner: PlayerId(0) });
+        assert_ne!(g.obj(1), forest);
+        g.activate(3, 0);
         Driver::pick_object(&mut g, land);
-        settle(&mut g);
+        g.settle_and_recover();
         assert!(!g.state.rules.objects[&CardId(0)].tapped, "{name}");
         Driver::action(&mut g, Action::ActivateMana { object: land });
         Driver::request(&mut g, 1);
@@ -142,17 +137,17 @@ fn bounce_lands_resolve_then_produce_both_printed_mana() {
 fn bounce_land_rejects_forged_saved_offers_and_reoffers_after_departure() {
     let (raw, name, _) = BOUNCE_LANDS[0];
     let prepared = board(&[(raw, Tiers::EXECUTES)])
-        .permanent_or_hand(name, 0, 0, true)
+        .hand(0, name)
         .permanent_or_hand("Forest", 1, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 2, 2, false)
-        .permanent_or_hand("Mountain", 0, 0, true)
+        .battlefield(0, "Plains")
+        .battlefield(2, "Island")
+        .hand(0, "Mountain")
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     play_land(&mut g, 0);
     let d = land_choice(&mut g);
-    let borrowed = Driver::object(&g, 1);
+    let borrowed = g.obj(1);
     let borrowed_index = d.index(&Candidate::Object { object: borrowed }).unwrap() as usize;
     let mut departed_chooser = g.fork();
     departed_chooser.concede(PlayerId(0)).unwrap();
@@ -164,15 +159,15 @@ fn bounce_land_rejects_forged_saved_offers_and_reoffers_after_departure() {
     assert_recoverable((&departed_chooser).into());
 
     answer_targets(&mut g, &d, &[borrowed]);
-    checked(&g);
+    assert_restorable(&g);
     let valid = g.snapshot().unwrap();
     let mut unexpected: serde_json::Value = strict_read(&valid).unwrap();
     unexpected["state"]["rules"]["frame"]["choice"]["candidates"] = serde_json::json!([borrowed]);
     assert!(strict_read::<Snapshot>(&serde_json::to_string(&unexpected).unwrap()).is_err());
     for (index, object) in [
-        (borrowed_index, Driver::object(&g, 3)),
-        (borrowed_index, Driver::object(&g, 4)),
-        (0, Driver::object(&g, 2)),
+        (borrowed_index, g.obj(3)),
+        (borrowed_index, g.obj(4)),
+        (0, g.obj(2)),
     ] {
         let mut forged: Snapshot = strict_read(&valid).unwrap();
         forged
@@ -217,59 +212,57 @@ fn bounce_land_rejects_forged_saved_offers_and_reoffers_after_departure() {
         .expect("obsolete offer must not restore")
         .contains("resolution object choice offer changed")
     );
-    let new_choice = Driver::object(&g, 2);
+    let new_choice = g.obj(2);
     answer_targets(&mut g, &revised, &[new_choice]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 2), Zone::Hand { owner: PlayerId(0) });
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(2).unwrap(), Zone::Hand { owner: PlayerId(0) });
 }
 
 #[test]
 fn property_target_rechecks_derived_power_on_resolution() {
     let prepared = board(&[(STAND_UP, Tiers::EXECUTES)])
-        .permanent_or_hand("Stand Up for Yourself", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Glorious Anthem", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Disfigure", 1, 1, true)
-        .permanent_or_hand("Swamp", 1, 1, false)
+        .hand(0, "Stand Up for Yourself")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Island")
+        .battlefield(0, "Forest")
+        .battlefield(0, "Glorious Anthem")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .hand(1, "Disfigure")
+        .battlefield(1, "Swamp")
         .empty_libraries()
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let bear = Driver::object(&g, 5);
+    let bear = g.obj(5);
     Driver::cast(&mut g, CardId(0));
     let d = targets(&mut g);
     assert_eq!(d.candidates, [Candidate::Object { object: bear }]);
     answer_targets(&mut g, &d, &[bear]);
     Driver::pay(&mut g, &[1, 2, 3]);
     Driver::pass(&mut g);
-    Driver::cast(&mut g, CardId(7));
-    Driver::pick_object(&mut g, bear);
-    Driver::pay(&mut g, &[8]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 5), Zone::Battlefield);
+    g.play_spell(7).target_obj(bear).pay(&[8]).to_priority();
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(5).unwrap(), Zone::Battlefield);
 }
 
 #[test]
 fn optional_announced_group_resolves_zero_or_surviving_targets() {
     let prepared = board(&[(REPEL, Tiers::EXECUTES)])
-        .permanent_or_hand("Repel the Darkness", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Storm Crow", 1, 1, false)
-        .permanent_or_hand("Lightning Bolt", 1, 1, true)
-        .permanent_or_hand("Mountain", 1, 1, false)
+        .hand(0, "Repel the Darkness")
+        .battlefield(0, "Plains")
+        .battlefield(0, "Island")
+        .battlefield(0, "Forest")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(1, "Storm Crow")
+        .hand(1, "Lightning Bolt")
+        .battlefield(1, "Mountain")
         .library_card("Swamp", 0)
         .empty_libraries()
         .prepare();
     for (count, draw) in [(0, true), (1, false), (2, true)] {
         let mut g = Game::with_trace(prepared.clone(), TraceMode::Detailed);
-        let bear = Driver::object(&g, 4);
-        let crow = Driver::object(&g, 5);
+        let bear = g.obj(4);
+        let crow = g.obj(5);
         Driver::cast(&mut g, CardId(0));
         let d = targets(&mut g);
         let Shape::Pick { slots, .. } = &d.shape else {
@@ -292,12 +285,13 @@ fn optional_announced_group_resolves_zero_or_surviving_targets() {
         Driver::pay(&mut g, &[1, 2, 3]);
         if count > 0 {
             Driver::pass(&mut g);
-            Driver::cast(&mut g, CardId(6));
-            Driver::pick_object(&mut g, bear);
-            Driver::pay(&mut g, &[7]);
+            g.play_spell(6).target_obj(bear).pay(&[7]).to_priority();
         }
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(g.state.rules.objects[&CardId(5)].tapped, count == 2);
-        assert_eq!(zone(&g, 8) == (Zone::Hand { owner: PlayerId(0) }), draw);
+        assert_eq!(
+            g.card_zone(8).unwrap() == (Zone::Hand { owner: PlayerId(0) }),
+            draw
+        );
     }
 }

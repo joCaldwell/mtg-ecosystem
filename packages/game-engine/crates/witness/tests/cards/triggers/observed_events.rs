@@ -10,9 +10,9 @@ const WORTHY_KNIGHT: &str = record!("37733e29-3ade-4bfd-89c9-efd13b548a53");
 const STAFF: &str = record!("fc71710a-8294-4370-89da-7ab1c2b38d19");
 
 fn aim_at_player(g: &mut Game, player: PlayerId) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     let answer = d.pick_one(&Candidate::Player { player }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 fn clone_latest_trigger(forged: &mut Snapshot) {
@@ -29,31 +29,23 @@ fn clone_latest_trigger(forged: &mut Snapshot) {
 
 #[test]
 fn observed_events_warstorm_uses_the_entrants_departure_power() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[WARSTORM_SURGE], TurnStep::PrecombatMain)
-                .permanent_or_hand("Warstorm Surge", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Regress", 1, 1, true)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[3, 4]);
+    let mut g = mtg_witness::board_executes(&[WARSTORM_SURGE])
+        .battlefield(0, "Warstorm Surge")
+        .hand(0, "Grizzly Bears")
+        .hand(0, "Giant Growth")
+        .battlefield_n(0, "Forest", 3)
+        .hand(1, "Regress")
+        .battlefield_n(1, "Island", 3)
+        .battlefield(0, "Grizzly Bears")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    g.play_spell(1).pay(&[3, 4]).to_priority();
     drive(&mut g, &[], |g| {
         matches!(g.state.rules.frame, Frame::TriggerTargets { .. })
     });
     aim_at_player(&mut g, PlayerId(1));
-    let _ = Driver::request(&mut g, u64::MAX);
-    let entrant = Driver::object(&g, 1);
+    let _ = g.req();
+    let entrant = g.obj(1);
     assert!(triggered(&g));
 
     let mut duplicated: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
@@ -82,58 +74,53 @@ fn observed_events_warstorm_uses_the_entrants_departure_power() {
     };
     let mut wire = serde_json::to_value(&*binding).unwrap();
     // Another copy has the same printed characteristics but did not enter.
-    wire["objects"]["entered"]["facts"]["object"] =
-        serde_json::to_value(Driver::object(&g, 10)).unwrap();
+    wire["objects"]["entered"]["facts"]["object"] = serde_json::to_value(g.obj(10)).unwrap();
     *binding = serde_json::from_value(wire).unwrap();
     assert_forgery_rejected(&g, wrong_subject, "invalid triggered event object facts");
 
-    Driver::cast(&mut g, CardId(2));
-    Driver::pick_object(&mut g, entrant);
-    Driver::pay(&mut g, &[5]);
+    g.play_spell(2).target_obj(entrant).pay(&[5]).to_priority();
     drive(&mut g, &[], |g| {
         g.state.rules.stack.len() == 1 && triggered(g)
     });
     assert_eq!(g.current(entrant).unwrap().zone, Zone::Battlefield);
     Driver::pass(&mut g);
-    Driver::cast(&mut g, CardId(6));
-    Driver::pick_object(&mut g, entrant);
-    Driver::pay(&mut g, &[7, 8, 9]);
+    g.play_spell(6)
+        .target_obj(entrant)
+        .pay(&[7, 8, 9])
+        .to_priority();
     drive(&mut g, &[], |g| {
         g.state.rules.stack.len() == 1 && triggered(g)
     });
-    assert_ne!(Driver::object(&g, 1), entrant);
-    checked(&g);
-    let before = life(&g, 1);
+    assert_ne!(g.obj(1), entrant);
+    assert_restorable(&g);
+    let before = g.life(1);
     settle(&mut g);
-    assert_eq!(life(&g, 1), plus(&before, -5));
+    assert_eq!(g.life(1), plus(&before, -5));
     assert_recoverable((&g).into());
 }
 
 #[test]
 fn observed_events_each_successful_draw_fires_for_its_drawing_player() {
     for target in [PlayerId(0), PlayerId(1)] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[SHEOLDRED], TurnStep::PrecombatMain)
-                    .permanent_or_hand("Sheoldred, the Apocalypse", 0, 0, false)
-                    .permanent_or_hand("Sign in Blood", 0, 0, true)
-                    .permanent_or_hand("Swamp", 0, 0, false)
-                    .permanent_or_hand("Swamp", 0, 0, false),
-            ),
-            TraceMode::Detailed,
-        );
-        let before = life(&g, target.0 as usize);
+        let mut g = mtg_witness::board_executes(&[SHEOLDRED])
+            .battlefield(0, "Sheoldred, the Apocalypse")
+            .hand(0, "Sign in Blood")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Swamp")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let before = g.life(target.0 as usize as u8);
         Driver::cast(&mut g, CardId(1));
         aim_at_player(&mut g, target);
         Driver::pay(&mut g, &[2, 3]);
         drive(&mut g, &[], |g| {
             g.state.rules.stack.len() == 2 && triggered(g)
         });
-        checked(&g);
+        assert_restorable(&g);
         settle(&mut g);
         let delta = if target == PlayerId(0) { 2 } else { -6 };
-        assert_eq!(life(&g, target.0 as usize), plus(&before, delta));
-        assert_eq!(hand(&g, target.0), 2);
+        assert_eq!(g.life(target.0 as usize as u8), plus(&before, delta));
+        assert_eq!(g.hand_cards(target.0).len(), 2);
         assert_recoverable((&g).into());
     }
 }
@@ -141,26 +128,20 @@ fn observed_events_each_successful_draw_fires_for_its_drawing_player() {
 #[test]
 fn observed_events_becoming_target_survives_payment_only_for_completed_casts() {
     for complete in [false, true] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(
-                    &[THORN_LIEUTENANT, STORMCHASER_DRAKE],
-                    TurnStep::PrecombatMain,
-                )
-                .permanent_or_hand("Thorn Lieutenant", 1, 1, false)
-                .permanent_or_hand("Stormchaser Drake", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Giant Growth", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false),
-            ),
-            TraceMode::Detailed,
-        );
+        let mut g = mtg_witness::board_executes(&[THORN_LIEUTENANT, STORMCHASER_DRAKE])
+            .battlefield(1, "Thorn Lieutenant")
+            .battlefield(0, "Stormchaser Drake")
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Giant Growth")
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Forest")
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
         Driver::cast(&mut g, CardId(2));
-        let thorn = Driver::object(&g, 0);
+        let thorn = g.obj(0);
         Driver::pick_object(&mut g, thorn);
-        let _ = Driver::request(&mut g, u64::MAX);
-        checked(&g);
+        let _ = g.req();
+        assert_restorable(&g);
         for (field, value, error) in [
             (
                 "source/controller",
@@ -185,49 +166,44 @@ fn observed_events_becoming_target_survives_payment_only_for_completed_casts() {
         settle(&mut g);
         assert_eq!(g.state.rules.tokens.len(), usize::from(complete));
 
-        let cards_before = hand(&g, 0);
+        let cards_before = g.hand_cards(0).len();
         Driver::cast(&mut g, CardId(3));
-        let drake = Driver::object(&g, 1);
+        let drake = g.obj(1);
         Driver::pick_object(&mut g, drake);
         Driver::pay(&mut g, &[5]);
         settle(&mut g);
-        assert_eq!(hand(&g, 0), cards_before);
+        assert_eq!(g.hand_cards(0).len(), cards_before);
         assert_recoverable((&g).into());
     }
 }
 
 #[test]
 fn observed_events_spell_cast_subtype_and_mixed_entry_branch_resolve() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[STAFF, WORTHY_KNIGHT], TurnStep::PrecombatMain)
-                .permanent_or_hand("Staff of the Flame Magus", 0, 0, false)
-                .permanent_or_hand("Worthy Knight", 0, 0, false)
-                .permanent_or_hand("Worthy Knight", 0, 0, true)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, true),
-        ),
-        TraceMode::Detailed,
-    );
-    let before = life(&g, 0);
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[4, 5]);
+    let mut g = mtg_witness::board_executes(&[STAFF, WORTHY_KNIGHT])
+        .battlefield(0, "Staff of the Flame Magus")
+        .battlefield(0, "Worthy Knight")
+        .hand(0, "Worthy Knight")
+        .hand(0, "Lightning Bolt")
+        .battlefield_n(0, "Plains", 2)
+        .battlefield(0, "Mountain")
+        .hand(0, "Mountain")
+        .libraries("Island", 6)
+        .game(TraceMode::Detailed);
+    let before = g.life(0);
+    g.play_spell(2).pay(&[4, 5]).to_priority();
     settle(&mut g);
     assert_eq!(g.state.rules.tokens.len(), 1);
-    assert_eq!(life(&g, 0), before);
+    assert_eq!(g.life(0), before);
 
     Driver::cast(&mut g, CardId(3));
     aim_at_player(&mut g, PlayerId(1));
     Driver::pay(&mut g, &[6]);
     settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&before, 1));
-    let land = Driver::object(&g, 7);
+    assert_eq!(g.life(0), plus(&before, 1));
+    let land = g.obj(7);
     Driver::action(&mut g, Action::PlayLand { object: land });
     settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&before, 2));
+    assert_eq!(g.life(0), plus(&before, 2));
     assert_recoverable((&g).into());
 }
 
@@ -235,30 +211,26 @@ fn observed_events_spell_cast_subtype_and_mixed_entry_branch_resolve() {
 fn observed_events_warhound_compares_each_opponents_lands_separately() {
     const LOYAL_WARHOUND: &str = record!("cc6a83c7-e645-4a53-9550-be79b42cd851");
     for ahead in [false, true] {
-        let mut setup = board(&[LOYAL_WARHOUND], TurnStep::PrecombatMain)
+        let mut setup = mtg_witness::board_executes(&[LOYAL_WARHOUND])
             .seed([8; 32])
-            .permanent_or_hand("Loyal Warhound", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 2, 2, false)
-            .permanent_or_hand("Island", 2, 2, false)
+            .hand(0, "Loyal Warhound")
+            .battlefield_n(0, "Plains", 2)
+            .battlefield_n(1, "Island", 2)
+            .battlefield_n(2, "Island", 2)
             .library_card("Plains", 0);
         if ahead {
-            setup = setup.permanent_or_hand("Island", 1, 1, false);
+            setup = setup.battlefield(1, "Island");
         }
-        let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2]);
+        let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
+        g.play_spell(0).pay(&[1, 2]).to_priority();
         drive(&mut g, &[], |g| {
             triggered(g) || g.state.rules.stack.is_empty()
         });
-        let source = Driver::object(&g, 0);
-        let plains = Driver::object(&g, 7);
+        let source = g.obj(0);
+        let plains = g.obj(7);
         assert_eq!(triggered(&g), ahead);
         if ahead {
-            checked(&g);
+            assert_restorable(&g);
             let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
             let StackKind::Triggered {
                 match_condition, ..
@@ -279,7 +251,7 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
             // resolution check reads only the opponents still in the game.
             let mut left = g.fork();
             left.concede(PlayerId(1)).unwrap();
-            checked(&left);
+            assert_restorable(&left);
             settle(&mut left);
             assert_eq!(
                 left.current(plains).unwrap().zone,
@@ -294,7 +266,7 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
             });
             Driver::pick_object(&mut g, plains);
             settle(&mut g);
-            let fetched = g.current(Driver::object(&g, 7)).unwrap();
+            let fetched = g.current(g.obj(7)).unwrap();
             assert_eq!(fetched.zone, Zone::Battlefield);
             assert!(fetched.tapped);
             assert_eq!(intervening(&g, source), [(true, true), (false, true)]);
@@ -313,29 +285,28 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
 fn observed_events_surrak_rechecks_total_creature_power() {
     const SURRAK: &str = record!("fa56a5fa-ef96-404c-8fb6-d1f5fcebb52e");
     for enough_power in [false, true] {
-        let mut setup = board_with(compiled(&[SURRAK], false), TurnStep::PrecombatMain)
-            .permanent_or_hand("Surrak, the Hunt Caller", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        let mut setup = mtg_witness::board_defs(compiled(&[SURRAK], false))
+            .step(TurnStep::PrecombatMain)
+            .battlefield(0, "Surrak, the Hunt Caller")
+            .battlefield(0, "Grizzly Bears")
+            .hand(0, "Unsummon")
+            .battlefield(0, "Island")
+            .battlefield(1, "Grizzly Bears");
         if enough_power {
-            setup = setup.permanent_or_hand("Grizzly Bears", 0, 0, false);
+            setup = setup.battlefield(0, "Grizzly Bears");
         }
-        let mut game = Game::with_trace(prepare(setup), TraceMode::Detailed);
-        let surrak = Driver::object(&game, 0);
-        let target = Driver::object(&game, 1);
+        let mut game = setup.libraries("Island", 6).game(TraceMode::Detailed);
+        let surrak = game.obj(0);
+        let target = game.obj(1);
         drive(&mut game, &[], |g| {
             g.state.rules.turn.step == TurnStep::BeginningCombat
         });
         if enough_power {
             Driver::pick_object(&mut game, target);
             drive(&mut game, &[], triggered);
-            checked(&game);
-            let other = Driver::object(&game, 5);
-            Driver::cast(&mut game, CardId(2));
-            Driver::pick_object(&mut game, other);
-            Driver::pay(&mut game, &[3]);
+            assert_restorable(&game);
+            let other = game.obj(5);
+            game.play_spell(2).target_obj(other).pay(&[3]).to_priority();
             settle(&mut game);
         }
         assert_eq!(
@@ -346,7 +317,6 @@ fn observed_events_surrak_rechecks_total_creature_power() {
                 vec![(true, false)]
             }
         );
-        checked(&game);
-        assert_recoverable((&game).into());
+        game.checked_recoverable();
     }
 }

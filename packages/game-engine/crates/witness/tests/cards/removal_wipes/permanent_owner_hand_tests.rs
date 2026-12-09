@@ -8,12 +8,8 @@ use mtg_core::testkit::{Feature, ProfileError};
 fn prepared(rows: &[(&str, u8, u8, bool)], commander: bool) -> Prepared {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in [
-        include_str!(
-            "../../../../../tests/fixtures/cards/2fa763ad-4d94-4c3a-a099-13ac22c09ce4.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/9d8fe3f8-5027-4f9e-999e-e277caa96478.json"
-        ),
+        mtg_witness::record!("2fa763ad-4d94-4c3a-a099-13ac22c09ce4"),
+        mtg_witness::record!("9d8fe3f8-5027-4f9e-999e-e277caa96478"),
     ] {
         let mtg_compiler::CompileResult::Lowered { definition } =
             mtg_witness::compile(mtg_witness::CURRENT_MANIFEST, raw)
@@ -35,8 +31,7 @@ fn prepared(rows: &[(&str, u8, u8, bool)], commander: bool) -> Prepared {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board =
-        Board::new(catalog, "permanent-owner-hand-source-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "permanent-owner-hand-source-witness");
     for &(name, owner, controller, hand) in rows {
         board = board.permanent_or_hand(name, owner, controller, hand);
     }
@@ -60,7 +55,7 @@ fn announce(g: &mut Game, quantum: u64, card: u32) -> Decision<Rules> {
 fn pay(g: &mut Game, quantum: u64, target: ObjectId, lands: &[u32]) -> StackId {
     Driver::answer(g, quantum, g.next_test_decision().targets(vec![target]));
     for land in lands {
-        let land = Driver::object(g, *land);
+        let land = g.obj(*land);
         Driver::answer(g, quantum, g.next_test_decision().activate_mana(land));
     }
     Driver::answer(
@@ -100,7 +95,7 @@ fn pay(g: &mut Game, quantum: u64, target: ObjectId, lands: &[u32]) -> StackId {
         }
     ));
     for land in lands {
-        assert!(g.current(Driver::object(g, *land)).unwrap().tapped);
+        assert!(g.current(g.obj(*land)).unwrap().tapped);
     }
     g.top().unwrap().id
 }
@@ -161,7 +156,7 @@ fn permanent_owner_hand_regress_returns_land_and_borrowed_artifact_to_owner_with
         let quantum = u64::MAX;
         let mode = TraceMode::Detailed;
         let mut g = Game::with_trace(p.clone(), mode);
-        let target = Driver::object(&g, 0);
+        let target = g.obj(0);
         let r = announce(&mut g, quantum, 1);
         assert!(
             matches!(r,found @ Decision {reason:Reason::Targets{..},..} if found.objects_offered().contains(&target))
@@ -170,7 +165,7 @@ fn permanent_owner_hand_regress_returns_land_and_borrowed_artifact_to_owner_with
 
         finish(&mut g, quantum, None);
         completed(&g, stack, true);
-        let successor = Driver::object(&g, 0);
+        let successor = g.obj(0);
         assert_ne!(successor, target);
         assert!(g.current(target).is_err());
         assert_eq!(
@@ -199,7 +194,7 @@ fn permanent_owner_hand_commander_owner_chooses_hand_or_command_and_feature_guar
     );
     for to_command in [false, true] {
         let mut g = Game::with_trace(p.clone(), TraceMode::Detailed);
-        let target = Driver::object(&g, 0);
+        let target = g.obj(0);
         announce(&mut g, 1, 1);
         let stack = pay(&mut g, 1, target, &[2, 3]);
         for _ in 0..10 {
@@ -243,7 +238,7 @@ fn permanent_owner_hand_commander_owner_chooses_hand_or_command_and_feature_guar
         } else {
             Zone::Hand { owner: PlayerId(1) }
         };
-        assert_eq!(g.current(Driver::object(&g, 0)).unwrap().zone, zone);
+        assert_eq!(g.current(g.obj(0)).unwrap().zone, zone);
     }
     for feature in [Feature::Hosting, Feature::Search] {
         let mut profile = match_profile("commander-foundations-v1").unwrap().clone();

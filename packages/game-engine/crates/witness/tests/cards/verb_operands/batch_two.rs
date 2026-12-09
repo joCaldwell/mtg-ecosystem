@@ -6,19 +6,12 @@ use super::*;
 use mtg_witness::record as frozen;
 
 fn scenario(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen operand witness failed: {result:?}");
-        };
+    let catalog = mtg_witness::catalog_defs(cards.iter().copied().map(|raw| {
+        let definition = mtg_witness::lower(raw);
         definition_tiers(&definition).unwrap();
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "lane1-operands-b2").step(TurnStep::PrecombatMain)
+        definition
+    }));
+    Board::from_catalog(catalog, "lane1-operands-b2")
 }
 
 fn pick_player(game: &mut Game, player: PlayerId) {
@@ -62,22 +55,19 @@ fn color_cardinality_is_shared_by_move_and_sacrifice() {
     ] {
         let mut game = Game::new(
             scenario(&[card])
-                .permanent_or_hand(name, 0, 0, true)
-                .permanent_or_hand("Yargle and Multani", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Darksteel Myr", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
+                .hand(0, name)
+                .battlefield(0, "Yargle and Multani")
+                .battlefield(0, "Grizzly Bears")
+                .battlefield(0, "Darksteel Myr")
+                .battlefield_n(0, "Plains", 2)
+                .battlefield_n(0, "Forest", 2)
                 .empty_libraries()
                 .prepare(),
         );
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &lands);
+        game.play_spell(0).pay(&lands).to_priority();
         if destination != Zone::Exile {
             let request = choice(&mut game, Reason::ForcedSacrifice { previous: vec![] });
-            let multicolored = Driver::object(&game, 1);
+            let multicolored = game.obj(1);
             assert_eq!(request.objects_offered(), [multicolored]);
             Driver::answer(&mut game, 1, request.pick_objects(vec![multicolored]));
         }
@@ -87,7 +77,7 @@ fn color_cardinality_is_shared_by_move_and_sacrifice() {
             (2, Zone::Battlefield),
             (3, Zone::Battlefield),
         ] {
-            assert_eq!(game.zone(Driver::object(&game, id)), Some(zone));
+            assert_eq!(game.zone(game.obj(id)), Some(zone));
         }
     }
 }
@@ -100,16 +90,12 @@ fn chaotic_backlash_counts_the_target_players_permanents() {
     for quantum in [1, u64::MAX] {
         let mut game = Game::new(
             scenario(&[frozen!("be6cb3e6-7492-4e30-83a9-9bc413e50cdc")])
-                .permanent_or_hand("Chaotic Backlash", 0, 0, true)
-                .permanent_or_hand("Soul's Attendant", 1, 1, false)
-                .permanent_or_hand("Storm Crow", 1, 1, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Storm Crow", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
+                .hand(0, "Chaotic Backlash")
+                .battlefield(1, "Soul's Attendant")
+                .battlefield(1, "Storm Crow")
+                .battlefield(1, "Grizzly Bears")
+                .battlefield(0, "Storm Crow")
+                .battlefield_n(0, "Mountain", 5)
                 .empty_libraries()
                 .prepare(),
         );
@@ -130,12 +116,9 @@ fn coerced_confession_counts_creatures_milled_into_the_targets_graveyard() {
     for quantum in [1, u64::MAX] {
         let mut game = Game::new(
             scenario(&[frozen!("49b84c50-ca0a-4947-8225-ae41aa08e1f1")])
-                .permanent_or_hand("Coerced Confession", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
+                .hand(0, "Coerced Confession")
+                .battlefield(0, "Island")
+                .battlefield_n(0, "Forest", 4)
                 // Cards 6-9 are the top four of P1's library, 10 below them.
                 .library_card("Grizzly Bears", 1)
                 .library_card("Island", 1)
@@ -154,11 +137,11 @@ fn coerced_confession_counts_creatures_milled_into_the_targets_graveyard() {
         let hybrid = Driver::request(&mut game, 1);
         assert_eq!(hybrid.reason, Reason::ManaCostChoices);
         let blue = hybrid.pick_one(&hybrid.candidates[0]).unwrap();
-        game.respond(hybrid.player, hybrid.id, blue).unwrap();
+        game.reply(&hybrid, blue);
         pick_player(&mut game, PlayerId(1));
         Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
         resolve_at(&mut game, quantum);
-        let zone = |card| game.zone(Driver::object(&game, card));
+        let zone = |card| game.zone(game.obj(card));
         for card in 6..10 {
             assert_eq!(zone(card), Some(Zone::Graveyard { owner: PlayerId(1) }));
         }
@@ -174,23 +157,21 @@ fn coerced_confession_counts_creatures_milled_into_the_targets_graveyard() {
 fn draw_quantity_uses_completed_draws_and_keeps_choices_private() {
     let mut game = Game::new(
         scenario(&[frozen!("46db3dc2-9eb1-4be3-96f9-0013119fcd97")])
-            .permanent_or_hand("Ancient Excavation", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Darksteel Myr", 0, 0, true)
+            .hand(0, "Ancient Excavation")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Island")
+            .battlefield_n(0, "Forest", 2)
+            .hand(0, "Grizzly Bears")
+            .hand(0, "Darksteel Myr")
             .library_card("Island", 0)
             .empty_libraries()
             .prepare(),
     );
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
+    game.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
     let request = choice(&mut game, Reason::ResolveDiscard);
     assert_eq!(request.player, PlayerId(0));
     assert_eq!(request.required_count(), 1);
-    let drawn = Driver::object(&game, 7);
+    let drawn = game.obj(7);
     assert!(request.objects_offered().contains(&drawn));
     let QueryResult::Complete(QueryValue::Observation(other_seat)) =
         game.observe(PlayerId(1), Budget::unlimited())

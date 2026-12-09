@@ -23,18 +23,9 @@ fn activate(object: ObjectId, index: u32) -> Action<Rules> {
     }
 }
 
-fn observation(g: &Game, player: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        g.observe(player, Budget::unlimited())
-    else {
-        panic!("expected an observation");
-    };
-    observation
-}
-
 fn mana_template(g: &Game, viewer: PlayerId, object: ObjectId) -> Option<PredefinedToken> {
     let handle = g.handle_for(viewer, object).unwrap();
-    observation(g, viewer)
+    g.observe_seat(viewer.0)
         .view
         .objects
         .into_iter()
@@ -46,25 +37,22 @@ fn mana_template(g: &Game, viewer: PlayerId, object: ObjectId) -> Option<Predefi
 }
 
 fn dragon_board(board: Board) -> Board {
-    let mut board = board.permanent_or_hand("Rapacious Dragon", 0, 0, true);
-    for _ in 0..5 {
-        board = board.permanent_or_hand("Mountain", 0, 0, false);
-    }
     board
+        .hand(0, "Rapacious Dragon")
+        .battlefield_n(0, "Mountain", 5)
 }
 
 fn dragon_treasures(g: &mut Game) -> [Object; 2] {
-    Driver::cast(g, CardId(0));
-    Driver::pay(g, &[1, 2, 3, 4, 5]);
-    resolve(g);
+    g.play_spell(0).pay(&[1, 2, 3, 4, 5]).to_priority();
+    g.settle_and_recover();
     tokens(g, P0, "Treasure Token").try_into().unwrap()
 }
 
 fn animate_treasure(g: &mut Game, treasure: ObjectId, animist: u32, forests: &[u32]) {
-    Driver::action(g, activate(Driver::object(g, animist), 0));
+    Driver::action(g, activate(g.obj(animist), 0));
     Driver::pick_object(g, treasure);
     Driver::pay(g, forests);
-    resolve(g);
+    g.settle_and_recover();
     assert!(
         g.characteristics(treasure)
             .unwrap()
@@ -82,14 +70,12 @@ fn mana_template_tracks_layered_and_resolved_ability_loss() {
                 DRESS_DOWN,
                 TURN_TO_FROG,
             ]))
-            .permanent_or_hand("Alloy Animist", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Dress Down", 1, 1, true)
-            .permanent_or_hand("Turn to Frog", 1, 1, true)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false),
+            .battlefield(0, "Alloy Animist")
+            .battlefield_n(0, "Forest", 3)
+            .hand(1, "Dress Down")
+            .hand(1, "Turn to Frog")
+            .battlefield(1, "Island")
+            .battlefield(1, "Island"),
         );
         let [animated, artifact] = dragon_treasures(&mut g);
         animate_treasure(&mut g, animated.id, 6, &[7, 8, 9]);
@@ -103,7 +89,7 @@ fn mana_template_tracks_layered_and_resolved_ability_loss() {
             Driver::pick_object(&mut g, animated.id);
         }
         Driver::pay(&mut g, &[12, 13]);
-        resolve(&mut g);
+        g.settle_and_recover();
         let restored = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
         for viewer in [P0, P1] {
             for game in [&g, &restored] {
@@ -164,13 +150,13 @@ fn finish_discard_cost(g: &mut Game, discard: ObjectId) {
         },
     );
     assert_recoverable_pending(g);
-    let before = observation(g, P1);
+    let before = g.observe_seat(P1.0);
     assert!(before.decision.is_none());
     let choice_candidate = Candidate::Object { object: discard };
     let answer = choice.pick_one(&choice_candidate).unwrap();
     assert!(g.respond(P1, choice.id, answer).is_err());
     select(g, &choice, &choice_candidate);
-    assert_eq!(observation(g, P1), before);
+    assert_eq!(g.observe_seat(P1.0), before);
     let next = Driver::request(g, 1);
     if next.reason == Reason::OrderCosts {
         assert_recoverable_pending(g);
@@ -185,17 +171,16 @@ fn finish_discard_cost(g: &mut Game, discard: ObjectId) {
 fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
     let mut g = game(
         board(&[FOUNTAIN, RIP])
-            .permanent_or_hand("Blood Fountain", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Rest in Peace", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Swamp", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, true),
+            .hand(0, "Blood Fountain")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Island")
+            .battlefield(1, "Rest in Peace")
+            .hand(0, "Grizzly Bears")
+            .battlefield(1, "Swamp")
+            .hand(1, "Grizzly Bears"),
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1]);
-    resolve(&mut g);
+    g.play_spell(0).pay(&[1]).to_priority();
+    g.settle_and_recover();
     let [blood]: [Object; 1] = tokens(&g, P0, "Blood Token").try_into().unwrap();
     assert_token(&g, blood.id, PredefinedToken::Blood);
     let identity = &g.state.rules.tokens[&blood.id.card];
@@ -246,7 +231,7 @@ fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
             .is_err()
     );
     select(&mut g, &decision, &offered);
-    let discard = Driver::object(&g, 4);
+    let discard = g.obj(4);
     let mut unpaid = g.fork();
     Driver::pay(&mut unpaid, &[]);
     assert_eq!(Driver::request(&mut unpaid, 1).reason, Reason::Priority);
@@ -301,7 +286,7 @@ fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
             Err(error) if error.contains("snapshot chosen-object cost outcome invariant")
         ));
     }
-    resolve(&mut g);
+    g.settle_and_recover();
     assert_eq!(hand(&g).len(), 1);
 }
 
@@ -309,20 +294,15 @@ fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
 fn blood_servitor_batches_doubled_blood_and_requires_a_card_to_discard() {
     let mut g = game(
         board(&[SERVITOR, DOUBLE])
-            .permanent_or_hand("Blood Servitor", 0, 0, true)
-            .permanent_or_hand("Doubling Season", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Blood Servitor", 1, 1, true)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false),
+            .hand(0, "Blood Servitor")
+            .battlefield(0, "Doubling Season")
+            .battlefield_n(0, "Island", 4)
+            .hand(1, "Blood Servitor")
+            .battlefield_n(1, "Island", 2)
+            .battlefield(1, "Island"),
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4]);
-    resolve(&mut g);
+    g.play_spell(0).pay(&[2, 3, 4]).to_priority();
+    g.settle_and_recover();
     let blood = tokens(&g, P0, "Blood Token");
     assert_eq!(blood.len(), 2);
     assert!(tokens(&g, P1, "Blood Token").is_empty());
@@ -354,12 +334,11 @@ fn blood_servitor_batches_doubled_blood_and_requires_a_card_to_discard() {
             Reason::Blockers => d.block(vec![]),
             _ => panic!("unexpected turn decision: {d:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     assert!(reached);
-    Driver::cast(&mut g, CardId(6));
-    Driver::pay(&mut g, &[7, 8, 9]);
-    resolve(&mut g);
+    g.play_spell(6).pay(&[7, 8, 9]).to_priority();
+    g.settle_and_recover();
     let creation = g
         .trace()
         .occurrences()
@@ -377,25 +356,25 @@ fn blood_servitor_batches_doubled_blood_and_requires_a_card_to_discard() {
 fn cookbook_food_restores_from_an_activation_and_can_be_eaten() {
     let mut g = game(
         board(&[COOKBOOK])
-            .permanent_or_hand("The Underworld Cookbook", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false),
+            .battlefield(0, "The Underworld Cookbook")
+            .hand(0, "Grizzly Bears")
+            .battlefield(0, "Island")
+            .battlefield(0, "Island"),
     );
-    let cookbook = Driver::object(&g, 0);
+    let cookbook = g.obj(0);
     Driver::action(&mut g, activate(cookbook, 0));
-    let discard = Driver::object(&g, 1);
+    let discard = g.obj(1);
     finish_discard_cost(&mut g, discard);
     assert_eq!(
         g.state.rules.objects[&discard.card].zone,
         Zone::Graveyard { owner: P0 }
     );
-    resolve(&mut g);
+    g.settle_and_recover();
     let [food]: [Object; 1] = tokens(&g, P0, "Food Token").try_into().unwrap();
     assert_token(&g, food.id, PredefinedToken::Food);
     Driver::action(&mut g, activate(food.id, 0));
     Driver::pay(&mut g, &[2, 3]);
-    resolve(&mut g);
+    g.settle_and_recover();
     assert_eq!(g.state.rules.players[0].life, 43.into());
     assert!(g.object_id(food.id.card).is_none());
 }

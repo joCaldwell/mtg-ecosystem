@@ -29,21 +29,13 @@ fn catalog() -> Catalog {
     ])
 }
 
-fn board_with(catalog: Catalog) -> Board {
-    Board::from_catalog(catalog, "payment-advice")
-}
-
 fn board() -> Board {
-    board_with(catalog())
-}
-
-fn observe(game: &Game, seat: u8) -> Observation {
-    game.observe_seat(seat)
+    Board::from_catalog(catalog(), "payment-advice")
 }
 
 fn read(game: &mut Game, seat: u8) -> Observation {
-    Driver::request(game, u64::MAX);
-    observe(game, seat)
+    game.req();
+    game.observe_seat(seat)
 }
 
 fn advice(game: &Game, view: &Observation) -> Option<PaymentAdvice> {
@@ -51,7 +43,7 @@ fn advice(game: &Game, view: &Observation) -> Option<PaymentAdvice> {
 }
 
 pub(super) fn assert_no_advice(game: &Game, seat: PlayerId) {
-    let view = observe(game, seat.0);
+    let view = game.observe_seat(seat.0);
     assert!(matches!(
         view.decision.as_ref().unwrap().shape,
         Shape::Pay { .. }
@@ -73,7 +65,7 @@ fn answer(game: &mut Game, view: &Observation, answer: Answer) {
 
 fn mutation(game: &mut Game, card: u32, x: i64, colors: [Color; 2]) {
     Driver::cast(game, CardId(card));
-    let decision = Driver::request(game, u64::MAX);
+    let decision = game.req();
     assert_eq!(decision.reason, Reason::ManaCostChoices);
     let picks = colors
         .map(|color| {
@@ -87,7 +79,7 @@ fn mutation(game: &mut Game, card: u32, x: i64, colors: [Color; 2]) {
         })
         .into();
     Driver::answer(game, u64::MAX, Answer::Pick { picks });
-    let decision = Driver::request(game, u64::MAX);
+    let decision = game.req();
     assert_eq!(decision.reason, Reason::AnnounceX);
     Driver::answer(game, u64::MAX, Answer::Number { value: x.into() });
 }
@@ -197,11 +189,10 @@ fn activate(game: &mut Game, mut view: Observation, step: &ActivationAdvice) -> 
 fn confirmed_payment_advice_uses_fresh_offers_until_the_same_spell_is_paid() {
     let mut game = Game::new(
         board()
-            .permanent_or_hand("Biomass Mutation", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Gilded Lotus", 0, 0, false)
+            .hand(0, "Biomass Mutation")
+            .battlefield_n(0, "Forest", 2)
+            .battlefield(0, "Island")
+            .battlefield(0, "Gilded Lotus")
             .empty_libraries()
             .prepare(),
     );
@@ -293,32 +284,28 @@ fn advice_ignores_unseen_hand_library_and_face_down_identities() {
         };
         let mut game = Game::new(
             board()
-                .permanent_or_hand(
+                .hand(
+                    0,
                     if morph {
                         "Ainok Survivalist"
                     } else {
                         "Thelonite Hermit"
                     },
-                    0,
-                    0,
-                    true,
                 )
-                .permanent_or_hand(if hand { "Mana Reflection" } else { "Swamp" }, 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Biomass Mutation", 1, 1, true)
-                .permanent_or_hand("Forest", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
+                .hand(0, if hand { "Mana Reflection" } else { "Swamp" })
+                .battlefield_n(0, "Forest", 3)
+                .hand(1, "Biomass Mutation")
+                .battlefield(1, "Forest")
+                .battlefield(1, "Island")
                 .library_card(first, 0)
                 .library_card(second, 0)
                 .empty_libraries()
                 .prepare(),
         );
-        let card = Driver::object(&game, 0);
+        let card = game.obj(0);
         Driver::action(&mut game, Action::CastFaceDown { card });
         Driver::pay(&mut game, &[2, 3, 4]);
-        resolve_stack(&mut game);
+        game.settle_stack();
         Driver::pass(&mut game);
         mutation(&mut game, 5, 0, [Color::G, Color::U]);
         let view = read(&mut game, 1);
@@ -348,11 +335,11 @@ fn advice_ignores_unseen_hand_library_and_face_down_identities() {
 fn advice_declines_offered_land_under_blood_moon() {
     let mut game = Game::new(
         board()
-            .permanent_or_hand("Biomass Mutation", 0, 0, true)
-            .permanent_or_hand("Crumbling Necropolis", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Blood Moon", 1, 1, false)
+            .hand(0, "Biomass Mutation")
+            .battlefield(0, "Crumbling Necropolis")
+            .battlefield(0, "Forest")
+            .battlefield(0, "Island")
+            .battlefield(1, "Blood Moon")
             .empty_libraries()
             .prepare(),
     );
@@ -364,20 +351,13 @@ fn advice_declines_offered_land_under_blood_moon() {
     assert!(read(&mut game, 0).view.stack.last().unwrap().cast_complete);
 }
 
-fn resolve_stack(game: &mut Game) {
-    while !game.state.rules.stack.is_empty() {
-        Driver::pass(game);
-        Driver::request(game, u64::MAX);
-    }
-}
-
 #[test]
 fn payment_advice_spends_eligible_restricted_mana() {
     let mut game = Game::new(
         board()
-            .permanent_or_hand("Dragon Hatchling", 0, 0, true)
-            .permanent_or_hand("Lapis Orb of Dragonkind", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
+            .hand(0, "Dragon Hatchling")
+            .battlefield(0, "Lapis Orb of Dragonkind")
+            .battlefield(0, "Mountain")
             .libraries("Island", 4)
             .prepare(),
     );

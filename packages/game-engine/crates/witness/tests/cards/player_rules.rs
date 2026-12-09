@@ -81,10 +81,6 @@ fn object(g: &Game, id: u32) -> TargetEntity {
     TargetEntity::Object { object: g.obj(id) }
 }
 
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.life(seat.0)
-}
-
 fn live(g: &Game, seat: PlayerId) -> bool {
     g.state.rules.players[usize::from(seat.0)].status == PlayerStatus::Live
 }
@@ -97,15 +93,6 @@ fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
         .iter()
         .map(|p| p.restrictions.clone())
         .collect()
-}
-
-fn hand(g: &Game, seat: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: seat })
-        .count()
 }
 
 /// The next decision that isn't priority, passing priority until then.
@@ -123,7 +110,7 @@ fn next_choice(g: &mut Game) -> Option<Decision<Rules>> {
                 action: Action::Pass,
             })
             .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
+        g.reply(&d, pass);
     }
     panic!("no decision");
 }
@@ -164,22 +151,22 @@ fn platinum_emperion_keeps_its_controllers_life_total() {
             ]
         );
         let changed = |delta: i64| if emperion { 0 } else { delta };
-        let start = life(&g, P0);
+        let start = g.life(P0.0);
 
         resolve(&mut g, 4, vec![player(P0)]);
-        assert_eq!(life(&g, P0), plus(&start, changed(-3)));
-        let start = life(&g, P0);
+        assert_eq!(g.life(P0.0), plus(&start, changed(-3)));
+        let start = g.life(P0.0);
         let target = object(&g, 7);
         resolve(&mut g, 5, vec![target]);
-        assert_eq!(life(&g, P0), plus(&start, changed(2)));
-        let (start, cards) = (life(&g, P0), hand(&g, P0));
+        assert_eq!(g.life(P0.0), plus(&start, changed(2)));
+        let (start, cards) = (g.life(P0.0), g.hand_cards(P0.0).len());
         resolve(&mut g, 6, vec![player(P0)]);
-        assert_eq!(life(&g, P0), plus(&start, changed(-2)));
-        assert_eq!(hand(&g, P0), cards + 1, "drew two, cast one");
+        assert_eq!(g.life(P0.0), plus(&start, changed(-2)));
+        assert_eq!(g.hand_cards(P0.0).len(), cards + 1, "drew two, cast one");
 
         // CR 702.15b: lifelink damage gains life for its controller.
-        let (start, other) = (life(&g, P0), life(&g, P1));
-        let nighthawk = Driver::object(&g, 8);
+        let (start, other) = (g.life(P0.0), g.life(P1.0));
+        let nighthawk = g.obj(8);
         Driver::action(
             &mut g,
             Action::ActivateAbility {
@@ -187,13 +174,13 @@ fn platinum_emperion_keeps_its_controllers_life_total() {
                 ability: ActivatedAbilityIdentity::Printed { index: 0 },
             },
         );
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         g.respond(r.player, r.id, r.entity_targets(vec![player(P1)]))
             .unwrap();
         assert!(next_choice(&mut g).is_none());
         checked(&g);
-        assert_eq!(life(&g, P1), plus(&other, -1));
-        assert_eq!(life(&g, P0), plus(&start, changed(1)));
+        assert_eq!(g.life(P1.0), plus(&other, -1));
+        assert_eq!(g.life(P0.0), plus(&start, changed(1)));
     }
 }
 
@@ -224,13 +211,13 @@ fn erebos_stops_only_opponents_gaining_life() {
             restrictions(&g),
             [vec![], blocked.clone(), blocked.clone(), blocked]
         );
-        let (mine, theirs) = (life(&g, P0), life(&g, P1));
+        let (mine, theirs) = (g.life(P0.0), g.life(P1.0));
         let target = object(&g, 4);
         resolve(&mut g, 2, vec![target]);
-        assert_eq!(life(&g, P1), plus(&theirs, if erebos { 0 } else { 2 }));
+        assert_eq!(g.life(P1.0), plus(&theirs, if erebos { 0 } else { 2 }));
         let target = object(&g, 5);
         resolve(&mut g, 3, vec![target]);
-        assert_eq!(life(&g, P0), plus(&mine, 2));
+        assert_eq!(g.life(P0.0), plus(&mine, 2));
     }
 }
 
@@ -265,7 +252,7 @@ fn platinum_angel_holds_off_a_life_loss_until_it_leaves() {
             );
         }
         resolve(&mut g, 4, vec![player(P0)]);
-        assert_eq!(life(&g, P0), Quantity::from(-1));
+        assert_eq!(g.life(P0.0), Quantity::from(-1));
         assert_eq!(live(&g, P0), angel);
         if angel {
             let target = object(&g, 6);
@@ -294,7 +281,7 @@ fn pass_until(g: &mut Game, stop: impl Fn(&Game) -> bool) -> Option<PlayerId> {
             Reason::Blockers => d.block(vec![]),
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, a).unwrap();
+        g.reply(&d, a);
     }
     panic!("the stop condition never held");
 }
@@ -311,7 +298,7 @@ fn door_board(extra: &[(&str, u8, bool)]) -> Board {
 
 /// Seat 0 activates the Door at `target`, with priority back.
 fn open_door(g: &mut Game, target: PlayerId) {
-    let object = Driver::object(g, 0);
+    let object = g.obj(0);
     Driver::action(
         g,
         Action::ActivateAbility {
@@ -363,10 +350,7 @@ fn an_effect_wins_or_loses_the_game() {
         checked(&g);
         assert_eq!(live(&g, P1), angel);
         assert!(live(&g, P0) && live(&g, P2) && live(&g, P3));
-        assert_eq!(
-            g.zone(Driver::object(&g, 0)),
-            Some(Zone::Graveyard { owner: P0 })
-        );
+        assert_eq!(g.zone(g.obj(0)), Some(Zone::Graveyard { owner: P0 }));
     }
 
     // Seat 0 opens the Door at itself above seat 1's Lightning Bolt at seat
@@ -375,7 +359,7 @@ fn an_effect_wins_or_loses_the_game() {
         ("Mountain", 1, false),
         ("Lightning Bolt", 1, true),
     ]));
-    let before = life(&g, P2);
+    let before = g.life(P2.0);
     Driver::pass(&mut g);
     g.play_spell(12).target_player(P2.0).to_priority();
     pass_until(&mut g, |g| g.next_test_decision().player == P0);
@@ -384,7 +368,7 @@ fn an_effect_wins_or_loses_the_game() {
     assert_eq!(pass_until(&mut g, settled), None);
     checked(&g);
     assert!(!live(&g, P0) && live(&g, P1) && live(&g, P2) && live(&g, P3));
-    assert_eq!(life(&g, P2), plus(&before, -3));
+    assert_eq!(g.life(P2.0), plus(&before, -3));
 
     // With seats 2 and 3 gone, seat 1's loss leaves seat 0 the winner.
     let mut g = game(door_board(&[]));

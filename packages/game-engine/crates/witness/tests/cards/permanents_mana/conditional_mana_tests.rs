@@ -32,13 +32,13 @@ fn make_game(board: Board) -> Game {
 }
 
 fn activate(game: &mut Game, card: u32) {
-    let source = Driver::object(game, card);
-    let offer = Driver::request(game, u64::MAX);
+    let source = game.obj(card);
+    let offer = game.req();
     Driver::answer(game, u64::MAX, offer.activate_mana(source));
 }
 
 fn choose_color(game: &mut Game, expected: &[Color], color: Color) {
-    let offer = Driver::request(game, u64::MAX);
+    let offer = game.req();
     assert!(matches!(offer.reason, Reason::ManaColor { .. }));
     assert_eq!(
         offer.candidates,
@@ -56,10 +56,7 @@ fn choose_color(game: &mut Game, expected: &[Color], color: Color) {
 }
 
 fn produced(game: &mut Game, color: Color, amount: i64) {
-    assert!(matches!(
-        Driver::request(game, u64::MAX).reason,
-        Reason::Priority
-    ));
+    assert!(matches!(game.req().reason, Reason::Priority));
     assert_eq!(
         game.state.rules.players[0].mana,
         BTreeMap::from([(color, amount.into())])
@@ -74,7 +71,7 @@ fn conditional_mana_tests_live_controlled_power_in_both_output_shapes() {
             let mut game = make_game(
                 board(record, 0)
                     .permanent_or_hand("Colossal Dreadmaw", 0, controller, false)
-                    .permanent_or_hand("Grizzly Bears", 0, 0, false),
+                    .battlefield(0, "Grizzly Bears"),
             );
             activate(&mut game, 0);
             if expected_color == Color::B {
@@ -95,11 +92,11 @@ fn conditional_mana_checks_land_play_for_production_and_could_produce() {
         for through_pool in [false, true] {
             let mut game = make_game(
                 board(RIVER, 0)
-                    .permanent_or_hand("Forest", 0, 0, true)
-                    .permanent_or_hand("Reflecting Pool", 0, 0, false),
+                    .hand(0, "Forest")
+                    .battlefield(0, "Reflecting Pool"),
             );
             if play {
-                let object = Driver::object(&game, 1);
+                let object = game.obj(1);
                 Driver::action(&mut game, Action::PlayLand { object });
             }
             activate(&mut game, if through_pool { 2 } else { 0 });
@@ -122,9 +119,9 @@ fn conditional_mana_checks_land_play_for_production_and_could_produce() {
 fn assembled_tron_lands_each_read_their_own_compound_condition() {
     let mut game = make_game(
         tron()
-            .permanent_or_hand("Urza's Tower", 0, 0, false)
-            .permanent_or_hand("Urza's Mine", 0, 0, false)
-            .permanent_or_hand("Urza's Power Plant", 0, 0, false),
+            .battlefield(0, "Urza's Tower")
+            .battlefield(0, "Urza's Mine")
+            .battlefield(0, "Urza's Power Plant"),
     );
     for (card, total) in [(0, 3), (1, 5), (2, 7)] {
         activate(&mut game, card);
