@@ -470,7 +470,15 @@ fn apply_entry_replacements(
     for (kind, count) in modifiers.counters {
         counters.entry(kind.clone()).or_default().add(count);
     }
-    own_entry_statics(txn, previous, entrant, definition, modifiers, token, &mut counters)?;
+    own_entry_statics(
+        txn,
+        previous,
+        entrant,
+        definition,
+        modifiers,
+        token,
+        &mut counters,
+    )?;
     for (kind, count) in counters {
         let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
         entrant.add_counters(

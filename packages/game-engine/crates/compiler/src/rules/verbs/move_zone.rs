@@ -379,6 +379,44 @@ pub(super) fn chosen(
     })))
 }
 
+/// CR 122.6, 614.1c: the counters a battlefield move gives its entrant.
+/// Every other entry modifier stays refused.
+fn entry_counters(
+    entry: Option<&ast::BattlefieldEntryModifiers>,
+) -> Result<Vec<kir::EntryCounter>, Failure> {
+    let Some(entry) = entry else {
+        return Ok(vec![]);
+    };
+    let ast::BattlefieldEntryModifiers {
+        counters,
+        attacking: None,
+        blocking: None,
+        attached_to: None,
+        face: None,
+        face_down: None,
+    } = entry
+    else {
+        return Err(step("move-zone", "entry_modifier"));
+    };
+    // `additional` reads the same: one sum with the entrant's own (CR 122.6).
+    counters
+        .iter()
+        .flatten()
+        .map(|item| {
+            if item.entrant_type.is_some() {
+                return Err(step("move-zone", "entry_counter_entrant_type"));
+            }
+            let count = crate::operands::fixed_count(&item.count)
+                .filter(|count| *count > 0)
+                .ok_or_else(|| step("move-zone", "entry_counter_count"))?;
+            Ok(kir::EntryCounter {
+                counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
+                amount: kir::Amount::fixed(i64::from(count)),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,42 +480,4 @@ mod tests {
             }
         );
     }
-}
-
-/// CR 122.6, 614.1c: the counters a battlefield move gives its entrant.
-/// Every other entry modifier stays refused.
-fn entry_counters(
-    entry: Option<&ast::BattlefieldEntryModifiers>,
-) -> Result<Vec<kir::EntryCounter>, Failure> {
-    let Some(entry) = entry else {
-        return Ok(vec![]);
-    };
-    let ast::BattlefieldEntryModifiers {
-        counters,
-        attacking: None,
-        blocking: None,
-        attached_to: None,
-        face: None,
-        face_down: None,
-    } = entry
-    else {
-        return Err(step("move-zone", "entry_modifier"));
-    };
-    // `additional` reads the same: one sum with the entrant's own (CR 122.6).
-    counters
-        .iter()
-        .flatten()
-        .map(|item| {
-            if item.entrant_type.is_some() {
-                return Err(step("move-zone", "entry_counter_entrant_type"));
-            }
-            let count = crate::operands::fixed_count(&item.count)
-                .filter(|count| *count > 0)
-                .ok_or_else(|| step("move-zone", "entry_counter_count"))?;
-            Ok(kir::EntryCounter {
-                counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
-                amount: kir::Amount::fixed(i64::from(count)),
-            })
-        })
-        .collect()
 }
