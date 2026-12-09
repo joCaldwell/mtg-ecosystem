@@ -199,18 +199,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             continue;
         };
         let own = txn.physical_definition(object.id.card)?;
-        let Some(StaticEffect::EnterAsCopy { duration, .. }) = own
-            .face(object.id.face)
-            .and_then(battlefield_entry::own_entry_copy)
-        else {
-            return Err("snapshot has an impossible copy".into());
-        };
-        // CR 514.2, 514.3a: an end-of-turn copy ends in the next cleanup
-        // step, so it entered this turn or in the last one's cleanup.
-        let recent = object
-            .battlefield_entry_turn
-            .is_some_and(|turn| turn + 1 >= s.rules.turn.number);
-        if object.zone != Zone::Battlefield || (duration.is_some() && !recent) || !copy.valid(txn) {
+        if object.zone != Zone::Battlefield
+            || !own.face(object.id.face).is_some_and(|face| {
+                face.static_abilities
+                    .iter()
+                    .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
+            })
+            || !copy.valid(txn)
+        {
             return Err("snapshot has an impossible copy".into());
         }
     }

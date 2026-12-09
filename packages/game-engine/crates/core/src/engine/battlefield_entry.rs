@@ -403,7 +403,7 @@ pub(super) fn entry_definition<'a>(
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
     Ok(
-        if entrant.face_down || matches!(entrant.copy, Some(CopiedValues::FaceDown)) {
+        if entrant.face_down || matches!(entrant.copy, Some(CopiedValues::FaceDown { .. })) {
             face_down::face_down_definition()
         } else if let Some(CopiedValues::Card { key, .. }) = entrant.copy {
             // CR 707.5: the values it enters as a copy of.
@@ -438,51 +438,72 @@ fn apply_entry_replacements(
     let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
     // CR 616.1c, 707.5: entering as a copy is applied before any other
     // entry replacement, and the copied values bring their own (CR 707.6).
-    if let Some(StaticEffect::EnterAsCopy {
+    // CR 614.12: a copied "enters as a copy" rule then applies in turn; a
+    // face whose rule already applied doesn't apply again (CR 614.5).
+    let mut rule = own_entry_copy(definition);
+    let mut applied_keys = std::collections::BTreeSet::new();
+    let mut copying = None;
+    let mut last = None;
+    while let Some(StaticEffect::EnterAsCopy {
         choices,
         optional,
         exceptions,
         counters: extra,
         tapped,
-        ..
-    }) = own_entry_copy(definition)
+    }) = rule
         && !txn
             .prospective_entry(entrant, token)?
             .printed_abilities_lost
     {
         let candidates = txn.entry_candidates(entrant, choices)?;
-        if !candidates.is_empty()
-            && let Some(original) =
-                txn.entry_copy(previous, entrant.controller, candidates, *optional)?
-        {
-            // CR 707.9a-b: the exceptions are part of the copied values.
-            let mut values = CopiedValues::of(txn, original)?;
-            values.change(exceptions);
-            entrant.copy = Some(values);
-            definition = entry_definition(txn, entrant, token)?;
-            // CR 707.9f: "if it's a creature" reads the copy as the other
-            // exceptions leave it. CR 707.9e: these counters aren't
-            // copiable; they join the entrant's own (CR 122.6).
-            let copied = txn
-                .copied_definition(entrant.id, false, entrant.copy.as_ref())?
-                .characteristics()?;
-            for row in extra {
-                if copied.has_type(row.if_type) {
-                    let amount = row
-                        .entry
-                        .amount
-                        .as_fixed()
-                        .ok_or("entry-copy counters are a fixed count")?;
-                    counters
-                        .entry(row.entry.counter.clone())
-                        .or_default()
-                        .add(amount);
-                }
+        let Some(original) = (!candidates.is_empty())
+            .then(|| txn.entry_copy(previous, entrant.controller, candidates, *optional, copying))
+            .transpose()?
+            .flatten()
+        else {
+            break;
+        };
+        // CR 707.9a-b: the exceptions are part of the copied values.
+        let mut values = CopiedValues::of(txn, original)?;
+        values.change(exceptions);
+        let key = match &values {
+            CopiedValues::Card { key, .. } => Some(*key),
+            CopiedValues::FaceDown { .. } => None,
+        };
+        entrant.copy = Some(values);
+        copying = Some(original);
+        definition = entry_definition(txn, entrant, token)?;
+        // CR 707.9e: a later copy effect undoes an earlier one's
+        // additional effects.
+        last = Some((extra, *tapped));
+        rule = match key {
+            Some(key) if applied_keys.insert(key) => own_entry_copy(definition),
+            _ => None,
+        };
+    }
+    if let Some((extra, tapped)) = last {
+        // CR 707.9f: "if it's a creature" reads the copy as the other
+        // exceptions leave it. CR 707.9e: these counters aren't copiable;
+        // they join the entrant's own (CR 122.6).
+        let copied = txn
+            .copied_definition(entrant.id, false, entrant.copy.as_ref())?
+            .characteristics()?;
+        for row in extra {
+            if copied.has_type(row.if_type) {
+                let amount = row
+                    .entry
+                    .amount
+                    .as_fixed()
+                    .ok_or("entry-copy counters are a fixed count")?;
+                counters
+                    .entry(row.entry.counter.clone())
+                    .or_default()
+                    .add(amount);
             }
-            entrant.tapped |= *tapped;
-            if !entrant.tapped {
-                entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
-            }
+        }
+        entrant.tapped |= tapped;
+        if !entrant.tapped {
+            entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
         }
     }
     let mut applied = vec![];

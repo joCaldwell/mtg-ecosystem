@@ -91,8 +91,7 @@ pub enum StaticEffect {
     /// enter as a copy of a permanent matching `choices` on the battlefield
     /// as it was before the entry; with `optional`, they may decline.
     /// `exceptions` modify the copied values (CR 707.9b). When a copy is
-    /// chosen it enters `tapped` and with `counters` (CR 707.9e), and with a
-    /// `duration` the copy ends then (CR 611.2a, 514.2); none of these is
+    /// chosen it enters `tapped` and with `counters` (CR 707.9e); neither is
     /// copiable.
     EnterAsCopy {
         choices: Pred,
@@ -103,8 +102,6 @@ pub enum StaticEffect {
         counters: Vec<EntryCopyCounter>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        duration: Option<crate::Duration>,
     },
     /// CR 614.1d, 614.12: the entrant matching this scope enters tapped.
     /// A self-entry condition reads the common prior battlefield.

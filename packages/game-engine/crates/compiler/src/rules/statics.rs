@@ -1179,9 +1179,9 @@ fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
 
 /// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]",
 /// with its exceptions (CR 707.9): added card types, removed supertypes and
-/// gained keywords modify the copied values; entering tapped, the entry
-/// counters and an end-of-turn duration ride on the entry. Every other
-/// exception is refused by name.
+/// gained keywords modify the copied values; entering tapped and the entry
+/// counters ride on the entry. Every other exception, and a copy that
+/// lasts only for a duration, is refused by name.
 fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     let ast::StaticEffectEntryCopy {
         what,
@@ -1215,11 +1215,9 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     if !admits_no_aura(&choices) {
         return Err(gap("entry-copy:aura"));
     }
-    let duration = match duration.as_deref() {
-        None => None,
-        Some(ast::Duration::EndOfTurn(_)) => Some(mtg_contracts::Duration::UntilEndOfTurn),
-        Some(_) => return Err(gap("entry-copy:duration")),
-    };
+    if duration.is_some() {
+        return Err(gap("entry-copy:duration"));
+    }
     Ok(StaticEffect::EnterAsCopy {
         choices,
         optional: optional.is_some(),
@@ -1234,7 +1232,6 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
             .map(entry_copy_counter)
             .collect::<Result<_, _>>()?,
         tapped: entry.is_some(),
-        duration,
     })
 }
 

@@ -72,9 +72,6 @@ const SPARK_DOUBLE: &str = record!("8dcb35e5-ae44-455f-86e3-4a77d496ff34");
 /// "…enter as a copy of any artifact or creature on the battlefield, except
 /// it's an artifact in addition to its other types."
 const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
-/// "As this artifact enters, you may have it become a copy of any creature
-/// on the battlefield until end of turn, except it has haste."
-const CURSED_MIRROR: &str = record!("4d67e2a7-4aa7-44cc-853b-500d7aac046d");
 /// "You may have this land enter tapped as a copy of any land on the
 /// battlefield."
 const VESUVA: &str = record!("4001b868-ada1-43f4-92e2-27ab0e80c913");
@@ -112,7 +109,6 @@ fn board(life: i64) -> Board {
         MURDER,
         SPARK_DOUBLE,
         PHYREXIAN_METAMORPH,
-        CURSED_MIRROR,
         VESUVA,
         JACE_BELEREN,
     ] {
@@ -762,10 +758,9 @@ fn clone_casts_with_a_copied_permission_and_dies_in_response() {
 /// (card 1) and enters with four loyalty counters, one placement (CR 122.6,
 /// 306.5b). Phyrexian Metamorph (card 5) copying Exalted Angel (card 2) is
 /// an artifact too, and so is a Clone (card 6) copying the Metamorph
-/// (CR 707.3). Cursed Mirror (card 7) is an Angel with haste this turn; a
-/// Clone (card 8) copying the Mirror is one too. Vesuva (card 9) enters
-/// tapped as a copy of an Island. In cleanup the Mirror's copy ends, but
-/// not the second Clone's, whose copy has no duration (CR 514.2, 707.2).
+/// (CR 707.3). Vesuva (card 8) copies a Vesuva that never copied anything
+/// (card 7), so that one's rule applies too (CR 614.12): it enters tapped
+/// as a copy of an Island.
 #[test]
 fn entry_copy_exceptions_are_copied_values() {
     use mtg_contracts::{CardKind, kir::CounterKind};
@@ -778,22 +773,17 @@ fn entry_copy_exceptions_are_copied_values() {
             .permanent_or_hand("Spark Double", 0, 0, true)
             .permanent_or_hand("Phyrexian Metamorph", 0, 0, true)
             .permanent_or_hand("Clone", 0, 0, true)
-            .permanent_or_hand("Cursed Mirror", 0, 0, true)
-            .permanent_or_hand("Clone", 0, 0, true)
+            .permanent_or_hand("Vesuva", 0, 0, false)
             .permanent_or_hand("Vesuva", 0, 0, true);
-        lands(lands(b, "Island", 0, 20), "Mountain", 0, 3)
+        lands(b, "Island", 0, 16)
     });
     let [isamaru, jace, angel] = [0, 1, 2].map(|card| Driver::object(&g, card));
     let types = |g: &Game, card: u32| g.characteristics(Driver::object(g, card)).unwrap();
     let on_battlefield =
         |g: &Game, card: u32| g.current(Driver::object(g, card)).unwrap().zone == Zone::Battlefield;
-    let haste = |g: &Game, card: u32| {
-        g.current_keywords(Driver::object(g, card))
-            .contains(&KeywordAbility::Haste)
-    };
 
-    enter_as(&mut g, 3, isamaru, &[10, 11, 12, 13]);
-    enter_as(&mut g, 4, jace, &[14, 15, 16, 17]);
+    enter_as(&mut g, 3, isamaru, &[9, 10, 11, 12]);
+    enter_as(&mut g, 4, jace, &[13, 14, 15, 16]);
     // CR 107.4f: Metamorph's Phyrexian symbol is paid with 2 life.
     Driver::cast(&mut g, CardId(5));
     let d = Driver::request(&mut g, u64::MAX);
@@ -802,32 +792,25 @@ fn entry_copy_exceptions_are_copied_values() {
     };
     g.respond(d.player, d.id, d.pick_one(&life).unwrap())
         .unwrap();
-    Driver::pay(&mut g, &[18, 19, 20]);
+    Driver::pay(&mut g, &[17, 18, 19]);
     let angel_pick = Candidate::Object { object: angel };
     resolve(&mut g, |_, d| d.pick_one(&angel_pick).unwrap());
     let metamorph = Driver::object(&g, 5);
-    enter_as(&mut g, 6, metamorph, &[22, 23, 24, 25]);
-    enter_as(&mut g, 7, angel, &[30, 31, 32]);
-    let mirror = Driver::object(&g, 7);
-    enter_as(&mut g, 8, mirror, &[26, 27, 28, 29]);
-    let vesuva = Driver::object(&g, 9);
+    enter_as(&mut g, 6, metamorph, &[20, 21, 22, 23]);
+    let vesuva = Driver::object(&g, 8);
     Driver::action(&mut g, Action::PlayLand { object: vesuva });
-    let island = Candidate::Object {
-        object: Driver::object(&g, 10),
-    };
-    resolve(&mut g, |_, d| d.pick_one(&island).unwrap());
-    for (card, legendary, artifact, counters) in [
-        (3, false, false, 1),
-        (4, false, false, 4),
-        (5, false, true, 0),
-        (6, false, true, 0),
-        (7, false, false, 0),
-        (8, false, false, 0),
-    ] {
+    let mut picks = [7, 9]
+        .map(|card| Candidate::Object {
+            object: Driver::object(&g, card),
+        })
+        .into_iter();
+    resolve(&mut g, |_, d| d.pick_one(&picks.next().unwrap()).unwrap());
+    assert_eq!(picks.len(), 0);
+    for (card, artifact, counters) in [(3, false, 1), (4, false, 4), (5, true, 0), (6, true, 0)] {
         let c = types(&g, card);
         assert_eq!(
             (c.legendary, c.has_type(CardKind::Artifact)),
-            (legendary, artifact),
+            (false, artifact),
             "card {card}"
         );
         let object = g.current(Driver::object(&g, card)).unwrap();
@@ -839,9 +822,8 @@ fn entry_copy_exceptions_are_copied_values() {
         assert_eq!(placed, counters.into(), "card {card}");
     }
     assert!([0, 1, 3, 4].iter().all(|&card| on_battlefield(&g, card)));
-    assert!(haste(&g, 7) && haste(&g, 8) && !haste(&g, 3));
-    assert!(g.current(Driver::object(&g, 9)).unwrap().tapped);
-    assert!(types(&g, 9).subtypes.iter().any(|s| s == "Island"));
+    assert!(g.current(Driver::object(&g, 8)).unwrap().tapped);
+    assert!(types(&g, 8).subtypes.iter().any(|s| s == "Island"));
     // Every seat is shown how the exceptions change the copied card.
     assert!(
         view(&g, 1)
@@ -850,23 +832,6 @@ fn entry_copy_exceptions_are_copied_values() {
             .iter()
             .any(|row| !row.copy_exceptions.is_empty())
     );
-    checked(&g);
-
-    for _ in 0..512 {
-        if g.state.rules.active == Some(PlayerId(1)) {
-            break;
-        }
-        let d = Driver::request(&mut g, u64::MAX);
-        let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            ref reason => panic!("unexpected decision {reason:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    assert!(!types(&g, 7).has_type(CardKind::Creature) && !haste(&g, 7));
-    assert!(types(&g, 8).has_type(CardKind::Creature) && haste(&g, 8));
     checked(&g);
     assert_recoverable((&g).into());
 }

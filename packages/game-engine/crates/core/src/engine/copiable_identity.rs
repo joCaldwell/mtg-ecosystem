@@ -49,7 +49,8 @@ pub struct ValuesKey {
 /// CR 707.2, 707.3, 708.2: the copiable values a permanent is a copy of: a
 /// card's face (a copy of a copy names the original's) with the activated
 /// abilities copy exceptions added to them (CR 707.9a), or the face-down
-/// characteristics.
+/// characteristics; either way with the characteristics its exceptions
+/// changed (CR 707.9b).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CopiedValues {
@@ -61,7 +62,11 @@ pub enum CopiedValues {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<CopyException>,
     },
-    FaceDown,
+    FaceDown {
+        /// CR 707.9b: a copy of face-down values keeps its exceptions.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<CopyException>,
+    },
 }
 
 /// CR 707.9a: an activated ability a copy exception added to copiable
@@ -85,15 +90,25 @@ impl CopiedValues {
                 gained: txn.gained_abilities(txn.current(original)?).to_vec(),
                 changes: values.changes.to_vec(),
             },
-            None => Self::FaceDown,
+            None => Self::FaceDown {
+                changes: values.changes.to_vec(),
+            },
         })
     }
 
-    /// CR 707.9b: adds characteristic `changes` to these values; face-down
-    /// values have none to change (CR 708.2).
+    /// CR 707.9b: adds characteristic `changes` to these values.
     pub(crate) fn change(&mut self, changes: &[CopyException]) {
-        if let Self::Card { changes: own, .. } = self {
-            own.extend_from_slice(changes);
+        match self {
+            Self::Card { changes: own, .. } | Self::FaceDown { changes: own } => {
+                own.extend_from_slice(changes)
+            }
+        }
+    }
+
+    /// CR 707.9b: the characteristics these values' exceptions changed.
+    pub(crate) fn changes(&self) -> &[CopyException] {
+        match self {
+            Self::Card { changes, .. } | Self::FaceDown { changes } => changes,
         }
     }
 
@@ -104,7 +119,7 @@ impl CopiedValues {
             txn,
             match self {
                 Self::Card { key, .. } => Some(key.card),
-                Self::FaceDown => None,
+                Self::FaceDown { .. } => None,
             },
         )
     }
@@ -125,7 +140,7 @@ impl CopiedValues {
                             .is_ok_and(|face| face.activated.len() > ability.index as usize)
                     })
             }
-            Self::FaceDown => true,
+            Self::FaceDown { changes } => changes.iter().all(CopyException::valid_change),
         }
     }
 }
@@ -631,13 +646,18 @@ fn copiable_values<'txn: 'c, 'c>(
             face_down,
         } => (original.card, original.face, face_down, false, None),
     };
-    if face_down || matches!(copy, Some(CopiedValues::FaceDown)) {
+    // CR 708.2: a face-down permanent has no exceptions; a copy of
+    // face-down values keeps its own (CR 707.9b).
+    if face_down || matches!(copy, Some(CopiedValues::FaceDown { .. })) {
         return Ok(CopiableValues {
             definition: face_down::face_down_definition(),
             face: CardFace::Front,
             card: None,
             key: None,
-            changes: &[],
+            changes: match copy {
+                Some(copy) if !face_down => copy.changes(),
+                _ => &[],
+            },
         });
     }
     // CR 707.8: a copy of a permanent has the values of the face that was

@@ -1655,8 +1655,7 @@ fn object_core(
             .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
     };
     let copy_exceptions = match txn.effective_copy(object) {
-        Some(CopiedValues::Card { changes, .. }) => changes.clone(),
-        Some(CopiedValues::FaceDown) => vec![],
+        Some(copy) => copy.changes().to_vec(),
         None => txn
             .state
             .rules

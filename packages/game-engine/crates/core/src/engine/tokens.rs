@@ -156,9 +156,9 @@ impl TokenTemplate {
     pub(super) fn copy_exceptions(&self) -> &[mtg_contracts::kir::CopyException] {
         match self {
             Self::TokenCopy {
-                original_copy: Some(CopiedValues::Card { changes, .. }),
+                original_copy: Some(copy),
                 ..
-            } => changes,
+            } => copy.changes(),
             _ => &[],
         }
     }
