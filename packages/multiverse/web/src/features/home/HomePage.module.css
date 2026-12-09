@@ -28,7 +28,6 @@
 .heading h2 { margin: 0; font-size: var(--text-xl); font-weight: 600; }
 .heading a { color: var(--muted); font-size: var(--text-sm); }
 .heading a:hover { color: var(--text); }
-.legal { padding-block: var(--s-8) var(--s-7); }
 
 @media (max-width: 959px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
