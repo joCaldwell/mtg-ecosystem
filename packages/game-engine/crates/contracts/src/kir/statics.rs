@@ -473,6 +473,23 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
                 not_from: None,
             }
         && !granted_program_creates_trigger(&a.program)
+        // A quote a resolving step of the trigger grants is read from the
+        // face (`Definition::grant_steps`), which this gift is not.
+        && !program_grants_ability(&a.program)
+}
+
+/// CR 113.10a: whether a program has a resolving step granting a quoted
+/// ability.
+pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
+    program
+        .instructions
+        .iter()
+        .any(|crate::Instruction::Kernel { node, .. }| {
+            node.any_node(&mut |node| {
+                matches!(node, Node::Do(super::Verb::Continuous { changes, .. })
+                    if changes.iter().any(|c| matches!(c, Change::GrantAbility { .. })))
+            })
+        })
 }
 
 /// CR 113.10, 611.2a, 611.2f: a rule a resolving instruction installs over

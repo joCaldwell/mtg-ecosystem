@@ -150,7 +150,7 @@ fn triggers(g: &Game) -> Vec<Option<CardId>> {
         .iter()
         .filter_map(|e| match &e.kind {
             StackKind::Triggered { ability, .. } => Some(match ability {
-                EffectiveTriggerAbility::Granted { grant, .. } => Some(grant.grantor.card),
+                EffectiveTriggerAbility::Granted { grant, .. } => grant.grantor().map(|g| g.card),
                 EffectiveTriggerAbility::Effect { effect } => Some(
                     g.state
                         .rules

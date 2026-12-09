@@ -662,7 +662,7 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::Colors { .. }
         | ResolvedChange::Controller { .. } => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
-        ResolvedChange::AddKeywords { .. } => true,
+        ResolvedChange::AddKeywords { .. } | ResolvedChange::GrantAbility { .. } => true,
     }
 }
 

@@ -619,7 +619,7 @@ pub enum ContinuousKind {
     Control,
     /// CR 613.4c: one signed power/toughness change alone.
     Pump,
-    /// CR 613.1f: one keyword grant alone.
+    /// CR 613.1f: one keyword grant, quoted ability grants, or both.
     Grant,
     /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
     Setter,
@@ -639,9 +639,21 @@ impl ContinuousKind {
         match changes {
             [Change::Controller { .. }] => Self::Control,
             [Change::PowerToughness { .. }] => Self::Pump,
-            [Change::AddKeywords { .. }] => Self::Grant,
+            _ if Self::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
+    }
+
+    /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
+    pub fn grants(changes: &[Change]) -> bool {
+        let quotes = match changes {
+            [Change::AddKeywords { .. }, quotes @ ..] => quotes,
+            quotes => quotes,
+        };
+        !changes.is_empty()
+            && quotes
+                .iter()
+                .all(|c| matches!(c, Change::GrantAbility { .. }))
     }
 
     /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.

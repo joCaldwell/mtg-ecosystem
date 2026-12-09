@@ -83,7 +83,7 @@ fn checked(g: &Game) {
 
 /// The grant of card `grantor`'s printed mana-granting static (CR 113.10a,
 /// 613.1f): the grantor object, the static's index and the change's index.
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
+fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
     let d = g.definition(CardId(grantor)).unwrap();
     let (static_ability, change) = d
         .static_abilities
@@ -97,7 +97,7 @@ fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
             _ => None,
         })
         .expect("a mana grant");
-    GrantedAbilityId {
+    GrantedAbilityId::Static {
         grantor: Driver::object(g, grantor),
         static_ability,
         change,
@@ -256,7 +256,11 @@ fn gemhide_slivers_grant_every_sliver_and_respect_summoning_sickness() {
         .iter()
         .filter(|o| o.zone == Zone::Battlefield)
     {
-        let grantors: Vec<_> = o.granted_abilities.iter().map(|a| &a.id.grantor).collect();
+        let grantors: Vec<_> = o
+            .granted_abilities
+            .iter()
+            .filter_map(|a| a.id.grantor())
+            .collect();
         assert_eq!(grantors, handles.iter().collect::<Vec<_>>());
         for a in &o.granted_abilities {
             assert_eq!(
@@ -264,8 +268,8 @@ fn gemhide_slivers_grant_every_sliver_and_respect_summoning_sickness() {
                 GrantedAbility::Mana(g.granted_mana_abilities(mine)[0].1.clone())
             );
             assert_eq!(
-                (a.id.static_ability, a.id.change),
-                (grant_of(&g, 0).static_ability, grant_of(&g, 0).change)
+                a.id.clone().map_handles(|_| (), |_| ()),
+                grant_of(&g, 0).map_handles(|_| (), |_| ())
             );
         }
     }

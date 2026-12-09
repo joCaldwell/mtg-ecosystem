@@ -142,7 +142,7 @@ fn mana(object: ObjectId) -> Action<Rules> {
     Action::ActivateMana { object }
 }
 
-fn printed(index: u32) -> ActivatedAbilityIdentity<ObjectId> {
+fn printed(index: u32) -> ActivatedAbilityIdentity<ObjectId, mtg_core::EffectKey> {
     ActivatedAbilityIdentity::Printed { index }
 }
 

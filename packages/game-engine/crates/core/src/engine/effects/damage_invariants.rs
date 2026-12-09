@@ -808,7 +808,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         if let Some(redirected) = redirected {
             *recipient = redirected;
         }
-        uses.push(a.effect.clone());
+        uses.push(a.effect);
     }
     for d in &tx.entries {
         if !proposals
