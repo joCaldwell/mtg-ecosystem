@@ -8,7 +8,7 @@
 }
 .hero.plain { grid-template-columns: minmax(0, 1fr); }
 .heroText { display: grid; justify-items: start; gap: var(--s-4); min-width: 0; }
-.hero h1 {
+.title {
   margin: 0;
   max-inline-size: 22ch;
   font-family: var(--font-heading);
@@ -35,7 +35,7 @@
 }
 @media (max-width: 719px) {
   .hero { padding-block-start: var(--s-2); }
-  .hero h1 { font-size: var(--text-2xl); }
+  .title { font-size: var(--text-2xl); }
   .meta { font-size: var(--text-md); }
   .gap { flex-basis: 100%; inline-size: auto; block-size: 0; }
   .actions a, .actions button, .heading a { min-block-size: var(--tap); }

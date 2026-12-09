@@ -16,15 +16,6 @@ export function waitingByDeck(inbox: Inbox): Map<number, number> {
   return counts;
 }
 
-/** Before the inbox loads, a summary can indicate waiting but cannot count
- * proposal/edit groups. Once loaded, its counts are authoritative, even zero. */
-export function deckWaitingState(deck: Pick<DeckSummary, "id" | "pending_items" | "pending_document_edits">,
-  counts: ReadonlyMap<number, number> | null): { count: number | null; pending: boolean } {
-  if (counts === null) return { count: null, pending: deck.pending_items + deck.pending_document_edits > 0 };
-  const count = counts.get(deck.id) ?? 0;
-  return { count, pending: count > 0 };
-}
-
 /** What is waiting on the owner: proposals that still have a pending item,
  * document edits, playgroup invites, unread mentions and unread comments. */
 export function waitingCount(inbox: Inbox): number {

@@ -31,10 +31,12 @@ export function HomePage() {
   </>;
   const recent = decks.data ? lastEdited(decks.data) : null;
   return <Page>
+    {/* The page's title; the hero names a deck, not the page. */}
+    {recent && <h1 className="visually-hidden">Home</h1>}
     {decks.error ? <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel> : decks.loading || !decks.data ? <Loading />
       : !recent ? <FirstDeck first={decks.data.length === 0} onImport={() => setDialog("import")} create={create} />
       : <>
-        <HomeBanner art={recent.commander_art} identity={recent.color_identity} title={recent.name}
+        <HomeBanner art={recent.commander_art} identity={recent.color_identity} title={recent.name} heading="h2"
           meta={<>Edited {ago(recent.edited_at)}{recent.card_count !== 100 && <>, {recent.card_count} of 100 cards</>}</>}>
           <div className={styles.actions}>
             <ButtonLink variant="primary" href={href({ page: "deck", deckId: recent.id })}>Open deck</ButtonLink>
@@ -66,16 +68,16 @@ function FirstDeck({ first, onImport, create }: { first: boolean; onImport: () =
           setBusy(false);
         });
       }} />
-      <div className={styles.actions}><Button icon={<Icon name="import" />} onClick={onImport}>Import a list</Button>{!first && create}</div>
+      <div className={styles.actions}><Button icon={<Icon name="import" />} onClick={onImport}>Import a list</Button>{create}</div>
     </div>
   </HomeBanner>;
 }
 
-/** Up to six other live decks, newest edit first, in whole rows of three. */
+/** Up to six other live decks, newest edit first: whole rows in two or three columns. */
 function YourDecks({ decks, skip }: { decks: readonly DeckSummary[]; skip: number }) {
   const live = [...decks].filter(deck => deck.category !== "archived" && deck.id !== skip)
     .sort((a, b) => parseServerTime(b.edited_at) - parseServerTime(a.edited_at));
-  const shown = live.slice(0, live.length >= 6 ? 6 : live.length >= 3 ? 3 : live.length);
+  const shown = live.slice(0, 6);
   if (!shown.length) return null;
   return <section className={styles.section} aria-labelledby="home-decks-title">
     <div className={styles.heading}><h2 id="home-decks-title">Your decks</h2><a href={href({ page: "decks" })}>All {decks.length} decks</a></div>

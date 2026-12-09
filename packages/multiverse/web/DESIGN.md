@@ -8,7 +8,7 @@ Kind: Architecture.
 2. **Colour carries meaning.** Neutral black surfaces carry structure; semantics carry colour.
 3. **Text first in the editor.** Images are on demand, not row art.
 4. **Density supports reading.** Compact desktop rows; touch rules win on narrow screens.
-5. **Every agent write is visibly an agent's.** A small square mark and plain words ("deckhelper for rowan"), never a colour; public views use generic attribution. Agent state stays off deck tiles, lists and the rail.
+5. **Every agent write is visibly an agent's.** A small square mark and plain words ("deckhelper for rowan"), never a colour; public views use generic attribution. Agent state stays off deck tiles and lists.
 6. **Reasons are cheap.** One optional field accepts Enter to commit.
 7. **Numbers use the sans with tabular figures and are server-supplied.** Monospace is for code and export text only.
 

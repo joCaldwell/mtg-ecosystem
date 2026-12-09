@@ -75,7 +75,7 @@ export function fromOwner(state: DeckState): ReadOnlyDeckModel {
   };
 }
 
-/** "Scryfall · TCGplayer · USD · 2026-10-25": where a price estimate comes from. */
+/** "Scryfall, TCGplayer, USD, 2026-10-25": where a price estimate comes from. */
 export function priceSource(price: ReadOnlyDeckModel["price"]): string {
   const store = price.store === "tcgplayer" ? "TCGplayer" : price.store === "cardmarket" ? "Cardmarket" : price.store;
   return [price.source, store, price.currency, price.as_of?.slice(0, 10)].filter(Boolean).join(", ");

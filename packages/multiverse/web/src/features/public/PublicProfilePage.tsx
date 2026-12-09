@@ -76,7 +76,7 @@ function Profile({ profile }: { profile: PublicProfile }) {
   return (
     <div className={styles.page}>
       <section className={`${styles.hero} ${profile.banner ? "" : styles.plain}`} aria-labelledby="profile-title">
-        {profile.banner && <DeckPlate cards={[profile.banner]} identity="" priority="high" named className={styles.banner} />}
+        {profile.banner && <DeckPlate cards={[profile.banner]} identity="" priority="high" named />}
         <div className={styles.who}>
           <div className={styles.name}>
             {profile.avatar ? <span className={styles.face}><Avatar art={profile.avatar} /></span>

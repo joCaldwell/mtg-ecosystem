@@ -1,8 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { DeckThumbnail } from "../mtg/index.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { familyOrder } from "../domain/familyOrder.ts";
-import { waitingByDeck } from "../domain/inbox.ts";
 // The left rail: where to go and which decks exist, as plain words. Decks are
 // one click away from anywhere; what waits on the owner is an ivory count.
 
@@ -29,12 +28,14 @@ const NAV: Array<{ page: PageName | "play"; label: string; icon: "home" | "globe
 ];
 
 
+const NONE: ReadonlyMap<number, number> = new Map();
+
 /** `brand` is off inside the tablet drawer, whose title already names it. */
 export function Sidebar({ route, brand = true, collapsed = false, onToggle, toggleDisabled = false }: {
   route: Route; brand?: boolean; collapsed?: boolean; onToggle?: () => void; toggleDisabled?: boolean;
 }) {
-  const { waiting, inbox, inPlaygroups } = useInbox();
-  const deckWaiting = useMemo(() => inbox ? waitingByDeck(inbox) : new Map<number, number>(), [inbox]);
+  const { waiting, inPlaygroups, deckWaiting: counts } = useInbox();
+  const deckWaiting = counts ?? NONE;
   const { session } = useSession();
   const { hasAgentActivity, hasMemories } = usePreferences();
   const decks = useQuery(() => api.listDecks(), [], "decks");

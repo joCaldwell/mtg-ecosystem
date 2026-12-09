@@ -25,7 +25,7 @@ export function ChecksPanel({ checks, headingLevel = 2 }: { checks: Finding[]; h
   return (
     <>
       <section className={styles.section}>
-        <Eyebrow as={headingLevel === 2 ? "h2" : "h3"}>Findings {checks.length}</Eyebrow>
+        <Eyebrow as={headingLevel === 2 ? "h2" : "h3"}>Findings{checks.length > 0 && ` ${checks.length}`}</Eyebrow>
         {checks.length === 0 ? (
           <Text tone="muted" size="sm" as="p">
             No problems found.

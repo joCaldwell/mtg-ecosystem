@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { COLOR_NAMES, WUBRG } from "../../multiverse/web/src/mtg/manaSymbols.ts";
 import { formatPrice } from "../../multiverse/web/src/domain/price.ts";
 import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
@@ -25,7 +24,6 @@ const membership = (state) => state.cards.map((c) => ({
   quantity: c.quantity, role: c.role, note: c.maybe_note,
 }));
 const before = (await api("/api/decks/2")).state;
-const stats = await api("/api/stats");
 const selected = before.proposals.find((p) => p.items.length === 1);
 const originNote = "From the pasted list's Sideboard";
 const imported = before.cards.filter((c) => c.maybe && c.maybe_note === originNote);
@@ -82,28 +80,6 @@ try {
   assert.equal(await reason.inputValue(), "Keep this selected scope");
   assert.deepEqual(await axe(page), []);
   if (out) await shoot(page, join(out, "inbox-1440.png"), { full: false });
-
-  // 2. Collection (/decks) colour meters and identity counts match /api/stats.
-  await page.goto(`${origin}/decks`);
-  await settle(page, watch);
-  const colour = page.getByText("Colours in deck identities", { exact: true }).locator("..");
-  await scrollUntilVisible(page, colour, vp);
-  for (const [c, name] of [["W", "white"], ["U", "blue"], ["B", "black"], ["R", "red"], ["G", "green"]]) {
-    const meter = colour.getByRole("meter", { name: `Paper decks including ${name}` });
-    await meter.waitFor();
-    assert.equal(Number(await meter.getAttribute("aria-valuenow")), stats.colors[c]);
-    assert.equal(Number(await meter.getAttribute("aria-valuemax")), stats.deck_count);
-    assert.equal(await meter.locator("..").getByText(`${stats.colors[c]} / ${stats.deck_count}`, { exact: true }).isVisible(), true);
-  }
-  const identities = page.getByText("Common colour identities", { exact: true }).locator("..");
-  for (const i of stats.identities) {
-    const cols = [...WUBRG].filter((c) => i.identity.includes(c));
-    const label = cols.length === 5 ? "All five colours" : (cols.length ? cols : ["C"]).map((c) => COLOR_NAMES[c][0].toUpperCase() + COLOR_NAMES[c].slice(1)).join(", ");
-    const row = identities.getByText(label, { exact: true });
-    assert.equal(await row.isVisible(), true);
-    assert.equal(await row.locator("../..").getByText(`${i.decks} ${i.decks === 1 ? "deck" : "decks"}`, { exact: true }).isVisible(), true);
-  }
-  assert.deepEqual(await axe(page), []);
 
   // 3. Deck review banner j/k cursor navigation & Maybe shared provenance.
   await page.goto(`${origin}/deck/2`);
@@ -176,7 +152,7 @@ try {
   assert.deepEqual(watch.errors, []);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await context.close();
-  console.log("PASS: review clarity (inbox proposal/forecast/reject, collection colour scale, review j/k, mixed Maybe provenance).");
+  console.log("PASS: review clarity (inbox proposal/forecast/reject, review j/k, mixed Maybe provenance).");
 } finally {
   await closeBrowser(browser);
 }

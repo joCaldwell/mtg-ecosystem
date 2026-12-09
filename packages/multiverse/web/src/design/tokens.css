@@ -256,7 +256,7 @@
   --mana-list-gap: 1px;
   /* The deck's side panel can be dragged between these, and never so wide
      that the list beside it has less than --list-w-min. */
-  --panel-w-min: 340px;
+  --panel-w-min: 360px;
   --panel-w-max: 640px;
   --list-w-min: 360px;
   /* Very wide windows widen the panel's default toward --panel-w-wide, so the
@@ -276,14 +276,10 @@
   --public-profile-w: 1100px;
   /* Application page frame; prose keeps its own shorter reading measure. */
   --page-wide: 1440px;
-  --stats-column-min: 280px;
   /* Deck Stats charts: independent of collection-wide summary layouts. */
   --deck-mana-donut: 112px;
   --deck-curve-bar-height: 112px;
   --deck-curve-height: 152px;
-  --stats-identity-min: 208px;
-  /* One "Planeswalker  0.3" pair in the averages' type counts. */
-  --stats-type-min: 152px;
   --settings-column-w: 720px;
   /* Memories' filter row: the scope select's stable width, and the search's
      width before the row wraps. */
@@ -327,8 +323,6 @@
   --text-deck-phone: 0.875rem;
   --text-deck-meta: 0.875rem;
   --deck-meta-symbol-ring: 1px;
-  /* Black's collection bar is a solid charcoal, distinct from its track. */
-  --collection-mana-b: color-mix(in srgb, var(--mana-b) 55%, var(--mana-b-ring));
   --tracking-deck-title: -0.02em;
   --focus-width: 2px;
   --art-gallery-motion: 400ms;
@@ -370,10 +364,6 @@
   --decks-page-expand-at: 2200px;
   --decks-page-wide: 1940px;
   --decks-page-fluid: calc(var(--page-wide) + (100vw - var(--decks-page-expand-at)) * 2);
-  --stats-figure: 32px;
-  --stats-type-pair: 184px;
-  --stats-slot-pair: 360px;
-  --stats-panel-bg: color-mix(in srgb, var(--surface) 65%, var(--bg));
   /* Editor art stays near the crops' native resolution. The blurred wash
      supplies colour outside this frame; only the wash is enlarged. */
   --art-editor-h: clamp(200px, 26.667vh, 240px);

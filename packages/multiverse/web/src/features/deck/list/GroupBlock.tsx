@@ -26,8 +26,12 @@ export function useReaderFold<T>(rows: T[], filtering: boolean): { rows: T[]; mo
   const { viewer } = useDeckList();
   const phone = useIsPhone();
   const [unfolded, setUnfolded] = useState(false);
-  if (!viewer || !phone || unfolded || filtering || rows.length <= FOLD_OVER) return { rows, more: null };
-  return { rows: rows.slice(0, FOLD_TO), more: <button type="button" className={styles.unfold} onClick={() => setUnfolded(true)}>Show all {rows.length}</button> };
+  if (!viewer || !phone || filtering || rows.length <= FOLD_OVER) return { rows, more: null };
+  // A toggle rather than a button that removes itself, so focus stays put.
+  return {
+    rows: unfolded ? rows : rows.slice(0, FOLD_TO),
+    more: <button type="button" className={styles.unfold} aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>{unfolded ? "Show fewer" : `Show all ${rows.length}`}</button>,
+  };
 }
 
 export interface GroupBlockProps {
@@ -106,7 +110,7 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
         <details className={styles.secondary}>
           <summary>Primary contributors in the command zone</summary>
           {commandZoneCards.map(c => (
-            <CardRow key={`command-${c.oracle_id}`} card={c} quantity={c.quantity} purpose="Primary purpose · command zone"
+            <CardRow key={`command-${c.oracle_id}`} card={c} quantity={c.quantity} purpose="Primary purpose, command zone"
               change={cuts?.has(c.oracle_id) ? "cut" : undefined}
               mark={marks.get(c.oracle_id)} current={current.has(c.oracle_id)} />
           ))}
@@ -114,10 +118,10 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
       )}
       {contributors && secondaryCards.length > 0 && (
         <details className={styles.secondary}>
-          <summary>{head.primaryCount} primary · {head.secondaryCount} secondary {head.secondaryCount === 1 ? "contributor" : "contributors"}</summary>
+          <summary>{head.primaryCount} primary, {head.secondaryCount} secondary {head.secondaryCount === 1 ? "contributor" : "contributors"}</summary>
           {secondaryCards.map(c => (
             <CardRow key={`secondary-${c.oracle_id}`} card={c} quantity={c.quantity}
-              purpose={c.slot_id == null ? "Secondary purpose · no primary slot" : `Secondary purpose · primary: ${slotName(c.slot_id)}`}
+              purpose={c.slot_id == null ? "Secondary purpose, no primary slot" : `Secondary purpose, primary: ${slotName(c.slot_id)}`}
               change={cuts?.has(c.oracle_id) ? "cut" : undefined}
               mark={marks.get(c.oracle_id)} current={current.has(c.oracle_id)} />
           ))}

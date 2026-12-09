@@ -56,6 +56,8 @@
 .when { color: var(--faint); font-size: var(--text-xs); }
 .body { margin: var(--s-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+@media (min-width: 720px) and (max-width: 1099px) { .hero { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); } }
+
 @media (max-width: 719px) {
   .page { --page-gutter: var(--s-4); }
   .hero { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); padding-top: var(--s-5); margin-bottom: var(--s-7); }

@@ -16,7 +16,7 @@
 /* Each view's whole column of the strip is its target: full strip height and
    at least one touch target wide, with no dead gap between neighbours. */
 .links { display: flex; flex-wrap: nowrap; align-items: stretch; overflow-x: auto; }
-/* The 340px minimum fits all seven labels and the waiting badge when the
+/* The 360px minimum fits all seven labels and the waiting badge when the
    strip has no extra horizontal gutters. Keep every target at least 44px. */
 .links > button { position: relative; display: inline-flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: var(--s-2); min-width: var(--tap); padding: calc(var(--s-3) + var(--s-2)) 0; color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
 .links > button:hover { color: var(--text); }
