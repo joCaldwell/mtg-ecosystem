@@ -563,30 +563,47 @@ fn the_nexus_ordinal_restarts_in_an_opponents_turn() {
     }
 }
 
-/// Two Maelstrom Nexuses and Bloodbraid Elf's printed cascade: the Elf, the
-/// first spell this turn, has three cascade triggers (CR 702.85c).
+/// Each printed and granted instance triggers separately (CR 702.85c).
+/// The First Sliver on the stack cannot give itself another instance.
 #[test]
-fn two_nexuses_and_a_printed_cascade_each_trigger() {
-    let mut g = game(
-        &[
-            ("Maelstrom Nexus", 0, false),
-            ("Maelstrom Nexus", 0, false),
-            ("Bloodbraid Elf", 0, true),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-        ],
-        &[],
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[3, 4, 5, 6]);
-    at_priority(&mut g, u64::MAX);
-    let mut stacked = triggers(&g);
-    stacked.sort();
-    assert_eq!(stacked, [None, Some(CardId(0)), Some(CardId(1))]);
-    settle(&mut g, u64::MAX);
+fn printed_cascade_triggers_with_each_battlefield_grant() {
+    for (cards, spell, pay, expected) in [
+        (
+            [
+                ("Maelstrom Nexus", 0, false),
+                ("Maelstrom Nexus", 0, false),
+                ("Bloodbraid Elf", 0, true),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+                ("Forest", 0, false),
+                ("Forest", 0, false),
+            ],
+            2,
+            &[3, 4, 5, 6][..],
+            &[None, Some(CardId(0)), Some(CardId(1))][..],
+        ),
+        (
+            [
+                ("The First Sliver", 0, false),
+                ("The First Sliver", 0, true),
+                ("Plains", 0, false),
+                ("Island", 0, false),
+                ("Swamp", 0, false),
+                ("Mountain", 0, false),
+                ("Forest", 0, false),
+            ],
+            1,
+            &[2, 3, 4, 5, 6][..],
+            &[None, Some(CardId(0))][..],
+        ),
+    ] {
+        let mut g = game(&cards, &[], TraceMode::Detailed);
+        g.play_spell(spell).pay(pay).to_priority();
+        let mut stacked = triggers(&g);
+        stacked.sort();
+        assert_eq!(stacked, expected);
+        settle(&mut g, u64::MAX);
+    }
 }
 
 /// 0 Wild-Magic Sorcerer, 1 Bloodbraid Elf in hand, 2-5 lands; Grizzly
@@ -718,6 +735,11 @@ fn yidris_hits(g: &mut Game, quantum: u64) {
 /// after the effect ended (CR 514.2), and has none either.
 #[test]
 fn yidris_gives_spells_from_hand_cascade_after_its_trigger_this_turn() {
+    assert!(
+        mtg_witness::lower(YIDRIS)
+            .capabilities
+            .contains(&Capability::CastTriggerV1)
+    );
     for respond in [true, false] {
         for mode in MODES {
             for quantum in [1, u64::MAX] {

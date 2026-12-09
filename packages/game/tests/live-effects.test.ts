@@ -341,21 +341,24 @@ test('every replacement destination is said exactly or falls back', () => {
 });
 
 test('boolean display preferences persist per account and use defaults without storage', () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
   const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
-  for (const [name, load, save, initial] of [
+  const preferences = [
     ['Effects panel', loadEffectsPanel, saveEffectsPanel, true],
     ['effect marks', loadEffectMarks, saveEffectMarks, false],
     ['card marks', loadCardMarks, saveCardMarks, true],
-  ] as const) {
-    const store = new Map<string, string>();
-    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  ] as const;
+  for (const [name, load, save, initial] of preferences) {
     assert.equal(load('1', storage), initial, name);
     save('1', !initial, storage);
     save(undefined, !initial, storage);
+  }
+  assert.equal(store.size, preferences.length);
+  for (const [name, load, save, initial] of preferences) {
     assert.equal(load('1', storage), !initial, name);
     assert.equal(load('2', storage), initial, name);
     assert.equal(load(undefined, storage), initial, name);
-    assert.equal(store.size, 1, name);
     save('1', initial, storage);
     assert.equal(load('1', storage), initial, name);
     assert.equal(load('1', broken), initial, name);

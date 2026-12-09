@@ -157,6 +157,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
         .target_obj(captive)
         .pay(&[16, 17])
         .resolve();
+    assert_restorable(&game);
     let returned = game.obj(0);
     assert_ne!(returned, captive);
     let object = game.current(returned).unwrap();
