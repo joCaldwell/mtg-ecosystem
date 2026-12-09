@@ -12,6 +12,9 @@ const FUNGAL_FORTITUDE: &str = record!("cf73d2e7-584f-41d0-8fc7-50d886dcf9fe");
 const FOOLS_DEMISE: &str = record!("d719b761-a35d-4cec-b3fe-f0fc64278677");
 const ACT_OF_TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
 const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+const UNHOLY_INDENTURE: &str = record!("df8fe368-00eb-42fa-89d6-794fc61f8f8c");
+const SAFEHOLD_ELITE: &str = record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca");
+const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
 
 fn zone(g: &Game, card: u32) -> Zone {
     g.current(Driver::object(g, card)).unwrap().zone
@@ -312,4 +315,57 @@ fn charge_and_connect(g: &mut Game, surrakar: ObjectId) {
     drive(g, &[surrakar], |g| {
         g.state.rules.turn.step == TurnStep::CombatDamage && triggered(g)
     });
+}
+
+/// CR 702.79a, 702.93a, 122.6: persist and undying return the card that
+/// died with their counter, and a creature that dies again with that
+/// counter stays in the graveyard (CR 603.4, 603.10a). Unholy Indenture:
+/// "When enchanted creature dies, return that card to the battlefield
+/// under your control with a +1/+1 counter on it." It takes the opponent's
+/// Grizzly Bears (CR 400.7e, 110.2a).
+#[test]
+fn a_dead_creature_returns_with_a_counter() {
+    use mtg_contracts::kir::CounterKind;
+    for (name, kind, seat) in [
+        ("Safehold Elite", CounterKind::MinusOneMinusOne, 0),
+        ("Young Wolf", CounterKind::PlusOnePlusOne, 0),
+        ("Grizzly Bears", CounterKind::PlusOnePlusOne, 1),
+    ] {
+        let records = compiled(&[UNHOLY_INDENTURE, SAFEHOLD_ELITE, YOUNG_WOLF], true);
+        // Card 0 is the creature, 1-2 are Bolts, 3 is the Aura, 4-8 are lands.
+        let mut board = board_with(records, TurnStep::PrecombatMain)
+            .permanent_or_hand(name, seat, seat, false)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Unholy Indenture", 0, 0, true);
+        for land in ["Mountain", "Mountain", "Swamp", "Swamp", "Swamp"] {
+            board = board.permanent_or_hand(land, 0, 0, false);
+        }
+        let mut g = Game::with_trace(prepare(board), TraceMode::Detailed);
+        let first = Driver::object(&g, 0);
+        if seat == 1 {
+            cast_at(&mut g, 3, first, &[6, 7, 8]);
+            settle(&mut g);
+        }
+        cast_at(&mut g, 1, first, &[4]);
+        drive(&mut g, &[], triggered);
+        checked(&g);
+        settle(&mut g);
+        let second = Driver::object(&g, 0);
+        let returned = g.current(second).unwrap();
+        assert_ne!(second, first, "{name}");
+        assert_eq!(returned.zone, Zone::Battlefield, "{name}");
+        assert_eq!(returned.controller, PlayerId(0), "{name}");
+        assert_eq!(returned.counter_count(&kind), Quantity::from(1), "{name}");
+        if seat == 0 {
+            cast_at(&mut g, 2, second, &[5]);
+            settle(&mut g);
+            assert_eq!(
+                zone(&g, 0),
+                Zone::Graveyard { owner: PlayerId(0) },
+                "{name}"
+            );
+        }
+        assert_recoverable((&g).into());
+    }
 }
