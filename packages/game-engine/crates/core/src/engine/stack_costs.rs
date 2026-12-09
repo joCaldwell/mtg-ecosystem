@@ -594,11 +594,10 @@ fn announce_ability(
     txn.validate_activation(player, object, ability)?;
     // CR 602.5: the condition is read once, as the activation begins,
     // from the values of the object or grantor that defines the ability.
-    let defining = txn
-        .copiable_values(CopiableView::Live(
-            ability.granted().map_or(object, |grant| grant.grantor),
-        ))?
-        .key()?;
+    let defining = match ability.granted() {
+        Some(grant) => ability_layers::grant_face_key(txn, *grant)?,
+        None => txn.copiable_values(CopiableView::Live(object))?.key()?,
+    };
     let condition = txn
         .activated_condition(defining, ability)?
         .map(|c| txn.activation_condition_check(player, object, &c))
@@ -609,9 +608,8 @@ fn announce_ability(
     // CR 113.7a: a granted ability keeps its grantor's face and facts.
     let grantor = match ability.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: txn.values_key(grant.grantor)?,
-            facts: txn.object_before(grant.grantor)?,
-            handles: txn.capture_trigger_source_handles(grant.grantor)?,
+            key: ability_layers::grant_face_key(txn, *grant)?,
+            grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
     };
@@ -801,13 +799,11 @@ fn validate_activated_entry(
     source_handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
     // CR 113.7a: exactly a granted ability records its grantor.
-    if ability.granted().map(|grant| grant.grantor)
-        != entry.kind.grantor().map(|record| record.facts.object)
-        || entry
-            .kind
-            .grantor()
-            .is_some_and(|record| record.handles.len() != 4)
-    {
+    let record = match &entry.kind {
+        StackKind::Activated { grantor, .. } => grantor.as_deref().map(|r| &r.grantor),
+        _ => None,
+    };
+    if !ability_layers::valid_grant_record(txn, ability.granted().copied(), record) {
         return Err("snapshot granted activation grantor invariant".into());
     }
     let activated = txn.entry_activated(entry)?;

@@ -284,6 +284,7 @@ pub(crate) fn top_card_put(
             None => Destination::Battlefield {
                 controller: player.clone(),
                 tapped: false,
+                counters: vec![],
             },
             Some(hand) if hand == own => Destination::OwnerHand,
             Some(_) => return Err(reject("top_card_put_owner")),
@@ -455,6 +456,7 @@ pub(crate) fn until_put(
             Some(tapped) => Destination::Battlefield {
                 controller: kir::PlayerExpr::you(cx.context),
                 tapped,
+                counters: vec![],
             },
         };
         let revealed = |var, except| SetExpr::Revealed {

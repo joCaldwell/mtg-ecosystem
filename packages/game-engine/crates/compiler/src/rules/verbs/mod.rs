@@ -305,7 +305,10 @@ pub(super) fn attached_host(
 fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match object {
         // CR 201.5a: inside a quoted ability the card's name is the grantor.
-        ast::ObjectRef::SelfObject(_) if crate::references::grantor(object) => Ok(Ref::Grantor),
+        ast::ObjectRef::SelfObject(_) if crate::references::grantor(object) => {
+            grantor_allowed()?;
+            Ok(Ref::Grantor)
+        }
         ast::ObjectRef::SelfObject(_) if crate::references::in_quoted() => {
             Err(operand("object", "quoted:self"))
         }
@@ -746,6 +749,16 @@ fn pilot_x_binding(
         return Err(original);
     }
     Ok(Some(amount))
+}
+
+/// CR 201.5a: the card's name inside a quoted ability names the grantor.
+/// A resolving step's grant has none to read once its spell or ability has
+/// resolved (CR 113.7a, 611.2c), so the name is refused there.
+pub(crate) fn grantor_allowed() -> Result<(), Failure> {
+    if crate::references::in_resolving_quote() {
+        return Err(step("gain-abilities", "quoted:grantor"));
+    }
+    Ok(())
 }
 
 /// A step outside every verb module's rows: `verb:<effect>:<detail>`.

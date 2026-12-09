@@ -137,6 +137,29 @@ thread_local! {
     static TABLES: Cell<u64> = const { Cell::new(0) };
     /// A quoted ability of the block is lowering ([`quoted`]).
     static QUOTED: Cell<bool> = const { Cell::new(false) };
+    /// The quoted ability lowering is one a resolving step grants
+    /// ([`resolving_quoted`]).
+    static RESOLVING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// CR 113.10a, 611.2c: lower `body`, a quoted ability a resolving step of
+/// the block grants, as [`quoted`] lowers a static's. Its grant outlives
+/// the object whose ability or spell resolved, so nothing in it may name
+/// that object ([`in_resolving_quote`]).
+pub(crate) fn resolving_quoted<R>(body: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RESOLVING.with(|resolving| resolving.set(self.0));
+        }
+    }
+    let _restore = Restore(RESOLVING.with(|resolving| resolving.replace(true)));
+    quoted(body)
+}
+
+/// Whether the quoted ability lowering is a resolving step's grant.
+pub(crate) fn in_resolving_quote() -> bool {
+    RESOLVING.with(Cell::get)
 }
 
 /// CR 113.10a, 201.5a: lower `body`, a quoted ability a static of the block

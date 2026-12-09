@@ -120,6 +120,7 @@ function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
       return ways.size === 1 && only ? only : 'other';
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
+    case 'grant_ability': return 'up';
     case 'remove_all_abilities': return 'down';
     case 'controller': return 'control';
     default: return 'other';
@@ -405,9 +406,11 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     }
     case 'add_keywords':
       return change.keywords.length ? `${verb('gains', 'gain')} ${list(change.keywords.map(keyword))}` : null;
+    case 'grant_ability':
+      return `${verb('gains', 'gain')} an ability`;
     case 'remove_all_abilities':
       // Abilities this same effect grants stay (CR 613.1f).
-      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'other ' : ''}abilities`;
+      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords' || c.change === 'grant_ability') ? 'other ' : ''}abilities`;
     case 'colors':
       if (change.op === 'add') {
         return change.colors.length && !change.colors.includes('C') ? `${verb('is', 'are')} also ${list(change.colors.map(color))}` : null;

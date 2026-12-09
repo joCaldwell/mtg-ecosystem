@@ -43,6 +43,14 @@ pub struct CounterPart {
     pub amount: Amount,
 }
 
+/// CR 122.6: `amount` counters of `counter` an entering object is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryCounter {
+    pub counter: CounterKind,
+    pub amount: Amount,
+}
+
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
 /// live class of creatures. It does not grant or remove an ability. A
 /// class is every creature its filter takes at each declaration, "you"
@@ -154,6 +162,10 @@ pub enum Destination {
         controller: PlayerExpr,
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
+        /// CR 122.6, 614.1c: counters the entrant is given as it enters,
+        /// placed with its own entry counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {
@@ -608,7 +620,7 @@ pub enum ContinuousKind {
     Control,
     /// CR 613.4c: one signed power/toughness change alone.
     Pump,
-    /// CR 613.1f: one keyword grant alone.
+    /// CR 613.1f: one keyword grant, quoted ability grants, or both.
     Grant,
     /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
     Setter,
@@ -628,9 +640,21 @@ impl ContinuousKind {
         match changes {
             [Change::Controller { .. }] => Self::Control,
             [Change::PowerToughness { .. }] => Self::Pump,
-            [Change::AddKeywords { .. }] => Self::Grant,
+            _ if Self::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
+    }
+
+    /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
+    pub fn grants(changes: &[Change]) -> bool {
+        let quotes = match changes {
+            [Change::AddKeywords { .. }, quotes @ ..] => quotes,
+            quotes => quotes,
+        };
+        !changes.is_empty()
+            && quotes
+                .iter()
+                .all(|c| matches!(c, Change::GrantAbility { .. }))
     }
 
     /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.

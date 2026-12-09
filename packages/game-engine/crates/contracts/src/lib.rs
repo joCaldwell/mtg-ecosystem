@@ -2044,6 +2044,18 @@ impl TriggeredAbility {
         modal_programs(&self.program, self.modal.as_ref())
     }
 }
+/// CR 113.10a: the quoted abilities one resolving grant step gives, in
+/// change order.
+pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
+    let changes = match verb {
+        kir::Verb::Continuous { changes, .. } => changes.as_slice(),
+        _ => &[],
+    };
+    changes.iter().filter_map(|change| match change {
+        kir::Change::GrantAbility { ability } => Some(ability),
+        _ => None,
+    })
+}
 fn modal_programs<'a>(
     base: &'a SpellProgram,
     modal: Option<&'a ModalSpell>,
@@ -2502,9 +2514,55 @@ impl Definition {
             .chain(&self.alternative_spell)
     }
 
-    /// CR 113.10a: the activated abilities this face's statics grant in
-    /// quotes, in static and change order.
-    pub fn granted_activated(&self) -> impl Iterator<Item = &ActivatedAbility> {
+    /// CR 113.10a, 611.2a: every resolving continuous instruction of this
+    /// face that grants a quoted ability, in one fixed order: the face's
+    /// own programs, then its statics' quoted grants, then the abilities
+    /// these instructions grant, each with its instruction's source block.
+    /// A resolved grant names its instruction by position here
+    /// (`ResolvedChange::GrantAbility`).
+    pub fn grant_steps(&self) -> Vec<(u32, &kir::Verb)> {
+        let mut programs: Vec<&SpellProgram> = self
+            .spell_programs()
+            .chain(self.activated.iter().flat_map(ActivatedAbility::programs))
+            .chain(self.triggered.iter().flat_map(TriggeredAbility::programs))
+            .chain(self.static_granted().flat_map(|ability| match ability {
+                kir::GrantedAbility::Activated(a) => a.programs().collect(),
+                kir::GrantedAbility::Triggered(a) => a.programs().collect(),
+                kir::GrantedAbility::Mana(_) => vec![],
+            }))
+            .collect();
+        programs.reverse();
+        let mut steps = vec![];
+        while let Some(program) = programs.pop() {
+            let mut found = vec![];
+            for Instruction::Kernel { node, source_block } in &program.instructions {
+                node.each_node(&mut |node| {
+                    if let kir::Node::Do(verb @ kir::Verb::Continuous { changes, .. }) = node
+                        && changes
+                            .iter()
+                            .any(|c| matches!(c, kir::Change::GrantAbility { .. }))
+                    {
+                        found.push((*source_block, verb));
+                    }
+                });
+            }
+            for (block, verb) in found {
+                steps.push((block, verb));
+                for ability in step_grants(verb) {
+                    match ability {
+                        kir::GrantedAbility::Activated(a) => programs.extend(a.programs()),
+                        kir::GrantedAbility::Triggered(a) => programs.extend(a.programs()),
+                        kir::GrantedAbility::Mana(_) => {}
+                    }
+                }
+            }
+        }
+        steps
+    }
+
+    /// CR 113.10a: the quoted abilities this face's statics grant, in
+    /// static and change order.
+    fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
         self.static_abilities
             .iter()
             .filter_map(|s| match &s.effect {
@@ -2513,9 +2571,22 @@ impl Definition {
             })
             .flatten()
             .filter_map(|change| match change {
-                kir::Change::GrantAbility {
-                    ability: kir::GrantedAbility::Activated(a),
-                } => Some(a),
+                kir::Change::GrantAbility { ability } => Some(ability),
+                _ => None,
+            })
+    }
+
+    /// CR 113.10a: the activated abilities this face grants in quotes, by
+    /// its statics and then its resolving instructions (`grant_steps`).
+    pub fn granted_activated(&self) -> impl Iterator<Item = &ActivatedAbility> {
+        self.static_granted()
+            .chain(
+                self.grant_steps()
+                    .into_iter()
+                    .flat_map(|(_, verb)| step_grants(verb)),
+            )
+            .filter_map(|ability| match ability {
+                kir::GrantedAbility::Activated(a) => Some(a),
                 _ => None,
             })
     }
@@ -2545,6 +2616,16 @@ impl Definition {
                 _ => vec![],
             })
             .collect();
+        // CR 611.2a: the triggered abilities resolving instructions grant.
+        granted.extend(
+            self.grant_steps()
+                .into_iter()
+                .flat_map(|(_, verb)| step_grants(verb))
+                .filter_map(|ability| match ability {
+                    kir::GrantedAbility::Triggered(a) => Some(a),
+                    _ => None,
+                }),
+        );
         let mut programs: Vec<&SpellProgram> = self
             .spell_programs()
             .chain(self.activated.iter().flat_map(ActivatedAbility::programs))

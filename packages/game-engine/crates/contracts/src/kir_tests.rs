@@ -885,6 +885,7 @@ fn library_checks_admit_own_library_searches_shuffles_and_looks() {
     let battlefield = |controller: &PlayerExpr| Destination::Battlefield {
         controller: controller.clone(),
         tapped: true,
+        counters: vec![],
     };
     // CR 701.23a: your own library, into a public zone or your hand.
     for to in [

@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "65c7bdf8605f38dfbd8acd9be70b0b1186224c785167a495e3545db8b12c49b4",
+    "9fa6cc8b2521acf513abe6ce8f02cc8534ba63eea6cf3f1b563a83ddc3883d08",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "316ebe7493a60d1253a35b13d1c285980d4798af0730a875626b8387aa43da6d",
+    "29fd8b209e74b14ad5770a51220b2a1712bd2b17db2433f2679d7d05e3bf2f59",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -320,7 +320,7 @@ fn granted_mana() -> Game {
     let answer = d
         .pick_one(&Candidate::ManaAbility {
             ability: ManaAbilityIdentity::Granted {
-                grant: mtg_core::GrantedAbilityId {
+                grant: mtg_core::GrantedAbilityId::Static {
                     grantor: Driver::object(&game, 0),
                     static_ability,
                     change: 0,
@@ -2500,6 +2500,7 @@ fn registered_exile_capture() -> Game {
                 to: Destination::Battlefield {
                     controller: PlayerExpr::OwnerOf { object },
                     tapped: false,
+                    counters: vec![],
                 },
             })),
         },
@@ -3988,7 +3989,7 @@ fn damage_settlement_shape(redirected: bool) -> String {
     let mut applications = vec![DamageApplication {
         qualification: None,
         damage,
-        effect: effect.clone(),
+        effect,
         before: 4.into(),
         after: 3.into(),
         prevented: 1.into(),
@@ -4023,7 +4024,7 @@ fn damage_settlement_shape(redirected: bool) -> String {
                     recipient: final_recipient,
                     original_amount: 4.into(),
                     amount: 3.into(),
-                    applied: applications.iter().map(|row| row.effect.clone()).collect(),
+                    applied: applications.iter().map(|row| row.effect).collect(),
                 }],
                 applications,
             }),
